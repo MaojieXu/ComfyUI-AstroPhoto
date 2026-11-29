@@ -1,10 +1,10 @@
 .astrophoto-host-container { height: 100%; min-height: 0; }
 .astrophoto-ui {
-  --ap-bg: var(--base-background, var(--background, #171717));
-  --ap-fg: var(--base-foreground, var(--foreground, #eee));
-  --ap-muted: var(--muted-foreground, #888);
-  --ap-surface: var(--secondary-background, var(--secondary, #292929));
-  --ap-border: var(--border-default, var(--border, #555));
+  --ap-bg: var(--background);
+  --ap-fg: var(--foreground);
+  --ap-muted: var(--muted-foreground);
+  --ap-surface: var(--secondary);
+  --ap-border: var(--border);
   display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0;
   background: transparent; color: var(--ap-fg); font: 13px/1.5 system-ui, sans-serif;
   overflow: hidden; width: 100%;
@@ -17,11 +17,11 @@
   border-bottom: 1px solid var(--border, var(--ap-border));
   font: 16px Inter, Arial, sans-serif;
 }
-.astrophoto-ui :is(button:not(.ap-native-button), select, input:not(.ap-native-input, [type="radio"], [type="checkbox"])):not(:where(.ap-native-search *)) { font: inherit; color: inherit; border: 1px solid transparent; border-radius: 5px; min-height: 32px; }
-.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *)) { background: transparent; padding: 5px 9px; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
-.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *)):hover:not(:disabled) { background: var(--ap-surface); }
-.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *)):disabled { opacity: .5; cursor: not-allowed; }
-.astrophoto-ui :focus-visible:not(.ap-native-button, .ap-native-input):not(:where(.ap-native-search *)) { outline: 2px solid var(--primary-background, currentColor); outline-offset: -2px; }
+.astrophoto-ui :is(button:not(.ap-native-button), select, input:not(.ap-native-input, [type="radio"], [type="checkbox"])):not(:where(.ap-native-search *, .ap-node-tree *)) { font: inherit; color: inherit; border: 1px solid transparent; border-radius: 5px; min-height: 32px; }
+.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *, .ap-node-tree *)) { background: transparent; padding: 5px 9px; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *, .ap-node-tree *)):hover:not(:disabled) { background: var(--ap-surface); }
+.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *, .ap-node-tree *)):disabled { opacity: .5; cursor: not-allowed; }
+.astrophoto-ui :focus-visible:not(.ap-native-button, .ap-native-input):not(:where(.ap-native-search *)) { outline: 2px solid var(--ring); outline-offset: -2px; }
 .astrophoto-ui .ap-tab-scroll { flex-shrink: 0; overflow-x: auto; padding: 8px 16px 1px; }
 .astrophoto-ui .ap-detail-heading { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border, var(--ap-border)); padding: 8px 12px; }
 .astrophoto-ui .ap-detail-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; }
@@ -48,21 +48,19 @@
 .astrophoto-ui .ap-tree-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .astrophoto-ui .ap-tree-chevron { transition: transform 150ms; }
 .astrophoto-ui .ap-tree-folder[aria-expanded=false] .ap-tree-chevron { transform: rotate(-90deg); }
-.astrophoto-ui .ap-tree-leaf { position: relative; padding: 0; }
-.astrophoto-ui .ap-tree-leaf .ap-resource {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 36px;
-  padding: 0; padding-inline-end: 36px; border: none; cursor: grab;
-}
+.astrophoto-ui .ap-tree-item-leaf { min-width: 0; }
+.astrophoto-ui .ap-tree-leaf { display: flex; align-items: center; position: relative; flex: 1; min-width: 0; }
+.astrophoto-ui .ap-node-drag { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 32px; cursor: grab; }
+.astrophoto-ui .ap-node-drag > span, .astrophoto-ui .ap-tree-folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astrophoto-ui .ap-node-drag > svg { flex: none; }
 .astrophoto-ui .ap-tree-bookmark {
-  position: absolute; inset-inline-end: 8px; inset-block-start: 50%; transform: translateY(-50%);
   display: grid; place-items: center;
-  width: 24px; min-height: 24px; padding: 0; border: none;
+  flex: none; width: 24px; min-height: 24px; padding: 0; border: none;
   transition: opacity 150ms;
 }
-.astrophoto-ui .ap-tree-leaf > :is(.ap-resource, .ap-tree-bookmark):hover:not(:disabled) { background: transparent; }
 @media (hover: hover) {
   .astrophoto-ui .ap-tree-bookmark { opacity: 0; }
-  .astrophoto-ui .ap-tree-leaf:is(:hover, :focus-within) .ap-tree-bookmark { opacity: 1; }
+  .astrophoto-ui .ap-tree-item-leaf:is(:hover, :focus-within) .ap-tree-bookmark { opacity: 1; }
 }
 .astrophoto-ui small { display: block; color: var(--ap-muted); font-size: 12px; }
 .astrophoto-ui .ap-module { display: block; width: 100%; padding: 10px 6px; }

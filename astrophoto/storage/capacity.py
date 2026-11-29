@@ -180,7 +180,7 @@ class VolumeCapacity:
                     identity = volume_identity(path)
                     if identity not in volumes:
                         volumes[identity] = self._balance(path)
-                except (OSError, StorageError):
+                except OSError:
                     continue
         return list(volumes.values())
 

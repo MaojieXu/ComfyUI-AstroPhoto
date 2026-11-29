@@ -5,6 +5,7 @@ import errno
 import json
 import logging
 import os
+import sqlite3
 import base64
 import subprocess
 import threading
@@ -80,20 +81,26 @@ try {
         try:
             result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
                                     capture_output=True, timeout=180, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+        except subprocess.TimeoutExpired:
+            logger.info("Native %s picker timed out", kind)
+            return empty("unavailable")
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("Native %s picker failed (%s)", kind, type(exc).__name__)
+            return empty("unavailable")
+        try:
             payload = json.loads(result.stdout.decode("utf-8-sig"))
+            if not isinstance(payload, dict):
+                raise ValueError("invalid picker response")
             if kind == "files":
                 selected = payload["paths"]
                 if not isinstance(selected, list) or not all(isinstance(path, str) and path for path in selected):
                     raise ValueError("invalid paths")
             else:
                 selected = payload["path"]
-                if selected is not None and not isinstance(selected, str):
+                if selected is not None and (not isinstance(selected, str) or not selected):
                     raise ValueError("invalid path")
-        except subprocess.TimeoutExpired:
-            logger.info("Native %s picker timed out", kind)
-            return empty("unavailable")
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            logger.warning("Native %s picker failed (%s)", kind, type(exc).__name__)
+        except (ValueError, KeyError, RecursionError) as exc:
+            logger.warning("Native %s picker returned an invalid response (%s)", kind, type(exc).__name__)
             return empty("unavailable")
         if kind == "files":
             return {"status": "selected" if selected else "cancelled", "paths": selected}
@@ -151,6 +158,10 @@ def add_location(service, _runtime, _request, body):
     return service.workspaces.register(body["path"], body["name"])
 
 
+def collection_folder(service, _runtime, request, _body):
+    return {"path": str(service.assets.resolve_collection_folder(uuid_value(request.match_info["id"])))}
+
+
 def browse_directories(_service, _runtime, request, _body):
     from ..storage.paths import checked_path, ensure_local_volume
 
@@ -184,7 +195,11 @@ def browse_directories(_service, _runtime, request, _body):
                 elif request.query.get("files") == "1" and entry.is_file(follow_symlinks=False):
                     checked_path(Path(entry.path))
                     files.append({"name": entry.name, "path": entry.path})
-            except (OSError, StorageError):
+            except StorageError as exc:
+                if exc.code != "INVALID_STORAGE_PATH":
+                    raise
+                continue
+            except OSError:
                 continue
     directories.sort(key=lambda item: item["name"].casefold())
     files.sort(key=lambda item: item["name"].casefold())
@@ -239,7 +254,8 @@ def update_volume(service, _runtime, request, body):
 def update_location_policy(service, _runtime, _request, body):
     fields(body, ("expected_revision", "order", "quotas"))
     order, quotas = body["order"], body["quotas"]
-    if not isinstance(order, list) or not isinstance(quotas, dict):
+    if (not isinstance(order, list) or not all(isinstance(item, str) for item in order)
+            or not isinstance(quotas, dict)):
         raise StorageError("INVALID_REQUEST")
     with service.workspaces.lock(), service.capacity.lock:
         rows = service.workspaces.list()
@@ -257,6 +273,8 @@ def update_location_policy(service, _runtime, _request, body):
 
 
 def start_migration(service, _runtime, _request, body):
+    if not isinstance(body, dict):
+        raise StorageError("INVALID_REQUEST")
     if "plan_id" in body:
         fields(body, ("plan_id", "option_id", "idempotency_key"))
         uuid_value(body["plan_id"])
@@ -267,6 +285,8 @@ def start_migration(service, _runtime, _request, body):
 
 
 def migration_preflight(service, _runtime, _request, body):
+    if not isinstance(body, dict):
+        raise StorageError("INVALID_REQUEST")
     if "target_workspace_id" in body:
         fields(body, ("workspace_id", "target_workspace_id", "amount", "unit"))
         uuid_value(body["target_workspace_id"])
@@ -279,7 +299,8 @@ def migration_preflight(service, _runtime, _request, body):
 def data_root_preflight(service, _runtime, _request, body):
     from ..storage.data_root import DataRoots
 
-    return DataRoots(service.root).plan(service.root, fields(body, ("target_path",))["target_path"])
+    target = fields(body, ("target_path",))["target_path"]
+    return DataRoots(service.root).plan(service.root, target)
 
 
 def discard_migration_target(service, _runtime, request, body):
@@ -355,19 +376,17 @@ def handler(runtime, action, status, *, equipment=False, authorize=None, raw=Fal
         except Timeout:
             return respond(StorageError("STORAGE_BUSY"), request_id)
         except OperationalError as exc:
-            code = "STORAGE_BUSY" if "locked" in str(exc.orig).lower() else "DATABASE_INVALID"
-            return respond(StorageError(code), request_id)
+            error_code = getattr(exc.orig, "sqlite_errorcode", None)
+            if isinstance(error_code, int) and error_code & 0xff in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                return respond(StorageError("STORAGE_BUSY"), request_id)
+            logger.exception("AstroPhoto database request %s failed", request_id)
+            return respond(StorageError("DATABASE_INVALID"), request_id)
         except OSError as exc:
             if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
                 return respond(StorageError("INSUFFICIENT_DISK_SPACE"), request_id)
             if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
                 return respond(StorageError("STORAGE_PATH_UNWRITABLE"), request_id)
             logger.exception("AstroPhoto filesystem request %s failed", request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), request_id)
-        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
-            if not equipment:
-                return respond(StorageError("INVALID_REQUEST"), request_id)
-            logger.exception("AstroPhoto equipment request %s failed", request_id)
             return respond(StorageError("INTERNAL_STORAGE_ERROR"), request_id)
         except Exception:
             logger.exception("AstroPhoto API request %s failed", request_id)
@@ -384,6 +403,7 @@ def storage_routes():
         ("PUT", "/storage/location-policy", update_location_policy, 200),
         ("POST", "/storage/locations", add_location, 201),
         ("GET", "/storage/directories", browse_directories, 200),
+        ("GET", "/storage/collection-folder/{id}", collection_folder, 200),
         ("POST", "/storage/native-picker", native_picker, 200),
         ("PATCH", "/storage/locations/{id}", update_location, 200),
         ("DELETE", "/storage/locations/{id}", remove_location, 200),

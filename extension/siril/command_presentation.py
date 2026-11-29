@@ -38,8 +38,8 @@ cosme_cfa|Correct CFA Bad Pixels|修正 CFA 坏像素|Repair listed bad pixels w
 find_cosme|Detect and Correct Bad Pixels|检测并修正坏像素|Detect hot and cold pixels using sigma thresholds and repair them.|用标准差阈值检测并修正过亮和过暗的坏像素。
 find_cosme_cfa|Detect and Correct CFA Bad Pixels|检测并修正 CFA 坏像素|Detect and repair hot and cold pixels in a mosaic image.|检测并修正彩色滤光阵列图像中的过亮和过暗坏像素。
 find_hot|Export Bad-pixel Map|导出坏像素图|Detect hot and cold pixels and save their coordinates for later correction.|检测过亮和过暗的坏像素，保存其坐标供后续修正。
-fix_xtrans|Correct X-Trans Artifacts|修正 X-Trans 伪影|Correct the autofocus-related pattern in X-Trans calibration frames.|修正 X-Trans 校准帧中的自动对焦区域伪影。
-grey_flat|Equalize CFA Flat Channels|均衡 CFA 平场通道|Balance the mean intensities of the color channels in a CFA flat.|均衡 CFA 平场各颜色通道的平均亮度。
+fix_xtrans|Correct X-Trans Artifacts|X-Trans 伪影修正|Correct autofocus-related artifacts in Fujifilm X-Trans dark or bias frames.|修正富士 X-Trans 暗场或偏置场中由自动对焦像素造成的区域伪影。
+grey_flat|Equalize CFA Flat Channels|CFA 平场通道均衡|Equalize the mean intensity of CFA flat color channels to help reduce color casts during calibration. Calibration also offers this operation as an option.|均衡 CFA 平场各颜色通道的平均亮度，帮助减少校准时的色偏。图像校准节点也提供此选项。
 """),
     "Geometry and Resampling": ("几何变换与重采样", """
 binxy|Bin Pixels|像素合并|Combine square groups of pixels by averaging or summing their values.|按方形块合并像素，可计算平均值或总和。
@@ -54,7 +54,7 @@ rotatePi|Rotate 180°|旋转 180°|Rotate the image by half a turn.|将当前图
 """),
     "Image Registration": ("图像配准", """
 getref|Inspect Reference Frame|查看参考帧|Report the current reference frame for the named sequence.|输出指定序列当前参考帧的信息。
-register|Register Sequence|配准序列|Align the frames of a sequence to a reference frame.|将序列各帧与参考帧对齐。
+register|Register Images|星点对齐|Align deep-sky images using stars.|使用星点对齐深空图像。
 seqapplyreg|Apply Sequence Registration|应用序列配准|Use existing registration data to transform the sequence frames.|利用已有配准数据变换序列帧。
 setref|Set Reference Frame|指定参考帧|Choose the reference frame that a sequence should use.|指定序列应使用的参考帧。
 """),
@@ -255,6 +255,7 @@ SEQUENCE_VARIANTS = {
 SEARCH_ALIASES = {
     "autostretch": ("auto stretch", "一键拉伸"),
     "clahe": ("adaptive histogram equalization", "自适应直方图均衡"),
+    "crop": ("seqcrop", "批量裁剪"),
     "fixbanding": ("banding reduction", "条带降噪"),
     "gauss": ("Gaussian filter", "高斯滤波"),
     "platesolve": ("astrometry", "解算"),
@@ -280,3 +281,86 @@ for name, base in SEQUENCE_VARIANTS.items():
         f"{en_desc} This variant operates on a sequence.",
         f"{zh_desc}此命令用于序列处理。",
     )
+
+category, _, _, description, description_zh = PRESENTATION["seqfind_cosme_cfa"]
+PRESENTATION["seqfind_cosme_cfa"] = (category, "Batch Detect and Correct CFA Bad Pixels",
+                                    "批量检测并修正 CFA 坏像素", description, description_zh)
+
+for name, en, zh in (
+    ("calibrate", "Batch Calibrate Images", "批量校准图像"),
+    ("calibrate_single", "Calibrate Image", "校准图像"),
+    ("find_hot", "Create Bad Pixel Map", "生成坏像素图"),
+    ("find_cosme", "Automatically Repair Bad Pixels", "自动修复坏像素"),
+    ("seqfind_cosme", "Batch Automatically Repair Bad Pixels", "批量自动修复坏像素"),
+    ("find_cosme_cfa", "Automatically Repair CFA Bad Pixels", "自动修复 CFA 坏像素"),
+    ("seqfind_cosme_cfa", "Batch Automatically Repair CFA Bad Pixels", "批量自动修复 CFA 坏像素"),
+    ("cosme", "Repair Using Bad Pixel Map", "按坏像素图修复"),
+    ("seqcosme", "Batch Repair Using Bad Pixel Map", "批量按坏像素图修复"),
+    ("cosme_cfa", "Repair CFA Using Bad Pixel Map", "按坏像素图修复 CFA 坏像素"),
+    ("seqcosme_cfa", "Batch Repair CFA Using Bad Pixel Map", "批量按坏像素图修复 CFA 坏像素"),
+):
+    category, _, _, description, description_zh = PRESENTATION[name]
+    PRESENTATION[name] = (category, en, zh, description, description_zh)
+
+# Prefixes keep the workflow order in both the AstroPhoto and host node libraries.
+WORKFLOW_GROUPS = {
+    "Files, Sequences and Metadata": ("01 Preparation and Stacking/01 Files and Sequences", "01 准备与叠加/01 文件与序列"),
+    "Sensor Correction": ("01 Calibration and Stacking", "01 校准与叠加"),
+    "Image Registration": ("01 Calibration and Stacking", "01 校准与叠加"),
+    "Image Stacking": ("01 Calibration and Stacking", "01 校准与叠加"),
+    "Geometry and Resampling": ("02 Basic Processing/01 Geometry and Composition", "02 基础处理/01 几何与构图"),
+    "Background Extraction and Gradient Correction": ("02 Basic Processing/02 Background and Gradients", "02 基础处理/02 背景与梯度"),
+    "Color and Channels/Color Calibration": ("02 Basic Processing/03 Color and Channels", "02 基础处理/03 色彩与通道"),
+    "Color and Channels/Color Management": ("02 Basic Processing/03 Color and Channels", "02 基础处理/03 色彩与通道"),
+    "Color and Channels/Color Adjustments": ("02 Basic Processing/03 Color and Channels", "02 基础处理/03 色彩与通道"),
+    "Color and Channels/Channel Management": ("02 Basic Processing/03 Color and Channels", "02 基础处理/03 色彩与通道"),
+    "Tone and Contrast": ("02 Basic Processing/04 Stretch and Contrast", "02 基础处理/04 拉伸与对比度"),
+    "Noise Reduction": ("03 Image Enhancement/01 Noise and Artifacts", "03 图像增强/01 降噪与伪影"),
+    "Artifact Correction": ("03 Image Enhancement/01 Noise and Artifacts", "03 图像增强/01 降噪与伪影"),
+    "Convolution and Sharpening": ("03 Image Enhancement/02 Sharpening and Detail", "03 图像增强/02 锐化与细节"),
+    "Deconvolution": ("03 Image Enhancement/02 Sharpening and Detail", "03 图像增强/02 锐化与细节"),
+    "Multiscale Processing": ("03 Image Enhancement/02 Sharpening and Detail", "03 图像增强/02 锐化与细节"),
+    "Feature Detection and Processing": ("03 Image Enhancement/03 Star Processing", "03 图像增强/03 星点处理"),
+    "Image Measurement and Analysis": ("04 Analysis and Advanced Tools/01 Image Measurement", "04 分析与高级工具/01 图像测量"),
+    "Coordinate Calibration and Reference Data": ("04 Analysis and Advanced Tools/02 Coordinates and Catalogs", "04 分析与高级工具/02 坐标与星表"),
+    "Pixel and Frequency-Domain Operations": ("04 Analysis and Advanced Tools/03 Pixel and Frequency", "04 分析与高级工具/03 像素与频域"),
+    "Runtime and Session": ("04 Analysis and Advanced Tools/04 Runtime and Session", "04 分析与高级工具/04 运行与会话"),
+}
+EXPORT_COMMANDS = {"save", "savebmp", "savejpg", "savejxl", "savepng", "savepnm", "savetif", "savetif32", "savetif8", "setcompress", "setext"}
+EXPORT_GROUP = ("05 Save and Export/01 Save and Format", "05 保存与导出/01 保存与格式")
+
+GROUPS = {}
+for name, (old_category, *labels) in PRESENTATION.items():
+    category, translated = EXPORT_GROUP if name in EXPORT_COMMANDS else WORKFLOW_GROUPS[old_category]
+    if old_category != "Files, Sequences and Metadata" or name in EXPORT_COMMANDS:
+        GROUPS[category] = (translated, "")
+    PRESENTATION[name] = (category, *labels)
+
+# Public business nodes follow the astronomy workflow. Keep each command's
+# category in one place so host Schema, catalogue and translations agree.
+PUBLIC_WORKFLOW_GROUPS = (
+    ("01 Preprocessing/01 Calibration and Defects", "01 预处理/01 校准与坏像素", "calibrate find_cosme grey_flat fix_xtrans"),
+    ("01 Preprocessing/02 Registration and Stacking", "01 预处理/02 对齐与叠加", "register stack"),
+    ("01 Preprocessing/03 CFA Signals and Channels", "01 预处理/03 CFA 信号与通道", "extract_Green extract_Ha extract_HaOIII split_cfa merge_cfa"),
+    ("02 Linear Processing/01 Background and Matching", "02 线性处理/01 背景与参考匹配", "subsky linear_match"),
+    ("02 Linear Processing/02 Astrometry and Color Calibration", "02 线性处理/02 天球解析与色彩校准", "platesolve addwcs pcc spcc"),
+    ("02 Linear Processing/03 Channels and Color Management", "02 线性处理/03 通道与色彩管理", "rgbcomp ccm icc_assign"),
+    ("03 Stretch and Nonlinear/01 Image Stretch", "03 拉伸与非线性处理/01 图像拉伸", "autostretch asinh autoghs ght modasinh mtf"),
+    ("03 Stretch and Nonlinear/02 Color and Contrast", "03 拉伸与非线性处理/02 色彩与对比度调整", "clahe satu rmgreen unpurple"),
+    ("04 Cross-stage Image Processing/01 Geometry and Composition", "04 跨阶段图像处理/01 几何与构图", "crop mirrorx rotate resample binxy"),
+    ("04 Cross-stage Image Processing/02 Noise and Banding", "04 跨阶段图像处理/02 降噪与条纹", "denoise epf fixbanding fmedian"),
+    ("04 Cross-stage Image Processing/03 Detail and Deconvolution", "04 跨阶段图像处理/03 细节与反卷积", "gauss unsharp extract wavelet rgradient makepsf rl sb wiener"),
+    ("04 Cross-stage Image Processing/04 Star Processing", "04 跨阶段图像处理/04 星点处理", "starnet synthstar unclipstars"),
+    ("05 Analysis and Advanced Operations/01 Image Measurement", "05 分析与高级运算/01 图像测量", "bg cdg entropy psf light_curve"),
+    ("05 Analysis and Advanced Operations/02 Pixels and Frequency", "05 分析与高级运算/02 像素与频域", "iadd fftd fill limit nozero thresh"),
+    ("05 Analysis and Advanced Operations/03 General Image Operations", "05 分析与高级运算/03 通用图像运算", "split neg linstretch"),
+    ("06 Output", "06 输出", "save"),
+)
+for category, translated, commands in PUBLIC_WORKFLOW_GROUPS:
+    GROUPS[category] = (translated, "")
+    for name in commands.split():
+        _, *labels = PRESENTATION[name]
+        PRESENTATION[name] = (category, *labels)
+for name, base in SEQUENCE_VARIANTS.items():
+    category, *labels = PRESENTATION[name]
+    PRESENTATION[name] = (PRESENTATION[base][0], *labels)

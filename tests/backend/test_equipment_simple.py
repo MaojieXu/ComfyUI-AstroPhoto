@@ -6,6 +6,23 @@ from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.runtime import StorageRuntime
 
 
+@pytest.mark.parametrize("code", ["EQUIPMENT_NOT_FOUND", "INTERNAL_STORAGE_ERROR"])
+def test_train_component_lookup_preserves_non_missing_errors(monkeypatch, code):
+    from types import SimpleNamespace
+    from astrophoto.equipment import snapshots
+
+    def lookup(_model, _equipment_id):
+        if code == 'EQUIPMENT_NOT_FOUND':
+            return None
+        raise StorageError(code)
+
+    draft = {field: [] if field.endswith("_ids") else None for field in snapshots.ROLES}
+    draft["camera_id"] = str(uuid4())
+    with pytest.raises(StorageError) as error:
+        snapshots.validate_train_components(SimpleNamespace(get=lookup), draft)
+    assert error.value.code == ("EQUIPMENT_VALIDATION_FAILED" if code == "EQUIPMENT_NOT_FOUND" else code)
+
+
 @pytest.fixture
 def runtime(tmp_path):
     storage = StorageRuntime.initialize(tmp_path / "data", {})
@@ -28,7 +45,9 @@ def test_single_record_configuration_and_references(runtime):
     assert train["summary"]["others"] == ["other"]
     assert runtime.optical_trains.list_trains(q="camera")["items"][0]["id"] == train["id"]
     assert runtime.optical_trains.list_trains(q="filter")["items"][0]["id"] == train["id"]
-    assert runtime.equipment.get_equipment(devices[4]["id"])["usage_summary"]
+    assert runtime.equipment.get_equipment(devices[4]["id"])["usage_summary"] == [
+        {"train_id": train["id"], "name": train["name"]},
+    ]
     updated = runtime.optical_trains.update_train(train["id"], {
         "name": "Changed", "other_ids": [devices[4]["id"]],
     })
@@ -54,6 +73,54 @@ def test_single_record_configuration_and_references(runtime):
     assert runtime.library.get("assets", asset_id)["attributes"]["optical_train_id"] == train["id"]
     with pytest.raises(StorageError):
         runtime.library.validate_import({"optical_train_id": train["id"]})
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("camera_id", str(uuid4())), ("filter_ids", [str(uuid4())]),
+    ("other_ids", [None]), ("filter_ids", {"invalid": "value"}),
+])
+def test_invalid_persisted_train_references_require_recovery(runtime, field, value):
+    from astrophoto.database.equipment_models import OpticalTrain
+
+    train = runtime.optical_trains.create_train({"name": "Group"})
+    with runtime.db.session(transaction="write") as session:
+        setattr(session.get(OpticalTrain, train["id"]), field, value)
+    for load in (lambda: runtime.optical_trains.get_train(train["id"]), runtime.optical_trains.list_trains):
+        with pytest.raises(StorageError) as error:
+            load()
+        assert error.value.code == "RECOVERY_REQUIRED"
+
+
+@pytest.mark.parametrize('damage', ['wrong_type', 'duplicate'])
+def test_persisted_train_member_roles_and_uniqueness_require_recovery(runtime, damage):
+    from astrophoto.database.equipment_models import OpticalTrain
+    from astrophoto.assets.catalog import optical
+
+    camera = runtime.equipment.create_equipment({'equipment_type': 'camera', 'name': 'Camera', 'product_name': 'P'})
+    filter_device = runtime.equipment.create_equipment({'equipment_type': 'filter', 'name': 'Filter', 'product_name': 'P'})
+    train = runtime.optical_trains.create_train({'name': 'Group'})
+    with runtime.db.session(transaction='write') as session:
+        row = session.get(OpticalTrain, train['id'])
+        row.filter_ids = [camera['id']] if damage == 'wrong_type' else [filter_device['id'], filter_device['id']]
+    for load in (lambda: runtime.optical_trains.get_train(train['id']), runtime.optical_trains.list_trains):
+        with pytest.raises(StorageError) as error:
+            load()
+        assert error.value.code == 'RECOVERY_REQUIRED'
+    with pytest.raises(StorageError) as error:
+        runtime.optical_trains.update_train(train['id'], {'name': 'Renamed'})
+    assert error.value.code == 'RECOVERY_REQUIRED'
+    with runtime.db.session(transaction='read') as session:
+        assert session.get(OpticalTrain, train['id']).name == 'Group'
+    with runtime.db.session(transaction='read') as session:
+        with pytest.raises(StorageError) as error:
+            optical(session, {'equipment_train_id': train['id']})
+        assert error.value.code == 'RECOVERY_REQUIRED'
+    with pytest.raises(StorageError) as error:
+        runtime.equipment.delete_unused_equipment(camera['id'])
+    assert error.value.code == 'RECOVERY_REQUIRED'
+    with runtime.db.session(transaction='read') as session:
+        from astrophoto.database.equipment_models import Equipment
+        assert session.get(Equipment, camera['id']) is not None
 
 
 def test_names_are_unique_across_create_rename_and_archive(runtime):
@@ -93,3 +160,14 @@ def test_sorted_equipment_and_train_cursor(runtime):
         assert [r['name'] for r in reverse['items']] == ['Charlie', 'Bravo']
         with pytest.raises(StorageError):
             list_items(sort='name_desc', after=first['next'])
+
+
+def test_unicode_name_identity_and_pagination_share_normalization(runtime):
+    runtime.equipment.create_equipment({"equipment_type": "camera", "name": "éclair", "product_name": "P"})
+    runtime.equipment.create_equipment({"equipment_type": "camera", "name": "Zulu", "product_name": "P"})
+    with pytest.raises(StorageError) as error:
+        runtime.equipment.create_equipment({"equipment_type": "camera", "name": " E\u0301CLAIR ", "product_name": "P"})
+    assert error.value.details == {"fields": {"name": "duplicate"}}
+    first = runtime.equipment.list_equipment(sort="name_asc", limit=1)
+    second = runtime.equipment.list_equipment(sort="name_asc", limit=1, after=first["next"])
+    assert [item["name"] for item in first["items"] + second["items"]] == ["Zulu", "éclair"]

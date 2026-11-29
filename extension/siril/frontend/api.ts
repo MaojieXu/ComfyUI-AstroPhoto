@@ -1,5 +1,5 @@
 import { app } from '../../../frontend/src/host/comfy';
-import { ApiError, getJson, isRecord, requestJson } from '../../../frontend/src/api/client';
+import { ApiError, getJson, httpError, isRecord, requestJson } from '../../../frontend/src/api/client';
 
 export const SIRIL = '/astrophoto/v1/software/siril';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -43,7 +43,7 @@ export function getCommands(): Promise<SirilCommand[]> {
 export type SoftwareStatus = { os: string; state: string; target_version: string; enabled: boolean; path?: string; version?: string; verified_at?: string };
 export type Candidate = { path: string; origin: string; state: string; version?: string; detected?: string };
 export type Preview = { state: string; before?: string; after?: string; version?: string; error?: string; aligned?: boolean;
-  width?: number; height?: number; channels?: number; formal?: boolean; jobId?: string };
+  width?: number; height?: number; channels?: number; formal?: boolean; jobId?: string; imagePath?: string };
 export const validatePreview = (id: string, signal: AbortSignal) => getJson(PREVIEW + '/jobs/' + id + '/validate', signal);
 export async function collectFormalOutput(id: string, signal: AbortSignal) {
   if (!uuid.test(id)) throw new ApiError('schema');
@@ -80,18 +80,48 @@ function wait(signal: AbortSignal) {
 }
 
 async function image(root: string, side: string, signal: AbortSignal) {
-  const response = await app.api.fetchApi(root + '/' + side, { signal, headers: { 'X-AstroPhoto-Local': '1' } });
-  if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'image/png') throw new ApiError('PREVIEW_STALE');
-  const blob = await response.blob();
+  let response: Response;
+  try {
+    response = await app.api.fetchApi(root + '/' + side, { signal, headers: { 'X-AstroPhoto-Local': '1' } });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new ApiError('network');
+  }
+  if (!response.ok) throw await httpError(response);
+  if (response.headers.get('content-type')?.split(';')[0] !== 'image/png') throw new ApiError('schema');
+  let blob: Blob;
+  try { blob = await response.blob(); }
+  catch (error) {
+    if (signal.aborted) throw error;
+    throw new ApiError('network');
+  }
   return URL.createObjectURL(blob);
 }
 
-export async function renderCandidate(command: string, asset: string, owner: string, parameters: Parameters, signal: AbortSignal, formal?: string): Promise<Preview> {
-  const init = await requestJson(PREVIEW + '/siril/' + encodeURIComponent(command), 'POST',
-    { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, ...(formal ? { formal_id: formal } : {}) });
+export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, referencePath?: string) {
+  return renderPreview('/astrophoto/v1/siril/single-image-preview/' + encodeURIComponent(operation),
+    { owner, image_path: path, parameters, ...(referencePath ? { reference_path: referencePath } : {}) }, signal, true);
+}
+
+export function renderCandidate(command: string, asset: string, owner: string, parameters: Parameters, signal: AbortSignal, formal?: string, displayOnly = false) {
+  return renderPreview(displayOnly ? '/astrophoto/v1/siril/result-preview' : PREVIEW + '/siril/' + encodeURIComponent(command),
+    displayOnly ? { image_path: asset, owner } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, ...(formal ? { formal_id: formal } : {}) },
+    signal, command !== 'autostretch' || displayOnly);
+}
+
+async function renderPreview(endpoint: string, body: Record<string, unknown>, signal: AbortSignal, cancellable: boolean): Promise<Preview> {
+  const init = await requestJson(endpoint, 'POST', body);
   if (!isRecord(init) || typeof init.job_id !== 'string' || !uuid.test(init.job_id)) throw new ApiError('schema');
   const root = PREVIEW + '/jobs/' + init.job_id;
-  const cancel = () => { void requestJson(root + '/cancel', 'POST').catch(() => {}); };
+  let cancellationRequested = false;
+  const cancel = () => {
+    if (!cancellable) return; // The queue can be waiting on this shared result.
+    if (cancellationRequested) return;
+    cancellationRequested = true;
+    void requestJson(root + '/cancel', 'POST').catch(error => {
+      console.warn('AstroPhoto preview cancellation was not confirmed', error);
+    });
+  };
   let before: string | undefined;
   let after: string | undefined;
   if (signal.aborted) {
@@ -114,6 +144,7 @@ export async function renderCandidate(command: string, asset: string, owner: str
       return {
         state: String(value.state), before, after, aligned: value.aligned === true, formal: value.formal === true, jobId: init.job_id,
         width: typeof value.width === 'number' ? value.width : undefined,
+        imagePath: typeof value.image_path === 'string' ? value.image_path : undefined,
         height: typeof value.height === 'number' ? value.height : undefined,
         channels: typeof value.channels === 'number' ? value.channels : undefined,
         version: typeof value.version === 'string' ? value.version : undefined,

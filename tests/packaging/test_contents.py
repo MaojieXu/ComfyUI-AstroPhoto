@@ -47,6 +47,8 @@ def test_mcp_artifacts_exclude_extension(mcp_artifacts, tmp_path, leak):
     wheel, sdist = mcp_artifacts
     version = check_versions()
     names = check_wheel(wheel, version)
+    assert "astrophoto_mcp/api/host.py" in names
+    assert "astrophoto_mcp/api/library.py" not in names
     assert "astrophoto_mcp/tools/init.py" not in names
     sources = check_sdist(sdist, version)
     assert not any(name.endswith("/src/astrophoto_mcp/tools/init.py") for name in sources)
@@ -75,6 +77,8 @@ def test_built_frontend_external_urls_preserve_proxy_prefix():
 
 
 def test_registry_archive_ships_only_the_siril_runtime(tmp_path):
+    from extension.siril.registry import NODE_DEFINITIONS
+
     files = registry_files()
     assert "extension/__init__.py" in files
     shipped = {name for name in files if name.startswith("extension/")}
@@ -87,11 +91,14 @@ def test_registry_archive_ships_only_the_siril_runtime(tmp_path):
         "extension/siril/command_presentation.py",
         "extension/siril/commands.py",
         "extension/siril/node.py",
+        "extension/siril/node_definition.py",
+        "extension/siril/registry.py",
         "extension/siril/previews.py",
         "extension/siril/processing.py",
         "extension/siril/routes.py",
         "extension/siril/software.py",
     }
+    expected.update(definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
     assert expected <= shipped
     for filename in shipped - {"extension/__init__.py"}:
         assert filename.startswith("extension/siril/"), filename

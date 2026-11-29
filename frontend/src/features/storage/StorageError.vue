@@ -2,14 +2,14 @@
 import { watch } from 'vue';
 import { notifyHost } from '../../host/notify';
 import { useI18n } from 'vue-i18n';
+import Message from '@comfyorg/design-system/message/Message';
 
 const props = withDefaults(defineProps<{ code: string; notify?: boolean }>(), { notify: true });
 const { t } = useI18n();
-watch(() => props.code, code => { if (code && props.notify !== false) notifyHost('error', t('storage.errors.' + code, t('storage.error')) + ' · ' + code); }, { immediate: true });
+const message = (code: string) => t('storage.errors.' + code, t('errors.' + code, t('storage.error')));
+watch(() => props.code, code => { if (code && props.notify !== false) notifyHost('error', message(code) + ' · ' + code); }, { immediate: true });
 </script>
 
 <template>
-  <p role="alert" class="ap-storage-error">
-    {{ t('storage.errors.' + code, t('storage.error')) }} <code>{{ code }}</code>
-  </p>
+  <Message severity="error">{{ message(code) }} <code>{{ code }}</code></Message>
 </template>

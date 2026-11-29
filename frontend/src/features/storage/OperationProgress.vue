@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import Badge from '@comfyorg/design-system/badge/Badge';
 import RetryCalibrationBinding from '../assets/RetryCalibrationBinding.vue';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { ApiError } from '../../api/client';
+import { ApiError, displayError } from '../../api/client';
 import { fetchReceipt, mutate, operationPath, type Operation, type Receipt } from '../../api/storage';
 import { app } from '../../host/comfy';
 import StorageError from './StorageError.vue';
@@ -36,7 +37,7 @@ watch([() => props.job.operation_id, () => props.job.kind, restart], ([operation
       if (terminal.includes(current.phase)) props.onTerminal();
       else if (!current.error) timer = setTimeout(() => void poll(), 800);
     } catch (cause) {
-      if (!controller.signal.aborted) code.value = cause instanceof ApiError ? cause.code : 'network';
+      if (!controller.signal.aborted) code.value = displayError(cause).code;
     }
   }
 
@@ -94,9 +95,10 @@ function discardTarget() {
     <RetryCalibrationBinding v-if="binding" :collection-id="binding.id" :master-ids="binding.keys"
       @changed="onTerminal" />
     <div role="status">
-      <strong class="ap-storage-badge" :data-state="phase">
+      <Badge variant="square" severity="secondary" :data-state="phase">
+        <template v-if="phase === 'completed'" #icon><span class="ap-storage-status-dot" data-state="completed" aria-hidden="true" /></template>
         {{ t('storage.phases.' + (partial ? 'partial' : phase), phase) }}
-      </strong>
+      </Badge>
       <p><code>{{ job.operation_id }}</code></p>
       <progress v-if="typeof totals?.processed === 'number' && typeof totals.total === 'number'"
         :aria-label="t('storage.operation')" :value="totals.processed" :max="Math.max(1, totals.total)" />

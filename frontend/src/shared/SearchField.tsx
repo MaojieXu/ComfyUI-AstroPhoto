@@ -10,8 +10,10 @@ type Props = {
 };
 
 export const SearchField = defineComponent(
-    (props: Props) => {
+    (props: Props, { expose }) => {
         const localValue = ref('');
+        const input = ref<{ focus: () => void } | null>(null);
+        expose({ focus: () => input.value?.focus() });
         const composing = ref(false);
         const value = computed({
             get: () => props.value ?? localValue.value,
@@ -32,7 +34,7 @@ export const SearchField = defineComponent(
                 value.value = (event.target as HTMLInputElement).value;
                 composing.value = false;
             }}>
-            <SearchInput modelValue={value.value} accessibleLabel={props.label}
+            <SearchInput ref={input} modelValue={value.value} accessibleLabel={props.label}
                 clearLabel={props.clearLabel} placeholder={props.label}
                 onUpdate:modelValue={(next: string) => { value.value = next; }} />
         </div>;

@@ -18,6 +18,7 @@ def test_maintained_markdown_links_resolve():
     feature_root = ROOT / '.agents/features'
     active_features = sorted(path for path in feature_root.iterdir() if path.is_dir() and path.name != 'archive')
     maintained = sorted((ROOT / 'docs').rglob('*.md'))
+    maintained.extend(sorted((ROOT / '.agents/skills').rglob('*.md')))
     for directory in active_features:
         maintained.extend(sorted(directory.rglob('*.md')))
     for source in (*ENTRYPOINTS, *maintained):
@@ -44,10 +45,24 @@ def test_maintained_markdown_links_resolve():
 
 def test_feature_pipeline_entrypoints_available():
     skill = ROOT / '.agents/skills/feature-pipeline'
-    for reference in ('requirements', 'development', 'testing', 'knowledge'):
-        assert (skill / 'references' / f'{reference}.md').is_file()
-    for name in ('PRD', 'DEV', 'DEV_LOG', 'TEST_PLAN', 'TEST_REPORT', 'CLOSE'):
-        assert (skill / 'assets/templates' / f'{name}.md').is_file()
+    for name in ('PRD', 'DEV', 'TEST', 'REVIEW'):
+        assert (skill / 'templates' / f'{name}.md').is_file()
+
+
+def test_document_ownership_entrypoints_and_retired_paths():
+    owned = (
+        'architecture/overview.md', 'architecture/ownership.md', 'architecture/frontend.md',
+        'domains/storage.md', 'domains/assets.md', 'domains/equipment.md', 'domains/siril.md',
+        'domains/workflow.md', 'api/http/contracts.md', 'api/http/examples.md',
+        'api/mcp/contracts.md', 'integrations/comfyui.md', 'integrations/mcp.md',
+        'integrations/siril.md', 'development/testing.md',
+    )
+    for name in owned:
+        path = ROOT / 'docs' / name
+        assert path.is_file() and path.stat().st_size > 0, path
+    assert not (ROOT / 'DESIGN_SYSTEM.md').exists()
+    assert not (ROOT / 'docs/api/http/catalog-contracts.md').exists()
+    assert not list((ROOT / 'docs/architecture').glob('*2026-11-27.md'))
 
 
 def test_maintained_docs_exclude_retired_contracts():

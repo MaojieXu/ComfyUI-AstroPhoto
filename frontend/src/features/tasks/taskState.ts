@@ -1,6 +1,6 @@
 import { shallowRef } from 'vue';
 import { notifyHost } from '../../host/notify';
-import { ApiError } from '../../api/client';
+import { displayError, isRecord } from '../../api/client';
 import { fetchOperations, type Receipt } from '../../api/storage';
 
 export const taskReceipts = shallowRef<Receipt[]>([]);
@@ -10,6 +10,7 @@ const seen = new Map<string, string>();
 let initialized = false;
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let suspended = false;
 type Translator = (key: string, values?: Record<string, unknown>) => string;
 let translate: Translator | undefined;
 
@@ -43,6 +44,10 @@ export function clearTaskError(id: string) {
   taskLocalErrors.value = next;
 }
 
+export function hasBindingFailure(job: Receipt) {
+  return job.phase === 'completed' && isRecord(job.receipt.binding_error);
+}
+
 function reportOutcome(job: Receipt) {
   if (!translate) return;
   const name = translate(job.kind === 'import' ? 'taskPanel.import' : 'taskPanel.migration');
@@ -50,6 +55,8 @@ function reportOutcome(job: Receipt) {
   if (job.error || job.phase === 'failed' || job.receipt.direct_import === true && firstError) {
     const code = job.error?.code || firstError?.code || 'unknown';
     notifyTask(job.operation_id, `error:${code}`, 'error', translate('taskPanel.failed', { name }));
+  } else if (hasBindingFailure(job)) {
+    notifyTask(job.operation_id, 'partial:binding', 'warning', translate('assetLibrary.bindingFailed'));
   } else if (job.phase === 'completed' && typeof job.receipt.failed === 'number' && job.receipt.failed > 0) {
     notifyTask(job.operation_id, 'partial', 'warning', translate('taskPanel.partial', { name }));
   } else if (job.phase === 'completed') {
@@ -59,7 +66,9 @@ function reportOutcome(job: Receipt) {
 
 export function startTaskTracking(t: Translator) {
   translate = t;
-  if (controller) return;
+  window.addEventListener('pagehide', suspendTaskTracking);
+  window.addEventListener('pageshow', resumeTaskTracking);
+  if (controller || suspended) return;
   controller = new AbortController();
   const signal = controller.signal;
 
@@ -70,7 +79,8 @@ export function startTaskTracking(t: Translator) {
       for (const job of next) {
         const partial = job.phase === 'completed' && typeof job.receipt.failed === 'number' && job.receipt.failed > 0;
         const firstError = job.receipt.direct_import === true && Array.isArray(job.receipt.errors) ? job.receipt.errors[0] : undefined;
-        const state = job.error || firstError ? `error:${job.error?.code || firstError.code}` : partial ? 'partial' : job.phase;
+        const state = job.error || firstError ? `error:${job.error?.code || firstError.code}`
+          : hasBindingFailure(job) ? 'partial:binding' : partial ? 'partial' : job.phase;
         if ((initialized || seen.has(job.operation_id)) && seen.get(job.operation_id) !== state) {
           reportOutcome(job);
         }
@@ -80,7 +90,7 @@ export function startTaskTracking(t: Translator) {
       taskReceipts.value = next;
       taskPollError.value = '';
     } catch (cause) {
-      if (!signal.aborted && taskReceipts.value.length) taskPollError.value = cause instanceof ApiError ? cause.code : 'network';
+      if (!signal.aborted) taskPollError.value = displayError(cause).code;
     } finally {
       if (!signal.aborted) timer = setTimeout(() => void poll(), 1200);
     }
@@ -88,10 +98,26 @@ export function startTaskTracking(t: Translator) {
   void poll();
 }
 
-export function stopTaskTracking() {
+function suspendTaskTracking() {
+  suspended = true;
   controller?.abort();
   controller = undefined;
   clearTimeout(timer);
+  timer = undefined;
+}
+
+function resumeTaskTracking() {
+  if (!suspended) return;
+  suspended = false;
+  if (translate) startTaskTracking(translate);
+}
+
+export function stopTaskTracking() {
+  suspendTaskTracking();
+  suspended = false;
+  window.removeEventListener('pagehide', suspendTaskTracking);
+  window.removeEventListener('pageshow', resumeTaskTracking);
+  translate = undefined;
   seen.clear();
   notifications.clear();
   initialized = false;

@@ -8,7 +8,7 @@ GROUPS = {
     'status': '状态', 'storage': '存储', 'equipment': '设备和设备组合',
     'catalog': '素材目录、校准与项目', 'direct-import': '浏览器直传', 'canvas': '在线画布',
     'library': '素材记录、导入与受管文件', 'assets': '宿主路径导入与引用重定位',
-    'scientific-deferred': '科学接口（暂缓专项）', 'siril-deferred': 'Siril Bundle（暂缓专项）',
+    'scientific': '科学接口', 'siril': 'Siril Bundle',
 }
 
 
@@ -16,8 +16,8 @@ def main():
     data = json.loads(DATA.read_text(encoding='utf-8'))
     out = ROOT / 'docs/api/http/routes.md'
     out.parent.mkdir(parents=True, exist_ok=True)
-    rows = ['# HTTP 注册路由清单', '', '清单对照源码和宿主实际注册。状态码为声明的默认成功状态。'
-            '请求、条件分支、错误和副作用见 [HTTP 契约](contracts.md)。', '']
+    rows = ['# HTTP 注册路由清单', '', '本页由接口清单生成，负责注册方法、路径与声明状态的快照；'
+            '路由注册变化时重新提取清单并生成本页。请求、条件分支、错误和副作用见 [HTTP 契约](contracts.md)。', '']
     for group, title in GROUPS.items():
         rows += [f'## {title}', '', '| 方法 | 路径 | 成功码 | 注册处理器与源码 |', '| --- | --- | --- | --- |']
         for item in data['http'][group]:
@@ -35,8 +35,8 @@ def main():
     out = ROOT / 'docs/api/mcp'
     out.mkdir(parents=True, exist_ok=True)
     for category, tools in data['mcp']['auto'].items():
-        lines = [f'# MCP：{category}', '', '以下 Schema 从自动发现模式的隔离进程内服务导出。'
-                 '逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。', '']
+        lines = [f'# MCP：{category}', '', '本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；'
+                 '注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。', '']
         for tool in tools:
             name = tool['name']
             annotations = tool.get('annotations') or {}

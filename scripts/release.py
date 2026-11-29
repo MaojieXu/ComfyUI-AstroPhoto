@@ -168,7 +168,7 @@ def check_wheel(path: Path, version: str) -> list[str]:
             if top not in {"astrophoto_mcp", f"astrophoto_mcp-{version}.dist-info"}:
                 raise ValueError(f"Unexpected MCP wheel content: {name}")
         for module in ("__init__", "__main__", "server", "client", "config", "api/__init__", "api/comfy",
-                       "api/equipment", "api/library", "tools/__init__", "tools/status", "tools/equipment",
+                       "api/equipment", "api/host", "tools/__init__", "tools/status", "tools/equipment",
                        "tools/catalog", "tools/catalog_client", "tools/catalog_models", "tools/projects", "target"):
             if f"astrophoto_mcp/{module}.py" not in names:
                 raise ValueError(f"Missing MCP module: {module}")

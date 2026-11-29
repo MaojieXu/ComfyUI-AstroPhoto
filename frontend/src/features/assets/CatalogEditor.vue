@@ -45,7 +45,7 @@ const filterSelectId = useId();
 const numeric = new Set(['exposure_seconds', 'iso', 'gain', 'offset', 'temperature_c']);
 const draft = ref({ name: props.record.name, notes: props.record.notes || '',
   frame_type: props.record.frame_type ?? 'unknown', calibration_state: props.record.calibration_state ?? 'unknown',
-  master_type: props.record.master_type || 'unknown', camera_id: props.record.camera_id || '', source_collection_id: props.record.source_collection_id || '',
+  master_type: props.record.asset_type === 'master_frame' ? props.record.master_type! : 'unknown', camera_id: props.record.camera_id || '', source_collection_id: props.record.source_collection_id || '',
   ...Object.fromEntries(fields.map(key => [key, props.record[key] ?? ''])) as Record<CaptureKey, string | number> });
 const initial = JSON.stringify(draft.value);
 const isMaster = computed(() => !props.group && props.record.asset_type === 'master_frame');
@@ -137,7 +137,7 @@ async function save() {
       }
     }
     if (isMaster.value) {
-      if (draft.value.master_type !== (props.record.master_type || 'unknown')) body.master_type = draft.value.master_type;
+      if (draft.value.master_type !== props.record.master_type) body.master_type = draft.value.master_type;
       for (const key of isCalibration.value ? ['camera_id', 'source_collection_id'] as const : ['source_collection_id'] as const) {
         const next = draft.value[key] || null;
         if (next !== (props.record[key] || null)) body[key] = next;

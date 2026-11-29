@@ -4,7 +4,7 @@ A local-first astrophotography extension for ComfyUI, developed alongside an ind
 
 ## Status
 
-The 0.0.1 source tree includes V3 drawing and scientific source nodes, a Vue sidebar, local storage, equipment and optical trains, a photography library, and a Siril processing bundle. The stdio MCP server provides connection diagnostics, equipment, asset and project operations in the trusted local deployment. The MCP canvas bridge, knowledge retrieval, user memory, and product Skills are planned.
+The 0.0.1 source tree includes V3 drawing and scientific source nodes, a Vue sidebar, local storage, equipment and optical trains, a photography library, and a Siril processing bundle. The stdio MCP server provides connection diagnostics, equipment, asset and project operations, and an online canvas and workflow bridge in the trusted local deployment. Knowledge retrieval, user memory, and further product Skills are planned.
 
 ## Development setup
 
@@ -23,7 +23,7 @@ Use Nodes to add or drag registered AstroPhoto nodes onto the native canvas. Use
 Settings to manage storage, equipment and processing software. The UI follows the
 host language and theme. The supported host baseline is ComfyUI 0.46.0 and Frontend 1.59.6.
 Vite builds the Vue extension into `js/main.js` and `js/assets/main.css`.
-Drawing pixels persist in workflow JSON. The complete downstream IMAGE execution path remains to be reverified on a real host; see [development and tests](docs/development/setup-and-testing.md).
+Drawing pixels persist in workflow JSON; execution and verification boundaries are described in [workflow](docs/domains/workflow.md) and [testing](docs/development/testing.md).
 
 Development uses a local uv workspace dependency, so an unpublished MCP version
 does not block installation. To install into ComfyUI's own Python environment,
@@ -43,6 +43,7 @@ Extension source. No runtime services are started automatically.
 ## Development documentation
 
 - [Product requirements and implementation status](docs/product/requirements.md)
+- [Documentation guide and ownership](docs/README.md)
 - [Architecture](docs/architecture/overview.md)
 - [Development and tests](docs/development/setup-and-testing.md)
 - [MCP contract](docs/integrations/mcp.md)

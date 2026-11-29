@@ -1,6 +1,7 @@
 import { computed, defineComponent, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { NodeCard } from '../../api/nodes';
+import Button from '@comfyorg/design-system/button/Button';
+import type { NodeCatalog } from '../../api/nodes';
 import { ApiError } from '../../api/client';
 import type { Resource } from '../../shared/useResource';
 import { SearchField } from '../../shared/SearchField';
@@ -19,7 +20,7 @@ import { localizeNodeCard, nodeCategoryLabel } from '../../i18n/nodeDefinitions'
 
 const sortOrders = ['original', 'alphabetical'] as const;
 
-type Props = { active: boolean; resource: Resource<NodeCard[]>; refresh: () => void; homeActivation?: number };
+type Props = { active: boolean; resource: Resource<NodeCatalog>; refresh: () => void; homeActivation?: number };
 
 export const NodesPage = defineComponent(
     (props: Props) => {
@@ -35,7 +36,7 @@ export const NodesPage = defineComponent(
         const bookmarkError = ref<'bookmark' | 'bookmarkUnverified' | 'bookmarkUnsupported'>();
         let bookmarkRead = 0;
         const feedback = shallowRef<{ error: unknown | null } | null>(null);
-        const nodes = computed(() => props.resource.state === 'ready' ? props.resource.data.map(node => localizeNodeCard(node, locale.value)) : []);
+        const nodes = computed(() => props.resource.state === 'ready' ? props.resource.data.nodes.map(node => localizeNodeCard(node, locale.value)) : []);
         const byId = computed(() => new Map(nodes.value.map(node => [node.id, node])));
         let disposed = false;
         const allows = (id: string) => !disposed && props.active && byId.value.has(id);
@@ -47,8 +48,8 @@ export const NodesPage = defineComponent(
         const drag = attachCanvasDrop(allows, showNodeFeedback);
         onScopeDispose(() => { disposed = true; drag.dispose(); });
         const detailBack = shallowRef<HTMLDivElement | null>(null);
-        const toolbar = shallowRef<HTMLElement | null>(null);
-        let detailTrigger: HTMLButtonElement | undefined;
+        const searchField = shallowRef<{ focus: () => void } | null>(null);
+        let detailTrigger: HTMLElement | undefined;
         let listScroll = 0;
         watch(() => props.homeActivation, () => {
             selected.value = null;
@@ -104,7 +105,7 @@ export const NodesPage = defineComponent(
             },
             { flush: 'sync' },
         );
-        async function selectNode(id: string, trigger: HTMLButtonElement) {
+        async function selectNode(id: string, trigger: HTMLElement) {
             if (!allows(id)) return;
             detailTrigger = trigger;
             selected.value = id;
@@ -116,10 +117,10 @@ export const NodesPage = defineComponent(
             await nextTick();
             if (disposed || !props.active || selected.value) return;
             if (detailTrigger?.isConnected) detailTrigger.focus({ preventScroll: true });
-            else toolbar.value?.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+            else searchField.value?.focus();
             detailTrigger = undefined;
         }
-        async function toggleBookmark(id: string, path: string) {
+        async function toggleBookmark(id: string, path: string, trigger: HTMLElement) {
             if (!allows(id) || bookmarkPending.value) return;
             bookmarkError.value = undefined;
             bookmarkRead++;
@@ -135,6 +136,11 @@ export const NodesPage = defineComponent(
                 bookmarkError.value = notifyHost('error', t(`errors.${code}`)) ? undefined : code;
             } finally {
                 bookmarkPending.value = false;
+                await nextTick();
+                if (!disposed && props.active && document.activeElement === document.body) {
+                    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+                    else searchField.value?.focus();
+                }
             }
         }
 
@@ -144,7 +150,7 @@ export const NodesPage = defineComponent(
             const enabledCategories = categories.filter((category) =>
                 selectedCategories.value.includes(category),
             );
-            const categorySegment = (segment: string) => (segment === 'Assets' ? t('nav.assets') : nodeCategoryLabel(segment, locale.value));
+            const categorySegment = (segment: string) => nodeCategoryLabel(segment, locale.value);
             const categoryLabel = (category: string) =>
                 category
                     .split('/')
@@ -208,8 +214,9 @@ export const NodesPage = defineComponent(
             };
             return (
                 <>
-                    <div class="ap-search-toolbar" ref={toolbar} hidden={resource.state !== 'ready'}>
+                    <div class="ap-search-toolbar" hidden={resource.state !== 'ready'}>
                         <SearchField
+                            ref={searchField}
                             label={t('nodes.search')}
                             clearLabel={t('browse.clear')}
                             onSearch={handleSearch}
@@ -260,25 +267,28 @@ export const NodesPage = defineComponent(
                                 onScroll={event => {
                                     if (active && !detail) listScroll = (event.currentTarget as HTMLElement).scrollTop;
                                 }}>
+                                {resource.data.partial && <p role="status">{t('nodes.partial')}</p>}
                                 <h3 class="ap-bookmarks-heading">{t('nodes.bookmarks')}</h3>
                                 {favoriteNodes.length === 0 ? (
                                     <div class="ap-bookmarks-empty">{t('nodes.noBookmarks')}</div>
                                 ) : (
                                     <NodeTree
                                         entries={buildNodeTree(favoriteNodes)}
+                                        label={t('nodes.bookmarks')}
                                         {...treeActions}
                                     />
                                 )}
-                                {nodes.value.length === 0 ? (
+                                {nodes.value.length === 0 && !resource.data.partial ? (
                                     <p>{t('nodes.empty')}</p>
-                                ) : filtered.length === 0 ? (
+                                ) : nodes.value.length > 0 && filtered.length === 0 ? (
                                     <p>{t('nodes.noResults')}</p>
-                                ) : (
+                                ) : filtered.length > 0 ? (
                                     <NodeTree
                                         entries={entries}
+                                        label={t('nav.nodes')}
                                         {...treeActions}
                                     />
-                                )}
+                                ) : null}
                             </div>
                             {detail && (
                                 <div class="ap-scroll">
@@ -309,7 +319,7 @@ export const NodesPage = defineComponent(
                                     </dl>
                                     <p>{t('nodes.dependencies')}</p>
                                     <p>{t('nodes.helpUnavailable')}</p>
-                                    <button onClick={() => add(detail.id)}>{t('nodes.add')}</button>
+                                    <Button class="ap-native-button" variant="primary" size="md" {...{ type: 'button', onClick: () => add(detail.id) }}>{t('nodes.add')}</Button>
                                 </div>
                             )}
                         </>

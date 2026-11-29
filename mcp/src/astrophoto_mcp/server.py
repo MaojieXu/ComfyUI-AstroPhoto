@@ -8,12 +8,15 @@ from fastmcp import FastMCP
 from fastmcp.skills.provider import SkillsDirectoryProvider
 
 from . import __version__
-from .api.equipment import EquipmentHTTP, direct_url
-from .api.library import LibraryHTTP
+from .api import direct_url
+from .api.equipment import EquipmentHTTP
+from .api.host import HostHTTP
 from .config import resolve_comfy_url
 from .tools.equipment import register_equipment_tools, register_equipment_write_tools
 from .tools.catalog import register_catalog_tools
 from .tools.canvas import register_canvas_tools
+from .tools.node_tuning import register_node_tools
+from .tools.workflow import register_workflow_tools
 from .tools.status import register_status
 from .target import LocalTarget, TargetMiddleware
 from .disclosure import CategoryDisclosure, register_discovery
@@ -62,10 +65,12 @@ def create_server(base_url: str | None = None, *, transport: httpx.AsyncBaseTran
     if isinstance(url, LocalTarget) or direct_url(url):
         read_api = EquipmentHTTP(url, transport)
         register_equipment_tools(server, read_api)
-        register_equipment_write_tools(server, read_api, read_api=read_api)
-        library = LibraryHTTP(url, transport)
-        register_catalog_tools(server, library, read_api)
-        register_canvas_tools(server, library)
+        register_equipment_write_tools(server, read_api)
+        host = HostHTTP(url, transport)
+        register_catalog_tools(server, host, read_api)
+        dispatch, select = register_canvas_tools(server, host)
+        register_workflow_tools(server, host, dispatch, select)
+        register_node_tools(server, host, dispatch)
     # Only package-owned business skills can be served. Never discover .agents/
     # or user home directories. The official provider validates each skill and
     # fails startup for invalid content.

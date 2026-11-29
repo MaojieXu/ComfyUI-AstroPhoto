@@ -1,11 +1,19 @@
 import asyncio
 import json
 import warnings
+import pytest
 
 from fastmcp import Client, FastMCP
 from pydantic.json_schema import PydanticJsonSchemaWarning
 
 from astrophoto_mcp.tools.equipment import register_equipment_tools, register_equipment_write_tools
+
+
+@pytest.fixture(autouse=True)
+def bind_fake_target(monkeypatch):
+    async def target(_api):
+        return ['http://127.0.0.1:8188', 'instance-1']
+    monkeypatch.setattr('astrophoto_mcp.tools.equipment.target_binding', target)
 
 
 class FakeAPI:
@@ -38,6 +46,95 @@ class FakeAPI:
         return self.item
 
 
+def test_equipment_resolution_pins_list_and_detail_to_instance():
+    from astrophoto_mcp.tools.equipment import resolve
+
+    class TrackingAPI(FakeAPI):
+        def __init__(self):
+            super().__init__()
+            self.seen = []
+        async def get(self, path, kind, **kwargs):
+            self.seen.append((path, kwargs.get('expected_instance')))
+            return await super().get(path, kind, **kwargs)
+
+    async def exercise():
+        api = TrackingAPI()
+        assert (await resolve(api, 'equipment', 'Camera', expected_instance='instance-1'))['id'] == api.item['id']
+        assert api.seen == [('equipment', 'instance-1'), ('equipment/' + api.item['id'], 'instance-1')]
+    asyncio.run(exercise())
+
+
+def test_equipment_update_stops_if_instance_changes_before_detail():
+    from fastmcp.exceptions import ToolError
+    class SwitchedAPI(FakeAPI):
+        async def get(self, path, kind, **kwargs):
+            assert kwargs['expected_instance'] == 'instance-1'
+            if path.startswith('equipment/'):
+                raise ToolError('TARGET_INSTANCE_MISMATCH: changed')
+            return await super().get(path, kind, **kwargs)
+        async def request(self, *_args, **_kwargs):
+            pytest.fail('must not write after target change')
+    async def exercise():
+        server = FastMCP('test')
+        register_equipment_write_tools(server, SwitchedAPI())
+        async with Client(server) as client:
+            result = await client.call_tool('equipment_update', {'name': 'Camera', 'new_name': 'New'}, raise_on_error=False)
+            assert result.is_error and 'TARGET_INSTANCE_MISMATCH' in result.content[0].text
+    asyncio.run(exercise())
+
+
+def test_train_creation_pins_member_resolution_and_write():
+    class TrackingAPI(FakeAPI):
+        def __init__(self):
+            super().__init__()
+            self.seen = []
+        async def get(self, path, kind, **kwargs):
+            self.seen.append((path, kwargs.get('expected_instance')))
+            return await super().get(path, kind, **kwargs)
+        async def request(self, method, path, kind, *, body=None, **kwargs):
+            self.seen.append((path, kwargs.get('expected_instance')))
+            return await super().request(method, path, kind, body=body, **kwargs)
+    async def exercise():
+        api = TrackingAPI()
+        server = FastMCP('test')
+        register_equipment_write_tools(server, api)
+        async with Client(server) as client:
+            await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
+        assert api.seen == [('equipment', 'instance-1'), ('equipment/' + api.item['id'], 'instance-1'),
+                            ('optical-trains', 'instance-1')]
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(('change', 'expected'), [
+    ({'id': '22222222-2222-4222-8222-222222222222'}, 'INVALID_RESPONSE'),
+    ({'equipment_type': 'filter'}, 'INVALID_RESPONSE'),
+    ({'name': 'Renamed'}, 'VERSION_CONFLICT'),
+])
+def test_equipment_resolution_rejects_changed_detail(change, expected):
+    from fastmcp.exceptions import ToolError
+    from astrophoto_mcp.tools.equipment import resolve
+
+    class ChangedAPI(FakeAPI):
+        async def get(self, path, kind, **kwargs):
+            result = await super().get(path, kind, **kwargs)
+            return {**result, **change} if path.startswith('equipment/') else result
+    with pytest.raises(ToolError, match=expected):
+        asyncio.run(resolve(ChangedAPI(), 'equipment', 'Camera'))
+
+
+def test_equipment_resolution_rejects_nonconsecutive_cursor_cycle():
+    from fastmcp.exceptions import ToolError
+    from astrophoto_mcp.tools.equipment import resolve
+
+    class CyclicAPI:
+        def __init__(self):
+            self.pages = iter(['first', 'second', 'first'])
+        async def get(self, _path, _kind, **_kwargs):
+            return {'items': [], 'next': next(self.pages), 'total': 0}
+    with pytest.raises(ToolError, match='INVALID_RESPONSE: repeated pagination cursor'):
+        asyncio.run(resolve(CyclicAPI(), 'equipment', 'Camera'))
+
+
 def test_schema_and_optional_update():
     async def exercise():
         api = FakeAPI()
@@ -45,7 +142,7 @@ def test_schema_and_optional_update():
             warnings.simplefilter('error', PydanticJsonSchemaWarning)
             server = FastMCP('test')
             register_equipment_tools(server, api)
-            register_equipment_write_tools(server, api, read_api=api)
+            register_equipment_write_tools(server, api)
             async with Client(server) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
                 schema = tools['equipment_create'].input_schema

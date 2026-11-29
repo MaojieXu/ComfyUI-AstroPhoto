@@ -18,7 +18,7 @@ from sqlalchemy.dialects.sqlite import dialect
 
 from ..core.config import sync_directory
 from ..core.errors import StorageError
-from ..storage.manager import rename_noreplace
+from ..storage.paths import rename_noreplace
 from ..storage.paths import checked_path
 from . import catalog_models, library_models  # noqa: F401 - register the asset schema
 from .equipment_models import TRIGGERS

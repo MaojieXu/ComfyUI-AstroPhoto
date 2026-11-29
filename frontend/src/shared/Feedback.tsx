@@ -1,5 +1,6 @@
 import { defineComponent, watch } from 'vue';
 import Button from '@comfyorg/design-system/button/Button';
+import Message from '@comfyorg/design-system/message/Message';
 import { notifyHost } from '../host/notify';
 import { useI18n } from 'vue-i18n';
 import { ApiError } from '../api/client';
@@ -18,7 +19,7 @@ export const Feedback = defineComponent(
             const { error, retry } = props;
             const code = error instanceof ApiError ? error.code : 'canvas';
             return (
-                <div role="alert">
+                <Message severity="error">
                     <p>
                         {t(
                             `errors.${code}`,
@@ -27,7 +28,7 @@ export const Feedback = defineComponent(
                         )}
                     </p>
                     {retry && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: retry }}>{t('actions.retry')}</Button>}
-                </div>
+                </Message>
             );
         };
     },

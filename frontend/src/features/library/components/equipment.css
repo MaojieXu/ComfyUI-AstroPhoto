@@ -67,3 +67,4 @@
 .astrophoto-ui .ap-detail-card { border: 1px solid var(--ap-border); border-radius: 8px; padding: 12px; margin: 8px 0; background: var(--ap-surface); }
 .astrophoto-ui .ap-detail-card h2 { margin: 0 0 4px; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-detail-card p { margin: 8px 0 0; }
+.astrophoto-ui .ap-equipment-related { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; }

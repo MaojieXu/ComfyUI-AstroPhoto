@@ -18,6 +18,375 @@ BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
 AGENT = {"X-AstroPhoto-Agent": "1"}
 
 
+def test_asset_availability_does_not_mask_internal_storage_errors(tmp_path, monkeypatch):
+    from astrophoto.core.errors import StorageError
+    from astrophoto.database.models import Asset
+
+    source = tmp_path / "source.fit"
+    source.write_bytes(b"test")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            asset_id = str(uuid4())
+            with storage.db.session(transaction="write") as session:
+                session.add(Asset(id=asset_id, name=source.name, size_bytes=4, mtime_ns=0))
+                session.flush()
+                session.add(AssetLocation(id=str(uuid4()), asset_id=asset_id, storage_mode="external_reference",
+                                          external_path=str(source), external_key=str(source)))
+            assert (await request(client, "GET", "/library/assets", 200))["items"][0]["available"] is True
+
+            def fail(_path):
+                raise StorageError("INTERNAL_STORAGE_ERROR")
+
+            monkeypatch.setattr("astrophoto.assets.library.source_stat", fail)
+            error = await request(client, "GET", "/library/assets", 500)
+            assert error["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+            assert error["request_id"]
+
+    asyncio.run(exercise())
+
+
+def test_project_cycle_reports_recovery_without_deleting_nodes(tmp_path):
+    from astrophoto.database.catalog_models import ProjectNode
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            project = await request(client, "POST", "/catalog/projects", 201, {"name": "Project"})
+            path = "/catalog/projects/" + project["id"]
+            first = await request(client, "POST", path + "/nodes", 201, {"kind": "folder", "name": "First"})
+            second = await request(client, "POST", path + "/nodes", 201,
+                                   {"kind": "folder", "name": "Second", "parent_id": first["id"]})
+            with storage.db.session(transaction="write") as session:
+                session.get(ProjectNode, first["id"]).parent_id = second["id"]
+            for method, target, payload in (
+                ("GET", path, None),
+                ("GET", path + "?path=/&view=descendants", None),
+                ("POST", path + "/nodes", {"kind": "folder", "name": "Third", "parent_id": first["id"]}),
+                ("DELETE", path + "/nodes/" + first["id"], {}),
+                ("DELETE", path, {}),
+            ):
+                result = await request(client, method, target, 409, payload)
+                assert result["error"]["code"] == "RECOVERY_REQUIRED"
+            with storage.db.session(transaction="read") as session:
+                assert session.get(ProjectNode, first["id"]) is not None
+                assert session.get(ProjectNode, second["id"]) is not None
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("exception", "status", "code"), [
+    (PermissionError, 422, "SOURCE_UNREADABLE"), (FileNotFoundError, 404, "SOURCE_NOT_FOUND"),
+])
+def test_source_folder_read_failure_is_not_reported_as_writable_storage_failure(tmp_path, monkeypatch, exception, status, code):
+    import os
+
+    root = tmp_path / "captures"
+    blocked = root / "blocked"
+    blocked.mkdir(parents=True)
+    scandir = os.scandir
+
+    def denied(path):
+        if Path(path) == blocked:
+            raise exception("private inaccessible directory")
+        return scandir(path)
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "scandir", denied)
+                result = await request(client, "POST", "/catalog/source-folder", status, {"path": str(root)})
+            assert result["error"]["code"] == code
+            assert "private inaccessible directory" not in str(result)
+
+    asyncio.run(exercise())
+
+
+def test_source_folder_rejects_unauthorized_subdirectory(tmp_path, monkeypatch):
+    from astrophoto.core.errors import StorageError
+
+    root = tmp_path / "captures"
+    blocked = root / "blocked"
+    blocked.mkdir(parents=True)
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            validate = storage.imports.validate_selected_source_path
+            def reject(path):
+                if Path(path) == blocked:
+                    raise StorageError("SOURCE_NOT_AUTHORIZED")
+                return validate(path)
+            monkeypatch.setattr(storage.imports, "validate_selected_source_path", reject)
+            result = await request(client, "POST", "/catalog/source-folder", 403, {"path": str(root)})
+            assert result["error"]["code"] == "SOURCE_NOT_AUTHORIZED"
+            assert "names" not in result
+
+    asyncio.run(exercise())
+
+
+def test_import_preview_propagates_internal_source_error(tmp_path, monkeypatch):
+    from astrophoto.core.errors import StorageError
+
+    root = tmp_path / "captures"
+    root.mkdir()
+    file = root / "frame.fit"
+    file.write_bytes(b"data")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            validate = storage.imports.validate_selected_source_path
+            def fail(path):
+                if Path(path) == file:
+                    raise StorageError("INTERNAL_STORAGE_ERROR")
+                return validate(path)
+            monkeypatch.setattr(storage.imports, "validate_selected_source_path", fail)
+            result = await request(client, "POST", "/assets/import/preview", 500,
+                                   {"sources": [str(root)], "import_mode_override": "reference"})
+            assert result["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+            assert "file_count" not in result
+    asyncio.run(exercise())
+
+
+def test_catalog_and_project_lists_reject_unknown_sort(tmp_path):
+    async def exercise():
+        async with library_client(tmp_path) as (client, _storage):
+            for path in ("/catalog/assets?sort=newest", "/catalog/projects?sort=newest"):
+                result = await request(client, "GET", path, 422)
+                assert result["error"]["code"] == "INVALID_REQUEST"
+            project = await request(client, "POST", "/catalog/projects", 201, {"name": "Project"})
+            path = "/catalog/projects/" + project["id"] + "?path=/&view=descendants"
+            for sort in ("newest", "name_desc"):
+                result = await request(client, "GET", path + "&sort=" + sort, 422)
+                assert result["error"]["code"] == "INVALID_REQUEST"
+            assert (await request(client, "GET", path + "&sort=name_asc", 200))["items"] == []
+            children = "/catalog/projects/" + project["id"] + "?path=/&view=children"
+            for sort in ("created_desc", "updated_desc"):
+                result = await request(client, "GET", children + "&sort=" + sort, 422)
+                assert result["error"]["code"] == "INVALID_REQUEST"
+            assert (await request(client, "GET", children + "&sort=name_desc", 200))["items"] == []
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("corruption", [{"role": []}, {"role": "master_frame"}])
+def test_corrupt_image_attributes_report_recovery_required_in_catalog(tmp_path, corruption):
+    from astrophoto.database.library_models import AssetAttributes
+
+    source = tmp_path / "result.fit"
+    source.write_bytes(b"test")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "name": "Result", "asset_type": "image_result",
+            })
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            with storage.db.session(transaction="write") as session:
+                attrs = session.get(AssetAttributes, row["id"])
+                attrs.attributes = {**attrs.attributes, **corruption}
+            error = await request(client, "GET", "/catalog/image_result", 409)
+            assert error["error"]["code"] == "RECOVERY_REQUIRED"
+            detail = await request(client, "GET", "/catalog/image_result/" + row["id"], 409)
+            assert detail["error"]["code"] == "RECOVERY_REQUIRED"
+            assert source.read_bytes() == b"test"
+
+    asyncio.run(exercise())
+
+
+def test_corrupt_catalog_dates_cannot_override_resource_identity(tmp_path):
+    from astrophoto.database.library_models import LibraryRecord
+
+    source = tmp_path / "result.fit"
+    source.write_bytes(b"test")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "name": "Result", "asset_type": "image_result",
+            })
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            with storage.db.session(transaction="write") as session:
+                dates = session.get(LibraryRecord, "catalog_dates_" + row["id"])
+                dates.data = {**dates.data, "id": str(uuid4()), "name": "Wrong name"}
+            for path in ("/catalog/image_result", "/catalog/image_result/" + row["id"]):
+                error = await request(client, "GET", path, 409)
+                assert error["error"]["code"] == "RECOVERY_REQUIRED"
+            error = await request(client, "PATCH", "/catalog/image_result/" + row["id"], 409,
+                                  {"revision": row["revision"], "name": "Should roll back"})
+            assert error["error"]["code"] == "RECOVERY_REQUIRED"
+            with storage.db.session() as session:
+                from astrophoto.database.catalog_models import ImageResult
+                assert session.get(ImageResult, row["id"]).name == "Result"
+            assert source.read_bytes() == b"test"
+    asyncio.run(exercise())
+
+
+def test_missing_catalog_dates_are_not_recreated_on_update(tmp_path):
+    from astrophoto.database.library_models import LibraryRecord
+
+    source = tmp_path / "result.fit"
+    source.write_bytes(b"test")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "name": "Result", "asset_type": "image_result",
+            })
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            key = "catalog_dates_" + row["id"]
+            with storage.db.session(transaction="write") as session:
+                session.delete(session.get(LibraryRecord, key))
+            for path in ("/catalog/image_result", "/catalog/image_result/" + row["id"]):
+                error = await request(client, "GET", path, 409)
+                assert error["error"]["code"] == "RECOVERY_REQUIRED"
+            error = await request(client, "PATCH", "/catalog/image_result/" + row["id"], 409,
+                                  {"revision": row["revision"], "name": "Should roll back"})
+            assert error["error"]["code"] == "RECOVERY_REQUIRED"
+            with storage.db.session() as session:
+                assert session.get(LibraryRecord, key) is None
+    asyncio.run(exercise())
+
+
+def test_managed_rename_rejects_missing_dates_before_moving_files(tmp_path):
+    from astrophoto.database.library_models import LibraryRecord
+
+    source = tmp_path / "result.fit"
+    source.write_bytes(b"test")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            storage.update_settings(0, imports="copy")
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "name": "Result", "asset_type": "image_result",
+            })
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            managed = storage.assets.resolve_asset(row["id"])
+            with storage.db.session(transaction="write") as session:
+                session.delete(session.get(LibraryRecord, "catalog_dates_" + row["id"]))
+            failure = await request(client, "PATCH", "/catalog/image_result/" + row["id"], 409,
+                                    {"revision": row["revision"], "name": "Renamed"})
+            assert failure["error"]["code"] == "RECOVERY_REQUIRED"
+            assert storage.assets.resolve_asset(row["id"]) == managed
+            assert managed.read_bytes() == source.read_bytes() == b"test"
+            assert not list((storage.root / "runtime").glob("catalog-rename-*.json"))
+    asyncio.run(exercise())
+
+
+def test_library_numeric_filters_validate_before_matching_and_support_unknown(tmp_path):
+    from astrophoto.database.library_models import AssetAttributes
+    from astrophoto.database.models import Asset
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            for invalid in ("bad", "nan", "inf", "-inf", "1e999"):
+                body = await request(client, "GET", "/library/assets?exposure=" + invalid, 422)
+                assert body["error"]["code"] == "INVALID_REQUEST"
+
+            known, missing = str(uuid4()), str(uuid4())
+            with storage.db.session(transaction="write") as session:
+                for ident, name in ((known, "known.fit"), (missing, "missing.fit")):
+                    path = tmp_path / name
+                    path.write_bytes(b"test")
+                    session.add(Asset(id=ident, name=name, size_bytes=4, mtime_ns=0))
+                    session.flush()
+                    session.add(AssetLocation(id=str(uuid4()), asset_id=ident, storage_mode="external_reference",
+                                              external_path=str(path), external_key=str(path)))
+                session.add(AssetAttributes(asset_id=known, attributes={"exposure": 1.5}))
+                session.add(AssetAttributes(asset_id=missing, attributes={}))
+
+            exact = await request(client, "GET", "/library/assets?exposure=1.5", 200)
+            assert [item["id"] for item in exact["items"]] == [known]
+            unknown = await request(client, "GET", "/library/assets?exposure=unknown", 200)
+            assert [item["id"] for item in unknown["items"]] == [missing]
+            body = await request(client, "GET", "/library/assets?q=does-not-exist&exposure=bad", 422)
+            assert body["error"]["code"] == "INVALID_REQUEST"
+
+    asyncio.run(exercise())
+
+
+def test_agent_import_reports_durable_task_if_scheduling_fails(tmp_path, monkeypatch):
+    source = tmp_path / "sample.fit"
+    source.write_bytes(b"sample")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            def fail_submit(_operation_id):
+                raise RuntimeError("private scheduler error")
+
+            monkeypatch.setattr(storage.operations, "submit", fail_submit)
+            response = await client.post(BASE + "/library/catalog-import", headers=AGENT, json={
+                "sources": [str(source)], "catalog": {"kind": "image_result", "name": "Sample"},
+            })
+            assert response.status == 503
+            body = await response.json()
+            assert body["error"]["code"] == "IMPORT_SCHEDULING_FAILED"
+            details = body["error"]["details"]
+            assert details["task"] == "IMP-" + details["operation_id"].replace("-", "")[:8].upper()
+            assert "private scheduler error" not in str(body)
+            status = await request(client, "GET", "/library/catalog-import/" + details["task"], 200, headers=AGENT)
+            assert status["operation_id"] == details["operation_id"] and status["phase"] == "queued"
+            assert status["error"]["code"] == "IMPORT_SCHEDULING_FAILED"
+            storage.operations.advance(details["operation_id"], phase="cancelled")
+
+    asyncio.run(exercise())
+
+
+def test_agent_import_preserves_receipt_if_recording_scheduling_error_also_fails(tmp_path, monkeypatch, caplog):
+    source = tmp_path / "sample.fit"
+    source.write_bytes(b"sample")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            def fail_submit(_operation_id):
+                raise RuntimeError("scheduler stopped")
+
+            def fail_record(*_args, **_kwargs):
+                raise RuntimeError("cannot write failure state")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.operations, "submit", fail_submit)
+                patch.setattr(storage.operations, "advance", fail_record)
+                response = await client.post(BASE + "/library/catalog-import", headers=AGENT, json={
+                    "sources": [str(source)], "catalog": {"kind": "image_result", "name": "Sample"},
+                })
+            assert response.status == 503
+            body = await response.json()
+            details = body["error"]["details"]
+            assert body["error"]["code"] == "IMPORT_SCHEDULING_FAILED"
+            assert "cannot write failure state" in caplog.text
+            status = await request(client, "GET", "/library/catalog-import/" + details["task"], 200, headers=AGENT)
+            assert status["operation_id"] == details["operation_id"]
+            storage.operations.advance(details["operation_id"], phase="cancelled")
+
+    asyncio.run(exercise())
+
+
+def test_unscheduled_import_is_reconciled_on_next_storage_start(tmp_path, monkeypatch):
+    from astrophoto.database.library_models import LibraryRecord
+    from astrophoto.storage.runtime import StorageRuntime
+
+    source = tmp_path / "sample.fit"
+    source.write_bytes(b"sample")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            def fail_submit(_operation_id):
+                raise RuntimeError("scheduler stopped")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.operations, "submit", fail_submit)
+                response = await client.post(BASE + "/library/catalog-import", headers=AGENT, json={
+                    "sources": [str(source)], "catalog": {"kind": "image_result", "name": "Sample"},
+                })
+            details = (await response.json())["error"]["details"]
+            storage.close(startup_failure=True)
+            restarted = StorageRuntime.initialize(storage.root, {})
+            try:
+                status = restarted.operations.status(details["operation_id"], "import")
+                assert status["phase"] == "cancelled" and status["error"]["code"] == "IMPORT_SESSION_ENDED"
+                with restarted.db.session(transaction="read") as session:
+                    assert session.get(LibraryRecord, details["task"]).data["operation_id"] == details["operation_id"]
+            finally:
+                restarted.close()
+
+    asyncio.run(exercise())
+
+
 def test_mcp_local_equipment_and_catalog_without_tokens(tmp_path, monkeypatch):
     from fastmcp import Client
     from astrophoto_mcp.server import create_server
@@ -134,6 +503,54 @@ def test_changing_collection_type_detaches_incompatible_calibration(tmp_path):
     asyncio.run(exercise())
 
 
+def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_path):
+    from astrophoto.assets import catalog
+    from astrophoto.core.errors import StorageError
+    from astrophoto.database.catalog_models import CalibrationBinding, SubframeCollection
+    from astrophoto.database.library_models import AssetAttributes
+
+    frame, dark = tmp_path / "frame.fit", tmp_path / "dark.fit"
+    frame.write_bytes(b"frame")
+    dark.write_bytes(b"dark")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            await import_items(client, sources=[str(dark)], catalog={
+                "kind": "calibration_master", "master_type": "dark", "name": "Dark",
+            })
+            master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
+            receipt = await import_items(client, sources=[str(frame)], catalog={
+                "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "master_ids": [master["id"]],
+            })
+            group_id = receipt["collection_id"]
+            detail = await request(client, "GET", "/catalog/subframe_collection/" + group_id, 200)
+            member_id = detail["subframes"][0]["id"]
+            with storage.db.session(transaction="read") as session:
+                assert catalog.assign_masters(session, group_id, [], preview=True) == {"items": []}
+                assert session.scalar(select(CalibrationBinding).where(CalibrationBinding.collection_id == group_id)) is not None
+            with storage.db.session(transaction="read") as session:
+                with pytest.raises(StorageError, match="INVALID_REQUEST"):
+                    catalog.assign_masters(session, group_id, [], preview="yes")
+            with pytest.raises(StorageError, match="INVALID_REQUEST"):
+                with storage.db.session(transaction="write") as session:
+                    row = session.get(SubframeCollection, group_id)
+                    catalog.update_collection_capture(session, row, {"frame_type": "bias", "gain": "invalid"})
+            with storage.db.session(transaction="read") as session:
+                assert session.get(SubframeCollection, group_id).frame_type == "light"
+                assert session.scalar(select(CalibrationBinding).where(CalibrationBinding.collection_id == group_id)) is not None
+            with storage.db.session(transaction="write") as session:
+                row = session.get(SubframeCollection, group_id)
+                catalog.update_collection_capture(session, row, {"frame_type": "bias", "calibration_state": "uncalibrated", "gain": 42})
+            with storage.db.session(transaction="read") as session:
+                row = session.get(SubframeCollection, group_id)
+                attrs = session.get(AssetAttributes, member_id)
+                assert (row.frame_type, row.calibration_state, row.gain) == ("bias", "uncalibrated", 42)
+                assert attrs.attributes["usage"] == "bias" and attrs.attributes["calibration_state"] == "uncalibrated"
+                assert session.scalar(select(CalibrationBinding).where(CalibrationBinding.collection_id == group_id)) is None
+
+    asyncio.run(exercise())
+
+
 def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
     from fastmcp import Client
 
@@ -236,6 +653,32 @@ def test_direct_calibration_camera_unlinked_on_equipment_deletion(tmp_path):
     asyncio.run(exercise())
 
 
+def test_mcp_master_explicit_unknown_camera_does_not_inherit_train_camera(tmp_path):
+    from fastmcp import Client
+    from astrophoto_mcp.server import create_server
+
+    source = tmp_path / "master.fit"
+    source.write_bytes(b"original")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, _storage):
+            camera = await request(client, "POST", "/equipment", 201,
+                                   {"equipment_type": "camera", "name": "Camera", "product_name": "Camera"})
+            train = await request(client, "POST", "/optical-trains", 201,
+                                  {"name": "Train", "camera_id": camera["id"]})
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "calibration_master", "master_type": "dark", "name": "Unknown camera",
+                "equipment_train_id": train["id"], "camera_id": None,
+            })
+            row, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
+            assert row["camera_snapshot"] is None and row["equipment_snapshot"]["components"]
+            async with Client(create_server(f"http://127.0.0.1:{client.server.port}")) as agent:
+                result = (await agent.call_tool("library_get", {"name": "Unknown camera"})).data
+                assert "camera" not in result
+                assert result["equipment_group"] == "Train"
+    asyncio.run(exercise())
+
+
 def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
     async def exercise():
         fixtures = {}
@@ -316,6 +759,7 @@ def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
     from sqlalchemy import event, func, insert
 
     from astrophoto.api.catalog import remove_collection
+    from astrophoto.assets.catalog import touch_dates
     from astrophoto.core.errors import StorageError
     from astrophoto.database.catalog_models import Subframe, SubframeCollection
     from astrophoto.database.library_models import AssetAttributes
@@ -334,6 +778,7 @@ def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
                     "id": collection_id, "name": "Large", "frame_type": "light",
                     "calibration_state": "unknown", "created_at_utc": "now", "updated_at_utc": "now",
                 }])
+                touch_dates(session, collection_id, created=True)
                 session.execute(insert(Asset), [
                     {"id": key, "name": source.name, "size_bytes": 8, "mtime_ns": 0} for key in [*members, survivor]
                 ])
@@ -396,6 +841,26 @@ def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
                 assert attrs.attributes == {"source_asset_id": None, "calibration_source_asset_id": None, "role": "processed"}
                 assert attrs.revision == 2
             assert source.read_bytes() == b"original"
+
+    asyncio.run(exercise())
+
+
+def test_project_node_cannot_be_modified_or_removed_through_another_project(tmp_path):
+    async def exercise():
+        async with library_client(tmp_path) as (client, _):
+            first = await request(client, "POST", "/catalog/projects", 201, {"name": "First"})
+            second = await request(client, "POST", "/catalog/projects", 201, {"name": "Second"})
+            first_path = "/catalog/projects/" + first["id"]
+            second_path = "/catalog/projects/" + second["id"]
+            node = await request(client, "POST", first_path + "/nodes", 201, {"kind": "folder", "name": "Owned"})
+            for revision in (node["revision"], 999):
+                rejected = await request(client, "PATCH", second_path + "/nodes/" + node["id"], 404,
+                                         {"name": "Wrong", "revision": revision})
+                assert rejected["error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+            rejected = await request(client, "DELETE", second_path + "/nodes/" + node["id"], 422, {})
+            assert rejected["error"]["code"] == "INVALID_LIBRARY_REFERENCE"
+            tree = await request(client, "GET", first_path, 200)
+            assert [(item["id"], item["name"]) for item in tree["items"]] == [(node["id"], "Owned")]
 
     asyncio.run(exercise())
 
@@ -472,6 +937,33 @@ def test_missing_import_submission_receipt_can_be_recovered_after_restart(tmp_pa
             operations = await request(client, "GET", "/storage/operations", 200)
             assert [row["operation_id"] for row in operations["operations"] if row["kind"] == "import"] == [replay["operation_id"]]
             assert source.read_bytes() == b"original"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('missing', ['catalog', 'workspace_id'])
+def test_import_does_not_replace_missing_preview_data(tmp_path, missing):
+    from astrophoto.database.library_models import LibraryRecord
+
+    source = tmp_path / 'source.fit'
+    source.write_bytes(b'original')
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            settings = await request(client, 'GET', '/storage', 200)
+            revision = storage.update_settings(settings['imports']['revision'], imports='copy')['revision']
+            payload = {'sources': [str(source)], 'settings_revision': revision,
+                       'catalog': {'kind': 'image_result', 'name': 'Preview'}}
+            preview = await request(client, 'POST', '/assets/import/preview', 200, payload)
+            with storage.db.session(transaction='write') as session:
+                row = session.get(LibraryRecord, preview['preview_id'])
+                row.data = {key: value for key, value in row.data.items() if key != missing}
+            response = await request(client, 'POST', '/assets/import', 500, {
+                **payload, 'preview_id': preview['preview_id'], 'idempotency_key': str(uuid4()),
+            })
+            assert response['error']['code'] == 'INTERNAL_STORAGE_ERROR'
+            assert storage.operations.recent() == []
+            assert source.read_bytes() == b'original'
 
     asyncio.run(exercise())
 
@@ -792,6 +1284,15 @@ def test_ordinary_master_capture_source_and_type_changes(tmp_path):
             master, = (await request(client, 'GET', '/catalog/image_result', 200))['items']
             assert master['gain'] == 100 and master['offset'] == 0 and master['source_collection_id'] == group_id
             assert master['source_collection_name'] == 'Lights'
+            for invalid_source in ('', False, 0, [], {}):
+                rejected = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 422,
+                                         {'revision': master['revision'], 'source_collection_id': invalid_source})
+                assert rejected['error']['code'] == 'INVALID_REQUEST'
+            rejected = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 422,
+                                     {'revision': master['revision'], 'source_collection_id': '', 'master_type': 'flat'})
+            assert rejected['error']['code'] == 'INVALID_REQUEST'
+            unchanged = await request(client, 'GET', '/catalog/image_result/' + master['id'], 200)
+            assert unchanged['source_collection_id'] == group_id and unchanged['revision'] == master['revision']
             group_path = '/catalog/subframe_collection/' + group_id
             impact = await request(client, 'GET', group_path + '/deletion-impact', 200)
             assert impact['sources']
@@ -814,6 +1315,34 @@ def test_ordinary_master_capture_source_and_type_changes(tmp_path):
     asyncio.run(exercise())
 
 
+def test_collection_type_change_rejects_missing_linked_image_attributes(tmp_path):
+    from astrophoto.database.library_models import AssetAttributes
+
+    frame = tmp_path / 'light.fit'
+    master_file = tmp_path / 'master.fit'
+    frame.write_bytes(b'frame')
+    master_file.write_bytes(b'master')
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            receipt = await import_items(client, sources=[str(frame)], catalog={
+                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light',
+            })
+            await import_items(client, sources=[str(master_file)], catalog={
+                'kind': 'image_result', 'asset_type': 'master_frame', 'master_type': 'light',
+                'name': 'Light Master', 'source_collection_id': receipt['collection_id'],
+            })
+            master, = (await request(client, 'GET', '/catalog/image_result', 200))['items']
+            with storage.db.session(transaction='write') as session:
+                session.delete(session.get(AssetAttributes, master['id']))
+            group_path = '/catalog/subframe_collection/' + receipt['collection_id']
+            failure = await request(client, 'PATCH', group_path, 409, {'revision': 1, 'frame_type': 'dark'})
+            assert failure['error']['code'] == 'RECOVERY_REQUIRED'
+            assert (await request(client, 'GET', group_path, 200))['frame_type'] == 'light'
+
+    asyncio.run(exercise())
+
+
 def test_calibration_master_can_change_purpose(tmp_path):
     async def exercise():
         source = tmp_path / 'dark.fit'
@@ -823,6 +1352,10 @@ def test_calibration_master_can_change_purpose(tmp_path):
                 'kind': 'calibration_master', 'name': 'Old Dark', 'master_type': 'dark',
             })
             master, = (await request(client, 'GET', '/catalog/calibration_master', 200))['items']
+            for invalid_source in ('', False, 0, [], {}):
+                rejected = await request(client, 'PATCH', '/catalog/calibration_master/' + master['id'], 422,
+                                         {'revision': master['revision'], 'source_collection_id': invalid_source})
+                assert rejected['error']['code'] == 'INVALID_REQUEST'
             edited = await request(client, 'PATCH', '/catalog/calibration_master/' + master['id'], 200, {
                 'revision': master['revision'], 'master_type': 'light',
             })
@@ -831,7 +1364,31 @@ def test_calibration_master_can_change_purpose(tmp_path):
     asyncio.run(exercise())
 
 
-def test_reference_subframe_group_imports_selected_files_from_multiple_folders(tmp_path):
+def test_catalog_domain_update_converts_master_without_http_request(tmp_path):
+    from astrophoto.assets import catalog
+    from astrophoto.assets.managed_rename import catalog_edit
+
+    source = tmp_path / "dark.fit"
+    source.write_bytes(b"master")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "calibration_master", "name": "Old Dark", "master_type": "dark",
+            })
+            master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
+            body = {"revision": master["revision"], "master_type": "light"}
+            with catalog_edit(storage, False) as (session, rename_directories):
+                edited = catalog.update_resource(storage, session, "calibration_master", master["id"], body, rename_directories)
+            assert body == {"revision": master["revision"], "master_type": "light"}
+            assert edited["master_type"] == "light"
+            assert not (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
+            assert (await request(client, "GET", "/catalog/image_result/" + master["id"], 200))["master_type"] == "light"
+
+    asyncio.run(exercise())
+
+
+def test_reference_subframe_group_stores_one_folder_and_frame_names(tmp_path):
     async def exercise():
         first = tmp_path / 'first'
         second = tmp_path / 'second'
@@ -839,12 +1396,18 @@ def test_reference_subframe_group_imports_selected_files_from_multiple_folders(t
         second.mkdir()
         for path in (first / 'keep.fit', first / 'removed.fit', second / 'also.fit'):
             path.write_bytes(b'frame')
-        async with library_client(tmp_path) as (client, _storage):
-            receipt = await import_items(client, sources=[str(first / 'keep.fit'), str(second / 'also.fit')],
-                                         catalog={'kind': 'subframe_collection', 'name': 'Combined'})
+        async with library_client(tmp_path) as (client, storage):
+            receipt = await import_items(client, sources=[str(first)],
+                                         catalog={'kind': 'subframe_collection', 'name': 'Reference'})
             group = await request(client, 'GET', '/catalog/subframe_collection/' + receipt['collection_id'], 200)
-            assert {item['file_name'] for item in group['subframes']} == {'keep.fit', 'also.fit'}
-            assert (first / 'removed.fit').read_bytes() == b'frame'
+            assert {item['file_name'] for item in group['subframes']} == {'keep.fit', 'removed.fit'}
+            (first / 'extra.fit').write_bytes(b'extra')
+            for item in group['subframes']:
+                with storage.db.session() as session:
+                    row = storage.assets._location(session, item['id'])
+                    assert row.external_path is None and row.external_key is None
+                    assert row.external_collection_id == group['id']
+                assert storage.assets.resolve_asset(item['id']) == first / item['file_name']
     asyncio.run(exercise())
 
 
@@ -854,7 +1417,7 @@ def test_reference_image_result_categories_are_separate(tmp_path):
         result = tmp_path / 'processed.fit'
         master.write_bytes(b'master')
         result.write_bytes(b'result')
-        async with library_client(tmp_path) as (client, _storage):
+        async with library_client(tmp_path) as (client, storage):
             for source, category in ((master, 'master_frame'), (result, 'image_result')):
                 await import_items(client, sources=[str(source)], catalog={
                     'kind': 'image_result', 'name': source.stem, 'asset_type': category,
@@ -863,6 +1426,39 @@ def test_reference_image_result_categories_are_separate(tmp_path):
             results = await request(client, 'GET', '/library/assets?role=processed', 200)
             assert [row['name'] for row in masters['items']] == ['stack']
             assert [row['name'] for row in results['items']] == ['processed']
+            for row in (masters['items'][0], results['items'][0]):
+                if row['name'] == 'processed':
+                    before = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
+                    await request(client, 'PATCH', f"/library/assets/{row['id']}", 200,
+                                  {'attributes': {'role': 'master_frame'}})
+                detail = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
+                assert detail['master_type'] == 'unknown'
+                if row['name'] == 'processed':
+                    assert detail['revision'] == before['revision'] + 1
+                    stale = await request(client, 'PATCH', f"/catalog/image_result/{row['id']}", 409,
+                                          {'revision': before['revision'], 'name': 'Stale edit'})
+                    assert stale['error']['code'] == 'REVISION_CONFLICT'
+                with storage.db.session() as session:
+                    from astrophoto.database.library_models import AssetAttributes
+                    assert session.get(AssetAttributes, row['id']).attributes['master_type'] == 'unknown'
+                if row['name'] == 'processed':
+                    await request(client, 'PATCH', f"/library/assets/{row['id']}", 200,
+                                  {'attributes': {'role': 'master_frame'}})
+                    unchanged = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
+                    assert unchanged['revision'] == detail['revision']
+                    await request(client, 'PATCH', f"/library/assets/{row['id']}", 200,
+                                  {'attributes': {'role': 'processed'}})
+                    reversed_role = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
+                    assert reversed_role['asset_type'] == 'image_result'
+                    assert reversed_role['revision'] == detail['revision'] + 1
+                    stale = await request(client, 'PATCH', f"/catalog/image_result/{row['id']}", 409,
+                                          {'revision': detail['revision'], 'name': 'Stale edit'})
+                    assert stale['error']['code'] == 'REVISION_CONFLICT'
+                    invalid = await request(client, 'PATCH', f"/library/assets/{row['id']}", 422,
+                                            {'attributes': {'role': 'master_frame', 'camera_id': str(uuid4())}})
+                    assert invalid['error']['code'] == 'INVALID_LIBRARY_REFERENCE'
+                    after_failure = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
+                    assert (after_failure['asset_type'], after_failure['revision']) == ('image_result', reversed_role['revision'])
     asyncio.run(exercise())
 
 
@@ -1031,6 +1627,10 @@ def test_copy_binding_failure_preserves_published_collection(tmp_path):
             assert response.status == 200, await response.text()
             status = await request(client, "GET", endpoint + "/" + job["id"], 200)
             assert status["phase"] == "completed" and status["binding_error"]["master_ids"] == [first["id"]]
+            operations = await request(client, "GET", "/storage/operations", 200)
+            task = next(item for item in operations["operations"] if item["operation_id"] == job["id"])
+            assert task["phase"] == "completed" and task["receipt"]["copied"] == 1
+            assert task["receipt"]["binding_error"] == {"code": status["binding_error"]["code"]}
             group_path = "/catalog/subframe_collection/" + job["group_id"]
             result = await request(client, "GET", group_path, 200)
             assert result["master_ids"] == [] and len(result["subframes"]) == 1
@@ -1042,11 +1642,45 @@ def test_copy_binding_failure_preserves_published_collection(tmp_path):
             await request(client, "POST", group_path + "/bindings", 200, link)
             result = await request(client, "GET", group_path, 200)
             assert result["master_ids"] == [second["id"]] and len(result["subframes"]) == 1
+            operations = await request(client, "GET", "/storage/operations", 200)
+            historical = next(item for item in operations["operations"] if item["operation_id"] == job["id"])
+            assert historical["receipt"]["binding_error"]["code"] == status["binding_error"]["code"]
             master_path = "/catalog/calibration_master/" + second["id"]
             impact = await request(client, "GET", master_path + "/deletion-impact", 200)
             await request(client, "DELETE", master_path, 200, {"revision": 1, "impact_revision": impact["impact_revision"]})
             assert (await request(client, "GET", group_path, 200))["master_ids"] == []
             assert storage.assets.resolve_asset(entry["id"]).read_bytes() == b"light"
+    asyncio.run(exercise())
+
+
+def test_path_import_binding_failure_is_retained_in_task_receipt(tmp_path, monkeypatch):
+    from astrophoto.assets import catalog
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            dark = tmp_path / "dark.fit"
+            dark.write_bytes(b"dark")
+            await import_items(client, sources=[str(dark)], catalog={
+                "kind": "calibration_master", "name": "Dark", "master_type": "dark",
+            })
+            master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
+            light = tmp_path / "light.fit"
+            light.write_bytes(b"light")
+            with monkeypatch.context() as patch:
+                patch.setattr(catalog, "finish_bindings", lambda _session, _row, plan: {
+                    "code": "LIBRARY_RECORD_NOT_FOUND", "master_ids": plan["master_ids"], "details": None,
+                })
+                receipt = await import_items(client, sources=[str(light)], catalog={
+                    "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "master_ids": [master["id"]],
+                })
+            assert receipt["binding_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+            operations = await request(client, "GET", "/storage/operations", 200)
+            task = next(item for item in operations["operations"] if item["receipt"].get("binding_error"))
+            assert task["phase"] == "completed" and task["receipt"]["binding_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+            group = await request(client, "GET", "/catalog/subframe_collection/" + receipt["collection_id"], 200)
+            assert len(group["subframes"]) == 1 and not group["master_ids"]
+            assert light.read_bytes() == b"light"
+
     asyncio.run(exercise())
 
 

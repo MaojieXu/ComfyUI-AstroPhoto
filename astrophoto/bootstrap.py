@@ -52,23 +52,30 @@ def bootstrap(
 
 def initialize_storage_runtime(runtime: Runtime, *, coordinate=False, host_temp=None) -> None:
     runtime.storage_error_message = None
+    storage = None
     try:
         from .storage.runtime import StorageRuntime
 
-        prepare = runtime.processing_bundle.initialize_storage if runtime.processing_bundle is not None else None
         def initialize(path):
-            return StorageRuntime.initialize(path, os.environ, prepare=prepare, recover_cache=coordinate,
+            return StorageRuntime.initialize(path, os.environ, processing_bundle=runtime.processing_bundle, recover_cache=coordinate,
                                              host_temp=host_temp)
 
         if coordinate:
             from .storage.data_root import DataRoots
 
-            runtime.storage = DataRoots(runtime.config.data_home).open(runtime.config.data_home, initialize)
+            storage = DataRoots(runtime.config.data_home).open(runtime.config.data_home, initialize)
         else:
-            runtime.storage = initialize(runtime.config.data_home)
-        load_storage_settings(runtime.storage.root)
+            storage = initialize(runtime.config.data_home)
+        load_storage_settings(storage.root)
+        runtime.storage = storage
         runtime.storage_error = None
     except Exception as exc:
+        if storage is not None:
+            try:
+                storage.close(startup_failure=True)
+            except Exception:
+                logger.exception("AstroPhoto storage cleanup after startup failure failed")
+                storage.retain_for_cleanup()
         runtime.storage = None
         runtime.storage_error = exc.code if isinstance(exc, StorageError) else "STORAGE_INITIALIZATION_FAILED"
         if runtime.storage_error == "DEV_SCHEMA_RESET_REQUIRED":
@@ -98,5 +105,5 @@ def host_runtime(node_registered: Callable[[], bool], processing_bundle: Process
         runtime.storage_source = "ASTROPHOTO_HOME"
     initialize_storage_runtime(runtime, coordinate=True, host_temp=host_temp)
     if runtime.storage is not None:
-        atexit.register(runtime.storage.close, runtime.processing_bundle)
+        atexit.register(runtime.storage.close)
     return runtime

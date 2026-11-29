@@ -4,10 +4,11 @@ import { useI18n } from 'vue-i18n';
 import SearchInput from '@comfyorg/design-system/search-input/SearchInput';
 import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
+import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Menu from '@comfyorg/design-system/menu/Menu';
 import { usePointMenu } from '@comfyorg/design-system/lib/menu/usePointMenu';
 import type { MenuItem } from '@comfyorg/design-system/lib/menu/types';
-import { ApiError, getJson, requestJson } from '../../api/client';
+import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
 import { useResource } from '../../shared/useResource';
 import { SearchField } from '../../shared/SearchField';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
@@ -16,18 +17,23 @@ import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import { fetchStorage } from '../../api/storage';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';
 import AssetFilterPopover from './AssetFilterPopover.vue';
-import { facetGroups, matchesFacet, type FacetFilters, type FacetRecord } from './assetFacets';
+import { facetGroups, matchesFacet, validFacetRecord, type FacetFilters, type FacetRecord } from './assetFacets';
 import CatalogDetails from './CatalogDetails.vue';
 import ProjectSubframes from './ProjectSubframes.vue';
 import LibraryError from './LibraryError.vue';
-import { readDocument, type Asset } from '../../api/assets';
+import { allCatalogRows, readDocument, type Asset } from '../../api/assets';
 
 const { t } = useI18n();
-const emit = defineEmits<{ source: [value: { asset: Asset } | { collectionId: string }]; sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: [] }>();
+const emit = defineEmits<{ source: [value: { asset: Asset } | { collectionId: string }]; sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: []; notice: [message: string] }>();
 const base = '/astrophoto/v1/catalog';
 type RecordInfo = { id: string; name: string; revision: number; notes?: string | null };
-type Node = RecordInfo & { parent_id: string | null; kind: string; resource_id: string | null; resource_name?: string; asset_type?: string };
-type ProjectData = { project: RecordInfo; items: Node[]; affected_folders: number; affected_references: number };
+type Node = RecordInfo & { parent_id: string | null } & (
+  { kind: 'folder'; resource_id: null } |
+  { kind: 'subframe_collection'; resource_id: string; resource_name: string; asset_type: 'subframe_collection' } |
+  { kind: 'video'; resource_id: string; resource_name: string; asset_type: 'video' } |
+  { kind: 'image_result'; resource_id: string; resource_name: string; asset_type: 'image_result' | 'master_frame' }
+);
+type ProjectData = { project: RecordInfo; items: Node[] };
 type Selection = { projectId: string; nodeId: string | null };
 type TreeItem = { row: Node; path: string; depth: number };
 const query = ref('');
@@ -41,6 +47,7 @@ const expandedFolders = ref<string[]>([]);
 const expandedCollections = ref(new Set<string>());
 const frameCounts = ref<Record<string, number>>({});
 const projectData = ref<Record<string, ProjectData>>({});
+const projectLoads = new Map<string, AbortController>();
 const mode = ref('');
 const name = ref('');
 const notes = ref('');
@@ -61,20 +68,11 @@ const dragging = ref<{ projectId: string; nodeId: string } | null>(null);
 const dropTarget = ref<string | null>(null);
 let expandTimer: ReturnType<typeof setTimeout> | undefined;
 
-async function all<T extends { id: string; name: string } = RecordInfo>(path: string, signal: AbortSignal) {
-  const rows: T[] = [];
-  let after = '';
-  do {
-    const response = await getJson(path + '?after=' + encodeURIComponent(after), signal) as { items: T[]; next: string | null };
-    rows.push(...response.items);
-    after = response.next ?? '';
-  } while (after);
-  return rows;
-}
-const { resource: projects, refresh: refreshProjects } = useResource(signal => all(base + '/projects', signal));
+const { resource: projects, refresh: refreshProjects } = useResource(signal => allCatalogRows<RecordInfo>(base + '/projects', signal,
+  row => typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1));
 const { resource: choices, refresh: refreshChoices } = useResource(computed(() => {
   const open = mode.value === 'assets';
-  return (signal: AbortSignal) => open ? all<FacetRecord>(base + '/assets', signal) : Promise.resolve([]);
+  return (signal: AbortSignal) => open ? allCatalogRows<FacetRecord>(base + '/assets', signal, validFacetRecord) : Promise.resolve([]);
 }), true);
 const { resource: storage } = useResource(fetchStorage);
 const pickerRows = computed(() => choices.value.state === 'ready' ? choices.value.data : []);
@@ -90,6 +88,9 @@ const current = computed(() => projectData.value[projectId.value]);
 const selectedNode = computed(() => current.value?.items.find(row => row.id === selected.value?.nodeId));
 const destination = computed(() => selectedNode.value?.kind === 'folder' ? selectedNode.value.id : selectedNode.value?.parent_id ?? null);
 const alreadyAdded = computed(() => new Set((projectData.value[pickerTarget.value?.projectId || '']?.items || []).filter(row => row.kind !== 'folder').map(row => row.resource_id)));
+function setPickerChecked(id: string, selected: boolean | 'indeterminate') {
+  checked.value = selected === true ? [...checked.value, id] : checked.value.filter(value => value !== id);
+}
 const detailAsset = computed(() => {
   const row = detail.value;
   if (!row?.resource_id) return undefined;
@@ -107,9 +108,41 @@ function addDetailSource() {
 }
 const projectRows = computed(() => projects.value.state === 'ready' ? projects.value.data : []);
 function endpoint(id: string) { return base + '/projects/' + encodeURIComponent(id); }
+function parseProjectData(value: unknown, id: string): ProjectData {
+  if (!isRecord(value) || !isRecord(value.project) || value.project.id !== id ||
+      typeof value.project.name !== 'string' || !value.project.name ||
+      typeof value.project.revision !== 'number' || !Number.isSafeInteger(value.project.revision) || value.project.revision < 1 || !Array.isArray(value.items)) throw new ApiError('schema');
+  const ids = new Set<string>();
+  for (const item of value.items) {
+    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || ids.has(item.id) ||
+        typeof item.name !== 'string' || !item.name || typeof item.revision !== 'number' || !Number.isSafeInteger(item.revision) || item.revision < 1 ||
+        !(item.parent_id === null || typeof item.parent_id === 'string' && !!item.parent_id)) throw new ApiError('schema');
+    ids.add(item.id);
+    if (item.kind === 'folder') {
+      if (item.resource_id !== null) throw new ApiError('schema');
+    } else if (typeof item.kind !== 'string' || !['subframe_collection', 'video', 'image_result'].includes(item.kind) ||
+        typeof item.resource_id !== 'string' || !item.resource_id || typeof item.resource_name !== 'string' || !item.resource_name ||
+        (item.kind === 'image_result' ? typeof item.asset_type !== 'string' || !['image_result', 'master_frame'].includes(item.asset_type) : item.asset_type !== item.kind)) {
+      throw new ApiError('schema');
+    }
+  }
+  return value as ProjectData;
+}
 async function loadProject(id: string) {
-  const data = await getJson(endpoint(id)) as ProjectData;
-  projectData.value = { ...projectData.value, [id]: data };
+  projectLoads.get(id)?.abort();
+  const controller = new AbortController();
+  projectLoads.set(id, controller);
+  try {
+    const data = parseProjectData(await getJson(endpoint(id), controller.signal), id);
+    if (controller.signal.aborted) return false;
+    projectData.value = { ...projectData.value, [id]: data };
+    return true;
+  } catch (cause) {
+    if (!controller.signal.aborted) throw cause;
+    return false;
+  } finally {
+    if (projectLoads.get(id) === controller) projectLoads.delete(id);
+  }
 }
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
@@ -134,7 +167,8 @@ function visibleTree(id: string): TreeItem[] {
   const items = tree(id);
   const q = query.value.trim().toLocaleLowerCase();
   if (q) {
-    const matches = items.filter(item => item.row.name.toLocaleLowerCase().includes(q) || (item.row.resource_name || '').toLocaleLowerCase().includes(q));
+    const matches = items.filter(item => item.row.name.toLocaleLowerCase().includes(q) ||
+      (item.row.kind !== 'folder' && item.row.resource_name.toLocaleLowerCase().includes(q)));
     const included = new Set(matches.map(item => item.row.id));
     for (const match of matches) {
       let parent = match.row.parent_id;
@@ -166,7 +200,11 @@ const stopLibraryChanges = subscribeLibraryChanges(() => {
   refreshChoices();
   for (const id of Object.keys(projectData.value)) void loadProject(id).catch(cause => { error.value = cause; });
 });
-onUnmounted(() => { stopLibraryChanges(); clearTimeout(clickTimer); clearTimeout(expandTimer); });
+onUnmounted(() => {
+  stopLibraryChanges(); clearTimeout(clickTimer); clearTimeout(expandTimer);
+  for (const controller of projectLoads.values()) controller.abort();
+  projectLoads.clear();
+});
 function clickRow(id: string, row?: Node) {
   clearTimeout(clickTimer);
   clickTimer = setTimeout(() => {
@@ -179,7 +217,7 @@ function clickRow(id: string, row?: Node) {
 function doubleClickProject(row: RecordInfo) { clearTimeout(clickTimer); renameProject(row); }
 function doubleClickNode(id: string, row: Node) { clearTimeout(clickTimer); renameNode(id, row); }
 function isCollection(row?: Node): row is Node & { resource_id: string } {
-  return row?.kind === 'subframe_collection' && !!row.resource_id;
+  return row?.kind === 'subframe_collection';
 }
 function toggleCollection(id: string) {
   if (expandedCollections.value.has(id)) expandedCollections.value.delete(id);
@@ -191,7 +229,7 @@ function rowExpanded(row: Node) {
 }
 async function toggleProject(id: string) {
   if (expandedProjects.value.includes(id)) { expandedProjects.value = expandedProjects.value.filter(value => value !== id); return; }
-  await run(async () => { await loadProject(id); expandedProjects.value = [...expandedProjects.value, id]; });
+  await run(async () => { if (await loadProject(id)) expandedProjects.value = [...expandedProjects.value, id]; });
 }
 function toggleFolder(id: string) { expandedFolders.value = expandedFolders.value.includes(id) ? expandedFolders.value.filter(value => value !== id) : [...expandedFolders.value, id]; }
 async function startEdit(value: NonNullable<typeof edit.value>, initial = '') {
@@ -204,11 +242,13 @@ async function startEdit(value: NonNullable<typeof edit.value>, initial = '') {
 async function newItem() {
   if (busy.value) return;
   query.value = '';
-  if (!selected.value) { await startEdit({ type: 'create-project' }); return; }
-  const id = selected.value.projectId;
+  const selection = selected.value;
+  if (!selection) { await startEdit({ type: 'create-project' }); return; }
+  const id = selection.projectId;
   if (!projectData.value[id]) {
-    try { await loadProject(id); } catch (cause) { error.value = cause; return; }
+    try { if (!await loadProject(id)) return; } catch (cause) { error.value = cause; return; }
   }
+  if (selected.value !== selection) return;
   if (!expandedProjects.value.includes(id)) expandedProjects.value.push(id);
   const parent = destination.value;
   if (parent && !expandedFolders.value.includes(parent)) expandedFolders.value.push(parent);
@@ -277,7 +317,7 @@ async function saveInline() {
     } else if (cause instanceof ApiError && cause.code === 'REVISION_CONFLICT') {
       editError.value = cause;
       message.value = t('assetLibrary.projectChangedRetry');
-      if (editing.projectId) await loadProject(editing.projectId).catch(() => {});
+      if (editing.projectId) await loadProject(editing.projectId).catch(refreshError => { error.value = refreshError; });
     } else {
       editError.value = cause;
       await nextTick(); root.value?.querySelector<HTMLInputElement>('.ap-project-inline input, .ap-project-inline-form input')?.focus();
@@ -286,9 +326,11 @@ async function saveInline() {
   finally { busy.value = false; }
 }
 async function openAssets() {
-  if (!selected.value) return;
-  try { await loadProject(selected.value.projectId); } catch (cause) { error.value = cause; return; }
-  const id = selected.value.projectId;
+  const selection = selected.value;
+  if (!selection) return;
+  try { if (!await loadProject(selection.projectId)) return; } catch (cause) { error.value = cause; return; }
+  if (selected.value !== selection) return;
+  const id = selection.projectId;
   const parent = destination.value;
   const parentPath = parent ? tree(id).find(item => item.row.id === parent)?.path : '/';
   if (!parentPath) { error.value = new ApiError('REVISION_CONFLICT'); return; }
@@ -308,13 +350,15 @@ function addAssets() { void run(async () => {
   });
   await requestJson(endpoint(id) + '/references', 'POST', { parent_path: target.parentPath, assets });
   checked.value = [];
-  await loadProject(id);
+  mode.value = '';
+  if (!await loadProject(id)) return;
   if (!expandedProjects.value.includes(id)) expandedProjects.value.push(id);
   if (parent && !expandedFolders.value.includes(parent)) expandedFolders.value.push(parent);
-  mode.value = '';
 }); }
 async function openProjectEdit(row: RecordInfo) {
-  try { await loadProject(row.id); } catch (cause) { error.value = cause; return; }
+  const selection = selected.value;
+  try { if (!await loadProject(row.id)) return; } catch (cause) { error.value = cause; return; }
+  if (selected.value !== selection) return;
   select(row.id); name.value = row.name; notes.value = row.notes || ''; mode.value = 'project'; menu.value = '';
 }
 function saveProject() { void run(async () => {
@@ -342,7 +386,12 @@ function saveMove() { void run(async () => {
 function remove(id: string, row?: Node, _path?: string) { void run(async () => {
   await requestJson(row ? endpoint(id) + '/nodes/' + row.id : endpoint(id), 'DELETE', {});
   menu.value = ''; mode.value = ''; selected.value = null;
-  if (row) await loadProject(id); else { delete projectData.value[id]; refreshProjects(); }
+  if (row) await loadProject(id); else {
+    projectLoads.get(id)?.abort();
+    projectLoads.delete(id);
+    delete projectData.value[id];
+    refreshProjects();
+  }
 }); }
 function openDetail(row: Node) { detail.value = row; menu.value = ''; }
 function canDrop(project: string, parentId: string | null) {
@@ -364,7 +413,7 @@ function startDrag(event: DragEvent, project: string, row: Node) {
   if (busy.value || edit.value) { event.preventDefault(); return; }
   dragging.value = { projectId: project, nodeId: row.id };
   if (event.dataTransfer) {
-    if (row.kind !== 'folder' && row.resource_id) emit('sourceDrag', event, row.resource_id, row.kind === 'subframe_collection');
+    if (row.kind !== 'folder') emit('sourceDrag', event, row.resource_id, row.kind === 'subframe_collection');
     event.dataTransfer.effectAllowed = 'copyMove';
     event.dataTransfer.setData('text/plain', row.name);
   }
@@ -392,7 +441,7 @@ function drop(event: DragEvent, project: string, parent: string | null) {
   if (!row) return;
   void run(async () => {
     await requestJson(endpoint(project) + '/nodes/' + row.id, 'PATCH', { parent_id: parent, revision: row.revision });
-    await loadProject(project);
+    if (!await loadProject(project)) return;
     select(project, row.id);
     if (!expandedProjects.value.includes(project)) expandedProjects.value.push(project);
     if (parent && !expandedFolders.value.includes(parent)) expandedFolders.value.push(parent);
@@ -512,8 +561,8 @@ function dismissPointMenu() {
   <section ref="root" class="ap-projects" tabindex="0" :aria-label="t('assetLibrary.projects')" @keydown="onKey" @contextmenu="backgroundContextMenu" @click.self="selected = null">
     <template v-if="detail">
       <div class="ap-detail-heading"><BackButton @back="detail = undefined" /><h2>{{ t('assetLibrary.projects') }}</h2></div>
-      <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id || ''" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId)" @source="emit('source', { collectionId: detail!.resource_id! })" />
-      <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId)" @source="addDetailSource" />
+      <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" @source="emit('source', { collectionId: detail!.resource_id! })" />
+      <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" @source="addDetailSource" />
       <LibraryError v-if="error" :error="error" :notify="false" />
     </template>
     <template v-else>
@@ -540,7 +589,7 @@ function dismissPointMenu() {
         <LibraryError v-if="choices.state === 'error'" :error="choices.error" :retry="refreshChoices" />
         <p v-if="choices.state === 'loading'" role="status">{{ t('states.loading') }}</p>
         <p v-else-if="choices.state === 'ready' && !pickerResults.length" class="ap-project-empty">{{ t('assetLibrary.noMatches') }}</p>
-        <div class="ap-project-choices"><label v-for="row in pickerResults" :key="row.id" :title="row.name"><input v-model="checked" type="checkbox" :value="row.id" :disabled="alreadyAdded.has(row.id) || (checked.length >= 100 && !checked.includes(row.id))"><span>{{ row.name }}</span><small>{{ t('assetLibrary.importTypes.' + row.asset_type) }}</small><small v-if="alreadyAdded.has(row.id)">{{ t('assetLibrary.projectUi.added') }}</small></label></div>
+        <div class="ap-project-choices"><label v-for="row in pickerResults" :key="row.id" :title="row.name"><Checkbox class="ap-native-button" :model-value="checked.includes(row.id)" :disabled="alreadyAdded.has(row.id) || (checked.length >= 100 && !checked.includes(row.id))" @update:model-value="setPickerChecked(row.id, $event)" /><span>{{ row.name }}</span><small>{{ t('assetLibrary.importTypes.' + row.asset_type) }}</small><small v-if="alreadyAdded.has(row.id)">{{ t('assetLibrary.projectUi.added') }}</small></label></div>
         <p v-if="checked.length >= 100" class="ap-project-picker-target">{{ t('assetLibrary.projectPickerLimit') }}</p>
         <div class="ap-project-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" @click="closePicker">{{ t('storage.cancel') }}</Button><Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="busy || choices.state !== 'ready' || !checked.length" @click="addAssets">{{ t('assetLibrary.projectUi.addSelected', { count: checked.length }) }}</Button></div>
       </div>
@@ -564,7 +613,7 @@ function dismissPointMenu() {
                 <button v-else type="button" class="ap-project-row-name" :class="{ 'ap-project-collection': isCollection(item.row) }" :data-project-row="project.id" :data-node-row="item.row.id" :title="item.path" :aria-expanded="rowExpanded(item.row)" @focus="select(project.id, item.row.id)" @click="clickRow(project.id, item.row)" @dblclick="doubleClickNode(project.id, item.row)">
                   <DisclosureChevron v-if="isCollection(item.row)" /><span>{{ item.row.name }}</span>
                 </button>
-                <span v-if="item.row.kind !== 'folder'" class="ap-project-kind">{{ t('assetLibrary.importTypes.' + (item.row.asset_type || item.row.kind)) }}<template v-if="isCollection(item.row) && frameCounts[item.row.id] !== undefined"> · {{ t('assetLibrary.frameCount', { count: frameCounts[item.row.id] }) }}</template></span>
+                <span v-if="item.row.kind !== 'folder'" class="ap-project-kind">{{ t('assetLibrary.importTypes.' + item.row.asset_type) }}<template v-if="isCollection(item.row) && frameCounts[item.row.id] !== undefined"> · {{ t('assetLibrary.frameCount', { count: frameCounts[item.row.id] }) }}</template></span>
               </li>
               <li v-if="isCollection(item.row) && expandedCollections.has(item.row.id) && edit?.nodeId !== item.row.id"
                   class="ap-project-branch" data-project-frames :style="{ paddingInlineStart: Math.min(item.depth + 2, 8) * 14 + 'px' }">
@@ -611,7 +660,7 @@ function dismissPointMenu() {
 .ap-project-picker > input,.ap-project-picker > select { width:100%; }
 .ap-project-choices { max-height:180px; overflow:auto; }
 .ap-project-choices label { display:flex; align-items:center; gap:6px; min-height:28px; }
-.ap-project-choices label span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+.ap-project-choices label > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
 .ap-project-choices small,.ap-project-empty { color:var(--muted-foreground); }
 .ap-project-empty { margin:12px 4px; }
 .ap-project-message { margin:6px 4px; color:var(--muted-foreground); }

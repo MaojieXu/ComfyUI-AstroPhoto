@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 const { COMFYUI_TEST_URL: url, ASTROPHOTO_SIRIL_TEST_CLI: cli,
   ASTROPHOTO_SIRIL_TEST_FITS: fits, ASTROPHOTO_SIRIL_EVIDENCE: evidence } = process.env;
 const registrationOnly = process.argv.includes('--registration-only');
+const expectedIds = Object.keys(JSON.parse(await readFile(new URL('../../../tests/nodes/siril_schema.json', import.meta.url), 'utf8'))).sort();
 assert(url && (registrationOnly || cli && fits && evidence), 'Set live host URL, CLI, FITS and evidence directory');
 assert(['localhost', '127.0.0.1'].includes(new URL(url).hostname));
 async function createInitialNodes(page, sourcePath) {
@@ -41,7 +42,7 @@ if (registrationOnly) {
       const crop = window.LiteGraph.createNode('AstroPhotoSiril_crop');
       app.rootGraph.add(source); app.rootGraph.add(crop);
       source.widgets.find(widget => widget.name === 'source').value = path;
-      crop.widgets.find(widget => widget.name === 'arguments').value = '[0, 0, 32, 32]';
+      crop.widgets.find(widget => widget.name === 'rectangle').value = '[0, 0, 32, 32]';
       source.connect(0, crop, crop.findInputSlot('image_path'));
       return (await app.graphToPrompt()).output;
     }, sourcePath);
@@ -96,13 +97,13 @@ try {
   await page.locator('.ap-software-open').filter({ has: page.getByText('Siril', { exact: true }) }).click();
   await page.getByRole('heading', { name: 'Siril', exact: true }).waitFor();
   const catalogue = await api('/software/siril/commands');
-  const nodesExpected = catalogue.commands.filter(entry => entry.scriptable).map(entry => entry.node_id).sort();
-  assert.equal(catalogue.commands.length, 201);
-  assert.equal(nodesExpected.length, 183);
+  const nodesExpected = catalogue.commands.map(entry => entry.node_id).sort();
+  assert.deepEqual(nodesExpected, expectedIds);
   const objectInfo = await page.request.get(new URL('/object_info', url).href);
   assert.deepEqual(Object.keys(await objectInfo.json()).filter(id => id.startsWith('AstroPhotoSiril')).sort(), nodesExpected);
   assert.equal(await button('Siril commands').count(), 0);
-  console.log('PASS 183 native CLI nodes');
+  console.log(`PASS ${expectedIds.length} native Siril business nodes`);
+  if ((await api('/software/siril')).state === 'ready') await button('Change program').click();
   if (process.argv.includes('--expect-discovery')) {
     await button('Detect and connect Siril').click();
     const multiple = page.getByText('Multiple usable Siril installations found. Choose one to connect.');
@@ -121,7 +122,7 @@ try {
   await button('Choose program manually').click();
   await page.getByLabel('Siril CLI executable path').fill(join(evidence, 'missing', 'siril-cli.exe'));
   await button('Connect Siril').click();
-  await page.getByRole('alert').filter({ hasText: 'Siril CLI was not found' }).waitFor();
+  await page.getByRole('tabpanel', { name: 'Settings' }).getByRole('alert').filter({ hasText: 'Siril CLI was not found' }).waitFor();
   assert.equal((await api('/software/siril')).path, resolve(cli));
   const storage = await api('/storage');
   const secondary = join(await realpath(evidence), 'secondary workspace');
@@ -223,24 +224,14 @@ try {
     await page.waitForTimeout(100);
   }
   assert.equal(history?.status?.status_str, 'success', JSON.stringify(history?.status));
-  const output = history.outputs[nodes.stretch].astrophoto_output[0];
-  const outputPath = join(secondary, 'outputs', output, 'stretched.fit');
-  const manifest = JSON.parse(await readFile(join(secondary, 'outputs', output, 'manifest.json'), 'utf-8'));
-  assert.equal(manifest.run_id, output);
-  assert.equal(manifest.parameters.targetbg, 0.32);
-  assert.equal(manifest.parameters.shadowsclip, -2.3);
-  assert.equal(manifest.parameters.linked, false);
-  assert([-32, 16].includes(manifest.output.bitpix));
-  assert.equal(manifest.source_sha256, sourceHash);
+  const output = history.outputs[nodes.stretch].astrophoto_node_result[0];
+  const result = await api('/previews/jobs/' + output);
+  assert.equal(result.parameters.targetbg, 0.32);
+  assert.equal(result.parameters.shadowsclip, -2.3);
+  assert.equal(result.parameters.linked, false);
   assert.equal(await checksum(fits), sourceHash);
-  assert.equal(await checksum(outputPath), manifest.output_sha256);
-  await page.locator('.ap-node-preview-badge').filter({ hasText: 'Formal result' }).waitFor();
-  assert(!(await api('/library/assets')).items.some(asset => asset.id === output));
-  await button('Open image').click();
-  await inspector.getByRole('button', { name: 'Add to Assets', exact: true }).click();
-  await inspector.getByRole('button', { name: 'Added to Assets', exact: true }).waitFor();
-  assert((await api('/library/assets')).items.some(asset => asset.id === output));
-  await inspector.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.notEqual(await checksum(result.image_path), sourceHash);
+  await page.locator('.ap-node-preview-badge').filter({ hasText: 'Current result' }).waitFor();
   await writeFile(join(evidence, 'workflow.json'), JSON.stringify(prompt.workflow, null, 2));
   await page.evaluate(async workflow => {
     await window.comfyAPI.app.app.handleFile(new File([JSON.stringify(workflow)], 'Siril verification.json', { type: 'application/json' }));
@@ -251,23 +242,23 @@ try {
   assert.deepEqual(restored[nodes.stretch].inputs.image_path, [String(nodes.source), 0]);
   assert.equal(restored[nodes.stretch].inputs.targetbg, 0.32);
   assert.equal(restored[nodes.stretch].inputs.shadowsclip, -2.3);
+  await writeFile(join(evidence, 'run.json'), JSON.stringify({ ...nodes, sourceHash, promptId: prompt.promptId, output, result }, null, 2));
+  console.log('PASS formal AutoStretch, source hash and workflow reopen', prompt.promptId, output);
   const cliPrompt = await page.evaluate(async sourcePath => {
     const app = window.comfyAPI.app.app;
     const graph = app.rootGraph;
     const crop = window.LiteGraph.createNode('AstroPhotoSiril_crop');
-    const gauss = window.LiteGraph.createNode('AstroPhotoSirilGaussianBlur');
-    const negative = window.LiteGraph.createNode('AstroPhotoSirilNegative');
+    const bin = window.LiteGraph.createNode('AstroPhotoSiril_binxy');
     const path = window.LiteGraph.createNode('AstroPhotoFileSource');
     path.widgets.find(row => row.name === 'source').value = sourcePath;
-    crop.widgets.find(row => row.name === 'arguments').value = '[0, 0, 32, 32]';
-    path.pos = [100, 550]; crop.pos = [520, 550]; gauss.pos = [930, 550]; negative.pos = [1450, 550];
-    for (const node of [path, crop, gauss, negative]) graph.add(node);
+    crop.widgets.find(row => row.name === 'rectangle').value = '[0, 0, 32, 32]';
+    path.pos = [100, 550]; crop.pos = [520, 550]; bin.pos = [930, 550];
+    for (const node of [path, crop, bin]) graph.add(node);
     path.connect(0, crop, crop.findInputSlot('image_path'));
-    crop.connect(0, gauss, 0);
-    gauss.connect(0, negative, 0);
+    crop.connect(0, bin, 0);
     const prompt = await app.graphToPrompt();
     const run = await app.api.queuePrompt(0, prompt);
-    return { promptId: run.prompt_id, crop: crop.id, gauss: gauss.id, negative: negative.id };
+    return { promptId: run.prompt_id, crop: crop.id, bin: bin.id };
   }, resolve(fits));
   let cliHistory;
   for (let i = 0; i < 250; ++i) {
@@ -277,22 +268,16 @@ try {
     await page.waitForTimeout(100);
   }
   assert.equal(cliHistory?.status?.status_str, 'success', JSON.stringify(cliHistory?.status));
-  const cropOutput = cliHistory.outputs[cliPrompt.crop].astrophoto_siril_path[0];
-  assert.match(cropOutput, /_astrophoto_current[.]fit$/);
-  const gaussId = cliHistory.outputs[cliPrompt.gauss].astrophoto_output[0];
-  const negId = cliHistory.outputs[cliPrompt.negative].astrophoto_output[0];
-  const gaussManifest = JSON.parse(await readFile(join(secondary, 'outputs', gaussId, 'manifest.json'), 'utf-8'));
-  const negManifest = JSON.parse(await readFile(join(secondary, 'outputs', negId, 'manifest.json'), 'utf-8'));
-  assert.equal(gaussManifest.command_id, 'gauss');
-  assert.equal(negManifest.command_id, 'neg');
-  assert.equal(gaussManifest.source_sha256, await checksum(cropOutput));
-  assert.equal(negManifest.source_sha256, gaussManifest.output_sha256);
+  const [cropOutput, unusedFolder] = cliHistory.outputs[cliPrompt.crop].astrophoto_paths;
+  const [binOutput] = cliHistory.outputs[cliPrompt.bin].astrophoto_paths;
+  assert.equal(unusedFolder, null);
+  assert.match(cropOutput, /result[.]fit$/);
+  assert.match(binOutput, /result[.]fit$/);
+  assert.notEqual(await checksum(binOutput), await checksum(cropOutput));
   assert.equal(await checksum(fits), sourceHash);
-  await writeFile(join(evidence, 'cli-run.json'), JSON.stringify({ ...cliPrompt, gaussId, negId, cropOutput }, null, 2));
-  console.log('PASS native crop → Gaussian Blur → Negative path chain');
+  await writeFile(join(evidence, 'cli-run.json'), JSON.stringify({ ...cliPrompt, cropOutput, binOutput }, null, 2));
+  console.log('PASS native crop → binning path chain');
   assert.deepEqual(errors, []);
-  await writeFile(join(evidence, 'run.json'), JSON.stringify({ ...nodes, sourceHash, promptId: prompt.promptId, output, manifest }, null, 2));
-  console.log('PASS formal ComfyUI run, secondary Workspace, source hash, save and reopen', prompt.promptId, output);
 } catch (error) {
   await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => {});
   console.error('Browser errors', errors);

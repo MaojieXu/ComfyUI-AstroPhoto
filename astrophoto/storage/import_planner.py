@@ -36,6 +36,8 @@ def managed_relative_key(name, attributes, material_name):
         validate_import_filename(name)
         validate_import_filename(material_name)
     except StorageError as exc:
+        if exc.code != "INVALID_REQUEST":
+            raise
         raise StorageError("INVALID_MANAGED_NAME") from exc
     role = attributes.get("role")
     if attributes.get("file_kind") == "video":
@@ -258,7 +260,9 @@ def plan_import(runtime, files, *, parallel=False, workspace_ids=None):
                     devices[volume] = _physical_disks(path, volume)
                 quota = runtime.capacity._location_balance(row.id)["remaining_bytes"]
             except StorageError as exc:
-                if not (exc.code.startswith("WORKSPACE_") or exc.code == "STORAGE_BUSY"):
+                if exc.code not in {"WORKSPACE_NOT_FOUND", "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED",
+                                    "WORKSPACE_READ_ONLY", "WORKSPACE_IDENTITY_MISMATCH", "WORKSPACE_PARTIAL",
+                                    "WORKSPACE_ERROR", "STORAGE_BUSY"}:
                     raise
                 continue
             except OSError:

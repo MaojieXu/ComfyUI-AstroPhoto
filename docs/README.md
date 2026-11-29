@@ -1,22 +1,38 @@
-# 文档导航
+# 文档导航与权责
 
-这些文档描述当前产品范围、架构、领域规则及开发流程。已实现、规划、历史和未验证的内容以各文说明为准；旧测试只证明对应环境及范围。Feature 的需求、开发记录和验收证据保留在 `.agents/features/`，已关闭记录在 `.agents/features/archive/`。
+本文负责长期知识的入口、文件职责和加载路径；不定义领域行为。文档结构或责任变化时更新本页。工程规则及冲突处理以 [AGENTS.md](../AGENTS.md) 为准；一次性需求、决策和证据放在 `.agents/features/`，归档材料不自动成为当前设计。
 
-## 按任务查找
+## 知识所有者
 
-- [产品需求与范围](product/requirements.md)：目标、当前能力和规划。
-- [系统架构](architecture/overview.md)：宿主、前端、后端和 MCP 边界。
-- 架构调查：[现状报告](architecture/review-2026-11-27.md)和[边界与契约专项](architecture/boundaries-contracts-assessment-2026-11-27.md)，记录调查时的证据、结论和验证范围。
-- [接口参考](api/README.md)：HTTP 路由、MCP 工具 Schema 和信任边界。
-- [MCP 集成](integrations/mcp.md)：连接、工具发现和 Agent 联调。
-- [开发与验证](development/setup-and-testing.md)：环境、构建、测试及联调。
-- [双包发布](development/publishing.md)：Extension 与 MCP 的打包和发行。
+| 类型 | 唯一责任 | 入口与更新条件 |
+| --- | --- | --- |
+| 产品 | 定位、用户、需求和目标行为 | [需求与范围](product/requirements.md)：目标行为或范围变化 |
+| 架构 | 组成、数据流、模块、数据及校验/恢复所有权 | [总览](architecture/overview.md)、[职责与所有权](architecture/ownership.md)：模块或生命周期变化 |
+| 前端 | 宿主边界、状态归属、组件、主题及交互规范 | [前端架构](architecture/frontend.md)：宿主能力或长期交互规范变化 |
+| 领域 | 业务规则、状态及不变量 | 下方各领域：领域行为变化 |
+| API | 跨边界输入、结果、错误及副作用 | [接口参考](api/README.md)：接口或 Schema 变化 |
+| 集成 | 外部系统的能力和责任边界 | 下方集成：进程、注册或外部软件边界变化 |
+| 开发 | 环境、测试和发行操作 | [开发与验证](development/setup-and-testing.md)、[测试责任](development/testing.md)、[双包发布](development/publishing.md)：工程入口或发布边界变化 |
+
+机器可读 Schema、模型和类型定义结构；源码描述实际实现，测试验证选定契约；这些证据不自动覆盖已确认设计。长文可以给出摘要和链接，不重复定义其他所有者的规则。对照源码和现行设计识别差异，未确定的契约记录于相关 Feature。
+
+## 按任务加载
+
+1. 从 [AGENTS.md](../AGENTS.md) 和相关 [Feature Pipeline](../.agents/skills/feature-pipeline/SKILL.md) 开始，确认当前约束与需求。
+2. 阅读[产品需求](product/requirements.md)、[架构总览](architecture/overview.md)和[职责](architecture/ownership.md)，按任务选取领域、API、集成与测试文档。
+3. 追踪实际生产者、消费者、模型与测试；前端可见改动另读[前端架构](architecture/frontend.md)和 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)。
 
 ## 领域
 
-- [存储](domains/storage.md)：数据根、工作区、文件保护和恢复。
-- [设备](domains/equipment.md)：设备、组合和快照。
-- [素材](domains/assets.md)：导入、项目、校准和注销。
-- [Siril](domains/siril.md)：外部软件与科学处理。
+- [存储](domains/storage.md)：数据根、工作区、缓存、文件和恢复。
+- [素材](domains/assets.md)：导入、项目、校准与文件所有权。
+- [设备](domains/equipment.md)：设备、光路和快照。
+- [Siril](domains/siril.md)：处理、预览和结果。
+- [工作流](domains/workflow.md)：科学节点、路径、聚合和执行。
+- [节点清单](domains/node-list.md)：AstroPhoto 已注册节点的用途、端口和源码。
 
-长期契约变化应更新相关领域文档；具体需求修订、开发、测试和知识候选按 [feature-pipeline](../.agents/skills/feature-pipeline/SKILL.md) 记录。历史结果不自动证明当前工作树已通过验证。
+## 集成
+
+- [ComfyUI](integrations/comfyui.md)：宿主能力、注册与生命周期。
+- [MCP](integrations/mcp.md)：进程、连接、发现和部署。
+- [Siril](integrations/siril.md)：软件适配及 CLI 边界。

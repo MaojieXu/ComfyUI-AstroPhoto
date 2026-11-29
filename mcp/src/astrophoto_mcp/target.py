@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -16,6 +17,14 @@ from fastmcp.server.middleware import Middleware
 
 INSTANCE_HEADER = "X-AstroPhoto-Instance-ID"
 _active_target = ContextVar("astrophoto_target", default=None)
+logger = logging.getLogger(__name__)
+
+
+class ImportSchedulingError(ToolError):
+    def __init__(self, message, task, operation_id):
+        super().__init__(message)
+        self.task = task
+        self.operation_id = operation_id
 
 
 def owns_listener(pid, port):
@@ -73,7 +82,7 @@ class TaskOrigins:
                     db.execute("INSERT OR REPLACE INTO tasks VALUES (?, ?, ?)", (task, *origin))
                 return db.execute("SELECT url, identity FROM tasks WHERE task = ?", (task,)).fetchall()
         except (OSError, sqlite3.Error) as exc:
-            detail = f" Import task {task} was submitted." if origin is not None else ""
+            detail = f" Import task {task} was recorded." if origin is not None else ""
             raise ToolError(f"TASK_ORIGIN_STORAGE_ERROR: local task history is unavailable.{detail}") from exc
 
 
@@ -203,7 +212,28 @@ class TargetMiddleware(Middleware):
             data = getattr(result, "structured_content", None)
             if name in {"library_import", "library_add_subframes"} and isinstance(data, dict):
                 if isinstance(data.get("task"), str):
-                    await asyncio.to_thread(self.target.tasks.query, data["task"], (url, identity))
+                    try:
+                        await asyncio.to_thread(self.target.tasks.query, data["task"], (url, identity))
+                    except ToolError as origin_error:
+                        raise ToolError(f"TASK_ORIGIN_STORAGE_ERROR: import accepted task={data['task']}; "
+                                        "query the original host before retrying") from origin_error
+                    except Exception as origin_error:
+                        logger.exception("Unexpected failure recording import task origin")
+                        raise ToolError(f"INTERNAL_ERROR: import accepted task={data['task']}; "
+                                        "query the original host before retrying") from origin_error
             return result
+        except ImportSchedulingError as exc:
+            if name not in {"library_import", "library_add_subframes"}:
+                raise
+            try:
+                await asyncio.to_thread(self.target.tasks.query, exc.task, (url, identity))
+            except ToolError as origin_error:
+                raise ToolError(f"{exc} TASK_ORIGIN_STORAGE_ERROR: task origin could not be saved; "
+                                "query the original host explicitly") from origin_error
+            except Exception as origin_error:
+                logger.exception("Unexpected failure recording unscheduled import task origin")
+                raise ToolError(f"{exc} INTERNAL_ERROR: task origin could not be saved; "
+                                "query the original host explicitly") from origin_error
+            raise
         finally:
             _active_target.reset(token)

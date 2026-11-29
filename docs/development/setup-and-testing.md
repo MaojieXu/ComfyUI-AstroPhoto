@@ -1,5 +1,7 @@
 # 开发与验证
 
+本文负责开发环境、工程命令和隔离宿主操作；验证责任由[测试分层](testing.md)定义，发行由[双包发布](publishing.md)定义。环境、脚本或测试入口变化时更新本文。
+
 ## 仓库布局
 
 从仓库根目录按任务定位实际入口。模块之间的依赖和运行生命周期见[系统架构](../architecture/overview.md)。
@@ -22,7 +24,7 @@
 
 ## 开发环境与宿主
 
-前端布局、宿主组件复用及主题适配见 [AstroPhoto 前端设计规范](../../DESIGN_SYSTEM.md)。用户可见的改动按[仓库设计流程](../../AGENTS.md#用户可见前端改动)确认和复核。仅在用户明确要求时使用 Computer Use 检查界面。
+前端布局、宿主组件复用及主题适配见 [AstroPhoto 前端设计规范](../architecture/frontend.md)。用户可见的改动按[仓库设计流程](../../AGENTS.md#用户可见前端改动)确认和复核。仅在用户明确要求时使用 Computer Use 检查界面。
 
 | 环境 | 当前基准 | 用途 |
 | --- | --- | --- |
@@ -37,27 +39,29 @@
 从仓库根目录执行。CI 固定 uv 0.13.8、Node 26.13.1 与 pnpm 11.13.1，前端使用自己的锁文件。Linux CI 安装 Playwright 时额外传 `--with-deps` 安装 Chromium 系统依赖。见 [CI 配置](../../.github/workflows/ci.yml)和[前端脚本](../../frontend/package.json)。
 
 ```sh
-uv sync --frozen
-uv run python --version
-uv lock --check
-uv run ruff check astrophoto extension nodes mcp/src mcp/tests scripts tests __init__.py
-pnpm -C frontend install --frozen-lockfile
-pnpm -C frontend exec playwright install chromium
-pnpm -C frontend typecheck
-pnpm -C frontend lint
-pnpm -C frontend test
-pnpm -C frontend build
-pnpm -C frontend check:build
-pnpm -C frontend check:proxy
+uv sync --frozen  # 按现有锁文件同步 Python 工作区依赖，不更新锁文件
+uv run python --version  # 显示 uv 项目环境使用的 Python 版本
+uv lock --check  # 检查 uv.lock 是否与项目依赖配置一致
+uv run ruff check astrophoto extension nodes mcp/src mcp/tests scripts tests __init__.py  # 检查指定 Python 代码的 Ruff 规则
+pnpm -C frontend install --frozen-lockfile  # 按前端锁文件安装依赖，不更新锁文件
+pnpm -C frontend exec playwright install chromium  # 安装 Playwright 使用的 Chromium 浏览器
+pnpm -C frontend typecheck  # 用 vue-tsc 检查前端类型，不生成文件
+pnpm -C frontend lint  # 用 ESLint 检查前端和扩展代码，警告也会导致失败
+pnpm -C frontend test  # 先构建前端，再运行 Vitest 浏览器测试
+pnpm -C frontend build  # 构建 ComfyUI 使用的前端 JS 和 CSS
+pnpm -C frontend check:build  # 检查构建产物、依赖及宿主相对资源路径
+pnpm -C frontend check:proxy  # 用 Chromium 和模拟宿主检查代理前缀下的资源加载
 ```
 
-`test` 先构建再运行 Vitest Chromium。`build` 生成 `js/main.js` 和 `js/assets/main.css`。本地连续构建可用 `pnpm -C frontend watch`。产物就绪后，`check:build` 检查宿主相对路径，`check:proxy` 用 Chromium 检查代理前缀下的资源加载。
+`build` 生成 `js/main.js` 和 `js/assets/main.css`。前端开发默认运行 `pnpm -C frontend watch`（`vite build --watch`）监听源码并自动更新这些产物。启动前检查是否已有适用于当前工作树的监听进程：已有则复用，没有则启动一个；确认首次构建和本次变更的构建成功，失败时报告错误。监听构建成功后无需再手动运行 `build`。页面是否自动更新以实际环境为准。
+
+`test` 先构建再运行 Vitest Chromium。只需执行单项组件测试时，可用 `pnpm -C frontend exec vitest run tests/components/SourceSync.test.ts`，将路径替换为相关测试，避免重复构建。发布或任务要求验证独立构建产物时执行 `build`。Python 节点或后端变更按实际情况重启宿主，重启前核对目标实例。产物就绪后，`check:build` 检查宿主相对路径，`check:proxy` 用 Chromium 检查代理前缀下的资源加载。
 
 开发时 uv 从本地 workspace 解析 MCP，源码 `requirements.txt` 中的 `./mcp` 也从仓库根解析。可在已启动的 ComfyUI 之外单独启动 stdio 服务，本机连接和自动发现见 [MCP](../integrations/mcp.md)。
 
 ```sh
-uv run astrophoto-mcp --version
-uv run astrophoto-mcp --comfy-url http://127.0.0.1:8188
+uv run astrophoto-mcp --version  # 输出独立 MCP 服务版本
+uv run astrophoto-mcp --comfy-url http://127.0.0.1:8188  # 通过 stdio 启动 MCP，并连接指定 ComfyUI 实例
 ```
 
 ## 四类验证
@@ -65,8 +69,8 @@ uv run astrophoto-mcp --comfy-url http://127.0.0.1:8188
 ### Unit Tests
 
 ```sh
-uv run pytest tests/nodes tests/backend
-uv run --project mcp pytest mcp/tests
+uv run pytest tests/nodes tests/backend  # 运行节点与后端单元测试
+uv run --project mcp pytest mcp/tests  # 使用 MCP 项目环境运行 MCP 测试
 ```
 
 节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 LoadImage 委托/NodeOutput，
@@ -76,7 +80,7 @@ MCP 测试使用 FastMCP 内存 Client、HTTPX MockTransport 和可选真实 std
 ### Integration Tests
 
 ```sh
-uv run pytest tests/integration -m "not host"
+uv run pytest tests/integration -m "not host"  # 运行不依赖真实宿主的集成测试
 ```
 
 aiohttp TestServer/TestClient 测试真实 HTTP、原生 RouteTableDef、重复注册与状态变化，
@@ -88,27 +92,27 @@ aiohttp TestServer/TestClient 测试真实 HTTP、原生 RouteTableDef、重复�
 
 #### 本机前端预览
 
-本机启动 ComfyUI 前端时，统一使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。宿主程序和 Python 环境位于相邻的 `ComfyUI-migration-v0.46.0/`，其 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端源码有更新且尚未构建时，先运行 `pnpm -C frontend build`。
+本机启动 ComfyUI 前端时，统一使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。宿主程序和 Python 环境位于相邻的 `ComfyUI-migration-v0.46.0/`，其 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端开发启动时按上述流程启动或复用监听构建，等待构建成功后使用宿主。
 
 验收时分别记录 ComfyUI CLI 和 Desktop 实机结果。CLI 用隔离 Data Root 和回环地址，可验证扩展路由、stdio 连通性和常用端口回退。Desktop 还需启动一个已加载 AstroPhoto 的本机安装实例，核对 Desktop 端口锁记录的 PID、实际监听端口和 MCP 候选地址，并在宿主重启后检查重新发现。只有 Comfy Cloud 配置时，保留 Desktop 本机项的未覆盖状态。
 
 当前预览将 `ASTROPHOTO_HOME` 指向同一工作区内的 `astrophoto-train-v3/`。新数据根的默认工作区位于 `storage/Local/`，旧测试数据根由开发环境按需重建。
 
-从仓库根目录打开宿主环境的 PowerShell 执行以下命令。在 Codex 中，启动与探测都使用宿主环境执行（`require_escalated`）。
+从仓库根目录打开宿主环境的 PowerShell 执行以下命令。在 Codex 中，启动与探测都使用宿主环境执行（`require_escalated`）。沙箱中看不到端口或进程不能证明宿主未运行；应在宿主环境核对监听进程、工作区及 HTTP 状态，无法核实时报告限制。
 
 ```powershell
 # 先检查端口。若已有监听，核对进程使用的是本预览工作区，再验证 HTTP。
-Get-NetTCPConnection -LocalPort 8188 -State Listen -ErrorAction SilentlyContinue
+Get-NetTCPConnection -LocalPort 8188 -State Listen -ErrorAction SilentlyContinue  # 查询 8188 监听连接及所属进程
 ```
 
 端口空闲时启动；如果本预览实例已在运行，直接跳到 HTTP 验证。
 
 ```powershell
-New-Item -ItemType Directory -Force -Path '.artifact/frontend-preview/input', '.artifact/frontend-preview/output', '.artifact/frontend-preview/temp', '.artifact/frontend-preview/user' | Out-Null
-$previewRoot = (Resolve-Path '.artifact/frontend-preview').Path
-$comfyHostRoot = (Resolve-Path '../ComfyUI-migration-v0.46.0').Path
-$env:ASTROPHOTO_HOME = Join-Path $previewRoot 'astrophoto-train-v3'
-$launchArgs = @(
+New-Item -ItemType Directory -Force -Path '.artifact/frontend-preview/input', '.artifact/frontend-preview/output', '.artifact/frontend-preview/temp', '.artifact/frontend-preview/user' | Out-Null  # 创建预览目录
+$previewRoot = (Resolve-Path '.artifact/frontend-preview').Path  # 获取预览工作区绝对路径
+$comfyHostRoot = (Resolve-Path '../ComfyUI-migration-v0.46.0').Path  # 获取 ComfyUI 宿主目录
+$env:ASTROPHOTO_HOME = Join-Path $previewRoot 'astrophoto-train-v3'  # 设置扩展数据根
+$launchArgs = @(  # 配置 CPU、本地端口、扩展白名单及预览目录
     'main.py'
     '--cpu'
     '--listen', '127.0.0.1'
@@ -120,6 +124,7 @@ $launchArgs = @(
     '--temp-directory', ('"{0}\temp"' -f $previewRoot)
     '--user-directory', ('"{0}\user"' -f $previewRoot)
 )
+# 隐藏窗口启动目标宿主，将输出写入预览日志并返回进程信息
 Start-Process -FilePath (Join-Path $comfyHostRoot '.venv\Scripts\python.exe') `
     -WorkingDirectory $comfyHostRoot -ArgumentList $launchArgs -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $previewRoot 'comfy-stdout.log') `
@@ -129,17 +134,17 @@ Start-Process -FilePath (Join-Path $comfyHostRoot '.venv\Scripts\python.exe') `
 在宿主环境等待 `comfy-stderr.log` 出现 `Starting server` 和 GUI 地址，然后执行：
 
 ```powershell
-Get-Content .artifact/frontend-preview/comfy-stderr.log -Tail 20
-curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/
-curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/extensions/ComfyUI_AstroPhoto/main.js
+Get-Content .artifact/frontend-preview/comfy-stderr.log -Tail 20  # 查看宿主最近的启动日志
+curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/  # 检查宿主首页 HTTP 状态
+curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/extensions/ComfyUI_AstroPhoto/main.js  # 检查扩展前端资源 HTTP 状态
 ```
 
 新预览可以用以下命令生成、验证和导入分场景测试数据。导入命令核对当前宿主的数据根，并拒绝已有同名记录。
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/generate_library_test_assets.py .artifact/test-assets
-.\.venv\Scripts\python.exe scripts/verify_library_test_assets.py .artifact/test-assets
-.\.venv\Scripts\python.exe scripts/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-train-v3 --seed-equipment --execute
+.\.venv\Scripts\python.exe scripts/generate_library_test_assets.py .artifact/test-assets  # 生成测试素材及清单
+.\.venv\Scripts\python.exe scripts/verify_library_test_assets.py .artifact/test-assets  # 验证测试素材及清单
+.\.venv\Scripts\python.exe scripts/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-train-v3 --seed-equipment --execute  # 核对数据根并导入测试素材和设备
 ```
 
 首页返回 HTTP 200 即确认预览已启动。第二条请求确认 AstroPhoto 前端资源也返回 HTTP 200。进程 ID 只表明启动命令已创建进程，须等 HTTP 检查通过再报告就绪。
@@ -149,25 +154,27 @@ curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.
 迁移验收使用 ComfyUI `v0.46.0` 与 Frontend `1.59.6`。从隔离宿主的 `.venv` 启动 CPU 环境，监听回环，使用独立 Data Root、input、output、temp 及用户目录。本机业务 API 要求直接回环、单用户且未启用 CORS。以下 PowerShell 示例假定已准备可重开的基线工作流及证据目录，路径可替换为本机实际位置。先检查运行中宿主的状态和注册，再运行两种画布的浏览器用例。
 
 ```powershell
-$env:COMFYUI_TEST_URL = 'http://127.0.0.1:8188'
-uv run pytest tests/integration -m host
-$env:ASTROPHOTO_BASELINE_WORKFLOW = (Resolve-Path '.artifact/frontend-migration/baseline/workflow.json').Path
-$env:ASTROPHOTO_MIGRATION_EVIDENCE = (Resolve-Path '.artifact/frontend-migration').Path
-pnpm -C frontend test:host
-pnpm -C frontend test:host --nodes-2
+$env:COMFYUI_TEST_URL = 'http://127.0.0.1:8188'  # 指定真实宿主地址
+uv run pytest tests/integration -m host  # 运行标记为 host 的集成测试
+$env:ASTROPHOTO_BASELINE_WORKFLOW = (Resolve-Path '.artifact/frontend-migration/baseline/workflow.json').Path  # 指定基线工作流
+$env:ASTROPHOTO_MIGRATION_EVIDENCE = (Resolve-Path '.artifact/frontend-migration').Path  # 指定验收证据目录
+pnpm -C frontend test:host  # 在默认画布模式运行宿主浏览器测试
+pnpm -C frontend test:host --nodes-2  # 在 nodes 2.0 画布模式运行宿主浏览器测试
 ```
 
-`test:host` 使用真实浏览器检查侧栏、画布和当前工作流重开，绘图验收到临时 PNG 和 `[temp]` prompt 引用。Python `LoadImage` 到下游节点的完整执行仍待单独复验。实际宿主脚本位于 `frontend/tests/host/`。验证时使用包含已绘制像素、FITS 来源和 AutoStretch 的工作流。历史 Backend 0.45.0 / Frontend 1.59.1 宿主测试中，绘图节点将解析后的临时绝对路径交给 LoadImage 时触发路径边界错误；该历史现象不代表当前版本仍可复现，完整 IMAGE 执行需在目标宿主重新验证。
+`test:host` 使用真实浏览器检查侧栏、画布和当前工作流重开，绘图验收到临时 PNG 和 `[temp]` prompt 引用。实际宿主脚本位于 `frontend/tests/host/`。验证时使用包含已绘制像素、FITS 来源和 AutoStretch 的工作流。验证上传失败阻止提交、保留画布和重试成功，并区分真实宿主与浏览器模拟故障。绘图节点直接将带标注路径交给宿主 `LoadImage`，由宿主执行路径解析。
+
+绘图故障链可在独立测试宿主复验：设置 `COMFYUI_TEST_URL` 为该宿主的回环地址、`ASTROPHOTO_DRAWING_EVIDENCE` 为截图目录后运行 `pnpm -C frontend test:drawing-host`。脚本在新浏览器页面构造临时画布并提交测试工作流；仅用于隔离宿主，不应指向含用户工作流或任务的实例。
 
 ### Packaging Verification
 
 ```sh
-uv run pytest tests/packaging
-uv run python scripts/release.py check
-uv build mcp --no-sources --out-dir dist/mcp
-uv run python scripts/release.py registry
-uv run python scripts/release.py artifacts --registry dist/registry.zip --wheel dist/mcp/astrophoto_mcp-0.0.1-py3-none-any.whl --sdist dist/mcp/astrophoto_mcp-0.0.1.tar.gz
-uv run python scripts/check_install.py dist/mcp/astrophoto_mcp-0.0.1-py3-none-any.whl --version 0.0.1
+uv run pytest tests/packaging  # 运行打包与发行边界测试
+uv run python scripts/release.py check  # 检查版本及发布配置一致性
+uv build mcp --no-sources --out-dir dist/mcp  # 构建 MCP wheel 和源码包
+uv run python scripts/release.py registry  # 构建 Comfy Registry 扩展 ZIP
+uv run python scripts/release.py artifacts --registry dist/registry.zip --wheel dist/mcp/astrophoto_mcp-0.0.1-py3-none-any.whl --sdist dist/mcp/astrophoto_mcp-0.0.1.tar.gz  # 校验双包构件及清单
+uv run python scripts/check_install.py dist/mcp/astrophoto_mcp-0.0.1-py3-none-any.whl --version 0.0.1  # 隔离安装 MCP wheel 并验证握手和工具调用
 ```
 
 先构建前端再生成 Registry ZIP。上述 wheel/sdist 文件名以仓库版本 0.0.1 为例。发版检查和双包清单见[双包发布](publishing.md)。
@@ -186,10 +193,6 @@ Vite 8、Vue 插件与 Tailwind 接法对齐 ComfyUI Frontend `v1.59.6`，保留
 `ASTROPHOTO_HOME` 可设为绝对目录，默认 `~/.astrophoto/`。宿主在 V3 `on_load` 初始化存储。读取配置和查询状态只读。四目录首建使用隔离的空数据根，宿主启动后核对 `config/`、`database/assets.db`、`storage/Local/` 和 `runtime/locks/`。已存在的旧目录布局由开发者保留，四目录验证可另选空根。维护和迁移操作见[本地存储](../domains/storage.md)。
 
 扩展侧的初始化测试入口为 `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` 和 `tests/integration/test_storage_init.py`。集成用例直接调用扩展的 HTTP 接口，MCP 工具清单由 MCP 包的测试独立核对。
-
-## 验证边界
-
-历史 Feature 的运行结果和范围保留在 `.agents/features/archive/`。真实 Desktop 端口锁与第二物理卷未在 Agent 管理 Feature 的最终范围中实测。绘图节点到下游 IMAGE 的完整宿主执行仍需复验。
 
 ## Pi 自然语言只读联调
 

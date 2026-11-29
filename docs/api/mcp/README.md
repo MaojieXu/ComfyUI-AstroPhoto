@@ -1,5 +1,7 @@
 # MCP 工具参考
 
+本文负责 MCP 工具导航和通用调用方式；行为及错误由[工具契约](contracts.md)定义，连接部署由[MCP 集成](../../integrations/mcp.md)定义。工具注册、发现或 Schema 变化时重新生成分类页并更新契约与测试。
+
 在自动或可信本机直连配置下，先调用 `list_tool_categories`，再对所需分类调用 `list_category_tools` 获得工具的运行时输入 Schema，最后以 `call_tool` 传入工具名及 `arguments`。分类发现不是权限控制。连接和目标选择见 [MCP 集成](../../integrations/mcp.md)。
 
 ```json

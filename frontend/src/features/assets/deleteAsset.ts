@@ -1,4 +1,4 @@
-import { ApiError, getJson, requestJson } from '../../api/client';
+import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
 import { confirmAction } from '../library/components/useMutation';
 
 type Translate = (key: string, values: Record<string, string | number>) => string;
@@ -33,9 +33,10 @@ export async function deleteAsset(url: string, t: Translate, revision?: number, 
     if (lines.length > shown.length) shown.push(t('assetLibrary.deletionMore', { count: lines.length - shown.length }));
     if (signal?.aborted || !await confirmAction(
       t('assetLibrary.deletionTitle', { name: impact.name }), message, shown, 'delete',
-    )) return false;
+    )) return null;
   }
-  if (signal?.aborted) return false;
-  await requestJson(url, 'DELETE', { revision, impact_revision: impact.impact_revision }, signal, null);
-  return true;
+  if (signal?.aborted) return null;
+  const result = await requestJson(url, 'DELETE', { revision, impact_revision: impact.impact_revision }, signal, null);
+  if (!isRecord(result) || result.deleted !== true || typeof result.cleanup_pending !== 'boolean') throw new ApiError('schema');
+  return { cleanupPending: result.cleanup_pending };
 }

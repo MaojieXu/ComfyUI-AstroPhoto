@@ -1,6 +1,6 @@
 # MCP：canvas
 
-以下 Schema 从自动发现模式的隔离进程内服务导出。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
+本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
 
 ## `canvas_list_sessions`
 
@@ -8,7 +8,7 @@ List connected ComfyUI pages and their current workflow/graph targets.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 107 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 118 行）。
 
 [隔离调用与结果核对](examples.md#canvas-list-sessions)
 
@@ -37,7 +37,7 @@ Read the live graph, including unsaved nodes, widget values, slots and links.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 112 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 123 行）。
 
 [隔离调用与结果核对](examples.md#canvas-get)
 
@@ -91,7 +91,7 @@ Find instances in the current graph by title, node type or graph-local node ID.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 119 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 130 行）。
 
 [隔离调用与结果核对](examples.md#canvas-find-nodes)
 
@@ -162,7 +162,7 @@ Find installed node types. This is separate from searching node instances.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 131 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 142 行）。
 
 [隔离调用与结果核对](examples.md#node-search)
 
@@ -223,7 +223,7 @@ Read the host definition for an installed node type.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 137 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 148 行）。
 
 [隔离调用与结果核对](examples.md#node-describe)
 
@@ -268,11 +268,11 @@ Read the host definition for an installed node type.
 
 ## `canvas_apply`
 
-Apply commands, or apply a verified preview using node_id and preview_id. Reuse command_id for retries.
+Apply canvas edits. Set parameters to update the node and its current preview.
 
 注解：destructiveHint=True, idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 142 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 153 行）。
 
 [隔离调用与结果核对](examples.md#canvas-apply)
 
@@ -287,259 +287,167 @@ Apply commands, or apply a verified preview using node_id and preview_id. Reuse 
       "type": "string"
     },
     "commands": {
-      "anyOf": [
-        {
-          "items": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "action": {
-                    "const": "add_node",
-                    "type": "string"
-                  },
-                  "node_type": {
-                    "maxLength": 200,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "position": {
-                    "anyOf": [
-                      {
-                        "maxItems": 2,
-                        "minItems": 2,
-                        "prefixItems": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "number"
-                          }
-                        ],
-                        "type": "array"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null,
-                    "description": "Coordinates in the graph"
-                  },
-                  "ref": {
-                    "anyOf": [
-                      {
-                        "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null
-                  }
-                },
-                "required": [
-                  "action",
-                  "node_type"
-                ],
-                "type": "object"
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "add_node",
+                "type": "string"
               },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "action": {
-                    "const": "set_parameters",
+              "node_type": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "position": {
+                "anyOf": [
+                  {
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Coordinates in the graph"
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
                     "type": "string"
                   },
-                  "node_id": {
-                    "anyOf": [
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "action",
+              "node_type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "set_parameters",
+                "type": "string"
+              },
+              "node_id": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
                   },
-                  "ref": {
-                    "anyOf": [
-                      {
-                        "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                    "type": "string"
                   },
-                  "values": {
-                    "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "type": "boolean"
-                        },
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "values": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
                     },
-                    "maxProperties": 32,
-                    "minProperties": 1,
-                    "type": "object"
-                  }
-                },
-                "required": [
-                  "action",
-                  "values"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "action": {
-                    "const": "remove_node",
-                    "type": "string"
-                  },
-                  "node_id": {
-                    "anyOf": [
-                      {
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null
-                  },
-                  "ref": {
-                    "anyOf": [
-                      {
-                        "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "default": null
-                  }
-                },
-                "required": [
-                  "action"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "action": {
-                    "const": "connect",
-                    "type": "string"
-                  },
-                  "from": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "node_id": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "ref": {
-                        "anyOf": [
-                          {
-                            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "slot": {
-                        "minimum": 0,
-                        "type": "integer"
-                      }
+                    {
+                      "type": "integer"
                     },
-                    "required": [
-                      "slot"
-                    ],
-                    "type": "object"
-                  },
-                  "replace": {
-                    "default": false,
-                    "type": "boolean"
-                  },
-                  "to": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "node_id": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "integer"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "ref": {
-                        "anyOf": [
-                          {
-                            "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "slot": {
-                        "minimum": 0,
-                        "type": "integer"
-                      }
+                    {
+                      "type": "number"
                     },
-                    "required": [
-                      "slot"
-                    ],
-                    "type": "object"
-                  }
+                    {
+                      "type": "string"
+                    }
+                  ]
                 },
-                "required": [
-                  "action",
-                  "from",
-                  "to"
-                ],
+                "maxProperties": 32,
+                "minProperties": 1,
                 "type": "object"
+              }
+            },
+            "required": [
+              "action",
+              "values"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "remove_node",
+                "type": "string"
               },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "action": {
-                    "const": "disconnect",
+              "node_id": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
                     "type": "string"
                   },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "connect",
+                "type": "string"
+              },
+              "from": {
+                "additionalProperties": false,
+                "properties": {
                   "node_id": {
                     "anyOf": [
                       {
@@ -570,50 +478,110 @@ Apply commands, or apply a verified preview using node_id and preview_id. Reuse 
                   }
                 },
                 "required": [
-                  "slot",
-                  "action"
+                  "slot"
+                ],
+                "type": "object"
+              },
+              "replace": {
+                "default": false,
+                "type": "boolean"
+              },
+              "to": {
+                "additionalProperties": false,
+                "properties": {
+                  "node_id": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "ref": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "slot"
                 ],
                 "type": "object"
               }
-            ]
+            },
+            "required": [
+              "action",
+              "from",
+              "to"
+            ],
+            "type": "object"
           },
-          "maxItems": 32,
-          "minItems": 1,
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "disconnect",
+                "type": "string"
+              },
+              "node_id": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z0-9_-]{1,48}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "slot": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "slot",
+              "action"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "type": "array"
     },
     "expected_revision": {
       "format": "uuid",
       "type": "string"
-    },
-    "node_id": {
-      "anyOf": [
-        {
-          "minimum": 0,
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
-    },
-    "preview_id": {
-      "anyOf": [
-        {
-          "format": "uuid",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null
     },
     "session_id": {
       "format": "uuid",
@@ -628,7 +596,8 @@ Apply commands, or apply a verified preview using node_id and preview_id. Reuse 
     "session_id",
     "target_id",
     "expected_revision",
-    "command_id"
+    "command_id",
+    "commands"
   ],
   "type": "object"
 }
@@ -649,7 +618,7 @@ Check the receipt before retrying an edit whose outcome is unconfirmed.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 158 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 163 行）。
 
 [隔离调用与结果核对](examples.md#canvas-command-status)
 
@@ -686,7 +655,7 @@ List the main graph and each subgraph instance without switching the canvas.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 163 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 168 行）。
 
 [隔离调用与结果核对](examples.md#canvas-list-subgraphs)
 
@@ -728,7 +697,7 @@ Open an instance from canvas_list_subgraphs; root returns to the main canvas.
 
 注解：未声明。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 168 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 173 行）。
 
 [隔离调用与结果核对](examples.md#canvas-open-subgraph)
 

@@ -8,6 +8,19 @@ from astrophoto.core.errors import StorageError
 from astrophoto.storage import import_planner as planner
 
 
+def test_managed_name_only_converts_expected_validation_error(monkeypatch):
+    with pytest.raises(StorageError) as invalid:
+        planner.managed_relative_key('bad/name', {}, 'name')
+    assert invalid.value.code == 'INVALID_MANAGED_NAME'
+
+    def fail(_name):
+        raise StorageError('INTERNAL_STORAGE_ERROR')
+    monkeypatch.setattr(planner, 'validate_import_filename', fail)
+    with pytest.raises(StorageError) as unexpected:
+        planner.managed_relative_key('file.fit', {}, 'name')
+    assert unexpected.value.code == 'INTERNAL_STORAGE_ERROR'
+
+
 def _plan(monkeypatch, locations, volumes, sizes, **options):
     # Each location gives a volume and its own quota; volumes have independent
     # filesystem free space, shared volume quota, and physical disk membership.
@@ -39,6 +52,16 @@ def test_default_co_locates_entire_batch_and_respects_location_selection(monkeyp
         _plan(monkeypatch, locations, volumes, [5, 4], workspace_ids=["a", "offline"])
     with pytest.raises(StorageError, match="INVALID_REQUEST"):
         _plan(monkeypatch, locations, volumes, [1], workspace_ids=["missing"])
+
+
+def test_planner_propagates_unexpected_workspace_error():
+    def require(_workspace):
+        raise StorageError("WORKSPACE_INTERNAL_DEFECT")
+    registry = SimpleNamespace(ordered=lambda: [SimpleNamespace(id="a")], require=require)
+    runtime = SimpleNamespace(workspaces=registry, capacity=SimpleNamespace(lock=nullcontext()))
+    with pytest.raises(StorageError) as error:
+        planner.plan_import(runtime, [{"size_bytes": 1}])
+    assert error.value.code == "WORKSPACE_INTERNAL_DEFECT"
 
 
 def test_distributes_by_bytes_and_preserves_user_order(monkeypatch):

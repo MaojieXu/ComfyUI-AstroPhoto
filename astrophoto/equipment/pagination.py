@@ -7,8 +7,7 @@ import json
 from sqlalchemy import and_, func, or_, select
 
 from ..core.errors import StorageError
-from .schemas import invalid
-from .service import name_key
+from .schemas import id_value, invalid, name_key
 
 
 def sorted_page(session, model, conditions, sort, cursor, limit, filters):
@@ -25,9 +24,8 @@ def sorted_page(session, model, conditions, sort, cursor, limit, filters):
                     not isinstance(data.get("k"), str) or not isinstance(data.get("i"), str)):
                 raise ValueError()
             key, item_id = data["k"], data["i"]
-            from .schemas import id_value
             id_value(item_id, "after")
-        except (ValueError, TypeError, UnicodeError, StorageError):
+        except (ValueError, TypeError, UnicodeError, RecursionError, StorageError):
             invalid("after", "invalid_cursor")
         conditions = [*conditions, or_(column < key if descending else column > key,
                                        and_(column == key, model.id > item_id))]

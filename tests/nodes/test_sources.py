@@ -5,12 +5,13 @@ from uuid import uuid4
 import pytest
 
 
-def test_registered_source_nodes_keep_order_and_fail_on_missing_member(extension, tmp_path):
+def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
     import importlib
 
     package = "astrophoto_extension_test.astrophoto"
     runtime_type = importlib.import_module(package + ".storage.runtime").StorageRuntime
     models = importlib.import_module(package + ".database.models")
+    catalog = importlib.import_module(package + ".database.catalog_models")
     errors = importlib.import_module(package + ".core.errors")
     runtime = runtime_type.initialize(tmp_path / "node-data", {})
     asset_node, collection_node = extension.module.SOURCE_NODES[:2]
@@ -26,25 +27,69 @@ def test_registered_source_nodes_keep_order_and_fail_on_missing_member(extension
                 db.flush()
                 db.add(models.AssetLocation(id=asset_id, asset_id=asset_id, storage_mode="external_reference",
                                             external_path=str(path), external_key=os.path.normcase(str(path))))
-        catalog = importlib.import_module(package + ".database.catalog_models")
-        collection_id = str(uuid4())
-        stamp = "2026-01-01T00:00:00Z"
-        with runtime.db.session(transaction="write") as db:
-            db.add(catalog.SubframeCollection(id=collection_id, name="SER series", frame_type="unknown",
-                                              calibration_state="unknown", created_at_utc=stamp, updated_at_utc=stamp))
-            db.flush()
-            db.add_all(catalog.Subframe(id=asset_id, collection_id=collection_id, frame_index=index)
-                       for index, asset_id in enumerate(reversed(ids)))
-        assert asset_node.execute(ids[0]).result == (str(paths[0]), (str(paths[0]),))
-        blocked, items = collection_node.execute(collection_id).result
-        assert blocked.message
-        assert items == tuple(str(path) for path in reversed(paths))
+        assert asset_node.execute(ids[0]).result == (str(paths[0]),)
         folder = tmp_path / "frames"
         folder.mkdir()
-        assert collection_node.execute(str(folder)).result == (str(folder), (str(folder),))
-        assert asset_node.execute(str(paths[0])).result == (str(paths[0]), (str(paths[0]),))
-        paths[1].unlink()
+        assert collection_node.execute(str(folder)).result == (str(folder),)
+        group_id = str(uuid4())
+        with runtime.db.session() as db:
+            db.add(catalog.SubframeCollection(
+                id=group_id, name="Referenced frames", external_folder=str(folder),
+                frame_type="light", calibration_state="unknown",
+                created_at_utc="2026-11-28T00:00:00Z", updated_at_utc="2026-11-28T00:00:00Z",
+            ))
+        assert collection_node.execute(group_id).result == (str(folder),)
+        assert asset_node.execute(str(paths[0])).result == (str(paths[0]),)
+        paths[0].unlink()
         with pytest.raises(errors.StorageError, match="SOURCE_NOT_FOUND"):
-            collection_node.execute(collection_id)
+            asset_node.execute(ids[0])
     finally:
         runtime.close()
+
+
+def test_collect_node_passes_file_and_folder_paths(extension, monkeypatch, tmp_path):
+    import sys
+    from types import ModuleType
+
+    file = tmp_path / "one.fit"
+    folder = tmp_path / "frames"
+    from threading import Event, Lock
+    from astrophoto_extension_test.astrophoto.storage.node_results import NodeResultStore
+
+    file.write_bytes(b"first")
+    folder.mkdir()
+    (folder / "two.fit").write_bytes(b"second")
+    storage = SimpleNamespace(closing=Event(), formal_processing=Lock(), node_results=NodeResultStore(tmp_path))
+    node = extension.module.SOURCE_NODES[2]
+    monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=storage, trusted_local=True))
+    monkeypatch.setattr(node, "hidden", SimpleNamespace(unique_id="4", extra_pnginfo={"workflow": {"id": "wf"}}), raising=False)
+    management = ModuleType("comfy.model_management")
+    management.throw_exception_if_processing_interrupted = lambda: None
+    monkeypatch.setitem(sys.modules, "comfy", ModuleType("comfy"))
+    monkeypatch.setitem(sys.modules, "comfy.model_management", management)
+    monkeypatch.setattr(sys.modules["comfy_api.latest"], "ComfyAPISync",
+                        lambda: SimpleNamespace(execution=SimpleNamespace(set_progress=lambda *_: None)), raising=False)
+    from pathlib import Path
+    output = Path(node.execute({"file0": str(file)}, {"folder0": str(folder)}).result[0])
+    assert (output / "one.fit").read_bytes() == b"first"
+    assert (output / "two.fit").read_bytes() == b"second"
+    assert "runtime/cache/nodes" in output.as_posix()
+    output2 = Path(node.execute({"file0": str(file)}, {}).result[0])
+    assert output2 == output
+    assert sorted(p.name for p in output.iterdir()) == ["one.fit"]
+    with pytest.raises(Exception):
+        node.execute({"file0": str(tmp_path / "missing")}, {})
+    assert (output / "one.fit").read_bytes() == b"first"
+
+    extract = extension.module.SOURCE_NODES[3]
+    monkeypatch.setattr(extract, "runtime", SimpleNamespace(storage=storage, trusted_local=True))
+    monkeypatch.setattr(extract, "hidden", SimpleNamespace(unique_id="5", extra_pnginfo={"workflow": {"id": "wf"}}), raising=False)
+    single, result_folder = extract.execute(str(output), '["one.fit"]').result
+    assert Path(single).read_bytes() == b"first"
+    assert Path(single).parent == Path(result_folder)
+    output = Path(node.execute({"file0": str(file)}, {"folder0": str(folder)}).result[0])
+    single, result_folder = extract.execute(str(output), '["one.fit", "two.fit"]').result
+    assert single.message is None
+    assert sorted(p.name for p in Path(result_folder).iterdir()) == ["one.fit", "two.fit"]
+    with pytest.raises(Exception):
+        extract.execute(str(output), '["../other.fit"]')

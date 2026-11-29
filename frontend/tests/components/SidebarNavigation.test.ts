@@ -29,6 +29,41 @@ function tab(container: HTMLElement, id: string) {
 
 const assetList = () => Response.json({ items: [], next: null });
 
+test('returning to settings refreshes the persisted storage status', async () => {
+  let pending = 0;
+  const snapshot = () => ({ status: 'ready', data_root: { path: 'C:/fixture', source: 'default' },
+    database: { assets: 'ready' }, imports: { default_mode: 'reference', revision: 0 },
+    default_workspace_id: 'workspace', pending_deletion_cleanup: pending,
+    workspaces: [{ id: 'workspace', name: 'Local', root_path: 'C:/fixture/workspace', status: 'online',
+      enabled: true, revision: 0, is_default: true, free_bytes: 100 }],
+    cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },
+    capabilities: { write: true, import: true }, operations: [] });
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === '/astrophoto/v1/storage') return Response.json(snapshot());
+    if (path === '/astrophoto/v1/status') return Response.json(status);
+    if (path === '/astrophoto/v1/storage/operations') return Response.json({ operations: [] });
+    if (path === '/astrophoto/v1/preview-settings') return Response.json({});
+    return assetList();
+  });
+  const container = openSidebar();
+  try {
+    tab(container, 'settings').click();
+    await expect.poll(() => container.querySelectorAll('.ap-module').length).toBeGreaterThan(0);
+    await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path === '/astrophoto/v1/storage')).toBe(true);
+    tab(container, 'assets').click();
+    await nextTick();
+    pending = 2;
+    tab(container, 'settings').click();
+    await expect.poll(() => app.api.fetchApi.mock.calls.filter(([path]) => path === '/astrophoto/v1/storage').length).toBeGreaterThan(1);
+    const module = [...container.querySelectorAll<HTMLButtonElement>('.ap-module')].find(button => button.textContent?.includes('Configuration'))!;
+    module.click();
+    await expect.poll(() => container.textContent).toContain('2 deletion cleanup items are pending. Check the service logs.');
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
+});
+
 test('shows canvas state in the header with accessible full details', async () => {
   app.api.fetchApi.mockImplementation(async () => assetList());
   canvasBridgeStatus.value = { connected: true, scope: 'subgraph', workflow: 'A very long workflow name', modified: true, editable: false };
@@ -109,14 +144,14 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   const input = container.querySelector<HTMLInputElement>('#ap-panel-nodes input')!;
   input.value = 'Infrared';
   input.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  await expect.poll(() => [...container.querySelectorAll('.ap-resource')].map(node => node.textContent?.trim())).toEqual(['Frame Alpha']);
-  container.querySelector<HTMLButtonElement>('.ap-resource')!.click();
+  await expect.poll(() => [...container.querySelectorAll('.ap-node-drag')].map(node => node.textContent?.trim())).toEqual(['Frame Alpha']);
+  container.querySelector<HTMLButtonElement>('.ap-node-drag')!.click();
   await nextTick();
   expect(container.querySelector('#ap-panel-nodes h2')?.textContent).toBe('Frame Alpha');
   tab(container, 'nodes').click();
   await nextTick();
   expect(container.querySelector('#ap-panel-nodes h2')).toBeNull();
-  container.querySelector<HTMLButtonElement>('.ap-resource')!.click();
+  container.querySelector<HTMLButtonElement>('.ap-node-drag')!.click();
   await nextTick();
   tab(container, 'assets').click();
   await nextTick();
@@ -124,7 +159,7 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   await nextTick();
   expect(container.querySelector('#ap-panel-nodes h2')).toBeNull();
   expect(input.value).toBe('Infrared');
-  expect(container.querySelectorAll('.ap-resource')).toHaveLength(1);
+  expect(container.querySelectorAll('.ap-node-drag')).toHaveLength(1);
   expect(app.api.fetchApi.mock.calls.filter(([path]) => !path.startsWith('/astrophoto/v1/library/') &&
     path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info']);
 });
@@ -165,15 +200,15 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   tab(container, 'nodes').click();
   await expect.poll(() => requests.length).toBe(1);
   requests[0].resolve(catalog('Initial'));
-  await expect.poll(() => container.querySelector('.ap-resource')?.textContent?.trim()).toBe('Initial');
-  container.querySelector<HTMLButtonElement>('.ap-resource')!.click();
+  await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Initial');
+  container.querySelector<HTMLButtonElement>('.ap-node-drag')!.click();
   await nextTick();
   expect(container.querySelector('#ap-panel-nodes h2')?.textContent).toBe('Initial');
 
   refresh();
   await expect.poll(() => requests.length).toBe(2);
   expect(container.querySelector('#ap-panel-nodes h2')).toBeNull();
-  expect(container.querySelector('.ap-resource')).toBeNull();
+  expect(container.querySelector('.ap-node-drag')).toBeNull();
   refresh();
   await expect.poll(() => requests.length).toBe(3);
   expect(requests[1].signal.aborted).toBe(true);
@@ -182,9 +217,9 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   expect(container.querySelector<HTMLElement>('.ap-search-toolbar')?.hidden).toBe(true);
   requests[1].resolve(catalog('Obsolete'));
   await nextTick();
-  expect(container.querySelector('.ap-resource')).toBeNull();
+  expect(container.querySelector('.ap-node-drag')).toBeNull();
   container.querySelector<HTMLButtonElement>('[role=alert] button')!.click();
   await expect.poll(() => requests.length).toBe(4);
   requests[3].resolve(catalog('Current'));
-  await expect.poll(() => container.querySelector('.ap-resource')?.textContent?.trim()).toBe('Current');
+  await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Current');
 });

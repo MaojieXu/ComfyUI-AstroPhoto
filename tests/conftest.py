@@ -20,10 +20,12 @@ def extension(monkeypatch, tmp_path):
     class Input:
         def __init__(self, id, **_kwargs):
             self.id = id
+            self.options = _kwargs
 
     class Output:
-        def __init__(self, display_name=None):
+        def __init__(self, display_name=None, tooltip=None):
             self.display_name = display_name
+            self.tooltip = tooltip
             self.io_type = "IMAGE"
 
     def custom(io_type):
@@ -44,12 +46,17 @@ def extension(monkeypatch, tmp_path):
         CacheProvider=object, register_provider=register_provider))
     latest.io = SimpleNamespace(ComfyNode=type("ComfyNode", (), {}), Schema=SimpleNamespace,
                                 Custom=custom, Image=SimpleNamespace(Output=Output), NodeOutput=NodeOutput,
-                                Float=custom("FLOAT"), Boolean=custom("BOOLEAN"), String=custom("STRING"),
-                                ExecutionBlocker=lambda message: SimpleNamespace(message=message),
+                                Float=custom("FLOAT"), Int=custom("INT"), Boolean=custom("BOOLEAN"), String=custom("STRING"), Combo=custom("COMBO"), AnyType=custom("*"),
                                 Autogrow=SimpleNamespace(Input=Input, TemplatePrefix=lambda *args, **kwargs: None),
                                 Hidden=SimpleNamespace(unique_id="UNIQUE_ID"))
     monkeypatch.setitem(sys.modules, "comfy_api", ModuleType("comfy_api"))
     monkeypatch.setitem(sys.modules, "comfy_api.latest", latest)
+    execution = ModuleType("comfy_execution")
+    execution.__path__ = []
+    graph_utils = ModuleType("comfy_execution.graph_utils")
+    graph_utils.ExecutionBlocker = lambda message: SimpleNamespace(message=message)
+    monkeypatch.setitem(sys.modules, "comfy_execution", execution)
+    monkeypatch.setitem(sys.modules, "comfy_execution.graph_utils", graph_utils)
     folder_paths = ModuleType("folder_paths")
     host_nodes = ModuleType("nodes")
     state = SimpleNamespace(image=object(), mask=object(), calls=[], path=str(tmp_path / "drawing.png"))
@@ -85,7 +92,7 @@ def extension(monkeypatch, tmp_path):
         for route in routes:
             runtime = getattr(route.handler, "astrophoto_runtime", None)
             if runtime is not None and runtime.storage is not None:
-                runtime.storage.close(runtime.processing_bundle)
+                runtime.storage.close()
         # Child modules otherwise retain the previous test's mocked host imports.
         for key in list(sys.modules):
             if key.startswith(name + "."):

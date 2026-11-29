@@ -47,6 +47,32 @@ def default_id(service):
     return load_storage_settings(service.root)["workspace"]["default_workspace_id"]
 
 
+def test_subframe_import_requires_one_complete_folder(service, tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    one = first / "one.fit"
+    two = second / "two.fit"
+    one.write_bytes(b"one")
+    two.write_bytes(b"two")
+    payload = {"sources": [str(first)], "attributes": {"role": "raw"}, "import_mode_override": "reference"}
+    assert service.imports.preview(payload)["file_count"] == 1
+    with pytest.raises(StorageError, match="one complete subframe folder"):
+        service.imports.preview({**payload, "sources": [str(one), str(two)]})
+
+    from astrophoto.api.storage import update_location_policy
+
+    original = default_id(service)
+    secondary = service.workspaces.register(str(tmp_path / "target"), "Secondary")["id"]
+    update_location_policy(service, None, None, {
+        "expected_revision": load_storage_settings(service.root)["revision"],
+        "order": [original, secondary], "quotas": {original: 4, secondary: 4},
+    })
+    with pytest.raises(StorageError, match="NO_AVAILABLE_WORKSPACE"):
+        service.imports.preview({**payload, "sources": [str(one), str(two)], "import_mode_override": "copy"})
+
+
 def test_register_requires_empty_selected_directory(service, tmp_path):
     parent = tmp_path / "photos"
     original = file_at(parent / "original.fit", b"original")
@@ -272,6 +298,29 @@ def test_processing_scratch_recovers_only_owned_producer_files_without_a_live_le
             pytest.fail("Unsafe processing policy created a lease")
 
 
+def test_processing_scratch_retries_transient_windows_cleanup(service, monkeypatch):
+    from astrophoto.storage import cache, paths
+
+    cleanup = cache.TemporaryDirectory.cleanup
+    attempts = []
+
+    def cleanup_after_release(directory):
+        attempts.append(directory.name)
+        if len(attempts) == 1:
+            error = PermissionError("briefly locked")
+            error.winerror = 32
+            raise error
+        cleanup(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(paths.time, "sleep", lambda _delay: None)
+        patch.setattr(cache.TemporaryDirectory, "cleanup", cleanup_after_release)
+        with service.cache.scratch(0, prefix="processor-", files=("known.dat",)) as folder:
+            file_at(folder / "known.dat")
+        assert attempts == [str(folder), str(folder)]
+        assert not folder.exists()
+
+
 def test_reference_multiple_roots_mode_snapshot_and_relocation(service, tmp_path, monkeypatch):
     a = file_at(tmp_path / "capture/one/a.fits")
     b = file_at(tmp_path / "capture/two/b.ser")
@@ -425,6 +474,14 @@ def test_copy_name_race_finishes_without_leaving_staged_bytes(service, tmp_path,
     assert (service.workspaces.require(default_id(service)) / "objects/images/Same result/winner.fit").read_bytes() == b"winner"
 
 
+def remove_registered_asset(service, asset_id):
+    from types import SimpleNamespace
+    from astrophoto.api.catalog import remove_file
+
+    request = SimpleNamespace(path=f"/astrophoto/v1/library/assets/{asset_id}", match_info={"id": asset_id})
+    return remove_file(service, None, request, {})
+
+
 def test_copy_group_members_move_together_and_delete_individually(service, tmp_path):
     source = service.workspaces.get(default_id(service))
     target = service.workspaces.register(str(tmp_path / "disk2"), "Disk 2")
@@ -446,7 +503,7 @@ def test_copy_group_members_move_together_and_delete_individually(service, tmp_p
     after = [service.assets.resolve_asset(asset_id) for asset_id in ids]
     assert after[0].parent == after[1].parent and after[0].is_relative_to(tmp_path / "disk2")
     assert [path.read_bytes() for path in after] == contents
-    service.library.delete_file(ids[0])
+    remove_registered_asset(service, ids[0])
     assert not after[0].exists() and after[1].read_bytes() == contents[1]
     assert first.read_bytes() == b"first" and second.read_bytes() == b"second"
 
@@ -526,14 +583,14 @@ def test_named_group_key_stays_owned_after_move(service, tmp_path):
         row = session.get(AssetLocation, asset["id"])
         saved_key = row.relative_key
         row.relative_key = saved_key.rpartition("/")[0] + "/" + decoy.name
-    with pytest.raises(StorageError, match="LIBRARY_RECORD_REFERENCED"):
-        service.library.delete_file(asset["id"])
+    with pytest.raises(StorageError, match="MANAGED_FILE_OWNERSHIP_UNKNOWN"):
+        remove_registered_asset(service, asset["id"])
     with service.db.session() as session:
         session.get(AssetLocation, asset["id"]).relative_key = saved_key
     service.migrations.remove_location(source_location.id, source_location.revision, target["id"])
     migrated = service.assets.resolve_asset(asset["id"])
     assert migrated.name == picked.name and migrated.read_bytes() == picked.read_bytes()
-    service.library.delete_file(asset["id"])
+    remove_registered_asset(service, asset["id"])
     assert not migrated.exists() and picked.exists() and decoy.exists()
 
 

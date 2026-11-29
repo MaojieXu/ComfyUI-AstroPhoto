@@ -59,7 +59,11 @@ def properties(value):
         elif key in ID_FIELDS:
             result[key] = identifier(item)
         elif key in NUMBERS:
-            if type(item) not in (int, float) or not math.isfinite(item):
+            try:
+                finite = type(item) in (int, float) and math.isfinite(item)
+            except OverflowError:
+                finite = False
+            if not finite:
                 raise StorageError("INVALID_REQUEST")
             if key in {"exposure", "iso", "fwhm", "snr"} and item < 0:
                 raise StorageError("INVALID_REQUEST")

@@ -1,6 +1,6 @@
 # MCP：library
 
-以下 Schema 从自动发现模式的隔离进程内服务导出。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
+本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
 
 ## `library_list`
 
@@ -8,7 +8,7 @@ Search library assets by name and recorded properties. Returns paginated results
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 127 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 151 行）。
 
 [隔离调用与结果核对](examples.md#library-list)
 
@@ -169,7 +169,7 @@ Get a library asset by its unique name, including recorded metadata and relation
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 176 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 200 行）。
 
 [隔离调用与结果核对](examples.md#library-get)
 
@@ -208,7 +208,7 @@ List registered files in a subframe collection. Capture parameters belong to the
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 189 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 214 行）。
 
 [隔离调用与结果核对](examples.md#library-list-subframes)
 
@@ -265,7 +265,7 @@ List files in a server folder without reading image or video metadata.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 212 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 242 行）。
 
 [隔离调用与结果核对](examples.md#library-inspect-folder)
 
@@ -317,7 +317,7 @@ List files in a server folder without reading image or video metadata.
 
 ## `library_import`
 
-Import one asset; use selected files or folders for one collection, or one file for a single-file asset.
+Import one asset. Reference a collection by one folder, or copy files and folders into one managed collection.
 
 Example: asset_type='subframe_collection', name='M31 Light',
 source_paths=['D:/Astro/M31/Light'], frame_type='light'.
@@ -326,7 +326,7 @@ For a collection or master without a source collection, omitted binning defaults
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 234 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 264 行）。
 
 [隔离调用与结果核对](examples.md#library-import)
 
@@ -589,7 +589,7 @@ For a collection or master without a source collection, omitted binning defaults
       "description": "Optional name of the source subframe collection for a master."
     },
     "source_paths": {
-      "description": "Host file or folder paths; single-file assets require exactly one file.",
+      "description": "Host paths. Reference collections require one folder. Copy collections accept multiple sources. Single-file assets require one file.",
       "items": {
         "description": "Path on the ComfyUI host.",
         "minLength": 1,
@@ -624,7 +624,7 @@ Get the progress and result of an import or subframe append.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 284 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 316 行）。
 
 [隔离调用与结果核对](examples.md#library-import-status)
 
@@ -657,11 +657,11 @@ Get the progress and result of an import or subframe append.
 
 ## `library_add_subframes`
 
-Add selected files or folders to an existing collection without changing its capture parameters.
+Add files from one folder to an existing collection without changing its capture parameters.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 306 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 345 行）。
 
 [隔离调用与结果核对](examples.md#library-add-subframes)
 
@@ -678,7 +678,7 @@ Add selected files or folders to an existing collection without changing its cap
       "type": "string"
     },
     "source_paths": {
-      "description": "Host file or folder paths to add.",
+      "description": "One host folder containing the subframes to add.",
       "items": {
         "description": "Path on the ComfyUI host.",
         "minLength": 1,
@@ -716,7 +716,7 @@ use capture={'gain': null} to clear only gain.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 318 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 359 行）。
 
 [隔离调用与结果核对](examples.md#library-update)
 
@@ -973,7 +973,7 @@ Supply the returned confirmation only after the user approves the effects.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 363 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 405 行）。
 
 [隔离调用与结果核对](examples.md#library-deletion-impact)
 
@@ -1038,7 +1038,7 @@ Delete a library asset and its associations. Delete managed copies and preserve 
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 388 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 430 行）。
 
 [隔离调用与结果核对](examples.md#library-remove)
 
@@ -1094,7 +1094,7 @@ Remove one subframe and delete its managed copy. Preserve external originals.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 406 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 448 行）。
 
 [隔离调用与结果核对](examples.md#library-remove-subframe)
 
@@ -1178,7 +1178,7 @@ Find calibration masters and report recorded differences and unknown values with
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 430 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 472 行）。
 
 [隔离调用与结果核对](examples.md#library-find-calibration)
 
@@ -1266,7 +1266,7 @@ Bind calibration masters by name. Differences do not block binding; multiple mas
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 465 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 507 行）。
 
 [隔离调用与结果核对](examples.md#library-bind-calibration)
 
@@ -1318,7 +1318,7 @@ Remove a calibration binding while keeping both assets and their physical files.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 481 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 524 行）。
 
 [隔离调用与结果核对](examples.md#library-unbind-calibration)
 

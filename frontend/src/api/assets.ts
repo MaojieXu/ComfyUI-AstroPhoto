@@ -27,6 +27,33 @@ const path = (kind: DocumentKind, id?: string) =>
 
 const nullableString = (value: unknown) => value == null || typeof value === 'string';
 const ids = (value: unknown) => Array.isArray(value) && value.every(id => typeof id === 'string');
+export function parsePageEnvelope(value: unknown): Page<unknown> {
+  if (!isRecord(value) || !Array.isArray(value.items) ||
+      !(value.next === null || typeof value.next === 'string' && value.next.length > 0)) throw new ApiError('schema');
+  return { items: value.items, next: value.next };
+}
+
+export async function allCatalogRows<T extends { id: string; name: string }>(path: string, signal: AbortSignal,
+  valid: (row: Record<string, unknown>) => boolean = () => true): Promise<T[]> {
+  const rows: T[] = [];
+  const cursors = new Set<string>();
+  const ids = new Set<string>();
+  let after: string | null = null;
+  do {
+    const page = parsePageEnvelope(await getJson(path + '?after=' + encodeURIComponent(after ?? ''), signal));
+    if (!page.items.every(row => isRecord(row) && typeof row.id === 'string' && !!row.id &&
+      typeof row.name === 'string' && !!row.name && valid(row))) throw new ApiError('schema');
+    for (const row of page.items as T[]) {
+      if (ids.has(row.id)) throw new ApiError('schema');
+      ids.add(row.id);
+      rows.push(row);
+    }
+    after = page.next;
+    if (after && cursors.has(after)) throw new ApiError('schema');
+    if (after) cursors.add(after);
+  } while (after);
+  return rows;
+}
 const attributes = (value: unknown) => isRecord(value) && Object.values(value).every(entry =>
   nullableString(entry) || ids(entry) || (typeof entry === 'number' && Number.isFinite(entry)));
 const validators: Record<DocumentKind, (value: Record<string, unknown>) => boolean> = {
@@ -57,10 +84,22 @@ export function listCollectionAssets(id: string, after: string | undefined, sign
   return readPage('assets', base + '/catalog/subframe_collection/' + encodeURIComponent(id) + '/files?' + params, signal);
 }
 
+export async function allCollectionAssets(id: string, signal: AbortSignal) {
+  const rows: Asset[] = [];
+  const cursors = new Set<string>();
+  let after: string | undefined;
+  do {
+    const page = await listCollectionAssets(id, after, signal);
+    rows.push(...page.items);
+    after = page.next ?? undefined;
+    if (after && cursors.has(after)) throw new ApiError('schema');
+    if (after) cursors.add(after);
+  } while (after);
+  return rows;
+}
+
 async function readPage<K extends DocumentKind>(kind: K, url: string, signal: AbortSignal): Promise<Page<Documents[K]>> {
-  const data = await getJson(url, signal, 'no-store');
-  if (!isRecord(data) || !Array.isArray(data.items) || !(data.next === null || typeof data.next === 'string'))
-    throw new ApiError('schema');
+  const data = parsePageEnvelope(await getJson(url, signal, 'no-store'));
   return { items: data.items.map(row => parse(kind, row)), next: data.next };
 }
 

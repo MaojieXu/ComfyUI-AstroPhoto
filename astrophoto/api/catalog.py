@@ -1,16 +1,17 @@
 """Public catalog and project API through the local library authorization boundary."""
 
+import math
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 
 from ..assets import catalog, projects
 from ..assets.managed_rename import catalog_edit
-from ..assets.library import page
+from ..assets.library import page, page_limit
 from ..assets.deletion_impact import inspect_deletion
-from ..assets.managed_delete import ManagedDeletion, deletion_session
-from ..assets.library_rules import identifier, identifiers, label, properties
+from ..assets import managed_delete
+from ..assets.library_rules import identifier
 from ..core.errors import StorageError
-from ..database.catalog_models import CalibrationBinding, CalibrationMaster, ImageResult, Project, ProjectNode, Subframe, SubframeCollection
+from ..database.catalog_models import CalibrationBinding, CalibrationMaster, Project, ProjectNode, Subframe, SubframeCollection
 from ..database.library_models import AssetAttributes, LibraryRecord
 from .storage import fields
 
@@ -21,31 +22,32 @@ def filtered_page(rows, query):
     if term := query.get("q"):
         rows = [row for row in rows if catalog.name_key(term) in catalog.name_key(row["name"])]
     sort = query.get("sort")
+    if sort is not None and sort not in {"name_asc", "name_desc", "created_desc", "updated_desc"}:
+        raise StorageError("INVALID_REQUEST")
     if sort in {"name_asc", "name_desc"}:
         rows.sort(key=lambda row: (catalog.name_key(row["name"]), row["id"]), reverse=sort == "name_desc")
     elif sort in {"created_desc", "updated_desc"}:
-        rows.sort(key=lambda row: (row.get(sort.split("_")[0] + "_at_utc", ""), row["id"]), reverse=True)
+        rows.sort(key=lambda row: (row[sort.split("_")[0] + "_at_utc"], row["id"]), reverse=True)
     return {**page(rows, query), "total": len(rows)}
 
 
 def listing_rows(session, kind):
     model = catalog.MODELS[kind]
-    query = select(model, LibraryRecord.data).outerjoin(LibraryRecord, LibraryRecord.id == "catalog_dates_" + model.id)
+    query = select(model, LibraryRecord).outerjoin(LibraryRecord, LibraryRecord.id == "catalog_dates_" + model.id)
     if kind == "image_result":
         query = (query.add_columns(AssetAttributes.attributes, CalibrationMaster)
                  .outerjoin(AssetAttributes, AssetAttributes.asset_id == model.id)
                  .outerjoin(CalibrationMaster, CalibrationMaster.id == model.id))
     for row, dates, *image_fields in session.execute(query.order_by(model.id)):
-        summary = {**catalog.data(row), **(dates or {})}
+        summary = {**catalog.data(row), **catalog.date_fields(dates)}
         if kind == "calibration_master":
             summary["master_type"] = summary.pop("type")
         if image_fields:
             attrs, master = image_fields
-            attrs = attrs or {}
             result_type = catalog.result_type_from_attributes(attrs)
             summary["asset_type"] = result_type
             summary["master_type"] = master.type if master else (
-                attrs.get("master_type", "unknown") if attrs and result_type == "master_frame" else None)
+                attrs["master_type"] if result_type == "master_frame" else None)
             if master:
                 summary.update({field: getattr(master, field) for field in (*catalog.CAPTURE_PROPERTY_NAMES, "camera_id", "camera_snapshot")})
             elif result_type == "image_result":
@@ -62,7 +64,12 @@ def filter_listing(rows, kind, query):
     for field in ("frame_type", "master_type", "calibration_state", *catalog.CAPTURE_PROPERTY_NAMES):
         if value := query.get(field):
             if field in {"exposure_seconds", "iso", "gain", "offset", "temperature_c"}:
-                value = float(value)
+                try:
+                    value = float(value)
+                except (ValueError, OverflowError) as exc:
+                    raise StorageError("INVALID_REQUEST") from exc
+                if not math.isfinite(value):
+                    raise StorageError("INVALID_REQUEST")
             rows = [row for row in rows if row.get(field) == value]
     for field in ("equipment", "filter", "camera"):
         if value := query.get(field):
@@ -121,7 +128,6 @@ def detail(service, _runtime, request, _body):
 
 def edit(service, _runtime, request, body):
     kind = catalog.choice(request.match_info["resource"], catalog.MODELS)
-    requested_kind = kind
     optional = ("name", "notes", *catalog.OPTICAL_FIELDS)
     if kind == "subframe_collection":
         optional += ("frame_type", "calibration_state", *catalog.CAPTURE_PROPERTY_NAMES)
@@ -130,238 +136,30 @@ def edit(service, _runtime, request, body):
     if kind == "image_result":
         optional += ("master_type", "camera_id", "source_collection_id", *catalog.CAPTURE_PROPERTY_NAMES)
     fields(body, (), ("revision", *optional))
-    body = dict(body)
     with catalog_edit(service, "name" in body) as (session, rename_directories):
-        row = catalog.require(session, catalog.MODELS[kind], request.match_info["id"])
-        if "revision" in body:
-            current = session.get(CalibrationMaster, row.id) if kind == "image_result" else None
-            catalog.revision(current or row, body["revision"])
-        if "name" in body:
-            catalog.reserve_name(session, label(body["name"]), row.id)
-        image = row if kind == "image_result" else None
-        if kind == "calibration_master":
-            image = catalog.require(session, ImageResult, row.id)
-            if "master_type" in body:
-                requested_kind = "image_result"
-        master = session.get(CalibrationMaster, row.id) if image else None
-        old_master = catalog.data(master) if master else None
-        desired = body.pop("master_type", None) if image else None
-        if desired is not None:
-            catalog.choice(desired, catalog.MASTER_TYPES | {"light", "unknown"})
-            if catalog.image_result_type(session, image.id) != "master_frame":
-                raise StorageError("INVALID_REQUEST")
-            source_id = body.get("source_collection_id", master.source_collection_id if master else image.source_collection_id)
-            source = catalog.require(session, SubframeCollection, source_id) if source_id else None
-            if source and desired != "unknown" and source.frame_type != desired:
-                raise StorageError("INVALID_CALIBRATION_MASTER")
-            if master and desired != master.type:
-                session.execute(delete(CalibrationBinding).where(CalibrationBinding.master_id == master.id))
-                image.revision = master.revision
-                for key in (*catalog.CAPTURE_PROPERTY_NAMES, "source_collection_id"):
-                    setattr(image, key, getattr(master, key))
-                session.delete(master)
-                session.flush()
-                master = None
-            if desired in catalog.MASTER_TYPES and not master:
-                config = {"kind": "calibration_master", "name": image.name, "notes": image.notes, "master_type": desired}
-                if not old_master:
-                    config.update({key: getattr(image, key) for key in (*catalog.CAPTURE_PROPERTY_NAMES, "source_collection_id")})
-                if old_master:
-                    config.update({key: old_master[key] for key in catalog.CAPTURE_PROPERTY_NAMES})
-                    if old_master.get("source_collection_id"):
-                        config["source_collection_id"] = old_master["source_collection_id"]
-                config.update({key: value for key, value in body.items() if key in (*catalog.CAPTURE_PROPERTY_NAMES, "camera_id", "source_collection_id")})
-                plan = catalog.prepare(session, config)
-                if set(body) & set(catalog.OPTICAL_FIELDS) or not body.get("source_collection_id"):
-                    plan["fields"].update({key: getattr(image, key) for key in (*catalog.OPTICAL_FIELDS, "equipment_snapshot", "filter_snapshot")})
-                    if "camera_id" not in body and not old_master:
-                        plan["fields"]["camera_id"], plan["fields"]["camera_snapshot"] = catalog.inherited_camera_binding(
-                            session, image.equipment_snapshot)
-                if old_master and "camera_id" not in body:
-                    plan["fields"].update(camera_id=catalog.current_camera_id(session, old_master["camera_id"]),
-                                          camera_snapshot=old_master["camera_snapshot"])
-                stamp = catalog.now()
-                master = CalibrationMaster(id=image.id, revision=image.revision, created_at_utc=stamp, updated_at_utc=stamp, **plan["fields"])
-                session.add(master)
-                session.flush()
-                for key in (*catalog.CAPTURE_PROPERTY_NAMES, "source_collection_id"):
-                    setattr(image, key, None)
-            attrs = session.get(AssetAttributes, image.id)
-            if attrs:
-                attrs.attributes = {**attrs.attributes, "master_type": desired, "role": "master_frame"}
-                attrs.revision += 1
-        if image and not master and set(body) & {"camera_id", "source_collection_id", *catalog.CAPTURE_PROPERTY_NAMES}:
-            if catalog.image_result_type(session, image.id) != "master_frame" or "camera_id" in body:
-                raise StorageError("INVALID_REQUEST")
-            if "source_collection_id" in body:
-                source_id = body["source_collection_id"]
-                source = catalog.require(session, SubframeCollection, source_id) if source_id else None
-                attrs = session.get(AssetAttributes, image.id)
-                master_type = desired or ((attrs.attributes or {}).get("master_type", "unknown") if attrs else "unknown")
-                if source and master_type != "unknown" and source.frame_type != master_type:
-                    raise StorageError("INVALID_CALIBRATION_MASTER")
-                image.source_collection_id = source.id if source else None
-            values = properties({property_name: body[key] for key, property_name in catalog.CAPTURE_PROPERTY_NAMES.items() if key in body})
-            for key, property_name in catalog.CAPTURE_PROPERTY_NAMES.items():
-                if property_name in values:
-                    setattr(image, key, values[property_name])
-        if master:
-            kind, row = "calibration_master", master
-        if kind == "calibration_master":
-            if "camera_id" in body:
-                row.camera_id, row.camera_snapshot = catalog.camera_binding(session, body["camera_id"])
-            if "source_collection_id" in body:
-                source_id = body["source_collection_id"]
-                source = catalog.require(session, SubframeCollection, source_id) if source_id else None
-                if source and source.frame_type != row.type:
-                    raise StorageError("INVALID_CALIBRATION_MASTER")
-                row.source_collection_id = source.id if source else None
-            values = properties({property_name: body[key] for key, property_name in catalog.CAPTURE_PROPERTY_NAMES.items() if key in body})
-            for key, property_name in catalog.CAPTURE_PROPERTY_NAMES.items():
-                if property_name in values:
-                    setattr(row, key, values[property_name])
-        if kind == "subframe_collection":
-            frame_type = (catalog.choice(body["frame_type"], catalog.MASTER_TYPES | {"light", "unknown"})
-                          if "frame_type" in body else row.frame_type)
-            if frame_type != row.frame_type:
-                allowed = catalog.binding_types(frame_type)
-                bound = session.execute(select(CalibrationBinding, CalibrationMaster.type).join(
-                    CalibrationMaster, CalibrationBinding.master_id == CalibrationMaster.id
-                ).where(CalibrationBinding.collection_id == row.id))
-                for binding, master_type in bound:
-                    if master_type not in allowed:
-                        session.delete(binding)
-                for master_source in session.scalars(select(CalibrationMaster).where(CalibrationMaster.source_collection_id == row.id)):
-                    if master_source.type != frame_type:
-                        master_source.source_collection_id = None
-                sources = session.execute(select(ImageResult, AssetAttributes.attributes).join(
-                    AssetAttributes, ImageResult.id == AssetAttributes.asset_id
-                ).where(ImageResult.source_collection_id == row.id))
-                for image_source, attrs in sources:
-                    if (attrs or {}).get("master_type", "unknown") not in ("unknown", frame_type):
-                        image_source.source_collection_id = None
-                row.frame_type = frame_type
-            if "calibration_state" in body:
-                row.calibration_state = catalog.choice(body["calibration_state"], {"unknown", "calibrated", "uncalibrated"})
-            values = properties({property_name: body[key] for key, property_name in catalog.CAPTURE_PROPERTY_NAMES.items() if key in body})
-            for key, property_name in catalog.CAPTURE_PROPERTY_NAMES.items():
-                if property_name in values:
-                    setattr(row, key, values[property_name])
-            if "frame_type" in body or "calibration_state" in body:
-                for attrs in session.scalars(select(AssetAttributes).join(Subframe, Subframe.id == AssetAttributes.asset_id)
-                                             .where(Subframe.collection_id == row.id)):
-                    attrs.attributes = {**attrs.attributes, "usage": row.frame_type, "calibration_state": row.calibration_state}
-                    attrs.revision += 1
-        if "name" in body:
-            new_name = label(body["name"])
-            if new_name != row.name:
-                rename_directories(session, kind, row.id, new_name)
-            row.name = new_name
-        if "notes" in body:
-            row.notes = label(body["notes"], 4000) if body["notes"] is not None else None
-        if set(body) & set(catalog.OPTICAL_FIELDS):
-            values = {key: body.get(key, getattr(row, key)) for key in catalog.OPTICAL_FIELDS}
-            train_changed = values["equipment_train_id"] != row.equipment_train_id
-            if train_changed:
-                values.update(filter_id=body.get("filter_id"), filter_state=body.get("filter_state", "unknown"))
-            binding = catalog.optical(session, values)
-            if not train_changed:
-                binding.pop("equipment_snapshot")
-            for key, value in binding.items():
-                setattr(row, key, value)
-            if kind == "calibration_master" and train_changed and "camera_id" not in body:
-                row.camera_id, row.camera_snapshot = catalog.inherited_camera_binding(session, row.equipment_snapshot)
-        if hasattr(row, "updated_at_utc"):
-            row.updated_at_utc = catalog.now()
-        row.revision += 1
-        catalog.touch_dates(session, row.id)
-        if kind == "calibration_master":
-            image = image or session.get(ImageResult, row.id)
-            if image:
-                for key in ("name", "notes", "equipment_train_id", "equipment_snapshot", "filter_state", "filter_id", "filter_snapshot"):
-                    setattr(image, key, getattr(row, key))
-                image.revision += 1
-        if requested_kind == "image_result" and image:
-            return catalog.view(service, session, "image_result", image, detail=True)
-        return catalog.view(service, session, kind, row, detail=True)
+        return catalog.update_resource(service, session, kind, request.match_info["id"], body, rename_directories)
 
 
-def deletion_target(session, request):
-    ident = request.match_info["id"]
-    if request.path.startswith("/astrophoto/v1/library/assets/"):
-        if frame := session.get(Subframe, ident):
-            return "subframe_collection", frame.collection_id, ident
-        for kind in ("calibration_master", "image_result", "video"):
-            if session.get(catalog.MODELS[kind], ident):
-                return kind, ident, None
-        return "asset", ident, None
-    kind = request.match_info.get("resource", "subframe_collection")
-    kind = catalog.choice(kind, {"subframe_collection", "image_result", "video", "calibration_master"})
-    return kind, ident, request.match_info.get("file_id")
+def deletion_request(request):
+    kind = ("asset_lookup" if request.path.startswith("/astrophoto/v1/library/assets/")
+            else request.match_info.get("resource", "subframe_collection"))
+    return kind, request.match_info["id"], request.match_info.get("file_id")
 
 
 def deletion_impact(service, _runtime, request, _body):
     with service.db.session(transaction="read") as session:
-        return inspect_deletion(session, *deletion_target(session, request), files=ManagedDeletion(service, None))
-
-
-def check_deletion_approval(session, kind, ident, member_id, body, files):
-    impact = inspect_deletion(session, kind, ident, member_id, files=files)
-    approval = body.get("impact_revision")
-    if approval is not None and approval != impact["impact_revision"]:
-        raise StorageError("REVISION_CONFLICT", "Deletion impact has changed", details=impact)
-    if impact["has_associations"] and approval != impact["impact_revision"]:
-        raise StorageError("DELETION_CONFIRMATION_REQUIRED", "Confirm deletion impact first", details=impact)
-    return impact
+        target = managed_delete.deletion_target(session, *deletion_request(request))
+        return inspect_deletion(session, *target, files=managed_delete.ManagedDeletion(service, None))
 
 
 def remove_collection(service, _runtime, request, body):
     fields(body, (), ("revision", "impact_revision"))
-    failure = None
-    with deletion_session(service) as (session, files):
-        row = catalog.require(session, SubframeCollection, request.match_info["id"])
-        if "revision" in body:
-            catalog.revision(row, body["revision"])
-        impact = check_deletion_approval(session, "subframe_collection", row.id, None, body, files)
-        candidates = files.prepare(session, impact)
-        completed = []
-        for key, candidate in candidates:
-            try:
-                files.remove(key, candidate)
-            except StorageError as exc:
-                failure = exc
-                break
-            completed.append(key)
-        if failure is None:
-            session.execute(delete(ProjectNode).where(ProjectNode.kind == "subframe_collection", ProjectNode.resource_id == row.id))
-            for model in (CalibrationMaster, ImageResult):
-                for item in session.scalars(select(model).where(model.source_collection_id == row.id)):
-                    item.source_collection_id = None
-            service.library._remove_assets(session, completed, removed_collection_id=row.id)
-            catalog.forget_dates(session, row.id)
-            session.delete(row)
-        elif completed:
-            service.library._remove_assets(session, completed)
-            row.revision += 1
-            row.updated_at_utc = catalog.now()
-            catalog.touch_dates(session, row.id)
-    if failure is not None:
-        raise StorageError(failure.code, str(failure), details={
-            **(failure.details or {}), "removed_asset_ids": completed,
-            "remaining_asset_ids": impact["asset_ids"][len(completed):],
-        })
-    return deletion_receipt(row.id, impact, files)
-
-
-def deletion_receipt(ident, impact, files):
-    return {"id": ident, "deleted": True, "removed_asset_ids": impact["asset_ids"], **files.receipt(),
-            "removed_associations": {key: len(impact[key]) for key in ("projects", "calibration_bindings", "sources")}}
+    return managed_delete.remove_collection(service, request.match_info["id"], body)
 
 
 def append_subframes(service, _runtime, request, body):
     from uuid import uuid4
     from ..core.config import load_storage_settings
-    from .library import catalog_task
 
     fields(body, ("sources",))
     with service.db.session(transaction="read") as session:
@@ -369,57 +167,36 @@ def append_subframes(service, _runtime, request, body):
     payload = {"sources": body["sources"], "append_collection_id": request.match_info["id"],
                "settings_revision": load_storage_settings(service.root)["revision"], "allow_duplicate": False}
     preview = service.imports.preview(payload)
-    operation_id = service.imports.import_assets({**payload, "preview_id": preview["preview_id"], "idempotency_key": str(uuid4())})
-    return catalog_task(service, {"operation_id": operation_id})
+    operation_id = service.imports.import_assets(
+        {**payload, "preview_id": preview["preview_id"], "idempotency_key": str(uuid4())}, short_task=True)
+    return {"operation_id": operation_id, "task": "IMP-" + operation_id.replace("-", "")[:8].upper()}
 
 
 def assignments(service, _runtime, request, body):
     fields(body, ("master_ids",), ("preview",))
-    keys = identifiers(body["master_ids"])
     if "preview" in body and type(body["preview"]) is not bool:
         raise StorageError("INVALID_REQUEST")
     preview_only = body.get("preview", False)
     with service.db.session(transaction="read" if preview_only else "write") as session:
-        collection = catalog.require(session, SubframeCollection, request.match_info["id"])
-        rows = catalog.comparisons(session, {"fields": catalog.data(collection), "master_ids": keys})
-        if not preview_only:
-            catalog.bind(session, collection, keys)
-        return {"items": rows}
+        return catalog.assign_masters(session, request.match_info["id"], body["master_ids"], preview=preview_only)
 
 
 def unlink(service, _runtime, request, _body):
-    key = tuple(identifier(request.match_info[field]) for field in ("id", "master_id"))
     with service.db.session(transaction="write") as session:
-        row = session.get(CalibrationBinding, key)
-        if row:
-            session.delete(row)
-            catalog.touch_dates(session, key[0])
-    return {"deleted": True}
+        return catalog.unlink_master(session, request.match_info["id"], request.match_info["master_id"])
 
 
 def inspect_folder(service, _runtime, request, body):
     fields(body, ("path",))
-    root = service.imports.validate_selected_source_path(body["path"])
-    if not root.is_dir():
-        raise StorageError("INVALID_SOURCES")
-    names = []
-    from ..assets.imports import MAX_FILES
-
-    for file in service.imports._walk(root):
-        names.append(file.relative_to(root).as_posix())
-        if len(names) > MAX_FILES:
-            raise StorageError("TOO_MANY_FILES")
-    names.sort(key=lambda name: (name.casefold(), name))
+    names = service.imports.inspect_folder(body["path"])
     if "limit" not in request.query:
         return {"names": names}
     return folder_page(names, request)
 
 
 def folder_page(names, request):
-    limit = int(request.query["limit"])
+    limit = page_limit(request.query)
     after = request.query.get("after")
-    if not 1 <= limit <= 100:
-        raise StorageError("INVALID_REQUEST")
     if after is not None and after not in names:
         raise StorageError("REVISION_CONFLICT")
     start = names.index(after) + 1 if after is not None else 0
@@ -435,9 +212,7 @@ def collection_files(service, _runtime, request, _body):
             if member.collection_id != group.id:
                 raise StorageError("LIBRARY_RECORD_NOT_FOUND")
             return catalog.collection_members(session, group.id, member_id=member.id)[0]
-        limit = int(request.query.get("limit", 50))
-        if not 1 <= limit <= 100:
-            raise StorageError("INVALID_REQUEST")
+        limit = page_limit(request.query, default=50)
         membership = Subframe.collection_id == group.id
         total = session.scalar(select(func.count()).select_from(Subframe).where(membership))
         after_key = None
@@ -459,38 +234,13 @@ def collection_files(service, _runtime, request, _body):
 
 def remove_file(service, _runtime, request, body):
     fields(body, (), ("revision", "impact_revision"))
-    with deletion_session(service) as (session, files):
-        kind, target, member = deletion_target(session, request)
-        if kind == "subframe_collection" and member is None:
-            raise StorageError("INVALID_REQUEST")
-        impact = check_deletion_approval(session, kind, target, member, body, files)
-        if "revision" in body and (type(body["revision"]) is not int or body["revision"] != impact["revision"]):
-            raise StorageError("REVISION_CONFLICT")
-        ident = member or target
-        for key, candidate in files.prepare(session, impact):
-            files.remove(key, candidate)
-        if member:
-            record = session.get(SubframeCollection, target)
-            record.revision += 1
-            record.updated_at_utc = catalog.now()
-            catalog.touch_dates(session, record.id)
-        service.library._remove_asset(session, ident)
-    return deletion_receipt(ident, impact, files)
+    return managed_delete.remove_file(service, *deletion_request(request), body)
 
 
 def add_references(service, _runtime, request, body):
     fields(body, ("parent_path", "assets"))
-    items = body["assets"]
-    if not isinstance(items, list) or not 1 <= len(items) <= 100:
-        raise StorageError("INVALID_REQUEST")
     with service.db.session(transaction="write") as session:
-        project = catalog.require(session, Project, request.match_info["id"])
-        added = []
-        for item in items:
-            fields(item, ("kind", "resource_id"), ("name",))
-            catalog.choice(item["kind"], {"subframe_collection", "image_result", "video"})
-            added.append(projects.save_node(session, project, {**item, "parent_path": body["parent_path"]}))
-        return {"items": added}
+        return projects.add_references(session, request.match_info["id"], body["parent_path"], body["assets"])
 
 
 def linked_masters(service, _runtime, request, _body):
@@ -515,8 +265,6 @@ def project_route(service, _runtime, request, body):
                    projects.find_project(session, request.query.get("name")))
         if method == "PATCH":
             fields(body, (), ("revision", "name", "notes"))
-            if "revision" in body:
-                catalog.revision(project, body["revision"])
             return projects.save_project(session, body, project.id)
         if method == "DELETE":
             fields(body)
@@ -524,38 +272,29 @@ def project_route(service, _runtime, request, body):
         if request.query.get("view") == "summary":
             return {"project": catalog.data(project, ("name_key",))}
         rows = projects.nodes(session, project.id)
+        whole_tree = projects.subtree(rows, None)
         if "path" in request.query:
             row = projects.by_path(rows, request.query["path"])
             if request.query.get("view") == "node" and row:
                 return {"node": projects.describe(session, row)}
             if request.query.get("view") == "impact":
-                descendants = projects.subtree(rows, row.id if row else None)
+                descendants = projects.subtree(rows, row.id) if row else whole_tree
                 return projects.impact(descendants)
             if row and row.kind != "folder":
                 kind, resource = projects.resolve_resource(session, row.kind, row.resource_id)
                 return {"node": projects.describe(session, row),
                         "resource": catalog.view(service, session, kind, resource, detail=True)}
-            descendants = projects.subtree(rows, row.id if row else None)
+            descendants = projects.subtree(rows, row.id) if row else whole_tree
             if request.query.get("view") == "children":
+                if request.query.get("sort") not in (None, "name_asc", "name_desc"):
+                    raise StorageError("INVALID_REQUEST")
                 parent = row.id if row else None
                 entries = [projects.describe(session, child) for child in rows if child.parent_id == parent]
                 return {"project": catalog.data(project, ("name_key",)), **filtered_page(entries, request.query)}
             if request.query.get("view") == "descendants":
-                base = request.query["path"].rstrip("/")
-                paths = {row.id if row else None: base}
-                children = {}
-                for child in descendants:
-                    children.setdefault(child.parent_id, []).append(child)
-                for siblings in children.values():
-                    siblings.sort(key=lambda child: (child.name_key, child.id))
-                entries = []
-                stack = list(reversed(children.get(row.id if row else None, [])))
-                while stack:
-                    child = stack.pop()
-                    parent_path = paths[child.parent_id]
-                    paths[child.id] = parent_path + "/" + child.name
-                    entries.append({**projects.describe(session, child), "parent_path": parent_path})
-                    stack.extend(reversed(children.get(child.id, [])))
+                if request.query.get("sort") not in (None, "name_asc"):
+                    raise StorageError("INVALID_REQUEST")
+                entries = projects.descendant_entries(session, descendants, row.id if row else None, request.query["path"])
                 return {"project": catalog.data(project, ("name_key",)), **page(entries, request.query),
                         "total": len(entries)}
             rows = descendants
@@ -570,13 +309,9 @@ def project_node(service, _runtime, request, body):
         if request.method == "DELETE":
             fields(body)
             row = catalog.require(session, ProjectNode, key)
-            if row.project_id != project.id:
-                raise StorageError("INVALID_LIBRARY_REFERENCE")
             return projects.remove(session, project, row)
         if key:
             fields(body, (), ("revision", "name", "parent_id", "parent_path"))
-            if "revision" in body:
-                catalog.revision(catalog.require(session, ProjectNode, key), body["revision"])
         else:
             fields(body, ("kind",), ("name", "parent_id", "parent_path", "resource_id"))
         return projects.save_node(session, project, body, key)

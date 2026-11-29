@@ -1,5 +1,6 @@
 """Transactional photography library and explicit output intake."""
 
+import math
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,14 +13,30 @@ from ..database.library_models import AssetAttributes, AssetImportFrame, FormalO
 from ..database.models import Asset, AssetLocation
 from ..storage.manager import source_stat
 from ..storage.paths import safe_join_workspace
+from .catalog import forget_dates, reserve_name, touch_dates
 from .import_groups import group_summaries
-from .library_rules import METADATA, identifier, properties
+from .library_rules import METADATA, NUMBERS, identifier, properties
+from .service import external_file
+
+_UNAVAILABLE_CODES = {
+    "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_IDENTITY_MISMATCH",
+    "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_READ_ONLY", "STORAGE_BUSY",
+    "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "INVALID_STORAGE_PATH", "INVALID_RELATIVE_KEY",
+}
+
+
+def page_limit(query, default=100):
+    try:
+        limit = int(query.get("limit", default))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise StorageError("INVALID_REQUEST") from exc
+    if not 1 <= limit <= 100:
+        raise StorageError("INVALID_REQUEST")
+    return limit
 
 
 def page(rows, query):
-    limit = int(query.get("limit", 100))
-    if not 1 <= limit <= 100:
-        raise StorageError("INVALID_REQUEST")
+    limit = page_limit(query)
     if after := query.get("after"):
         identifier(after)
         offset = next((i + 1 for i, row in enumerate(rows) if row["id"] == after), None)
@@ -66,27 +83,35 @@ class PhotographyLibrary:
                       if (row := session.get(model, asset.id)) is not None), None)
         result = self._asset_fields(asset, location, session.get(AssetAttributes, asset.id),
                                     session.get(AssetImportFrame, asset.id), typed)
-        return self._check_availability(result, location, {})
+        return self._check_availability(session, result, location, {})
 
-    def _check_availability(self, result, location, roots):
+    def _check_availability(self, session, result, location, roots):
         workspace = location.workspace_id
         try:
-            if location.external_path:
-                path = Path(location.external_path)
+            if location.storage_mode == "external_reference":
+                path = external_file(session, location)
             else:
                 if workspace not in roots:
                     try:
                         roots[workspace] = self.runtime.workspaces.require(workspace, write=False)
-                    except (StorageError, OSError) as exc:
-                        roots[workspace] = exc
+                    except StorageError as exc:
+                        if exc.code not in _UNAVAILABLE_CODES:
+                            raise
+                        roots[workspace] = exc.code
+                    except OSError:
+                        roots[workspace] = "SOURCE_UNREADABLE"
                 root = roots[workspace]
-                if isinstance(root, Exception):
-                    return {**result, "available": False, "reason": getattr(root, "code", "SOURCE_UNREADABLE")}
+                if isinstance(root, str):
+                    return {**result, "available": False, "reason": root}
                 path = safe_join_workspace(root, location.relative_key)
             source_stat(path)
             result.update(available=True, reason=None)
-        except (StorageError, OSError) as exc:
-            result.update(available=False, reason=getattr(exc, "code", "SOURCE_UNREADABLE"))
+        except StorageError as exc:
+            if exc.code not in _UNAVAILABLE_CODES:
+                raise
+            result.update(available=False, reason=exc.code)
+        except OSError:
+            result.update(available=False, reason="SOURCE_UNREADABLE")
         return result
 
     def list(self, kind, query):
@@ -99,12 +124,24 @@ class PhotographyLibrary:
                 for group in groups:
                     locations = session.scalars(select(AssetLocation).join(Subframe, Subframe.id == AssetLocation.asset_id)
                                                 .where(Subframe.collection_id == group['id']))
-                    group['available'] = (all(self._check_availability({}, location, roots)['available']
+                    group['available'] = (all(self._check_availability(session, {}, location, roots)['available']
                                               for location in locations) if group['count'] else None)
                 return page(groups, query)
             raise StorageError("LIBRARY_RECORD_NOT_FOUND")
 
     def _search_assets(self, session, query):
+        numeric_filters = {}
+        for key in NUMBERS & query.keys():
+            if query[key] == "unknown":
+                numeric_filters[key] = "unknown"
+                continue
+            try:
+                value = float(query[key])
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise StorageError("INVALID_REQUEST") from exc
+            if not math.isfinite(value):
+                raise StorageError("INVALID_REQUEST")
+            numeric_filters[key] = value
         selection = select(Asset, AssetLocation, AssetAttributes, AssetImportFrame, Video, ImageResult, CalibrationMaster).join(
             AssetLocation, AssetLocation.asset_id == Asset.id
         ).outerjoin(AssetAttributes, AssetAttributes.asset_id == Asset.id).outerjoin(
@@ -136,7 +173,8 @@ class PhotographyLibrary:
                                                         row["attributes"].get("notes")) if value is not None)]
         for key in METADATA | {"storage_mode", "workspace_id"}:
             if key in query:
-                rows = [row for row in rows if self._matches(row.get(key, row["attributes"].get(key)), query[key])]
+                match = numeric_filters[key] if key in numeric_filters else query[key]
+                rows = [row for row in rows if self._matches(row.get(key, row["attributes"].get(key)), match)]
         if query.keys() & {"project_id", "folder_id", "collection_id", "session_id"}:
             raise StorageError("INVALID_REQUEST")
         if "extension" in query:
@@ -160,10 +198,10 @@ class PhotographyLibrary:
         if "available" in query:
             if query["available"] not in ("true", "false"):
                 raise StorageError("INVALID_REQUEST")
-            full = [self._check_availability(row, locations[row["id"]], roots) for row in rows]
+            full = [self._check_availability(session, row, locations[row["id"]], roots) for row in rows]
             return page([row for row in full if row["available"] == (query["available"] == "true")], query)
         result = page(rows, query)
-        result["items"] = [self._check_availability(row, locations[row["id"]], roots) for row in result["items"]]
+        result["items"] = [self._check_availability(session, row, locations[row["id"]], roots) for row in result["items"]]
         return result
 
     @staticmethod
@@ -173,7 +211,7 @@ class PhotographyLibrary:
         if value is None:
             return match == "unknown"
         if type(value) in (int, float):
-            return value == float(match)
+            return value == match
         return str(value).casefold() == match.casefold()
 
     def get(self, kind, record_id):
@@ -216,6 +254,8 @@ class PhotographyLibrary:
 
     def finish_import(self, session, asset_id, attrs):
         if attrs:
+            if attrs.get("role") == "master_frame" and "master_type" not in attrs:
+                attrs = {**attrs, "master_type": "unknown"}
             self._check_asset_links(session, attrs)
             session.add(AssetAttributes(asset_id=asset_id, attributes=attrs))
     def write(self, kind, payload, record_id=None):
@@ -242,8 +282,13 @@ class PhotographyLibrary:
             if session.get(CalibrationMaster, asset.id):
                 if merged.get("role") != "master_frame":
                     raise StorageError("INVALID_REQUEST", "Calibration masters require a master_frame role")
-            elif session.get(ImageResult, asset.id):
+            elif image := session.get(ImageResult, asset.id):
                 self._validate_image_role(merged)
+                if merged["role"] == "master_frame" and previous.get("role") != "master_frame":
+                    merged.setdefault("master_type", "unknown")
+                if merged["role"] != previous.get("role"):
+                    image.revision += 1
+                    touch_dates(session, image.id)
             self._check_asset_links(session, merged, previous=previous)
             if attrs is None:
                 session.add(AssetAttributes(asset_id=asset.id, attributes=merged, revision=1))
@@ -280,7 +325,7 @@ class PhotographyLibrary:
                 attrs.attributes = {**attrs.attributes, **removed}
                 attrs.revision += 1
         for batch in batches:
-            session.execute(delete(LibraryRecord).where(LibraryRecord.id.in_(["catalog_dates_" + key for key in batch])))
+            forget_dates(session, batch)
             session.execute(delete(LibraryRecord).where(
                 LibraryRecord.kind == "catalog_source", LibraryRecord.data["asset_id"].as_string().in_(batch),
             ))
@@ -363,8 +408,6 @@ class PhotographyLibrary:
             for key, value in (("node", output.provenance.get("node_id")), ("workflow", output.provenance.get("workflow_id"))):
                 if isinstance(value, str):
                     attrs.setdefault(key, value)
-            from .catalog import reserve_name, touch_dates
-
             reserve_name(session, asset.name, asset.id)
             touch_dates(session, asset.id, created=True)
             session.add(ImageResult(id=asset.id, name=asset.name, notes=attrs.get("notes")))

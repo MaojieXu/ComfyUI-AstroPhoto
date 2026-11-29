@@ -78,15 +78,15 @@ export const EquipmentList = defineComponent((props: {
               {'equipment_type' in item ? <DeviceSummary device={item} /> : <TrainSummary train={item} />}
             </button>} renderEmpty={() => <>
               <p>{t('equipment.' + (query.value || search.filter ? 'noMatches' : mode === 'devices' ? 'emptyDevices' : 'emptyTrains'))}</p>
-              {(search.q || search.filter) && <button type="button" onClick={() => setSearch({ q: '', filter: '' })}>{t('equipment.resetSearch')}</button>}
+              {(search.q || search.filter) && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: () => setSearch({ q: '', filter: '' }) }}>{t('equipment.resetSearch')}</Button>}
             </>} />
           <EquipmentError error={append.error.value} />
-          {next && <button type="button" disabled={append.pending.value} onClick={() => void append.run(async signal => {
+          {next && <Button class="ap-native-button" variant="secondary" size="md" disabled={append.pending.value} {...{ type: 'button', onClick: () => void append.run(async signal => {
             const page = await request(signal, next);
             if (!signal.aborted && load.value === request) {
               more.value = { request, items: (extra?.items ?? []).concat(page.items), next: page.next };
             }
-          })}>{t('equipment.more')}</button>}
+          }) }}>{t('equipment.more')}</Button>}
         </>;
       }} />
     </>;

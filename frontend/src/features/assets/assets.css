@@ -52,7 +52,7 @@
 .astrophoto-ui .ap-frame-list-toggle { width: 100%; }
 .astrophoto-ui .ap-frame-list-item { display: flex; align-items: flex-start; gap: 4px; }
 .astrophoto-ui .ap-frame-list-item span { min-width: 0; overflow-wrap: anywhere; }
-.astrophoto-ui .ap-frame-remove { flex: none; padding: 2px 6px; }
+.astrophoto-ui .ap-frame-remove { flex: none; }
 .astrophoto-ui .ap-assets-row {
   display: flex;
   flex-wrap: wrap;
@@ -86,7 +86,7 @@
   border: 1px dashed transparent;
   border-radius: 5px;
 }
-.astrophoto-ui .ap-assets-drop.ap-drop-active { border-color: var(--primary-background, currentColor); }
+.astrophoto-ui .ap-assets-drop.ap-drop-active { border-color: var(--primary); }
 .astrophoto-ui .ap-assets-drop:has(.ap-assets-tree-row:hover) .ap-assets-tree-row:hover {
   background: var(--accent, var(--ap-surface));
 }
@@ -136,6 +136,7 @@
 .astrophoto-ui .ap-assets-filter-grid label { display: grid; gap: 4px; min-width: 0; }
 .astrophoto-ui .ap-assets-filter-grid .ap-comfy-select { width: 100%; }
 .astrophoto-ui .ap-assets-checkbox { display: flex; gap: 6px; align-items: baseline; }
+.astrophoto-ui .ap-import-fields > label.ap-assets-checkbox { display: flex; align-items: center; }
 .astrophoto-ui .ap-assets-picker { border: 1px dashed var(--ap-border); padding: 4px; border-radius: 5px; }
 .astrophoto-ui .ap-assets-picker-list { max-height: 168px; overflow: auto; }
 .astrophoto-ui .ap-assets-summary {
@@ -152,9 +153,10 @@
 .astrophoto-ui .ap-catalog-facts > div { display: grid; grid-template-columns: minmax(90px, 38%) minmax(0, 1fr); gap: 8px; }
 .astrophoto-ui .ap-catalog-facts dt { color: var(--muted-foreground, var(--ap-muted)); }
 .astrophoto-ui .ap-catalog-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.astrophoto-ui .ap-catalog-group-link { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .astrophoto-ui .ap-catalog-product { display: block; color: var(--muted-foreground, var(--ap-muted)); }
 .astrophoto-ui .ap-assets-facts { overflow-wrap: anywhere; }
-.astrophoto-ui :is(.ap-assets-error, .ap-assets-danger) {
+.astrophoto-ui .ap-assets-danger {
   color: var(--destructive-foreground, var(--error-text, inherit));
 }
 .astrophoto-ui .ap-assets-notice { padding-inline: 5px; }
@@ -184,8 +186,6 @@
 .ap-assets-filter-popover .ap-detail-toggle small { margin-inline-start: auto; color: var(--muted-foreground, #999); }
 .ap-assets-filter-popover .ap-detail-content { padding: 2px 4px 6px; min-width: 0; }
 .ap-assets-filter-popover .ap-facet-options { display: flex; flex-wrap: wrap; gap: 4px; }
-.ap-assets-filter-popover .ap-facet-options button:not([role="combobox"]) { min-height: 26px; padding: 3px 7px; font-size: 12px; }
-.ap-assets-filter-popover .ap-facet-options button[aria-pressed="true"] { background: var(--accent, #333); }
 .ap-assets-filter-popover .ap-facet-options small { opacity: .7; font-size: 11px; }
 .ap-assets-filter-dismiss { position: fixed; inset: 0; z-index: 999; pointer-events: auto; }
 body:has(.ap-assets-filter-dismiss) [data-reka-popper-content-wrapper]:has([role="listbox"]) { z-index: 1001 !important; }

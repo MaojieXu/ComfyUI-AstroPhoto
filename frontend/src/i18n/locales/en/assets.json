@@ -1,5 +1,7 @@
 {
   "assetLibrary": {
+    "deletionCleanupPending": "The asset was deleted, but cleanup is incomplete. Check storage status.",
+    "deletionUnconfirmed": "Some files have been deleted, but the catalog status is unconfirmed. Refresh and check before deciding whether to retry.",
     "deleteMaterial": "Delete asset",
     "deletionTitle": "Delete {name}?",
     "deletionMessage": "Associations to remove ({projects} project, {calibration} calibration, {sources} source).",
@@ -145,9 +147,6 @@
     "fileSize": "Size",
     "availability": "Availability",
     "outputId": "Formal output receipt ID",
-    "bulkEdit": "Bulk edit",
-    "bulkConfirm": "Apply the specified attributes to {count} assets.",
-    "batchResult": "Updated {count}, failed {failed}.",
     "save": "Save",
     "saved": "Changes saved.",
     "relocate": "Relocate reference",

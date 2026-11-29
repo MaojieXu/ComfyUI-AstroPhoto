@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, useId } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
 import Button from '@comfyorg/design-system/button/Button';
-import { buttonVariants } from '@comfyorg/design-system/button.variants';
+import Badge from '@comfyorg/design-system/badge/Badge';
+import PopoverContent from '@comfyorg/design-system/popover/PopoverContent';
 import Dialog from '@comfyorg/design-system/dialog/Dialog';
 import DialogContent from '@comfyorg/design-system/dialog/DialogContent';
 import DialogDescription from '@comfyorg/design-system/dialog/DialogDescription';
@@ -13,12 +14,12 @@ import DialogPortal from '@comfyorg/design-system/dialog/DialogPortal';
 import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
 import RadioGroup from '@comfyorg/design-system/radio-group/RadioGroup';
 import RadioGroupItem from '@comfyorg/design-system/radio-group/RadioGroupItem';
-import { TooltipProvider } from 'reka-ui';
-import { ApiError, isRecord, requestJson } from '../../api/client';
+import { PopoverRoot, PopoverTrigger, TooltipProvider } from 'reka-ui';
+import { ApiError } from '../../api/client';
 import { nativePicker } from '../../api/nativePicker';
 import { notifyHost } from '../../host/notify';
 import { notifyTask } from '../tasks/taskState';
-import { mutate, type Mode, type Storage, type Workspace } from '../../api/storage';
+import { browseDirectory, mutate, type Mode, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import StorageError from './StorageError.vue';
@@ -27,26 +28,6 @@ import { useStorageAction } from './useStorageAction';
 import './storage.css';
 
 const props = defineProps<{ resource: Resource<Storage>; refresh: () => void }>();
-function closeLocationMenus(event: Event) {
-  if (pending.value) return;
-  const target = event.target;
-  document.querySelectorAll<HTMLDetailsElement>('.ap-storage .ap-location-menu[open]').forEach(menu => {
-    if (!(target instanceof Node) || !menu.contains(target)) menu.open = false;
-  });
-}
-function closeLocationMenusOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !pending.value) document.querySelectorAll<HTMLDetailsElement>('.ap-storage .ap-location-menu[open]').forEach(menu => { menu.open = false; });
-}
-onMounted(() => {
-  document.addEventListener('pointerdown', closeLocationMenus, true);
-  document.addEventListener('contextmenu', closeLocationMenus, true);
-  document.addEventListener('keydown', closeLocationMenusOnEscape, true);
-});
-onScopeDispose(() => {
-  document.removeEventListener('pointerdown', closeLocationMenus, true);
-  document.removeEventListener('contextmenu', closeLocationMenus, true);
-  document.removeEventListener('keydown', closeLocationMenusOnEscape, true);
-});
 const { t } = useI18n();
 const name = ref('');
 const path = ref('');
@@ -122,17 +103,11 @@ function add() {
 function browseDirectories(target: string | null = null) {
   browsing.value = true;
   void run(async signal => {
-    const query = target === null ? '' : '?path=' + encodeURIComponent(target);
-    const data = await requestJson('/astrophoto/v1/storage/directories' + query, 'GET', undefined, signal);
-    if (!isRecord(data) || !(data.path === null || typeof data.path === 'string') ||
-      !(data.parent === null || typeof data.parent === 'string') || !Array.isArray(data.directories) ||
-      !data.directories.every(item => isRecord(item) && typeof item.name === 'string' && typeof item.path === 'string')) {
-      throw new ApiError('schema');
-    }
+    const data = await browseDirectory(target, false, signal);
     if (signal.aborted) return;
-    directoryPath.value = data.path as string | null;
-    directoryParent.value = data.parent as string | null;
-    directories.value = data.directories as { name: string; path: string }[];
+    directoryPath.value = data.path;
+    directoryParent.value = data.parent;
+    directories.value = data.directories;
   });
 }
 
@@ -155,6 +130,7 @@ function chooseDirectory() {
 }
 
 const editing = ref<Workspace>();
+const locationOpen = ref(false);
 const editName = ref('');
 const editLimit = ref('');
 const panelError = ref('');
@@ -175,25 +151,20 @@ const panelChanged = computed(() => {
   return editName.value.trim() !== row.name || quota !== (row.quota_bytes ?? null);
 });
 
-function openLocationPanel(event: Event, workspace: Workspace) {
-  const menu = (event.currentTarget as HTMLElement).parentElement as HTMLDetailsElement;
-  if (pending.value) { event.preventDefault(); return; }
-  if (menu.open) return;
-  document.querySelectorAll<HTMLDetailsElement>('.ap-storage .ap-location-menu[open]').forEach(other => { other.open = false; });
-  editing.value = { ...workspace };
-  editName.value = workspace.name;
-  editLimit.value = workspace.quota_bytes == null ? '' : String(workspace.quota_bytes / 1073741824);
-  panelError.value = '';
-  error.value = '';
-  partialSaved.value = false;
+function setLocationOpen(open: boolean, workspace: Workspace) {
+  if (pending.value) return;
+  if (open) {
+    if (partialSaved.value) { partialSaved.value = false; props.refresh(); }
+    editing.value = { ...workspace };
+    editName.value = workspace.name;
+    editLimit.value = workspace.quota_bytes == null ? '' : String(workspace.quota_bytes / 1073741824);
+    panelError.value = '';
+    error.value = '';
+  } else if (partialSaved.value) { partialSaved.value = false; props.refresh(); }
+  locationOpen.value = open;
 }
 
-function panelToggle(event: Event) {
-  const menu = event.currentTarget as HTMLDetailsElement;
-  if (!menu.open && partialSaved.value) { partialSaved.value = false; props.refresh(); }
-}
-
-async function saveLocation(menu: HTMLDetailsElement) {
+async function saveLocation() {
   const row = editing.value;
   const current = storage.value;
   if (!row || !current || disabled.value || !panelChanged.value) return;
@@ -216,7 +187,7 @@ async function saveLocation(menu: HTMLDetailsElement) {
       partialSaved.value = true;
     }
     if (!signal.aborted) {
-      menu.open = false;
+      locationOpen.value = false;
       partialSaved.value = false;
       const message = t('storage.locationSaved');
       if (!notifyHost('success', message)) removalNotice.value = message;
@@ -320,11 +291,12 @@ function drop(event: DragEvent, target: Workspace) {
 
 <template>
   <template v-if="resource.state === 'error'">
-    <StorageError :code="resource.error instanceof ApiError ? resource.error.code : 'network'" />
+    <StorageError :code="resource.error.code" />
     <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">{{ t('actions.refresh') }}</Button>
   </template>
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
   <div v-else class="ap-storage">
+    <p v-if="storage.pending_deletion_cleanup" role="status">{{ t('storage.pendingDeletionCleanup', { count: storage.pending_deletion_cleanup }) }}</p>
     <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" />
     <StorageError v-if="error" :code="error" :notify="typeof details?.operation_id !== 'string'" />
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
@@ -371,10 +343,10 @@ function drop(event: DragEvent, target: Workspace) {
             </DialogHeader>
             <div class="ap-directory-dialog-body">
           <nav class="ap-directory-breadcrumbs" :aria-label="t('storage.currentPath')">
-            <button type="button" @click="browseDirectories()">{{ t('storage.directoryRoots') }}</button>
+            <Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories()">{{ t('storage.directoryRoots') }}</Button>
             <template v-for="crumb in breadcrumbs" :key="crumb.path">
               <span aria-hidden="true">/</span>
-              <button type="button" @click="browseDirectories(crumb.path)">{{ crumb.name }}</button>
+              <Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories(crumb.path)">{{ crumb.name }}</Button>
             </template>
           </nav>
           <StorageError v-if="error" :code="error" />
@@ -429,15 +401,19 @@ function drop(event: DragEvent, target: Workspace) {
           :class="{ 'ap-location-drop-target': dragTarget === workspace.id }"
           @dragover="dragOver($event, workspace)" @drop="drop($event, workspace)" @dragend="endDrag">
           <div class="ap-storage-meta">
-            <button type="button" class="ap-location-drag" :draggable="!disabled && storage.workspaces.length > 1"
+            <Button class="ap-native-button ap-location-drag" variant="muted-textonly" size="icon-sm" as-child>
+            <button type="button" :draggable="!disabled && storage.workspaces.length > 1"
               :aria-label="t('storage.dragLocation', { name: workspace.name })"
               :title="t('storage.dragLocation', { name: workspace.name })"
-              @dragstart="startDrag($event, workspace)" @dragend="endDrag" @keydown.up.prevent="move(index, -1)" @keydown.down.prevent="move(index, 1)">⠿</button>
+              @dragstart="startDrag($event, workspace)" @dragend="endDrag" @keydown.up.prevent="move(index, -1)" @keydown.down.prevent="move(index, 1)"><i class="icon-[lucide--grip-vertical]" aria-hidden="true" /></button>
+            </Button>
             <strong>{{ workspace.name }}</strong>
-            <span v-if="index === 0" class="ap-storage-badge">{{ t('storage.preferred') }}</span>
-            <details class="ap-location-menu" @toggle="panelToggle">
-              <summary class="ap-native-button" :class="buttonVariants({ variant: 'muted-textonly', size: 'icon' })" :aria-label="t('storage.workspaceActions', { name: workspace.name })" @click="openLocationPanel($event, workspace)"><i class="icon-[lucide--ellipsis] size-4" aria-hidden="true" /></summary>
-              <form v-if="editing?.id === workspace.id" class="ap-location-menu-items ap-location-editor" @submit.prevent="saveLocation(($event.currentTarget as HTMLElement).closest('details') as HTMLDetailsElement)">
+            <Badge v-if="index === 0" variant="square" severity="secondary">{{ t('storage.preferred') }}</Badge>
+            <PopoverRoot :open="locationOpen && editing?.id === workspace.id" @update:open="setLocationOpen($event, workspace)">
+              <PopoverTrigger as-child><Button type="button" class="ap-native-button ap-location-trigger" variant="muted-textonly" size="icon" icon="icon-[lucide--ellipsis]" :aria-label="t('storage.workspaceActions', { name: workspace.name })" /></PopoverTrigger>
+              <PopoverContent class="ap-location-popover" align="end" :side-offset="4" @interact-outside="pending && $event.preventDefault()" @escape-key-down="pending && $event.preventDefault()">
+              <div class="astrophoto-ui ap-dialog-scope ap-location-popover-scope">
+              <form v-if="editing?.id === workspace.id" class="ap-location-editor" @submit.prevent="saveLocation">
                 <label>{{ t('storage.name') }}<Input v-model="editName" class="ap-native-input" :disabled="disabled" required /></label>
                 <div class="ap-location-info"><strong>{{ t('storage.path') }}</strong><p class="ap-storage-path" :title="workspace.root_path">{{ workspace.root_path }}</p></div>
                 <div class="ap-location-limit-heading">
@@ -454,15 +430,20 @@ function drop(event: DragEvent, target: Workspace) {
                 <p v-if="error && partialSaved" role="status">{{ t('storage.partialSaved') }}</p>
                 <StorageError v-if="error" :code="error" />
                 <div class="ap-storage-actions ap-location-editor-actions">
-                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="disabled || storage.workspaces.length <= 1" :title="storage.workspaces.length <= 1 ? t('storage.lastLocation') : undefined" @click="chooseRemovalTarget(workspace); ($event.currentTarget as HTMLElement).closest('details')!.open = false">{{ t(workspace.removal_target_id ? 'storage.resumeRemove' : 'storage.remove') }}</Button>
-                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="pending" @click="($event.currentTarget as HTMLElement).closest('details')!.open = false">{{ t('storage.cancelDirectory') }}</Button>
+                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="disabled || storage.workspaces.length <= 1" :title="storage.workspaces.length <= 1 ? t('storage.lastLocation') : undefined" @click="chooseRemovalTarget(workspace); setLocationOpen(false, workspace)">{{ t(workspace.removal_target_id ? 'storage.resumeRemove' : 'storage.remove') }}</Button>
+                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="pending" @click="setLocationOpen(false, workspace)">{{ t('storage.cancelDirectory') }}</Button>
                   <Button type="submit" class="ap-native-button" variant="secondary" size="sm" :disabled="disabled || !panelChanged">{{ t('storage.save') }}</Button>
                 </div>
               </form>
-            </details>
+              </div>
+              </PopoverContent>
+            </PopoverRoot>
           </div>
           <p class="ap-storage-meta">
-            <span class="ap-storage-badge" :data-state="workspace.status">{{ t('storage.states.' + workspace.status) }}</span>
+            <Badge variant="square" severity="secondary" :data-state="workspace.status">
+              <template v-if="['online', 'offline'].includes(workspace.status)" #icon><span class="ap-storage-status-dot" :data-state="workspace.status" aria-hidden="true" /></template>
+              {{ t('storage.states.' + workspace.status) }}
+            </Badge>
             <small v-if="workspace.status === 'migrating' && workspace.underlying_status && workspace.underlying_status !== 'online'">
               {{ t('storage.states.' + workspace.underlying_status) }}
             </small>

@@ -4,6 +4,8 @@ Source: https://siril.org/download/2026-10-28-siril-1-4-5/
 Siril source archive: src/core/command_list.h. Names, syntax and flags only.
 """
 
+VERSION = "1.4.5"
+
 # Name, minimum argument count, usage, scriptable, prerequisites, build feature
 COMMAND_TABLE = (
     ('addmax', 1, 'addmax filename', False, ('image',), ''),

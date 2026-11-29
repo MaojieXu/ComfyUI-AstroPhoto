@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import Button from '@comfyorg/design-system/button/Button';
+import { DetailAccordion } from '../library/components/DetailAccordion';
 import RetryCalibrationBinding from './RetryCalibrationBinding.vue';
 import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { ApiError } from '../../api/client';
+import { ApiError, displayError } from '../../api/client';
 import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from '../../api/directImport';
 import type { Workspace } from '../../api/storage';
 import { notifyHost } from '../../host/notify';
@@ -49,7 +51,8 @@ async function loadJob(signal: AbortSignal) {
     try { return await readDirectImport(props.ticket.preview_id, signal); }
     catch (cause) {
       // A page reload can land between saving the ticket and starting the job.
-      if (!props.ticket.idempotency_key || !(cause instanceof ApiError) || cause.status !== 404) throw cause;
+      if (!props.ticket.idempotency_key || !(cause instanceof ApiError) ||
+          cause.status !== 404 || cause.code !== 'OPERATION_NOT_FOUND') throw cause;
     }
   }
   return startDirectImport(props.ticket, signal);
@@ -79,7 +82,7 @@ async function synchronize(upload: boolean) {
       job.value = await readDirectImport(current.id, signal);
       signal.throwIfAborted();
       if (failed && remaining.value.length) {
-        const code = failed instanceof ApiError ? failed.code : 'network';
+        const code = displayError(failed).code;
         reportedTaskError.value = true;
         error.value = failed;
         reportTaskError(current.id, code, t('taskPanel.failed', { name: t('taskPanel.import') }));
@@ -134,7 +137,9 @@ async function cancel() {
     if (job.value) job.value = await cancelDirectImport(job.value.id, signal);
     else {
       try { await cancelDirectImport(props.ticket.preview_id, signal); }
-      catch (cause) { if (!(cause instanceof ApiError && cause.status === 404)) throw cause; }
+      catch (cause) {
+        if (!(cause instanceof ApiError && cause.status === 404 && cause.code === 'OPERATION_NOT_FOUND')) throw cause;
+      }
     }
     signal.throwIfAborted();
     saveTicket();
@@ -170,29 +175,31 @@ onMounted(() => void synchronize(!!props.files.length));
         <p>{{ t('assetLibrary.reselectFiles', { count: missing.length }) }}</p>
         <input ref="recoveryPicker" type="file" multiple hidden @change="recover">
         <input ref="folderPicker" type="file" multiple webkitdirectory hidden @change="recover">
-        <button type="button" @click="pickRecovery()">{{ t('assetLibrary.pickFiles') }}</button>
-        <button type="button" @click="recoveryIndex = undefined; folderPicker?.click()">{{ t('assetLibrary.pickDirectory') }}</button>
-        <details>
-          <summary>{{ t('assetLibrary.pendingCount', { count: missing.length }) }}</summary>
-          <button v-for="entry in missing" :key="entry.id" type="button" @click="pickRecovery(entry.index)">
+        <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="pickRecovery()">{{ t('assetLibrary.pickFiles') }}</Button>
+        <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="recoveryIndex = undefined; folderPicker?.click()">{{ t('assetLibrary.pickDirectory') }}</Button>
+        <DetailAccordion :title="t('assetLibrary.pendingCount', { count: missing.length })">
+          <Button v-for="entry in missing" :key="entry.id" type="button" class="ap-native-button ap-recovery-entry" variant="textonly" size="md" @click="pickRecovery(entry.index)">
             #{{ entry.index + 1 }} {{ entry.name }}
-          </button>
-        </details>
+          </Button>
+        </DetailAccordion>
       </template>
-      <details v-if="!busy && remaining.some(row => row.error)">
-        <summary>{{ t('storage.failed') }}</summary>
+      <DetailAccordion v-if="!busy && remaining.some(row => row.error)" :title="t('storage.failed')">
         <ul><li v-for="entry in remaining.filter(row => row.error)" :key="entry.id">
           {{ entry.name }} · {{ t('storage.errors.' + entry.error, entry.error || '') }}
         </li></ul>
-      </details>
+      </DetailAccordion>
     </template>
     <p v-else-if="busy" role="status">{{ t('states.loading') }}</p>
     <LibraryError v-if="error" :error="error" :notify="!reportedTaskError" />
     <div class="ap-assets-toolbar">
-      <button v-if="!terminal && !busy" type="button" :disabled="!!job && remaining.length === missing.length && remaining.length > 0"
-        @click="synchronize(true)">{{ job ? t('assetLibrary.retryRemaining', { count: remaining.length - missing.length }) : t('actions.retry') }}</button>
-      <button v-if="!terminal" type="button" :disabled="cancelling" @click="cancel">{{ t('storage.cancel') }}</button>
-      <button v-if="!busy" type="button" @click="leave">{{ t('assetLibrary.allAssets') }}</button>
+      <Button v-if="!terminal && !busy" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="!!job && remaining.length === missing.length && remaining.length > 0"
+        @click="synchronize(true)">{{ job ? t('assetLibrary.retryRemaining', { count: remaining.length - missing.length }) : t('actions.retry') }}</Button>
+      <Button v-if="!terminal" type="button" class="ap-native-button" variant="textonly" size="md" :disabled="cancelling" @click="cancel">{{ t('storage.cancel') }}</Button>
+      <Button v-if="!busy" type="button" class="ap-native-button" variant="textonly" size="md" @click="leave">{{ t('assetLibrary.allAssets') }}</Button>
     </div>
   </section>
 </template>
+
+<style scoped>
+.ap-recovery-entry { max-width: 100%; height: auto; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+</style>

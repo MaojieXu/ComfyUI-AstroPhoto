@@ -1,0 +1,4870 @@
+{
+  "AstroPhotoSirilAutoStretch": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "shadowsclip",
+        "FLOAT",
+        {
+          "default": -2.8,
+          "max": 1.7976931348623157e+308,
+          "min": -1.7976931348623157e+308,
+          "round": false,
+          "socketless": true,
+          "step": 0.01
+        }
+      ],
+      [
+        "targetbg",
+        "FLOAT",
+        {
+          "default": 0.25,
+          "max": 1,
+          "min": 0,
+          "round": false,
+          "socketless": true,
+          "step": 0.01
+        }
+      ],
+      [
+        "linked",
+        "BOOLEAN",
+        {
+          "default": true,
+          "socketless": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSirilBadPixelRepair": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "image_type",
+        "COMBO",
+        {
+          "default": "Normal",
+          "options": [
+            "Normal",
+            "CFA"
+          ]
+        }
+      ],
+      [
+        "cold_sigma",
+        "FLOAT",
+        {
+          "default": 3.0,
+          "max": 1.7976931348623157e+308,
+          "min": 0,
+          "round": false,
+          "step": 0.01
+        }
+      ],
+      [
+        "hot_sigma",
+        "FLOAT",
+        {
+          "default": 3.0,
+          "max": 1.7976931348623157e+308,
+          "min": 0,
+          "round": false,
+          "step": 0.01
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSirilCalibration": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "bias",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "dark",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "flat",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "bad_pixel_map",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "bias_level",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "correction",
+        "COMBO",
+        {
+          "default": "Off",
+          "options": [
+            "Off",
+            "Dark",
+            "Bad pixel map"
+          ]
+        }
+      ],
+      [
+        "cold_sigma",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "hot_sigma",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "cfa",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "debayer",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "equalize_cfa",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "fix_xtrans",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "dark_optimization",
+        "COMBO",
+        {
+          "default": "Off",
+          "options": [
+            "Off",
+            "Auto",
+            "Exposure"
+          ]
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_binxy": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "factor",
+        "INT",
+        {
+          "default": 2,
+          "max": 2147483647,
+          "min": 1
+        }
+      ],
+      [
+        "method",
+        "COMBO",
+        {
+          "default": "Average",
+          "options": [
+            "Average",
+            "Sum"
+          ]
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_crop": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "rectangle",
+        "ASTRO_CROP_RECT",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_fix_xtrans": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_grey_flat": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_register": {
+    "inputs": [
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {}
+      ],
+      [
+        "flat",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "reference_mode",
+        "COMBO",
+        {
+          "default": "Default",
+          "options": [
+            "Default",
+            "Manual",
+            "Automatic"
+          ]
+        }
+      ],
+      [
+        "reference_file",
+        "ASTRO_REFERENCE_FILE",
+        {}
+      ],
+      [
+        "transform",
+        "COMBO",
+        {
+          "default": "homography",
+          "options": [
+            "shift",
+            "similarity",
+            "affine",
+            "homography"
+          ]
+        }
+      ],
+      [
+        "layer",
+        "COMBO",
+        {
+          "default": "green",
+          "options": [
+            "red",
+            "green",
+            "blue"
+          ]
+        }
+      ],
+      [
+        "minpairs",
+        "INT",
+        {
+          "default": 10,
+          "max": 2147483647,
+          "min": 4
+        }
+      ],
+      [
+        "maxstars",
+        "INT",
+        {
+          "default": 0,
+          "max": 2000,
+          "min": 0
+        }
+      ],
+      [
+        "scale",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "max": 3.0,
+          "min": 0.1,
+          "step": 0.01
+        }
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "default": "Interpolation",
+          "options": [
+            "Interpolation",
+            "Drizzle"
+          ]
+        }
+      ],
+      [
+        "interp",
+        "COMBO",
+        {
+          "default": "lanczos4",
+          "options": [
+            "none",
+            "nearest",
+            "cubic",
+            "lanczos4",
+            "linear",
+            "area"
+          ]
+        }
+      ],
+      [
+        "clamp",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "pixfrac",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "max": 1.7976931348623157e+308,
+          "min": -1.7976931348623157e+308,
+          "round": false,
+          "step": 0.01
+        }
+      ],
+      [
+        "kernel",
+        "COMBO",
+        {
+          "default": "square",
+          "options": [
+            "point",
+            "turbo",
+            "square",
+            "gaussian",
+            "lanczos2",
+            "lanczos3"
+          ]
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_stack": {
+    "inputs": [
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {}
+      ],
+      [
+        "method",
+        "COMBO",
+        {
+          "default": "sum",
+          "options": [
+            "sum",
+            "min",
+            "max",
+            "median",
+            "mean"
+          ]
+        }
+      ],
+      [
+        "rejection",
+        "COMBO",
+        {
+          "default": "none",
+          "options": [
+            "none",
+            "percentile",
+            "sigma",
+            "median",
+            "winsorized",
+            "linear",
+            "generalized",
+            "mad"
+          ]
+        }
+      ],
+      [
+        "low",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "high",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "maps",
+        "COMBO",
+        {
+          "default": "none",
+          "options": [
+            "none",
+            "merged",
+            "separate"
+          ]
+        }
+      ],
+      [
+        "normalization",
+        "COMBO",
+        {
+          "default": "default",
+          "options": [
+            "default",
+            "none",
+            "add",
+            "mul",
+            "addscale",
+            "mulscale"
+          ]
+        }
+      ],
+      [
+        "fastnorm",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "weight",
+        "COMBO",
+        {
+          "default": "none",
+          "options": [
+            "none",
+            "noise",
+            "nbstars",
+            "wfwhm"
+          ]
+        }
+      ],
+      [
+        "feather",
+        "INT",
+        {
+          "default": 0,
+          "max": 2000,
+          "min": 0
+        }
+      ],
+      [
+        "rgb_equal",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "maximize",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "overlap",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "upscale",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "output_norm",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "bits32",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "stacked_image",
+        "IMAGE_PATH"
+      ],
+      [
+        "rejection_map",
+        "IMAGE_PATH"
+      ],
+      [
+        "rejection_map_low",
+        "IMAGE_PATH"
+      ],
+      [
+        "rejection_map_high",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_flip": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "direction",
+        "COMBO",
+        {
+          "default": "vertical",
+          "options": [
+            "vertical",
+            "horizontal"
+          ]
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_rotate": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "angle",
+        "FLOAT",
+        {
+          "default": 90.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "expand",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "interpolation",
+        "COMBO",
+        {
+          "default": "default",
+          "options": [
+            "default",
+            "none",
+            "nearest",
+            "cubic",
+            "lanczos4",
+            "linear",
+            "area"
+          ]
+        }
+      ],
+      [
+        "clamp",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_extract_Green": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSirilExtractHa": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "upscale",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_extract_HaOIII": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "resample",
+        "COMBO",
+        {
+          "options": [
+            "none",
+            "ha",
+            "oiii"
+          ],
+          "default": "none"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "ha_image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "oiii_image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "ha_folder_result",
+        "FOLDER_PATH"
+      ],
+      [
+        "oiii_folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_icc": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "profile_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "operation",
+        "COMBO",
+        {
+          "options": [
+            "iccAssign",
+            "iccConvert",
+            "iccRemove"
+          ],
+          "default": "iccAssign"
+        }
+      ],
+      [
+        "profile",
+        "COMBO",
+        {
+          "options": [
+            "sRGB",
+            "sRGBlinear",
+            "Rec2020",
+            "Rec2020linear",
+            "iccExternal"
+          ],
+          "default": "sRGB"
+        }
+      ],
+      [
+        "intent",
+        "COMBO",
+        {
+          "options": [
+            "iccDefault",
+            "perceptual",
+            "relative",
+            "saturation",
+            "absolute"
+          ],
+          "default": "iccDefault"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_background": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "model",
+        "COMBO",
+        {
+          "options": [
+            "Polynomial",
+            "RBF"
+          ],
+          "default": "Polynomial"
+        }
+      ],
+      [
+        "degree",
+        "INT",
+        {
+          "default": 1,
+          "min": 1,
+          "max": 4
+        }
+      ],
+      [
+        "samples",
+        "INT",
+        {
+          "default": 20,
+          "min": 2,
+          "max": 2147483647
+        }
+      ],
+      [
+        "tolerance",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "smooth",
+        "FLOAT",
+        {
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "dither",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_resample": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "scale",
+            "width",
+            "height",
+            "maxdim"
+          ],
+          "default": "scale"
+        }
+      ],
+      [
+        "scale",
+        "FLOAT",
+        {
+          "default": 0.5,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "size",
+        "INT",
+        {
+          "default": 1024,
+          "min": 1,
+          "max": 2147483647
+        }
+      ],
+      [
+        "interpolation",
+        "COMBO",
+        {
+          "options": [
+            "nearest",
+            "linear",
+            "cubic",
+            "lanczos4",
+            "area"
+          ],
+          "default": "lanczos4"
+        }
+      ],
+      [
+        "clamp",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_merge_cfa": {
+    "inputs": [
+      [
+        "cfa0",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa1",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa2",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa3",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa0_folder",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa1_folder",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa2_folder",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "cfa3_folder",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "pattern",
+        "COMBO",
+        {
+          "options": [
+            "chooseBayerPattern",
+            "RGGB",
+            "BGGR",
+            "GRBG",
+            "GBRG"
+          ],
+          "default": "chooseBayerPattern"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_pcc": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "catalog",
+        "COMBO",
+        {
+          "options": [
+            "auto",
+            "nomad",
+            "apass",
+            "gaia",
+            "localgaia"
+          ],
+          "default": "auto"
+        }
+      ],
+      [
+        "mag_mode",
+        "COMBO",
+        {
+          "options": [
+            "auto",
+            "offset",
+            "absolute"
+          ],
+          "default": "auto"
+        }
+      ],
+      [
+        "magnitude",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1
+        }
+      ],
+      [
+        "low",
+        "FLOAT",
+        {
+          "default": 2.8,
+          "min": 0.1,
+          "max": 10.0,
+          "step": 0.1
+        }
+      ],
+      [
+        "high",
+        "FLOAT",
+        {
+          "default": 2.0,
+          "min": 0.1,
+          "max": 10.0,
+          "step": 0.1
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_rmgreen": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "method",
+        "COMBO",
+        {
+          "default": "average_neutral",
+          "options": [
+            "average_neutral",
+            "maximum_neutral",
+            "maximum_mask",
+            "additive_mask"
+          ]
+        }
+      ],
+      [
+        "amount",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01
+        }
+      ],
+      [
+        "preserve",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_rgbcomp": {
+    "inputs": [
+      [
+        "red",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "green",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "blue",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "rgb",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "luminance",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "sum_exposure",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_satu": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "amount",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "background",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "hue",
+        "COMBO",
+        {
+          "options": [
+            "hueAll",
+            "hueRed",
+            "hueOrange",
+            "hueGreenCyan",
+            "hueCyan",
+            "hueBlue",
+            "hueMagenta"
+          ],
+          "default": "hueAll"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_asinh": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "strength",
+        "FLOAT",
+        {
+          "default": 10.0,
+          "min": 1.0,
+          "max": 3.4028234663852886e+38,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "offset",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 0.9999999403953552,
+          "step": 0.001,
+          "round": false
+        }
+      ],
+      [
+        "human",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "clip",
+        "COMBO",
+        {
+          "options": [
+            "rgbblend",
+            "clip",
+            "globalrescale"
+          ],
+          "default": "rgbblend"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_ccm": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "m00",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m01",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m02",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m10",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m11",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m12",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m20",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m21",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "m22",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "gamma",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 10.0,
+          "step": 0.01
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_split": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "model",
+        "COMBO",
+        {
+          "options": [
+            "rgb",
+            "hsl",
+            "hsv",
+            "lab"
+          ],
+          "default": "rgb"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "component_1",
+        "IMAGE_PATH"
+      ],
+      [
+        "component_2",
+        "IMAGE_PATH"
+      ],
+      [
+        "component_3",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_autoghs": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "shadowsclip",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "stretchamount",
+        "FLOAT",
+        {
+          "default": 2.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "b",
+        "FLOAT",
+        {
+          "default": 13.0,
+          "min": -5,
+          "max": 15,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "lp",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "hp",
+        "FLOAT",
+        {
+          "default": 0.7,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "linked",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_clahe": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "clip_limit",
+        "FLOAT",
+        {
+          "default": 2.0,
+          "min": 5e-324,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "grid_size",
+        "INT",
+        {
+          "default": 8,
+          "min": 1,
+          "max": 2147483647
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_ght": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "direction",
+        "COMBO",
+        {
+          "options": [
+            "forward",
+            "inverse"
+          ],
+          "default": "forward"
+        }
+      ],
+      [
+        "strength",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 1.401298464324817e-45,
+          "max": 10.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "shape",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 15.0,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "shadows",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "pivot",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "highlights",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "color",
+        "COMBO",
+        {
+          "options": [
+            "independent",
+            "human",
+            "even",
+            "saturation"
+          ],
+          "default": "independent"
+        }
+      ],
+      [
+        "channels",
+        "COMBO",
+        {
+          "options": [
+            "all",
+            "R",
+            "G",
+            "B",
+            "RG",
+            "RB",
+            "GB"
+          ],
+          "default": "all"
+        }
+      ],
+      [
+        "clip",
+        "COMBO",
+        {
+          "options": [
+            "rgbblend",
+            "clip",
+            "rescale",
+            "globalrescale"
+          ],
+          "default": "rgbblend"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_split_cfa": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "cfa0",
+        "IMAGE_PATH"
+      ],
+      [
+        "cfa1",
+        "IMAGE_PATH"
+      ],
+      [
+        "cfa2",
+        "IMAGE_PATH"
+      ],
+      [
+        "cfa3",
+        "IMAGE_PATH"
+      ],
+      [
+        "cfa0_folder",
+        "FOLDER_PATH"
+      ],
+      [
+        "cfa1_folder",
+        "FOLDER_PATH"
+      ],
+      [
+        "cfa2_folder",
+        "FOLDER_PATH"
+      ],
+      [
+        "cfa3_folder",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_spcc": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "catalog_folder",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "sensor_type",
+        "COMBO",
+        {
+          "options": [
+            "mono",
+            "osc"
+          ],
+          "default": "mono"
+        }
+      ],
+      [
+        "catalog",
+        "COMBO",
+        {
+          "options": [
+            "remote",
+            "local"
+          ],
+          "default": "remote"
+        }
+      ],
+      [
+        "monosensor",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "rfilter",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "gfilter",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "bfilter",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "oscsensor",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "oscfilter",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "osclpf",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "whiteref",
+        "STRING",
+        {
+          "default": "Average Spiral Galaxy"
+        }
+      ],
+      [
+        "mag_mode",
+        "COMBO",
+        {
+          "options": [
+            "auto",
+            "offset",
+            "absolute"
+          ],
+          "default": "auto"
+        }
+      ],
+      [
+        "magnitude",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308
+        }
+      ],
+      [
+        "low",
+        "FLOAT",
+        {
+          "default": 2.8,
+          "min": 0.1,
+          "max": 10.0
+        }
+      ],
+      [
+        "high",
+        "FLOAT",
+        {
+          "default": 2.0,
+          "min": 0.1,
+          "max": 10.0
+        }
+      ],
+      [
+        "narrowband",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "rwl",
+        "FLOAT",
+        {
+          "default": 656.28,
+          "min": 380.0,
+          "max": 700.0
+        }
+      ],
+      [
+        "gwl",
+        "FLOAT",
+        {
+          "default": 500.7,
+          "min": 380.0,
+          "max": 700.0
+        }
+      ],
+      [
+        "bwl",
+        "FLOAT",
+        {
+          "default": 486.1,
+          "min": 380.0,
+          "max": 700.0
+        }
+      ],
+      [
+        "rbw",
+        "FLOAT",
+        {
+          "default": 10.0,
+          "min": 1.0,
+          "max": 40.0
+        }
+      ],
+      [
+        "gbw",
+        "FLOAT",
+        {
+          "default": 10.0,
+          "min": 1.0,
+          "max": 40.0
+        }
+      ],
+      [
+        "bbw",
+        "FLOAT",
+        {
+          "default": 10.0,
+          "min": 1.0,
+          "max": 40.0
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_mtf": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "direction",
+        "COMBO",
+        {
+          "options": [
+            "forward",
+            "inverse"
+          ],
+          "default": "forward"
+        }
+      ],
+      [
+        "low",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "mid",
+        "FLOAT",
+        {
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "high",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "channels",
+        "COMBO",
+        {
+          "options": [
+            "all",
+            "R",
+            "G",
+            "B",
+            "RG",
+            "RB",
+            "GB"
+          ],
+          "default": "all"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_linear_match": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "reference_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "low",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      [
+        "high",
+        "FLOAT",
+        {
+          "default": 0.92,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_linstretch": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "blackpoint",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "channels",
+        "COMBO",
+        {
+          "options": [
+            "all",
+            "R",
+            "G",
+            "B",
+            "RG",
+            "RB",
+            "GB"
+          ],
+          "default": "all"
+        }
+      ],
+      [
+        "saturation",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_modasinh": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "direction",
+        "COMBO",
+        {
+          "options": [
+            "forward",
+            "inverse"
+          ],
+          "default": "forward"
+        }
+      ],
+      [
+        "strength",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 1.401298464324817e-45,
+          "max": 10.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "shadows",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "pivot",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "highlights",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "color",
+        "COMBO",
+        {
+          "options": [
+            "independent",
+            "human",
+            "even",
+            "saturation"
+          ],
+          "default": "independent"
+        }
+      ],
+      [
+        "channels",
+        "COMBO",
+        {
+          "options": [
+            "all",
+            "R",
+            "G",
+            "B",
+            "RG",
+            "RB",
+            "GB"
+          ],
+          "default": "all"
+        }
+      ],
+      [
+        "clip",
+        "COMBO",
+        {
+          "options": [
+            "rgbblend",
+            "clip",
+            "rescale",
+            "globalrescale"
+          ],
+          "default": "rgbblend"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_neg": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_denoise": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "cosmetic",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "modulation",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 1.401298464324817e-45,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "standard",
+            "vst",
+            "da3d",
+            "sos"
+          ],
+          "default": "standard"
+        }
+      ],
+      [
+        "iterations",
+        "INT",
+        {
+          "default": 2,
+          "min": 1,
+          "max": 2147483647
+        }
+      ],
+      [
+        "rho",
+        "FLOAT",
+        {
+          "default": 0.2,
+          "min": 1.401298464324817e-45,
+          "max": 0.9999999403953552,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "independent",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_epf": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "guide_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "bilateral",
+            "guided"
+          ],
+          "default": "bilateral"
+        }
+      ],
+      [
+        "diameter",
+        "INT",
+        {
+          "default": 0,
+          "min": 0,
+          "max": 20
+        }
+      ],
+      [
+        "intensity",
+        "FLOAT",
+        {
+          "default": 11.0,
+          "min": 5e-324,
+          "max": 65535.0,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "spatial",
+        "FLOAT",
+        {
+          "default": 11.0,
+          "min": 5e-324,
+          "max": 32.0,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "modulation",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 5e-324,
+          "max": 1.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_fixbanding": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "direction",
+        "COMBO",
+        {
+          "options": [
+            "horizontal",
+            "vertical"
+          ],
+          "default": "horizontal"
+        }
+      ],
+      [
+        "amount",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 5e-324,
+          "max": 4.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "sigma",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 5.0,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_fmedian": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "size",
+        "COMBO",
+        {
+          "options": [
+            "3",
+            "5",
+            "7",
+            "9",
+            "11",
+            "13",
+            "15"
+          ],
+          "default": "3"
+        }
+      ],
+      [
+        "amount",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.01
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_unpurple": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "blue",
+        "FLOAT",
+        {
+          "default": 0.14,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "threshold",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_gauss": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "sigma",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 5e-324,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_extract": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "layers",
+        "INT",
+        {
+          "default": 3,
+          "min": 1,
+          "max": 2147483647
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_wavelet": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "layers",
+        "INT",
+        {
+          "default": 3,
+          "min": 1,
+          "max": 6
+        }
+      ],
+      [
+        "method",
+        "COMBO",
+        {
+          "options": [
+            "linear",
+            "bspline"
+          ],
+          "default": "bspline"
+        }
+      ],
+      [
+        "weight1",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.05,
+          "round": false
+        }
+      ],
+      [
+        "weight2",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.05,
+          "round": false
+        }
+      ],
+      [
+        "weight3",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.05,
+          "round": false
+        }
+      ],
+      [
+        "weight4",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.05,
+          "round": false
+        }
+      ],
+      [
+        "weight5",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.05,
+          "round": false
+        }
+      ],
+      [
+        "weight6",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.05,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_rgradient": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "x",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "y",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "radial",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "angle",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_unsharp": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "sigma",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 0.0,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "amount",
+        "FLOAT",
+        {
+          "default": 0.5,
+          "min": -1.7976931348623157e+308,
+          "max": 1.7976931348623157e+308,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_wiener": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "psf_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "alpha",
+        "FLOAT",
+        {
+          "default": 500.0,
+          "min": 0.0,
+          "max": 100000.0,
+          "step": 1.0,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_sb": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "psf_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "alpha",
+        "FLOAT",
+        {
+          "default": 3000.0,
+          "min": 2.938737278354183e-39,
+          "max": 100000.0,
+          "step": 1.0,
+          "round": false
+        }
+      ],
+      [
+        "iters",
+        "INT",
+        {
+          "default": 1,
+          "min": 1,
+          "max": 100000
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_makepsf": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "stars",
+            "gaussian",
+            "moffat",
+            "disc",
+            "airy",
+            "blind_l0"
+          ],
+          "default": "stars"
+        }
+      ],
+      [
+        "symmetric",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "fwhm",
+        "FLOAT",
+        {
+          "default": 3.0,
+          "min": 0,
+          "max": 100,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "angle",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": -360,
+          "max": 360,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "ratio",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": 1,
+          "max": 5,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "beta",
+        "FLOAT",
+        {
+          "default": 4.5,
+          "min": 0,
+          "max": 10,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "diameter",
+        "FLOAT",
+        {
+          "default": 100.0,
+          "min": 0,
+          "max": 5000,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "focal_length",
+        "FLOAT",
+        {
+          "default": 500.0,
+          "min": 0,
+          "max": 60000,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "wavelength",
+        "FLOAT",
+        {
+          "default": 525.0,
+          "min": 100,
+          "max": 30000,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "pixel_size",
+        "FLOAT",
+        {
+          "default": 4.0,
+          "min": 1,
+          "max": 30,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "obstruction",
+        "FLOAT",
+        {
+          "default": 0.0,
+          "min": 0,
+          "max": 100,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "regularization",
+        "FLOAT",
+        {
+          "default": 0.0003333333333333333,
+          "min": 0,
+          "max": 100000,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "kernel_size",
+        "INT",
+        {
+          "default": 15,
+          "min": 3,
+          "max": 2147483647
+        }
+      ],
+      [
+        "multiscale",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "output_path",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_synthstar": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_rl": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "psf_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "iterations",
+        "INT",
+        {
+          "default": 10,
+          "min": 1,
+          "max": 100000
+        }
+      ],
+      [
+        "method",
+        "COMBO",
+        {
+          "options": [
+            "gradient",
+            "multiplicative"
+          ],
+          "default": "gradient"
+        }
+      ],
+      [
+        "step",
+        "FLOAT",
+        {
+          "default": 0.0003,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.0001,
+          "round": false
+        }
+      ],
+      [
+        "regularization",
+        "COMBO",
+        {
+          "options": [
+            "none",
+            "tv",
+            "fh"
+          ],
+          "default": "none"
+        }
+      ],
+      [
+        "alpha",
+        "FLOAT",
+        {
+          "default": 3000.0,
+          "min": 1.401298464324817e-45,
+          "max": 100000
+        }
+      ],
+      [
+        "stop_enabled",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "stop",
+        "FLOAT",
+        {
+          "default": 0.002,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.001,
+          "round": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_starnet": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "stretch",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "upscale",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "starmask",
+        "BOOLEAN",
+        {
+          "default": true
+        }
+      ],
+      [
+        "stride",
+        "INT",
+        {
+          "default": 256,
+          "min": 2,
+          "max": 512,
+          "step": 2
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "starless_image",
+        "IMAGE_PATH"
+      ],
+      [
+        "star_image",
+        "IMAGE_PATH"
+      ],
+      [
+        "starless_folder",
+        "FOLDER_PATH"
+      ],
+      [
+        "star_folder",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_unclipstars": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_background_statistics": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "background_0",
+        "FLOAT"
+      ],
+      [
+        "background_1",
+        "FLOAT"
+      ],
+      [
+        "background_2",
+        "FLOAT"
+      ],
+      [
+        "noise_0",
+        "FLOAT"
+      ],
+      [
+        "noise_1",
+        "FLOAT"
+      ],
+      [
+        "noise_2",
+        "FLOAT"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_cdg": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "x",
+        "FLOAT"
+      ],
+      [
+        "y",
+        "FLOAT"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_entropy": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "entropy",
+        "FLOAT"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_star_psf": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "rectangle",
+        "ASTRO_CROP_RECT",
+        {}
+      ],
+      [
+        "channel",
+        "COMBO",
+        {
+          "options": [
+            "0",
+            "1",
+            "2"
+          ],
+          "default": "0"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "fwhm_x",
+        "FLOAT"
+      ],
+      [
+        "fwhm_y",
+        "FLOAT"
+      ],
+      [
+        "unit",
+        "STRING"
+      ],
+      [
+        "peak",
+        "FLOAT"
+      ],
+      [
+        "snr",
+        "FLOAT"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_arithmetic": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "second_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "operation",
+        "COMBO",
+        {
+          "options": [
+            "add_image",
+            "sub_image",
+            "mul_image",
+            "div_image",
+            "scaled_divide",
+            "multiply",
+            "offset"
+          ],
+          "default": "add_image"
+        }
+      ],
+      [
+        "scalar",
+        "FLOAT",
+        {
+          "default": 1.0,
+          "min": -3.4028234663852886e+38,
+          "max": 3.4028234663852886e+38,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "offset",
+        "INT",
+        {
+          "default": 0,
+          "min": -2147483648,
+          "max": 2147483647
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_addwcs": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "reference_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "copy",
+            "clear"
+          ],
+          "default": "copy"
+        }
+      ],
+      [
+        "flip",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_platesolve": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "solver",
+        "COMBO",
+        {
+          "options": [
+            "siril",
+            "local_asnet"
+          ],
+          "default": "siril"
+        }
+      ],
+      [
+        "catalog",
+        "COMBO",
+        {
+          "options": [
+            "auto",
+            "localgaia"
+          ],
+          "default": "auto"
+        }
+      ],
+      [
+        "coordinates",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "focal",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "pixel_size",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "order",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "radius",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "force",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "downscale",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "blind_position",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "blind_resolution",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_light_curve": {
+    "inputs": [
+      [
+        "folder_path",
+        "FOLDER_PATH",
+        {}
+      ],
+      [
+        "star_source",
+        "COMBO",
+        {
+          "options": [
+            "manual",
+            "online"
+          ],
+          "default": "manual"
+        }
+      ],
+      [
+        "channel",
+        "COMBO",
+        {
+          "options": [
+            "red",
+            "green",
+            "blue"
+          ],
+          "default": "red"
+        }
+      ],
+      [
+        "target_x",
+        "INT",
+        {
+          "default": 0,
+          "min": 0,
+          "max": 2147483647
+        }
+      ],
+      [
+        "target_y",
+        "INT",
+        {
+          "default": 0,
+          "min": 0,
+          "max": 2147483647
+        }
+      ],
+      [
+        "references",
+        "STRING",
+        {
+          "default": "",
+          "multiline": true
+        }
+      ],
+      [
+        "target_name",
+        "STRING",
+        {
+          "default": ""
+        }
+      ],
+      [
+        "catalog",
+        "COMBO",
+        {
+          "options": [
+            "apass",
+            "nomad"
+          ],
+          "default": "apass"
+        }
+      ],
+      [
+        "field",
+        "COMBO",
+        {
+          "options": [
+            "wide",
+            "narrow"
+          ],
+          "default": "wide"
+        }
+      ],
+      [
+        "delta_mag",
+        "FLOAT",
+        {
+          "default": 3.0,
+          "min": 0.0,
+          "max": 6.0,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "delta_color",
+        "FLOAT",
+        {
+          "default": 0.5,
+          "min": 0.0,
+          "max": 0.7,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "magnitude_error",
+        "FLOAT",
+        {
+          "default": 0.03,
+          "min": 0.0,
+          "max": 0.1,
+          "step": 0.01,
+          "round": false
+        }
+      ],
+      [
+        "annulus",
+        "COMBO",
+        {
+          "options": [
+            "manual",
+            "automatic"
+          ],
+          "default": "manual"
+        }
+      ],
+      [
+        "inner",
+        "FLOAT",
+        {
+          "default": 20.0,
+          "min": 1.0,
+          "max": 1.7976931348623157e+308,
+          "step": 1.0,
+          "round": false
+        }
+      ],
+      [
+        "outer",
+        "FLOAT",
+        {
+          "default": 30.0,
+          "min": 2.0,
+          "max": 1.7976931348623157e+308,
+          "step": 1.0,
+          "round": false
+        }
+      ],
+      [
+        "aperture_mode",
+        "COMBO",
+        {
+          "options": [
+            "dynamic",
+            "fixed"
+          ],
+          "default": "dynamic"
+        }
+      ],
+      [
+        "aperture",
+        "FLOAT",
+        {
+          "default": 10.0,
+          "min": 1.0,
+          "max": 1.7976931348623157e+308,
+          "step": 1.0,
+          "round": false
+        }
+      ],
+      [
+        "dynamic_ratio",
+        "FLOAT",
+        {
+          "default": 4.0,
+          "min": 1.0,
+          "max": 5.0,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "gain",
+        "FLOAT",
+        {
+          "default": 2.3,
+          "min": 5e-324,
+          "max": 1.7976931348623157e+308,
+          "step": 0.1,
+          "round": false
+        }
+      ],
+      [
+        "minimum",
+        "INT",
+        {
+          "default": 0,
+          "min": -65536,
+          "max": 65534
+        }
+      ],
+      [
+        "maximum",
+        "INT",
+        {
+          "default": 60000,
+          "min": 1,
+          "max": 65535
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "folder_result",
+        "FOLDER_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_fft": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "modulus_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "phase_path",
+        "IMAGE_PATH",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "direction",
+        "COMBO",
+        {
+          "options": [
+            "forward",
+            "inverse"
+          ],
+          "default": "forward"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "modulus_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "phase_result",
+        "IMAGE_PATH"
+      ],
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_fill": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "rectangle",
+        "ASTRO_CROP_RECT",
+        {
+          "optional": true
+        }
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "whole",
+            "region"
+          ],
+          "default": "region"
+        }
+      ],
+      [
+        "value",
+        "INT",
+        {
+          "default": 0,
+          "min": 0,
+          "max": 65535
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_limit": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "clip",
+            "positive",
+            "rescale"
+          ],
+          "default": "clip"
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_nozero": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "value",
+        "INT",
+        {
+          "default": 1,
+          "min": 0,
+          "max": 65535
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_thresh": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "mode",
+        "COMBO",
+        {
+          "options": [
+            "lower",
+            "upper",
+            "both"
+          ],
+          "default": "lower"
+        }
+      ],
+      [
+        "low",
+        "INT",
+        {
+          "default": 0,
+          "min": 0,
+          "max": 65535
+        }
+      ],
+      [
+        "high",
+        "INT",
+        {
+          "default": 65535,
+          "min": 0,
+          "max": 65535
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "image_result",
+        "IMAGE_PATH"
+      ]
+    ]
+  },
+  "AstroPhotoSiril_export": {
+    "inputs": [
+      [
+        "image_path",
+        "IMAGE_PATH",
+        {}
+      ],
+      [
+        "format",
+        "COMBO",
+        {
+          "options": [
+            "fits",
+            "png",
+            "jpeg",
+            "tiff",
+            "bmp",
+            "pnm",
+            "jxl"
+          ],
+          "default": "fits"
+        }
+      ],
+      [
+        "filename",
+        "STRING",
+        {
+          "default": "astrophoto"
+        }
+      ],
+      [
+        "tiff_depth",
+        "COMBO",
+        {
+          "options": [
+            "8",
+            "16",
+            "32"
+          ],
+          "default": "16"
+        }
+      ],
+      [
+        "astro",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "deflate",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "jpeg_quality",
+        "INT",
+        {
+          "default": 100,
+          "min": 10,
+          "max": 100
+        }
+      ],
+      [
+        "checksum",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "jxl_effort",
+        "INT",
+        {
+          "default": 7,
+          "min": 1,
+          "max": 9
+        }
+      ],
+      [
+        "jxl_8bit",
+        "BOOLEAN",
+        {
+          "default": false
+        }
+      ],
+      [
+        "astrophoto_result_scope",
+        "STRING",
+        {
+          "default": "",
+          "optional": true,
+          "socketless": true
+        }
+      ]
+    ],
+    "outputs": [
+      [
+        "export_path",
+        "STRING"
+      ]
+    ]
+  }
+}

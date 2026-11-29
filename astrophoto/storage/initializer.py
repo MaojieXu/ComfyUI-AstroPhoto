@@ -151,9 +151,25 @@ def marker_matches(root: Path, marker: str, identity: dict) -> bool:
     try:
         path = checked_path(root / marker)
         conflicting = INITIAL_MARKERS - {marker} if marker in INITIAL_MARKERS else set()
-        return (not any((root / other).exists() for other in conflicting)
-                and path.is_file() and path.stat().st_nlink == 1 and read_json(path) == identity)
-    except (StorageError, OSError, ValueError):
+        for other in conflicting:
+            try:
+                (root / other).lstat()
+            except FileNotFoundError:
+                continue
+            return False
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        try:
+            stored = read_json(path)
+        except ValueError:
+            return False
+        return stored == identity
+    except StorageError as exc:
+        if exc.code != "INVALID_STORAGE_PATH":
+            raise
+        return False
+    except FileNotFoundError:
         return False
 
 

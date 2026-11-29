@@ -76,3 +76,139 @@ test('paused direct imports can resume or dismiss and cancelled imports retain f
     sessionStorage.clear();
   }
 });
+
+test.each([true, false])('completed import with binding failure is partial (direct: %s)', async direct => {
+  sessionStorage.clear();
+  const success = vi.fn();
+  const warning = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success, error: vi.fn(), warning } });
+  let operations: Array<Record<string, unknown>> = [{ operation_id: 'binding-test', kind: 'import', phase: 'importing',
+    effective_import_mode: direct ? 'copy' : 'reference', error: null,
+    receipt: { processed: 0, total: 1, ...(direct ? { direct_import: true } : {}) } }];
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item')).toHaveLength(1);
+    operations = [{ ...operations[0], phase: 'completed',
+      receipt: { processed: 1, total: 1, ...(direct ? { direct_import: true } : {}),
+        binding_error: { code: 'LIBRARY_RECORD_NOT_FOUND' } } }];
+    await expect.poll(() => warning.mock.calls.length, { timeout: 5000 }).toBe(1);
+    await panel.get('.ap-task-toggle').trigger('click');
+    expect(panel.text()).toContain('Partially completed');
+    expect(panel.text()).toContain('Assets imported. Calibration binding failed.');
+    expect(success).not.toHaveBeenCalled();
+    expect(panel.find('.ap-task-retry').exists()).toBe(false);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    sessionStorage.clear();
+  }
+});
+
+test.each([
+  { binding_error: {} },
+  { binding_error: { code: '' } },
+  { errors: [{ entry: 0, code: 'SOURCE_CHANGED' }] },
+  { errors: [{ entry: 1, code: '' }] },
+])('invalid failure data does not appear as a successful task: %j', async invalid => {
+  sessionStorage.clear();
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [{
+    operation_id: 'invalid-binding', kind: 'import', phase: 'completed', effective_import_mode: 'copy', error: null,
+    receipt: { processed: 1, total: 1, ...invalid },
+  }] }));
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.text()).toContain('Unable to load tasks');
+    expect(panel.findAll('.ap-task-item')).toHaveLength(0);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    sessionStorage.clear();
+  }
+});
+
+test('first poll failure is visible and clears when the empty list loads', async () => {
+  sessionStorage.clear();
+  let available = false;
+  app.api.fetchApi.mockImplementation(async () => {
+    if (!available) throw new TypeError('offline');
+    return Response.json({ operations: [] });
+  });
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.text()).toContain('Unable to load tasks');
+    await panel.get('.ap-task-toggle').trigger('click');
+    expect(panel.text()).toContain('Unable to update task status. Retrying.');
+    expect(panel.findAll('.ap-task-item')).toHaveLength(0);
+    available = true;
+    await expect.poll(() => panel.find('.ap-task-panel').exists(), { timeout: 5000 }).toBe(false);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    sessionStorage.clear();
+  }
+});
+
+test('poll failure retains previous tasks and marks them as potentially stale', async () => {
+  sessionStorage.clear();
+  const operation = { operation_id: 'active-test', kind: 'import', phase: 'importing',
+    effective_import_mode: 'copy', error: null, receipt: { processed: 1, total: 2 } };
+  let available = true;
+  app.api.fetchApi.mockImplementation(async () => {
+    if (!available) throw new TypeError('offline');
+    return Response.json({ operations: [operation] });
+  });
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item')).toHaveLength(1);
+    available = false;
+    await expect.poll(() => panel.text(), { timeout: 5000 }).toContain('Status may be out of date');
+    await panel.get('.ap-task-toggle').trigger('click');
+    expect(panel.text()).toContain('Unable to update task status. Retrying.');
+    expect(panel.findAll('.ap-task-item')).toHaveLength(1);
+    available = true;
+    await expect.poll(() => panel.text(), { timeout: 5000 }).not.toContain('Status may be out of date');
+    expect(panel.findAll('.ap-task-item')).toHaveLength(1);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    sessionStorage.clear();
+  }
+});
+
+test('page suspension aborts polling and restores one tracker without stale responses', async () => {
+  sessionStorage.clear();
+  let firstSignal: AbortSignal | undefined;
+  let releaseFirst!: (response: Response) => void;
+  const first = new Promise<Response>(resolve => { releaseFirst = resolve; });
+  const job = { operation_id: 'current', kind: 'import', phase: 'importing',
+    effective_import_mode: 'copy', error: null, receipt: { processed: 1, total: 2 } };
+  app.api.fetchApi.mockImplementation((_path: string, options: RequestInit) => {
+    if (!firstSignal) { firstSignal = options.signal as AbortSignal; return first; }
+    return Promise.resolve(Response.json({ operations: [job] }));
+  });
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  let mounted = true;
+  try {
+    await expect.poll(() => !!firstSignal).toBe(true);
+    panel.unmount(); // Tracking intentionally survives sidebar destruction.
+    mounted = false;
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    expect(firstSignal!.aborted).toBe(true);
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    await expect.poll(() => taskReceipts.value[0]?.operation_id).toBe('current');
+    expect(app.api.fetchApi).toHaveBeenCalledTimes(2);
+    releaseFirst(Response.json({ operations: [] }));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(taskReceipts.value[0]?.operation_id).toBe('current');
+    stopTaskTracking();
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(app.api.fetchApi).toHaveBeenCalledTimes(2);
+  } finally {
+    releaseFirst(Response.json({ operations: [] }));
+    if (mounted) panel.unmount();
+    stopTaskTracking();
+    sessionStorage.clear();
+  }
+});

@@ -1,0 +1,52 @@
+.ap-crop { display: grid; gap: 8px; padding: 6px 10px; }
+.ap-crop-actions { display: flex; gap: 6px; }
+.ap-crop-surface {
+    position: relative;
+    width: min(100%, var(--ap-crop-max-width));
+    margin-inline: auto;
+    overflow: hidden;
+    border-radius: 4px;
+    touch-action: none;
+    user-select: none;
+}
+.ap-crop-surface img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ap-inspector-editor-layer { container-type: size; }
+.ap-inspector-layer .ap-crop-editor { width: min(100cqw, var(--ap-crop-dialog-width)); pointer-events: auto; transform: translate(var(--ap-img-x), var(--ap-img-y)) scale(var(--ap-img-zoom)); }
+.ap-inspector-layer .ap-crop-editor img { position: absolute; width: 100%; height: 100%; transform: none; }
+.ap-inspector-layer[data-native=true] .ap-crop-editor { width: var(--ap-native-width); max-width: none; max-height: none; }
+.ap-inspector-layer[data-native=true] .ap-crop-editor img { left: 0; top: 0; width: 100%; height: 100%; transform: none; }
+.ap-crop-dialog-parameters { display: grid; gap: 12px; }
+.ap-crop-box {
+    position: absolute;
+    box-sizing: border-box;
+    border: 1px solid white;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 55%);
+    cursor: move;
+}
+.ap-crop-handle { position: absolute; width: 12px; height: 12px; transform: translate(-50%, -50%); }
+.ap-crop-handle::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    background: white;
+    border: 1px solid #222;
+    border-radius: 1px;
+}
+.ap-crop-n, .ap-crop-ne, .ap-crop-nw { top: max(5px, 0%); }
+.ap-crop-s, .ap-crop-se, .ap-crop-sw { top: calc(100% - 5px); }
+.ap-crop-w, .ap-crop-sw, .ap-crop-nw { left: max(5px, 0%); }
+.ap-crop-e, .ap-crop-se, .ap-crop-ne { left: calc(100% - 5px); }
+.ap-crop-n, .ap-crop-s { left: 50%; cursor: ns-resize; }
+.ap-crop-e, .ap-crop-w { top: 50%; cursor: ew-resize; }
+.ap-crop-ne, .ap-crop-sw { cursor: nesw-resize; }
+.ap-crop-nw, .ap-crop-se { cursor: nwse-resize; }
+.ap-crop-coordinates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.ap-crop-coordinates label { display: grid; gap: 3px; }
+.ap-crop-coordinates input {
+    min-width: 0;
+    background: var(--comfy-input-bg, #212228);
+    color: inherit;
+    border: 1px solid var(--border-color, #4c4d53);
+    border-radius: 4px;
+    padding: 3px;
+}

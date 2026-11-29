@@ -1,12 +1,10 @@
 """Native library routes for browser clients and local MCP."""
 
-import secrets
 from uuid import uuid4
 
 from ..assets.library_rules import identifier
 from ..core.config import load_storage_settings
 from ..core.errors import StorageError
-from ..database.library_models import LibraryRecord
 from .security import direct_local_request
 from .storage import fields
 from .catalog import deletion_impact, remove_file
@@ -51,20 +49,8 @@ def direct_catalog_import(service, _runtime, request, body):
     preview = service.imports.preview(payload)
     operation_id = service.imports.import_assets({
         **payload, "preview_id": preview["preview_id"], "idempotency_key": str(uuid4()),
-    })
-    return catalog_task(service, {"operation_id": operation_id})
-
-
-def catalog_task(service, result):
-    with service.db.session(transaction="write") as session:
-        for _ in range(32):
-            task = "IMP-" + secrets.token_hex(4).upper()
-            if session.get(LibraryRecord, task) is None:
-                session.add(LibraryRecord(id=task, kind="catalog_task", data={"operation_id": result["operation_id"]}))
-                break
-        else:
-            raise StorageError("STORAGE_BUSY")
-    return {**result, "task": task}
+    }, short_task=True)
+    return {"operation_id": operation_id, "task": "IMP-" + operation_id.replace("-", "")[:8].upper()}
 
 
 def catalog_import_status(service, _runtime, request, _body):
@@ -72,16 +58,14 @@ def catalog_import_status(service, _runtime, request, _body):
         raise StorageError("UNAUTHORIZED_LIBRARY_OPERATION")
     task = request.match_info["id"]
     if task.startswith("IMP-"):
-        with service.db.session() as session:
-            alias = session.get(LibraryRecord, task)
-            if alias is None or alias.kind != "catalog_task":
-                raise StorageError("OPERATION_NOT_FOUND")
-            ident = alias.data["operation_id"]
+        ident = service.operations.resolve_catalog_task(task)
     else:
         ident = identifier(task)
     row = service.operations.get(ident, "import")
-    if not row.plan.get("catalog") or not (row.request.get("catalog") or row.request.get("append_collection_id")):
+    if not (row.request.get("catalog") or row.request.get("append_collection_id")):
         raise StorageError("OPERATION_NOT_FOUND")
+    if not isinstance(row.plan.get("catalog"), dict) or not row.plan["catalog"]:
+        raise StorageError("RECOVERY_REQUIRED", "Import plan is missing catalog data")
     return service.operations.status(ident, "import")
 
 

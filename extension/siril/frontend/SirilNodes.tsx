@@ -1,13 +1,19 @@
 import { notifyHost } from '../../../frontend/src/host/notify';
-import { computed, defineComponent, ref, shallowRef, watch } from 'vue';
+import { computed, defineComponent, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ComfyApp } from '../../../frontend/src/host/comfy';
 import type { FrontendBundle } from '../../../frontend/src/bundles/types';
 import { mountWidget } from '../../../frontend/src/host/mountWidget';
+import { normalizeLocale } from '../../../frontend/src/i18n';
 import { watchLocale } from '../../../frontend/src/host/locale';
-import { commandDescription, SirilCommandDetails } from './SirilCommandDetails';
+import { attachNodeResultScope } from '../../../frontend/src/host/nodeResultScope';
+import { mountSingleImagePreview } from './SingleImagePreview';
+import { sirilOptionLabel } from './optionLabels';
+import { previewFields, updateNodeParameters, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
+import { cropRegionWidget } from './CropRegion';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
-import { ApiError } from '../../../frontend/src/api/client';
+import { displayError, isRecord, requestJson } from '../../../frontend/src/api/client';
+import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { canvasPreviewWidth, previewResolutionEvents } from '../../../frontend/src/api/previewSettings';
 import { useStorageAction } from '../../../frontend/src/features/storage/useStorageAction';
 import {
@@ -21,6 +27,7 @@ import {
 } from './api';
 import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
+import { Button, Input, Switch } from '../../../frontend/src/shared/designSystem';
 
 type Extension = Parameters<ComfyApp['registerExtension']>[0];
 type Node = Parameters<NonNullable<Extension['nodeCreated']>>[0];
@@ -28,7 +35,30 @@ type Formal = { asset: string; path: string; key: string; receiptSource: string;
 const executionResults = new WeakMap<Node, Formal>();
 const formalOutputs = new WeakMap<Node, string[]>();
 const descriptors = new WeakMap<Node, SirilCommand>();
-type CliOutput = { path: string; graphKey: string; sources: Record<string, number[]>; sourceRefs: string[] };
+const currentScopes = new WeakMap<Node, string>();
+export function updateBadPixelOutputLabels(node: Node, locale: 'zh' | 'en') {
+    const single = !!node.getInputLink(0);
+    const batch = !!node.getInputLink(1);
+    if (node.comfyClass === 'AstroPhotoSirilBadPixelRepair' || node.comfyClass === 'AstroPhotoSirilCalibration') {
+        const calibration = node.comfyClass === 'AstroPhotoSirilCalibration';
+        const inputLabels = calibration
+            ? (locale === 'zh' ? ['待校准 · 文件路径', '待校准 · 文件夹路径'] : ['To calibrate · File path', 'To calibrate · Folder path'])
+            : (locale === 'zh' ? ['待修复 · 文件路径', '待修复 · 文件夹路径'] : ['To repair · File path', 'To repair · Folder path']);
+        const outputLabels = calibration
+            ? (locale === 'zh' ? ['校准结果 · 文件路径', '校准结果 · 文件夹路径'] : ['Calibrated · File path', 'Calibrated · Folder path'])
+            : (locale === 'zh' ? ['修复结果 · 文件路径', '修复结果 · 文件夹路径'] : ['Repaired · File path', 'Repaired · Folder path']);
+        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
+        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        for (const index of [0, 1]) {
+            const otherConnected = index === 0 ? batch : single;
+            if (node.inputs?.[index]) node.inputs[index].label = inputLabels[index] + (single && batch ? conflict : otherConnected ? unavailable : '');
+            if (node.outputs?.[index]) node.outputs[index].label = outputLabels[index] + (otherConnected ? unavailable : '');
+        }
+        node.setDirtyCanvas(true, true);
+        return;
+    }
+}
+type CliOutput = { paths: (string | null)[]; graphKey: string };
 const cliOutputs = new WeakMap<Node, CliOutput>();
 function cliState(node: Node) {
     const visited = new Set<Node>();
@@ -39,26 +69,10 @@ function cliState(node: Node) {
             .map(widget => [widget.name, widget.value]),
         (current.inputs ?? []).map((_, index) => {
             const input = current.getInputNode(index);
-            return input ? [current.getInputLink(index)?.origin_slot, state(input), cliOutputs.get(input)?.path] : null;
+            return input ? [current.getInputLink(index)?.origin_slot, state(input), cliOutputs.get(input)?.paths[current.getInputLink(index)?.origin_slot ?? -1]] : null;
         })];
     }
-    const sources = new Set<Node>();
-    function references(current: Node): string[] {
-        if (sources.has(current)) return [];
-        sources.add(current);
-        return (current.inputs ?? []).flatMap((_, index) => {
-            const input = current.getInputNode(index);
-            if (!input) return [];
-            if (input.comfyClass === 'AstroPhotoFileSource' && current.getInputLink(index)?.origin_slot === 0) {
-                const source = input.widgets?.find(widget => widget.name === 'source')?.value;
-                return typeof source === 'string' && source ? [source] : [];
-            }
-            if (cliOutputs.has(input) || descriptors.get(input)?.preview) return [];
-            return references(input);
-        });
-    }
-    const sourceRefs = references(node);
-    return { graphKey: JSON.stringify(state(node)), sourceRefs };
+    return JSON.stringify(state(node));
 }
 
 function previewOwner() {
@@ -69,14 +83,20 @@ function previewOwner() {
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-function values(node: Node, command: SirilCommand): SirilParameters {
-    return Object.fromEntries(command.parameters.map(parameter => {
-        const value = node.widgets?.find(widget => widget.name === parameter.name)?.value;
-        const typedValue = typeof parameter.default === 'boolean'
-            ? (typeof value === 'boolean' ? value : parameter.default)
-            : (typeof value === 'number' ? value : parameter.default);
-        return [parameter.name, typedValue] as const;
-    }));
+function values(node: Node, command: SirilCommand): SirilParameters | null {
+    const result: SirilParameters = {};
+    for (const parameter of command.parameters) {
+        const widget = node.widgets?.find(item => item.name === parameter.name);
+        const value = widget ? widget.value : parameter.default;
+        if (typeof parameter.default === 'boolean') {
+            if (typeof value !== 'boolean') return null;
+        } else if (typeof value !== 'number' || !Number.isFinite(value) ||
+            (parameter.min !== null && value < parameter.min) ||
+            (parameter.max !== null && value > parameter.max) ||
+            (command.id === 'gauss' && parameter.name === 'sigma' && value === 0)) return null;
+        result[parameter.name] = value as number | boolean;
+    }
+    return result;
 }
 
 function parameterKey(command: SirilCommand, parameters: SirilParameters, mono = false) {
@@ -94,14 +114,15 @@ function sourceId(node: Node, visited = new Set<Node>()): string {
     const cliOutput = input && cliOutputs.get(input);
     if (cliOutput) {
         const current = cliState(input);
-        if (current.graphKey === cliOutput.graphKey) return cliOutput.path;
+        if (current === cliOutput.graphKey) return cliOutput.paths[node.getInputLink(0)?.origin_slot ?? -1] ?? "";
     }
     const command = input && descriptors.get(input);
     if (input && command?.preview) {
         const result = executionResults.get(input);
+        const parameters = values(input, command);
         if (
             result?.verifiedSource &&
-            result.key === parameterKey(command, values(input, command), result.mono) &&
+            parameters && result.key === parameterKey(command, parameters, result.mono) &&
             result.verifiedSource === sourceId(input, visited)
         )
             return result.path;
@@ -114,20 +135,8 @@ export function inspectSirilInput(node: Node) {
     const source = sourceId(node);
     const result = executionResults.get(node);
     const parameters = command ? values(node, command) : {};
-    const provenance: { sources: Record<string, number[]>; sourceRefs: string[] }[] = [];
-    const visited = new Set<Node>();
-    function collect(current: Node) {
-        if (visited.has(current)) return;
-        visited.add(current);
-        const output = cliOutputs.get(current);
-        if (output) provenance.push({ sources: output.sources, sourceRefs: cliState(current).sourceRefs });
-        for (let index = 0; index < (current.inputs?.length ?? 0); index++) {
-            const input = current.getInputNode(index);
-            if (input) collect(input);
-        }
-    }
-    if (source) collect(node);
-    return { source, parameters, formal_id: result?.asset, provenance,
+    if (!parameters) throw new Error('INVALID_SIRIL_PARAMETERS');
+    return { source, parameters, formal_id: result?.asset, provenance: [], resultScope: currentScopes.get(node),
         supported: node.comfyClass === 'AstroPhotoSirilAutoStretch' };
 }
 
@@ -143,25 +152,30 @@ const SirilPreview = defineComponent(
         const { node, command, execution, canvas } = props;
         const defaults = Object.fromEntries(command.parameters.map(parameter => [parameter.name, parameter.default]));
         const reset = command.parameters.length ? () => updateParameters(defaults) : undefined;
-        const owner = previewOwner();
+        const owner = currentScopes.get(node) ?? previewOwner();
         const expanded = ref(true);
         const inspector = ref(false);
         const refresh = ref(0);
+        const initialParameters = values(node, command);
         const data = shallowRef({
             asset: '',
-            key: parameterKey(command, values(node, command)),
+            key: initialParameters ? parameterKey(command, initialParameters) : null as string | null,
             formal: '',
             connected: false,
         });
         const preview = shallowRef<Preview>();
-        watch(() => preview.value?.error, code => { if (code) notifyHost('error', t('siril.states.' + code, code)); });
+        const retained = shallowRef<{ asset: string; result: Preview }>();
+        onUnmounted(() => release(retained.value?.result));
+        watch(() => preview.value?.error, code => {
+            if (code && code !== 'INVALID_SIRIL_PARAMETERS') notifyHost('error', t('siril.states.' + code, t('errors.unknown')));
+        });
         const frameInfo = shallowRef<{ asset: string; channels?: number }>();
         const previewKey = ref('');
         const pending = ref(false);
         const outputs = shallowRef<string[]>();
         const collected = shallowRef(new Set<string>());
         const collect = useStorageAction();
-        watch(collect.error, code => { if (code) notifyHost('error', t('siril.states.' + code, code)); });
+        watch(collect.error, code => { if (code) notifyHost('error', t('siril.states.' + code, t('errors.unknown'))); });
         const reload = () => {
             refresh.value += 1;
         };
@@ -173,12 +187,13 @@ const SirilPreview = defineComponent(
                     // nodeCreated can run before LiteGraph attaches a new node to a graph.
                     if (!node.graph) return;
                     const asset = sourceId(node);
-                    outputs.value = formalOutputs.get(node);
-                    const key = parameterKey(command, values(node, command));
+                    outputs.value = command.id === 'autostretch' ? undefined : formalOutputs.get(node);
+                    const parameters = values(node, command);
+                    const key = parameters ? parameterKey(command, parameters) : null;
                     const result = executionResults.get(node);
                     const monoSource = frameInfo.value?.asset === asset && frameInfo.value?.channels === 1;
-                    const formalKey = monoSource ? parameterKey(command, values(node, command), true) : key;
-                    const formal = asset && (result?.key === key || result?.key === formalKey) &&
+                    const formalKey = monoSource && parameters ? parameterKey(command, parameters, true) : key;
+                    const formal = command.id !== 'autostretch' && asset && key !== null && (result?.key === key || result?.key === formalKey) &&
                         (result.receiptSource === asset || result.observedSource === asset)
                         ? result.asset
                         : '';
@@ -215,11 +230,20 @@ const SirilPreview = defineComponent(
             requestKey,
             (nextKey, _, onCleanup) => {
                 const { asset, key, formal } = data.value;
+                if (retained.value && retained.value.asset !== asset) {
+                    release(retained.value.result);
+                    retained.value = undefined;
+                }
                 preview.value = undefined;
                 pending.value = Boolean(asset);
+                if (key === null) {
+                    pending.value = false;
+                    preview.value = { state: 'failed', error: 'INVALID_SIRIL_PARAMETERS' };
+                    previewKey.value = nextKey;
+                    return;
+                }
                 if (!asset) return;
                 const controller = new AbortController();
-                let owned: Preview | undefined;
                 const timer = window.setTimeout(() => {
                     void renderCandidate(
                         command.id,
@@ -235,6 +259,12 @@ const SirilPreview = defineComponent(
                                 return;
                             }
                             const receipt = executionResults.get(node);
+                            if (command.id === 'autostretch' && result.state === 'ready' && result.imagePath && result.jobId) {
+                                executionResults.set(node, {
+                                    asset: result.jobId, path: result.imagePath, key,
+                                    receiptSource: asset, observedSource: asset, verifiedSource: asset,
+                                });
+                            }
                             if (formal && receipt?.asset === formal) {
                                 // Only a server-verified formal result can feed a chained preview.
                                 if (result.formal) {
@@ -249,7 +279,13 @@ const SirilPreview = defineComponent(
                                     return;
                                 }
                             }
-                            owned = result;
+                            if (result.state === 'ready' && result.after) {
+                                const previous = retained.value?.result;
+                                retained.value = { asset, result };
+                                if (previous) release(previous);
+                            } else {
+                                release(result);
+                            }
                             preview.value = result;
                             previewKey.value = nextKey;
                             pending.value = false;
@@ -259,7 +295,7 @@ const SirilPreview = defineComponent(
                             if (controller.signal.aborted) return;
                             preview.value = {
                                 state: 'failed',
-                                error: error instanceof ApiError ? error.code : 'network',
+                                error: displayError(error).code,
                             };
                             previewKey.value = nextKey;
                             pending.value = false;
@@ -269,7 +305,6 @@ const SirilPreview = defineComponent(
                 onCleanup(() => {
                     clearTimeout(timer);
                     controller.abort();
-                    release(owned);
                 });
             },
             { immediate: true },
@@ -283,10 +318,9 @@ const SirilPreview = defineComponent(
                 if (document.hidden) return;
                 void validatePreview(id, controller.signal).catch((error) => {
                     if (controller.signal.aborted || preview.value?.jobId !== id) return;
-                    release(current);
                     preview.value = {
                         state: 'failed',
-                        error: error instanceof ApiError ? error.code : 'PREVIEW_STALE',
+                        error: displayError(error).code,
                     };
                 });
             }, 8000);
@@ -316,28 +350,7 @@ const SirilPreview = defineComponent(
         );
 
         function updateParameters(changes: Partial<SirilParameters>) {
-            const graph = node.graph;
-            const activeCanvas = canvas();
-            if (!graph || activeCanvas?.read_only || activeCanvas?.selectOnly) return;
-            const updates = Object.entries(changes).flatMap(([name, value]) => {
-                const widget = node.widgets?.find((entry) => entry.name === name);
-                return widget && widget.value !== value ? [{ name, value, widget }] : [];
-            });
-            if (!updates.length) return;
-            graph.beforeChange(node);
-            activeCanvas?.emitBeforeChange();
-            try {
-                for (const { name, value, widget } of updates) {
-                    const previous = widget.value;
-                    widget.value = value;
-                    node.onWidgetChanged?.(name, value, previous, widget);
-                }
-                graph.change();
-                node.setDirtyCanvas(true, true);
-            } finally {
-                graph.afterChange(node);
-                activeCanvas?.emitAfterChange();
-            }
+            updateNodeParameters(node, canvas(), changes);
         }
 
         function addToAssets(id: string) {
@@ -351,42 +364,43 @@ const SirilPreview = defineComponent(
             const { asset, key, connected } = data.value;
             const receipts = outputs.value ?? [];
             const result = shown.value;
-            const status = !asset
+            const display = retained.value?.asset === asset ? retained.value.result : undefined;
+            const status = key === null
+                ? t('siril.states.INVALID_SIRIL_PARAMETERS')
+                : !asset
                 ? t(connected ? 'siril.upstream' : 'siril.noInput')
                 : pending.value || !result
                   ? t('siril.rendering')
                   : result.error
-                    ? t('siril.states.' + result.error, result.error)
-                    : t(result.formal ? 'siril.formal' : 'siril.candidate');
-            const params = JSON.parse(key) as SirilParameters;
+                    ? t('siril.states.' + result.error, t('errors.unknown'))
+                    : t(command.id === 'autostretch' ? 'siril.current' : result.formal ? 'siril.formal' : 'siril.candidate');
+            const params = key === null ? null : JSON.parse(key) as SirilParameters;
             return (
                 <>
-                    <SirilCommandDetails command={command} disclose />
                     <NodePreview
                         expanded={expanded.value}
-                        images={result}
+                        images={display ?? result}
                         status={status}
                         imageClassName="ap-siril-main"
-                        badge={result ? t(result.formal ? 'siril.formal' : 'siril.candidate') : undefined}
+                        badge={result && !result.error ? status : undefined}
                         onToggle={() => {
                             expanded.value = !expanded.value;
                         }}
                         onCompare={() => {
                             inspector.value = true;
                         }}
-                        onRefresh={asset ? reload : undefined}
                         onReset={reset}
                     />
                     {inspector.value && (
                         <Inspector
-                            preview={result}
+                            preview={display ?? result}
+                            status={pending.value || result?.error ? status : undefined}
                             title={node.title || command.title}
-                            description={commandDescription(command, locale.value)}
-                            onRefresh={asset ? reload : undefined}
+                            description={locale.value === 'zh' ? command.description_zh ?? command.description : command.description}
                             onReset={reset}
                             parameters={
                                 <div class="ap-inspector-fields">
-                                    {command.parameters.map(parameter => {
+                                    {params && command.parameters.map(parameter => {
                                         const key = 'siril.commands.' + command.id + '.' + parameter.name;
                                         const label = t(key, parameter.label);
                                         const help = t(key + 'Help', parameter.help);
@@ -399,26 +413,25 @@ const SirilPreview = defineComponent(
                                         ) : (
                                             <label key={parameter.name} class="ap-inspector-toggle">
                                                 <span>{label} <InfoTip text={help} /></span>
-                                                <input type="checkbox" role="switch"
-                                                    checked={Boolean(params[parameter.name]) && !disabled}
+                                                <Switch class="ap-native-button" aria-label={label}
+                                                    modelValue={Boolean(params[parameter.name]) && !disabled}
                                                     disabled={disabled}
-                                                    title={disabled ? t('siril.mono') : help}
-                                                    onChange={event => updateParameters({
-                                                        [parameter.name]: (event.currentTarget as HTMLInputElement).checked,
+                                                    {...{ title: disabled ? t('siril.mono') : help }}
+                                                    onUpdate:modelValue={(value: boolean) => updateParameters({
+                                                        [parameter.name]: value,
                                                     })} />
                                             </label>
                                         );
                                     })}
                                     {receipts.map((id) => (
-                                        <button type="button" key={id} class="ap-storage-button"
-                                            title={id} disabled={collect.pending.value || collected.value.has(id)}
-                                            onClick={() => addToAssets(id)}>
+                                        <Button {...{ type: 'button', title: id, onClick: () => addToAssets(id) }} key={id} class="ap-native-button" variant="secondary" size="md"
+                                            disabled={collect.pending.value || collected.value.has(id)}>
                                             {collected.value.has(id) ? t('siril.addedToAssets') : t('siril.addToAssets')}
                                             {receipts.length > 1 && ' · ' + id.slice(0, 8)}
-                                        </button>
+                                        </Button>
                                     ))}
                                     {collect.error.value && (
-                                        <small role="alert">{t('siril.states.' + collect.error.value, collect.error.value)}</small>
+                                        <small role="alert">{t('siril.states.' + collect.error.value, t('errors.unknown'))}</small>
                                     )}
                                 </div>
                             }
@@ -450,16 +463,12 @@ const NumberParameter = defineComponent(
                 <span>
                     {props.label} <InfoTip text={props.help} />
                 </span>
-                <input
-                    type="number"
-                    value={draft.value ?? props.value}
-                    min={props.min}
-                    max={props.max}
-                    step={0.01}
-                    onBlur={() => {
+                <Input class="ap-native-input" modelValue={draft.value ?? props.value} {...{
+                    type: 'number', min: props.min, max: props.max, step: 0.01,
+                    onBlur: () => {
                         draft.value = undefined;
-                    }}
-                    onInput={(event) => {
+                    },
+                    onInput: (event: Event) => {
                         const input = event.currentTarget as HTMLInputElement;
                         const number = input.valueAsNumber;
                         draft.value = input.value;
@@ -470,7 +479,7 @@ const NumberParameter = defineComponent(
                         ) {
                             props.onChange(number);
                         }
-                    }}
+                    } }}
                 />
             </label>
         );
@@ -512,6 +521,7 @@ function mountPreview(host: ComfyApp, bundles: readonly FrontendBundle[], node: 
             astrophoto_source?: string[];
             astrophoto_parameters?: SirilParameters[];
         };
+        if (command.id === 'autostretch') return;
         if (result.astrophoto_output?.length) formalOutputs.set(node, result.astrophoto_output);
         const ids = result.astrophoto_output;
         executionResults.delete(node);
@@ -553,80 +563,581 @@ function mountPreview(host: ComfyApp, bundles: readonly FrontendBundle[], node: 
     node.setSize([Math.max(node.size[0], defaultWidth), Math.max(node.size[1], 395)]);
 }
 
-function mountCommandDetails(host: ComfyApp, bundles: readonly FrontendBundle[], node: Node, command: SirilCommand) {
-    const element = document.createElement('div');
-    element.className = 'astrophoto-ui ap-siril-widget';
-    const content = document.createElement('div');
-    element.append(content);
-    let height = 52;
-    const widget = node.addDOMWidget('astrophoto_command_details', 'astrophoto-siril-details', element, {
-        serialize: false,
-        hideOnZoom: false,
-        getMinHeight: () => height,
-        getMaxHeight: () => height,
-    });
-    widget.serialize = false;
-    trackDomWidget(widget);
-    const stop = mountWidget(host, content, SirilCommandDetails, { command, disclose: true }, bundles);
-    const resize = new ResizeObserver(() => {
-        const size = content.offsetHeight;
-        if (!node.graph || !size || height === size) return;
-        height = size;
-        node.setSize([node.size[0], node.computeSize()[1]]);
-        node.setDirtyCanvas(true, true);
-    });
-    resize.observe(content, { box: 'border-box' });
-    const remove = widget.onRemove;
-    widget.onRemove = () => {
-        resize.disconnect();
-        stop();
-        remove?.call(widget);
+function trackResultPaths(host: ComfyApp, node: Node) {
+    const previous = node.onExecuted;
+    node.onExecuted = function (output) {
+        previous?.call(this, output);
+        const paths = (output as unknown as { astrophoto_paths?: (string | null)[] }).astrophoto_paths;
+        if (paths) cliOutputs.set(node, { paths, graphKey: cliState(node) });
+        else cliOutputs.delete(node);
+        const batch = (output as unknown as { astrophoto_batch?: { total: number; failed: number; single_reference?: boolean }[] }).astrophoto_batch?.[0];
+        if (batch?.failed) {
+            const { total, failed } = batch;
+            const locale = normalizeLocale(host.extensionManager.setting.get('Comfy.Locale') || navigator.language);
+            notifyHost('warning', locale === 'zh'
+                ? `批处理完成：${total - failed} 张成功，${failed} 张失败`
+                : `Batch finished: ${total - failed} succeeded, ${failed} failed`);
+        }
+        if (batch?.single_reference) {
+            const locale = normalizeLocale(host.extensionManager.setting.get('Comfy.Locale') || navigator.language);
+            notifyHost('warning', locale === 'zh' ? '仅有一颗比较星可用，测光结果可能不稳定。' : 'Only one comparison star is available; photometry may be less stable.');
+        }
     };
-    node.setSize([node.size[0], node.computeSize()[1]]);
 }
 
-function mountLog(host: ComfyApp, node: Node) {
-    const previous = node.onExecuted;
-    let widget: ReturnType<Node['addDOMWidget']> | undefined;
-    const log = document.createElement('textarea');
-    log.readOnly = true;
-    log.className = 'astrophoto-ui ap-siril-log';
-    node.onExecuted = function (this: Node, output) {
-        previous?.call(this, output);
-        const result = output as unknown as { astrophoto_siril_log?: string[]; astrophoto_siril_path?: string[];
-            astrophoto_siril_sources?: Record<string, number[]>[] };
-        const path = result.astrophoto_siril_path?.[0];
-        const sources = result.astrophoto_siril_sources?.[0];
-        if (path && sources) cliOutputs.set(node, { path, sources, ...cliState(node) });
-        else cliOutputs.delete(node);
-        if (!result.astrophoto_siril_log?.[0]) return;
-        log.value = result.astrophoto_siril_log[0];
-        if (!widget) {
-            widget = node.addDOMWidget('astrophoto_siril_log', 'astrophoto-siril-log', log, {
-                serialize: false, getMinHeight: () => 120, getMaxHeight: () => 120,
-            });
-            widget.serialize = false;
-            trackDomWidget(widget);
-            const stop = watchLocale(host, log, locale => {
-                log.setAttribute('aria-label', locale === 'zh' ? 'CLI 日志' : 'CLI log');
-            });
-            const remove = widget.onRemove;
-            widget.onRemove = () => {
-                stop();
-                remove?.call(widget);
-            };
-            node.setSize(node.computeSize());
+function mountRegistrationStatus(host: ComfyApp, node: Node) {
+    const element = document.createElement('div');
+    element.className = 'astrophoto-ui ap-siril-widget';
+    element.setAttribute('role', 'status');
+    const widget = node.addDOMWidget('astrophoto_registration_status', 'astrophoto-registration-status', element,
+        { serialize: false, hideOnZoom: false, getMinHeight: () => 32, getMaxHeight: () => 32 });
+    widget.serialize = false;
+    let locale: 'zh' | 'en' = 'en';
+    let report: { total: number; registered: number; failed: number } | undefined;
+    let stale = false;
+    const render = () => {
+        element.textContent = !report ? '' : locale === 'zh'
+            ? `${stale ? '上次结果：' : '配准完成：'}${report.registered} / ${report.total}${report.failed ? `，${report.failed} 张未完成` : ''}`
+            : `${stale ? 'Previous result: ' : 'Registered: '}${report.registered} / ${report.total}${report.failed ? `, ${report.failed} not completed` : ''}`;
+        element.title = report?.failed ? (locale === 'zh' ? '未能可靠确定失败文件的名称和原因。' : 'Failed file names and reasons are unavailable.') : '';
+    };
+    const oldExecuted = node.onExecuted;
+    node.onExecuted = function (output) {
+        oldExecuted?.call(this, output);
+        report = (output as unknown as { astrophoto_registration?: typeof report[] }).astrophoto_registration?.[0];
+        stale = false;
+        render();
+        if (report?.failed) notifyHost('warning', locale === 'zh' ? `部分图像配准失败：${report.failed} 张未完成` : `Registration incomplete: ${report.failed} images failed`);
+    };
+    const refresh = () => {
+        const mode = node.widgets?.find(item => item.name === 'mode')?.value;
+        const referenceMode = node.widgets?.find(item => item.name === 'reference_mode')?.value;
+        const interp = node.widgets?.find(item => item.name === 'interp')?.value;
+        for (const item of node.widgets ?? []) {
+            if (item.name === 'interp') item.disabled = mode === 'Drizzle';
+            if (item.name === 'clamp') item.disabled = mode === 'Drizzle' || !['cubic', 'lanczos4'].includes(String(interp));
+            if (item.name === 'pixfrac' || item.name === 'kernel') item.disabled = mode !== 'Drizzle';
+            if (item.name === 'reference_file') item.disabled = referenceMode !== 'Manual';
+        }
+    };
+    for (const item of node.widgets ?? []) {
+        if (!['reference_mode', 'reference_file', 'transform', 'layer', 'minpairs', 'maxstars', 'scale', 'mode', 'interp', 'clamp', 'pixfrac', 'kernel'].includes(item.name)) continue;
+        const previous = item.callback;
+        item.callback = function (...args) { previous?.apply(this, args); if (report) stale = true; render(); refresh(); };
+    }
+    const oldConnections = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) { oldConnections?.apply(this, args); if (report) stale = true; render(); };
+    const stopLocale = watchLocale(host, document.documentElement, value => { locale = value; render(); });
+    const oldRemove = widget.onRemove;
+    widget.onRemove = () => { stopLocale(); oldRemove?.call(widget); };
+    refresh();
+}
+
+function mountStackControls(node: Node) {
+    const refresh = () => {
+        const value = (name: string) => node.widgets?.find(item => item.name === name)?.value;
+        const method = value('method');
+        const mean = method === 'mean';
+        const normalized = ['add', 'mul', 'addscale', 'mulscale'].includes(String(value('normalization')));
+        for (const item of node.widgets ?? []) {
+            if (['rejection', 'weight', 'feather'].includes(item.name)) item.disabled = !mean;
+            if (['low', 'high', 'maps'].includes(item.name)) item.disabled = !mean || value('rejection') === 'none';
+            if (item.name === 'normalization') item.disabled = !mean && method !== 'median';
+            if (['fastnorm', 'rgb_equal'].includes(item.name)) item.disabled = (!mean && method !== 'median') || !normalized;
+            if (item.name === 'overlap') item.disabled = !mean || !value('maximize');
+            if (['maximize', 'upscale'].includes(item.name)) item.disabled = method === 'median';
+            if (item.name === 'output_norm') item.disabled = !mean && method !== 'median';
         }
         node.setDirtyCanvas(true, true);
     };
+    for (const item of node.widgets ?? []) {
+        if (!['method', 'rejection', 'normalization', 'maximize'].includes(item.name)) continue;
+        const previous = item.callback;
+        item.callback = function (...args) { previous?.apply(this, args); refresh(); };
+    }
+    refresh();
+}
+
+function mountPccControls(node: Node) {
+    const mode = node.widgets?.find(item => item.name === 'mag_mode');
+    const magnitude = node.widgets?.find(item => item.name === 'magnitude');
+    const refresh = () => { if (magnitude) magnitude.disabled = mode?.value === 'auto'; node.setDirtyCanvas(true, true); };
+    if (mode) {
+        const previous = mode.callback;
+        mode.callback = function (...args) { previous?.apply(this, args); refresh(); };
+    }
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    refresh();
+}
+
+function mountICCControls(node: Node) {
+    const operation = node.widgets?.find(item => item.name === 'operation');
+    const profile = node.widgets?.find(item => item.name === 'profile');
+    const intent = node.widgets?.find(item => item.name === 'intent');
+    const refresh = () => {
+        if (profile) profile.disabled = operation?.value === 'iccRemove';
+        if (intent) intent.disabled = operation?.value !== 'iccConvert';
+        node.setDirtyCanvas(true, true);
+    };
+    if (operation) {
+        const previous = operation.callback;
+        operation.callback = function (...args) { previous?.apply(this, args); refresh(); };
+    }
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    refresh();
+}
+
+function mountCorrectionControls(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    const refresh = () => {
+        updateBadPixelOutputLabels(node, locale);
+        if (node.comfyClass === 'AstroPhotoSirilCalibration') {
+            const correction = node.widgets?.find(widget => widget.name === 'correction')?.value;
+            for (const widget of node.widgets ?? []) {
+                if (widget.name === 'cold_sigma' || widget.name === 'hot_sigma') widget.disabled = correction !== 'Dark';
+                if (widget.name === 'cfa') widget.disabled = correction === 'Off';
+            }
+        }
+    };
+    if (node.comfyClass === 'AstroPhotoSirilCalibration') {
+        const widget = node.widgets?.find(item => item.name === 'correction');
+        if (widget) {
+            const previousCallback = widget.callback;
+            widget.callback = function (...args) { previousCallback?.apply(this, args); refresh(); };
+        }
+    }
+    const connections = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) { connections?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stopLocale = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stopLocale(); removed?.call(this); };
+}
+
+function mountExtractionControls(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    const refresh = () => {
+        const single = !!node.getInputLink(0);
+        const batch = !!node.getInputLink(1);
+        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
+        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        const matrix = node.comfyClass === 'AstroPhotoSiril_ccm';
+        const banding = node.comfyClass === 'AstroPhotoSiril_fixbanding';
+        const deconvolution = ['AstroPhotoSiril_wiener', 'AstroPhotoSiril_sb', 'AstroPhotoSiril_rl'].includes(node.comfyClass ?? '');
+        const cfaSplit = node.comfyClass === 'AstroPhotoSiril_split_cfa';
+        const stars = node.comfyClass === 'AstroPhotoSiril_starnet';
+        const plate = node.comfyClass === 'AstroPhotoSiril_platesolve';
+        const stretch = ['AstroPhotoSiril_ght', 'AstroPhotoSiril_mtf', 'AstroPhotoSiril_modasinh', 'AstroPhotoSiril_linstretch'].includes(node.comfyClass ?? '');
+        const inputs = plate ? (locale === 'zh' ? ['待解析 · 文件路径', '待解析 · 文件夹路径'] : ['To solve · File path', 'To solve · Folder path']) : stars ? (locale === 'zh' ? ['待分离 · 文件路径', '待分离 · 文件夹路径'] : ['To separate · File path', 'To separate · Folder path']) : deconvolution ? (locale === 'zh' ? ['待复原 · 文件路径', '待复原 · 文件夹路径'] : ['To restore · File path', 'To restore · Folder path']) : cfaSplit ? (locale === 'zh' ? ['待分解 · 文件路径', '待分解 · 文件夹路径'] : ['To split · File path', 'To split · Folder path']) : matrix ? (locale === 'zh' ? ['待转换 · 文件路径', '待转换 · 文件夹路径'] : ['To convert · File path', 'To convert · Folder path']) : banding ? (locale === 'zh' ? ['待修正 · 文件路径', '待修正 · 文件夹路径'] : ['To correct · File path', 'To correct · Folder path']) : stretch ? (locale === 'zh' ? ['待拉伸 · 文件路径', '待拉伸 · 文件夹路径'] : ['To stretch · File path', 'To stretch · Folder path']) : (locale === 'zh' ? ['待提取 · 文件路径', '待提取 · 文件夹路径'] : ['To extract · File path', 'To extract · Folder path']);
+        const dual = node.comfyClass === 'AstroPhotoSiril_extract_HaOIII';
+        const green = node.comfyClass === 'AstroPhotoSiril_extract_Green';
+        const outputs = plate ? (locale === 'zh' ? ['解析结果 · 文件路径', '解析结果 · 文件夹路径'] : ['Solved · File path', 'Solved · Folder path']) : stars ? (locale === 'zh' ? ['无星结果 · 文件路径', '星点结果 · 文件路径', '无星结果 · 文件夹路径', '星点结果 · 文件夹路径'] : ['Starless · File path', 'Stars · File path', 'Starless · Folder path', 'Stars · Folder path']) : cfaSplit ? [...Array.from({length: 4}, (_, i) => `CFA${i} · ${locale === 'zh' ? '文件路径' : 'File path'}`), ...Array.from({length: 4}, (_, i) => `CFA${i} · ${locale === 'zh' ? '文件夹路径' : 'Folder path'}`)] : deconvolution ? (locale === 'zh' ? ['复原结果 · 文件路径', '复原结果 · 文件夹路径'] : ['Restored · File path', 'Restored · Folder path']) : matrix ? (locale === 'zh' ? ['转换结果 · 文件路径', '转换结果 · 文件夹路径'] : ['Converted · File path', 'Converted · Folder path']) : banding ? (locale === 'zh' ? ['修正结果 · 文件路径', '修正结果 · 文件夹路径'] : ['Corrected · File path', 'Corrected · Folder path']) : stretch ? (locale === 'zh' ? ['拉伸结果 · 文件路径', '拉伸结果 · 文件夹路径'] : ['Stretched · File path', 'Stretched · Folder path']) : dual
+            ? (locale === 'zh' ? ['Hα 信号 · 文件路径', 'OIII 信号 · 文件路径', 'Hα 信号 · 文件夹路径', 'OIII 信号 · 文件夹路径'] : ['Hα signal · File path', 'OIII signal · File path', 'Hα signal · Folder path', 'OIII signal · Folder path'])
+            : green
+                ? (locale === 'zh' ? ['绿色信号 · 文件路径', '绿色信号 · 文件夹路径'] : ['Green signal · File path', 'Green signal · Folder path'])
+                : (locale === 'zh' ? ['Hα 信号 · 文件路径', 'Hα 信号 · 文件夹路径'] : ['H-alpha · File path', 'H-alpha · Folder path']);
+        for (const index of [0, 1]) {
+            const otherConnected = index === 0 ? batch : single;
+            if (node.inputs?.[index]) node.inputs[index].label = inputs[index] + (single && batch ? conflict : otherConnected ? unavailable : '');
+        }
+        outputs.forEach((label, index) => {
+            const otherConnected = cfaSplit ? (index < 4 ? batch : single) : dual || stars ? (index < 2 ? batch : single) : (index === 0 ? batch : single);
+            const disabledMask = stars && (index === 1 || index === 3) && node.widgets?.find(w => w.name === 'starmask')?.value === false;
+            if (node.outputs?.[index]) node.outputs[index].label = label + (otherConnected || disabledMask ? unavailable : '');
+        });
+        node.setDirtyCanvas(true, true);
+    };
+    const connections = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) { connections?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stopLocale = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stopLocale(); removed?.call(this); };
+    const mask = node.widgets?.find(widget => widget.name === 'starmask');
+    if (mask) { const previous = mask.callback; mask.callback = function (...args) { previous?.apply(this, args); refresh(); }; }
+}
+
+function mountBackgroundControls(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    const refresh = () => {
+        const single = !!node.getInputLink(0), batch = !!node.getInputLink(1);
+        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
+        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        const inputs = locale === 'zh' ? ['待提取 · 文件路径', '待提取 · 文件夹路径'] : ['To extract · File path', 'To extract · Folder path'];
+        const outputs = locale === 'zh' ? ['提取结果 · 文件路径', '提取结果 · 文件夹路径'] : ['Extracted · File path', 'Extracted · Folder path'];
+        for (const index of [0, 1]) {
+            const other = index === 0 ? batch : single;
+            if (node.inputs?.[index]) node.inputs[index].label = inputs[index] + (single && batch ? conflict : other ? unavailable : '');
+            if (node.outputs?.[index]) node.outputs[index].label = outputs[index] + (other ? unavailable : '');
+        }
+        const model = node.widgets?.find(widget => widget.name === 'model')?.value;
+        for (const widget of node.widgets ?? []) {
+            if (widget.name === 'degree') widget.disabled = model !== 'Polynomial';
+            if (widget.name === 'smooth') widget.disabled = model !== 'RBF';
+        }
+        node.setDirtyCanvas(true, true);
+    };
+    const model = node.widgets?.find(widget => widget.name === 'model');
+    if (model) { const previous = model.callback; model.callback = function (...args) { previous?.apply(this, args); refresh(); }; }
+    const connections = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) { connections?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stop = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stop(); removed?.call(this); };
+    refresh();
+}
+
+function mountRGBCompositionControls(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    const refresh = () => {
+        const channels = [0, 1, 2].some(index => !!node.getInputLink(index));
+        const color = !!node.getInputLink(3);
+        const names = locale === 'zh'
+            ? ['红色通道 · 文件路径', '绿色通道 · 文件路径', '蓝色通道 · 文件路径', '彩色图像 · 文件路径', '亮度通道 · 文件路径']
+            : ['Red channel · File path', 'Green channel · File path', 'Blue channel · File path', 'RGB image · File path', 'Luminance · File path'];
+        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
+        const conflict = locale === 'zh' ? '（输入冲突）' : ' (input conflict)';
+        for (let index = 0; index < names.length; index++) {
+            const other = index < 3 ? color : index === 3 && channels;
+            if (node.inputs?.[index]) node.inputs[index].label = names[index] + (other ? (color && channels ? conflict : unavailable) : '');
+        }
+        node.setDirtyCanvas(true, true);
+    };
+    const connections = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) { connections?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stop = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stop(); removed?.call(this); };
+    refresh();
+}
+
+const singleImagePreviews: Partial<Record<string, string>> = {
+    AstroPhotoSiril_rmgreen: 'rmgreen',
+    AstroPhotoSiril_satu: 'satu',
+    AstroPhotoSiril_ccm: 'ccm',
+    AstroPhotoSiril_asinh: 'asinh',
+    AstroPhotoSiril_autoghs: 'autoghs',
+    AstroPhotoSiril_clahe: 'clahe',
+    AstroPhotoSiril_ght: 'ght',
+    AstroPhotoSiril_mtf: 'mtf',
+    AstroPhotoSiril_modasinh: 'modasinh',
+    AstroPhotoSiril_linstretch: 'linstretch',
+    AstroPhotoSiril_denoise: 'denoise',
+    AstroPhotoSiril_epf: 'epf',
+    AstroPhotoSiril_fixbanding: 'fixbanding',
+    AstroPhotoSiril_fmedian: 'fmedian',
+    AstroPhotoSiril_unpurple: 'unpurple',
+    AstroPhotoSiril_gauss: 'gauss',
+    AstroPhotoSiril_wavelet: 'wavelet',
+    AstroPhotoSiril_rgradient: 'rgradient',
+    AstroPhotoSiril_unsharp: 'unsharp',
+    AstroPhotoSiril_wiener: 'wiener',
+    AstroPhotoSiril_sb: 'sb',
+    AstroPhotoSiril_rl: 'rl',
+    AstroPhotoSiril_arithmetic: 'arithmetic',
+    AstroPhotoSiril_fill: 'fill',
+    AstroPhotoSiril_limit: 'limit',
+    AstroPhotoSiril_thresh: 'threshold',
+    AstroPhotoSiril_linear_match: 'linear_match',
+    AstroPhotoSiril_background: 'background',
+    AstroPhotoSiril_flip: 'flip',
+    AstroPhotoSiril_rotate: 'rotate',
+    AstroPhotoSiril_resample: 'resample',
+};
+
+function mountGreenReductionControls(node: Node) {
+    const refresh = () => {
+        const method = node.widgets?.find(widget => widget.name === 'method')?.value;
+        const amount = node.widgets?.find(widget => widget.name === 'amount');
+        if (amount) amount.disabled = !['maximum_mask', 'additive_mask'].includes(String(method));
+        node.setDirtyCanvas(true, true);
+    };
+    const method = node.widgets?.find(widget => widget.name === 'method');
+    if (method) { const previous = method.callback; method.callback = function (...args) { previous?.apply(this, args); refresh(); }; }
+    const changed = node.onWidgetChanged;
+    node.onWidgetChanged = function (...args) { changed?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    refresh();
+}
+
+function mountParameterConditions(node: Node) {
+    const refresh = () => {
+        const value = (name: string) => node.widgets?.find(widget => widget.name === name)?.value;
+        for (const widget of node.widgets ?? []) {
+            if (node.comfyClass === 'AstroPhotoSiril_wavelet' && /^weight[1-6]$/.test(widget.name))
+                widget.disabled = Number(widget.name.slice(-1)) > Number(value('layers'));
+            if (node.comfyClass === 'AstroPhotoSiril_denoise' && ['iterations', 'rho'].includes(widget.name))
+                widget.disabled = value('mode') !== 'sos';
+            if (node.comfyClass === 'AstroPhotoSiril_epf' && widget.name === 'spatial')
+                widget.disabled = value('mode') !== 'bilateral';
+            if (node.comfyClass === 'AstroPhotoSiril_rl') {
+                if (widget.name === 'step') widget.disabled = value('method') !== 'gradient';
+                if (widget.name === 'alpha') widget.disabled = value('regularization') === 'none';
+                if (widget.name === 'stop') widget.disabled = !value('stop_enabled');
+            }
+            if (node.comfyClass === 'AstroPhotoSiril_makepsf') {
+                const modes: Record<string, string[]> = { symmetric: ['stars'], fwhm: ['gaussian', 'moffat', 'disc'], angle: ['gaussian', 'moffat'], ratio: ['gaussian', 'moffat'], beta: ['moffat'], diameter: ['airy'], focal_length: ['airy'], wavelength: ['airy'], pixel_size: ['airy'], obstruction: ['airy'], kernel_size: ['gaussian', 'moffat', 'disc', 'airy', 'blind_l0'], multiscale: ['blind_l0'], regularization: ['blind_l0'] };
+                if (modes[widget.name]) widget.disabled = !modes[widget.name].includes(String(value('mode')));
+            }
+            if (node.comfyClass === 'AstroPhotoSiril_addwcs' && widget.name === 'flip') widget.disabled = value('mode') !== 'copy';
+            if (node.comfyClass === 'AstroPhotoSiril_platesolve') {
+                if (widget.name === 'catalog') widget.disabled = value('solver') !== 'siril';
+                if (['blind_position', 'blind_resolution'].includes(widget.name)) widget.disabled = value('solver') !== 'local_asnet';
+            }
+            if (node.comfyClass === 'AstroPhotoSiril_arithmetic') {
+                if (widget.name === 'scalar') widget.disabled = !['multiply', 'scaled_divide'].includes(String(value('operation')));
+                if (widget.name === 'offset') widget.disabled = value('operation') !== 'offset';
+            }
+            if (node.comfyClass === 'AstroPhotoSiril_light_curve') {
+                if (['inner', 'outer'].includes(widget.name)) widget.disabled = value('annulus') !== 'manual';
+                if (widget.name === 'aperture') widget.disabled = value('aperture_mode') !== 'fixed';
+                if (widget.name === 'dynamic_ratio') widget.disabled = value('aperture_mode') !== 'dynamic';
+                if (['target_x', 'target_y', 'references'].includes(widget.name)) widget.disabled = value('star_source') !== 'manual';
+                if (['target_name', 'catalog', 'field', 'delta_mag', 'delta_color'].includes(widget.name)) widget.disabled = value('star_source') !== 'online';
+                if (widget.name === 'magnitude_error') widget.disabled = value('star_source') !== 'online' || value('catalog') !== 'apass';
+            }
+            if (node.comfyClass === 'AstroPhotoSiril_thresh') {
+                if (widget.name === 'low') widget.disabled = value('mode') === 'upper';
+                if (widget.name === 'high') widget.disabled = value('mode') === 'lower';
+            }
+            if (node.comfyClass === 'AstroPhotoSiril_export') {
+                const formats: Record<string, string[]> = { tiff_depth: ['tiff'], astro: ['tiff'], deflate: ['tiff'], jpeg_quality: ['jpeg'], checksum: ['fits'], jxl_effort: ['jxl'], jxl_8bit: ['jxl'] };
+                if (formats[widget.name]) widget.disabled = !formats[widget.name].includes(String(value('format')));
+            }
+        }
+        node.setDirtyCanvas(true, true);
+    };
+    const changed = node.onWidgetChanged;
+    node.onWidgetChanged = function (...args) { changed?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    for (const widget of node.widgets ?? []) if (['layers', 'mode', 'method', 'regularization', 'stop_enabled', 'operation', 'solver', 'annulus', 'aperture_mode', 'format', 'star_source', 'catalog'].includes(widget.name)) {
+        const previous = widget.callback;
+        widget.callback = function (...args) { previous?.apply(this, args); refresh(); };
+    }
+    refresh();
+}
+
+function mountGuideStatus(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    const refresh = () => {
+        const active = node.widgets?.find(widget => widget.name === 'mode')?.value === 'guided';
+        if (node.inputs?.[1]) node.inputs[1].label = (locale === 'zh' ? '引导图 · 文件路径' : 'Guide · File path') + (active ? '' : (locale === 'zh' ? '（不可用）' : ' (unavailable)'));
+        node.setDirtyCanvas(true, true);
+    };
+    const mode = node.widgets?.find(widget => widget.name === 'mode');
+    if (mode) { const previous = mode.callback; mode.callback = function (...args) { previous?.apply(this, args); refresh(); }; }
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stop = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stop(); removed?.call(this); };
+    refresh();
+}
+
+function mountFourierControls(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    const refresh = () => {
+        const inverse = node.widgets?.find(widget => widget.name === 'direction')?.value === 'inverse';
+        const suffix = locale === 'zh' ? '（不可用）' : ' (unavailable)';
+        const inputs = locale === 'zh' ? ['图像 · 文件路径', '幅值 · 文件路径', '相位 · 文件路径'] : ['Image · File path', 'Modulus · File path', 'Phase · File path'];
+        const outputs = locale === 'zh' ? ['幅值 · 文件路径', '相位 · 文件路径', '重建结果 · 文件路径'] : ['Modulus · File path', 'Phase · File path', 'Reconstructed · File path'];
+        inputs.forEach((label, i) => { if (node.inputs?.[i]) node.inputs[i].label = label + ((i === 0 ? inverse : !inverse) ? suffix : ''); });
+        outputs.forEach((label, i) => { if (node.outputs?.[i]) node.outputs[i].label = label + ((i < 2 ? inverse : !inverse) ? suffix : ''); });
+        node.setDirtyCanvas(true, true);
+    };
+    const direction = node.widgets?.find(widget => widget.name === 'direction');
+    if (direction) { const previous = direction.callback; direction.callback = function (...args) { previous?.apply(this, args); refresh(); }; }
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stop = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stop(); removed?.call(this); };
+    refresh();
+}
+
+function mountSpccReferences(host: ComfyApp, bundles: readonly FrontendBundle[], node: Node) {
+    const element = document.createElement('div');
+    element.className = 'astrophoto-ui ap-siril-widget';
+    const widget = node.addDOMWidget('astrophoto_spcc_references', 'astrophoto-spcc-references', element, { serialize: false });
+    widget.serialize = false;
+    trackDomWidget(widget);
+    const fields: Record<string, string> = { monosensor: 'monosensor', rfilter: 'redfilter', gfilter: 'greenfilter', bfilter: 'bluefilter', oscsensor: 'oscsensor', oscfilter: 'oscfilter', osclpf: 'osclpf', whiteref: 'whiteref' };
+    const View = defineComponent(() => {
+        const { locale } = useI18n();
+        const lists = shallowRef<Record<string, string[]>>();
+        const status = ref('');
+        const tick = ref(0);
+        const changed = node.onWidgetChanged;
+        node.onWidgetChanged = function (...args) { changed?.apply(this, args); tick.value++; };
+        let request: AbortController | undefined;
+        onUnmounted(() => request?.abort());
+        const tr = (zh: string, en: string) => locale.value === 'zh' ? zh : en;
+        async function load() {
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            status.value = tr('正在读取光谱数据库…', 'Loading spectral database…');
+            try {
+                const data = await requestJson('/astrophoto/v1/siril/spcc-references', 'GET', undefined, controller.signal, 120000);
+                if (controller.signal.aborted) return;
+                if (!isRecord(data) || Object.values(fields).some(key => !Array.isArray(data[key]) || !(data[key] as unknown[]).every(v => typeof v === 'string'))) throw new Error('invalid lists');
+                lists.value = data as Record<string, string[]>;
+                status.value = '';
+            } catch { if (!controller.signal.aborted) status.value = tr('无法读取 Siril 光谱数据库。', 'Unable to read the Siril spectral database.'); }
+        }
+        return () => <div class="ap-inspector-fields">
+            <Button {...{ type: 'button', onClick: () => void load() }} variant="secondary" size="md">{tr('选择光谱条目', 'Choose spectral references')}</Button>
+            {status.value && <small role="status">{status.value}</small>}
+            {lists.value && Object.entries(fields).map(([name, key]) => {
+                void tick.value;
+                const item = node.widgets?.find(w => w.name === name);
+                if (!item) return null;
+                const mode = node.widgets?.find(w => w.name === 'sensor_type')?.value;
+                if (name !== 'whiteref' && (mode === 'mono' ? !['monosensor', 'rfilter', 'gfilter', 'bfilter'].includes(name) : !['oscsensor', 'oscfilter', 'osclpf'].includes(name))) return null;
+                const label = tr(({ monosensor: '单色传感器', rfilter: '红色滤镜', gfilter: '绿色滤镜', bfilter: '蓝色滤镜', oscsensor: '彩色传感器', oscfilter: '彩色滤镜', osclpf: '低通滤镜', whiteref: '白参考' } as Record<string, string>)[name], name);
+                return <label key={name}><span>{label}</span><ComfySingleSelect id={'spcc-' + node.id + '-' + name} label={label} value={String(item.value ?? '')}
+                    options={(lists.value?.[key] ?? []).map(value => ({ value, label: value }))}
+                    disabled={!!(host.canvas?.read_only || host.canvas?.selectOnly)} onChange={value => { updateNodeParameters(node, host.canvas, { [name]: value }); tick.value++; }} /></label>;
+            })}
+        </div>;
+    });
+    const dispose = mountWidget(host, element, View, {}, bundles);
+    const observer = new ResizeObserver(() => { if (node.graph) node.setSize([node.size[0], node.computeSize()[1]]); });
+    observer.observe(element);
+    const removed = node.onRemoved;
+    node.onRemoved = function () { observer.disconnect(); dispose(); removed?.call(this); };
+}
+
+function mountResizeControls(host: ComfyApp, node: Node) {
+    let locale: 'zh' | 'en' = 'en';
+    let previousMode: unknown;
+    const refresh = () => {
+        const single = !!node.getInputLink(0), batch = !!node.getInputLink(1);
+        const modeWidget = node.widgets?.find(item => item.name === 'mode');
+        if (batch && modeWidget && previousMode === undefined) {
+            previousMode = modeWidget.value;
+            modeWidget.value = 'scale';
+        } else if (!batch && modeWidget && previousMode !== undefined) {
+            modeWidget.value = previousMode;
+            previousMode = undefined;
+        }
+        const mode = modeWidget?.value;
+        const interp = node.widgets?.find(item => item.name === 'interpolation')?.value;
+        const inputs = locale === 'zh' ? ['待缩放 · 文件路径', '待缩放 · 文件夹路径'] : ['To resize · File path', 'To resize · Folder path'];
+        const outputs = locale === 'zh' ? ['缩放结果 · 文件路径', '缩放结果 · 文件夹路径'] : ['Resized · File path', 'Resized · Folder path'];
+        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
+        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        for (const i of [0, 1]) {
+            const other = i === 0 ? batch : single;
+            if (node.inputs?.[i]) node.inputs[i].label = inputs[i] + (single && batch ? conflict : other ? unavailable : '');
+            if (node.outputs?.[i]) node.outputs[i].label = outputs[i] + (other ? unavailable : '');
+        }
+        for (const item of node.widgets ?? []) {
+            if (item.name === 'mode') item.disabled = batch;
+            if (item.name === 'scale') item.disabled = !batch && mode !== 'scale';
+            if (item.name === 'size') item.disabled = batch || mode === 'scale';
+            if (item.name === 'clamp') item.disabled = batch || !['cubic', 'lanczos4'].includes(String(interp));
+        }
+        node.setDirtyCanvas(true, true);
+    };
+    for (const item of node.widgets ?? []) if (['mode', 'interpolation'].includes(item.name)) {
+        const previous = item.callback;
+        item.callback = function (...args) { previous?.apply(this, args); refresh(); };
+    }
+    const connections = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) { connections?.apply(this, args); refresh(); };
+    const configured = node.onConfigure;
+    node.onConfigure = function (data) { configured?.call(this, data); refresh(); };
+    const stop = watchLocale(host, document.documentElement, value => { locale = value; refresh(); });
+    const removed = node.onRemoved;
+    node.onRemoved = function () { stop(); removed?.call(this); };
+    refresh();
 }
 
 export function registerSirilNodes(host: ComfyApp, bundles: readonly FrontendBundle[]) {
+    const singleImageFields = new Map<string, PreviewField[]>();
+    const interactions: Record<string, (node: Node) => void> = {
+        AstroPhotoSiril_rgbcomp: node => mountRGBCompositionControls(host, node),
+        AstroPhotoSiril_rmgreen: mountGreenReductionControls,
+        AstroPhotoSiril_pcc: mountPccControls,
+        AstroPhotoSiril_background: node => mountBackgroundControls(host, node),
+        AstroPhotoSiril_register: node => mountRegistrationStatus(host, node),
+        AstroPhotoSiril_resample: node => mountResizeControls(host, node),
+        AstroPhotoSiril_stack: mountStackControls,
+        AstroPhotoSiril_icc: mountICCControls,
+        AstroPhotoSirilBadPixelRepair: node => mountCorrectionControls(host, node),
+        AstroPhotoSirilCalibration: node => mountCorrectionControls(host, node),
+        AstroPhotoSiril_extract_Green: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_split_cfa: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_starnet: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_platesolve: node => { mountExtractionControls(host, node); mountParameterConditions(node); },
+        AstroPhotoSiril_ccm: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_ght: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_mtf: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_modasinh: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_linstretch: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_fixbanding: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_wiener: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_sb: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_rl: node => { mountExtractionControls(host, node); mountParameterConditions(node); },
+        AstroPhotoSiril_denoise: mountParameterConditions,
+        AstroPhotoSiril_epf: node => { mountParameterConditions(node); mountGuideStatus(host, node); },
+        AstroPhotoSiril_wavelet: mountParameterConditions,
+        AstroPhotoSiril_makepsf: mountParameterConditions,
+        AstroPhotoSiril_addwcs: mountParameterConditions,
+        AstroPhotoSiril_arithmetic: mountParameterConditions,
+        AstroPhotoSiril_light_curve: mountParameterConditions,
+        AstroPhotoSiril_thresh: mountParameterConditions,
+        AstroPhotoSiril_export: mountParameterConditions,
+        AstroPhotoSiril_fft: node => mountFourierControls(host, node),
+        AstroPhotoSiril_spcc: node => mountSpccReferences(host, bundles, node),
+        AstroPhotoSirilExtractHa: node => mountExtractionControls(host, node),
+        AstroPhotoSiril_extract_HaOIII: node => mountExtractionControls(host, node),
+    };
     host.registerExtension({
         name: 'AstroPhoto.Siril',
+        getCustomWidgets: () => ({ ASTRO_CROP_RECT: cropRegionWidget(host, node => currentScopes.get(node)) }),
+        beforeRegisterNodeDef(_type, definition) {
+            if (singleImagePreviews[definition.name]) singleImageFields.set(definition.name, previewFields(definition));
+        },
         async nodeCreated(node) {
-            if (!node.comfyClass?.startsWith('AstroPhotoSiril')) return;
-            // The host already displays and executes the native Schema if the optional UI is unavailable.
+            const id = node.comfyClass;
+            if (!id?.startsWith('AstroPhotoSiril')) return;
+            const combos = (node.widgets ?? []).filter(widget => widget.type === 'combo');
+            if (combos.length) {
+                const stop = watchLocale(host, document.documentElement, locale => {
+                    for (const widget of combos) {
+                        widget.options = { ...widget.options,
+                            getOptionLabel: (value?: string | null) => value == null ? '' : sirilOptionLabel(id, widget.name, value, locale) };
+                    }
+                    node.setDirtyCanvas(true, true);
+                });
+                const removed = node.onRemoved;
+                node.onRemoved = function () { stop(); removed?.call(this); };
+            }
+            const preview = id === 'AstroPhotoSirilAutoStretch';
+            if (!preview) trackResultPaths(host, node);
+            if (preview || node.widgets?.some(widget => widget.name === 'astrophoto_result_scope')) {
+                currentScopes.set(node, attachNodeResultScope(node, previewOwner()));
+            }
+            interactions[id]?.(node);
+            const single = singleImagePreviews[id];
+            const scope = currentScopes.get(node);
+            const fields = singleImageFields.get(id);
+            if (single && scope && fields)
+                mountSingleImagePreview(host, bundles, node, scope, single, fields, () => cliState(node));
+            if (!preview) return;
+
             const previous = node.onRemoved;
             let removed = false;
             const onRemoved = function (this: Node) {
@@ -634,16 +1145,11 @@ export function registerSirilNodes(host: ComfyApp, bundles: readonly FrontendBun
                 previous?.call(this);
             };
             node.onRemoved = onRemoved;
-            const command = await getCommands().then(rows => rows.find(row => row.node_id === node.comfyClass),
-                () => undefined);
+            const command = await getCommands().then(rows => rows.find(row => row.node_id === id), () => undefined);
             if (node.onRemoved === onRemoved) node.onRemoved = previous;
             if (!command || removed) return;
             descriptors.set(node, command);
-            if (command.preview) mountPreview(host, bundles, node, command);
-            else {
-                mountCommandDetails(host, bundles, node, command);
-                mountLog(host, node);
-            }
+            mountPreview(host, bundles, node, command);
         },
     });
 }

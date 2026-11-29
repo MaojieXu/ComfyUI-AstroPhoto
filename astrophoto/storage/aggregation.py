@@ -1,11 +1,9 @@
 """Prepare immutable-source file sets for a downstream directory consumer."""
 
 import logging
-from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..core.config import write_json_atomically
 from ..core.errors import StorageError
 from .manager import choose_space, fingerprint, source_stat, stage_copy
 from .paths import checked_path
@@ -71,38 +69,8 @@ def aggregate(entries, directory, checkpoint=lambda: None, progress=lambda _done
                 raise StorageError("SOURCE_CHANGED")
         return lease, mapping
     except BaseException:
-        lease.cleanup()
+        try:
+            lease.cleanup()
+        except Exception:
+            logger.exception("Could not clean up failed aggregation directory")
         raise
-
-
-class AggregationRuns:
-    """Own work folders until ComfyUI finishes the prompt, including error and cancellation."""
-
-    def __init__(self, runtime):
-        self.runtime = runtime
-        self.active = {}
-
-    def prepare(self, prompt_id, entries, checkpoint, progress):
-        files = collect_files(entries, checkpoint)
-        snapshots = [fingerprint(source_stat(path)) for path in files]
-        with ExitStack() as stack:
-            scratch = stack.enter_context(self.runtime.cache.scratch(
-                sum(info[0] for info in snapshots), prefix="aggregate-", files=("mapping.json",), tree="files"))
-            directory = scratch / "files"
-            directory.mkdir()
-            lease, mapping = aggregate(files, directory, checkpoint, progress, snapshots=snapshots)
-            stack.callback(lease.cleanup)
-            write_json_atomically(scratch / "mapping.json", {"files": {target: source for source, target in mapping}})
-            self.active.setdefault(prompt_id, []).append(stack.pop_all())
-        return lease.name, mapping
-
-    def finish(self, prompt_id):
-        for stack in reversed(self.active.pop(prompt_id, [])):
-            try:
-                stack.close()
-            except OSError:
-                logger.warning("Aggregation cleanup deferred until recovery", exc_info=True)
-
-    def close(self):
-        for prompt_id in tuple(self.active):
-            self.finish(prompt_id)

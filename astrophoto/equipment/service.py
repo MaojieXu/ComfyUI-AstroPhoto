@@ -1,7 +1,6 @@
 """Transactional device records, typed specifications and reference protection."""
 
 from datetime import UTC, datetime
-from unicodedata import normalize
 from uuid import uuid4
 
 from sqlalchemy import func, or_, select, update
@@ -10,7 +9,9 @@ from ..core.errors import StorageError
 from ..database.catalog_models import CalibrationMaster, ImageResult, SubframeCollection, Video
 from ..database.equipment_models import Equipment, OpticalTrain
 from ..database.library_models import AssetAttributes
-from .schemas import equipment_fields, invalid
+from .schemas import equipment_fields, invalid, name_key
+from .pagination import sorted_page
+from .snapshots import train_members
 
 
 def now():
@@ -38,8 +39,9 @@ def equipment_to_dto(session, entity, *, include_usage=False):
 def check_equipment_references(session, equipment_id):
     usage = []
     for train in session.scalars(select(OpticalTrain)):
+        train_members(session, train)
         if equipment_id in (train.camera_id, train.primary_optics_id, train.accessory_id, *train.filter_ids, *train.other_ids):
-            usage.append({"train_id": train.id, "name": train.name, "draft": True, "revisions": []})
+            usage.append({"train_id": train.id, "name": train.name})
     return usage
 
 
@@ -47,10 +49,6 @@ def archive_filter(model, archived):
     if archived == "all":
         return True
     return model.archived_at_utc.is_not(None) if archived == "true" else model.archived_at_utc.is_(None)
-
-
-def name_key(name):
-    return normalize("NFC", name.strip().casefold())
 
 
 def validate_unique_name(session, model, name, *, previous_name=None, scope=()):
@@ -86,7 +84,6 @@ class EquipmentService:
                                         for field in (Equipment.name, Equipment.product_name))))
             total = session.scalar(select(func.count()).select_from(Equipment).where(*conditions))
             if sort:
-                from .pagination import sorted_page
                 rows, next_cursor = sorted_page(session, Equipment, conditions, sort, after, limit,
                                                 {"q": q, "archived": archived, "type": kind})
                 return {"total": total, "items": [equipment_to_dto(session, row) for row in rows], "next": next_cursor}
@@ -132,6 +129,7 @@ class EquipmentService:
         with self.db.session(transaction="write") as session:
             entity = load_equipment(session, equipment_id)
             for train in session.scalars(select(OpticalTrain)):
+                train_members(session, train)
                 changed = False
                 for field in ("camera_id", "primary_optics_id", "accessory_id"):
                     if getattr(train, field) == equipment_id:

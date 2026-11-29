@@ -1,9 +1,10 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import type { NodeCard } from '../../src/api/nodes';
 import { DRAG_MIME } from '../../src/host/dragDrop';
 import { NodesPage } from '../../src/features/nodes/NodesPage';
+import { buildNodeTree } from '../../src/features/nodes/NodeTree';
 import { createFrontendI18n } from '../../src/i18n';
 import { app, settings } from '../host';
 
@@ -22,25 +23,54 @@ const beta: NodeCard = {
   aliases: [], inputs: [], outputs: [['image_path', 'IMAGE_PATH']],
 };
 
+test('numbered workflow folders keep their intended order in both catalog sort modes', () => {
+  const nodes = ['05 Save and Export/01 Save and Format', '02 Basic Processing/04 Stretch and Contrast',
+    '01 Preparation and Stacking/02 Registration and Stacking', '01 Preparation and Stacking/01 Calibration and Bad Pixels']
+    .map((category, index) => ({ ...alpha, id: `node${index}`, category: `AstroPhoto/Workflow/${category}` }));
+  for (const compare of [undefined, (a: string, b: string) => a.localeCompare(b)]) {
+    const workflow = buildNodeTree(nodes, compare)[0];
+    if (workflow.kind !== 'folder') throw new Error('Expected workflow folder');
+    expect(workflow.children.map(entry => entry.label)).toEqual([
+      '01 Preparation and Stacking', '02 Basic Processing', '05 Save and Export',
+    ]);
+    const preparation = workflow.children[0];
+    if (preparation.kind !== 'folder') throw new Error('Expected preparation folder');
+    expect(preparation.children.map(entry => entry.label)).toEqual(['01 Calibration and Bad Pixels', '02 Registration and Stacking']);
+  }
+});
+
 function mountCatalog(data: NodeCard[] = [beta, alpha]) {
   const element = document.createElement('div');
   element.className = 'astrophoto-ui';
   document.body.append(element);
   const wrapper = mount(NodesPage, {
     attachTo: element,
-    props: { active: true, resource: { state: 'ready' as const, data }, refresh: () => {} },
+    props: { active: true, resource: { state: 'ready' as const, data: { nodes: data, partial: false } }, refresh: () => {} },
     global: { plugins: [createFrontendI18n()] },
   });
   return { wrapper, element };
 }
 
+test('partial catalog remains usable and its notice clears when refreshed data is complete', async () => {
+  const { wrapper, element } = mountCatalog([alpha]);
+  await wrapper.setProps({ resource: { state: 'ready', data: { nodes: [alpha], partial: true } } });
+  expect(wrapper.text()).toContain('Some node information could not be read. Refresh and try again.');
+  await search(element, 'Alpha');
+  expect(rows(element)).toEqual(['Alpha']);
+  await wrapper.setProps({ resource: { state: 'ready', data: { nodes: [alpha], partial: false } } });
+  expect(wrapper.text()).not.toContain('Some node information could not be read.');
+  await wrapper.setProps({ resource: { state: 'ready', data: { nodes: [], partial: true } } });
+  expect(wrapper.text()).not.toContain('No registered AstroPhoto nodes.');
+  wrapper.unmount();
+});
+
 function rows(element: HTMLElement) {
-  return [...element.querySelectorAll<HTMLButtonElement>('.ap-resource')].map(row => row.textContent?.trim());
+  return [...element.querySelectorAll<HTMLButtonElement>('.ap-node-drag')].map(row => row.textContent?.trim());
 }
 
 function bookmarkButton(element: HTMLElement, title: string) {
   const leaf = [...element.querySelectorAll<HTMLElement>('.ap-tree-leaf')]
-    .find(entry => entry.querySelector('.ap-resource')?.textContent?.trim() === title);
+    .find(entry => entry.querySelector('.ap-node-drag')?.textContent?.trim() === title);
   if (!leaf) throw new Error(`missing row ${title}`);
   return leaf.querySelector<HTMLButtonElement>('.ap-tree-bookmark')!;
 }
@@ -61,6 +91,50 @@ async function search(element: HTMLElement, term: string) {
   input.dispatchEvent(new InputEvent('input', { bubbles: true }));
   await expect.poll(() => rows(element).length > 0).toBe(true);
 }
+
+test('tree keyboard navigation opens details and restores focus', async () => {
+  const { wrapper, element } = mountCatalog();
+  await search(element, 'a');
+  const folder = page.getByRole('treeitem', { name: 'Science' });
+  const betaRow = page.getByRole('treeitem', { name: 'Beta' });
+  (folder.element() as HTMLElement).focus();
+  await userEvent.keyboard('{ArrowDown}');
+  await expect.element(betaRow).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  await expect.element(page.getByRole('heading', { name: 'Beta' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect.element(betaRow).toHaveFocus();
+  wrapper.unmount();
+});
+
+test('category toggles with Enter and Space without changing focus', async () => {
+  const { wrapper, element } = mountCatalog();
+  await search(element, 'a');
+  const folder = page.getByRole('treeitem', { name: 'Science' });
+  (folder.element() as HTMLElement).focus();
+  await expect.element(folder).toHaveAttribute('aria-expanded', 'true');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(folder).toHaveAttribute('aria-expanded', 'false');
+  await userEvent.keyboard(' ');
+  await expect.element(folder).toHaveAttribute('aria-expanded', 'true');
+  await expect.element(folder).toHaveFocus();
+  wrapper.unmount();
+});
+
+test('bookmark actions stay separate from tree selection and restore focus after removal', async () => {
+  bookmarkHost([]);
+  const { wrapper, element } = mountCatalog();
+  await search(element, 'Beta');
+  const catalogRow = page.getByRole('treeitem', { name: 'Beta' });
+  await catalogRow.getByRole('button', { name: 'Bookmark node' }).click();
+  await expect.poll(() => settings.get(bookmarkKey)).toEqual(['BetaNode']);
+  const favorites = page.getByRole('tree', { name: 'Bookmarked' });
+  await favorites.getByRole('button', { name: 'Remove bookmark' }).click();
+  await expect.poll(() => settings.get(bookmarkKey)).toEqual([]);
+  await expect.element(page.getByRole('combobox', { name: 'Search nodes…' })).toHaveFocus();
+  expect(wrapper.find('code').exists()).toBe(false);
+  wrapper.unmount();
+});
 
 afterEach(() => {
   app.api.getSetting.mockReset();
@@ -98,7 +172,7 @@ test('CASE-02/04: equally named nodes retain their identities and descriptions r
   ]);
   await search(element, 'Shared name');
   await expect.poll(() => rows(element)).toEqual(['Shared name', 'Shared name']);
-  const row = (index: number) => wrapper.findAll('.ap-resource')[index];
+  const row = (index: number) => wrapper.findAll('.ap-node-drag')[index];
   await row(0).trigger('click');
   expect(wrapper.get('code').text()).toBe(alpha.id);
   expect(wrapper.text()).toContain(text);
@@ -209,10 +283,10 @@ test('CASE-06: top-level and folder references are separate and a missing defini
     .find(button => button.textContent?.trim() === 'AstroPhoto')!;
   folder.parentElement?.querySelector<HTMLButtonElement>('.ap-tree-bookmark')?.click();
   await expect.poll(() => settings.get(bookmarkKey)).toEqual(['Favorites/AlphaNode', 'ForeignNode', 'Favorites/', 'AlphaNode']);
-  await wrapper.setProps({ resource: { state: 'ready', data: [beta] } });
+  await wrapper.setProps({ resource: { state: 'ready', data: { nodes: [beta], partial: false } } });
   expect(rows(element)).toEqual(['Beta']);
   expect(settings.get(bookmarkKey)).toContain('Favorites/AlphaNode');
-  await wrapper.setProps({ resource: { state: 'ready', data: [beta, alpha] } });
+  await wrapper.setProps({ resource: { state: 'ready', data: { nodes: [beta, alpha], partial: false } } });
   expect(rows(element).filter(row => row === 'Alpha')).toHaveLength(3);
   expect(app.extensionManager.setting.set).toHaveBeenCalledTimes(2);
 });
@@ -266,7 +340,7 @@ function canvasFixture() {
 }
 
 function dragPayload(element: HTMLElement) {
-  const source = [...element.querySelectorAll('.ap-resource')].find(row => row.textContent?.trim() === 'Alpha')!;
+  const source = [...element.querySelectorAll('.ap-node-drag')].find(row => row.textContent?.trim() === 'Alpha')!;
   const data = new DataTransfer();
   source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: data }));
   return data;
@@ -340,7 +414,7 @@ test('CASE-07: an in-flight drag cannot survive a graph change, refresh or tab c
   const beforeRefresh = dragPayload(element);
   await wrapper.setProps({ resource: { state: 'loading' } });
   expect(drop(surface, beforeRefresh)).toBe(false);
-  await wrapper.setProps({ resource: { state: 'ready', data: [beta, alpha] } });
+  await wrapper.setProps({ resource: { state: 'ready', data: { nodes: [beta, alpha], partial: false } } });
   const beforeNavigation = dragPayload(element);
   await wrapper.setProps({ active: false });
   await wrapper.setProps({ active: true });
@@ -352,7 +426,7 @@ test('02-C: the node detail adds through the host canvas and reports a rejected 
   const { created, graph } = canvasFixture();
   const { element } = mountCatalog();
   await search(element, 'a');
-  [...element.querySelectorAll<HTMLButtonElement>('.ap-resource')][0].click();
+  [...element.querySelectorAll<HTMLButtonElement>('.ap-node-drag')][0].click();
   await expect.element(page.getByRole('heading', { name: 'Beta', exact: true })).toBeVisible();
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Back');
   await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
@@ -375,7 +449,7 @@ test('node canvas actions use host notifications when available', async () => {
     const { graph } = canvasFixture();
     const { element } = mountCatalog();
     await search(element, 'a');
-    [...element.querySelectorAll<HTMLButtonElement>('.ap-resource')][0].click();
+    [...element.querySelectorAll<HTMLButtonElement>('.ap-node-drag')][0].click();
     await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
     expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Node created.'), expect.anything());
     graph.add = () => null;

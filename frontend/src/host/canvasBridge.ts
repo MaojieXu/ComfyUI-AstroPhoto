@@ -115,6 +115,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         preview_capability: Boolean(details),
         parameters: details ? details.parameters : describeNode(node).parameters,
         ...(details ? { private_source: details.source, private_formal: details.formal_id,
+          private_result_scope: details.resultScope,
           private_provenance: details.provenance } : {}) };
     }
     if (request.action === 'workflow_run') {

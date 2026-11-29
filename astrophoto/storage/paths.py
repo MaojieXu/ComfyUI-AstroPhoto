@@ -1,12 +1,43 @@
 """Local path validation shared by registration, file I/O and recovery."""
 
 import os
+import ctypes
 import re
 import sys
 import stat
+import time
 from pathlib import Path, PureWindowsPath
 
 from ..core.errors import StorageError
+
+
+def retry_windows_file_operation(operation, *, winerrors=(5, 32, 33)):
+    """Give transient Windows access or sharing conflicts time to clear."""
+    for delay in (0.05, 0.1, 0.2, 0.4):
+        try:
+            return operation()
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in winerrors:
+                raise
+            time.sleep(delay)
+    return operation()
+
+
+def rename_noreplace(source, destination):
+    """Atomically publish without overwriting an existing destination."""
+    if os.name == "nt":
+        os.rename(source, destination)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
+    elif sys.platform == "darwin":
+        result = libc.renamex_np(os.fsencode(source), os.fsencode(destination), 4)
+    else:
+        raise StorageError("ATOMIC_PUBLISH_UNAVAILABLE")
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
 
 
 def checked_path(value: str | Path) -> Path:

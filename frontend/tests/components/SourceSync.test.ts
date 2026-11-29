@@ -1,18 +1,71 @@
 import { expect, test, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { page } from 'vitest/browser';
 import { registerFitsSource } from '../../src/host/fitsSource';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 
-test('a selected group refreshes and reports deletion without changing its value or draft', async () => {
+test('collect ports use localized labels without changing host Autogrow input keys', () => {
+  const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
+  const host = { ...app, registerExtension } as unknown as ComfyApp;
+  const inputs = [{ name: 'files.file0' }, { name: 'folders.folder0' }] as
+    { name: string; label?: string; localized_name?: string }[];
+  const node = { comfyClass: 'AstroPhotoAggregate', inputs, addWidget: () => ({}), setDirtyCanvas: vi.fn() };
+  registerFitsSource(host);
   settings.set('Comfy.Locale', 'zh');
-  const id = '00000000-0000-4000-8000-000000000001';
-  let exists = true;
+  const fitted = node as unknown as Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
+  registerExtension.mock.calls[0][0].nodeCreated!(fitted);
+  expect(inputs.map(input => [input.name, input.label, input.localized_name])).toEqual([
+    ['files.file0', '文件 1 · 路径', '文件 1 · 路径'],
+    ['folders.folder0', '文件夹 1 · 路径', '文件夹 1 · 路径'],
+  ]);
+  const added = { name: 'files.file1' } as typeof inputs[number];
+  inputs.push(added);
+  fitted.onAfterGraphConfigured?.();
+  expect(added.localized_name).toBe('文件 2 · 路径');
+  host.extensionManager.setting.set('Comfy.Locale', 'en');
+  expect(added.localized_name).toBe('File 2 · Path');
+  settings.delete('Comfy.Locale');
+});
+
+test('folder picker lists files from a local folder', async () => {
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.includes('/library/import-groups')) return Response.json({ items: exists
-      ? [{ id, name: 'M86 Blue', revision: 1, count: 3, workspaces: [] }] : [], next: null });
-    if (path.includes('/catalog/subframe_collection/')) return exists
-      ? Response.json({ id, name: 'M86 Blue' }) : Response.json({ error: { code: 'LIBRARY_RECORD_NOT_FOUND' } }, { status: 404 });
+    if (path.includes('/library/import-groups')) return Response.json({ items: [], next: null });
+    if (path.includes('/storage/directories')) return Response.json({ path: 'C:/frames', parent: 'C:/', directories: [], files: [{ name: 'first.fit', path: 'C:/frames/first.fit' }] });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
+  const host = { ...app, canvas: { read_only: false, selectOnly: false }, registerExtension } as unknown as ComfyApp;
+  let element: HTMLElement;
+  let options: { getValue: () => string; setValue: (value: string) => void };
+  const node = {
+    graph: { change: vi.fn() }, size: [300, 200], setSize: vi.fn(), computeSize: () => [300, 200],
+    addDOMWidget(name: string, _type: string, el: HTMLElement, opts: typeof options) {
+      element = el; options = opts; document.body.append(el);
+      return { name, element: el, node: this, onRemove: vi.fn(), get value() { return opts.getValue(); },
+        set value(value: string) { opts.setValue(value); } };
+    },
+  };
+  registerFitsSource(host);
+  const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FOLDER_SOURCE(node as never, 'source', {} as never, host).widget;
+  options!.setValue('C:/frames');
+  await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/frames'));
+  await vi.waitFor(() => expect(element!.querySelector('.ap-detail-toggle')?.textContent).toContain('1'));
+  element!.querySelector<HTMLButtonElement>('.ap-detail-toggle')!.click();
+  expect(element!.querySelector('li')?.textContent).toBe('first.fit');
+  expect(element!.querySelector('[role=combobox]')).not.toBeNull();
+  widget.onRemove?.(); element!.remove();
+});
+
+test('folder picker lists all registered collection members across pages', async () => {
+  const id = '00000000-0000-4000-8000-000000000002';
+  const asset = (index: number) => ({ id: String(index), revision: 1, name: `${index}.fit`, size_bytes: 1,
+    storage_mode: 'managed', workspace_id: null, available: true, attributes: {} });
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path.includes('/library/import-groups')) return Response.json({ items: [], next: null });
+    if (path.includes('/files?')) return path.includes('after=next')
+      ? Response.json({ items: [asset(2)], next: null })
+      : Response.json({ items: [asset(1)], next: 'next' });
+    if (path.includes('/catalog/subframe_collection/')) return Response.json({ id, name: 'Group' });
     throw new Error(`Unexpected request: ${path}`);
   });
   const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
@@ -30,19 +83,46 @@ test('a selected group refreshes and reports deletion without changing its value
   registerFitsSource(host);
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FOLDER_SOURCE(node as never, 'source', {} as never, host).widget;
   options!.setValue(id);
-  await vi.waitFor(() => expect(element!.querySelector('select')?.value).toBe(id));
-  const manual = [...element!.querySelectorAll('button')].find(button => button.textContent === '手动输入路径')!;
-  manual.click();
-  await nextTick();
-  const input = element!.querySelector<HTMLInputElement>('input:not([readonly])')!;
-  input.value = 'draft'; input.dispatchEvent(new Event('input', { bubbles: true }));
-  exists = false;
-  app.api.dispatchEvent(new Event('astrophoto.library_changed'));
-  await vi.waitFor(() => expect(element!.textContent).toContain('素材已移除，请重新选择。'));
-  expect(options!.getValue()).toBe(id);
-  expect(element!.querySelector<HTMLInputElement>('input:not([readonly])')?.value).toBe('draft');
+  await vi.waitFor(() => expect(element!.querySelector('.ap-detail-toggle')?.textContent).toContain('2'));
+  element!.querySelector<HTMLButtonElement>('.ap-detail-toggle')!.click();
+  expect([...element!.querySelectorAll('li')].map(item => item.textContent)).toEqual(['1.fit', '2.fit']);
   widget.onRemove?.(); element!.remove();
-  settings.delete('Comfy.Locale');
+});
+
+test('extract picker selects registered collection members', async () => {
+  const id = '00000000-0000-4000-8000-000000000002';
+  const asset = { id: 'one', revision: 1, name: 'one.fit', size_bytes: 1,
+    storage_mode: 'managed', workspace_id: null, available: true, attributes: {} };
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path.includes('/catalog/subframe_collection/') && path.includes('/files?'))
+      return Response.json({ items: [asset, { ...asset, id: 'two', name: 'two.fit' }], next: null });
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
+  const host = { ...app, canvas: { read_only: false, selectOnly: false }, registerExtension } as unknown as ComfyApp;
+  let element: HTMLElement;
+  let options: { getValue: () => string; setValue: (value: string) => void };
+  const node = {
+    graph: { change: vi.fn() }, size: [300, 200], setSize: vi.fn(), computeSize: () => [300, 200],
+    getInputNode: () => ({ comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', value: id }] }),
+    getInputLink: () => ({ origin_slot: 0 }),
+    addDOMWidget(name: string, _type: string, el: HTMLElement, opts: typeof options) {
+      element = el; options = opts; document.body.append(el);
+      return { name, element: el, node: this, onRemove: vi.fn(), get value() { return opts.getValue(); },
+        set value(value: string) { opts.setValue(value); } };
+    },
+  };
+  registerFitsSource(host);
+  const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FILE_SELECTION(node as never, 'selection', {} as never, host).widget;
+  await page.getByLabelText('Select files…').click();
+  await expect.element(page.getByRole('option', { name: 'one.fit' })).toBeVisible();
+  await page.getByRole('option', { name: 'one.fit' }).click();
+  await vi.waitFor(() => expect(JSON.parse(options!.getValue())).toEqual(['one.fit']));
+  await page.getByRole('option', { name: 'two.fit' }).click();
+  await vi.waitFor(() => expect(JSON.parse(options!.getValue())).toEqual(['one.fit', 'two.fit']));
+  expect(element!.textContent).not.toContain('Select all');
+  expect(element!.querySelector<HTMLButtonElement>('[aria-label="Select files…"]')?.textContent).not.toContain('one.fit');
+  widget.onRemove?.(); element!.remove();
 });
 
 test('a missing file clears its old displayed path while a network error is not called removal', async () => {

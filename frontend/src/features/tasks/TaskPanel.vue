@@ -2,10 +2,10 @@
 import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { ApiError } from '../../api/client';
+import { displayError } from '../../api/client';
 import { mutate, operationPath, type Receipt } from '../../api/storage';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
-import { notifyTask, observeTask, startTaskTracking, taskLocalErrors, taskPollError, taskReceipts } from './taskState';
+import { hasBindingFailure, notifyTask, observeTask, startTaskTracking, taskLocalErrors, taskPollError, taskReceipts } from './taskState';
 import './tasks.css';
 
 const { t } = useI18n();
@@ -38,6 +38,7 @@ const visible = computed(() => taskReceipts.value.filter(job => !inactive(job) |
 const active = computed(() => visible.value.filter(job => !inactive(job)).length);
 const hasTasks = computed(() => visible.value.length > 0);
 const summary = computed(() => {
+  if (taskPollError.value) return t(hasTasks.value ? 'taskPanel.stale' : 'taskPanel.loadFailed');
   if (!active.value) {
     if (visible.value.some(job => job.phase === 'paused')) return t('storage.phases.paused');
     return t('taskPanel.finished', { count: visible.value.length });
@@ -82,8 +83,8 @@ async function retry(job: Receipt) {
     if (retryRemaining && typeof result.operation_id === 'string') observeTask(result.operation_id);
   } catch (cause) {
     if (!lifetime.signal.aborted) {
-      requestError.value = cause instanceof ApiError ? cause.code : 'network';
-      notifyTask(job.operation_id, `retry:${requestError.value}`, 'error', t('taskPanel.retryFailed'));
+      requestError.value = displayError(cause).code;
+      notifyTask(job.operation_id, `retry:${requestError.value}`, 'error', t(requestError.value === 'unknown' ? 'errors.unknown' : 'taskPanel.retryFailed'));
     }
   } finally {
     pending.value = '';
@@ -96,14 +97,14 @@ function canRetry(job: Receipt) {
 </script>
 
 <template>
-  <aside v-if="hasTasks" class="ap-task-panel" :aria-label="t('taskPanel.title')">
+  <aside v-if="hasTasks || taskPollError" class="ap-task-panel" :aria-label="t('taskPanel.title')">
     <button class="ap-task-toggle" type="button" :aria-expanded="expanded" aria-controls="ap-task-list" @click="toggle">
       <DisclosureChevron />
       <strong>{{ t('taskPanel.title') }}</strong>
       <span class="ap-task-summary">{{ summary }}</span>
     </button>
     <div v-show="expanded" id="ap-task-list" class="ap-task-list">
-      <p v-if="requestError" class="ap-task-error" role="alert">{{ t('taskPanel.retryFailed') }} · {{ requestError }}</p>
+      <p v-if="requestError" class="ap-task-error" role="alert">{{ t(requestError === 'unknown' ? 'errors.unknown' : 'taskPanel.retryFailed') }} · {{ requestError }}</p>
       <p v-else-if="taskPollError" class="ap-task-error" role="status">{{ t('taskPanel.updateFailed') }}</p>
       <article v-for="job in visible" :key="job.operation_id" class="ap-task-item">
         <div class="ap-task-row">
@@ -113,12 +114,13 @@ function canRetry(job: Receipt) {
             <i class="icon-[lucide--x] size-4" aria-hidden="true" />
           </Button>
         </div>
-        <span>{{ t('storage.phases.' + (isPartial(job) ? 'partial' : job.phase), job.phase) }}</span>
+        <span>{{ hasBindingFailure(job) ? t('taskPanel.bindingPartial') : t('storage.phases.' + (isPartial(job) ? 'partial' : job.phase), job.phase) }}</span>
         <template v-if="typeof job.receipt.processed === 'number' && typeof job.receipt.total === 'number' && job.receipt.total > 0">
           <progress :value="job.receipt.processed" :max="job.receipt.total" :aria-label="taskName(job)" />
           <span>{{ t('taskPanel.count', { processed: job.receipt.processed, total: job.receipt.total }) }}</span>
         </template>
         <p v-if="job.error" class="ap-task-error">{{ t('storage.errors.' + job.error.code, t('storage.error')) }} · {{ job.error.code }}</p>
+        <p v-if="hasBindingFailure(job)" class="ap-task-error">{{ t('assetLibrary.bindingFailed') }}</p>
         <p v-if="isPartial(job)" class="ap-task-error">{{ t('taskPanel.failedCount', { count: job.receipt.failed }) }}</p>
         <ul v-if="Array.isArray(job.receipt.errors) && job.receipt.errors.length" class="ap-task-error">
           <li v-for="item in job.receipt.errors" :key="item.entry">#{{ item.entry }} · {{ t('storage.errors.' + item.code, item.code) }}</li>

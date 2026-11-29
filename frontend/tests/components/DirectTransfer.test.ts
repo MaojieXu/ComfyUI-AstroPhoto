@@ -29,7 +29,7 @@ test('one writer per disk, idle disk steals whole frames and a rejected reassign
     return Response.json({ id: entry.id, status: 'copied', workspace_id: target });
   });
   const files = new Map(entries.map(row => [row.index, new File(['1'], row.name, { lastModified: 1 })]));
-  const job: DirectJob = { id: 'job', group_id: 'group', phase: 'importing', entries };
+  const job: DirectJob = { id: 'job', group_id: 'group', phase: 'importing', entries, binding_error: null };
   const updates = vi.fn();
   expect(await transferDirectFiles(job, files, new AbortController().signal, updates)).toBeUndefined();
   expect(updates).toHaveBeenCalledTimes(5);

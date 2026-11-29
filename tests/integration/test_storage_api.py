@@ -1,7 +1,8 @@
 import asyncio
+import json
 import threading
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from aiohttp import web
@@ -64,6 +65,277 @@ def test_storage_init_validates_request_before_writing(coordinated_storage_app):
             assert receipt["data_root"] == str(storage.root)
             assert response.headers["Cache-Control"] == "no-store"
             assert directory.is_dir()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("status_write_fails", [False, True])
+def test_migration_scheduling_failure_returns_durable_operation_id(coordinated_storage_app, monkeypatch, caplog, tmp_path, status_write_fails):
+    app, storage = coordinated_storage_app
+    workspace = storage.initial_workspace_id
+    payload = {"workspace_id": workspace, "target_path": str(tmp_path / "destination"), "idempotency_key": str(uuid4())}
+
+    def fail_submit(_operation_id):
+        raise RuntimeError("private scheduling failure")
+
+    def fail_advance(*_args, **_kwargs):
+        raise RuntimeError("private status failure")
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.migrations, "validate", lambda *_args: (tmp_path / "source", tmp_path / "destination"))
+                patch.setattr(storage.operations, "submit", fail_submit)
+                if status_write_fails:
+                    patch.setattr(storage.operations, "advance", fail_advance)
+                response = await client.post(BASE + "/storage/migrations", headers=LOCAL, json=payload)
+                result = await response.json()
+                assert response.status == 503 and result["error"]["code"] == "MIGRATION_SCHEDULING_FAILED"
+                operation_id = result["error"]["details"]["operation_id"]
+                assert str(UUID(operation_id)) == operation_id
+                assert "private" not in str(result)
+                status = await client.get(BASE + "/storage/migrations/" + operation_id, headers=LOCAL)
+                state = await status.json()
+                assert status.status == 200 and state["phase"] == "queued"
+                assert state["error"] == (None if status_write_fails else {"code": "MIGRATION_SCHEDULING_FAILED"})
+                assert "private scheduling failure" in caplog.text
+                if status_write_fails:
+                    assert "private status failure" in caplog.text
+                submitted = []
+                patch.setattr(storage.operations, "submit", submitted.append)
+                retry = await client.post(BASE + "/storage/migrations", headers=LOCAL, json=payload)
+                assert retry.status == 202 and (await retry.json())["operation_id"] == operation_id
+                assert submitted == [operation_id]
+            storage.operations.advance(operation_id, phase="cancelled")
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("resume", ["same_key", "retry", "cancel", "startup", "startup_failure"])
+def test_migration_plan_cleanup_failure_retains_operation_and_retries_cleanup(coordinated_storage_app, monkeypatch, resume):
+    app, storage = coordinated_storage_app
+    workspace = storage.initial_workspace_id
+    payload = {"plan_id": str(uuid4()), "option_id": "complete", "idempotency_key": str(uuid4())}
+    submitted = []
+
+    class PlanFile:
+        attempts = 0
+
+        def unlink(self, *, missing_ok):
+            assert missing_ok
+            self.attempts += 1
+            if self.attempts == 1 or resume == "startup_failure":
+                raise PermissionError("private plan cleanup failure")
+
+    plan_file = PlanFile()
+
+    def submit(operation_id, **_kwargs):
+        submitted.append(operation_id)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.migrations, "_load_plan", lambda *_args: {"workspace_id": workspace})
+                patch.setattr(storage.migrations, "_plan_path", lambda _id: plan_file)
+                patch.setattr(storage.operations, "submit", submit)
+                response = await client.post(BASE + "/storage/migrations", headers=LOCAL, json=payload)
+                body = await response.json()
+                assert response.status == 503 and body["error"]["code"] == "MIGRATION_SCHEDULING_FAILED"
+                operation_id = body["error"]["details"]["operation_id"]
+                assert submitted == [] and "private" not in str(body)
+                if resume == "same_key":
+                    retry = await client.post(BASE + "/storage/migrations", headers=LOCAL, json=payload)
+                    assert retry.status == 202 and (await retry.json())["operation_id"] == operation_id
+                elif resume in {"startup", "startup_failure"}:
+                    storage.operations.recover()
+                else:
+                    retry = await client.post(BASE + "/storage/migrations/" + operation_id + "/" + resume, headers=LOCAL)
+                    assert retry.status == (202 if resume == "retry" else 200)
+                    assert (await retry.json())["operation_id"] == operation_id
+                assert plan_file.attempts == 2
+                assert submitted == ([] if resume == "startup_failure" else [operation_id])
+                if resume == "startup_failure":
+                    assert storage.operations.status(operation_id, "migration")["error"] == {"code": "MIGRATION_SCHEDULING_FAILED"}
+            storage.operations.advance(operation_id, phase="cancelled")
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("failure", ["lock", "path"])
+def test_migration_cleanup_failure_after_registration_returns_operation(coordinated_storage_app, monkeypatch, failure):
+    from contextlib import contextmanager
+    from astrophoto.core.errors import StorageError
+
+    app, storage = coordinated_storage_app
+    workspace = storage.initial_workspace_id
+    payload = {"plan_id": str(uuid4()), "option_id": "complete", "idempotency_key": str(uuid4())}
+    original_lock = storage.migrations.registry.lock
+    calls = 0
+
+    @contextmanager
+    def lock():
+        nonlocal calls
+        calls += 1
+        if calls == 2 and failure == "lock":
+            raise StorageError("STORAGE_BUSY")
+        with original_lock():
+            yield
+
+    def unsafe_path(_plan_id):
+        raise StorageError("INVALID_STORAGE_PATH")
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.migrations, "_load_plan", lambda *_args: {"workspace_id": workspace})
+                patch.setattr(storage.migrations.registry, "lock", lock)
+                if failure == "path":
+                    patch.setattr(storage.migrations, "_plan_path", unsafe_path)
+                response = await client.post(BASE + "/storage/migrations", headers=LOCAL, json=payload)
+                body = await response.json()
+                assert response.status == 503 and body["error"]["code"] == "MIGRATION_SCHEDULING_FAILED"
+                operation_id = body["error"]["details"]["operation_id"]
+                assert storage.operations.status(operation_id, "migration")["error"] == {"code": "MIGRATION_SCHEDULING_FAILED"}
+            storage.operations.advance(operation_id, phase="cancelled")
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("failure", [KeyError, ValueError, TypeError, OverflowError, RecursionError])
+def test_settings_internal_errors_are_not_reported_as_invalid_input(coordinated_storage_app, monkeypatch, caplog, failure):
+    app, storage = coordinated_storage_app
+
+    def fail(*_args, **_kwargs):
+        raise failure("private diagnostic")
+
+    monkeypatch.setattr(storage, "update_settings", fail)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            url = BASE + "/storage/settings"
+            invalid = await client.patch(url, headers=LOCAL, json={"expected_revision": 0, "imports": {}})
+            assert invalid.status == 422 and (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
+            response = await client.patch(url, headers=LOCAL,
+                                          json={"expected_revision": 0, "imports": {"default_mode": "copy"}})
+            result = await response.json()
+            assert response.status == 500 and result["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+            assert "private diagnostic" not in str(result)
+            assert result["request_id"] in caplog.text and "private diagnostic" in caplog.text
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(('sqlite_code', 'message', 'status', 'code'), [
+    (5, 'database is busy', 423, 'STORAGE_BUSY'),
+    (6, 'database is locked', 423, 'STORAGE_BUSY'),
+    (1, 'private unlocked database defect', 503, 'DATABASE_INVALID'),
+])
+def test_database_operational_error_uses_sqlite_code_and_logs_unexpected(
+        coordinated_storage_app, monkeypatch, caplog, sqlite_code, message, status, code):
+    import sqlite3
+    from sqlalchemy.exc import OperationalError
+
+    app, storage = coordinated_storage_app
+    def fail(*_args, **_kwargs):
+        cause = sqlite3.OperationalError(message)
+        cause.sqlite_errorcode = sqlite_code
+        raise OperationalError('private SQL', {}, cause)
+    monkeypatch.setattr(storage, 'update_settings', fail)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.patch(BASE + '/storage/settings', headers=LOCAL,
+                                          json={'expected_revision': 0, 'imports': {'default_mode': 'copy'}})
+            body = await response.json()
+            assert response.status == status and body['error']['code'] == code
+            assert message not in str(body)
+            if code == 'DATABASE_INVALID':
+                assert body['request_id'] in caplog.text and message in caplog.text
+    asyncio.run(exercise())
+
+
+def test_real_sqlite_write_lock_maps_to_storage_busy(coordinated_storage_app, monkeypatch, tmp_path):
+    import sqlite3
+    from sqlalchemy.exc import OperationalError
+
+    database = tmp_path / 'locked.sqlite'
+    with sqlite3.connect(database) as setup:
+        setup.execute('CREATE TABLE item (value INTEGER)')
+    with sqlite3.connect(database) as owner, sqlite3.connect(database, timeout=0) as contender:
+        owner.execute('BEGIN EXCLUSIVE')
+        with pytest.raises(sqlite3.OperationalError) as error:
+            contender.execute('INSERT INTO item VALUES (1)')
+        cause = error.value
+        assert cause.sqlite_errorcode == sqlite3.SQLITE_BUSY
+    app, storage = coordinated_storage_app
+    def fail(*_args, **_kwargs):
+        raise OperationalError('INSERT', {}, cause)
+    monkeypatch.setattr(storage, 'update_settings', fail)
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.patch(BASE + '/storage/settings', headers=LOCAL,
+                                          json={'expected_revision': 0, 'imports': {'default_mode': 'copy'}})
+            assert response.status == 423 and (await response.json())['error']['code'] == 'STORAGE_BUSY'
+    asyncio.run(exercise())
+
+
+def test_direct_import_invalid_binding_error_is_not_hidden(coordinated_storage_app):
+    from astrophoto.database.library_models import LibraryRecord
+
+    app, storage = coordinated_storage_app
+    with storage.db.session(transaction="write") as session:
+        session.add(LibraryRecord(id=str(uuid4()), kind="direct_import", data={
+            "phase": "completed", "created_ns": 1, "copied": 1, "total": 1, "binding_error": {},
+        }))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get(BASE + "/storage/operations", headers=LOCAL)
+            assert response.status == 409 and (await response.json())["error"]["code"] == "RECOVERY_REQUIRED"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(("index", "code"), [(0, None), (0, ""), (0, []), (None, "SOURCE_CHANGED"), (True, "SOURCE_CHANGED"),
+                                           (-1, "SOURCE_CHANGED"), (1, "SOURCE_CHANGED")])
+def test_direct_import_invalid_failed_entry_is_not_silently_omitted(coordinated_storage_app, index, code):
+    from astrophoto.database.library_models import LibraryRecord
+
+    app, storage = coordinated_storage_app
+    job_id = str(uuid4())
+    with storage.db.session(transaction="write") as session:
+        session.add(LibraryRecord(id=job_id, kind="direct_import", data={
+            "phase": "paused", "created_ns": 1, "copied": 0, "total": 1,
+        }))
+        session.add(LibraryRecord(id=str(uuid4()), kind="direct_import_entry", data={
+            "job_id": job_id, "status": "failed", "index": index, "error": code,
+        }))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get(BASE + "/storage/operations", headers=LOCAL)
+            assert response.status == 409 and (await response.json())["error"]["code"] == "RECOVERY_REQUIRED"
+
+    asyncio.run(exercise())
+
+
+def test_direct_import_completed_count_does_not_hide_failed_entry(coordinated_storage_app):
+    from astrophoto.database.library_models import LibraryRecord
+
+    app, storage = coordinated_storage_app
+    job_id = str(uuid4())
+    with storage.db.session(transaction="write") as session:
+        session.add(LibraryRecord(id=job_id, kind="direct_import", data={
+            "phase": "completed", "created_ns": 1, "copied": 1, "total": 1,
+        }))
+        session.add(LibraryRecord(id=str(uuid4()), kind="direct_import_entry", data={
+            "job_id": job_id, "status": "failed", "index": 0, "error": "SOURCE_CHANGED",
+        }))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get(BASE + "/storage/operations", headers=LOCAL)
+            assert response.status == 409 and (await response.json())["error"]["code"] == "RECOVERY_REQUIRED"
 
     asyncio.run(exercise())
 
@@ -132,6 +404,48 @@ def test_location_policy_http_and_ordered_capacity(coordinated_storage_app, tmp_
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("path", ["/storage/migrations", "/storage/migrations/preflight"])
+@pytest.mark.parametrize("body", [None, 1, [], "invalid"])
+def test_migration_rejects_non_object_request_before_action(coordinated_storage_app, path, body, monkeypatch):
+    app, storage = coordinated_storage_app
+    monkeypatch.setattr(storage.migrations, "start", lambda *_: pytest.fail("invalid request reached service"))
+    monkeypatch.setattr(storage.migrations, "preflight", lambda *_: pytest.fail("invalid request reached service"))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(BASE + path, headers={**LOCAL, "Content-Type": "application/json"},
+                                         data=json.dumps(body))
+            assert response.status == 422
+            assert (await response.json())["error"]["code"] == "INVALID_REQUEST"
+
+    asyncio.run(exercise())
+
+
+def test_data_root_preflight_validates_request_shape_before_constructing_coordinator(coordinated_storage_app, monkeypatch, caplog):
+    from astrophoto.storage import data_root
+
+    app, _storage = coordinated_storage_app
+
+    def broken(_root):
+        raise ValueError("private coordinator defect")
+
+    monkeypatch.setattr(data_root, "DataRoots", broken)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            url = BASE + "/storage/data-root/preflight"
+            for body in (None, [], {}, {"target_path": "x", "extra": True}):
+                response = await client.post(url, headers={**LOCAL, "Content-Type": "application/json"}, data=json.dumps(body))
+                assert response.status == 422 and (await response.json())["error"]["code"] == "INVALID_REQUEST"
+            response = await client.post(url, headers=LOCAL, json={"target_path": "x"})
+            result = await response.json()
+            assert response.status == 500 and result["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+            assert "private coordinator defect" not in str(result)
+            assert result["request_id"] in caplog.text and "private coordinator defect" in caplog.text
+
+    asyncio.run(exercise())
+
+
 def test_browse_directories_requires_local_authorization(coordinated_storage_app, tmp_path):
     app, _storage = coordinated_storage_app
     folder = tmp_path / "selectable"
@@ -156,6 +470,47 @@ def test_browse_directories_requires_local_authorization(coordinated_storage_app
             invalid = await client.get(url, headers=LOCAL, params={"path": "relative"})
             assert invalid.status == 422
 
+    asyncio.run(exercise())
+
+
+def test_storage_snapshot_does_not_hide_volume_configuration_failure(coordinated_storage_app, monkeypatch):
+    app, storage = coordinated_storage_app
+    def fail(_path):
+        raise StorageError("RECOVERY_REQUIRED")
+    monkeypatch.setattr(storage.capacity, "_balance", fail)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get(BASE + "/storage", headers=LOCAL)
+            result = await response.json()
+            assert response.status == 409 and result["error"]["code"] == "RECOVERY_REQUIRED"
+            assert "volumes" not in result
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("code", ["INVALID_STORAGE_PATH", "INTERNAL_STORAGE_ERROR"])
+def test_directory_browse_filters_unsafe_entry_but_propagates_internal_error(coordinated_storage_app, tmp_path, monkeypatch, code):
+    from astrophoto.storage import paths
+
+    app, _storage = coordinated_storage_app
+    folder = tmp_path / "selectable"
+    child = folder / "child"
+    child.mkdir(parents=True)
+    original = paths.checked_path
+    def check(path):
+        if Path(path) == child:
+            raise StorageError(code)
+        return original(path)
+    monkeypatch.setattr(paths, "checked_path", check)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get(BASE + "/storage/directories", headers=LOCAL, params={"path": str(folder)})
+            payload = await response.json()
+            if code == "INVALID_STORAGE_PATH":
+                assert response.status == 200 and payload["directories"] == []
+            else:
+                assert response.status == 500 and payload["error"]["code"] == code
     asyncio.run(exercise())
 
 
@@ -217,6 +572,55 @@ def test_native_picker_authorization_and_selection(coordinated_storage_app, monk
                 assert payload["status"] == "busy" and payload["paths"] == []
             finally:
                 storage_api._native_picker_lock.release()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("content", [b'[]', b'null', b'"text"', b'1', b'{broken', b'\xff', b'{"path":""}'])
+def test_native_picker_invalid_process_response_is_unavailable(coordinated_storage_app, monkeypatch, content, caplog):
+    from astrophoto.api import storage as storage_api
+    from types import SimpleNamespace
+
+    app, _storage = coordinated_storage_app
+    monkeypatch.setattr(storage_api, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(storage_api.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    monkeypatch.setattr(storage_api.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(stdout=content))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            for kind in ("file", "files"):
+                response = await client.post(BASE + "/storage/native-picker", headers=LOCAL, json={"kind": kind})
+                body = await response.json()
+                assert response.status == 200 and body["status"] == "unavailable"
+                if kind == "files":
+                    assert body["paths"] == []
+                else:
+                    assert body["path"] is None
+            assert "picker returned an invalid response" in caplog.text
+
+    asyncio.run(exercise())
+
+
+def test_native_picker_internal_failure_is_not_unavailable(coordinated_storage_app, monkeypatch, caplog):
+    from astrophoto.api import storage as storage_api
+    from types import SimpleNamespace
+
+    app, _storage = coordinated_storage_app
+    monkeypatch.setattr(storage_api, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(storage_api.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+
+    def fail(*_args, **_kwargs):
+        raise ValueError("private programming failure")
+
+    monkeypatch.setattr(storage_api.subprocess, "run", fail)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(BASE + "/storage/native-picker", headers=LOCAL, json={"kind": "file"})
+            body = await response.json()
+            assert response.status == 500 and body["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+            assert "private programming failure" not in str(body)
+            assert body["request_id"] in caplog.text and "private programming failure" in caplog.text
 
     asyncio.run(exercise())
 

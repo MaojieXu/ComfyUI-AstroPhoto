@@ -1,4 +1,4 @@
-import { ApiError, isRecord } from '../../api/client';
+import { ApiError, displayError, isRecord } from '../../api/client';
 import { writeDirectFile, type DirectEntry, type DirectJob, type ImportTicket } from '../../api/directImport';
 
 const ticketKey = 'astrophoto.directImport.v1';
@@ -52,8 +52,9 @@ export async function transferDirectFiles(job: DirectJob, files: Map<number, Fil
         fallback.push(entry);
         return;
       }
-      firstError ??= error;
-      update(entry, 'failed', entry.workspace_id, error instanceof ApiError ? error.code : 'network');
+      const problem = displayError(error);
+      firstError ??= problem;
+      update(entry, 'failed', entry.workspace_id, problem.code);
     }
   }
   await Promise.all(workers.map(async worker => {

@@ -1,19 +1,34 @@
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { expect, test, vi } from 'vitest';
-import { SirilSettings } from '../../../extension/siril/frontend/SirilSettings';
+import { SirilSettings, SirilSummary } from '../../../extension/siril/frontend/SirilSettings';
 import en from '../../../extension/siril/frontend/locales/en/siril.json';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), discover: vi.fn(), save: vi.fn(), clear: vi.fn(), picker: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), discover: vi.fn(), save: vi.fn(), clear: vi.fn(), picker: vi.fn(), enable: vi.fn() }));
 vi.mock('../../../extension/siril/frontend/api', () => ({
   getSiril: mocks.get, discoverSiril: mocks.discover, saveSiril: mocks.save, clearSiril: mocks.clear,
-  setSirilEnabled: vi.fn(),
+  setSirilEnabled: mocks.enable,
 }));
 vi.mock('../../src/api/nativePicker', () => ({ nativePicker: mocks.picker }));
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { siril: en,
   software: { noCandidates: 'No candidates' }, actions: { refresh: 'Refresh' }, states: { loading: 'Loading' } } } });
 const unconfigured = { os: 'Windows', target_version: '1.4.5', state: 'SIRIL_NOT_CONFIGURED', enabled: false };
 const ready = { ...unconfigured, state: 'ready', enabled: true, path: 'C:\\Siril\\siril-cli.exe', version: '1.4.5', verified_at: '2026-11-27T00:00:00Z' };
+
+test('the enabled switch reflects the saved result and preserves its state on failure', async () => {
+  mocks.get.mockResolvedValue(ready);
+  mocks.enable.mockResolvedValueOnce({ ...ready, enabled: false }).mockRejectedValueOnce(new Error('offline'));
+  const view = mount(SirilSummary, { props: { onOpen: () => {} }, global: { plugins: [i18n] } });
+  await vi.waitFor(() => expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true'));
+  await view.get('[role=switch]').trigger('click');
+  await vi.waitFor(() => expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false'));
+  await view.get('[role=switch]').trigger('click');
+  await vi.waitFor(() => expect(view.find('[role=alert]').exists()).toBe(true));
+  expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false');
+  expect(mocks.enable).toHaveBeenCalledWith(false, expect.any(AbortSignal));
+  expect(mocks.enable).toHaveBeenCalledWith(true, expect.any(AbortSignal));
+  view.unmount();
+});
 
 test('connects a unique valid candidate automatically and ignores the GUI program', async () => {
   mocks.get.mockResolvedValue(unconfigured);

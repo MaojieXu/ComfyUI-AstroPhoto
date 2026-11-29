@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, getJson } from '../../api/client';
 import { readDocument } from '../../api/assets';
 import { useResource } from '../../shared/useResource';
@@ -90,7 +91,7 @@ watch(sentinel, (element, _, cleanup) => {
     <li v-else-if="!frames.length" role="status">{{ t('assetLibrary.projectEmptySubframes') }}</li>
     <li v-else-if="cursor">
       <span ref="sentinel" class="ap-project-frame-sentinel" aria-hidden="true"></span>
-      <button type="button" class="ap-project-frame-name" @click="loadMore">{{ t('assetLibrary.loadMore') }}</button>
+      <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="loadMore">{{ t('assetLibrary.loadMore') }}</Button>
     </li>
   </ul>
 </template>

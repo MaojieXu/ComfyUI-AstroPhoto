@@ -1,5 +1,7 @@
 # MCP 隔离调用示例
 
+本文仅提供调用示例，不定义工具行为；参数或结果语义变化时与[工具契约](contracts.md)一起更新。
+
 每个小节只演示一个工具。示例均为示意，自动检查入参符合运行时 Schema。使用新的临时 Data Root 和专门生成的测试文件，将 `C:/astrophoto-demo/inputs` 替换为宿主上的隔离来源目录，实例地址和任务 ID 也使用本次运行实际取得的值。写入和删除只针对该隔离实例。
 
 发现工具和 `call_tool` 示例的 JSON 参数直接传给对应入口。业务工具示例的 JSON 是业务入参，可直接传给已知工具，或放入 `call_tool` 的 `arguments` 并指定 `name`。
@@ -442,25 +444,9 @@
 
 从当前画布读取 `session_id,target_id,node_id`。以连接 FITS 的自动拉伸节点获得 `input_ref`。
 
-### node-preview
-
-沿用该节点目标和输入引用，传最新图修订、一组 `parameters` 和新 `request_id`。画布参数仍可从 `canvas_get` 回读。
-
-### node-preview-status
-
-传 `preview_id` 或 `request_id`，等待 `ready` 并读取有效参数。
-
 ### node-compare
 
-传节点目标和输入引用查看原图。带 `preview_id` 查看本轮输出，可指定 `view: "center"` 检查原始像素。
-
-### node-preview-list
-
-传同一节点目标查询其近期预览，核对候选 ID 和结果状态。
-
-### node-preview-discard
-
-传已结束的 `preview_id`，清除该预览及对应临时图像。
+用 `canvas_apply` 提交节点的 `set_parameters` 命令，然后用 `node_inspect` 查询当前结果。就绪后传节点目标和最新的 `input_ref`，对照原图和当前图。可指定 `view: "center"` 检查原始像素。
 
 ## 工作流、子图与节点示例
 
@@ -562,32 +548,8 @@
 {"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1}
 ```
 
-### node-preview
-
-```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1,"expected_revision":"00000000-0000-4000-8000-000000000001","input_ref":"00000000-0000-4000-8000-000000000001","parameters":{"value":1},"request_id":"00000000-0000-4000-8000-000000000001"}
-```
-
-### node-preview-status
-
-```json
-{"preview_id":"00000000-0000-4000-8000-000000000001"}
-```
-
 ### node-compare
 
 ```json
 {"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1,"input_ref":"00000000-0000-4000-8000-000000000001"}
-```
-
-### node-preview-list
-
-```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1}
-```
-
-### node-preview-discard
-
-```json
-{"preview_id":"00000000-0000-4000-8000-000000000001"}
 ```

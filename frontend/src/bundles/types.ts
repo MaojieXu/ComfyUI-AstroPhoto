@@ -6,6 +6,7 @@ export type PreviewInspection = {
   source: string;
   parameters: Record<string, number | boolean>;
   formal_id?: string;
+  resultScope?: string;
   provenance: { sources: Record<string, number[]>; sourceRefs: string[] }[];
 };
 
@@ -17,4 +18,8 @@ export interface FrontendBundle {
   registerNodes(host: ComfyApp, bundles: readonly FrontendBundle[]): void;
   supportsNodePreview?(nodeType: string): boolean;
   inspectNode?(node: HostNode): PreviewInspection | undefined;
+  nodeAvailability?: {
+    owns(nodeType: string): boolean;
+    available(signal: AbortSignal): Promise<boolean>;
+  };
 }

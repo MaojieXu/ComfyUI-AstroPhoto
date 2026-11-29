@@ -76,21 +76,30 @@ def create_workflow_file(runtime, path, content):
 async def create_workflow(request, *, runtime):
     if not authorize_storage_operation(request, runtime):
         return fail("UNAUTHORIZED_CANVAS_OPERATION", 403)
+    if request.content_length is None or request.content_length > MAX_WORKFLOW_MESSAGE:
+        return fail("CANVAS_REQUEST_TOO_LARGE", 413)
     try:
-        if request.content_length is None or request.content_length > MAX_WORKFLOW_MESSAGE:
-            return fail("CANVAS_REQUEST_TOO_LARGE", 413)
         body = await request.json()
-        if not isinstance(body, dict) or set(body) != {"path", "content"} or not isinstance(body["content"], str):
-            return fail("INVALID_CANVAS_REQUEST")
-        await asyncio.to_thread(create_workflow_file, runtime, body["path"], body["content"].encode("utf-8"))
+    except (ValueError, UnicodeError, RecursionError):
+        return fail("INVALID_CANVAS_REQUEST")
+    if not isinstance(body, dict) or set(body) != {"path", "content"} or not isinstance(body["content"], str):
+        return fail("INVALID_CANVAS_REQUEST")
+    try:
+        content = body["content"].encode("utf-8")
+    except UnicodeError:
+        return fail("INVALID_CANVAS_REQUEST")
+    try:
+        await asyncio.to_thread(create_workflow_file, runtime, body["path"], content)
     except FileExistsError:
         return fail("WORKFLOW_EXISTS", 409)
     except StorageError as exc:
         return fail(exc.code)
-    except (ValueError, UnicodeError):
-        return fail("INVALID_CANVAS_REQUEST")
     except OSError:
+        logger.exception("Workflow file publication failed")
         return fail("WORKFLOW_WRITE_FAILED", 500)
+    except Exception:
+        logger.exception("Workflow file publication failed unexpectedly")
+        return fail("INTERNAL_STORAGE_ERROR", 500)
     return web.json_response({"created": True})
 
 
@@ -130,7 +139,7 @@ class CanvasBroker:
                     **(wire_payload if wire_payload is not None else payload), "command_id": command_id,
                     "expires_at": int((time() + WAIT_SECONDS) * 1000),
                 }), WAIT_SECONDS)
-            except (ConnectionError, RuntimeError, TimeoutError):
+            except (OSError, RuntimeError):
                 self.finish(session, command_id, {"state": "unconfirmed"})
         try:
             await asyncio.wait_for(asyncio.shield(ticket.result), WAIT_SECONDS)
@@ -182,17 +191,33 @@ async def socket(request, *, runtime, broker, tuning):
                 action = ticket.payload.get("action")
                 if action != "workflow_get" and len(message.data.encode()) > MAX_MESSAGE:
                     result = {"state": "rejected", "error": "CANVAS_RESULT_TOO_LARGE"}
-                if action == "workflow_list" and isinstance(result.get("items"), list):
-                    validated = []
-                    for item in result["items"]:
-                        try:
+                if action == "workflow_list" and result["state"] == "completed":
+                    try:
+                        items = result.get("items")
+                        limit = ticket.payload.get("limit", 50)
+                        cursor = result.get("next_cursor")
+                        if (not isinstance(items, list) or len(items) > limit or "next_cursor" not in result
+                                or (cursor is not None and (not isinstance(cursor, str) or len(items) != limit
+                                    or not items or not isinstance(items[-1], dict) or items[-1].get("path") != cursor))):
+                            raise StorageError("WORKFLOW_LIST_INVALID")
+                        if getattr(runtime, "workflow_root", None) is None:
+                            raise StorageError("WORKFLOW_LIBRARY_UNAVAILABLE")
+                        for item in items:
+                            if not isinstance(item, dict):
+                                raise StorageError("WORKFLOW_LIST_INVALID")
                             workflow_path(runtime, item.get("path"))
-                        except (StorageError, OSError, AttributeError):
-                            continue
-                        validated.append(item)
-                    result["items"] = validated
+                    except StorageError as exc:
+                        code = "WORKFLOW_LIBRARY_UNAVAILABLE" if exc.code == "WORKFLOW_LIBRARY_UNAVAILABLE" else "WORKFLOW_LIST_INVALID"
+                        result = {"state": "rejected", "error": code}
+                    except OSError:
+                        logger.exception("Workflow list %s could not be checked", command_id)
+                        result = {"state": "rejected", "error": "WORKFLOW_LIBRARY_UNAVAILABLE"}
                 if ticket.payload.get("action") == "node_inspect" and result["state"] == "completed":
-                    result = await tuning.inspect(session, result)
+                    try:
+                        result = await tuning.inspect(session, result)
+                    except Exception:
+                        logger.exception("Node inspection %s failed", command_id)
+                        result = {"state": "rejected", "error": "INTERNAL_STORAGE_ERROR"}
                 broker.finish(session, command_id, result)
     finally:
         broker.disconnect(session)
@@ -245,24 +270,15 @@ async def agent(request, *, runtime, broker, tuning, action):
 
     if action == "node":
         operation = request.match_info["action"]
-        required = {
-            "preview": {"session_id", "target_id", "node_id", "input_ref", "request_id", "expected_revision", "parameters"},
-            "compare": {"session_id", "target_id", "node_id", "input_ref"},
-            "list": {"session_id", "target_id", "node_id"},
-            "status": set(), "discard": {"preview_id"},
-        }
-        allowed = {"compare": {"preview_id", "reference", "view"}, "list": {"limit"}, "status": {"preview_id", "request_id"}}
-        if (operation not in required or not isinstance(body, dict) or not required[operation] <= body.keys()
-                or not body.keys() <= required[operation] | allowed.get(operation, set())
-                or (operation == "status" and len(body) != 1)
-                or any(not valid_id(body[key]) for key in body.keys() & {
-                    "session_id", "target_id", "input_ref", "request_id", "expected_revision", "preview_id"})
-                or ("node_id" in body and (type(body["node_id"]) is not int or body["node_id"] < 0))
-                or ("limit" in body and (type(body["limit"]) is not int or not 1 <= body["limit"] <= 50))
-                or any(not isinstance(body[key], str) for key in body.keys() & {"reference", "view"})):
+        required = {"session_id", "target_id", "node_id", "input_ref"}
+        if (operation != "compare" or not isinstance(body, dict) or not required <= body.keys()
+                or not body.keys() <= required | {"view"}
+                or any(not valid_id(body[key]) for key in ("session_id", "target_id", "input_ref"))
+                or type(body["node_id"]) is not int or body["node_id"] < 0
+                or ("view" in body and not isinstance(body["view"], str))):
             return fail("INVALID_REQUEST")
         try:
-            return web.json_response(await tuning.operate(operation, body, live))
+            return web.json_response(await tuning.compare(body, live))
         except StorageError as exc:
             return fail(exc.code, 409)
         except OSError:
@@ -283,6 +299,11 @@ async def agent(request, *, runtime, broker, tuning, action):
     if payload["action"].startswith("workflow_") and payload["action"] not in {"workflow_new", "workflow_run"}:
         try:
             if payload["action"] == "workflow_list":
+                if (any(not isinstance(payload[key], str) or not 1 <= len(payload[key]) <= 240
+                        for key in ("query", "cursor") if key in payload)
+                        or ("limit" in payload and (type(payload["limit"]) is not int
+                                                   or not 1 <= payload["limit"] <= 100))):
+                    return fail("INVALID_CANVAS_REQUEST")
                 if "folder" in payload:
                     workflow_path(runtime, payload["folder"], folder=True)
             else:
@@ -293,22 +314,6 @@ async def agent(request, *, runtime, broker, tuning, action):
             return fail(getattr(exc, "code", "WORKFLOW_LIBRARY_UNAVAILABLE"))
     if payload["action"] in {"workflow_rename", "workflow_delete"} and len(broker.pages) != 1:
         return fail("WORKFLOW_PAGE_AMBIGUOUS", 409)
-    if payload["action"] == "apply" and "preview_id" in payload:
-        node_id = payload.get("node_id")
-        if (type(node_id) is not int or node_id < 0 or any(not valid_id(payload.get(key))
-                for key in ("target_id", "expected_revision", "preview_id")) or "commands" in payload):
-            return fail("INVALID_REQUEST")
-        if command_id in broker.commands:
-            return await broker.dispatch(session, payload, command_id)
-        try:
-            values = await tuning.apply({**payload, "session_id": session}, live)
-        except StorageError as exc:
-            return fail(exc.code, 409)
-        except OSError:
-            return fail("SOURCE_UNAVAILABLE", 409)
-        return await broker.dispatch(session, payload, command_id, wire_payload={**payload, "commands": [
-            {"action": "set_parameters", "node_id": node_id, "values": values},
-        ]})
     return await broker.dispatch(session, payload, command_id)
 
 

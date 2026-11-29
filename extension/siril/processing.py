@@ -11,7 +11,8 @@ from uuid import UUID, uuid4
 
 from ._dependencies import config as core_config, errors, fits as frame_io, manager, paths
 from .commands import AUTOSTRETCH, command_for
-from .software import VERSION, SirilTemporaryDirectory, executable, run_cli
+from .command_table import VERSION
+from .software import SirilTemporaryDirectory, executable, run_cli
 
 FAILED_LINE = re.compile(r"(?im)(?:^|log:\s*)(?:error\b|script execution failed|command execution failed)")
 SCRATCH_PREFIX = "siril-"
@@ -25,25 +26,93 @@ def parameters(values, channels):
     return AUTOSTRETCH.values(values, channels)
 
 
-def run_script(cli, work_directory, script_directory, commands, checkpoint, timeout=None):
+def run_script(cli, work_directory, script_directory, commands, checkpoint, timeout=None, *, allow_conversion_partial=False, expected_diagnostics=(), temporary_directory=None, manage_process_tree=False):
     script = script_directory / "command.ssf"
     script.write_text("\n".join((f"requires {VERSION}", *commands, "")), encoding="utf-8")
     configuration = script_directory / "siril.config"
     configuration.touch(exist_ok=False)
+    options = {"accepted_returncodes": (0, 1)} if allow_conversion_partial else {}
+    if temporary_directory is not None:
+        options["temporary_directory"] = temporary_directory
+    if manage_process_tree:
+        options["manage_process_tree"] = True
     log = run_cli(cli, ["--offline", "--initfile", str(configuration), "-d", str(work_directory),
                         "-s", str(script)], work_directory, checkpoint, timeout=timeout,
-                  log_directory=script_directory)
-    if FAILED_LINE.search(log):
+                  log_directory=script_directory, **options)
+    partial = allow_conversion_partial and bool(re.search(
+        r"Conversion (?:succeeded|aborted), [^\r\n]+\([1-9]\d* image\(s\) converted, [1-9]\d* failed\)", log))
+    checked_log = "\n".join(line for line in log.splitlines() if line.strip() not in expected_diagnostics)
+    if FAILED_LINE.search(checked_log) and not partial:
         # Include Siril's own diagnostic, without returning an unbounded process log.
         raise errors.StorageError("SIRIL_RUN_FAILED", log[-3000:])
     return log
 
 
-def process(working, cli, params, checkpoint, timeout=None, *, command=AUTOSTRETCH):
+def script_target(runtime, software, interrupted):
+    configuration = software.current()
+    cli = Path(configuration["path"])
+
+    def checkpoint():
+        interrupted()
+        if runtime.closing.is_set():
+            raise errors.StorageError("OPERATION_CANCELLED")
+        if executable(str(cli))[1] != configuration["fingerprint"]:
+            raise errors.StorageError("SIRIL_REVALIDATION_REQUIRED")
+
+    return cli, checkpoint
+
+
+def publish_frame(scope, work, result, checkpoint):
+    if not result.is_file():
+        raise errors.StorageError("SIRIL_RUN_FAILED", "Siril did not produce a corrected image")
+    image = scope.output(work, "image_result", "result.fit")
+    image.parent.mkdir(parents=True, exist_ok=True)
+    result.replace(image)
+    checkpoint()
+    scope.publish(work, files=(image,))
+    return scope.output(scope.root, "image_result", "result.fit")
+
+
+def prepare_result(scope):
+    return scope.prepare(temporary_directory=SirilTemporaryDirectory)
+
+
+def edit_single_frame(runtime, software, source_path, scope_id, command, interrupted, *, failure_messages=()):
+    from .session import quote
+
+    _, source = frame_io.resolve_input(runtime, source_path)
+    cli, checkpoint = script_target(runtime, software, interrupted)
+    scope = runtime.node_results.for_scope(scope_id)
+    with prepare_result(scope) as directory:
+        work = Path(directory)
+        log = run_script(cli, work, work, (f"load {quote(source.as_posix())}", command, "save result"),
+                         checkpoint, timeout=3600)
+        if any(message in log for message in failure_messages):
+            raise errors.StorageError("SIRIL_RUN_FAILED", log[-3000:])
+        return publish_frame(scope, work, work / "result.fit", checkpoint)
+
+
+def edit_sequence(runtime, software, folder_path, scope_id, command, interrupted):
+    from .batch import process_batch
+
+    source = paths.canonicalize_root(folder_path)
+    if not source.is_dir():
+        raise errors.StorageError("SOURCE_NOT_FOUND")
+    (path,), report = process_batch(runtime, software, source, scope_id, interrupted, command, (("folder_result", "cc_"),))
+    return path, report
+
+
+def process(working, cli, params, checkpoint, timeout=None, *, command=AUTOSTRETCH, source=None):
+    from .session import quote
+
+    source = source or working / "input.fit"
+    source_arg = source.as_posix()
+    if any(ord(char) < 32 or ord(char) == 127 for char in source_arg):
+        raise errors.StorageError("INVALID_STORAGE_PATH")
     arguments = " ".join(format(value, ".17g") if isinstance(value, float) else value
                          for value in command.arguments(params))
     operation = f"{command.name} {arguments}".rstrip()
-    run_script(cli, working, working, ("setcpu 4", "setext fit", "load input.fit", "set32bits",
+    run_script(cli, working, working, ("setcpu 4", "setext fit", f"load {quote(source_arg)}", "set32bits",
                                       operation, "save result"), checkpoint, timeout)
     output = working / "result.fit"
     if not output.is_file():
@@ -138,7 +207,8 @@ def verify_cli(path, working, checkpoint):
         raise
 
 
-def stretch(path, configuration, params, working, checkpoint, *, revision, scratch_bytes, command=AUTOSTRETCH):
+def stretch(path, configuration, params, working, checkpoint, *, revision, scratch_bytes, command=AUTOSTRETCH,
+            checksum=False):
     expected = list(revision)
     cli = Path(configuration["path"])
 
@@ -149,12 +219,22 @@ def stretch(path, configuration, params, working, checkpoint, *, revision, scrat
 
     manager.choose_space(working, scratch_bytes)
     check()
-    staged = working / "input.fit"
-    digest = manager.stage_copy(path, staged, expected, checkpoint, checksum=True)
-    prepare_fits(staged, checkpoint)
-    output = process(working, cli, params, check, command=command)
+    if manager.fingerprint(manager.source_stat(path)) != expected:
+        raise errors.StorageError("SOURCE_CHANGED")
+    digest = manager.file_hash(path, checkpoint) if checksum else None
+    source = path
+    from astropy.io import fits
+
+    with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
+        index, _ = frame_io.image_hdu(hdus)
+    if index:
+        # Siril's direct load must receive the image selected by AstroPhoto.
+        source = working / "input.fit"
+        manager.stage_copy(path, source, expected, checkpoint)
+        prepare_fits(source, checkpoint)
+    output = process(working, cli, params, check, command=command, source=source)
     prepare_fits(output, checkpoint)
-    if manager.fingerprint(manager.source_stat(path)) != expected or manager.file_hash(path, checkpoint) != digest:
+    if manager.fingerprint(manager.source_stat(path)) != expected:
         raise errors.StorageError("SOURCE_CHANGED")
     return output, digest
 
@@ -192,11 +272,13 @@ def formal_run(runtime, software, image_path: str, values, checkpoint, event, *,
         manifest = folder / "manifest.json"
         core_config.write_json_atomically(manifest, receipt)
         output = folder / command.output_filename
+        registration_started = False
         try:
             event({"state": "running", "run_id": run_id})
             with SirilTemporaryDirectory(prefix="scratch-", dir=folder) as tmp:
                 path, digest = stretch(input_path, configuration, params, Path(tmp), checkpoint,
-                                       revision=source.revision, scratch_bytes=source.scratch_bytes, command=command)
+                                       revision=source.revision, scratch_bytes=source.scratch_bytes, command=command,
+                                       checksum=True)
                 result, _ = frame_io.inspect_fits(path)
                 check_output(source, result)
                 with path.open("r+b") as stream:
@@ -218,8 +300,27 @@ def formal_run(runtime, software, image_path: str, values, checkpoint, event, *,
             }
             with runtime.capacity.lock:
                 runtime.capacity.recheck(reservation, root, 0, info.st_size + manifest.stat().st_size)
+                registration_started = True
                 runtime.library.record_output(run_id, workspace, f"{key}/{command.output_filename}", source_id, provenance_record)
         except BaseException as exc:
+            if registration_started:
+                try:
+                    registered = runtime.library.has_output(run_id)
+                    if registered:
+                        registered = runtime.library.resolve_output(run_id) == output
+                except Exception:
+                    logger.exception("Could not verify Siril output registration for %s", run_id)
+                    registered = None
+                if registered is True and isinstance(exc, Exception):
+                    logger.warning("Siril output %s was registered despite a post-commit error", run_id, exc_info=True)
+                    return output, run_id, source_id
+                if registered is not False:
+                    logger.error("Siril output registration is unconfirmed for %s", run_id, exc_info=True)
+                    if isinstance(exc, Exception):
+                        raise errors.StorageError("SIRIL_RESULT_UNCONFIRMED", f"SIRIL_RESULT_UNCONFIRMED: {run_id}",
+                                                  details={"run_id": run_id, "workspace_id": workspace}) from exc
+                    exc.add_note(f"Siril output registration unconfirmed; run_id={run_id}")
+                    raise
             manager.remove_stage(output)
             receipt.update(state="failed" if isinstance(exc, Exception) else "cancelled",
                            error=getattr(exc, "code", type(exc).__name__))

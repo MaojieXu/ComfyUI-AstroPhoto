@@ -1,5 +1,7 @@
 # 双包发布
 
+本文负责 Extension 与 MCP 的版本、构件、发布顺序和恢复操作；日常环境见[开发与验证](setup-and-testing.md)，验证责任见[测试分层](testing.md)。包边界或发布流程变化时更新本文和发行检查。
+
 扩展与 MCP 采用锁步语义化版本（Lockstep SemVer）。根 `pyproject.toml` 是唯一版本来源，MCP 项目版本、扩展的 `astrophoto-mcp==X.Y.Z` 依赖和 Git Tag `vX.Y.Z` 必须一致。当前脚本接受无前导零的稳定版 `X.Y.Z`。运行时跨包版本协商仍属规划。
 
 ## 准备与检查（不发布）
@@ -7,9 +9,9 @@
 从仓库根运行。以下以 0.0.1 为例，`sync` 用于有意变更版本，省略版本时从根项目同步。它也同步两份 LICENSE。升版后运行 `uv lock` 并随变更保存锁文件。
 
 ```sh
-uv run python scripts/release.py sync 0.0.1
-uv lock
-uv run python scripts/release.py check --tag v0.0.1
+uv run python scripts/release.py sync 0.0.1  # 同步两个包的版本、依赖和许可证
+uv lock  # 更新 uv 工作区锁文件
+uv run python scripts/release.py check --tag v0.0.1  # 检查版本、发布配置及指定标签是否一致
 ```
 
 发布前执行扩展、前端和 MCP 回归及适用的跨组件验证，再构建前端、MCP wheel/sdist 和 Registry ZIP。以 `release.py artifacts` 校验这组产物，用 `check_install.py` 在独立环境安装 wheel 并验证 stdio 握手与工具调用。完整本地命令、构件文件名和真实宿主前置条件见[开发与验证](setup-and-testing.md)。
@@ -39,19 +41,13 @@ uv run python scripts/release.py check --tag v0.0.1
 
 需预先设置 PyPI Trusted Publisher（对应 `pypi` GitHub environment），
 以及 `comfy-registry` environment 的 `COMFY_REGISTRY_TOKEN`。
-本次只配置流程，未设置凭证、创建 Tag 或执行发布。
 PyPI 成功但 Registry 失败时可以重跑同一 Tag：PyPI 跳过已有文件，仍须重新通过
 公共 PyPI 安装检查。Registry 端已发布版本不可覆盖，需检查其状态后决定是否升版。
 两个外部服务无法原子提交；不要删除或复用已发布版本。
 
-## 公共 PyPI 与历史验证
+## 公共 PyPI 安装边界
 
-2026-11-16 只读检查 `https://pypi.org/pypi/astrophoto-mcp/0.0.1/json` 返回 HTTP 404。
-本地 wheel 安装成功不能证明 Registry 依赖可解析：发布 Extension 前须确认同版本 MCP 已在公共 PyPI 可安装；如尚未发布，先发布并验证。宿主加载与画板恢复已在 comfyenv 验证；
-绘图下游 IMAGE 的完整执行仍待复验，见[开发与验证](setup-and-testing.md)。
-该次检查记录的是当日的公共索引状态。发版时须重新验证同版本 MCP 在公共 PyPI 可安装。
-
-Manager 只影响其安装依赖所用的环境；外部 uvx/venv 与已运行的 MCP 进程需单独升级和重启。真实 Manager 安装、更新及发布流程需在目标环境验证，历史本地构建不能替代。
+发布 Extension 前须确认同版本 MCP 已在公共 PyPI 可安装；本地 wheel 安装不能替代该检查。Manager 只影响其安装依赖所用的环境；外部 uvx/venv 与已运行的 MCP 进程需单独升级和重启。真实 Manager 安装、更新及发布流程需在目标环境验证。
 
 ## 运行文件与清单验证
 
@@ -61,4 +57,4 @@ Registry 包随扩展提供 SQLite 模型与 Schema 初始化、Vue 构件和翻
 
 Registry 包包含科学节点、Astropy/Pillow 依赖声明、共享 JS/CSS 及节点本地化资源。
 Siril 官方程序由用户独立安装。样本 FITS、处理回执、配置、Workspace、Cache 和验收截图保留在本地隔离目录。
-本地构建结果见 [Siril 实现](../domains/siril.md)。
+Siril 处理语义见[Siril 领域](../domains/siril.md)。

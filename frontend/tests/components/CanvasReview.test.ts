@@ -211,3 +211,36 @@ test('a replay whose host job exists keeps the original task ID', async () => {
   expect(await runCanvas(host as unknown as ComfyApp, 'mcp-id', vi.fn()))
     .toEqual({ state: 'completed', task_id: 'mcp-id', reused: true });
 });
+
+test.each(['network', 'after-receipt', 'rejected'])('host failure %s preserves submission semantics', async failure => {
+  const api = {
+    fetchApi: vi.fn(async (path: string, _options?: RequestInit) => {
+      if (path.startsWith('/jobs/')) return new Response(null, { status: 404 });
+      if (failure === 'network') throw new TypeError('connection lost after send');
+      return Response.json({ prompt_id: 'mcp-id' });
+    }),
+    async queuePrompt(_number: number, data: { output: unknown }) {
+      if (failure === 'rejected') {
+        await this.fetchApi('/prompt', { method: 'POST', body: JSON.stringify({ prompt: data.output }) });
+        throw { status: 400, response: { node_errors: { '1': { errors: [] } } } };
+      }
+      return (await this.fetchApi('/prompt', { method: 'POST', body: JSON.stringify({ prompt: data.output }) })).json();
+    },
+  };
+  const host = {
+    api, processingQueue: false, queueItems: [] as { requestId: number; batchCount: number }[], nextQueueRequestId: 1,
+    rootGraph: { serialize: () => ({}) },
+    async graphToPrompt() { return { output: {}, workflow: {} }; },
+    async queuePrompt() {
+      this.queueItems.push({ requestId: this.nextQueueRequestId++, batchCount: 1 });
+      this.queueItems.pop();
+      const prompt = await this.graphToPrompt();
+      await api.queuePrompt(0, prompt);
+      throw new Error('host failed after receipt');
+    },
+  };
+  const result = await runCanvas(host as unknown as ComfyApp, 'mcp-id', vi.fn());
+  expect(result).toEqual(failure === 'network' ? { state: 'unconfirmed' }
+    : failure === 'rejected' ? { state: 'rejected', error: 'PROMPT_REJECTED', node_errors: { '1': { errors: [] } } }
+      : { state: 'completed', task_id: 'mcp-id' });
+});

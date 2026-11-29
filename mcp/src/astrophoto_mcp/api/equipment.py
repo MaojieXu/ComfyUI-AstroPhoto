@@ -1,76 +1,48 @@
 """Access AstroPhoto equipment through the authorized loopback HTTP API."""
 
-from ipaddress import ip_address
-from uuid import UUID
-
 import httpx
 from fastmcp.exceptions import ToolError
 
 from ..config import HTTP_TIMEOUT
 from ..target import INSTANCE_HEADER, LocalTarget
+from . import PREFIX, canonical_id, safe_fields
 
-PREFIX = "astrophoto/v1/"
 
-
-def direct_url(base_url):
-    url = httpx.URL(base_url)
-    if url.host == "localhost":
-        return url.path == "/"
+def valid_id(value):
     try:
-        return ip_address(url.host).is_loopback and url.path == "/"
-    except ValueError:
+        canonical_id(value)
+    except ToolError:
         return False
-
-
-def canonical_id(value):
-    try:
-        if len(value) == 36 and str(UUID(value)) == value:
-            return value
-    except ValueError:
-        pass
-    raise ToolError("INVALID_REQUEST: expected a canonical UUID")
-
-
-def list_params(query, include_archived, cursor, limit, **options):
-    if len(query) > 120 or not 1 <= limit <= 100:
-        raise ToolError("INVALID_REQUEST: query limit is 120 characters and page size is 1–100")
-    result = {"q": query, "archived": "all" if include_archived else "false", "limit": str(limit)}
-    if cursor is not None:
-        result["after"] = canonical_id(cursor)
-    return result | {key: value for key, value in options.items() if value is not None}
-
-
-def safe_fields(details):
-    """Return the bounded field/reason map of a validation error without leaking secrets."""
-    fields = details.get("fields") if isinstance(details, dict) else None
-    if not isinstance(fields, dict):
-        return {}
-    result = {}
-    for key, value in list(fields.items())[:12]:
-        if not isinstance(key, str) or not isinstance(value, str):
-            continue
-        if not 0 < len(key) <= 40 or not 0 < len(value) <= 40:
-            continue
-        if not all(character.isalnum() or character in "_.-" for character in key + value):
-            continue
-        result[key] = value
-    return result
+    return True
 
 
 def valid_record(value, kind):
-    if not isinstance(value, dict) or not isinstance(value.get("id"), str):
-        return False
-    try:
-        canonical_id(value["id"])
-    except ToolError:
+    if not isinstance(value, dict) or not valid_id(value.get("id")):
         return False
     if kind == "equipment":
         return (value.get("equipment_type") in ("camera", "primary_optics", "optical_accessory", "filter", "other")
                 and isinstance(value.get("name"), str) and isinstance(value.get("product_name"), str)
                 and type(value.get("row_version")) is int and value["row_version"] > 0)
     if kind == "train":
+        summary = value.get("summary")
+        singles = ("camera_id", "primary_optics_id", "accessory_id")
+        lists = ("filter_ids", "other_ids")
         return (value.get("status") in ("draft", "published", "archived", "deleted") and isinstance(value.get("name"), str)
-                and isinstance(value.get("summary"), dict) and type(value.get("row_version")) is int
+                and all(field in value and (value[field] is None or valid_id(value[field])) for field in singles)
+                and all(isinstance(value.get(field), list) and len(value[field]) <= 50
+                        and all(valid_id(item) for item in value[field]) and len(set(value[field])) == len(value[field])
+                        for field in lists)
+                and isinstance(summary, dict)
+                and all(field in summary and (summary[field] is None or isinstance(summary[field], str))
+                        for field in ("camera", "primary_optics"))
+                and all(isinstance(summary.get(field), list) and all(isinstance(item, str) for item in summary[field])
+                        for field in ("accessories", "filters", "others"))
+                and (summary["camera"] is None) == (value["camera_id"] is None)
+                and (summary["primary_optics"] is None) == (value["primary_optics_id"] is None)
+                and len(summary["accessories"]) == (0 if value["accessory_id"] is None else 1)
+                and len(summary["filters"]) == len(value["filter_ids"])
+                and len(summary["others"]) == len(value["other_ids"])
+                and type(value.get("row_version")) is int
                 and value["row_version"] > 0)
     return False
 
@@ -98,7 +70,11 @@ class EquipmentHTTP:
         async with httpx.AsyncClient(base_url=base_url, timeout=HTTP_TIMEOUT, transport=self.transport,
                                      trust_env=False, follow_redirects=False) as client:
             try:
-                response = await client.request(method, PREFIX + path, params=params, headers=headers, json=body)
+                request = client.build_request(method, PREFIX + path, params=params, headers=headers, json=body)
+            except (ValueError, TypeError, RecursionError):
+                raise ToolError("INVALID_REQUEST: AstroPhoto requires serializable JSON fields") from None
+            try:
+                response = await client.send(request)
                 response.raise_for_status()
             except httpx.HTTPStatusError:
                 code = "HTTP_ERROR"
@@ -128,25 +104,28 @@ class EquipmentHTTP:
                 raise ToolError("TIMEOUT: AstroPhoto did not respond in time") from exc
             except httpx.HTTPError as exc:
                 raise ToolError("NETWORK_ERROR: AstroPhoto could not be reached") from exc
-            except (ValueError, TypeError, RecursionError):
-                raise ToolError("INVALID_REQUEST: AstroPhoto requires serializable JSON fields") from None
         if method == "DELETE":
             if response.status_code != 204:
                 raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected deletion response")
             return {"id": path.rsplit("/", 1)[-1], "deleted": True}
         try:
             result = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned invalid JSON") from exc
         if collection:
             records = result.get("items") if isinstance(result, dict) else None
             valid = isinstance(records, list) and all(valid_record(item, kind) for item in records)
             if paged:
-                valid = valid and "next" in result
+                valid = (valid and "next" in result and type(result.get("total")) is int
+                         and result["total"] >= len(records))
                 if valid and result["next"] is not None:
-                    valid = isinstance(result["next"], str) and len(result["next"]) <= 4096
+                    valid = isinstance(result["next"], str) and 1 <= len(result["next"]) <= 4096
         else:
             valid = valid_record(result, kind)
+            if valid and kind == "equipment":
+                usage = result.get("usage_summary")
+                valid = (isinstance(usage, list) and all(isinstance(item, dict) and valid_id(item.get("train_id"))
+                         and isinstance(item.get("name"), str) and bool(item["name"]) for item in usage))
         if not valid:
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected equipment DTO")
         return result

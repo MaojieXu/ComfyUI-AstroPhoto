@@ -7,8 +7,9 @@ from sqlalchemy import func, or_, select
 from ..core.errors import StorageError
 from ..database.equipment_models import Equipment, OpticalTrain
 from .schemas import object_fields, parse_train_draft
+from .pagination import sorted_page
 from .service import archive_filter, change_version, equipment_to_dto, now, row_dict, validate_unique_name
-from .snapshots import validate_train_components
+from .snapshots import train_members, validate_train_components
 
 NOT_DELETED = OpticalTrain.deleted_at_utc.is_(None)
 FIELDS = ("name", "notes", "camera_id", "primary_optics_id", "accessory_id", "filter_ids", "other_ids")
@@ -22,15 +23,14 @@ def load_train(session, train_id):
 
 
 def train_to_dto(session, train, *, detail=False):
-    ids = [train.camera_id, train.primary_optics_id, train.accessory_id, *train.filter_ids, *train.other_ids]
-    devices = list(session.scalars(select(Equipment).where(Equipment.id.in_(ids))))
+    devices = train_members(session, train)
     names = {device.id: device.name for device in devices}
     summary = {
         "camera": names.get(train.camera_id),
         "primary_optics": names.get(train.primary_optics_id),
-        "accessories": [names[train.accessory_id]] if train.accessory_id in names else [],
-        "filters": [names[key] for key in train.filter_ids if key in names],
-        "others": [names[key] for key in train.other_ids if key in names],
+        "accessories": [names[train.accessory_id]] if train.accessory_id is not None else [],
+        "filters": [names[key] for key in train.filter_ids],
+        "others": [names[key] for key in train.other_ids],
     }
     status = "published" if train.camera_id and train.primary_optics_id else "draft"
     if train.deleted_at_utc:
@@ -67,7 +67,6 @@ class OpticalTrainService:
                 conditions.append(or_(match(OpticalTrain.name), device_match))
             total = session.scalar(select(func.count()).select_from(OpticalTrain).where(*conditions))
             if sort:
-                from .pagination import sorted_page
                 rows, next_cursor = sorted_page(session, OpticalTrain, conditions, sort, after, limit,
                                                 {"q": q, "archived": archived, "status": status})
                 return {"total": total, "items": [train_to_dto(session, row) for row in rows], "next": next_cursor}
@@ -100,6 +99,7 @@ class OpticalTrainService:
                 raise StorageError("TRAIN_NOT_FOUND")
             if train.archived_at_utc:
                 raise StorageError("TRAIN_ARCHIVED")
+            train_members(session, train)
             previous = {key: getattr(train, key) for key in FIELDS}
             data = parse_train_draft({**previous, **body})
             validate_train_components(session, data, previous)

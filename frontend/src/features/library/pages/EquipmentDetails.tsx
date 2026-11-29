@@ -1,5 +1,6 @@
 import { computed, defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
+import Button from '@comfyorg/design-system/button/Button';
 import { deleteEquipment, fetchEquipment, setEquipmentArchived, type Device } from '../../../api/equipment';
 import { useResource } from '../../../shared/useResource';
 import { DetailAccordion } from '../components/DetailAccordion';
@@ -22,7 +23,7 @@ export const EquipmentDetails = defineComponent((props: {
   return () => {
     const { edit, openTrain, changed, deleted } = props;
     return <ResourceContent resource={resource.value} loadingLabel={t('states.loading')} retry={refresh} renderError={renderEquipmentError} renderContent={device => {
-      const usage = device.usage_summary ?? [];
+      const usage = device.usage_summary;
       const basics = (['product_name', 'notes'] as const).filter(key => Boolean(device[key]?.trim()));
       return <>
         <div class="ap-detail-card"><h2>{device.name}</h2>
@@ -34,7 +35,7 @@ export const EquipmentDetails = defineComponent((props: {
           : <p>{t('equipment.noBasicInformation')}</p> }} />
         <DetailAccordion title={t('equipment.usage')} count={String(usage.length)} v-slots={{ default: () => usage.length
           ? <ul>{usage.map(item => <li key={item.train_id}>
-            <button type="button" onClick={() => openTrain(item.train_id)}>{item.name}</button>
+            <Button class="ap-native-button ap-equipment-related" variant="link" size="link" {...{ type: 'button', onClick: () => openTrain(item.train_id) }}>{item.name}</Button>
           </li>)}</ul> : <p>{t('equipment.noUsage')}</p> }} />
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? refresh : undefined} />
         <DetailActions editLabel={t('equipment.editAction')} archived={Boolean(device.archived_at_utc)} pending={action.pending.value}

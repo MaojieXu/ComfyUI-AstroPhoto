@@ -7,8 +7,7 @@ def test_load_image_delegation_and_output(extension):
     assert result.result == (extension.host.image,)
     assert result.result[0] is extension.host.image
     assert extension.host.calls == [
-        ("resolve", "threed/drawing.png [temp]"),
-        ("load", extension.host.path),
+        ("load", "threed/drawing.png [temp]"),
     ]
 
 

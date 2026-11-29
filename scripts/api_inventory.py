@@ -18,12 +18,12 @@ ROUTES = {
     'storage': ('astrophoto/api/storage.py', 'storage_routes'),
     'equipment': ('astrophoto/api/equipment.py', 'equipment_routes'),
     'assets': ('astrophoto/api/assets.py', 'asset_routes'),
-    'scientific-deferred': ('astrophoto/api/scientific.py', 'scientific_routes'),
+    'scientific': ('astrophoto/api/scientific.py', 'scientific_routes'),
     'direct-import': ('astrophoto/api/direct_import.py', 'direct_routes'),
     'library': ('astrophoto/api/library.py', 'library_routes'),
     'catalog': ('astrophoto/api/catalog.py', 'catalog_routes'),
     'canvas': ('astrophoto/api/canvas.py', 'canvas_routes'),
-    'siril-deferred': ('extension/siril/routes.py', 'siril_routes'),
+    'siril': ('extension/siril/routes.py', 'siril_routes'),
 }
 CATEGORIES = ('connection', 'equipment', 'equipment_groups', 'library', 'projects', 'storage', 'canvas')
 
@@ -62,9 +62,9 @@ def registered_paths(bundle=None):
 
 
 def verify_registration(groups, bundle=None):
-    deferred = 'siril-deferred'
+    optional_bundle = 'siril'
     expected = {(row['method'], BASE + row['path'])
-                for name, rows in groups.items() if name != deferred or bundle is not None
+                for name, rows in groups.items() if name != optional_bundle or bundle is not None
                 for row in rows}
     actual = registered_paths(bundle)
     if actual != expected:

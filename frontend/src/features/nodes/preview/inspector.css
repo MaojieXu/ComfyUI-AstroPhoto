@@ -7,24 +7,21 @@
 .astrophoto-ui.ap-inspector:not([open]) { display: none; }
 .astrophoto-ui.ap-inspector header { justify-content: space-between; gap: 12px; min-height: 54px; }
 .ap-inspector header small { display: block; color: var(--ap-muted); font-size: 12px; margin-top: 3px; }
-.ap-inspector header button { display: grid; place-items: center; background: var(--ap-surface); }
 .ap-inspector-layout {
-  display: grid;
-  grid-template-columns: minmax(0, calc(var(--ap-view-share) - 4px)) 8px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
-.ap-inspector-view { display: grid; grid-template-rows: auto minmax(0,1fr) auto; min-width: 0; padding: 8px; gap: 8px; }
+.ap-inspector-view { display: grid; grid-template-rows: auto minmax(0,1fr) auto; min-width: 0; height: 100%; box-sizing: border-box; padding: 8px; gap: 8px; }
 .ap-inspector-toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .ap-inspector-toolbar > div { display: flex; gap: 4px; flex-wrap: wrap; }
 .ap-inspector-toolbar .ap-inspector-zoom { margin-inline-start: auto; }
-.ap-inspector .ap-inspector-toolbar button { min-height: 28px; background: var(--ap-surface); border-color: var(--ap-border); }
-.ap-inspector .ap-inspector-modes button { display: grid; place-items: center; width: 35px; padding: 0; }
-.ap-inspector .ap-inspector-toolbar button[aria-pressed=true] { color: var(--primary-foreground, #fff); background: var(--primary-background, #42699c); }
 .ap-inspector-images { display: grid; background: #101010; color: #eee; gap: 1px; overflow: hidden; border: 1px solid var(--ap-border); border-radius: 7px; }
 .ap-inspector-images[data-mode=side] { grid-template-columns: repeat(2, minmax(0,1fr)); }
 .ap-inspector-images, .ap-inspector-images * { -webkit-user-select: none; user-select: none; }
 .ap-inspector-pane { position: relative; overflow: hidden; touch-action: none; cursor: grab; }
+.ap-inspector-layer img { animation: ap-preview-appear 150ms ease-out; }
+@keyframes ap-preview-appear { from { opacity: 0.7; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ap-inspector-layer img { animation: none; } }
 .ap-inspector-pane:active { cursor: grabbing; }
 .ap-inspector-layer { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
 .ap-inspector-layer img { width: 100%; height: 100%; object-fit: contain; min-width: 0; min-height: 0;
@@ -39,41 +36,34 @@
 .ap-inspector-divider::after { content: '↔'; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
   border-radius: 50%; background: #151515; border: 1px solid #fff; color: #fff; padding: 2px 5px; }
 .ap-inspector-info {
-  display: grid;
-  grid-template-rows: minmax(0, calc(var(--ap-analysis-share) - 4px)) 8px minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
   padding: 8px 8px 8px 0;
 }
-.ap-inspector-info section { padding: 10px; overflow: auto; border: 1px solid var(--ap-border); border-radius: 7px; }
+.ap-inspector-info section { height: 100%; box-sizing: border-box; padding: 10px; overflow: auto; border: 1px solid var(--ap-border); border-radius: 7px; }
 .ap-inspector-info section > p { color: var(--ap-muted); }
 .ap-inspector-info h3 { margin: 0; }
 .ap-inspector-title, .ap-inspector-parameters-header { display: flex; align-items: center; gap: 8px; }
 .ap-inspector-parameters-header { justify-content: space-between; }
-.ap-inspector-parameters-header button { display: grid; place-items: center; min-height: 28px; padding: 4px 7px; background: var(--ap-surface); }
 .ap-inspector-help { display: inline-flex; align-items: center; color: var(--ap-muted); cursor: help; }
 .ap-inspector-help:hover, .ap-inspector-help:focus-visible { color: var(--ap-fg); }
+.ap-inspector-tooltip { z-index: 1601; max-width: min(320px, calc(100vw - 16px)); overflow-wrap: anywhere; }
 .ap-inspector-info dl { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px; }
 .ap-inspector-value { display: contents; }
 .ap-inspector-info dd { margin: 0; max-width: 12ch; overflow-wrap: anywhere; }
 .ap-inspector-fields { display: grid; gap: 8px; margin-block: 8px 12px; }
 .ap-inspector-fields label { display: grid; gap: 3px; }
 .ap-inspector-fields label.ap-inspector-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ap-inspector-toggle input { accent-color: var(--primary-background, #42699c); }
 .ap-inspector-splitter {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
   touch-action: none;
 }
-.ap-inspector-splitter[data-axis="x"] { cursor: col-resize; }
-.ap-inspector-splitter[data-axis="y"] { cursor: row-resize; }
-.ap-inspector-splitter::before { content: ''; position: absolute; background: var(--ap-border); border-radius: 2px; }
-.ap-inspector-splitter[data-axis="x"]::before { inset: 8px 3px; }
-.ap-inspector-splitter[data-axis="y"]::before { inset: 3px 8px; }
-.ap-inspector-splitter:is(:hover, :focus-visible, :active)::before { background: var(--primary-background, #42699c); }
+.ap-inspector-splitter-x { width: 1px; cursor: col-resize; }
+.ap-inspector-splitter-y { width: 100%; height: 1px; cursor: row-resize; }
 @media(max-width: 600px) {
-  .ap-inspector-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0,1fr) auto; }
-  .ap-inspector-layout > .ap-inspector-splitter[data-axis="x"] { display: none; }
-  .ap-inspector-info { block-size: min(42vh, 260px); padding-inline-start: 8px; }
+  .ap-inspector-layout > .ap-inspector-splitter-x { display: none; }
+  .ap-inspector-info { padding-inline-start: 8px; }
 }

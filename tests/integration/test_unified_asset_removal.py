@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from uuid import uuid4
 
 import pytest
 from fastmcp import Client
@@ -9,6 +10,63 @@ from fastmcp.client.transports import StdioTransport
 
 from astrophoto_mcp.server import create_server
 from tests.integration.test_photography_library import import_items, library_client, request
+
+
+@pytest.mark.parametrize("code", ["MANAGED_FILE_SHARED", "INTERNAL_STORAGE_ERROR"])
+def test_deletion_impact_distinguishes_file_blocker_from_internal_error(tmp_path, monkeypatch, code):
+    from astrophoto.assets import managed_delete
+    from astrophoto.core.errors import StorageError
+
+    source = tmp_path / "source.fit"
+    source.write_bytes(b"original")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            storage.update_settings(0, imports="copy")
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "name": "Target", "asset_type": "image_result",
+            })
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            def fail(*_args):
+                raise StorageError(code)
+            monkeypatch.setattr(managed_delete.ManagedDeletion, "_prepare", fail)
+            path = "/catalog/image_result/" + row["id"] + "/deletion-impact"
+            result = await request(client, "GET", path, 200 if code == "MANAGED_FILE_SHARED" else 500)
+            if code == "MANAGED_FILE_SHARED":
+                assert result["files"][0]["blocked"] == code
+            else:
+                assert result["error"]["code"] == code
+                assert "impact_revision" not in result
+    asyncio.run(exercise())
+
+
+def test_domain_deletion_enforces_impact_confirmation_without_http(tmp_path):
+    from astrophoto.assets import managed_delete
+    from astrophoto.core.errors import StorageError
+
+    source = tmp_path / "reference.fit"
+    source.write_bytes(b"original")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "name": "Target", "asset_type": "image_result",
+            })
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            project = await request(client, "POST", "/catalog/projects", 201, {"name": "Project"})
+            await request(client, "POST", "/catalog/projects/" + project["id"] + "/references", 201, {
+                "parent_path": "/", "assets": [{"kind": "image_result", "resource_id": row["id"]}],
+            })
+            with pytest.raises(StorageError) as denied:
+                managed_delete.remove_file(storage, "asset_lookup", row["id"], None, {})
+            assert denied.value.code == "DELETION_CONFIRMATION_REQUIRED"
+            impact = await request(client, "GET", "/library/assets/" + row["id"] + "/deletion-impact", 200)
+            receipt = managed_delete.remove_file(storage, "asset_lookup", row["id"], None,
+                                                {"impact_revision": impact["impact_revision"]})
+            assert receipt["deleted"] and receipt["removed_asset_ids"] == [row["id"]]
+            await request(client, "GET", "/catalog/image_result/" + row["id"], 404)
+            assert source.read_bytes() == b"original"
+
+    asyncio.run(exercise())
 
 
 def test_confirmation_across_modern_stdio_calls(tmp_path):
@@ -69,6 +127,74 @@ def test_subframe_filename_must_be_unique(tmp_path):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("failure", ["repeated_cursor", "duplicate_item"])
+def test_subframe_removal_rejects_invalid_pagination(tmp_path, monkeypatch, failure):
+    from astrophoto_mcp.tools.catalog_client import CatalogClient
+
+    source = tmp_path / "frame.fit"
+    source.write_bytes(b"original")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            receipt = await import_items(client, sources=[str(source)], catalog={
+                "kind": "subframe_collection", "name": "Lights",
+            })
+            path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
+            member, = (await request(client, "GET", path, 200))["items"]
+            original = CatalogClient.page
+            calls = 0
+            async def invalid_page(self, route, *args, **kwargs):
+                nonlocal calls
+                if route.endswith("/files"):
+                    calls += 1
+                    return {"items": [member] if failure == "duplicate_item" else [], "next_cursor": "repeat"}
+                return await original(self, route, *args, **kwargs)
+            monkeypatch.setattr(CatalogClient, "page", invalid_page)
+            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+                result = await agent.call_tool("library_remove_subframe", {
+                    "collection_name": "Lights", "file_name": "frame.fit",
+                }, raise_on_error=False)
+                assert result.is_error and "INVALID_RESPONSE" in result.content[0].text
+            assert calls == 2
+            assert storage.assets.resolve_asset(member["id"]) == source
+            assert source.read_bytes() == b"original"
+    asyncio.run(exercise())
+
+
+def test_subframe_removal_pins_every_lookup_to_original_instance(tmp_path, monkeypatch):
+    from fastmcp.exceptions import ToolError
+    from astrophoto_mcp.tools.catalog_client import CatalogClient
+
+    source = tmp_path / "frame.fit"
+    source.write_bytes(b"original")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            receipt = await import_items(client, sources=[str(source)], catalog={
+                "kind": "subframe_collection", "name": "Lights",
+            })
+            path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
+            member, = (await request(client, "GET", path, 200))["items"]
+            original = CatalogClient.page
+            seen = []
+            async def changing_target(self, route, *args, **kwargs):
+                seen.append((route, kwargs.get("expected_instance")))
+                if route.endswith("/files"):
+                    if sum(item[0].endswith("/files") for item in seen) == 1:
+                        return {"items": [], "next_cursor": "next"}
+                    raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
+                return await original(self, route, *args, **kwargs)
+            monkeypatch.setattr(CatalogClient, "page", changing_target)
+            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+                result = await agent.call_tool("library_remove_subframe", {
+                    "collection_name": "Lights", "file_name": "frame.fit",
+                }, raise_on_error=False)
+                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
+            assert len(seen) == 3
+            assert all(identity == storage.workspaces.instance_id for _, identity in seen)
+            assert storage.assets.resolve_asset(member["id"]) == source
+            assert source.read_bytes() == b"original"
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("mode", ["reference", "copy"])
 def test_library_remove_respects_file_ownership(tmp_path, mode):
     source = tmp_path / "source.fit"
@@ -97,7 +223,7 @@ def test_library_remove_respects_file_ownership(tmp_path, mode):
 
 
 def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
-    from astrophoto_mcp.api.library import LibraryHTTP
+    from astrophoto_mcp.api.host import HostHTTP
 
     source = tmp_path / "impact.fit"
     source.write_bytes(b"original")
@@ -140,18 +266,18 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
                     "name": "Target", "confirmation": "UNKNOWN", "confirmed": True,
                 }, raise_on_error=False)
                 assert invalid.is_error
-                send = LibraryHTTP._send
+                send = HostHTTP._send
                 async def replaced_instance(self, method, route, **kwargs):
                     status, payload = await send(self, method, route, **kwargs)
                     if route == 'status':
                         payload = {**payload, 'storage_instance_id': 'replacement-instance'}
                     return status, payload
                 with monkeypatch.context() as patch:
-                    patch.setattr(LibraryHTTP, '_send', replaced_instance)
+                    patch.setattr(HostHTTP, '_send', replaced_instance)
                     replaced = await agent.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,
                     }, raise_on_error=False)
-                    assert replaced.is_error and "CONFIRMATION_EXPIRED" in replaced.content[0].text
+                    assert replaced.is_error and "TARGET_INSTANCE_MISMATCH" in replaced.content[0].text
                 async with Client(mcp_server, mode="legacy") as other:
                     cross_session = await other.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,
@@ -189,13 +315,17 @@ def test_managed_file_removal_retries_after_catalog_rollback(tmp_path, monkeypat
             path = "/catalog/image_result/" + row["id"]
 
             def fail(*_):
-                raise StorageError("RECOVERY_REQUIRED")
+                raise StorageError("RECOVERY_REQUIRED", details={"phase": "catalog"})
 
             with monkeypatch.context() as patch:
                 patch.setattr(storage.library, "_remove_asset", fail)
-                await request(client, "DELETE", path, 409, {})
+                failure = await request(client, "DELETE", path, 409, {})
+            assert failure["error"]["details"] == {
+                "phase": "catalog", "deleted_files": [row["id"]], "catalog_state": "unconfirmed",
+            }
             assert not managed.exists()
             await request(client, "GET", path, 200)
+            assert (await request(client, "GET", "/storage", 200))["pending_deletion_cleanup"] == 0
             result = await request(client, "DELETE", path, 200, {})
             assert result["removed_asset_ids"] == result["deleted_files"] == [row["id"]]
             await request(client, "GET", path, 404)
@@ -204,7 +334,135 @@ def test_managed_file_removal_retries_after_catalog_rollback(tmp_path, monkeypat
     asyncio.run(exercise())
 
 
-def test_collection_reports_completed_members_and_retries(tmp_path, monkeypatch):
+@pytest.mark.parametrize("database_failure", [False, True])
+def test_internal_failure_after_file_removal_reports_unconfirmed_catalog_state(tmp_path, monkeypatch, caplog, database_failure):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    source = tmp_path / "recover.fit"
+    source.write_bytes(b"original")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            storage.update_settings(0, imports="copy")
+            await import_items(client, sources=[str(source)], catalog={"kind": "image_result", "name": "Recover"})
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            managed = storage.assets.resolve_asset(row["id"])
+            path = "/catalog/image_result/" + row["id"]
+
+            def fail(*_):
+                raise (SQLAlchemyError if database_failure else ValueError)("private catalog defect")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.library, "_remove_asset", fail)
+                result = await request(client, "DELETE", path, 409 if database_failure else 500, {})
+            assert result["error"]["code"] == ("RECOVERY_REQUIRED" if database_failure else "INTERNAL_STORAGE_ERROR")
+            assert result["error"]["details"] == {"deleted_files": [row["id"]], "catalog_state": "unconfirmed"}
+            assert "private catalog defect" not in str(result)
+            assert "private catalog defect" in caplog.text
+            assert not managed.exists() and source.read_bytes() == b"original"
+            await request(client, "GET", path, 200)
+            retried = await request(client, "DELETE", path, 200, {})
+            assert retried["removed_asset_ids"] == [row["id"]]
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("failure", ["marker", "directory"])
+def test_successful_deletion_reports_marker_cleanup_failure(tmp_path, monkeypatch, caplog, failure):
+    from pathlib import Path
+
+    source = tmp_path / "source.fit"
+    source.write_bytes(b"original")
+    unlink = Path.unlink
+    rmdir = Path.rmdir
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            storage.update_settings(0, imports="copy")
+            await import_items(client, sources=[str(source)], catalog={"kind": "image_result", "name": "Target"})
+            row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            managed = storage.assets.resolve_asset(row["id"])
+            marker = storage.root / "runtime" / f"catalog-delete-{row['id']}.json"
+
+            def fail_marker(path, *args, **kwargs):
+                if failure == "marker" and path == marker:
+                    raise PermissionError("injected marker cleanup failure")
+                return unlink(path, *args, **kwargs)
+
+            def fail_directory(path, *args, **kwargs):
+                if failure == "directory" and path == managed.parent:
+                    raise PermissionError("injected directory cleanup failure")
+                return rmdir(path, *args, **kwargs)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "unlink", fail_marker)
+                patch.setattr(Path, "rmdir", fail_directory)
+                result = await request(client, "DELETE", "/catalog/image_result/" + row["id"], 200, {})
+            assert result["deleted"] is True and result["cleanup_pending"] is True
+            assert result["removed_asset_ids"] == [row["id"]] and marker.exists()
+            assert not managed.exists() and source.read_bytes() == b"original"
+            await request(client, "GET", "/catalog/image_result/" + row["id"], 404)
+            unrelated = storage.root / "runtime" / "catalog-delete-not-a-uuid.json"
+            unrelated.write_text("user data", encoding="utf-8")
+            other_directory = storage.root / "runtime" / f"catalog-delete-{uuid4()}.json"
+            other_directory.mkdir()
+            assert (await request(client, "GET", "/storage", 200))["pending_deletion_cleanup"] == 1
+            assert marker.exists() and other_directory.is_dir() and unrelated.read_text(encoding="utf-8") == "user data"
+            marker.unlink()
+            assert (await request(client, "GET", "/storage", 200))["pending_deletion_cleanup"] == 0
+            assert f"injected {failure} cleanup failure" in caplog.text
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("remove_group", [False, True])
+def test_corrupt_group_dates_are_detected_before_managed_file_deletion(tmp_path, remove_group):
+    from astrophoto.database.library_models import LibraryRecord
+
+    source = tmp_path / "frame.fit"
+    source.write_bytes(b"original")
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            storage.update_settings(0, imports="copy")
+            receipt = await import_items(client, sources=[str(source)], catalog={
+                "kind": "subframe_collection", "name": "Group",
+            })
+            path = "/catalog/subframe_collection/" + receipt["collection_id"]
+            member, = (await request(client, "GET", path + "/files", 200))["items"]
+            managed = storage.assets.resolve_asset(member["id"])
+            with storage.db.session(transaction="write") as session:
+                session.delete(session.get(LibraryRecord, "catalog_dates_" + receipt["collection_id"]))
+            target = path if remove_group else path + "/files/" + member["id"]
+            failure = await request(client, "DELETE", target, 409, {})
+            assert failure["error"]["code"] == "RECOVERY_REQUIRED"
+            assert managed.read_bytes() == source.read_bytes() == b"original"
+            assert storage.assets.resolve_asset(member["id"]) == managed
+    asyncio.run(exercise())
+
+
+def test_removing_one_managed_subframe_does_not_report_nonempty_directory_as_cleanup_failure(tmp_path):
+    sources = [tmp_path / "first.fit", tmp_path / "second.fit"]
+    for source in sources:
+        source.write_bytes(b"original")
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            storage.update_settings(0, imports="copy")
+            receipt = await import_items(client, sources=[str(source) for source in sources], catalog={
+                "kind": "subframe_collection", "name": "Group",
+            })
+            path = "/catalog/subframe_collection/" + receipt["collection_id"]
+            first, second = (await request(client, "GET", path + "/files", 200))["items"]
+            remaining = storage.assets.resolve_asset(second["id"])
+            result = await request(client, "DELETE", path + "/files/" + first["id"], 200, {})
+            assert result["deleted"] is True and result["cleanup_pending"] is False
+            assert remaining.read_bytes() == b"original"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+def test_collection_reports_completed_members_and_retries(tmp_path, monkeypatch, cleanup_failure):
     from pathlib import Path
 
     sources = [tmp_path / name for name in ("first.fit", "second.fit")]
@@ -226,6 +484,8 @@ def test_collection_reports_completed_members_and_retries(tmp_path, monkeypatch)
             def block(path, *args, **kwargs):
                 if path == blocked:
                     raise PermissionError("file in use")
+                if cleanup_failure and path.name == f"catalog-delete-{first}.json":
+                    raise PermissionError("marker in use")
                 return unlink(path, *args, **kwargs)
 
             with monkeypatch.context() as patch:
@@ -235,6 +495,7 @@ def test_collection_reports_completed_members_and_retries(tmp_path, monkeypatch)
             details = failed["error"]["details"]
             assert details["removed_asset_ids"] == details["deleted_files"] == [first]
             assert details["remaining_asset_ids"] == [second]
+            assert details["cleanup_pending"] is cleanup_failure
             remaining, = (await request(client, "GET", path + "/files", 200))["items"]
             assert remaining["id"] == second and blocked.exists()
             await request(client, "DELETE", path, 200, {})

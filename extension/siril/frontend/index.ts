@@ -1,6 +1,7 @@
 import type { FrontendBundle } from '../../../frontend/src/bundles/types';
 import { inspectSirilInput, registerSirilNodes } from './SirilNodes';
 import { SirilSettings, SirilSummary } from './SirilSettings';
+import { getSiril } from './api';
 import en from './locales/en/siril.json';
 import zh from './locales/zh/siril.json';
 import './siril.css';
@@ -11,6 +12,13 @@ export const sirilBundle: FrontendBundle = {
   settings: SirilSettings,
   messages: { en: { siril: en }, zh: { siril: zh } },
   registerNodes: registerSirilNodes,
+  nodeAvailability: {
+    owns: nodeType => nodeType.startsWith('AstroPhotoSiril'),
+    available: async signal => {
+      const status = await getSiril(signal);
+      return status.enabled && status.state === 'ready';
+    },
+  },
   supportsNodePreview: nodeType => nodeType === 'AstroPhotoSirilAutoStretch',
   inspectNode: node => node.comfyClass === 'AstroPhotoSirilAutoStretch' ? inspectSirilInput(node) : undefined,
 };

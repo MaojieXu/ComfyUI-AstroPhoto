@@ -11,7 +11,7 @@ from ..core.errors import StorageError
 from ..database.catalog_models import CollectionDirectory, Subframe
 from ..database.models import AssetLocation
 from ..storage.import_planner import disk_name_key, managed_destination, managed_relative_key
-from ..storage.manager import rename_noreplace
+from ..storage.paths import rename_noreplace
 from ..storage.paths import checked_path, safe_join_workspace
 
 

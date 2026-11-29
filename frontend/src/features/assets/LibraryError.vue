@@ -3,12 +3,12 @@ import { computed, watch } from 'vue';
 import { notifyHost } from '../../host/notify';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { ApiError, isRecord } from '../../api/client';
+import Message from '@comfyorg/design-system/message/Message';
+import { ApiError, displayError, isRecord } from '../../api/client';
 
 const props = withDefaults(defineProps<{ error: unknown; retry?: () => void; notify?: boolean }>(), { notify: true });
 const { t } = useI18n();
-const code = computed(() => props.error instanceof ApiError ? props.error.code
-  : props.error instanceof Error ? props.error.message : 'network');
+const code = computed(() => displayError(props.error).code);
 const locations = computed(() => {
   const entries = props.error instanceof ApiError ? props.error.details?.locations : undefined;
   return Array.isArray(entries) ? entries.filter(isRecord).filter(entry =>
@@ -17,11 +17,15 @@ const locations = computed(() => {
 const detail = computed(() => {
   const details = props.error instanceof ApiError ? props.error.details : undefined;
   if (!details) return '';
-  if (Array.isArray(details.remaining_asset_ids)) return t('assetLibrary.deletionPartial', {
-    removed: Array.isArray(details.removed_asset_ids) ? details.removed_asset_ids.length : 0,
-    remaining: details.remaining_asset_ids.length,
-    file: String(details.file_name ?? ''),
-  });
+  if (details.catalog_state === 'unconfirmed') return t('assetLibrary.deletionUnconfirmed');
+  if (Array.isArray(details.remaining_asset_ids)) {
+    const partial = t('assetLibrary.deletionPartial', {
+      removed: Array.isArray(details.removed_asset_ids) ? details.removed_asset_ids.length : 0,
+      remaining: details.remaining_asset_ids.length,
+      file: String(details.file_name ?? ''),
+    });
+    return details.cleanup_pending === true ? partial + ' ' + t('assetLibrary.deletionCleanupPending') : partial;
+  }
   if (Array.isArray(details.references)) return details.references.filter((item): item is string => typeof item === 'string').join(', ');
   const fields = details.fields ?? details.differences;
   if (Array.isArray(fields)) return fields.map(field => typeof field === 'string' ? field : '').filter(Boolean).join(', ');
@@ -39,7 +43,7 @@ watch(() => props.error, error => {
 </script>
 
 <template>
-  <div role="alert" class="ap-assets-error">
+  <Message severity="error">
     <p>{{ t('assetLibrary.errors.' + code, t('storage.errors.' + code, t('errors.' + code, t('errors.unknown')))) }} <code>{{ code }}</code></p>
     <ul v-if="locations.length">
       <li v-for="entry in locations" :key="String(entry.workspace_id)">
@@ -48,5 +52,5 @@ watch(() => props.error, error => {
     </ul>
     <p v-if="detail">{{ detail }}</p>
     <Button v-if="retry" type="button" class="ap-native-button" variant="secondary" size="md" @click="retry">{{ t('actions.retry') }}</Button>
-  </div>
+  </Message>
 </template>

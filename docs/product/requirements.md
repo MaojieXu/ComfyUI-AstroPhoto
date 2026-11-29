@@ -1,6 +1,8 @@
 # ComfyUI_AstroPhoto — 产品需求与范围
 
-> 产品定位为面向 ComfyUI 的本地优先天文摄影工作台。需求基线 v0.2 始于 2026-11-16。本文第 2 节描述仓库版本 0.0.1 当前工作树中的实现，发行状态另见[双包发布](../development/publishing.md)。
+本文负责产品定位、用户、功能需求、目标行为和长期目标；模块责任见[架构](../architecture/ownership.md)，业务不变量见[领域](../README.md#领域)，接口细节见[API](../api/README.md)。用户目标或已确认需求变化时更新本文及相关 Feature；实现状态需与源码和实际验证区分。
+
+> 产品定位为面向 ComfyUI 的本地优先天文摄影工作台。当前能力与规划分开标记，发行方式见[双包发布](../development/publishing.md)。
 
 ## 0. 状态约定
 
@@ -8,9 +10,7 @@
 | --- | --- |
 | 已实现（Implemented） | 有源码或运行证据。实际宿主、样本和已验范围随验证记录给出。 |
 | 规划（Planned） | 已列入产品目标，依赖和交付尚待实现。可选方案在相应目标中单列。 |
-| 历史（Historical） | 特定版本的设计、实现或运行记录，保留其日期和适用条件。 |
 | 未验证（Unverified） | 所述结果缺少相应环境或样本的验证。 |
-| 已废弃（Deprecated） | 已有明确停用决定的能力或约定，例如旧侧栏的独立语言设置。 |
 
 一个领域可部分实现。ComfyUI 负责图与执行，扩展负责天文业务和持久化。人通过侧栏和节点工作，外部 Agent 经 MCP 调用已公开的操作。知识检索、记忆、参数实验和其他产品 Skills 是后续目标；素材与设备管理 Skill 已提供。长期架构决定和接口契约见[架构](../architecture/overview.md)和 [MCP](../integrations/mcp.md)。
 
@@ -34,16 +34,16 @@
 - 不强制用户安装 LangGraph、云端 LLM、向量服务器或 GPU Embedding 模型。
 - 不宣称能够在未取得用户授权时记录其全部操作、定位信息或自动修改其全局 Agent 配置。
 
-## 2. 当前状态（v0.0.1）与迁移边界
+## 2. 当前能力与规划边界
 
 | 领域 | 已实现 | 规划或验证边界 |
 | --- | --- | --- |
-| 宿主、节点与工作流 | V3 注册、原生状态路由、Vue 画板与侧栏、节点浏览、收藏和本地画布添加／拖拽。本机 MCP 可管理原生工作流文件、编辑实时画布、提交主图、查询任务与产物。 | 已保存工作流的像素恢复和临时 PNG 引用有宿主证据，下游 `vue-basic → PreviewImage` 完整执行待复验。 |
-| 存储、设备与资产 | 数据根、工作区、缓存、Reference/Copy 导入和迁移。设备与光路设置、Assets 的项目和全部素材、子帧组、主帧及校准绑定已接入；集合来源节点留待节点专项核对。 | 拍摄会话、观测地、Capture Profile 和自动推荐合适校准场属后续范围。素材库的真实宿主及性能验收按用例记录。 |
+| 宿主、节点与工作流 | V3 注册、原生状态路由、Vue 画板与侧栏、节点浏览、收藏和本地画布添加／拖拽。本机 MCP 可管理原生工作流文件、编辑实时画布、提交主图、查询任务与产物。 | 宿主能力、目标版本和部署边界见[宿主集成](../integrations/comfyui.md)。 |
+| 存储、设备与资产 | 数据根、工作区、缓存、Reference/Copy 导入和迁移。设备与光路设置、Assets 的项目和全部素材、子帧组、主帧及校准绑定已接入，并提供集合来源节点。 | 拍摄会话、观测地、Capture Profile 和自动推荐合适校准场属后续范围。 |
 | 软件处理 | Siril 1.4.5 Bundle 提供软件探测与配置、命令目录、脚本节点、FITS 路径传递、候选预览和正式处理。 | PixInsight Adapter 和其他软件集成属规划。已登记命令的本机可运行性取决于 Siril 构建和输入。 |
 | 外部 Agent | 独立 FastMCP stdio 服务提供版本与连接诊断，在受信本机环境中提供设备、素材与项目业务工具及管理 Skill。 | 运行时跨包版本协商、知识 RAG、可持久化的用户记忆、参数实验及其他产品 Skills 属待办或规划。 |
 
-工作树中的注册与界面可从[扩展入口](../../__init__.py)和[素材库界面](../../frontend/src/features/assets/AssetsPanel.vue)核对。素材与 Agent 管理的具体历史验证范围见[素材领域](../domains/assets.md)，Siril 按样本与用例记录验证范围，见[Siril 实现](../domains/siril.md)。Vue 迁移目标和旧 React 的 IMAGE 执行边界见[开发与验证](../development/setup-and-testing.md)。
+当前实现需通过[架构](../architecture/overview.md)、相关领域及实际代码核对；验证方法见[测试分层](../development/testing.md)。
 
 V1 从新的 Data Root 初始化并支持自身数据重启、任务恢复与工作区搬迁。开发期数据库及其内容无需迁移或保护，不兼容时报告错误并指引使用新的 Data Root。现行接口见 [V1 API 文档](../api/README.md)。
 
@@ -107,7 +107,7 @@ Siril 已按处理 Bundle 实现。通用注册、其他软件与对外节点发
 - Node 类定义保持稳定 ID 和输入输出 Schema，ComfyUI 加载时注册。软件未安装时：已保存节点仍可被识别，但在自有节点浏览器中标记 `unavailable`，执行时提供明确错误；安装后更新能力状态，不依赖运行时增加全新 Python 类型。
 - 通过 `node_search` / `node_describe` 提供节点能力和 Schema。**一个软件操作是一个 ComfyUI Node，不等于一个 MCP Tool。**
 - 科学处理节点通过 `IMAGE_PATH` 传递图像文件路径；来源可以是已登记素材或合规的服务器本地文件。节点读取文件进行处理，并将结果文件路径传给下游。预览使用可重建的图像文件，正式处理读取对应的输入文件。
-- 未来可按序列、Mask、报告及科学元数据需求设计独立类型，历史 `ASTRO_FRAME` 规划保留，当前 Siril 链不依赖该类型。
+- 未来可按序列、Mask、报告及科学元数据需求设计独立类型。
 
 ### 3.4 FR-04 Canvas / Workflow [部分实现]
 
@@ -217,20 +217,9 @@ Siril 已按处理 Bundle 实现。通用注册、其他软件与对外节点发
 
 ## 6. 测试策略与验收
 
-### 6.1 分域验收目标
+测试责任与入口见[测试分层](../development/testing.md)。
 
-下表包含规划功能的验收目标。现有测试和运行命令见[开发与验证](../development/setup-and-testing.md)。
-
-| 位置 | 覆盖 |
-|---|---|
-| `tests/nodes/` | ComfyUI Node 注册、图像路径输入输出与数据完整性 |
-| `frontend/tests/` | Widget 注册、画板序列化、设置面板、Bridge 回执、隐私开关 |
-| `mcp/tests/` | Tool Schema、stdio initialize/list/call、HTTP MockTransport、Skills 资源和 CLI |
-| `tests/backend/` | 设备/资产/校准匹配、软件路径验证、RAG/Memory 逻辑、Trial 记录 |
-| `tests/integration/` | 真 ComfyUI 环境下执行 Workflow、Canvas 在线命令、Siril Adapter |
-| `tests/packaging/` | 版本一致性、MCP Wheel Skills 完整性、Registry 文件清单、双包隔离 |
-
-### 6.2 核心验收场景
+### 核心验收场景
 
 - **兼容**：原有 `vue-basic` 节点和 Canvas PNG → `/upload/image` → `IMAGE` 路径不回归。
 - **入库**：指定拍摄目录导入后正确区分 Light/校准帧，重复导入幂等，不修改原始文件。
@@ -253,20 +242,7 @@ Siril 已按处理 Bundle 实现。通用注册、其他软件与对外节点发
 
 上述顺序依赖真实能力：**先有 Tool，再发布可执行 Skill；先有可解释的反馈，再自动推断用户偏好；先有稳定 Software Adapter，再扩充大量 Nodes。**
 
-## 8. 待进一步验证的工程问题
-
-这些是需要通过原型或 CI 解决的**未决细节**，不是已实现承诺：
-
-1. 当前 `uv workspace` 在不同 ComfyUI Python 版本和 Manager 安装路径中的依赖解析及冲突情况。
-2. ComfyUI 前端版本差异对 Canvas Bridge/Sidebar/Widget 的影响，特别是 Nodes 2.0。
-3. PixInsight 的可自动调用脚本接口、许可与跨平台执行边界。
-4. 每类科学数据自定义 ComfyUI 类型的传递、缓存、序列化和保存策略。
-5. 观测地光污染数据源、使用许可、缓存周期与模型不确定性展示。
-6. sqlite-vec 在 Windows/ComfyUI Python 环境中的二进制扩展加载与分发测试。
-7. Codex、Claude Code、OpenCode 对 MCP Skills Extension 的实际支持与可靠的本地降级方案。
-8. 不同 ComfyUI 安装方式中的认证能力、用户隔离和持久化目录选择。
-
-## 9. 官方/一手技术资料
+## 8. 官方/一手技术资料
 
 - ComfyUI Custom Nodes: https://docs.comfy.org/custom-nodes/walkthrough
 - ComfyUI HTTP/WS + Custom Routes: https://docs.comfy.org/development/comfyui-server/comms_routes

@@ -1,14 +1,17 @@
 """ComfyUI extension entry point; MCP is independently launched."""
 
+import logging
+
 from comfy_api.latest import ComfyExtension, io
 
 from .nodes import ComfyUIFEExampleVueBasic
-from .nodes.scientific import SOURCE_NODES, bind_aggregation_lifecycle
+from .nodes.scientific import SOURCE_NODES
 from .astrophoto.bootstrap import host_runtime
 from .astrophoto.bundles import ProcessingBundle
 from .astrophoto.api.routes import register_routes
 
 WEB_DIRECTORY = "./js"
+logger = logging.getLogger(__name__)
 
 class AstroPhotoExtension(ComfyExtension):
     def __init__(self, processing_bundle: ProcessingBundle | None = None):
@@ -48,19 +51,36 @@ class AstroPhotoExtension(ComfyExtension):
             self.processing_bundle, host_temp=folder_paths.get_temp_directory(),
         )
         try:
-            from comfy.cli_args import args
-        except ImportError:
-            args = None
-        runtime.trusted_local = trusted_deployment(args)
-        if runtime.trusted_local:
-            directory = folder_paths.get_public_user_directory("default")
-            if directory:
-                runtime.workflow_root = Path(directory) / "workflows"
-        self._bind_runtime(register_routes(routes, runtime))
+            try:
+                from comfy.cli_args import args
+            except ImportError:
+                args = None
+            runtime.trusted_local = trusted_deployment(args)
+            if runtime.trusted_local:
+                directory = folder_paths.get_public_user_directory("default")
+                if directory:
+                    runtime.workflow_root = Path(directory) / "workflows"
+            registered = register_routes(routes, runtime)
+        except BaseException:
+            if runtime.storage is not None:
+                try:
+                    await asyncio.to_thread(runtime.storage.close, startup_failure=True)
+                except Exception:
+                    logger.exception("Could not close storage after host route setup failed")
+                    runtime.storage.retain_for_cleanup()
+            raise
+        if registered is not runtime and runtime.storage is not None:
+            try:
+                await asyncio.to_thread(runtime.storage.close, startup_failure=True)
+            except Exception:
+                logger.exception("Could not close unused storage after host route reuse")
+                runtime.storage.retain_for_cleanup()
+                raise
+        runtime = registered
+        self._bind_runtime(runtime)
         if runtime.storage is not None:
             runtime.storage.db.on_library_changed = lambda: PromptServer.instance.send_sync(
                 "astrophoto.library_changed", {})
-            await bind_aggregation_lifecycle(runtime.storage)
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
         bundle_nodes = () if self.processing_bundle is None else self.processing_bundle.node_types()

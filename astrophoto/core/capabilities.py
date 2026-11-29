@@ -1,5 +1,11 @@
 """Report implemented capabilities, never infer availability from directories."""
 
+import logging
+
+from .errors import StorageError
+
+logger = logging.getLogger(__name__)
+
 
 def capabilities(*, node_registered: bool, routes_registered: bool, trusted_local: bool = False) -> dict:
     result = {
@@ -21,8 +27,11 @@ def storage_capabilities(runtime) -> dict:
     if runtime.storage is not None:
         try:
             runtime.storage.db.health()
-        except Exception as exc:
-            reason = getattr(exc, "code", "DATABASE_INVALID")
+        except StorageError as exc:
+            reason = exc.code
+        except Exception:
+            logger.exception("Storage health check failed unexpectedly")
+            reason = "INTERNAL_STORAGE_ERROR"
     ready = reason is None
     domain_reason = reason or ("not_registered" if not runtime.routes_registered else
                                "local_storage_disabled" if not runtime.trusted_local else None)

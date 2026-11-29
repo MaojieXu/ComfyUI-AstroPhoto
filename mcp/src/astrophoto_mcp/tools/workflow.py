@@ -14,6 +14,19 @@ READ = {"readOnlyHint": True, "openWorldHint": False}
 WRITE = {"idempotentHint": True, "openWorldHint": False}
 
 
+def validate_run_receipt(receipt, request_id):
+    expected = str(request_id)
+    state = receipt.get("state")
+    task_id = receipt.get("task_id")
+    if (receipt.get("command_id") != expected or receipt.get("action") != "workflow_run"
+            or state not in ("completed", "rejected", "unconfirmed")
+            or (state == "completed" and task_id != expected)
+            or (task_id is not None and task_id != expected)
+            or (state == "rejected" and (task_id is not None or not isinstance(receipt.get("error"), str)
+                                         or not receipt["error"]))):
+        raise ToolError("INVALID_RESPONSE: invalid workflow submission receipt; check the original host before retrying")
+
+
 def artifacts(task_id, outputs):
     if not isinstance(outputs, dict):
         return []
@@ -22,28 +35,34 @@ def artifacts(task_id, outputs):
         if not isinstance(media, dict):
             continue
         for media_type, entries in media.items():
+            if media_type in {"astrophoto_output", "astrophoto_artifacts"} and not isinstance(entries, list):
+                raise ToolError("INVALID_RESPONSE: ComfyUI returned invalid AstroPhoto outputs")
             if not isinstance(entries, list):
                 continue
             for item in entries:
-                if media_type == "astrophoto_output" and isinstance(item, str):
+                if media_type == "astrophoto_output":
                     try:
                         output_id = str(UUID(item))
-                    except ValueError:
-                        continue
+                    except (ValueError, TypeError, AttributeError):
+                        raise ToolError("INVALID_RESPONSE: ComfyUI returned an invalid AstroPhoto output") from None
                     if output_id != item:
-                        continue
+                        raise ToolError("INVALID_RESPONSE: ComfyUI returned an invalid AstroPhoto output")
                     result.append({"artifact_id": f"{task_id}:{len(result)}", "node_id": node_id,
                                    "media_type": "fits", "output_id": output_id})
                     continue
-                if media_type == "astrophoto_artifacts" and isinstance(item, dict):
+                if media_type == "astrophoto_artifacts":
+                    if not isinstance(item, dict):
+                        raise ToolError("INVALID_RESPONSE: ComfyUI returned an invalid AstroPhoto artifact")
                     try:
                         output_id = str(UUID(item.get("output_id", "")))
                     except (ValueError, TypeError, AttributeError):
-                        continue
-                    if output_id != item.get("output_id") or not isinstance(item.get("media_type"), str):
-                        continue
+                        raise ToolError("INVALID_RESPONSE: ComfyUI returned an invalid AstroPhoto artifact") from None
+                    if (output_id != item.get("output_id") or not isinstance(item.get("media_type"), str)
+                            or type(item.get("cleanup_pending")) is not bool):
+                        raise ToolError("INVALID_RESPONSE: ComfyUI returned an invalid AstroPhoto artifact")
                     result.append({"artifact_id": f"{task_id}:{len(result)}", "node_id": node_id,
-                                   "media_type": item["media_type"], "output_id": output_id})
+                                   "media_type": item["media_type"], "output_id": output_id,
+                                   "cleanup_pending": item["cleanup_pending"]})
                     continue
                 if not isinstance(item, dict):
                     continue
@@ -52,7 +71,7 @@ def artifacts(task_id, outputs):
                         or any(char in filename for char in "/\\:\x00") or not isinstance(folder, str)
                         or any(part in {".", ".."} for part in folder.split("/"))
                         or any(char in folder for char in "\\:\x00") or folder.startswith("/")
-                        or file_type not in {"output", "temp"}):
+                        or file_type not in ("output", "temp")):
                     continue
                 result.append({"artifact_id": f"{task_id}:{len(result)}", "node_id": node_id,
                                "media_type": media_type, "filename": filename, "subfolder": folder, "type": file_type})
@@ -121,6 +140,7 @@ def register_workflow_tools(server, api, dispatch, select):
         """Submit one snapshot of the current main graph. Keep request_id to recover the receipt."""
         result = await action("workflow_run", session_id, request_id, target_id=str(target_id),
                               expected_revision=str(expected_revision))
+        validate_run_receipt(result, request_id)
         return {**result, "request_id": str(request_id)}
 
     @server.tool(annotations=READ)
@@ -137,12 +157,15 @@ def register_workflow_tools(server, api, dispatch, select):
                     raise
             if receipt is None:
                 task_id = request_id
-            elif receipt.get("action") != "workflow_run":
-                raise ToolError("WORKFLOW_REQUEST_UNKNOWN: this request does not submit a workflow")
-            elif receipt["state"] == "rejected":
-                return {**receipt, "request_id": str(request_id)}
             else:
-                task_id = UUID(receipt["task_id"]) if receipt.get("task_id") else request_id
+                if receipt.get("command_id") != str(request_id):
+                    raise ToolError("INVALID_RESPONSE: workflow receipt identifies a different request")
+                if receipt.get("action") != "workflow_run":
+                    raise ToolError("WORKFLOW_REQUEST_UNKNOWN: this request does not submit a workflow")
+                validate_run_receipt(receipt, request_id)
+                if receipt["state"] == "rejected":
+                    return {**receipt, "request_id": str(request_id)}
+                task_id = request_id
         job = await api.native_job(task_id)
         pending_cancelled = (api.instance_key(), task_id) in cancelled_pending_jobs
         if not job and receipt and not receipt.get("task_id"):

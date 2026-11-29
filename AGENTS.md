@@ -1,6 +1,6 @@
 # ComfyUI_AstroPhoto
 
-AstroPhoto 是面向 ComfyUI 的本地优先天文摄影扩展，与独立打包的 MCP 服务在同一仓库开发。V3 节点和 Vue 侧栏已接入宿主，外部 MCP 的画布桥接仍属规划。详见[产品需求](docs/product/requirements.md)和[系统架构](docs/architecture/overview.md)。
+AstroPhoto 是面向 ComfyUI 的本地优先天文摄影扩展，与独立打包的 MCP 服务在同一仓库开发。V3 节点、Vue 侧栏及在线画布桥接已接入宿主。详见[产品需求](docs/product/requirements.md)和[系统架构](docs/architecture/overview.md)。
 
 ## 全局规则 (Global Rules)
 
@@ -10,6 +10,13 @@ AstroPhoto 是面向 ComfyUI 的本地优先天文摄影扩展，与独立打包
 - **数据库直接重构：** 数据库结构变更时，直接修改最新 Schema、初始化脚本及测试数据，不保留历史 Schema，不编写历史数据迁移脚本。必要时重建开发或测试数据库，无需保留旧数据。
 - **彻底替换与清理：** 新实现必须完整替换被废弃的旧实现，同步更新所有调用方、测试、配置及文档，删除所有不再需要的代码。不得为了通过旧测试而保留已废弃的行为。
 - **禁止重复造轮子（技术选型与代码复用）：** 坚持复用优先、自研最后的原则。在实现任何功能前，必须优先检索项目现有代码、已引入的依赖、语言标准库、框架原生能力及成熟的第三方开源方案。已有符合需求的成熟实现时，严禁自行重复实现，不得以减少依赖、提高可控性或假设性的未来需求为由重新造轮子。对于通用基础设施和非核心业务功能，应优先采用成熟、稳定、维护活跃且符合项目技术栈的方案。引入新依赖前应查阅官方文档，确认其功能、适用性及维护状态。仅当现有方案确实无法满足实际需求，或自研具有明确的技术必要性时，才允许自研，并说明理由。若项目已有自研实现，但成熟方案更适合最新设计，应直接替换并删除旧实现，不得保留双轨逻辑或额外兼容层。
+- **契约和责任：** 外部输入在信任边界解析，领域所有者维护业务规则，持久层维护一致性；内部消费者依赖仍然有效的提供方保证。保留独立的安全、并发、算法及可变外部资源校验。禁止以重复校验、无依据的 Fallback、异常吞噬或无意义的多层包装掩盖契约缺陷。只有具备上下文及恢复能力的所有者负责补偿或重试，其他层传播错误并释放自己持有的资源。已提交但回执不明的操作先查询状态，不能当成未执行。
+
+## 文档权威性与维护
+
+同一知识只在其责任位置定义，其他文档可以摘要和引用：[产品需求](docs/product/requirements.md)定义目标行为，[架构职责](docs/architecture/ownership.md)定义模块所有权，[领域](docs/README.md#领域)定义业务不变量，[API](docs/api/README.md)定义跨边界行为，[集成](docs/README.md#集成)定义外部系统责任；机器可读 Schema/模型定义结构，源码呈现实际实现，测试验证其覆盖范围，Feature 保存阶段决策和证据，Skills 保存可复用方法。每份长期文档说明范围、引用及更新条件；长期契约变化须同步其权威文档、实现、消费者及测试。
+
+以用户最新明确决定和已确认需求为设计依据；代码和测试反映现实，历史报告、归档 Feature 和旧测试不自动成为现行设计。发现需求、文档、模型、实现或测试冲突时，先区分现行设计与实际行为，核对证据并修正任务范围内的过时内容；无法确定的契约明确记录，不凭空补造。`docs/` 不保留一次性实施记录、历史方案、测试运行结果或临时待办。
 
 ## 仓库级约束
 
@@ -26,8 +33,8 @@ AstroPhoto 是面向 ComfyUI 的本地优先天文摄影扩展，与独立打包
 | 任务                          | 入口                                                                                            |
 | ----------------------------- | ----------------------------------------------------------------------------------------------- |
 | 当前能力、产品决策与规划      | [需求与范围](docs/product/requirements.md)                                                      |
-| 模块边界、生命周期与数据流    | [系统架构](docs/architecture/overview.md)                                                       |
-| 存储、设备、素材、Siril       | [领域文档](docs/README.md#领域)                                                                 |
+| 模块边界、生命周期与数据流    | [系统架构](docs/architecture/overview.md)、[职责与所有权](docs/architecture/ownership.md)        |
+| 存储、设备、素材、Siril、工作流 | [领域文档](docs/README.md#领域)                                                               |
 | 环境、构建、测试和发布        | [开发与验证](docs/development/setup-and-testing.md)、[双包发布](docs/development/publishing.md) |
 | MCP 契约和业务 Skill          | [MCP](docs/integrations/mcp.md)                                                                 |
 | HTTP 路由、MCP 工具与接口清单 | [接口参考](docs/api/README.md)                                                                  |
@@ -46,13 +53,13 @@ AstroPhoto 是面向 ComfyUI 的本地优先天文摄影扩展，与独立打包
 - Feature 的需求、实施、验证、归档和知识提取使用 [feature-pipeline](.agents/skills/feature-pipeline/SKILL.md)；过程与证据保留在 `.agents/features/`，归档位于 `.agents/features/archive/`。
 - 审查已指定的 Feature 时，按 [feature-pipeline](.agents/skills/feature-pipeline/SKILL.md) 的正式审查流程核对有效需求、开发状态、测试和实际代码。
 - 长期有效的产品、领域、架构及开发契约维护在 `docs/`；按实际任务加载相关文档并对照当前工作树。
-- 可重复开发流程放在 `.agents/skills/`，例如 [ComfyUI 开发参考](.agents/skills/comfyui/SKILL.md)。
+- 可重复开发流程放在 `.agents/skills/`。将业务能力接入节点时使用 [节点开发](.agents/skills/node-develop/SKILL.md)，宿主接口见 [ComfyUI 开发参考](.agents/skills/comfyui/SKILL.md)。
 
 ## 用户可见前端改动
 
-- 节点、控件、面板、菜单、图标、布局、主题、文案、状态反馈或交互发生可见变化时，由主 Agent 按 [comfy-frontend](.agents/skills/comfy-frontend/SKILL.md) 与 [项目设计规范](DESIGN_SYSTEM.md) 负责需求、设计、实现及视觉验收；不得委派前端设计或 UI/UX 复核。纯后端和保持界面行为的重构沿用常规流程。
+- 节点、控件、面板、菜单、图标、布局、主题、文案、状态反馈或交互发生可见变化时，由主 Agent 按 [comfy-frontend](.agents/skills/comfy-frontend/SKILL.md) 与 [前端架构与设计规范](docs/architecture/frontend.md) 负责需求、设计及实现；不得委派前端设计或 UI/UX 复核。真实宿主界面由用户自行预览。纯后端和保持界面行为的重构沿用常规流程。
 - 主 Agent 提交可审阅的设计，用户明确确认具体方案后才修改业务代码；已获明确批准且仍适用的具体方案直接沿用。用户提出修改或技术限制导致已批准设计实质变化时，更新方案并等待确认。普通、不改变获准设计的技术细节自主处理。
-- 主 Agent 对照获准方案检查实际渲染并修正范围内差异，区分真实宿主、模拟环境和源码检查，记录结果与缺口。方案与验收沿用相关 Feature 或专题文档，长期设计规则见 [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)。
+- 主 Agent 按风险完成最小验证并依据用户预览反馈修正范围内差异；区分用户反馈、模拟环境和源码检查，记录结果与缺口，不将未经用户确认的真实宿主界面标记为已验收。方案与验收沿用相关 Feature 或专题文档，长期设计规则见[前端架构](docs/architecture/frontend.md)。
 
 <!-- CODEGRAPH_START -->
 

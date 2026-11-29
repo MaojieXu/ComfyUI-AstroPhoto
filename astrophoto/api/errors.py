@@ -31,7 +31,8 @@ def storage_error_response(exc, request_id, *, equipment=False):
         status = 423
     elif code in {"INSUFFICIENT_DISK_SPACE", "VOLUME_QUOTA_EXCEEDED", "WORKSPACE_QUOTA_EXCEEDED", "NO_AVAILABLE_WORKSPACE"}:
         status = 507
-    elif code in {"STORAGE_INITIALIZATION_FAILED", "STORAGE_UNAVAILABLE", "DATABASE_INVALID", "WAL_UNAVAILABLE"}:
+    elif code in {"STORAGE_INITIALIZATION_FAILED", "STORAGE_UNAVAILABLE", "DATABASE_INVALID", "WAL_UNAVAILABLE",
+                  "IMPORT_SCHEDULING_FAILED", "MIGRATION_SCHEDULING_FAILED"}:
         status = 503
     elif code in {"DEV_SCHEMA_RESET_REQUIRED", "EQUIPMENT_UNAVAILABLE"}:
         status = 503

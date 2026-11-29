@@ -1,4 +1,4 @@
-"""Equipment records and immutable optical train revisions in assets.db."""
+"""Equipment and optical train records in assets.db."""
 
 from sqlalchemy import JSON, CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column

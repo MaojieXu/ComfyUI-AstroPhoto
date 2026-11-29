@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import VueExampleComponent from '../../src/features/drawing/VueExampleComponent.vue'
 import { app, drawStroke, mountOptions } from '../host'
@@ -64,9 +64,32 @@ test('serializes current Canvas pixels into the existing upload contract', async
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array(expectedPng))
 })
 
-test('upload rejection keeps the existing null-image failure contract', async () => {
+test('upload rejection reports the error, preserves the canvas and allows retry', async () => {
+  const notify = vi.fn()
+  Object.assign(app.extensionManager, { toast: { error: notify } })
   const widget: any = { node: {} }
-  mount(VueExampleComponent, { ...mountOptions(), props: { widget } })
+  const wrapper = mount(VueExampleComponent, { ...mountOptions(), props: { widget } })
+  const canvas = wrapper.get('canvas').element as HTMLCanvasElement
+  drawStroke(canvas)
+  const pixels = canvas.toDataURL()
   app.api.fetchApi.mockRejectedValueOnce(new Error('test: disconnected'))
-  expect(await widget.serializeValue(widget.node, 0)).toEqual({ image: null })
+  await expect(widget.serializeValue(widget.node, 0)).rejects.toThrow(en['vue-basic']['upload-error'])
+  await expect.poll(() => wrapper.find('[role=alert]').text()).toBe(en['vue-basic']['upload-error'])
+  expect(notify).toHaveBeenCalledWith(en['vue-basic']['upload-error'], expect.any(Object))
+  expect(canvas.toDataURL()).toBe(pixels)
+  expect(await widget.serializeValue(widget.node, 0)).toEqual({ image: 'threed/drawing.png [temp]' })
+  await expect.poll(() => wrapper.find('[role=alert]').exists()).toBe(false)
+})
+
+test.each([
+  ['HTTP failure', () => new Response(JSON.stringify({ name: 'bad.png' }), { status: 500 })],
+  ['missing name', () => Response.json({})],
+  ['invalid path', () => Response.json({ name: '../bad.png' })],
+  ['invalid JSON', () => new Response('not-json')],
+])('upload %s cannot produce an image reference', async (_scenario, response) => {
+  const widget: any = { node: {} }
+  const wrapper = mount(VueExampleComponent, { ...mountOptions(), props: { widget } })
+  app.api.fetchApi.mockResolvedValueOnce(response())
+  await expect(widget.serializeValue(widget.node, 0)).rejects.toThrow(en['vue-basic']['upload-error'])
+  await expect.poll(() => wrapper.find('[role=alert]').exists()).toBe(true)
 })

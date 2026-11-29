@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
+import Button from '@comfyorg/design-system/button/Button';
 import { requestJson } from '../../api/client';
 import LibraryError from './LibraryError.vue';
 
@@ -31,8 +32,8 @@ async function retry() {
   <div v-if="!done || newBinding" role="status">
     <p v-if="!newBinding">{{ t('assetLibrary.bindingFailed') }}</p>
     <LibraryError v-if="error" :error="error" />
-    <button type="button" :disabled="busy || !masterIds.length" @click="retry">
+    <Button type="button" class="ap-native-button" variant="secondary" size="md" :disabled="busy || !masterIds.length" @click="retry">
       {{ t(newBinding ? 'assetLibrary.bindCalibration' : 'assetLibrary.retryBinding') }}
-    </button>
+    </Button>
   </div>
 </template>

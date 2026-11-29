@@ -14,7 +14,7 @@ uv run astrophoto-mcp --comfy-url http://127.0.0.1:8000
 
 工具按类别逐步发现：`tools/list` 返回 `list_tool_categories`、`list_category_tools`、`call_tool`。通过类别获取业务工具 Schema，再用 `call_tool` 传入工具名和参数；已知业务工具名称仍可直接调用。类别发现不是权限控制，客户端是否使用英文 server instructions 取决于客户端。
 
-本机单用户、直接回环且未开启 CORS 的宿主上，设备、素材和项目工具不要求业务 token 或聊天审批。注销素材保留文件并移除其项目引用与校准绑定；项目删除保留素材和磁盘文件。Storage 受管文件删除与素材注销是不同操作。
+本机单用户、直接回环且未开启 CORS 的宿主上，设备、素材和项目工具不要求业务 token 或聊天审批。素材删除会处理关联与受管文件并保留外部原件；项目删除只移除逻辑结构和引用。完整条件和影响确认见[素材领域](../docs/domains/assets.md)及 [MCP 工具契约](../docs/api/mcp/contracts.md)。
 
 `astrophoto-management` 随 MCP 包交付。支持资源读取的客户端可从 `skill://astrophoto-management/SKILL.md` 读取。需要磁盘上的 Skill 时，请指定客户端的 skills 父目录：
 

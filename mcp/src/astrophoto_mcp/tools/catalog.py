@@ -9,8 +9,9 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field, MISSING
 
-from .catalog_client import DELETE, READ, UNSET, WRITE, CatalogClient, capture_fields, compact, patch, path_of, resource, view
+from .catalog_client import DELETE, READ, UNSET, WRITE, CatalogClient, capture_fields, compact, patch, path_of, resource, subframe_path, validate_summary, view
 from .catalog_models import AssetType, CalibrationState, CaptureParameters, DatedSort, EquipmentBinding, FrameType, Limit, Name, Notes, Path
+from .equipment import key as name_key
 from .projects import register_projects
 from .session_state import get_state, set_state
 from .continuation import load_page, save_page, target_binding as pagination_target_binding
@@ -31,10 +32,16 @@ def public(row):
 
 
 def comparison_view(fields, collection=None, master=None):
-    group_info = public(collection) if collection else {}
-    master_info = public(master) if master else {}
+    if not isinstance(fields, dict) or not fields:
+        raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
+    group_info = public(collection) if collection is not None else {}
+    master_info = public(master) if master is not None else {}
     result = {}
     for key, item in fields.items():
+        if (not isinstance(key, str) or not isinstance(item, dict)
+                or not {'status', 'actual', 'expected'} <= item.keys()
+                or item['status'] not in ('match', 'difference', 'unknown')):
+            raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
         result[key] = {'status': item['status']}
         if key == 'camera_id':
             result[key].update(collection=group_info.get('camera'), master=master_info.get('camera'))
@@ -44,7 +51,7 @@ def comparison_view(fields, collection=None, master=None):
             result[key].update(collection=group_info.get('filter_name') or group_info.get('filter_state'),
                                master=master_info.get('filter_name') or master_info.get('filter_state'))
         else:
-            result[key].update(collection=item.get('actual'), master=item.get('expected'))
+            result[key].update(collection=item['actual'], master=item['expected'])
     return result
 
 
@@ -52,9 +59,12 @@ def named_resource(row):
     return f"{resource(row['asset_type'])}/{row['id']}"
 
 
-async def find_name(client, name, kind=None, *, detail=False):
-    result = await client.page('assets', {'exact_name': name}, None, 20)
+async def find_name(client, name, kind=None, *, detail=False, expected_instance=None):
+    options = {'expected_instance': expected_instance} if expected_instance is not None else {}
+    result = await client.page('assets', {'exact_name': name}, None, 20, **options)
     rows = result['items']
+    for row in rows:
+        validate_summary(row)
     if not rows:
         raise ToolError('NAME_NOT_FOUND: no exact library asset named ' + name + '; use library_list to search')
     if len(rows) != 1 or result['next_cursor']:
@@ -65,17 +75,22 @@ async def find_name(client, name, kind=None, *, detail=False):
     if kind and actual != kind:
         raise ToolError('INVALID_ASSET_TYPE: the named asset has a different type')
     if detail:
-        row = await client.call('GET', named_resource(row))
-        row['asset_type'] = actual
+        listed = row
+        row = await client.call('GET', named_resource(listed), **options)
+        validate_summary(row)
+        if row['id'] != listed['id']:
+            raise ToolError('INVALID_RESPONSE: catalog detail identifies a different asset')
+        if row['asset_type'] != actual or name_key(row['name']) != name_key(listed['name']):
+            raise ToolError('REVISION_CONFLICT: asset changed while loading; query again')
     return row
 
 
-async def linked_masters(client, collection_id):
-    result = await client.call('GET', f'subframe_collection/{collection_id}/bindings')
+async def linked_masters(client, collection_id, expected_instance):
+    result = await client.call('GET', f'subframe_collection/{collection_id}/bindings', expected_instance=expected_instance)
     return [public(row) for row in result['items']]
 
 
-def register_catalog_tools(server: FastMCP, api, equipment_api=None):
+def register_catalog_tools(server: FastMCP, api, equipment_api):
     client = CatalogClient(api, equipment_api)
 
     def target_binding():
@@ -90,23 +105,32 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             raise ToolError('INSTANCE_IDENTITY_UNAVAILABLE: cannot bind deletion confirmation to the host')
         return [str(api.base_url), identity]
 
-    async def subframe(row, file_path, file_name):
+    async def subframe(row, file_path, file_name, expected_instance):
         if bool(file_path) == bool(file_name):
             raise ToolError('INVALID_ARGUMENT: provide exactly one of file_path or file_name')
         route = named_resource(row) + '/files'
-        cursor, matches = None, []
+        cursor, matches, cursors, ids = None, [], set(), set()
         while True:
-            page = await client.page(route, {}, cursor, 100)
-            matches.extend(item for item in page['items'] if (path_of(item) == file_path if file_path else item['file_name'] == file_name))
+            page = await client.page(route, {}, cursor, 100, expected_instance=expected_instance)
+            for item in page['items']:
+                path = subframe_path(item, row['id'])
+                if item['id'] in ids:
+                    raise ToolError('INVALID_RESPONSE: duplicate subframe in paginated response')
+                ids.add(item['id'])
+                if (path == file_path if file_path else item['file_name'] == file_name):
+                    matches.append((item, path))
             cursor = page['next_cursor']
             if cursor is None:
                 break
+            if cursor in cursors:
+                raise ToolError('INVALID_RESPONSE: repeated subframe cursor')
+            cursors.add(cursor)
         if len(matches) != 1:
             if matches:
-                paths = [path_of(item) for item in matches[:20]]
+                paths = [path for _, path in matches[:20]]
                 raise ToolError('AMBIGUOUS_PATH: specify one full file_path: ' + json.dumps(paths, ensure_ascii=False))
             raise ToolError('FILE_NOT_FOUND: use library_list_subframes to inspect registered files')
-        return matches[0]
+        return matches[0][0]
 
     async def confirmation_revision(ctx, confirmation, confirmed, row, member_id=None):
         if not confirmation:
@@ -179,10 +203,11 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         Args:
             name: Unique library asset name.
         """
-        row = await find_name(client, name, detail=True)
+        target = await pagination_target_binding(api)
+        row = await find_name(client, name, detail=True, expected_instance=target[1])
         result = public(row)
         if row['asset_type'] == 'subframe_collection':
-            result['calibration_masters'] = await linked_masters(client, row['id'])
+            result['calibration_masters'] = await linked_masters(client, row['id'], target[1])
         return result
 
     @server.tool(annotations=READ)
@@ -197,15 +222,20 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         if continue_with and limit is not UNSET:
             raise ToolError('CONTINUATION_MISMATCH: do not provide limit with continue_with')
         limit = 50 if limit is UNSET else limit
-        row = await find_name(client, collection_name, 'subframe_collection')
         target = await pagination_target_binding(api)
+        row = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
         identity = {'collection_id': row['id']}
         args, cursor = {'limit': limit}, None
         if continue_with:
             args, cursor = await load_page(ctx, continue_with, 'library_list_subframes', target, identity, {'limit': (limit, 50)})
         limit = args['limit']
         result = await client.page(f"subframe_collection/{row['id']}/files", {}, cursor, limit, expected_instance=target[1])
-        result['items'] = [compact(file_name=item['file_name'], file_path=path_of(item), storage_mode=item.get('storage_mode'), size_bytes=item.get('size_bytes')) for item in result['items']]
+        items = []
+        for item in result['items']:
+            path = subframe_path(item, row['id'])
+            items.append(compact(file_name=item['file_name'], file_path=path,
+                                 storage_mode=item['storage_mode'], size_bytes=item['size_bytes']))
+        result['items'] = items
         return await save_page(ctx, 'library_list_subframes', target, identity, args, result)
 
     @server.tool(annotations=READ)
@@ -235,7 +265,7 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
                              equipment: EquipmentBinding | None = None, frame_type: FrameType | None = None,
                              calibration_state: CalibrationState | None = None, master_type: FrameType | None = None,
                              source_collection_name: Name | None = None, capture: CaptureParameters | None = None) -> dict:
-        """Import one asset; use selected files or folders for one collection, or one file for a single-file asset.
+        """Import one asset. Reference a collection by one folder, or copy files and folders into one managed collection.
 
         Example: asset_type='subframe_collection', name='M31 Light',
         source_paths=['D:/Astro/M31/Light'], frame_type='light'.
@@ -245,7 +275,7 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         Args:
             asset_type: Type of the asset to import.
             name: Unique name for the asset.
-            source_paths: Host file or folder paths; single-file assets require exactly one file.
+            source_paths: Host paths. Reference collections require one folder. Copy collections accept multiple sources. Single-file assets require one file.
             notes: Optional user notes.
             equipment: Equipment group name and the filter used for capture.
             frame_type: Frame type for a subframe collection.
@@ -262,13 +292,15 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             raise ToolError('INVALID_ARGUMENT: master fields require a master frame')
         if not (grouped or master) and capture is not None:
             raise ToolError('INVALID_ARGUMENT: capture fields require a collection or master frame')
+        target = await pagination_target_binding(api)
         config = {'kind': resource(asset_type), 'name': name, **compact(notes=notes)}
         if asset_type in ('master_frame', 'image_result'):
             config['asset_type'] = asset_type
         if master:
-            config['master_type'] = master_type or 'unknown'
+            if master_type is not None:
+                config['master_type'] = master_type
             if source_collection_name:
-                config['source_collection_id'] = (await find_name(client, source_collection_name, 'subframe_collection'))['id']
+                config['source_collection_id'] = (await find_name(client, source_collection_name, 'subframe_collection', expected_instance=target[1]))['id']
         if grouped:
             config.update(frame_type=frame_type or 'unknown', calibration_state=calibration_state or 'unknown')
         if grouped or master:
@@ -277,8 +309,8 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
                 values.setdefault('binning', '1')
             config.update(values)
         if equipment is not None:
-            config.update(await client.optics(equipment))
-        return await client.submit(source_paths, config)
+            config.update(await client.optics(equipment, expected_instance=target[1]))
+        return await client.submit(source_paths, config, expected_instance=target[1])
 
     @server.tool(annotations=READ)
     async def library_import_status(task: str) -> dict:
@@ -292,26 +324,35 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         result = await api.request('GET', 'catalog-import/' + task, result='operation_status')
         receipt = result['receipt']
         phase = result['phase']
-        status = 'partial' if phase == 'completed' and (receipt.get('failed') or receipt.get('skipped')) else ('running' if phase in ('preparing', 'importing', 'publishing', 'planning') else phase)
+        binding_error = receipt.get('binding_error')
+        if binding_error is not None and (not isinstance(binding_error, dict) or not isinstance(binding_error.get('code'), str) or not binding_error['code']):
+            raise ToolError('INVALID_RESPONSE: invalid import binding error')
+        status = 'partial' if phase == 'completed' and (receipt.get('failed') or receipt.get('skipped') or binding_error) else ('running' if phase in ('preparing', 'importing', 'publishing') else phase)
         output = {'task': task, 'status': status, 'phase': phase,
-                  **{k: receipt[k] for k in ('total', 'processed', 'registered', 'copied', 'skipped', 'failed', 'errors') if k in receipt}}
+                  **{k: receipt[k] for k in ('total', 'processed', 'registered', 'copied', 'skipped', 'failed') if k in receipt}}
+        if 'errors' in receipt:
+            output['errors'] = [{'entry': item['entry'], 'code': item['code']} for item in receipt['errors']]
         output['imported'] = receipt.get('registered', 0) + receipt.get('copied', 0)
+        if binding_error is not None:
+            output['binding_error'] = {'code': binding_error['code']}
         if result.get('error'):
-            output['error'] = result['error']
+            output['error'] = {'code': result['error']['code']}
         if receipt.get('catalog_name'):
             output['asset'] = {'name': receipt['catalog_name'], 'asset_type': receipt['asset_type']}
         return output
 
     @server.tool(annotations=WRITE)
     async def library_add_subframes(collection_name: Name, source_paths: Sources) -> dict:
-        """Add selected files or folders to an existing collection without changing its capture parameters.
+        """Add files from one folder to an existing collection without changing its capture parameters.
 
         Args:
             collection_name: Unique name of the existing subframe collection.
-            source_paths: Host file or folder paths to add.
+            source_paths: One host folder containing the subframes to add.
         """
-        row = await find_name(client, collection_name, 'subframe_collection')
-        result = await client.call('POST', f"subframe_collection/{row['id']}/files", body={'sources': source_paths})
+        target = await pagination_target_binding(api)
+        row = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
+        result = await client.call('POST', f"subframe_collection/{row['id']}/files", body={'sources': source_paths},
+                                   expected_instance=target[1], import_receipt=True)
         return {'task': result['task'], 'status': 'queued', 'collection_name': row['name']}
 
     @server.tool(annotations=WRITE)
@@ -336,7 +377,8 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             source_collection_name: Source subframe collection name, or null to clear it.
             capture: Capture fields to update; null clears each individual field.
         """
-        row = await find_name(client, name)
+        target = await pagination_target_binding(api)
+        row = await find_name(client, name, expected_instance=target[1])
         kind = row['asset_type']
         if kind != 'subframe_collection' and (frame_type is not UNSET or calibration_state is not UNSET):
             raise ToolError('INVALID_ARGUMENT: frame and calibration state require a subframe collection')
@@ -345,10 +387,10 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         if kind not in ('master_frame', 'subframe_collection') and capture is not None:
             raise ToolError('INVALID_ARGUMENT: capture requires a collection or master frame')
         changes = {**patch(name=new_name, notes=notes, frame_type=frame_type, calibration_state=calibration_state, master_type=master_type),
-                   **capture_fields(capture), **await client.optics(equipment)}
+                   **capture_fields(capture), **await client.optics(equipment, expected_instance=target[1])}
         if source_collection_name is not UNSET:
-            changes['source_collection_id'] = None if source_collection_name is None else (await find_name(client, source_collection_name, 'subframe_collection'))['id']
-        updated = public(await client.update(named_resource(row), row, changes))
+            changes['source_collection_id'] = None if source_collection_name is None else (await find_name(client, source_collection_name, 'subframe_collection', expected_instance=target[1]))['id']
+        updated = public(await client.update(named_resource(row), row, changes, expected_instance=target[1]))
         supplied = {'name': new_name, 'notes': notes, 'equipment': equipment, 'frame_type': frame_type,
                     'calibration_state': calibration_state, 'master_type': master_type,
                     'source_collection_name': source_collection_name}
@@ -367,15 +409,15 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         Supply the returned confirmation only after the user approves the effects.
         """
         target = await deletion_binding()
-        row = await find_name(client, name)
+        row = await find_name(client, name, expected_instance=target[-1])
         route = named_resource(row)
         member_id = None
         if file_path is not None or file_name is not None:
             if row['asset_type'] != 'subframe_collection':
                 raise ToolError('INVALID_ARGUMENT: file selection requires a subframe collection')
-            member_id = (await subframe(row, file_path, file_name))['id']
+            member_id = (await subframe(row, file_path, file_name, target[-1]))['id']
             route += '/files/' + member_id
-        impact = await client.call('GET', route + '/deletion-impact')
+        impact = await client.call('GET', route + '/deletion-impact', expected_instance=target[-1])
         if target != await deletion_binding():
             raise ToolError('INSTANCE_CHANGED: inspect the deletion impact again')
         revision = impact.pop('impact_revision')
@@ -394,7 +436,7 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             confirmed: True only after explicit user approval of the inspected effects.
         """
         binding = await deletion_binding()
-        row = await find_name(client, name)
+        row = await find_name(client, name, expected_instance=binding[-1])
         impact_revision = await confirmation_revision(ctx, confirmation, confirmed, row)
         if binding != await deletion_binding():
             raise ToolError('INSTANCE_CHANGED: inspect the deletion impact again')
@@ -416,9 +458,9 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             confirmed: True only after explicit user approval of the inspected effects.
         """
         binding = await deletion_binding()
-        row = await find_name(client, collection_name, 'subframe_collection')
+        row = await find_name(client, collection_name, 'subframe_collection', expected_instance=binding[-1])
         route = f"subframe_collection/{row['id']}/files"
-        member = await subframe(row, file_path, file_name)
+        member = await subframe(row, file_path, file_name, binding[-1])
         impact_revision = await confirmation_revision(ctx, confirmation, confirmed, row, member['id'])
         if binding != await deletion_binding():
             raise ToolError('INSTANCE_CHANGED: inspect the deletion impact again')
@@ -446,8 +488,8 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
         query = '' if query is UNSET else query
         sort_by = 'name_asc' if sort_by is UNSET else sort_by
         limit = 50 if limit is UNSET else limit
-        group = await find_name(client, collection_name, 'subframe_collection')
         target = await pagination_target_binding(api)
+        group = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
         identity = {'collection_id': group['id']}
         args = dict(master_type=master_type, query=query, sort_by=sort_by, limit=limit)
         cursor = None
@@ -469,11 +511,12 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             collection_name: Unique subframe collection name.
             master_names: Unique names of calibration master frames to bind.
         """
-        group = await find_name(client, collection_name, 'subframe_collection')
-        masters = [await find_name(client, name, 'master_frame') for name in master_names]
+        target = await pagination_target_binding(api)
+        group = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
+        masters = [await find_name(client, name, 'master_frame', expected_instance=target[1]) for name in master_names]
         if len({row['id'] for row in masters}) != len(masters):
             raise ToolError('INVALID_ARGUMENT: repeated master name')
-        result = await client.call('POST', f"subframe_collection/{group['id']}/bindings", body={'master_ids': [row['id'] for row in masters]})
+        result = await client.call('POST', f"subframe_collection/{group['id']}/bindings", body={'master_ids': [row['id'] for row in masters]}, expected_instance=target[1])
         return {'collection_name': group['name'], 'masters': master_names,
                 'comparison': [{'name': item['name'], 'fields': comparison_view(item['fields'], group, next(row for row in masters if row['name'] == item['name']))} for item in result['items']], 'status': 'bound'}
 
@@ -485,9 +528,10 @@ def register_catalog_tools(server: FastMCP, api, equipment_api=None):
             collection_name: Unique subframe collection name.
             master_name: Unique calibration master frame name.
         """
-        group = await find_name(client, collection_name, 'subframe_collection')
-        master = await find_name(client, master_name, 'master_frame')
-        await client.call('DELETE', f"subframe_collection/{group['id']}/bindings/{master['id']}")
+        target = await pagination_target_binding(api)
+        group = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
+        master = await find_name(client, master_name, 'master_frame', expected_instance=target[1])
+        await client.call('DELETE', f"subframe_collection/{group['id']}/bindings/{master['id']}", expected_instance=target[1])
         return {'collection_name': group['name'], 'master_name': master['name'], 'removed': True}
 
     register_projects(server, client)

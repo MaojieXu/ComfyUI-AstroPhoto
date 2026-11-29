@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+import logging
+import atexit
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Event, Lock
@@ -16,6 +17,7 @@ from ..assets.direct_import import DirectImportService
 from ..assets.imports import AssetImportService
 from ..assets.library import PhotographyLibrary
 from ..assets.managed_rename import recover_managed_renames
+from ..assets.managed_delete import pending_cleanup_count
 from ..assets.service import AssetService
 from .migration import WorkspaceMigrationService
 from .operations import Operations
@@ -30,7 +32,6 @@ from ..database.models import StorageOperation
 from ..equipment.service import EquipmentService
 from ..equipment.trains import OpticalTrainService
 from .cache import CacheManager
-from .aggregation import AggregationRuns
 from .capacity import VolumeCapacity
 from .initializer import (
     CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, acquire_bootstrap_lock, check_data_root,
@@ -39,15 +40,25 @@ from .initializer import (
 )
 from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry
 from .paths import canonicalize_root, checked_path
+from .node_results import NodeResultStore
+
+logger = logging.getLogger(__name__)
 
 
 class StorageRuntime:
-    def __init__(self, root, manifest, database, environ):
+    def __init__(self, root, manifest, database, environ, processing_bundle):
         self.root = root
         self.instance_lock = None
         self.root_lock = None
         self.data_root_receipt = None
         self.closing = Event()
+        self._close_lock = Lock()
+        self._closed = False
+        self._close_started = False
+        self.processing_bundle = processing_bundle
+        self._close_startup_failure = False
+        self._stopped = set()
+        self._cleanup_registered = False
         self.formal_processing = Lock()
         self.db = database
         self.workspaces = WorkspaceRegistry(root, manifest["instance_id"], database)
@@ -55,7 +66,7 @@ class StorageRuntime:
         self.lock_directory_id = (root / "runtime/locks").stat()
         self.capacity = VolumeCapacity(self.workspaces)
         self.cache = CacheManager(self.workspaces)
-        self.aggregation = AggregationRuns(self)
+        self.node_results = NodeResultStore(root)
         self.environ = dict(environ)
         self.operations = Operations(self)
         self.assets = AssetService(self)
@@ -67,7 +78,7 @@ class StorageRuntime:
         self.migrations = WorkspaceMigrationService(self)
 
     @classmethod
-    def initialize(cls, root, environ, *, prepare: Callable[[StorageRuntime], None] | None = None,
+    def initialize(cls, root, environ, *, processing_bundle=None,
                    recover_cache=False, host_temp=None):
         root = canonicalize_root(root)
         check_data_root(root)
@@ -75,38 +86,68 @@ class StorageRuntime:
             raise StorageError("RECOVERY_REQUIRED", "This Data Root is a previous snapshot")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            return cls._initialize(root, environ, prepare, recover_cache, host_temp)
+            return cls._initialize(root, environ, processing_bundle, recover_cache, host_temp)
         except Timeout as exc:
-            raise StorageError("STORAGE_BUSY") from exc
+            error = StorageError("STORAGE_BUSY")
+            if hasattr(exc, "_astrophoto_unclosed_runtime"):
+                error._astrophoto_unclosed_runtime = exc._astrophoto_unclosed_runtime
+            raise error from exc
 
     @classmethod
-    def _initialize(cls, root, environ, prepare, recover_cache, host_temp):
-        with acquire_bootstrap_lock(root):
-            manifest = load_or_create_manifest(root)
-            if not manifest["initialized"]:
-                ensure_data_root(root)
-            settings = load_or_create_settings(root, manifest)
-            database = DatabaseManager(root / DATABASE_FILE)
-            creating = not manifest["initialized"]
-            if creating:
-                discard_bootstrap_scratch(root / "storage" / "Local" / WORKSPACE_MARKER)
-            database.initialize(manifest["instance_id"], creating=creating)
-            service = cls(root, manifest, database, environ)
-            service.workspaces.ensure_default(manifest, settings)
-            service.workspaces.capture_existing_identities(creating=creating)
-            if host_temp is not None:
-                service.cache.use_host_temp(host_temp)
-            if creating:
-                write_json_atomically(root / "config/manifest.json", {**manifest, "initialized": True})
-        if recover_cache and not creating:
-            service.cache.clear_after_session()
-        if prepare is not None:
-            prepare(service)
-        with service.workspaces.lock():
-            recover_managed_renames(service)
-        service.direct_imports.recover()
-        service.operations.recover()
-        return service
+    def _initialize(cls, root, environ, processing_bundle, recover_cache, host_temp):
+        service = None
+        database = None
+        try:
+            with acquire_bootstrap_lock(root):
+                manifest = load_or_create_manifest(root)
+                if not manifest["initialized"]:
+                    ensure_data_root(root)
+                settings = load_or_create_settings(root, manifest)
+                database = DatabaseManager(root / DATABASE_FILE)
+                creating = not manifest["initialized"]
+                if creating:
+                    discard_bootstrap_scratch(root / "storage" / "Local" / WORKSPACE_MARKER)
+                database.initialize(manifest["instance_id"], creating=creating)
+                service = cls(root, manifest, database, environ, processing_bundle)
+                service.workspaces.ensure_default(manifest, settings)
+                service.workspaces.capture_existing_identities(creating=creating)
+                if host_temp is not None:
+                    service.cache.use_host_temp(host_temp)
+                service.cache.initialize_node_cache()
+                if creating:
+                    write_json_atomically(root / "config/manifest.json", {**manifest, "initialized": True})
+            if recover_cache and not creating:
+                service.cache.clear_after_session()
+            service.node_results.recover()
+            if processing_bundle is not None:
+                processing_bundle.initialize_storage(service)
+            with service.workspaces.lock():
+                recover_managed_renames(service)
+            service.direct_imports.recover()
+            service.operations.recover()
+            return service
+        except BaseException as exc:
+            try:
+                if service is not None:
+                    service.close(startup_failure=True)
+                elif database is not None:
+                    database.engine.dispose()
+            except BaseException:
+                logger.exception("Could not clean up partially initialized storage")
+                if service is not None:
+                    service.retain_for_cleanup()
+                    exc._astrophoto_unclosed_runtime = service
+            raise
+
+    def retain_for_cleanup(self):
+        """Keep a failed startup's resources alive and retry cleanup at process exit."""
+        if not self._cleanup_registered:
+            atexit.register(self._cleanup_at_exit)
+            self._cleanup_registered = True
+
+    def _cleanup_at_exit(self):
+        self._cleanup_registered = False
+        self.close()
 
     def _layout_settings(self):
         manifest = load_manifest(self.root)
@@ -244,6 +285,7 @@ class StorageRuntime:
         return {"status": "ready" if healthy else "degraded", "data_root": {"path": str(self.root), "source": source},
                 "database": database, "imports": {**settings["imports"], "revision": settings["revision"]},
                 "default_workspace_id": default_id, "workspaces": workspaces,
+                "pending_deletion_cleanup": pending_cleanup_count(self),
                 "volumes": self.capacity.snapshot(workspaces), "cache": cache,
                 "data_root_receipt": self.data_root_receipt}
 
@@ -251,23 +293,44 @@ class StorageRuntime:
     def cache_path(self):
         return self.cache.active_path(load_storage_settings(self.root))
 
-    def close(self, processing_bundle=None):
-        if self.closing.is_set():
-            return
-        self.closing.set()
-        try:
-            stop_processing = getattr(processing_bundle, "shutdown", None)
-            if stop_processing is not None:
-                stop_processing()
-            self.direct_imports.close()
-            self.operations.close()
+    def close(self, *, startup_failure=False):
+        with self._close_lock:
+            if self._closed:
+                return
+            if not self._close_started:
+                self._close_started = True
+                self._close_startup_failure = startup_failure
+            self.closing.set()
+            first_error = None
+            stops = []
+            if self.processing_bundle is not None:
+                stops.append(("processing bundle", self.processing_bundle.shutdown))
+            stops.extend((("direct imports", self.direct_imports.close),
+                          ("storage operations", lambda: self.operations.close(startup_failure=self._close_startup_failure))))
+            for name, stop in stops:
+                if name in self._stopped:
+                    continue
+                try:
+                    stop()
+                    self._stopped.add(name)
+                except Exception as exc:
+                    if first_error is None:
+                        first_error = exc
+                    else:
+                        logger.exception("Additional failure stopping %s", name)
+            if first_error is not None:
+                # A failed stop cannot prove that the associated files are idle.
+                raise first_error
             with self.formal_processing:
-                self.aggregation.close()
                 self.cache.clear_after_session()
-        finally:
+                self.node_results.recover()
             self.db.engine.dispose()
             if self.root_lock is not None:
                 self.root_lock.release()
             if self.instance_lock is not None:
                 self.instance_lock.release()
+            self._closed = True
+            if self._cleanup_registered:
+                atexit.unregister(self._cleanup_at_exit)
+                self._cleanup_registered = False
 

@@ -1,8 +1,6 @@
 """Filesystem operations confined to previously checked local paths."""
 
-import ctypes
 import errno
-import sys
 import hashlib
 import os
 import shutil
@@ -11,7 +9,7 @@ from pathlib import Path
 
 from ..core.config import sync_directory
 from ..core.errors import StorageError
-from .paths import checked_path, safe_join_workspace
+from .paths import checked_path, rename_noreplace, safe_join_workspace
 
 CHUNK = 8 * 1024**2
 
@@ -100,22 +98,6 @@ def publish_object(staging, destination):
         raise StorageError("INVALID_STORAGE_PATH", "Publication must stay on one volume")
     rename_noreplace(staging, destination)
     sync_directory(destination.parent)
-
-
-def rename_noreplace(source, destination):
-    if os.name == "nt":
-        os.rename(source, destination)
-        return
-    libc = ctypes.CDLL(None, use_errno=True)
-    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
-        result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(destination), 1)
-    elif sys.platform == "darwin":
-        result = libc.renamex_np(os.fsencode(source), os.fsencode(destination), 4)
-    else:
-        raise StorageError("ATOMIC_PUBLISH_UNAVAILABLE")
-    if result != 0:
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), destination)
 
 
 def remove_stage(path):

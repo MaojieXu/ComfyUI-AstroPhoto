@@ -1,5 +1,7 @@
 {
   "assetLibrary": {
+    "deletionCleanupPending": "素材已删除，但清理未完成，请检查存储状态。",
+    "deletionUnconfirmed": "部分文件已删除，素材登记状态未确认。请刷新后检查，再决定是否重试。",
     "deleteMaterial": "删除素材",
     "deletionTitle": "删除「{name}」？",
     "deletionMessage": "将解除 {projects} 个项目引用、{calibration} 个校准关联和 {sources} 个来源关联。",
@@ -145,9 +147,6 @@
     "fileSize": "大小",
     "availability": "可用性",
     "outputId": "正式产物回执 ID",
-    "bulkEdit": "批量编辑",
-    "bulkConfirm": "将已填写的属性应用到 {count} 项素材。",
-    "batchResult": "更新 {count} 项，失败 {failed} 项。",
     "save": "保存",
     "saved": "已保存。",
     "relocate": "重新定位引用",

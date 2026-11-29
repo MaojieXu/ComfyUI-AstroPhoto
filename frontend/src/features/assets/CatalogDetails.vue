@@ -3,7 +3,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import Menu from '@comfyorg/design-system/menu/Menu';
-import { getJson } from '../../api/client';
+import { ApiError, getJson, isRecord } from '../../api/client';
 import { deleteAsset } from './deleteAsset';
 import type { Asset } from '../../api/assets';
 import { fetchStorage } from '../../api/storage';
@@ -17,7 +17,7 @@ import LibraryError from './LibraryError.vue';
 type DetailAsset = Pick<Asset, 'id' | 'catalog_resource' | 'import_group_id'> &
   Partial<Pick<Asset, 'attributes' | 'available' | 'size_bytes'>>;
 const props = defineProps<{ groupId?: string; asset?: DetailAsset }>();
-const emit = defineEmits<{ group: [id: string]; changed: [name: string]; removed: []; source: [] }>();
+const emit = defineEmits<{ group: [id: string]; changed: [name: string]; removed: [cleanupPending: boolean]; source: [] }>();
 const { t } = useI18n();
 const editing = ref(false);
 const editedMaster = ref(false);
@@ -27,7 +27,7 @@ const error = shallowRef<unknown>();
 const busy = ref(false);
 type Location = { id: string; file_name?: string | null; external_path?: string | null; relative_path?: string | null; workspace_id?: string | null };
 type EquipmentSnapshot = { id: string; name: string; equipment_type: string; product_name?: string | null };
-type RecordData = Location & { name: string; revision?: number; equipment_train_id?: string | null; filter_id?: string | null; notes?: string | null; frame_type?: string; calibration_state?: string;
+type RecordData = Location & { name: string; asset_type: 'subframe_collection' | 'video' | 'master_frame' | 'image_result'; revision?: number; equipment_train_id?: string | null; filter_id?: string | null; notes?: string | null; frame_type?: string; calibration_state?: string;
   filter_state?: string; filter_snapshot?: { name?: string; product_name?: string | null } | null;
   equipment_snapshot?: { name?: string; components?: EquipmentSnapshot[] } | null;
   count?: number; [key: string]: unknown };
@@ -37,16 +37,29 @@ const endpoint = computed(() => {
   return kind + '/' + encodeURIComponent(props.asset!.id);
 });
 const { resource, refresh } = useResource(computed(() => {
-  const url = '/astrophoto/v1/catalog/' + endpoint.value;
+  const endpointPath = endpoint.value;
+  const url = '/astrophoto/v1/catalog/' + endpointPath;
+  const kind = endpointPath.split('/')[0];
   const member = props.asset?.import_group_id ? props.asset.id : undefined;
   const group = !!(props.groupId || member);
+  const expectedId = props.groupId || props.asset?.import_group_id || props.asset!.id;
   return async (signal: AbortSignal) => {
-    const [data, storage, frame] = await Promise.all([
-      getJson(url + (group ? '?summary=1&bindings=1' : ''), signal) as Promise<RecordData>,
+    const [raw, storage, rawFrame] = await Promise.all([
+      getJson(url + (group ? '?summary=1&bindings=1' : ''), signal),
       fetchStorage(signal),
-      member ? getJson(url + '/files/' + encodeURIComponent(member), signal) as Promise<Location> : undefined,
+      member ? getJson(url + '/files/' + encodeURIComponent(member), signal) : undefined,
     ]);
-    return { data, storage, frame };
+    if (!isRecord(raw) || raw.id !== expectedId || typeof raw.name !== 'string' || !raw.name ||
+      typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 1 ||
+      (member && (!isRecord(rawFrame) || rawFrame.id !== member)) ||
+      (kind === 'subframe_collection' ? raw.asset_type !== 'subframe_collection'
+      : kind === 'video' ? raw.asset_type !== 'video'
+      : kind === 'calibration_master' ? raw.asset_type !== 'master_frame'
+      : typeof raw.asset_type !== 'string' || !['image_result', 'master_frame'].includes(raw.asset_type)) || (raw.asset_type === 'master_frame' &&
+      (typeof raw.master_type !== 'string' || !['unknown', 'light', 'dark', 'flat', 'bias', 'dark_flat'].includes(raw.master_type)))) {
+      throw new ApiError('schema');
+    }
+    return { data: raw as RecordData, storage, frame: rawFrame as Location | undefined };
   };
 }));
 let refreshPending = false;
@@ -91,7 +104,8 @@ async function remove(record: RecordData) {
   if (busy.value) return;
   busy.value = true; error.value = undefined;
   try {
-    if (await deleteAsset(url, t, record.revision)) emit('removed');
+    const result = await deleteAsset(url, t, record.revision);
+    if (result) emit('removed', result.cleanupPending);
   } catch (cause) { error.value = cause; } finally { busy.value = false; }
 }
 function removeCurrent() {
@@ -116,7 +130,7 @@ function removeCurrent() {
           icon="icon-[lucide--ellipsis]" :aria-label="t('assetLibrary.more')" /></template>
       </Menu>
     </div>
-    <p v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-meta ap-catalog-subtitle">{{ groupId ? t('assetLibrary.importTypes.subframe_collection') : asset?.catalog_resource === 'video' ? t('assetLibrary.importTypes.video') : asset?.attributes?.role === 'master_frame' ? t('assetLibrary.importTypes.master_frame') : asset?.attributes?.role === 'processed' ? t('assetLibrary.importTypes.image_result') : t('assetLibrary.values.unknown') }}<template v-if="groupId"> · {{ t('assetLibrary.values.' + resource.data.data.frame_type, value(resource.data.data.frame_type)) }} · {{ t('assetLibrary.frameCount', { count: resource.data.data.count ?? 0 }) }} · {{ t('assetLibrary.values.' + resource.data.data.calibration_state, value(resource.data.data.calibration_state)) }}</template></p>
+    <p v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-meta ap-catalog-subtitle">{{ t('assetLibrary.importTypes.' + resource.data.data.asset_type) }}<template v-if="groupId"> · {{ t('assetLibrary.values.' + resource.data.data.frame_type, value(resource.data.data.frame_type)) }} · {{ t('assetLibrary.frameCount', { count: resource.data.data.count ?? 0 }) }} · {{ t('assetLibrary.values.' + resource.data.data.calibration_state, value(resource.data.data.calibration_state)) }}</template></p>
     <template v-if="groupId">
       <DetailAccordion :title="t('assetLibrary.equipmentAndFilter')"><dl class="ap-catalog-facts">
         <div><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot?.name) }}</dd></div>
@@ -140,7 +154,7 @@ function removeCurrent() {
       <div v-if="resource.data.data.master_type"><dt>{{ t('assetLibrary.facet.master_type') }}</dt><dd>{{ (resource.data.data.master_type) === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + (resource.data.data.master_type)) }}</dd></div>
       <div v-if="resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as {name?: string}).name) }}</dd></div>
       <div v-if="resource.data.data.source_collection_name"><dt>{{ t('assetLibrary.calibrationSource') }}</dt><dd>{{ value(resource.data.data.source_collection_name) }}</dd></div>
-      <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><button type="button" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</button></dd></div>
+      <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><Button type="button" class="ap-native-button ap-catalog-group-link" variant="link" size="link" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</Button></dd></div>
       <div v-if="resource.data.data.file_name"><dt>{{ t('assetLibrary.originalFileName') }}</dt><dd>{{ resource.data.data.file_name }}</dd></div>
       <div><dt>{{ t('assetLibrary.filePath') }}</dt><dd>{{ filePath(resource.data.frame ?? resource.data.data, resource.data.storage.workspaces) }}</dd></div>
       <div v-if="asset.size_bytes !== undefined"><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ fileSize(asset.size_bytes) }}</dd></div>

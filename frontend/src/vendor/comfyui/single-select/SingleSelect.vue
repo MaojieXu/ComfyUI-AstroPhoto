@@ -51,7 +51,8 @@
           class="icon-[lucide--loader-circle] shrink-0 animate-spin text-muted-foreground"
         />
         <slot v-else name="icon" />
-        <SelectValue :placeholder="label" class="truncate" />
+        <SelectValue v-if="selectedOption" :placeholder="label" class="truncate">{{ selectedOption.name }}</SelectValue>
+        <SelectValue v-else :placeholder="label" class="truncate" />
       </div>
       <div :class="selectDropdownClass">
         <i class="icon-[lucide--chevron-down] text-muted-foreground" />
@@ -109,7 +110,7 @@ import {
   SelectViewport,
   SelectPortal
 } from 'reka-ui'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import {
   selectContentClass,
@@ -152,6 +153,7 @@ const {
 const selectedItem = defineModel<string | number | undefined>({
   required: true
 })
+const selectedOption = computed(() => options.find(option => option.value === selectedItem.value))
 
 const isOpen = ref(false)
 

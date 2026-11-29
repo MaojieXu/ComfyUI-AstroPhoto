@@ -1,6 +1,7 @@
 """Explicit reference and copy imports with persistent per-file checkpoints."""
 
 import os
+import logging
 from hashlib import sha256
 from contextlib import nullcontext
 from pathlib import Path
@@ -16,6 +17,7 @@ from ..database.models import Asset, AssetLocation, StorageOperation
 from .import_groups import create_group, link_frame
 from . import catalog
 from .library_rules import identifier, properties
+from .service import external_registrations
 from ..database.catalog_models import CollectionDirectory, SubframeCollection, Subframe
 from ..storage.initializer import marker_matches
 from ..storage.import_planner import check_destination, disk_name_key, managed_destination, managed_relative_key, validate_managed_path_length
@@ -23,6 +25,7 @@ from ..storage.manager import fingerprint, publish_object, remove_stage, source_
 from ..storage.paths import checked_path, ensure_local_volume, overlaps, safe_join_workspace, system_roots
 
 MAX_FILES = 10000
+logger = logging.getLogger(__name__)
 COUNTS = {"registered": 0, "copied": 0, "skipped": 0, "failed": 0}
 RETRYABLE_FAILURES = {"SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "FILE_COPY_FAILED", "COPY_VERIFY_FAILED"}
 PUBLICATION_CONFLICTS = {"ASSET_NAME_CONFLICT", "REVISION_CONFLICT", "DUPLICATE_ASSET", "OBJECT_CONFLICT"}
@@ -39,6 +42,9 @@ def group_owns_directory(session, workspace, group, relative):
 
 def register_collection_directory(session, workspace, relative, collection):
     directory = relative.rpartition("/")[0]
+    claim = session.scalar(select(CollectionDirectory).where(CollectionDirectory.collection_id == collection))
+    if claim is not None and (claim.workspace_id, claim.relative_key) != (workspace, directory):
+        raise StorageError("OBJECT_CONFLICT", "Subframe group already owns another folder")
     record = session.get(CollectionDirectory, (workspace, directory))
     if record is None:
         session.add(CollectionDirectory(workspace_id=workspace, relative_key=directory, collection_id=collection))
@@ -53,8 +59,12 @@ def source_key(group_id, source):
 def source_exists(session, group_id, source):
     if session.get(LibraryRecord, source_key(group_id, source)):
         return True
-    return session.scalar(select(Subframe.id).join(AssetLocation, AssetLocation.asset_id == Subframe.id).where(
-        Subframe.collection_id == group_id, AssetLocation.external_key == os.path.normcase(source)).limit(1)) is not None
+    group = session.get(SubframeCollection, group_id)
+    path = Path(source)
+    if not group or not group.external_folder or os.path.normcase(group.external_folder) != os.path.normcase(str(path.parent)):
+        return False
+    return session.scalar(select(Asset.id).join(Subframe, Subframe.id == Asset.id).where(
+        Subframe.collection_id == group_id, Asset.name == path.name).limit(1)) is not None
 
 
 class AssetImportService:
@@ -116,21 +126,54 @@ class AssetImportService:
                 raise StorageError("INVALID_SOURCES")
         attrs = catalog.import_attributes(typed) if typed else properties(payload.get("attributes", {}))
         self.runtime.library.validate_import(attrs)
+        grouped = attrs.get("role") == "raw" and attrs.get("file_kind") != "video"
+        external_folder = None
+        managed_folder = None
+        if grouped and mode == "reference":
+            if len(paths) != 1 or not (folder := self.validate_selected_source_path(paths[0])).is_dir():
+                raise StorageError("INVALID_SOURCES", "Select one complete subframe folder")
+            external_folder = str(folder)
+        if append_id:
+            with self.db.session() as session:
+                group = catalog.require(session, SubframeCollection, append_id)
+                if mode == "reference":
+                    if group.external_folder != external_folder:
+                        raise StorageError("INVALID_SOURCES", "Append from the registered subframe folder")
+                else:
+                    claims = list(session.scalars(select(CollectionDirectory).where(CollectionDirectory.collection_id == append_id)))
+                    if group.external_folder or len(claims) != 1:
+                        raise StorageError("INVALID_SOURCES", "Expected an existing managed subframe folder")
+                    target = claims[0].workspace_id
+                    managed_folder = claims[0].relative_key
         if type(payload.get("allow_duplicate", False)) is not bool:
             raise StorageError("INVALID_REQUEST")
         return {"sources": paths, "workspace_id": target,
                 "effective_import_mode": mode, "attributes": attrs,
                 "allow_duplicate": payload.get("allow_duplicate", False),
                 "settings_revision": payload.get("settings_revision"), "catalog": typed,
-                "append_collection_id": append_id}
+                "append_collection_id": append_id, "external_folder": external_folder, "managed_folder": managed_folder}
 
     def _files(self, plan):
         seen = set()
         result = []
+        source_errors = {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE"}
+
+        def scan_error(path, exc):
+            if isinstance(exc, StorageError) and exc.code not in source_errors:
+                raise exc
+            code = exc.code if isinstance(exc, StorageError) else "SOURCE_NOT_FOUND" if isinstance(exc, FileNotFoundError) else "SOURCE_UNREADABLE"
+            result.append({"source": str(path), "error": code})
+            if len(result) > MAX_FILES:
+                raise StorageError("TOO_MANY_FILES")
+
         for value in plan["sources"]:
             try:
                 root = self.validate_selected_source_path(value)
-                candidates = self._walk(root) if root.is_dir() else (root,)
+                if plan["external_folder"]:
+                    candidates = sorted((path for path in root.iterdir() if not path.is_dir()),
+                                        key=lambda path: (path.name.casefold(), path.name))
+                else:
+                    candidates = self._walk(root, on_error=scan_error) if root.is_dir() else (root,)
                 for file in candidates:
                     key = os.path.normcase(str(file))
                     if key in seen and (not plan.get("allow_duplicate") or plan.get("catalog")):
@@ -146,42 +189,72 @@ class AssetImportService:
                                 continue
                         result.append({"id": str(uuid4()), "source": str(source), "stat": fingerprint(source_stat(source))})
                     except StorageError as exc:
-                        result.append({"source": str(file), "error": exc.code})
+                        scan_error(file, exc)
                     if len(result) > MAX_FILES:
                         raise StorageError("TOO_MANY_FILES")
             except StorageError as exc:
-                if exc.code == "TOO_MANY_FILES":
-                    raise
-                result.append({"source": value, "error": exc.code})
-            except OSError:
-                result.append({"source": value, "error": "SOURCE_UNREADABLE"})
+                scan_error(value, exc)
+            except OSError as exc:
+                scan_error(value, exc)
         return result
 
-    def _walk(self, root):
+    def _walk(self, root, *, on_error=None):
         queue = [root]
         visited = 0
         while queue:
             directory = queue.pop()
-            with os.scandir(checked_path(directory)) as entries:
-                for entry in entries:
-                    visited += 1
-                    if visited > 4 * MAX_FILES:
-                        raise StorageError("TOO_MANY_FILES")
-                    path = checked_path(directory) / entry.name
-                    if entry.is_dir(follow_symlinks=False):
+            try:
+                with os.scandir(checked_path(directory)) as entries:
+                    for entry in entries:
+                        visited += 1
+                        if visited > 4 * MAX_FILES:
+                            raise StorageError("TOO_MANY_FILES")
+                        path = checked_path(directory) / entry.name
                         try:
-                            queue.append(self.validate_selected_source_path(path))
+                            is_directory = entry.is_dir(follow_symlinks=False)
+                        except OSError as exc:
+                            if on_error is None:
+                                raise
+                            on_error(path, exc)
                             continue
-                        except StorageError:
-                            pass
-                    yield path
+                        if is_directory:
+                            try:
+                                queue.append(self.validate_selected_source_path(path))
+                                continue
+                            except StorageError as exc:
+                                if on_error is None:
+                                    raise
+                                on_error(path, exc)
+                                continue
+                        yield path
+            except (OSError, StorageError) as exc:
+                if on_error is None or isinstance(exc, StorageError) and exc.code == "TOO_MANY_FILES":
+                    raise
+                on_error(directory, exc)
+
+    def inspect_folder(self, value):
+        root = self.validate_selected_source_path(value)
+        if not root.is_dir():
+            raise StorageError("INVALID_SOURCES")
+        names = []
+        try:
+            for file in self._walk(root):
+                names.append(file.relative_to(root).as_posix())
+                if len(names) > MAX_FILES:
+                    raise StorageError("TOO_MANY_FILES")
+        except FileNotFoundError as exc:
+            raise StorageError("SOURCE_NOT_FOUND") from exc
+        except OSError as exc:
+            raise StorageError("SOURCE_UNREADABLE") from exc
+        return sorted(names, key=lambda name: (name.casefold(), name))
 
     def preview(self, payload):
         plan = self._selection(payload)
         files = self._files(plan)
         total = sum(item["stat"][0] for item in files if "stat" in item)
         target = plan["workspace_id"]
-        if target and "workspace_id" not in payload and "import_mode_override" not in payload:
+        if target and not plan["append_collection_id"] and "workspace_id" not in payload and (
+                "import_mode_override" not in payload or plan["attributes"].get("role") == "raw"):
             target = self.runtime.capacity.select_workspace(total)
             plan["workspace_id"] = target
         free = None
@@ -208,12 +281,22 @@ class AssetImportService:
                 "failed": sum("error" in item for item in files), "originals_retained": True,
                 **({"calibration": plan["catalog"]["comparison"]} if plan["catalog"] else {})}
 
-    def import_assets(self, payload):
+    def import_assets(self, payload, *, short_task=False):
         key = payload["idempotency_key"]
         with self.registry.lock():
             existing = self.ops.find("import", key, payload)
             if existing is not None:
                 operation = existing
+                if short_task:
+                    task = "IMP-" + operation.id.replace("-", "")[:8].upper()
+                    try:
+                        alias_id = self.ops.resolve_catalog_task(task)
+                    except StorageError as exc:
+                        if exc.code != "OPERATION_NOT_FOUND":
+                            raise
+                        raise StorageError("RECOVERY_REQUIRED", "Import task reference is missing") from exc
+                    if alias_id != operation.id:
+                        raise StorageError("RECOVERY_REQUIRED", "Import task reference points to another operation")
             else:
                 plan = self._selection(payload)
                 if "settings_revision" in payload:
@@ -227,13 +310,14 @@ class AssetImportService:
                         plan["files"] = [{**item, "id": str(uuid4())} if "stat" in item else item
                                          for item in preview.data["files"]]
                         if typed := plan["catalog"]:
-                            previous = preview.data.get("catalog") or {}
-                            if ({key: value for key, value in typed.items() if key != "comparison"} !=
+                            previous = preview.data["catalog"]
+                            if (previous is None or
+                                    {key: value for key, value in typed.items() if key != "comparison"} !=
                                     {key: value for key, value in previous.items() if key != "comparison"}):
                                 raise StorageError("REVISION_CONFLICT")
                             plan["allow_duplicate"] = True
                         if plan["effective_import_mode"] == "copy" and "workspace_id" not in payload:
-                            plan["workspace_id"] = preview.data.get("workspace_id", plan["workspace_id"])
+                            plan["workspace_id"] = preview.data["workspace_id"]
                     if not any("stat" in item for item in plan["files"]):
                         raise StorageError("DUPLICATE_ASSET" if any(item.get("duplicate") for item in plan["files"]) else "INVALID_SOURCES")
                 attrs = plan["attributes"]
@@ -247,12 +331,28 @@ class AssetImportService:
                             for index, item in enumerate(plan["files"]):
                                 item["import_index"] = index
                 if plan["workspace_id"]:
+                    if ("files" not in plan and not plan["append_collection_id"] and "workspace_id" not in payload
+                            and (attrs.get("role") == "raw" or "import_mode_override" not in payload)):
+                        plan["files"] = self._files(plan)
+                        total = sum(item["stat"][0] for item in plan["files"] if "stat" in item)
+                        plan["workspace_id"] = self.runtime.capacity.select_workspace(total)
                     root = self.registry.require(plan["workspace_id"])
                     if "files" in plan:
                         total = sum(item["stat"][0] for item in plan["files"] if "stat" in item)
                         self.runtime.capacity.check(root, total)
-                operation = self.ops.create("import", key, payload, plan)
-        self.ops.submit(operation.id)
+                operation = self.ops.create("import", key, payload, plan, short_task=short_task)
+        try:
+            self.ops.submit(operation.id)
+        except RuntimeError as exc:
+            logger.exception("Could not schedule import operation %s", operation.id)
+            try:
+                self.ops.advance(operation.id, error="IMPORT_SCHEDULING_FAILED")
+            except Exception:
+                logger.exception("Could not record scheduling failure for import operation %s", operation.id)
+            details = {"operation_id": operation.id}
+            if short_task:
+                details["task"] = "IMP-" + operation.id.replace("-", "")[:8].upper()
+            raise StorageError("IMPORT_SCHEDULING_FAILED", "Import recorded but could not be scheduled", details=details) from exc
         return operation.id
 
     @staticmethod
@@ -343,6 +443,8 @@ class AssetImportService:
                 material_name = group_name or first_name or name
             try:
                 key = managed_relative_key(name, plan["attributes"], material_name)
+                if plan.get("managed_folder"):
+                    key = f'{plan["managed_folder"]}/{name}'
                 destination = managed_destination(root, key)
                 if disk_name_key(key) in seen:
                     raise StorageError("OBJECT_CONFLICT")
@@ -353,7 +455,7 @@ class AssetImportService:
                 elif preflight:
                     check_destination(destination)
             except StorageError as exc:
-                if preflight:
+                if preflight or exc.code not in {"INVALID_MANAGED_NAME", "MANAGED_PATH_TOO_LONG", "OBJECT_CONFLICT"}:
                     raise
                 item["error"] = exc.code
                 item.pop("stat")
@@ -413,6 +515,8 @@ class AssetImportService:
 
             with self.db.session(transaction="write") as session:
                 row = session.get(SubframeCollection, plan["group_id"])
+                if row is None and receipt["registered"] + receipt["copied"]:
+                    raise StorageError("RECOVERY_REQUIRED", "Imported subframe collection is missing")
                 if row:
                     receipt = {**receipt, "collection_id": row.id,
                                "binding_error": catalog.finish_bindings(session, row, typed)}
@@ -479,7 +583,6 @@ class AssetImportService:
         size, mtime, *_ = item.get("published_stat", item["stat"])
         session.add(Asset(id=item["id"], name=name, size_bytes=size, mtime_ns=mtime))
         session.flush()
-        session.add(AssetLocation(id=item["id"], asset_id=item["id"], **location))
         if group_id := plan.get("group_id"):
             if plan.get("append_collection_id"):
                 from sqlalchemy import func
@@ -494,7 +597,8 @@ class AssetImportService:
             source_id = source_key(group_id, item["source"])
             if source_exists(session, group_id, item["source"]):
                 raise StorageError("DUPLICATE_ASSET")
-            session.add(LibraryRecord(id=source_id, kind="catalog_source", data={"asset_id": item["id"]}))
+            if not plan["external_folder"]:
+                session.add(LibraryRecord(id=source_id, kind="catalog_source", data={"asset_id": item["id"]}))
         attrs = plan.get("attributes", {})
         if typed := plan.get("catalog"):
             row = catalog.publish(session, item["id"], typed, plan.get("group_id"), item.get("import_index", 0))
@@ -503,6 +607,12 @@ class AssetImportService:
             row = catalog.publish_unclassified_subframe(session, item["id"], group_record, item["import_index"])
         if group_id and location["storage_mode"] == "managed":
             register_collection_directory(session, location["workspace_id"], location["relative_key"], row.id)
+        if plan["external_folder"]:
+            if row.external_folder not in (None, plan["external_folder"]):
+                raise StorageError("INVALID_SOURCES", "Subframe folder changed")
+            row.external_folder = plan["external_folder"]
+            location = {"storage_mode": "external_reference", "external_collection_id": row.id}
+        session.add(AssetLocation(id=item["id"], asset_id=item["id"], **location))
         self.runtime.library.finish_import(session, item["id"], attrs)
 
     def import_reference(self, operation_id, item, plan, receipt):
@@ -511,10 +621,12 @@ class AssetImportService:
             if fingerprint(source_stat(source)) != item["stat"]:
                 raise StorageError("SOURCE_CHANGED")
         except StorageError as exc:
+            if exc.code not in {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "SOURCE_CHANGED"}:
+                raise
             return self._record(operation_id, receipt, "failed", exc.code)
         key = os.path.normcase(str(source))
         with self.registry.lock(), self.db.session() as session:
-            prior = session.scalar(select(AssetLocation).where(AssetLocation.external_key == key).limit(1))
+            prior = None if plan["external_folder"] else next(external_registrations(session, source), None)
             if prior and not plan.get("allow_duplicate"):
                 asset = session.get(Asset, prior.asset_id)
                 if [asset.size_bytes, asset.mtime_ns] != item["stat"][:2]:
@@ -542,6 +654,9 @@ class AssetImportService:
                 remove_stage(temporary)
                 if exc.code == "OPERATION_CANCELLED":
                     return receipt
+                if exc.code not in {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE",
+                                    "SOURCE_CHANGED", "FILE_COPY_FAILED", "COPY_VERIFY_FAILED"}:
+                    raise
                 return self._record(operation_id, receipt, "failed", exc.code)
             try:
                 with self.db.session() as session:
@@ -549,6 +664,8 @@ class AssetImportService:
                 check_destination(destination, allow_directory=owned)
             except StorageError as exc:
                 remove_stage(temporary)
+                if exc.code != "OBJECT_CONFLICT":
+                    raise
                 return self._record(operation_id, receipt, "failed", exc.code)
             receipt = {**receipt, "_staged": fingerprint(source_stat(temporary))}
             self.ops.advance(operation_id, phase="publishing", receipt=receipt, error=None)

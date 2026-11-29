@@ -5,7 +5,7 @@ import logging
 from time import time_ns
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from filelock import FileLock, Timeout
 from sqlalchemy import case, func, literal, or_, select, union_all
@@ -39,15 +39,24 @@ class Operations:
                 raise StorageError("IDEMPOTENCY_CONFLICT")
             return operation
 
-    def create(self, kind, key, request, plan):
-        with self.db.session() as session:
+    def create(self, kind, key, request, plan, *, short_task=False):
+        with self.db.session(transaction="write") as session:
             if session.scalar(select(func.count()).select_from(StorageOperation).where(
                 StorageOperation.phase.not_in(TERMINAL)
             )) >= 16:
                 raise StorageError("STORAGE_BUSY")
-            operation = StorageOperation(id=str(uuid4()), kind=kind, key=key, phase="queued",
+            for _ in range(32):
+                operation_id = str(uuid4())
+                task = "IMP-" + operation_id.replace("-", "")[:8].upper()
+                if not short_task or session.get(LibraryRecord, task) is None:
+                    break
+            else:
+                raise StorageError("STORAGE_BUSY")
+            operation = StorageOperation(id=operation_id, kind=kind, key=key, phase="queued",
                                          request=request, plan=plan, receipt={}, created_ns=time_ns())
             session.add(operation)
+            if short_task:
+                session.add(LibraryRecord(id=task, kind="catalog_task", data={"operation_id": operation_id}))
         return operation
 
     def get(self, operation_id, kind=None):
@@ -56,6 +65,24 @@ class Operations:
             if operation is None or kind is not None and operation.kind != kind:
                 raise StorageError("OPERATION_NOT_FOUND")
             return operation
+
+    def resolve_catalog_task(self, task):
+        with self.db.session() as session:
+            alias = session.get(LibraryRecord, task)
+            if alias is None or alias.kind != "catalog_task":
+                raise StorageError("OPERATION_NOT_FOUND")
+            operation_id = alias.data.get("operation_id") if isinstance(alias.data, dict) else None
+            try:
+                if not isinstance(operation_id, str) or str(UUID(operation_id)) != operation_id:
+                    raise ValueError()
+            except ValueError as exc:
+                raise StorageError("RECOVERY_REQUIRED", "Invalid import task reference") from exc
+            if task != "IMP-" + operation_id.replace("-", "")[:8].upper():
+                raise StorageError("RECOVERY_REQUIRED", "Import task reference does not match operation")
+            operation = session.get(StorageOperation, operation_id)
+            if operation is None or operation.kind != "import":
+                raise StorageError("RECOVERY_REQUIRED", "Import task operation is missing or invalid")
+            return operation_id
 
     def status(self, operation_id, kind):
         row = self.get(operation_id, kind)
@@ -102,14 +129,26 @@ class Operations:
                 job = session.get(LibraryRecord, task.id).data
                 receipt = {"direct_import": True, "processed": job["copied"],
                            "copied": job["copied"], "total": job["total"]}
+                binding_error = job.get("binding_error")
+                if binding_error is not None:
+                    if not isinstance(binding_error, dict) or not isinstance(binding_error.get("code"), str):
+                        raise StorageError("RECOVERY_REQUIRED", "Direct import has an invalid binding error")
+                    receipt["binding_error"] = {"code": binding_error["code"]}
                 index = LibraryRecord.data["index"].as_integer()
+                errors = session.execute(select(index, LibraryRecord.data["error"].as_string(),
+                                                func.json_type(LibraryRecord.data, "$.index"),
+                                                func.json_type(LibraryRecord.data, "$.error")).where(
+                    LibraryRecord.kind == "direct_import_entry",
+                    LibraryRecord.data["job_id"].as_string() == task.id,
+                    LibraryRecord.data["status"].as_string() == "failed",
+                ).order_by(index).limit(100)).all()
+                if (errors and job["copied"] >= job["total"] or
+                        any(index_type != "integer" or type(offset) is not int or not 0 <= offset < job["total"]
+                            or error_type != "text" or not isinstance(code, str) or not code
+                            for offset, code, index_type, error_type in errors)):
+                    raise StorageError("RECOVERY_REQUIRED", "Direct import has an invalid failed entry")
                 if job["copied"] < job["total"]:
-                    errors = session.execute(select(index, LibraryRecord.data["error"].as_string()).where(
-                        LibraryRecord.kind == "direct_import_entry",
-                        LibraryRecord.data["job_id"].as_string() == task.id,
-                        LibraryRecord.data["status"].as_string() == "failed",
-                    ).order_by(index).limit(100))
-                    receipt["errors"] = [{"entry": offset + 1, "code": code} for offset, code in errors if code]
+                    receipt["errors"] = [{"entry": offset + 1, "code": code} for offset, code, _, _ in errors]
                 results.append({"operation_id": task.id, "kind": "import", "phase": task.phase,
                                 "effective_import_mode": "copy", "error": None, "receipt": receipt})
         return results
@@ -126,7 +165,10 @@ class Operations:
             raise StorageError("STORAGE_BUSY")
         if row.phase not in TERMINAL and row.phase != "committed":
             self.advance(operation_id, cancel_requested=True)
-            self.submit(operation_id)
+            if row.kind == "migration":
+                self.runtime.migrations.schedule(row)
+            else:
+                self.submit(operation_id)
         return self.status(operation_id, kind)
 
     def retry(self, operation_id, kind):
@@ -135,7 +177,10 @@ class Operations:
             self._recover_import(row)
         elif row.phase not in TERMINAL:
             self.advance(operation_id, error=None)
-            self.submit(operation_id, retry=True)
+            if row.kind == "migration":
+                self.runtime.migrations.schedule(row, retry=True)
+            else:
+                self.submit(operation_id, retry=True)
         return self.status(operation_id, kind)
 
     def checkpoint(self, operation_id):
@@ -171,7 +216,11 @@ class Operations:
                     StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True)))))
         for operation in operations:
             if operation.kind == "migration":
-                self.submit(operation.id)
+                try:
+                    self.runtime.migrations.schedule(operation)
+                except StorageError as exc:
+                    if exc.code != "MIGRATION_SCHEDULING_FAILED":
+                        raise
                 continue
             self._recover_import(operation)
 
@@ -183,13 +232,26 @@ class Operations:
                          receipt={**operation.receipt, "cleanup_pending": True})
             logger.warning("Interrupted import %s requires cleanup: %s", operation.id, exc)
 
-    def close(self):
-        with self.db.session() as session:
-            rows = session.scalars(select(StorageOperation).where(
-                StorageOperation.kind == "import", StorageOperation.phase.not_in(TERMINAL)))
-            for row in rows:
-                row.cancel_requested = True
-        self.pool.shutdown()
+    def close(self, *, startup_failure=False):
+        if startup_failure:
+            # Startup has not accepted requests. Keep durable pending imports
+            # intact; only drain work already running during recovery.
+            self.pool.shutdown(cancel_futures=True)
+            return
+        try:
+            with self.db.session() as session:
+                rows = session.scalars(select(StorageOperation).where(
+                    StorageOperation.kind == "import", StorageOperation.phase.not_in(TERMINAL)))
+                for row in rows:
+                    row.cancel_requested = True
+        except BaseException:
+            try:
+                self.pool.shutdown()
+            except BaseException:
+                logger.exception("Could not stop storage workers after cancellation failed")
+            raise
+        else:
+            self.pool.shutdown()
         with self.db.session() as session:
             unfinished = list(session.scalars(select(StorageOperation).where(
                 StorageOperation.kind == "import", StorageOperation.phase.not_in(TERMINAL))))

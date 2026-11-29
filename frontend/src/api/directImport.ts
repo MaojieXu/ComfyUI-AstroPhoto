@@ -1,5 +1,5 @@
 import { app } from '../host/comfy';
-import { ApiError, getJson, isRecord, requestJson } from './client';
+import { ApiError, getJson, httpError, isRecord, requestJson } from './client';
 import type { ImportPreview } from './assets';
 
 const base = '/astrophoto/v1/library/direct-imports';
@@ -11,7 +11,7 @@ export type DirectEntry = {
 };
 export type DirectJob = {
   id: string; phase: 'paused' | 'importing' | 'completed' | 'cancelled'; group_id: string | null; entries: DirectEntry[];
-  binding_error?: { master_ids: string[] } | null;
+  binding_error: { code: string; master_ids: string[] } | null;
 };
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 const path = (id: string) => base + '/' + encodeURIComponent(id);
@@ -25,23 +25,31 @@ export async function previewDirectImport(fields: Record<string, unknown>, signa
   return data as DirectPreview;
 }
 
-function job(data: unknown): DirectJob {
-  if (!isRecord(data) || typeof data.id !== 'string' || !['paused', 'importing', 'completed', 'cancelled'].includes(String(data.phase)) ||
+function job(data: unknown, expectedId: string): DirectJob {
+  if (!isRecord(data) || data.id !== expectedId || typeof data.phase !== 'string' ||
+      !['paused', 'importing', 'completed', 'cancelled'].includes(data.phase) ||
+      !(data.group_id === null || typeof data.group_id === 'string') ||
+      !(data.binding_error === null || (isRecord(data.binding_error) && typeof data.binding_error.code === 'string' &&
+        Array.isArray(data.binding_error.master_ids) && data.binding_error.master_ids.every(id => typeof id === 'string'))) ||
       !Array.isArray(data.entries) || !data.entries.every(entry => isRecord(entry) &&
         typeof entry.id === 'string' && count(entry.index) && typeof entry.name === 'string' && count(entry.size_bytes) &&
         typeof entry.workspace_id === 'string' && typeof entry.lane === 'string' &&
-        ['copied', 'failed', 'pending'].includes(String(entry.status))))
+        (entry.last_modified_ms === undefined || Number.isSafeInteger(entry.last_modified_ms)) &&
+        typeof entry.status === 'string' && ['copied', 'failed', 'pending'].includes(entry.status) &&
+        (entry.status === 'failed' ? typeof entry.error === 'string' : entry.error === null)) ||
+      new Set(data.entries.map(entry => entry.id)).size !== data.entries.length ||
+      new Set(data.entries.map(entry => entry.index)).size !== data.entries.length)
     throw new ApiError('schema');
   return data as DirectJob;
 }
 export async function startDirectImport(ticket: ImportTicket, signal: AbortSignal) {
-  return job(await requestJson(base, 'POST', ticket, signal, 60000));
+  return job(await requestJson(base, 'POST', ticket, signal, 60000), ticket.preview_id);
 }
 export async function readDirectImport(id: string, signal: AbortSignal) {
-  return job(await getJson(path(id), signal, 'no-store'));
+  return job(await getJson(path(id), signal, 'no-store'), id);
 }
 export async function cancelDirectImport(id: string, signal: AbortSignal) {
-  return job(await requestJson(path(id), 'DELETE', undefined, signal, null));
+  return job(await requestJson(path(id), 'DELETE', undefined, signal, null), id);
 }
 export async function writeDirectFile(id: string, entry: DirectEntry, file: File, workspace: string, signal: AbortSignal) {
   const query = workspace === entry.workspace_id ? '' : '?workspace_id=' + encodeURIComponent(workspace);
@@ -54,8 +62,13 @@ export async function writeDirectFile(id: string, entry: DirectEntry, file: File
     if (signal.aborted) throw reason;
     throw new ApiError('network');
   }
+  if (!response.ok) {
+    const error = await httpError(response);
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    throw error;
+  }
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(isRecord(data?.error) && typeof data.error.code === 'string' ? data.error.code : 'http', response.status);
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
   if (!isRecord(data) || data.id !== entry.id || data.status !== 'copied' || typeof data.workspace_id !== 'string')
     throw new ApiError('schema');
   return data.workspace_id;

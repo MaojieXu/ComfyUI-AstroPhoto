@@ -1,5 +1,6 @@
 import { defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
+import Button from '@comfyorg/design-system/button/Button';
 import { modules, type ModuleId, capabilityFor } from './moduleRegistry';
 import type { AstroStatus } from '../../api/status';
 import type { Resource } from '../../shared/useResource';
@@ -88,9 +89,9 @@ export const SettingsPage = defineComponent(
                                             )}
                                     </p>
                                 )}
-                                <button type="button" onClick={refresh}>
+                                <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: refresh }}>
                                     {t('actions.refresh')}
-                                </button>
+                                </Button>
                             </div>
                         ))}
                     {selected && selected !== 'equipment' && (
@@ -142,7 +143,7 @@ export const SettingsPage = defineComponent(
                                 )}
                             {selected === 'system' && (
                                 <>
-                                    <button onClick={refresh}>{t('actions.refresh')}</button>
+                                    <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: refresh }}>{t('actions.refresh')}</Button>
                                     {status.state === 'error' && (
                                         <Feedback error={status.error} retry={refresh} />
                                     )}

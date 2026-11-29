@@ -1,6 +1,7 @@
 import { defineComponent, h, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { BackButton } from '../../shared/BackButton';
+import Switch from '@comfyorg/design-system/switch/Switch';
 import type { FrontendBundle } from '../../bundles/types';
 import './software.css';
 
@@ -50,7 +51,7 @@ export const SoftwarePage = defineComponent(
                             }}
                         >
                             <span class="ap-software-item-icon" aria-hidden="true">
-                                ▣
+                                <i class="icon-[lucide--app-window]" />
                             </span>
                             <span class="ap-software-item-copy">
                                 <strong>PixInsight</strong>
@@ -61,18 +62,14 @@ export const SoftwarePage = defineComponent(
                                 </small>
                             </span>
                         </button>
-                        <label class="ap-software-switch">
+                        <div class="ap-software-switch">
                             <span class="ap-software-switch-label">{t('software.enabled')}</span>
-                            <input
-                                type="checkbox"
-                                role="switch"
+                            <Switch
+                                class="ap-native-button"
                                 aria-label={t('software.enableNamed', { name: 'PixInsight' })}
                                 disabled
                             />
-                            <span class="ap-software-switch-track" aria-hidden="true">
-                                <span />
-                            </span>
-                        </label>
+                        </div>
                     </div>
                 </div>
             );

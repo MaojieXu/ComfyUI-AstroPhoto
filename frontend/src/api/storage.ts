@@ -13,6 +13,7 @@ export type Volume = {
 };
 export type Storage = {
   status: 'ready' | 'degraded'; data_root: { path: string; source: string }; database: { assets: string };
+  pending_deletion_cleanup: number;
   imports: { default_mode: Mode; revision: number }; default_workspace_id: string; workspaces: Workspace[];
   cache: { path: string; status: string; max_size_gb: number; used_bytes: number | null; session_managed?: boolean };
   capabilities: { write: boolean; import: boolean }; operations: Operation[];
@@ -25,26 +26,46 @@ export type Receipt = Operation & {
   receipt: Record<string, unknown>;
 };
 const prefix = '/astrophoto/v1';
+export type DirectoryListing = { path: string | null; parent: string | null;
+  directories: { name: string; path: string }[]; files: { name: string; path: string }[] };
+
+export async function browseDirectory(path: string | null, includeFiles: boolean, signal: AbortSignal): Promise<DirectoryListing> {
+  const params = new URLSearchParams();
+  if (includeFiles) params.set('files', '1');
+  if (path !== null) params.set('path', path);
+  const query = params.toString();
+  const data = await requestJson(prefix + '/storage/directories' + (query ? '?' + query : ''), 'GET', undefined, signal);
+  const validEntries = (value: unknown): value is { name: string; path: string }[] => Array.isArray(value) && value.every(item =>
+    isRecord(item) && typeof item.name === 'string' && typeof item.path === 'string');
+  if (!isRecord(data) || !(data.path === null || typeof data.path === 'string') ||
+      (path === null) !== (data.path === null) || !(data.parent === null || typeof data.parent === 'string') ||
+      !validEntries(data.directories) || (includeFiles && (data.path === null
+        ? data.files !== undefined && !validEntries(data.files) : !validEntries(data.files)))) throw new ApiError('schema');
+  return { path: data.path as string | null, parent: data.parent as string | null,
+    directories: data.directories, files: includeFiles && Array.isArray(data.files) ? data.files : [] };
+}
 const mode = (value: unknown): value is Mode => value === 'reference' || value === 'copy';
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const nonnegativeInteger = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
+const phases = ['queued', 'preparing', 'copying', 'verifying', 'publishing', 'importing', 'paused', 'committed', 'completed', 'failed', 'cancelled'];
 const bytes = (value: unknown) => value === null || count(value);
 const strings = (object: Record<string, unknown>, keys: string[]) => keys.every(key => typeof object[key] === 'string');
 
 function operation(value: unknown): value is Operation {
-  return isRecord(value) && strings(value, ['operation_id', 'phase']) &&
+  return isRecord(value) && strings(value, ['operation_id', 'phase']) && typeof value.phase === 'string' && phases.includes(value.phase) &&
     (value.kind === 'migration' || value.kind === 'import');
 }
 
 export async function fetchStorage(signal?: AbortSignal): Promise<Storage> {
   const data = await requestJson(prefix + '/storage', 'GET', undefined, signal);
   if (isRecord(data) && typeof data.reason === 'string') throw new ApiError(data.reason);
-  if (!isRecord(data) || !['ready', 'degraded'].includes(String(data.status)) ||
+  if (!isRecord(data) || typeof data.status !== 'string' || !['ready', 'degraded'].includes(data.status) ||
     !isRecord(data.data_root) || !strings(data.data_root, ['path', 'source']) ||
-    !isRecord(data.database) || !strings(data.database, ['assets']) ||
-    !isRecord(data.imports) || !mode(data.imports.default_mode) || !count(data.imports.revision) ||
+    !isRecord(data.database) || !strings(data.database, ['assets']) || !nonnegativeInteger(data.pending_deletion_cleanup) ||
+    !isRecord(data.imports) || !mode(data.imports.default_mode) || !nonnegativeInteger(data.imports.revision) ||
     typeof data.default_workspace_id !== 'string' || !Array.isArray(data.workspaces) ||
     !data.workspaces.every(ws => isRecord(ws) && strings(ws, ['id', 'name', 'root_path', 'status']) &&
-      typeof ws.enabled === 'boolean' && typeof ws.is_default === 'boolean' && count(ws.revision) && bytes(ws.free_bytes)) ||
+      typeof ws.enabled === 'boolean' && typeof ws.is_default === 'boolean' && nonnegativeInteger(ws.revision) && bytes(ws.free_bytes)) ||
     !isRecord(data.cache) || !strings(data.cache, ['path', 'status']) || !count(data.cache.max_size_gb) || !bytes(data.cache.used_bytes) ||
     !isRecord(data.capabilities) || typeof data.capabilities.write !== 'boolean' || typeof data.capabilities.import !== 'boolean' ||
     !Array.isArray(data.operations) || !data.operations.every(operation)) throw new ApiError('schema');
@@ -71,15 +92,18 @@ export function operationPath(job: Operation) {
 
 function validReceipt(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
-  if (!['processed', 'total', 'registered', 'copied', 'failed', 'skipped', 'retryable'].every(key => !(key in value) || count(value[key]))) return false;
+  if (!['processed', 'total', 'registered', 'copied', 'failed', 'skipped', 'retryable'].every(key => !(key in value) || nonnegativeInteger(value[key]))) return false;
+  if (value.binding_error !== undefined && value.binding_error !== null &&
+      (!isRecord(value.binding_error) || typeof value.binding_error.code !== 'string' || !value.binding_error.code)) return false;
   return value.errors === undefined || Array.isArray(value.errors) &&
-    value.errors.every(error => isRecord(error) && count(error.entry) && typeof error.code === 'string');
+    value.errors.every(error => isRecord(error) && nonnegativeInteger(error.entry) && error.entry > 0 &&
+      typeof error.code === 'string' && !!error.code);
 }
 
 export async function fetchReceipt(job: Operation, signal: AbortSignal): Promise<Receipt> {
   const data = await requestJson(prefix + operationPath(job), 'GET', undefined, signal);
   if (!isRecord(data) || data.operation_id !== job.operation_id || data.kind !== job.kind ||
-    !validReceipt(data.receipt) || (data.error !== null && (!isRecord(data.error) || typeof data.error.code !== 'string')) ||
+    !validReceipt(data.receipt) || (data.error !== null && (!isRecord(data.error) || typeof data.error.code !== 'string' || !data.error.code)) ||
     (data.effective_import_mode !== null && !mode(data.effective_import_mode)) || !operation(data)) throw new ApiError('schema');
   return data as Receipt;
 }
@@ -90,7 +114,7 @@ export async function fetchOperations(signal: AbortSignal): Promise<Receipt[]> {
     if (!isRecord(value)) return false;
     const { receipt, error, effective_import_mode: importMode } = value;
     return operation(value) && validReceipt(receipt) &&
-      (error === null || isRecord(error) && typeof error.code === 'string') &&
+      (error === null || isRecord(error) && typeof error.code === 'string' && !!error.code) &&
       (importMode === null || mode(importMode));
   })) throw new ApiError('schema');
   return data.operations as Receipt[];

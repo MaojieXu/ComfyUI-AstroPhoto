@@ -3,10 +3,12 @@ import { computed, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
+import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
+import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, getJson, requestJson } from '../../api/client';
 import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Device, type Train } from '../../api/equipment';
 import { nativePicker } from '../../api/nativePicker';
-import { previewImport, type ImportPreview } from '../../api/assets';
+import { allCatalogRows, previewImport, type ImportPreview } from '../../api/assets';
 import { fetchStorage, startOperation, type Operation } from '../../api/storage';
 import { useResource } from '../../shared/useResource';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
@@ -30,8 +32,10 @@ const frameTypeId = useId(), masterTypeId = useId(), sourceId = useId(), cameraI
 const { resource: storage, refresh } = useResource(fetchStorage);
 type PendingEntry = { id: string; name: string; file?: File; source?: string };
 const selected = shallowRef<PendingEntry[]>([]);
+const selectedFolder = ref('');
 const listExpanded = ref(false);
 const filePicker = ref<HTMLInputElement>();
+const copyFilesPicker = ref<HTMLInputElement>();
 const directoryPicker = ref<HTMLInputElement>();
 const page = ref(0);
 const pageSize = 30;
@@ -69,17 +73,12 @@ const { resource: trains } = useResource(async signal => {
   } while (after);
   return rows;
 });
-const { resource: masters } = useResource(async signal => {
-  const rows: { id: string; name: string; master_type: string; camera_id?: string | null; equipment_train_id?: string | null; filter_state?: string; filter_id?: string | null; exposure_seconds?: number | null; iso?: number | null; gain?: number | null; offset?: number | null; binning?: string | null; readout_mode?: string | null }[] = [];
-  let cursor = '';
-  do {
-    const page = await getJson('/astrophoto/v1/catalog/calibration_master?after=' + cursor, signal) as
-      { items: typeof rows; next: string | null };
-    rows.push(...page.items);
-    cursor = page.next ?? '';
-  } while (cursor);
-  return rows;
-});
+type Master = { id: string; name: string; master_type: string; camera_id?: string | null; equipment_train_id?: string | null; filter_state?: string; filter_id?: string | null; exposure_seconds?: number | null; iso?: number | null; gain?: number | null; offset?: number | null; binning?: string | null; readout_mode?: string | null };
+const { resource: masters } = useResource(signal => allCatalogRows<Master>('/astrophoto/v1/catalog/calibration_master', signal,
+  row => typeof row.master_type === 'string' && ['dark', 'bias', 'dark_flat', 'flat'].includes(row.master_type) &&
+    typeof row.filter_state === 'string' && ['selected', 'none', 'unknown'].includes(row.filter_state) &&
+    ['camera_id', 'equipment_train_id', 'filter_id', 'binning', 'readout_mode'].every(key => row[key] === null || typeof row[key] === 'string') &&
+    ['exposure_seconds', 'iso', 'gain', 'offset'].every(key => row[key] === null || typeof row[key] === 'number' && Number.isFinite(row[key]))));
 const candidates = computed(() => masters.value.state === 'ready'
   ? masters.value.data.filter(item => matches.value.includes(item.master_type)).map(item => {
     const pairs: [unknown, unknown][] = [[train.value?.camera_id, item.camera_id]];
@@ -144,15 +143,12 @@ watch(trainId, (id, _old, cleanup) => {
     if (!controller.signal.aborted) error.value = cause;
   });
 }, { flush: 'sync' });
-const parallel = ref(false);
-const workspaceIds = ref<string[]>([]);
 const directTicket = shallowRef<ImportTicket | undefined>(props.resumeTaskId
   ? { preview_id: props.resumeTaskId, idempotency_key: '' } : savedTicket());
 if (props.resumeTaskId && directTicket.value) saveTicket(directTicket.value);
 const directProgress = ref<InstanceType<typeof DirectImportProgress>>();
 const directFiles = computed(() => selected.value.flatMap(entry => entry.file ? [entry.file] : []));
 const directResults = shallowRef<DirectPreview>();
-const plannedLanes = computed(() => new Set(directResults.value?.workspaces.map(row => row.lane)).size);
 const recoverable = computed(() => taskReceipts.value.filter(row => row.kind === 'import' &&
   (row.phase === 'importing' || row.phase === 'paused') && row.receipt.direct_import === true));
 function resumeDirect(id: string) {
@@ -174,14 +170,9 @@ onScopeDispose(() => action?.abort());
 
 const policy = computed(() => storage.value.state === 'ready' ? storage.value.data : undefined);
 const mode = computed(() => policy.value?.imports.default_mode);
-const eligible = computed(() => policy.value?.workspaces.filter(ws => ws.enabled && ws.status === 'online') || []);
-const supportsParallel = computed(() => mode.value === 'copy' && grouped.value && eligible.value.length > 1);
-function toggleParallel(event: Event) {
-  parallel.value = (event.target as HTMLInputElement).checked;
-  workspaceIds.value = parallel.value ? eligible.value.map(ws => ws.id) : [];
+function toggleChoice(values: string[], id: string, value: boolean | 'indeterminate') {
+  return value === true ? [...values, id] : values.filter(item => item !== id);
 }
-const parallelTargets = computed(() => parallel.value && supportsParallel.value
-  ? workspaceIds.value.filter(id => eligible.value.some(ws => ws.id === id)) : undefined);
 const canImport = computed(() => policy.value?.capabilities.import && (
   mode.value === 'reference' || policy.value?.workspaces.some(row => row.status === 'online')
 ));
@@ -195,7 +186,7 @@ function invalidate() {
   accepted.value = undefined;
   if (!submissionStarted.value) submitKey = crypto.randomUUID();
 }
-watch([name, notes, frameType, masterType, sourceCollection, cameraId, state, parameters, trainId, filter, masterIds, parallel, workspaceIds],
+watch([name, notes, frameType, masterType, sourceCollection, cameraId, state, parameters, trainId, filter, masterIds],
   () => { if (!busy.value) invalidate(); }, { deep: true });
 watch(() => props.active, (active, previous) => {
   if (active && previous === false) refresh();
@@ -207,7 +198,7 @@ watch(() => policy.value?.imports.revision, revision => {
 function appendFiles(files: FileList | File[]) {
   if (busy.value || submissionStarted.value || (mode.value && mode.value !== 'copy')) return;
   const entries = Array.from(files, file => ({ id: crypto.randomUUID(), name: file.webkitRelativePath || file.name, file }));
-  if ((!grouped.value && entries.length > 1) || (grouped.value && entries.some(entry => !entry.file.webkitRelativePath))) {
+  if (!grouped.value && entries.length > 1) {
     selectionError.value = true;
     invalidate();
     return;
@@ -215,8 +206,7 @@ function appendFiles(files: FileList | File[]) {
   if (!entries.length) return;
   selectionError.value = false;
   const previous = selected.value;
-  selected.value = grouped.value ? [...previous, ...entries.filter(entry => !previous.some(row =>
-    row.name === entry.name && row.file?.size === entry.file.size && row.file?.lastModified === entry.file.lastModified))] : entries;
+  selected.value = grouped.value ? [...previous, ...entries] : entries;
   if (!previous.length || !grouped.value) name.value = grouped.value ? entries[0].name.split('/')[0] : entries[0].name;
   page.value = 0;
   invalidate();
@@ -229,6 +219,7 @@ function selectFileList(event: Event) {
 function setSource(source: string) {
   if (submissionStarted.value || mode.value !== 'reference') return;
   selectionError.value = false;
+  selectedFolder.value = '';
   name.value = sourceName(source);
   selected.value = [{ id: crypto.randomUUID(), name: name.value, source }];
   page.value = 0;
@@ -240,9 +231,10 @@ async function chooseFolder(source: string, signal: AbortSignal) {
   const separator = source.includes('\\') ? '\\' : '/';
   const root = source.replace(/[\\/]+$/, '');
   const previous = selected.value;
-  const entries = response.names.map(file => ({ id: crypto.randomUUID(), name: sourceName(source) + '/' + file,
+  const entries = response.names.filter(file => !file.includes('/')).map(file => ({ id: crypto.randomUUID(), name: sourceName(source) + '/' + file,
     source: root + separator + file.replace(/\//g, separator) }));
-  selected.value = [...previous, ...entries.filter(entry => !previous.some(row => row.source?.toLowerCase() === entry.source.toLowerCase()))];
+  selected.value = entries;
+  selectedFolder.value = source;
   if (!previous.length && entries.length) name.value = sourceName(source);
   selectionError.value = false;
   page.value = 0;
@@ -268,6 +260,7 @@ function pickNativeSource(kind: 'file' | 'folder') {
 }
 function clear() {
   selected.value = [];
+  selectedFolder.value = '';
   listExpanded.value = false;
   selectionError.value = false;
   page.value = 0;
@@ -334,10 +327,8 @@ function importSelected() {
     };
     if (current.imports.default_mode === 'copy') {
       payload.files = directFiles.value.map(file => ({ name: file.name, size_bytes: file.size, last_modified_ms: file.lastModified }));
-      payload.parallel = !!parallelTargets.value;
-      if (parallelTargets.value) payload.workspace_ids = parallelTargets.value;
     } else {
-      payload.sources = selected.value.map(entry => entry.source);
+      payload.sources = grouped.value ? [selectedFolder.value] : selected.value.map(entry => entry.source);
     }
     async function check() {
       if (current.imports.default_mode === 'copy') {
@@ -411,6 +402,7 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
 <template>
   <section class="ap-assets-dialog-content">
     <input ref="filePicker" type="file" hidden @change="selectFileList">
+    <input ref="copyFilesPicker" type="file" multiple hidden @change="selectFileList">
     <input ref="directoryPicker" type="file" multiple webkitdirectory hidden @change="selectFileList">
     <LibraryError v-if="storage.state === 'error'" :error="storage.error" :retry="refresh" />
     <p v-else-if="!policy" role="status">{{ t('states.loading') }}</p>
@@ -423,9 +415,9 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
     <OperationProgress v-else-if="job" :key="job.operation_id" :job="job" :on-terminal="() => emit('changed')" :on-retry-remaining="followRetry" />
     <template v-else>
       <div v-if="!selected.length && recoverable.length" class="ap-assets-toolbar">
-        <button v-for="item in recoverable" :key="item.operation_id" type="button" :disabled="busy" @click="resumeDirect(item.operation_id)">
+        <Button v-for="item in recoverable" :key="item.operation_id" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="busy" @click="resumeDirect(item.operation_id)">
           {{ t('assetLibrary.resumeDirect', { id: item.operation_id.slice(0, 8), copied: item.receipt.copied || 0, total: item.receipt.total }) }}
-        </button>
+        </Button>
       </div>
       <div v-if="!selected.length && !browsingSources" class="ap-assets-form">
         <button v-for="kind in types" :key="kind" class="ap-import-kind" type="button" :disabled="busy || !canImport" @click="chooseKind(kind)">
@@ -433,9 +425,12 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
           <span class="ap-import-kind-description">{{ t('assetLibrary.importTypeDescriptions.' + kind) }}</span>
         </button>
       </div>
-      <button v-if="selected.length" type="button" :disabled="busy || submissionStarted || !canImport" @click="pick">
+      <Button v-if="selected.length" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="busy || submissionStarted || !canImport" @click="pick">
         {{ t(grouped ? 'assetLibrary.pickDirectory' : 'assetLibrary.pickFile') }}
-      </button>
+      </Button>
+      <Button v-if="grouped && mode === 'copy'" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="busy || submissionStarted || !canImport" @click="copyFilesPicker?.click()">
+        {{ t('assetLibrary.pickFile') }}
+      </Button>
       <p v-if="nativeUnavailable && browsingSources" role="status">{{ t('assetLibrary.nativeUnavailableFallback') }}</p>
       <SourceBrowser v-if="browsingSources" :allow-directory="grouped" :directory-only="grouped"
         @choose="chooseSource" @close="browsingSources = false" />
@@ -452,13 +447,12 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
           <template v-if="listExpanded">
           <ul class="ap-assets-list">
             <li v-for="entry in visible" :key="entry.id" class="ap-frame-list-item">
-              <button type="button" class="ap-frame-remove" :aria-label="t('assetLibrary.remove') + ' ' + entry.name" :title="t('assetLibrary.remove')" @click="selected = selected.filter(row => row.id !== entry.id); page = Math.min(page, Math.max(0, Math.ceil(selected.length / pageSize) - 1)); invalidate()">×</button>
               <span>{{ entry.name }}</span>
             </li>
           </ul>
           <div v-if="selected.length > pageSize" class="ap-assets-toolbar">
-            <button type="button" :disabled="page === 0" @click="page--">{{ t('assetLibrary.previous') }}</button>
-            <button type="button" :disabled="(page + 1) * pageSize >= selected.length" @click="page++">{{ t('assetLibrary.next') }}</button>
+            <Button type="button" class="ap-native-button" variant="secondary" size="md" :disabled="page === 0" @click="page--">{{ t('assetLibrary.previous') }}</Button>
+            <Button type="button" class="ap-native-button" variant="secondary" size="md" :disabled="(page + 1) * pageSize >= selected.length" @click="page++">{{ t('assetLibrary.next') }}</Button>
           </div>
           </template>
         </div>
@@ -505,20 +499,10 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
           <LibraryError v-if="masters.state === 'error'" :error="masters.error" />
           <p v-else-if="masters.state === 'ready' && !candidates.length">{{ t('assetLibrary.noMatchingMasters') }}</p>
           <label v-for="item in candidates" :key="item.id" class="ap-assets-checkbox">
-            <input v-model="masterIds" type="checkbox" :value="item.id"> {{ item.name }} · {{ t('assetLibrary.comparison.' + item.comparisonStatus) }}
+            <Checkbox class="ap-native-button" :model-value="masterIds.includes(item.id)" :disabled="busy || submissionStarted" @update:model-value="masterIds = toggleChoice(masterIds, item.id, $event)" /> {{ item.name }} · {{ t('assetLibrary.comparison.' + item.comparisonStatus) }}
           </label>
         </DetailAccordion>
         <DetailAccordion :title="t('assetLibrary.fields.notes')" :count="notes ? t('assetLibrary.importCompact.hasNotes') : t('assetLibrary.importCompact.notFilled')"><label class="ap-import-notes"><span class="sr-only">{{ t('assetLibrary.fields.notes') }}</span><Textarea v-model="notes" class="ap-native-input" maxlength="4000" /></label></DetailAccordion>
-        <label v-if="supportsParallel" class="ap-assets-checkbox">
-          <input type="checkbox" :checked="parallel" :disabled="busy || submissionStarted" @change="toggleParallel">
-          {{ t('assetLibrary.parallelImport') }}
-        </label>
-        <fieldset v-if="parallelTargets" class="ap-assets-form" :disabled="busy || submissionStarted">
-          <legend>{{ t('assetLibrary.importLocations') }}</legend>
-          <label v-for="ws in eligible" :key="ws.id" class="ap-assets-checkbox">
-            <input v-model="workspaceIds" type="checkbox" :value="ws.id"> {{ ws.name }}
-          </label>
-        </fieldset>
       </fieldset>
 
       <p v-if="busy" role="status">{{ t('states.loading') }}</p>
@@ -532,19 +516,18 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
             {{ t('assetLibrary.plannedFiles', { count: row.file_count, size: bytes(row.size_bytes) }) }}
           </li>
         </ul>
-        <p v-if="parallelTargets && directResults">{{ t('assetLibrary.plannedLanes', { count: plannedLanes }) }}</p>
         <ul v-if="results.errors?.length">
           <li v-for="row in results.errors" :key="row.entry">{{ row.entry }} · {{ t('assetLibrary.errors.' + row.code, row.code) }}</li>
         </ul>
       </div>
       <LibraryError v-if="error" :error="error" />
       <div class="ap-assets-toolbar ap-import-actions">
-        <button v-if="selected.length" type="button" :disabled="busy || !canImport || hasMismatch || selectionError || !name.trim() || parameters.binning === 'custom' || (parallelTargets && parallelTargets.length < 2)"
-          @click="importSelected">{{ t(submissionStarted ? 'actions.retry' : 'assetLibrary.importNow') }}</button>
-        <button v-if="busy" type="button" @click="action?.abort()">{{ t('storage.cancel') }}</button>
+        <Button v-if="selected.length" type="button" class="ap-native-button" variant="primary" size="md" :disabled="busy || !canImport || hasMismatch || selectionError || !name.trim() || parameters.binning === 'custom'"
+          @click="importSelected">{{ t(submissionStarted ? 'actions.retry' : 'assetLibrary.importNow') }}</Button>
+        <Button v-if="busy" type="button" class="ap-native-button" variant="textonly" size="md" @click="action?.abort()">{{ t('storage.cancel') }}</Button>
       </div>
     </template>
-    <button v-if="job" type="button" @click="emit('close')">{{ t('assetLibrary.allAssets') }}</button>
+    <Button v-if="job" type="button" class="ap-native-button" variant="textonly" size="md" @click="emit('close')">{{ t('assetLibrary.allAssets') }}</Button>
   </section>
 </template>
 
@@ -562,6 +545,6 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
   font-size: 0.85em;
   line-height: 1.4;
 }
-.ap-import-actions { position: sticky; bottom: 0; z-index: 1; padding-block: 6px; background: var(--ap-background, var(--p-content-background, #18181b)); }
+.ap-import-actions { position: sticky; bottom: 0; z-index: 1; padding-block: 6px; background: var(--background, var(--ap-bg)); }
 .ap-import-file { margin: 0; overflow-wrap: anywhere; color: var(--ap-text-muted, #999); font-size: 12px; }
 </style>

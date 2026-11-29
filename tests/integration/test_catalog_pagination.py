@@ -13,13 +13,20 @@ from astrophoto.api.routes import register_routes
 from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
+from astrophoto.database.library_models import LibraryRecord
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto_mcp.server import create_server
 
 
+def date_record(resource_id):
+    stamp = "2026-11-23T00:00:00+00:00"
+    return LibraryRecord(id="catalog_dates_" + resource_id, kind="catalog_dates",
+                         data={"created_at_utc": stamp, "updated_at_utc": stamp})
+
+
 @pytest.mark.parametrize("record_count", [1000, 10000])
 def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_count):
-    runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"))
+    runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "data"))
     initialize_storage_runtime(runtime)
     runtime.trusted_local = True
     routes = web.RouteTableDef()
@@ -32,6 +39,7 @@ def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_coun
             reference = str(UUID(int=index + 1))
             name = f"Set {index:04}"
             expected.append(name)
+            session.add(date_record(reference))
             session.add(SubframeCollection(
                 id=reference, name=name, frame_type="light", calibration_state="unknown",
                 created_at_utc="2026-11-23T00:00:00+00:00", updated_at_utc="2026-11-23T00:00:00+00:00",
@@ -39,20 +47,20 @@ def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_coun
 
     async def exercise():
         async with TestClient(TestServer(app)) as browser, Client(
-            create_server(f"http://127.0.0.1:{browser.server.port}")
+            create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy"
         ) as agent:
             cursor = None
             observed = []
             samples = []
             while True:
                 start = perf_counter()
-                page = (await agent.call_tool("library_list", {
-                    "asset_type": "subframe_collection", "limit": 100, "cursor": cursor,
-                })).data
+                args = ({"continue_with": cursor} if cursor else
+                        {"asset_type": "subframe_collection", "limit": 100})
+                page = (await agent.call_tool("library_list", args)).data
                 samples.append(round((perf_counter() - start) * 1000, 2))
                 assert page["total"] == len(expected)
                 observed.extend(item["name"] for item in page["items"])
-                cursor = page["next_cursor"]
+                cursor = page["continue_with"]
                 if cursor is None:
                     break
                 assert len(samples) < (record_count + 99) // 100
@@ -73,34 +81,36 @@ def test_catalog_cursor_recovers_after_writes_and_anchor_removal(tmp_path, monke
 
     async def exercise():
         async with library_client(tmp_path) as (browser, storage), Client(
-            create_server(f"http://127.0.0.1:{browser.server.port}")
+            create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy"
         ) as agent:
             def insert(*names):
                 with storage.db.session(transaction="write") as session:
                     for name in names:
-                        session.add(SubframeCollection(id=str(uuid4()), name=name, frame_type="light",
+                        resource_id = str(uuid4())
+                        session.add(date_record(resource_id))
+                        session.add(SubframeCollection(id=resource_id, name=name, frame_type="light",
                                                        calibration_state="unknown", created_at_utc="now", updated_at_utc="now"))
 
             insert("B", "D")
 
             async def fetch(cursor=None):
-                return (await agent.call_tool("library_list", {
-                    "asset_type": "subframe_collection", "limit": 1, "cursor": cursor, "sort_by": "name_asc",
-                })).data
+                args = ({"continue_with": cursor} if cursor else
+                        {"asset_type": "subframe_collection", "limit": 1, "sort_by": "name_asc"})
+                return (await agent.call_tool("library_list", args)).data
 
             first = await fetch()
             assert [row["name"] for row in first["items"]] == ["B"]
             # Mutate the live catalog while a client still holds its cursor.
             await asyncio.to_thread(insert, "A", "C")
-            second = await fetch(first["next_cursor"])
+            second = await fetch(first["continue_with"])
             assert [row["name"] for row in second["items"]] == ["C"]
-            third = await fetch(second["next_cursor"])
+            third = await fetch(second["continue_with"])
             assert [row["name"] for row in third["items"]] == ["D"]
-            assert third["next_cursor"] is None
+            assert third["continue_with"] is None
             anchor, = (await request(browser, "GET", "/catalog/subframe_collection?exact_name=B", 200))["items"]
             await request(browser, "DELETE", "/catalog/subframe_collection/" + anchor["id"], 200, {"revision": 1})
             with pytest.raises(ToolError, match="REVISION_CONFLICT"):
-                await fetch(first["next_cursor"])
+                await fetch(first["continue_with"])
             fresh = await fetch()
             assert fresh["total"] == 3 and [row["name"] for row in fresh["items"]] == ["A"]
 
@@ -118,9 +128,11 @@ def test_large_calibration_candidate_listing(tmp_path):
     async def exercise():
         async with library_client(tmp_path) as (browser, storage):
             with storage.db.session(transaction="write") as session:
+                session.add(date_record(collection_id))
                 session.add(SubframeCollection(id=collection_id, name="Lights", frame_type="light",
                                                calibration_state="unknown", created_at_utc="now", updated_at_utc="now", gain=100))
                 rows = [(str(uuid4()), index) for index in range(1000)]
+                session.add_all(date_record(key) for key, _ in rows)
                 session.add_all(Asset(id=key, name=f"frame-{index}.fit", size_bytes=7, mtime_ns=0) for key, index in rows)
                 session.flush()
                 session.add_all(AssetLocation(id=key, asset_id=key, storage_mode="external_reference",

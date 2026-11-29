@@ -1,26 +1,21 @@
 import { defineComponent, shallowRef, watch } from 'vue';
+import Button from '@comfyorg/design-system/button/Button';
+import Tree from '@comfyorg/design-system/tree/Tree';
+import TreeItem from '@comfyorg/design-system/tree/TreeItem';
 import type { NodeCard } from '../../api/nodes';
-import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import { NodeHoverPreview } from './NodeHoverPreview';
 
 type Folder = { kind: 'folder'; key: string; label: string; children: Entry[] };
 type Leaf = { kind: 'node'; key: string; label: string; node: NodeCard; bookmarkPath: string };
 type Entry = Folder | Leaf;
 
-// ComfyUI's category organization treats each slash-separated segment as a folder.
-export function buildNodeTree(
-    nodes: (NodeCard & { bookmarkPath?: string })[],
-    compare?: (a: string, b: string) => number,
-    categoryLabel: (label: string) => string = (label) => label,
-) {
+export function buildNodeTree(nodes: (NodeCard & { bookmarkPath?: string })[], compare?: (a: string, b: string) => number, categoryLabel: (label: string) => string = label => label) {
     const root: Entry[] = [];
     const folders = new Map<string, Folder>();
     for (const node of nodes) {
         let children = root;
         let path = '';
-        const segments = node.bookmarkPath === undefined
-            ? node.category.split('/').filter(Boolean)
-            : node.bookmarkPath.split('/').slice(0, -1);
+        const segments = node.bookmarkPath === undefined ? node.category.split('/').filter(Boolean) : node.bookmarkPath.split('/').slice(0, -1);
         if (node.bookmarkPath === undefined && segments[0] === 'AstroPhoto') segments.shift();
         for (const label of segments) {
             path += `/${label}`;
@@ -40,177 +35,90 @@ export function buildNodeTree(
         sortEntries(root);
         for (const folder of folders.values()) sortEntries(folder.children);
     }
+    const numbered = (entry: Entry) => entry.kind === 'folder' && /^\d{2} /.test(entry.key.split('/').at(-1) ?? '');
+    for (const entries of [root, ...Array.from(folders.values(), folder => folder.children)]) {
+        const ordered = entries.filter(numbered).sort((a, b) => a.key.localeCompare(b.key));
+        let index = 0;
+        for (const [position, entry] of entries.entries()) {
+            if (numbered(entry)) entries[position] = ordered[index++];
+        }
+    }
     return root;
 }
 
 interface TreeProps {
     entries: Entry[];
-    level?: number;
+    label: string;
     isExpanded: (path: string) => boolean;
     setExpanded: (path: string, open: boolean) => void;
-    selectNode: (id: string, trigger: HTMLButtonElement) => void;
+    selectNode: (id: string, trigger: HTMLElement) => void;
     startDrag: (data: DataTransfer, id: string) => boolean;
     previewEnabled: boolean;
     isBookmarked: (path: string) => boolean;
-    toggleBookmark: (id: string, path: string) => void;
+    toggleBookmark: (id: string, path: string, trigger: HTMLElement) => void;
     bookmarkPending: boolean;
     bookmarkLabel: (bookmarked: boolean) => string;
 }
 
-type LeafProps = Pick<
-    TreeProps,
-    'selectNode' | 'startDrag' | 'previewEnabled' | 'isBookmarked' | 'toggleBookmark' | 'bookmarkLabel' | 'bookmarkPending'
-> & { node: NodeCard; level: number; bookmarkPath: string };
-const NodeLeaf = defineComponent(
-    (props: LeafProps) => {
-        const anchor = shallowRef<HTMLElement | null>(null);
-        let dragging = false;
-        watch(
-            () => props.previewEnabled,
-            (enabled) => {
-                if (!enabled) anchor.value = null;
-            },
-        );
+const NodeRow = defineComponent((props: TreeProps & { entry: Leaf }) => {
+    const anchor = shallowRef<HTMLElement | null>(null);
+    let dragging = false;
+    watch(() => props.previewEnabled, enabled => { if (!enabled) anchor.value = null; });
+    return () => {
+        const { entry, isBookmarked, bookmarkLabel } = props;
+        return <div class="ap-tree-leaf" onPointerenter={event => {
+            if (event.pointerType === 'mouse' && props.previewEnabled && !dragging) anchor.value = event.currentTarget as HTMLElement;
+        }} onPointerleave={() => { anchor.value = null; }}>
+            <span class="ap-node-drag" draggable onDragstart={event => {
+                dragging = !!event.dataTransfer && props.startDrag(event.dataTransfer, entry.node.id);
+                if (!dragging) event.preventDefault();
+                anchor.value = null;
+            }} onDragend={() => { dragging = false; }}>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-width="1.3" d="m11.2667 10.45-.0842.3156c-.143.5363-.6286.9094-1.18362.9094H4.6945c-.80486 0-1.39102-.7629-1.18364-1.5406l1.30667-4.90002c.143-.53625.62865-.90937 1.18364-.90937h5.46393c.7243 0 1.2518.68663 1.0652 1.38652l-.0301.11275M15.35 8.00001h-4.9m-6.73748 0H.65002" /></svg>
+                <span>{entry.label}</span>
+            </span>
+            <Button class="ap-native-button ap-tree-bookmark" variant="muted-textonly" size="icon-sm"
+                aria-label={bookmarkLabel(isBookmarked(entry.bookmarkPath))} aria-pressed={isBookmarked(entry.bookmarkPath)} disabled={props.bookmarkPending}
+                {...{ type: 'button', draggable: false, title: bookmarkLabel(isBookmarked(entry.bookmarkPath)), onClick: (event: MouseEvent) => {
+                    event.stopPropagation(); anchor.value = null;
+                    props.toggleBookmark(entry.node.id, entry.bookmarkPath, event.currentTarget as HTMLElement);
+                }, onKeydown: (event: KeyboardEvent) => event.stopPropagation() }}>
+                <i class={isBookmarked(entry.bookmarkPath) ? 'pi pi-bookmark-fill' : 'pi pi-bookmark'} aria-hidden="true" />
+            </Button>
+            {props.previewEnabled && anchor.value && <NodeHoverPreview anchor={anchor.value} node={entry.node} dismiss={() => { anchor.value = null; }} />}
+        </div>;
+    };
+}, { props: ['entry', 'entries', 'label', 'isExpanded', 'setExpanded', 'selectNode', 'startDrag', 'previewEnabled', 'isBookmarked', 'toggleBookmark', 'bookmarkPending', 'bookmarkLabel'] });
 
-        return () => {
-            const { node, level, selectNode, startDrag, previewEnabled, isBookmarked, toggleBookmark,
-                bookmarkLabel, bookmarkPath, bookmarkPending } =
-                props;
-            return (
-                <li>
-                    <div
-                        class="ap-tree-row ap-tree-leaf"
-                        onPointerenter={(event) => {
-                            if (event.pointerType === 'mouse' && previewEnabled && !dragging)
-                                anchor.value = event.currentTarget as HTMLElement;
-                        }}
-                        onPointerleave={() => (anchor.value = null)}
-                    >
-                        <button
-                            type="button"
-                            class="ap-resource"
-                            style={{ paddingInlineStart: `${8 + level * 24}px` }}
-                            draggable
-                            onDragstart={(event) => {
-                                dragging = !!event.dataTransfer && startDrag(event.dataTransfer, node.id);
-                                if (!dragging) event.preventDefault();
-                                anchor.value = null;
-                            }}
-                            onDragend={() => {
-                                dragging = false;
-                            }}
-                            onClick={(event) => {
-                                anchor.value = null;
-                                selectNode(node.id, event.currentTarget as HTMLButtonElement);
-                            }}
-                        >
-                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                <path
-                                    stroke="currentColor"
-                                    stroke-linecap="round"
-                                    stroke-width="1.3"
-                                    d="m11.2667 10.45-.0842.3156c-.143.5363-.6286.9094-1.18362.9094H4.6945c-.80486 0-1.39102-.7629-1.18364-1.5406l1.30667-4.90002c.143-.53625.62865-.90937 1.18364-.90937h5.46393c.7243 0 1.2518.68663 1.0652 1.38652l-.0301.11275M15.35 8.00001h-4.9m-6.73748 0H.65002"
-                                />
-                            </svg>
-                            <span>{node.title}</span>
-                        </button>
-                        <button
-                            type="button"
-                            class="ap-tree-bookmark"
-                            aria-label={bookmarkLabel(isBookmarked(bookmarkPath))}
-                            title={bookmarkLabel(isBookmarked(bookmarkPath))}
-                            aria-pressed={isBookmarked(bookmarkPath)}
-                            disabled={bookmarkPending}
-                            onClick={() => {
-                                anchor.value = null;
-                                toggleBookmark(node.id, bookmarkPath);
-                            }}
-                        >
-                            <svg
-                                width="16"
-                                height="16"
-                                viewBox="0 0 24 24"
-                                fill={isBookmarked(bookmarkPath) ? 'currentColor' : 'none'}
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                aria-hidden="true"
-                            >
-                                <path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4-6 4Z" />
-                            </svg>
-                        </button>
-                    </div>
-                    {previewEnabled && anchor.value && (
-                        <NodeHoverPreview anchor={anchor.value} node={node} dismiss={() => (anchor.value = null)} />
-                    )}
-                </li>
-            );
-        };
-    },
-    {
-        props: [
-            'node',
-            'level',
-            'selectNode',
-            'startDrag',
-            'previewEnabled',
-            'isBookmarked',
-            'toggleBookmark',
-            'bookmarkLabel',
-            'bookmarkPath',
-            'bookmarkPending',
-        ],
-    },
-);
-
-export function NodeTree({ entries, level = 0, ...actions }: TreeProps) {
-    const indent = { paddingInlineStart: `${8 + level * 24}px` };
-    return (
-        <ul class="ap-node-tree" role="list">
-            {entries.map((entry) => {
-                if (entry.kind === 'folder') {
-                    const open = actions.isExpanded(entry.key);
-                    return (
-                        <li key={`folder:${entry.key}`}>
-                            <button
-                                type="button"
-                                class="ap-tree-row ap-tree-folder"
-                                style={indent}
-                                aria-expanded={open}
-                                title={entry.label}
-                                onClick={() => actions.setExpanded(entry.key, !open)}
-                                onKeydown={(event) => {
-                                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    actions.setExpanded(entry.key, event.key === 'ArrowRight');
-                                }}
-                            >
-                                <DisclosureChevron />
-                                <svg
-                                    width="16"
-                                    height="16"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                    aria-hidden="true"
-                                >
-                                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8a2 2 0 0 1-1.6-.8l-.8-1.1A2 2 0 0 0 8 3.3H4a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2Z" />
-                                </svg>
-                                <span>{entry.label}</span>
-                            </button>
-                            {open && <NodeTree entries={entry.children} level={level + 1} {...actions} />}
-                        </li>
-                    );
-                }
-                return <NodeLeaf key={`node:${entry.key}`} node={entry.node} bookmarkPath={entry.bookmarkPath} level={level} {...actions} />;
-            })}
-        </ul>
-    );
+export function NodeTree(props: TreeProps) {
+    const folders: Folder[] = [];
+    const collect = (entries: Entry[]) => entries.forEach(entry => { if (entry.kind === 'folder') { folders.push(entry); collect(entry.children); } });
+    collect(props.entries);
+    const expanded = folders.filter(folder => props.isExpanded(folder.key)).map(folder => `folder:${folder.key}`);
+    return <Tree class="ap-node-tree" aria-label={props.label} items={props.entries} expanded={expanded}
+        getKey={(entry: Entry) => `${entry.kind}:${entry.key}`}
+        getChildren={(entry: Entry) => entry.kind === 'folder' ? entry.children : undefined}
+        onUpdate:expanded={(keys: string[]) => {
+            for (const folder of folders) {
+                const open = keys.includes(`folder:${folder.key}`);
+                if (props.isExpanded(folder.key) !== open) props.setExpanded(folder.key, open);
+            }
+        }}>
+        {{ default: ({ flattenItems }: { flattenItems: { value: Entry; level: number }[] }) => flattenItems.map(({ value: entry, level }) =>
+            <TreeItem key={`${entry.kind}:${entry.key}`} value={entry} level={level} aria-label={entry.label}
+                class={entry.kind === 'folder' ? 'ap-tree-folder' : 'ap-tree-item-leaf'}
+                onSelect={(event: Event) => {
+                    if (entry.kind === 'node') {
+                        const target = event.currentTarget as HTMLElement;
+                        props.selectNode(entry.node.id, target.closest<HTMLElement>('[role=treeitem]') ?? target);
+                    } else if ((event as CustomEvent).detail?.originalEvent instanceof KeyboardEvent) {
+                        props.setExpanded(entry.key, !props.isExpanded(entry.key));
+                    }
+                }}
+                onClick={() => { if (entry.kind === 'folder') props.setExpanded(entry.key, !props.isExpanded(entry.key)); }}>
+                {{ default: () => entry.kind === 'folder' ? <><i class="icon-[lucide--folder]" aria-hidden="true" /><span class="ap-tree-folder-label">{entry.label}</span></> : <NodeRow {...props} entry={entry} /> }}
+            </TreeItem>) }}
+    </Tree>;
 }
 
 NodeTree.inheritAttrs = false;

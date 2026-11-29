@@ -97,6 +97,11 @@ export async function runCanvas(host: ComfyApp, commandId: string, guard: (check
     await host.queuePrompt(0, 1);
     return receipt ?? (failure ? { state: 'rejected', error: failure }
       : attempted ? { state: 'unconfirmed' } : { state: 'rejected', error: 'PROMPT_NOT_SUBMITTED' });
+  } catch (error) {
+    // The host may throw after the request was sent or after it received a receipt.
+    if (receipt) return receipt;
+    if (attempted) return { state: 'unconfirmed' };
+    throw error;
   } finally {
     if (host.api.queuePrompt === queuePrompt) host.api.queuePrompt = originalQueuePrompt;
     if (host.graphToPrompt === graphToPrompt) host.graphToPrompt = originalGraphToPrompt;

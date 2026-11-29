@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import stat
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -62,13 +63,22 @@ class WorkspaceRegistry:
         path = self._evidence_path(workspace_id)
         try:
             info = path.stat()
-            if not path.is_file() or info.st_nlink != 1:
-                raise StorageError("RECOVERY_REQUIRED", "Unsafe workspace location record")
-            return read_json(path)
         except FileNotFoundError:
             return {}
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise StorageError("RECOVERY_REQUIRED", "Unsafe workspace location record")
+        try:
+            evidence = read_json(path)
+        except FileNotFoundError as exc:
+            raise StorageError("RECOVERY_REQUIRED", "Workspace location record disappeared while reading") from exc
         except ValueError as exc:
             raise StorageError("RECOVERY_REQUIRED", "Invalid workspace location record") from exc
+        if (not isinstance(evidence.get("path"), str) or not evidence["path"]
+                or not isinstance(evidence.get("volume"), str) or not evidence["volume"]
+                or type(evidence.get("inode")) is not int or evidence["inode"] < 0
+                or type(evidence.get("partial")) is not bool):
+            raise StorageError("RECOVERY_REQUIRED", "Invalid workspace location record")
+        return evidence
 
     @staticmethod
     def directory_identity(path):
@@ -84,26 +94,28 @@ class WorkspaceRegistry:
     def capture_existing_identities(self, *, creating=False):
         for location in self.list():
             path = Path(location.root_path)
-            if not marker_matches(path, WORKSPACE_MARKER, self.identity(location.id)):
+            try:
+                matches = marker_matches(path, WORKSPACE_MARKER, self.identity(location.id))
+            except OSError:
                 continue
-            record = self._evidence_path(location.id)
-            if creating and not record.exists():
+            if not matches:
+                continue
+            try:
+                evidence = self._evidence(location.id)
+            except OSError:
+                continue
+            if creating and not evidence:
                 self.record_evidence(location.id, path, replace=False)
-            elif record.exists():
-                try:
-                    evidence = self._evidence(location.id)
-                except (StorageError, OSError):
-                    continue
+            elif evidence:
                 current = {**self.directory_identity(path), "path": str(path)}
-                if all(evidence.get(key) == value for key, value in current.items()) and type(evidence.get("partial")) is bool:
+                if all(evidence[key] == value for key, value in current.items()):
                     self._known_evidence[location.id] = evidence
 
     def verify_location(self, workspace_id, path):
         current = {**self.directory_identity(path), "path": str(path)}
-        if self._evidence_path(workspace_id).exists():
-            evidence = self._evidence(workspace_id)
-            if type(evidence.get("partial")) is not bool or any(evidence.get(k) != v for k, v in current.items()):
-                raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace location record conflicts with its directory")
+        evidence = self._evidence(workspace_id)
+        if evidence and any(evidence[k] != v for k, v in current.items()):
+            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace location record conflicts with its directory")
         previous = self._known_evidence.get(workspace_id)
         if previous and any(previous.get(k) != v for k, v in current.items()):
             raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace directory identity changed")
@@ -272,7 +284,11 @@ class WorkspaceRegistry:
                         missing, _ = self.audit_files(location.id, path)
                         if missing and status == "online":
                             status = "partial"
-        except (OSError, StorageError):
+        except StorageError as exc:
+            if exc.code != "INVALID_STORAGE_PATH":
+                raise
+            status = "error"
+        except OSError:
             status = "error"
         underlying_status = status
         if not location.enabled:

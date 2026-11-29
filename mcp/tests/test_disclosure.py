@@ -56,7 +56,7 @@ def test_auto_proxy_import_and_poll_retains_origin(monkeypatch, tmp_path):
     monkeypatch.setattr('astrophoto_mcp.target.desktop_ports', lambda: set())
     live = {8000: 'original'}
     task = 'IMP-12345678'
-    operation = '11111111-1111-4111-8111-111111111111'
+    operation = '12345678-1111-4111-8111-111111111111'
 
     def respond(request):
         port = request.url.port
@@ -68,7 +68,7 @@ def test_auto_proxy_import_and_poll_retains_origin(monkeypatch, tmp_path):
         if request.url.path == '/astrophoto/v1/library/catalog-import':
             return httpx.Response(202, json={'operation_id': operation, 'task': task})
         if request.url.path == '/astrophoto/v1/library/catalog-import/' + task:
-            return httpx.Response(200, json={'operation_id': operation, 'phase': 'completed', 'receipt': {'registered': 1}})
+            return httpx.Response(200, json={'operation_id': operation, 'phase': 'completed', 'receipt': {'total': 1, 'processed': 1, 'registered': 1, 'copied': 0, 'skipped': 0, 'failed': 0, 'errors': []}})
         return httpx.Response(404, json={})
 
     async def run():
@@ -148,7 +148,7 @@ def test_workflow_status_recovers_evicted_receipt_and_resolves_siril_output():
             return httpx.Response(404, json={"error": {"code": "CANVAS_COMMAND_UNKNOWN"}})
         if path == f"/api/jobs/{task_id}":
             return httpx.Response(200, json={"id": task_id, "status": "completed",
-                "outputs": {"7": {"astrophoto_output": [output_id, "not-a-uuid"]}}})
+                "outputs": {"7": {"astrophoto_output": [output_id]}}})
         if path == f"/astrophoto/v1/canvas/outputs/{output_id}" and output_id in available:
             return httpx.Response(200, json={"output_id": output_id, "filename": "stretched.fit",
                                               "path": "C:/outputs/stretched.fit", "size": 2880})
@@ -170,5 +170,213 @@ def test_workflow_status_recovers_evicted_receipt_and_resolves_siril_output():
             invalid = await client.call_tool("call_tool", {"name": "artifact_get", "arguments": {
                 "artifact_id": foreign_id + ":0"}}, raise_on_error=False)
             assert invalid.is_error
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("state", "details"), [
+    ("partial", {"sync_state": "failed", "error": "WORKFLOW_SYNC_FAILED", "file_revision": "a" * 64}),
+    ("unconfirmed", {"error": "WORKFLOW_RESULT_UNCONFIRMED", "intended_file_revision": "a" * 64}),
+])
+def test_workflow_import_preserves_file_receipt(state, details):
+    session, command = str(uuid4()), str(uuid4())
+
+    def respond(request):
+        if request.url.path == "/astrophoto/v1/canvas/commands":
+            return httpx.Response(200, json={"state": state, "path": "saved.json", **details,
+                                             "session_id": session, "command_id": command})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = (await client.call_tool("call_tool", {"name": "workflow_import", "arguments": {
+                "session_id": session, "request_id": command, "path": "saved.json",
+                "workflow": {"version": 0.4, "nodes": []},
+            }})).data
+            assert result["state"] == state and result["path"] == "saved.json"
+            assert all(result[key] == value for key, value in details.items())
+
+    asyncio.run(run())
+
+
+def test_workflow_status_reports_invalid_host_job_json_instead_of_unknown():
+    task_id = str(uuid4())
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{task_id}":
+            return httpx.Response(200, content=b"not json")
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}},
+                                            raise_on_error=False)
+            assert result.is_error
+            assert "INVALID_RESPONSE" in str(result.content)
+            assert "not json" not in str(result.content)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("receipt", [
+    {"state": "completed"}, {"state": "completed", "task_id": "not-a-uuid"},
+    {"state": "unconfirmed", "task_id": "different"}, {"state": []}, {"state": "rejected"},
+    {"state": "unconfirmed", "command_id": "different"},
+])
+def test_workflow_status_rejects_invalid_submission_receipt_before_job_lookup(receipt):
+    request_id = str(uuid4())
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == f"/astrophoto/v1/canvas/commands/{request_id}":
+            return httpx.Response(200, json={"command_id": request_id, "action": "workflow_run", **receipt})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"request_id": request_id}},
+                                            raise_on_error=False)
+            assert result.is_error and "INVALID_RESPONSE" in str(result.content)
+        assert calls == [f"/astrophoto/v1/canvas/commands/{request_id}"]
+
+    asyncio.run(run())
+
+
+def test_workflow_run_rejects_receipt_for_another_task():
+    request_id, other_id, session_id, target_id, revision = (str(uuid4()) for _ in range(5))
+
+    def respond(request):
+        assert request.url.path == "/astrophoto/v1/canvas/commands"
+        return httpx.Response(200, json={"command_id": request_id, "action": "workflow_run", "state": "completed",
+                                         "task_id": other_id})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_run", "arguments": {
+                "session_id": session_id, "target_id": target_id, "expected_revision": revision,
+                "request_id": request_id}}, raise_on_error=False)
+            assert result.is_error and "INVALID_RESPONSE" in str(result.content)
+            assert "original host" in str(result.content)
+
+    asyncio.run(run())
+
+
+def test_workflow_status_preserves_confirmed_rejection():
+    request_id = str(uuid4())
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"command_id": request_id, "action": "workflow_run", "state": "rejected",
+                                         "error": "GRAPH_CONFLICT"})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"request_id": request_id}})
+            assert result.data["state"] == "rejected" and result.data["error"] == "GRAPH_CONFLICT"
+        assert calls == [f"/astrophoto/v1/canvas/commands/{request_id}"]
+
+    asyncio.run(run())
+
+
+def test_workflow_status_preserves_siril_artifact_cleanup_state():
+    task_id, output_id = str(uuid4()), str(uuid4())
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{task_id}":
+            return httpx.Response(200, json={"id": task_id, "status": "completed", "outputs": {
+                "7": {"astrophoto_artifacts": [{"output_id": output_id, "media_type": "txt", "cleanup_pending": True}]},
+            }})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = (await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}})).data
+            assert result["outputs"][0]["output_id"] == output_id
+            assert result["outputs"][0]["cleanup_pending"] is True
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("fields", [
+    {}, {"status": []}, {"status": "unknown"}, {"status": "completed"},
+    {"status": "completed", "outputs": None}, {"status": "pending", "outputs": []},
+])
+def test_workflow_status_rejects_malformed_host_job(fields):
+    task_id = str(uuid4())
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{task_id}":
+            return httpx.Response(200, json={"id": task_id, **fields})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}},
+                                            raise_on_error=False)
+            assert result.is_error and "INVALID_RESPONSE" in str(result.content)
+
+    asyncio.run(run())
+
+
+def test_workflow_cancel_rejects_malformed_receipt():
+    task_id = str(uuid4())
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{task_id}/cancel":
+            return httpx.Response(200, json={"cancelled": "yes"})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_cancel", "arguments": {"task_id": task_id}},
+                                            raise_on_error=False)
+            assert result.is_error and "INVALID_RESPONSE" in str(result.content)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("outputs", [
+    {"7": {"astrophoto_output": ["not-a-uuid"]}},
+    {"7": {"astrophoto_output": "not-a-list"}},
+    {"7": {"astrophoto_artifacts": [None]}},
+    {"7": {"astrophoto_artifacts": [{"output_id": "invalid", "media_type": "fits"}]}},
+])
+def test_workflow_status_rejects_invalid_owned_outputs(outputs):
+    task_id = str(uuid4())
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{task_id}":
+            return httpx.Response(200, json={"id": task_id, "status": "completed", "outputs": outputs})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}},
+                                            raise_on_error=False)
+            assert result.is_error and "INVALID_RESPONSE" in str(result.content)
+
+    asyncio.run(run())
+
+
+def test_workflow_status_filters_non_file_host_outputs_without_losing_valid_files():
+    task_id = str(uuid4())
+    outputs = {"7": {"custom": [
+        {"filename": "invalid.png", "type": []},
+        {"filename": "invalid2.png", "type": {}},
+        {"filename": "valid.png", "subfolder": "", "type": "output"},
+    ], "animated": True}, "8": ["non-file-data"]}
+
+    def respond(request):
+        if request.url.path == f"/api/jobs/{task_id}":
+            return httpx.Response(200, json={"id": task_id, "status": "completed", "outputs": outputs})
+        return httpx.Response(404, json={})
+
+    async def run():
+        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+            result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}})
+            assert not result.is_error and result.data["state"] == "completed"
+            assert len(result.data["outputs"]) == 1 and result.data["outputs"][0]["filename"] == "valid.png"
 
     asyncio.run(run())

@@ -12,7 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from astrophoto.database.manager import DatabaseManager, SCHEMA_REVISION
-from astrophoto.equipment.service import EquipmentService, name_key
+from astrophoto.equipment.service import EquipmentService
+from astrophoto.equipment.schemas import name_key
 from astrophoto.equipment.trains import OpticalTrainService
 
 DEVICES = [

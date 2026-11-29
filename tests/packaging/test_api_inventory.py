@@ -59,8 +59,7 @@ def test_rendered_reference_contains_every_inventory_entry():
     for group, rows in snapshot['http'].items():
         for row in rows:
             assert f"`{row['method']}` | `/astrophoto/v1{row['path']}`" in routes_page
-            if not group.endswith('-deferred'):
-                assert f"| `{row['method']} {row['path']}` |" in contracts
+            assert f"| `{row['method']} {row['path']}` |" in contracts
     mcp_contracts = (ROOT / 'docs/api/mcp/contracts.md').read_text(encoding='utf-8')
     for category, tools in snapshot['mcp']['auto'].items():
         page = (ROOT / 'docs/api/mcp' / f'{category}.md').read_text(encoding='utf-8')
@@ -69,6 +68,17 @@ def test_rendered_reference_contains_every_inventory_entry():
             assert json.dumps(tool['inputSchema'], ensure_ascii=False, indent=2, sort_keys=True) in page
             assert f"| `{tool['name']}` |" in mcp_contracts
             assert f"(examples.md#{tool['name'].replace('_', '-')})" in page
+
+
+def test_rendered_reference_is_up_to_date(tmp_path, monkeypatch):
+    from scripts import render_api_reference
+
+    monkeypatch.setattr(render_api_reference, 'ROOT', tmp_path)
+    render_api_reference.main()
+    generated = sorted((tmp_path / 'docs/api').rglob('*.md'))
+    assert generated
+    for path in generated:
+        assert path.read_bytes() == (ROOT / path.relative_to(tmp_path)).read_bytes(), path
 
 
 def test_every_mcp_tool_has_an_example_validated_against_its_schema(monkeypatch):

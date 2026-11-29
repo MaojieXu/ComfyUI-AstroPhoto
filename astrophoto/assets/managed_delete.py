@@ -2,19 +2,129 @@
 
 import logging
 import os
+import errno
+import stat
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..core.config import read_json, sync_directory, write_json_atomically
 from ..core.errors import StorageError
 from ..database.library_models import FormalOutput
-from ..database.models import AssetLocation
+from ..database.models import Asset, AssetLocation
+from ..database.catalog_models import CalibrationMaster, ImageResult, ProjectNode, Subframe, SubframeCollection
 from ..storage.manager import fingerprint, source_stat
 from ..storage.paths import checked_path, safe_join_workspace
+from . import catalog
+from .deletion_impact import check_deletion_approval
+from .service import external_file, external_registrations
 
 logger = logging.getLogger(__name__)
+
+
+def pending_cleanup_count(runtime):
+    """Count remaining internal deletion markers whose asset is no longer registered."""
+    candidates = set()
+    with os.scandir(checked_path(runtime.root / "runtime")) as entries:
+        for entry in entries:
+            if not entry.name.startswith("catalog-delete-") or not entry.name.endswith(".json"):
+                continue
+            ident = entry.name[len("catalog-delete-"):-len(".json")]
+            try:
+                if str(UUID(ident)) != ident:
+                    continue
+                info = Path(entry.path).lstat()
+            except (ValueError, FileNotFoundError):
+                continue
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not getattr(info, "st_file_attributes", 0) & 0x400:
+                candidates.add(ident)
+    existing = set()
+    ordered = sorted(candidates)
+    with runtime.db.session(transaction="read") as session:
+        for start in range(0, len(ordered), 500):
+            existing.update(session.scalars(select(Asset.id).where(Asset.id.in_(ordered[start:start + 500]))))
+    return len(candidates - existing)
+
+
+def deletion_target(session, kind, ident, member_id=None):
+    if kind == "asset_lookup":
+        if frame := session.get(Subframe, ident):
+            return "subframe_collection", frame.collection_id, ident
+        for candidate in ("calibration_master", "image_result", "video"):
+            if session.get(catalog.MODELS[candidate], ident):
+                return candidate, ident, None
+        return "asset", ident, None
+    return catalog.choice(kind, {"subframe_collection", "image_result", "video", "calibration_master"}), ident, member_id
+
+
+def deletion_receipt(ident, impact, files):
+    return {"id": ident, "deleted": True, "removed_asset_ids": impact["asset_ids"], **files.receipt(),
+            "cleanup_pending": files.cleanup_pending,
+            "removed_associations": {key: len(impact[key]) for key in ("projects", "calibration_bindings", "sources")}}
+
+
+def remove_collection(runtime, ident, body):
+    failure = None
+    with deletion_session(runtime) as (session, files):
+        row = catalog.require(session, SubframeCollection, ident)
+        if "revision" in body:
+            catalog.revision(row, body["revision"])
+        catalog.read_dates(session, row.id)
+        impact = check_deletion_approval(session, "subframe_collection", row.id, None, body, files)
+        candidates = files.prepare(session, impact)
+        completed = []
+        for key, candidate in candidates:
+            try:
+                files.remove(key, candidate)
+            except StorageError as exc:
+                failure = exc
+                break
+            completed.append(key)
+        if failure is None:
+            session.execute(delete(ProjectNode).where(ProjectNode.kind == "subframe_collection", ProjectNode.resource_id == row.id))
+            for model in (CalibrationMaster, ImageResult):
+                for item in session.scalars(select(model).where(model.source_collection_id == row.id)):
+                    item.source_collection_id = None
+            runtime.library._remove_assets(session, completed, removed_collection_id=row.id)
+            catalog.forget_dates(session, [row.id])
+            session.delete(row)
+        elif completed:
+            runtime.library._remove_assets(session, completed)
+            row.revision += 1
+            row.updated_at_utc = catalog.now()
+            catalog.touch_dates(session, row.id)
+    if failure is not None:
+        raise StorageError(failure.code, str(failure), details={
+            **(failure.details or {}), "removed_asset_ids": completed,
+            "remaining_asset_ids": impact["asset_ids"][len(completed):],
+            "cleanup_pending": files.cleanup_pending,
+        })
+    return deletion_receipt(row.id, impact, files)
+
+
+def remove_file(runtime, kind, ident, member_id, body):
+    with deletion_session(runtime) as (session, files):
+        kind, target, member = deletion_target(session, kind, ident, member_id)
+        if kind == "subframe_collection" and member is None:
+            raise StorageError("INVALID_REQUEST")
+        impact = check_deletion_approval(session, kind, target, member, body, files)
+        if "revision" in body and (type(body["revision"]) is not int or body["revision"] != impact["revision"]):
+            raise StorageError("REVISION_CONFLICT")
+        if member:
+            catalog.read_dates(session, target)
+        deleted_id = member or target
+        for key, candidate in files.prepare(session, impact):
+            files.remove(key, candidate)
+        if member:
+            record = session.get(SubframeCollection, target)
+            record.revision += 1
+            record.updated_at_utc = catalog.now()
+            catalog.touch_dates(session, record.id)
+        runtime.library._remove_asset(session, deleted_id)
+    return deletion_receipt(deleted_id, impact, files)
 
 
 @contextmanager
@@ -24,11 +134,25 @@ def deletion_session(runtime):
         try:
             with runtime.db.session(transaction="write") as session:
                 yield session, files
-        except (SQLAlchemyError, StorageError) as exc:
-            if not files.removed or getattr(exc, "details", None):
+        except StorageError as exc:
+            if not files.removed:
                 raise
-            raise StorageError("RECOVERY_REQUIRED", "Files were deleted before catalog changes could be saved", details={
-                "deleted_files": files.removed, "removed_asset_ids": [], "remaining_asset_ids": files.removed,
+            raise StorageError(exc.code, str(exc), details={
+                **(exc.details or {}), "deleted_files": list(files.removed), "catalog_state": "unconfirmed",
+            }) from exc
+        except SQLAlchemyError as exc:
+            if not files.removed:
+                raise
+            logger.exception("Catalog transaction failed after removing managed files")
+            raise StorageError("RECOVERY_REQUIRED", "Files were deleted before catalog changes could be confirmed", details={
+                "deleted_files": list(files.removed), "catalog_state": "unconfirmed",
+            }) from exc
+        except Exception as exc:
+            if not files.removed:
+                raise
+            logger.exception("Catalog deletion failed after removing managed files")
+            raise StorageError("INTERNAL_STORAGE_ERROR", details={
+                "deleted_files": list(files.removed), "catalog_state": "unconfirmed",
             }) from exc
         files.finish()
 
@@ -40,6 +164,7 @@ class ManagedDeletion:
         self.completed = []
         self.removed = []
         self.preserved = []
+        self.cleanup_pending = False
 
     def _prepare(self, session, record_id, location):
         asset = self.runtime.library._asset(session, record_id)
@@ -52,9 +177,7 @@ class ManagedDeletion:
             raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN")
         root = self.runtime.workspaces.require(location.workspace_id)
         path = safe_join_workspace(root, location.relative_key)
-        if session.scalar(select(AssetLocation.id).where(
-            AssetLocation.external_key == os.path.normcase(str(path)), AssetLocation.asset_id != record_id,
-        )):
+        if any(row.asset_id != record_id for row in external_registrations(session, path)):
             raise StorageError("MANAGED_FILE_SHARED")
         marker = checked_path(self.runtime.root / "runtime" / f"catalog-delete-{record_id}.json")
         expected = dict(location=location.id, workspace=location.workspace_id, key=location.relative_key,
@@ -98,11 +221,19 @@ class ManagedDeletion:
         for key, location in self.locations(session, record_ids):
             file = dict(asset_id=key, storage_mode=location.storage_mode, workspace_id=location.workspace_id,
                         relative_key=location.relative_key, external_key=location.external_key)
+            if location.external_collection_id is not None:
+                file["external_key"] = os.path.normcase(str(external_file(session, location)))
             if location.storage_mode == "managed":
                 try:
                     candidate = self._prepare(session, key, location)
                     file.update(identity=candidate[3]["identity"], present=candidate[5])
                 except StorageError as exc:
+                    if exc.code not in {"MANAGED_FILE_OWNERSHIP_UNKNOWN", "MANAGED_FILE_SHARED", "SOURCE_CHANGED",
+                                        "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "INVALID_STORAGE_PATH",
+                                        "INVALID_RELATIVE_KEY", "RECOVERY_REQUIRED", "STORAGE_BUSY", "WORKSPACE_NOT_FOUND",
+                                        "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_IDENTITY_MISMATCH",
+                                        "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_READ_ONLY"}:
+                        raise
                     file["blocked"] = exc.code
             result.append(file)
         return result
@@ -149,12 +280,16 @@ class ManagedDeletion:
 
     def finish(self):
         for marker, directory in self.completed:
+            if directory is not None:
+                try:
+                    directory.rmdir()
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                        self.cleanup_pending = True
+                        logger.warning("Could not remove a completed catalog directory", exc_info=True)
+                        continue
             try:
-                marker.unlink()
-                if directory is not None:
-                    try:
-                        directory.rmdir()
-                    except OSError:
-                        pass
+                marker.unlink(missing_ok=True)
             except OSError:
+                self.cleanup_pending = True
                 logger.warning("Could not clean up a completed catalog deletion", exc_info=True)

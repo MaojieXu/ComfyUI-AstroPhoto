@@ -33,9 +33,18 @@ def set_preview_settings(service, _runtime, _request, body):
     ))
 
 
+def retire_node_result(service, runtime, request, _body):
+    owner = uuid_value(request.match_info["owner"])
+    if runtime.processing_bundle is not None and runtime.processing_bundle.previews is not None:
+        runtime.processing_bundle.previews.forget_current(owner)
+    service.node_results.retire(owner)
+    return {}
+
+
 def scientific_routes():
     return [
         ("GET", "/fits/assets", frames, 200),
         ("GET", "/previews/settings", get_preview_settings, 200),
         ("PUT", "/previews/settings", set_preview_settings, 200),
+        ("DELETE", "/node-results/{owner}", retire_node_result, 200),
     ]

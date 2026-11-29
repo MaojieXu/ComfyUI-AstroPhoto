@@ -8,6 +8,9 @@ from .software import SoftwareService
 
 
 class SirilBundle:
+    def __init__(self):
+        self.previews = None
+
     def initialize_storage(self, storage) -> None:
         self.software = SoftwareService(storage)
         self.previews = PreviewService(storage, self.software)
@@ -18,13 +21,15 @@ class SirilBundle:
         return self.software.status()["state"]
 
     def shutdown(self) -> None:
-        self.previews.shutdown()
+        if self.previews is not None:
+            self.previews.shutdown()
+            self.previews = None
 
     def routes(self):
         return siril_routes(self)
 
     @staticmethod
     def node_types():
-        from .node import node_types
+        from .registry import node_types
 
         return node_types()

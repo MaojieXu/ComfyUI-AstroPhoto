@@ -1,59 +1,69 @@
 # Siril CLI 1.4.5
 
-Siril 节点使用的 201 条命令来自官方 1.4.5 发布包的命令表，其中标为可脚本执行的 183 条各有一个 ComfyUI 节点。带编译条件的命令取决于本机 Siril 构建。 [官方发布与源码](https://siril.org/download/2026-10-28-siril-1-4-5/)
+本文负责 Siril 处理能力、候选预览、正式结果及用户行为；软件和进程边界见[Siril 集成](../integrations/siril.md)，节点路径见[工作流](workflow.md)，跨边界操作见[API](../api/README.md)。处理或结果语义变化时同步更新。
+
+Siril 命令参考官方 1.4.5 发布包；已公开节点及端口见[节点清单](node-list.md)。带编译条件的命令取决于本机 Siril 构建。 [官方发布与源码](https://siril.org/download/2026-10-28-siril-1-4-5/)
 
 ## 查找命令与节点
 
-在「AstroPhoto → 节点 → Siril」和 ComfyUI 原生节点库按同一套双语分类浏览。每个节点有一个主要目录，序列版本与单张版本放在一起。节点显示操作名和用途，展开「命令用法」可查看原始语法及前置条件。搜索支持原命令名、双语名称和常见术语，例如「去梯度」「高斯滤波」和「帧对齐」。更新 Python 节点后应重启 ComfyUI，再刷新浏览器。
+在「AstroPhoto → 节点 → Siril」和 ComfyUI 原生节点库按双语分类浏览。搜索支持业务名称与相关命令名。更新 Python 节点后应重启 ComfyUI，再刷新浏览器。
 
-| 一级目录 | 英文 | 节点数 | 示例 |
-| --- | --- | ---: | --- |
-| 文件、序列与元数据 | Files, Sequences and Metadata | 25 | `load`、`convert`、`save` |
-| 传感器校正 | Sensor Correction | 13 | `calibrate`、`find_cosme` |
-| 几何变换与重采样 | Geometry and Resampling | 11 | `crop`、`seqcrop`、`resample` |
-| 图像配准 | Image Registration | 4 | `register`、`seqapplyreg` |
-| 图像叠加 | Image Stacking | 5 | `stack`、`stackall`、`livestack` |
-| 亮度与对比度 | Tone and Contrast | 20 | `autostretch`、`clahe`、`neg` |
-| 色彩与通道 | Color and Channels | 22 | 色彩校准 5、色彩管理 3、色彩调整 2、通道管理 12 |
-| 背景提取与梯度校正 | Background Extraction and Gradient Correction | 2 | `subsky`、`seqsubsky` |
-| 伪影校正 | Artifact Correction | 3 | `fixbanding`、`seqfixbanding`、`unpurple` |
-| 卷积与锐化 | Convolution and Sharpening | 3 | `gauss`、`unsharp`、`rgradient` |
-| 反卷积 | Deconvolution | 7 | `makepsf`、`rl`、`sb`、`wiener` |
-| 降噪 | Noise Reduction | 3 | `denoise`、`epf`、`fmedian` |
-| 多尺度处理 | Multiscale Processing | 3 | `extract`、`wavelet`、`wrecons` |
-| 特征检测与处理 | Feature Detection and Processing | 7 | `findstar`、`starnet`、`synthstar` |
-| 像素与频域运算 | Pixel and Frequency-Domain Operations | 17 | `pm`、`iadd`、`fftd` |
-| 图像测量与分析 | Image Measurement and Analysis | 15 | `histo`、`psf`、`light_curve` |
-| 坐标标定与参考数据 | Coordinate Calibration and Reference Data | 7 | `platesolve`、`addwcs`、`catquery` |
-| 运行与会话 | Runtime and Session | 16 | `setcpu`、`set32bits`、`cd` |
-| 合计 | | **183** | 18 个一级目录，21 条末级路径 |
+公开节点由 [Siril 注册表](../../extension/siril/registry.py) 声明。宿主装配、HTTP 节点目录和翻译生成共用该登记。节点的输入、参数及结果由各业务模块定义。
 
-「色彩与通道」下的色彩校准（Color Calibration）包括 `pcc`、`spcc` 和颜色校正矩阵，色彩管理（Color Management）包括 ICC 操作，色彩调整（Color Adjustments）包括 `satu` 和 `rmgreen`，通道管理（Channel Management）包括 `split`、`rgbcomp` 以及 CFA 和窄带通道操作。其余 18 条命令沿用相同目录，仅在设置页提供说明。
+| 处理阶段 | 功能分组与节点数 |
+| --- | --- |
+| 01 预处理 | 校准与坏像素、对齐与叠加、CFA 信号与通道 |
+| 02 线性处理 | 背景与参考匹配、天球解析与色彩校准、通道与色彩管理 |
+| 03 拉伸与非线性处理 | 图像拉伸、色彩与对比度调整 |
+| 04 跨阶段图像处理 | 几何与构图、降噪与条纹、细节与反卷积、星点处理 |
+| 05 分析与高级运算 | 图像测量、像素与频域、通用图像运算 |
+| 06 输出 | 导出图像 |
+
+数字前缀用于目录排序，不限制工作流的执行顺序。
 
 ## 使用路径连接节点
 
-- 从文件来源节点选择本地文件或已登记素材并输出 `IMAGE_PATH`。Siril · crop 等需要当前图像的命令在 `image_path` 收到路径后加载工作副本，并将正式 FITS 路径传给下游。例如 crop 的 Arguments 填入 `[0, 0, 32, 32]`。
-- 对 load、jsonmetadata 等命令，可连接 `file_path` 并在参数中用 `"{input}"` 代表工作副本。带空格的文件名作为 JSON 数组中单个元素。序列或多文件命令可接收本地目录并在参数中使用相对文件名。
-- 若需保留 Siril 进程状态，例如 boxselect 后运行 psf，在前一个命令启用 Stage only，把 `SIRIL_STEPS` 接到后一个命令。末端保持 Stage only 关闭，整条链在一个 CLI 进程中执行。目录结果可通过 `SIRIL_DIRECTORY` 继续给序列处理节点。
-- AutoStretch、Gaussian Blur 和 Negative 共用比较预览和正式 FITS 流程。通用节点共享日志控件。正式文件登记在默认 Workspace，有图像结果时输出图像文件路径，日志、序列和其他文件按各自端口处理。
-- pyscript 接受宿主环境变量 `ASTROPHOTO_SIRIL_PYTHON_SCRIPTS` 中配置的绝对 Python 脚本路径，清单按系统路径分隔符分隔，通过 `file_path` 连接。会话默认离线，可使用 online 启用联网。set 支持临时会话内标量设置。StarNet 通过 `ASTROPHOTO_SIRIL_STARNET` 选择可执行文件。可选权重用 `ASTROPHOTO_SIRIL_STARNET_WEIGHTS` 设置。Astrometry.net 使用 `ASTROPHOTO_SIRIL_ASTROMETRY` 指定安装目录。
+- 裁剪图像节点在输入 FITS 的预览上编辑矩形。位置和宽高以原图左上角为原点、以像素为单位。单张调用 `crop`。文件夹的直接 FITS 成员使用同一矩形并通过 `seqcrop` 处理多帧，预览参考帧只供选区编辑。单成员文件夹调用 `crop` 后输出文件夹。CFA 选区按对应像素网格对齐，Drizzle 配准结果先叠加再裁剪。成功后发布节点缓存路径。
+- AutoStretch 的预览和执行共用节点当前 FITS。
+- 翻转图像节点使用 `mirrorx` 或 `mirrory` 上下或左右翻转单张图像，结果保存在节点缓存，源文件不变；不提供自建批量。
+- 旋转图像节点通过 `rotate` 处理单张文件，可选择角度、扩展画布、插值及适用的范围限制；结果保存在节点缓存，源文件不变，不提供自建批量。
+- 翻转和旋转使用共用的单图预览。预览可见时，展开以及参数或输入变化会自动在临时目录执行本节点操作，并用默认 AutoStretch 显示处理前后图像；大图与画布的节点参数同步。预览仅写入当前节点作用域下的 `previews/`，正式结果仍由宿主执行发布。
+- 坏像素修复通过文件路径或文件夹路径选择单张或批量处理；输入和输出端口均保留，不适用的输出标记为未使用，以保留连线和端口顺序。结果由节点当前结果存储管理，成功时替换，失败时保留上次成功结果；源文件不变。
 
 ## 接口
 
 后端命令表驱动原生 `/object_info`、`GET /astrophoto/v1/software/siril/commands` 和共享前端。命令比较用 `POST /astrophoto/v1/previews/siril/{command_id}`，节点 ID 为 `AstroPhotoSirilAutoStretch`。
 
+Siril 图像结果可请求只读自动拉伸预览：预览使用独立临时任务和显示缓存，不发布或修改正式节点结果；结果文件及输出端口仍由业务节点管理。批量节点预览所选帧，叠加节点仅提供已生成的图像输出。当前恢复依赖宿主保留的节点输出回执，运行时清理结果后需要重新运行节点。
+
+命令表同时拥有目标 Siril 版本；软件探测、命令目录和执行回执读取同一版本值。软件服务依赖处理流程验证实际能力，版本号本身不表示 CLI 可用。
+
 ## 用户流程
 
+AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节点；停用或未就绪时同时从目录、搜索和收藏视图隐藏，已保存的收藏不删除。进入节点页或刷新时重新读取状态；读取失败时提示并保留上次确认的可见性，尚无确认状态时隐藏相关节点。
+
 1. 在 AstroPhoto → Settings → 软件管理中打开对应服务器操作系统的安装指引。点击“检测并连接 Siril”：唯一可用的 CLI 将在再次验证后自动连接；有多个可用程序时选择一个连接。也可以手动指定 ComfyUI 服务器上的 CLI 路径并连接。
-2. 在画布加入文件来源，选择已登记的单帧 FITS 或输入本地文件路径，并把文件路径连接到 Siril · AutoStretch。默认 Shadows clip 为 −2.8 σ、Target background 为 0.25，RGB 联动开启。
-3. 修改输入或 Node 参数会更新候选。节点工具栏提供预览开关、图像对比、刷新和重置。图像对比窗口支持左右并排、滑动分割、单图切换、同步平移和缩放。可在右侧直接编辑当前画布节点的参数，也可拖动分隔线调整图像区宽度以及分析区和参数区的高度。若 WCS 或方向不足以确认一致，滑动分割禁用。
+2. 在画布加入文件来源，选择已登记的单帧 FITS 或浏览选择本地文件，并把输出文件路径连接到 Siril · AutoStretch 的输入文件路径。自动拉伸、高斯模糊和负片接收 `.fit`、`.fits` 或 `.fts` 图像，输出结果文件路径。默认 Shadows clip 为 −2.8 σ、Target background 为 0.25，RGB 联动开启。
+3. 修改输入或节点参数会自动更新预览。节点工具栏提供预览开关、图像对比和参数重置。图像对比窗口支持左右并排、滑动分割、单图切换、同步平移和缩放。可在右侧直接编辑当前画布节点的参数，也可拖动分隔线调整图像区宽度以及分析区和参数区的高度。若 WCS 或方向不足以确认一致，滑动分割禁用。
+
+阴影裁剪接受有限数值，不设置人为业务上下限；节点向宿主提供浮点数可表示范围，避免宿主默认下限将负数调节为零。目标背景保持 0 到 1 的范围。
+
+“坏像素修复”节点接收单张图像或批量文件夹，按用户选择的普通或 CFA 类型自动检测并修复坏像素，分别输出当前结果文件或文件夹。两个阈值初始值为 3、3；Siril 1.4.5 接受零并拒绝负数，节点不设人为上限。节点不生成或接收坏像素图。AstroPhoto 的通用文件和文件夹入口位于“数据输入”分类。
+
+图像校准节点接收单张文件或批量文件夹，并可连接偏置、暗场和平场主帧；偏置也可填写常量或 Siril 表达式，不与偏置文件同时使用。节点提供暗场或坏像素图修复、CFA 修复、去马赛克、CFA 平场均衡、X-Trans 修正和暗场优化选项，默认关闭。批量通过 Siril `convert` 准备序列，同一输入目录应只包含本次处理的帧。单张调用 `calibrate_single`，批量调用 `calibrate`；结果使用统一节点结果缓存，成功替换旧结果，输入文件不修改。X-Trans 伪影修复和 CFA 平场通道均衡为单张节点，结果使用统一节点结果缓存。
+
+星点对齐节点对输入文件夹中的深空图像执行 Siril 星点配准，输出已验证的结果文件夹；部分帧失败时发布成功帧并报告数量。Drizzle 输出同时保留 Siril 序列文件和 `drizztmp` 逐帧权重，供支持该结构的 Siril 叠加消费；不能在重建序列时丢弃权重。配准结果使用统一节点结果缓存，不修改输入文件。
+
+图像叠加节点以文件夹为输入，输出叠加图像及用户选择的合并或分离剔除图。普通图像集合内部转换为 Siril 序列；包含一个序列的文件夹保留其序列与 Drizzle 权重，在临时副本上执行。剔除图要求启用平均叠加剔除且两个阈值不能同时为零；未产生的输出阻止下游执行。节点默认求和，归一化默认选项不传参数，Siril 1.4.5 命令解析器初始归一化为关闭。中位数或平均叠加选择显式归一化方法时，分别按控件状态传递快速归一化和 RGB 背景均衡。
+
+像素合并节点通过 Siril `binxy` 处理单张图像，输出缓存中的结果文件；系数为正整数，方式为平均或求和。不完整的边缘像素块会丢弃，操作清除 WCS，整数图像求和可能截断，CFA 图像需谨慎处理。当前未提供批量接口。
+
+参考帧策略包括默认、手动和自动：手动策略依据 Siril 转换报告与序列记录定位文件后调用 `setref`；自动策略通过 `register -2pass` 计算配准并用 `seqapplyreg` 导出，两个阶段分别核对数量。普通结果也保留输出序列。输入与转换帧无法可靠映射或结果无法核对时不发布结果。
 
 图像处理节点可复用 `frontend/src/features/nodes/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
-4. 使用 ComfyUI 原生队列获取正式 FITS。正式结果发布到当前默认 Workspace，节点输出供下游使用的文件路径。工作流原生保存来源、参数和连线，重新打开后重新解析来源并生成候选。使用 Inspector 的收录操作或提交结果 ID 后，结果才进入 All Assets。
+4. 自动拉伸在改参数后更新节点当前结果。运行 ComfyUI 队列时，若输入版本、参数和 Siril 未变化，节点复用同一份 FITS；否则生成新结果再交给下游。工作流保存输入、参数和连线，重开后重新生成缓存。
 
-节点端口使用 ComfyUI V3 自定义 `IMAGE_PATH` 类型，值为文件绝对路径字符串。文件来源可从已登记资产解析路径，也可读取 ComfyUI 服务器进程可访问的本地路径。AutoStretch 接收路径并将正式结果的路径交给下游，可直接连接另一个 AutoStretch。
-
-文件来源输出实际文件路径。AutoStretch 读取时检查本地路径、文件状态和 FITS 内容，并沿用受信本机部署要求。CLI 使用受控临时目录中的工作副本。CLI 结果记录输入文件指纹，Agent 使用结果进行预览前会核对上游选择和文件状态。
+自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域内发布 `outputs/image/result.fit` 和 `previews/image.png`。工作流与调参共用当前结果，较旧的任务无法覆盖新请求。选择文件节点与下游通过 `IMAGE_PATH` 传递文件绝对路径。
 
 ## 实现与复用
 
@@ -72,33 +82,34 @@ Siril 节点使用的 201 条命令来自官方 1.4.5 发布包的命令表，�
 
 以下地址使用 `/astrophoto/v1` 前缀。当前软件配置和处理 API 沿用扩展的受信本机部署与请求校验，浏览器在同源请求中发送 `X-AstroPhoto-Local: 1`。宿主前置条件见[开发与验证](../development/setup-and-testing.md)。该部署假设信任同机用户与其选择的官方二进制。ComfyUI 原生队列的科学节点也验证宿主是否处于受信本地部署。
 
-| 方法和路由 | 契约 |
-|---|---|
-| GET /software/siril | 服务器 OS、目标版本、状态，生效时包含路径、实际版本和验证时间。 |
-| POST /software/siril/discover | 候选路径、来源、实际探测版本及验证状态，不自动写配置。 |
-| PUT /software/siril | 接收绝对 CLI 路径。真实能力探测通过后，在同一次配置更新中保存路径并启用 Siril。 |
-| DELETE /software/siril | 清除当前保存配置。 |
-| GET /fits/assets?after= | 分页列出已登记 FITS 名称和资产 ID。像素有效性在读取时检查。 |
-| GET /previews/settings | 返回 AstroPhoto 的预览 PNG 最长边、可选值、画布预览尺寸和设置修订号。 |
-| PUT /previews/settings | 接收 `longest_edge`、`expected_revision` 和可选的 `canvas`，保存全局预览配置。 |
-| POST /previews/siril/{command_id} | 输入 asset_id 或 image_path，另含 owner、parameters，可带已登记的 formal_id。返回 HTTP 202 与 job_id。 |
-| GET /previews/jobs/{id} | queued/running/ready/failed/cancelled，包含可用图像、软件版本、尺寸、输入 revision、参数和错误。 |
-| POST /previews/jobs/{id}/cancel | 请求取消；旧任务不会覆写新结果。 |
-| GET /previews/jobs/{id}/validate | 重新检查缓存、素材 revision 和依赖。 |
-| GET /previews/jobs/{id}/{before,after} | 读取确认归属的 PNG。 |
+具体操作、返回和错误见[HTTP 契约](../api/http/contracts.md#siril-与科学预览)。
 
-串联可预览的 Siril 节点时，上游正式结果通过服务端校验后，下游节点使用该结果的 `IMAGE_PATH` 启动候选或正式预览。服务端以正式输出登记的 ID 标识来源，收录上游结果前后使用同一个 ID，并继续校验文件版本和内容哈希。
+串联自动拉伸节点时，已完成的上游当前结果可直接用作下游预览输入；源路径或参数变化后，前端等待新的上游结果。自动拉伸直接读取 FITS，产物为可重建的节点缓存。其他 Siril 节点的 Workspace 结果仍沿用现有登记及收录流程。
 
-错误沿用 error.code / message / details 与顶层 request_id。正式结果在 assets.db 的 formal_outputs 表保存工作区位置和溯源。主动收录将同一个结果 ID 写入 assets/asset_locations。正式结果收录通过现行素材接口，详见 [HTTP 契约](../api/http/contracts.md#导入素材记录和文件)。持久文件为 Workspace 的 outputs/<run_id>/stretched.fit，manifest.json 记录输入 ID 和 revision、原始内容 SHA-256、参数、Siril 版本、输出位深、基本元数据、输出 SHA-256 和失败状态。生产结果先在同一 Workspace 独有临时目录生成并验证，再无覆盖发布并入库。经验证的源文件从不以写模式打开。恢复只处理与本实例及 Workspace 匹配、没有已登记资产的运行目录，重试分配新运行 ID。
+候选任务的预期领域失败以对应错误码记录；未预期的内部异常以 `PREVIEW_FAILED` 返回，服务端日志包含任务 ID 和异常堆栈，内部细节不放入任务结果。
 
 「设置 → 环境配置」提供 512、1024、2048、4096 像素四档预览最长边，默认 1024。后端按比例将超过该边长的图像缩小，小图保留原尺寸。节点和 Inspector 共用缓存 PNG，Inspector 的 100% 对应 PNG 像素。候选和正式处理均使用原尺寸 FITS。
 
 「设置 → 环境配置」的画布节点预览尺寸默认宽 480、最大高 320 个界面像素。节点较窄时预览随之缩小，图像等比完整显示。画布布局与 PNG 分辨率分别保存在 AstroPhoto 服务端设置中。AutoStretch 使用共享的画布预览样式和 PNG 尺寸配置。
 
-预览 PNG 使用活动 Cache 的 previews 桶。每个候选在 processing 桶取得独立临时目录及锁。Cache 验证目录归属与空闲锁，按 Bundle 提供的目录前缀和已知文件名恢复中断任务。Siril 使用 `siril-` 目录前缀恢复当前实例的候选目录。Windows 探测目录遇到短暂共享冲突时有限重试清理。候选与正式执行由系统资源决定可运行规模，Cache 仍检查容量与磁盘空间。FITS 读取第一个有效的二维单色或三通道 RGB 图像 HDU，额外 HDU 可随源文件保留。若图像在扩展 HDU 中，处理副本会将该图像放入主 HDU。预览和处理副本中将非有限像素置零。AutoStretch 仍调用 Siril 的 set32bits，实际位深记录在回执中。
+其他 Siril 预览的 PNG 使用活动 Cache 的 previews 桶。每个独立候选在 processing 桶取得独立临时目录及锁。Cache 验证目录归属与空闲锁，按 Bundle 提供的目录前缀和已知文件名恢复中断任务。Siril 使用 `siril-` 目录前缀恢复当前实例的候选目录。Windows 上，处理目录清理和节点结果目录发布会对短暂的访问或共享冲突作有限重试。冲突持续时报告失败，发布路径按原流程回滚。候选与正式执行由系统资源决定可运行规模，Cache 仍检查容量与磁盘空间。FITS 读取第一个有效的二维单色或三通道 RGB 图像 HDU，额外 HDU 可随源文件保留。若图像在扩展 HDU 中，处理副本会将该图像放入主 HDU。显示和结果准备时将非有限像素置零。AutoStretch 仍调用 Siril 的 set32bits，实际位深记录在回执中。
 
-浏览器对该期源节点和已执行且未修改的直接上游 AutoStretch 自动获取候选。其他路径生产者和跨子图边界的自动候选解析尚未接入。正式队列由宿主执行。Windows 原生 Siril 子进程的环境副本会去掉 `MSYSTEM` 与 `MSYS`，避免从 MSYS2 Shell 启动 ComfyUI 时 Siril 报出初始化错误。进程取消和软恢复在旧端口契约下曾经测试；服务进程被强杀时，系统级外部子进程树清理没有跨平台验收。
+浏览器从文件来源和已就绪的直接上游 AutoStretch 自动更新当前结果。其他路径生产者和跨子图边界的自动候选解析尚未接入。正式队列由宿主执行。Windows 原生 Siril 子进程的环境副本会去掉 `MSYSTEM` 与 `MSYS`，避免从 MSYS2 Shell 启动 ComfyUI 时 Siril 报出初始化错误。外部进程及清理边界见[Siril 集成](../integrations/siril.md)。
 
-## 验证边界
+CLI 调用发生取消、超时或检查失败时，适配器尝试终止并回收其子进程；如果终止或回收失败，保留原始操作错误并在服务端日志记录清理故障。终止失败不表示子进程已经退出，进程树的跨平台强杀行为仍需单独验证。
 
-历史测试包含 Windows、Siril 1.4.5 和隔离 ComfyUI 环境；不能据此宣称当前工作树或其他平台已通过。适用测试及宿主前置条件见[开发与验证](../development/setup-and-testing.md)。外部进程被强杀后的跨平台子进程树清理仍需验证。
+## 节点参数与预览契约
+
+翻转、旋转等使用共用单图预览的节点，通过 ComfyUI 的 `beforeRegisterNodeDef` 取得 V3 Schema 声明的参数默认值和枚举。画布缩略预览与大图内的重置都恢复同一份默认值。预览读取画布当前值，包括工作流保存并重载的参数。前端复用节点翻译中的参数名称，并提供枚举的显示文案。
+
+候选预览读取画布节点上的实际参数。控件真正缺失时使用节点定义的默认值；存在的控件若类型错误、数值非有限或超出命令允许范围，保留画布原值，在节点内提示参数无效并停止该节点的候选预览，参数恢复有效后自动重新预览。调参检查遇到无效参数时返回 `INVALID_SIRIL_PARAMETERS`，不会用默认值伪造当前参数。后端仍独立校验外部请求及算法参数。
+
+预览图片读取保留服务端错误码及请求 ID；文件缺失、网络中断和非 PNG 响应分别显示对应的缺失、连接和响应格式错误，不将所有失败归为预览过期。
+
+前端放弃预览时只发起一次后台取消请求；请求失败会在浏览器控制台记录，不能据此声称服务端作业已经停止。存储开始关闭后预览服务拒绝新作业；服务关闭在锁内停止接收，随后等待已登记的预览工作线程。
+
+进程终止、临时目录清理与失败传播责任见[Siril 集成](../integrations/siril.md)。
+
+Siril 命令会话的结果已发布但恢复标记清理失败时，结果路径保持有效，节点日志提示清理未完成；MCP 产物包含 `cleanup_pending`。启动恢复会重新检查可访问工作区的标记，不应为清理标记而重复执行处理。
+
+调参预览列表及新预览的冲突检查只跳过已经不存在的预览作业；其他预览服务错误向调用方传播，不当作空列表或允许绕过已有任务。

@@ -1,6 +1,7 @@
 """Discover and pin a verified Siril CLI in the existing storage configuration."""
 
 import os
+import logging
 import platform
 import re
 import shutil
@@ -11,24 +12,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ._dependencies import config as core_config, errors, manager, paths
+from .command_table import VERSION
 
-VERSION = "1.4.5"
-RELEASE = "https://siril.org/download/2026-10-28-siril-1-4-5/"
+logger = logging.getLogger(__name__)
 CLI_NAMES = {"siril-cli", "siril-cli.exe", f"siril-{VERSION}-x86_64.appimage", f"siril-{VERSION}-aarch64.appimage"}
 VERSION_LINE = re.compile(r"(?im)^\s*siril(?:[- ]cli)?(?:\s+version)?\s+v?(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\s*$")
 
 
 class SirilTemporaryDirectory(tempfile.TemporaryDirectory):
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        except Exception:
+            if exc_value is None:
+                raise
+            logger.exception("Could not clean up Siril temporary directory after failure")
+            return False
+
     def cleanup(self):
         # Windows can briefly keep Siril's working directory open after the CLI exits.
-        for delay in (0.05, 0.1, 0.2, 0.4):
-            try:
-                return super().cleanup()
-            except PermissionError as exc:
-                if getattr(exc, "winerror", None) != 32:
-                    raise
-                time.sleep(delay)
-        return super().cleanup()
+        return paths.retry_windows_file_operation(super().cleanup, winerrors=(32,))
 
 
 def executable(value):
@@ -63,15 +66,30 @@ def executable(value):
     return path, manager.fingerprint(info)
 
 
-def run_cli(path, args, directory, checkpoint, *, timeout=None, log_directory=None):
+def run_cli(path, args, directory, checkpoint, *, timeout=None, log_directory=None, accepted_returncodes=(0,), temporary_directory=None, manage_process_tree=False):
     deadline = None if timeout is None else time.monotonic() + timeout
     checkpoint()
     environment = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    if temporary_directory is not None:
+        environment.update({name: str(temporary_directory) for name in ("TMP", "TEMP", "TMPDIR")})
     if os.name == "nt":
         # An MSYS2 parent shell prevents the native Siril CLI from initializing Python.
         environment.pop("MSYSTEM", None)
         environment.pop("MSYS", None)
     with tempfile.TemporaryFile(dir=log_directory or directory) as log:
+        if manage_process_tree:
+            from .process_tree import run_process_tree
+            try:
+                returncode = run_process_tree([str(path), *args], cwd=directory, env=environment,
+                                              log=log, checkpoint=checkpoint, timeout=timeout)
+            except TimeoutError as exc:
+                raise errors.StorageError("SIRIL_RUN_TIMEOUT", str(exc)) from exc
+            except OSError as exc:
+                raise errors.StorageError("SIRIL_EXECUTABLE_INVALID") from exc
+            if returncode not in accepted_returncodes:
+                raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril exited with code {returncode}")
+            log.seek(0)
+            return log.read().decode("utf-8", errors="replace")
         try:
             process = subprocess.Popen(
                 [str(path), *args], cwd=directory, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -87,11 +105,20 @@ def run_cli(path, args, directory, checkpoint, *, timeout=None, log_directory=No
                     raise errors.StorageError("SIRIL_RUN_TIMEOUT")
                 time.sleep(0.05)
             checkpoint()
-        finally:
-            if process.poll() is None:
-                process.kill()
+        except BaseException:
+            try:
+                if process.poll() is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass  # The process exited between poll and kill.
                 process.wait()
-        if process.returncode:
+            except BaseException:
+                logger.exception("Could not stop and reap Siril process after failure")
+            raise
+        else:
+            process.wait()
+        if process.returncode not in accepted_returncodes:
             raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril exited with code {process.returncode}")
         log.seek(0)
         return log.read().decode("utf-8", errors="replace")

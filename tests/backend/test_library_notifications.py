@@ -30,3 +30,22 @@ def test_library_notification_only_after_committed_changes(tmp_path):
         assert notifications == ['changed', 'changed']
     finally:
         runtime.close()
+
+
+def test_notification_failure_does_not_misreport_committed_write(tmp_path, caplog):
+    runtime = StorageRuntime.initialize(tmp_path / 'data', {})
+    asset_id = str(uuid4())
+
+    def fail_notification():
+        raise RuntimeError('notification transport unavailable')
+
+    runtime.db.on_library_changed = fail_notification
+    try:
+        with runtime.db.session(transaction='write') as session:
+            session.add(Asset(id=asset_id, name='committed.fit', size_bytes=1, mtime_ns=1))
+        with runtime.db.session(transaction='read') as session:
+            assert session.get(Asset, asset_id).name == 'committed.fit'
+        assert 'Could not publish library change notification' in caplog.text
+        assert 'notification transport unavailable' in caplog.text
+    finally:
+        runtime.close()

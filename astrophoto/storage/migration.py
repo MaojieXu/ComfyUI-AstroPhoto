@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 from contextlib import ExitStack
 from decimal import Decimal, InvalidOperation
@@ -22,6 +23,7 @@ from .manager import file_hash, fingerprint, publish_object, remove_stage, sourc
 from .paths import checked_path, safe_join_workspace, volume_identity
 
 MIGRATION_MARKER = ".astrophoto-migration.json"
+logger = logging.getLogger(__name__)
 REMOVAL_REPLAN_ERRORS = {"SOURCE_CHANGED", "SOURCE_NOT_FOUND", "COPY_VERIFY_FAILED", "OBJECT_CONFLICT",
                          "MIGRATION_PLAN_STALE", "INVALID_STORAGE_PATH"}
 
@@ -44,13 +46,23 @@ def managed_groups(session, source, workspace, instance):
     outputs = {output.relative_key: output for output in session.scalars(
         select(FormalOutput).where(FormalOutput.workspace_id == workspace)
     )}
+    claims = {claim.relative_key: claim.collection_id for claim in session.scalars(
+        select(CollectionDirectory).where(CollectionDirectory.workspace_id == workspace))}
+    collections = {}
     entries = session.scalars(select(AssetLocation).where(AssetLocation.workspace_id == workspace))
     for entry in entries:
         key = entry.relative_key
         if key in outputs:
             continue
+        directory = key.rpartition("/")[0]
+        if directory in claims:
+            collections.setdefault(directory, []).append((entry.id, key))
+            continue
         members = [key]
         yield {"id": entry.id, "members": members, "formal": False}
+    for directory, records in collections.items():
+        yield {"id": claims[directory], "members": [key for _, key in records], "formal": False,
+               "asset_locations": records, "collection_directory": directory}
     sessions = {}
     for output in outputs.values():
         if output.provenance.get("producer") == "siril-cli-session-v1":
@@ -164,7 +176,11 @@ class WorkspaceMigrationService:
         self.ops.run(job.id)
         result = self.ops.get(job.id)
         if result.phase != "completed":
-            raise StorageError(result.error or "STORAGE_BUSY", details={"operation_id": job.id})
+            if result.error:
+                raise StorageError(result.error, details={"operation_id": job.id})
+            if result.phase in TERMINAL:
+                raise StorageError("RECOVERY_REQUIRED", "Finished migration has no error status", details={"operation_id": job.id})
+            raise StorageError("STORAGE_BUSY", details={"operation_id": job.id})
         return {"removed": True, "operation_id": job.id}
 
     def _removal_source(self, workspace):
@@ -216,10 +232,36 @@ class WorkspaceMigrationService:
                            for row in active):
                         raise StorageError("STORAGE_BUSY")
                 operation = self.ops.create("migration", key, payload, plan)
-                if "plan_id" in payload:
-                    self._plan_path(payload["plan_id"]).unlink(missing_ok=True)
-        self.ops.submit(operation.id)
+        self.schedule(operation)
         return operation.id
+
+    def schedule(self, operation, *, retry=False):
+        if operation.phase == "queued" and "plan_id" in operation.request:
+            try:
+                with self.registry.lock():
+                    self._plan_path(operation.request["plan_id"]).unlink(missing_ok=True)
+            except OSError as exc:
+                self._scheduling_failed(operation.id, exc)
+            except StorageError as exc:
+                if exc.code not in {"STORAGE_BUSY", "INVALID_STORAGE_PATH"}:
+                    raise
+                self._scheduling_failed(operation.id, exc)
+        try:
+            if retry:
+                self.ops.submit(operation.id, retry=True)
+            else:
+                self.ops.submit(operation.id)
+        except RuntimeError as exc:
+            self._scheduling_failed(operation.id, exc)
+
+    def _scheduling_failed(self, operation_id, exc):
+        logger.exception("Could not schedule migration operation %s", operation_id)
+        try:
+            self.ops.advance(operation_id, error="MIGRATION_SCHEDULING_FAILED")
+        except Exception:
+            logger.exception("Could not record scheduling failure for migration operation %s", operation_id)
+        raise StorageError("MIGRATION_SCHEDULING_FAILED", "Migration recorded but could not be scheduled",
+                           details={"operation_id": operation_id}) from exc
 
     def _plan_path(self, plan_id):
         return checked_path(self.registry.root / "runtime/migrations" / f"{plan_id}.json")
@@ -227,8 +269,10 @@ class WorkspaceMigrationService:
     def _load_plan(self, plan_id, option_id):
         try:
             frozen = json.loads(self._plan_path(plan_id).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except FileNotFoundError as exc:
             raise StorageError("MIGRATION_PLAN_STALE") from exc
+        except ValueError as exc:
+            raise StorageError("RECOVERY_REQUIRED", "Migration plan is unreadable") from exc
         option = next((item for item in frozen["options"] if item["id"] == option_id), None)
         if option is None:
             raise StorageError("INVALID_REQUEST")
@@ -329,6 +373,7 @@ class WorkspaceMigrationService:
                 "same_volume": volume_identity(source) == volume_identity(target if target.exists() else target.parent)}
 
     def _partial_options(self, source, target, groups, requested, registered, owned_directories=()):
+        option_errors = {"OBJECT_CONFLICT", "MANAGED_PATH_TOO_LONG", "INSUFFICIENT_DISK_SPACE", "VOLUME_QUOTA_EXCEEDED", "WORKSPACE_QUOTA_EXCEEDED"}
         selected, remaining = [], []
         total = 0
         for group in groups:
@@ -351,6 +396,8 @@ class WorkspaceMigrationService:
                 _check_target_keys(target, (key for group in selected for key in group["members"]), registered, owned_directories)
                 self._check_capacity(source, target, total)
             except StorageError as exc:
+                if exc.code not in option_errors:
+                    raise
                 return [], exc.code
             options.append(option("exact" if total == requested else "under", total, selected))
         if total < requested:
@@ -360,6 +407,8 @@ class WorkspaceMigrationService:
                     _check_target_keys(target, group["members"], registered, owned_directories)
                     self._check_capacity(source, target, over)
                 except StorageError as exc:
+                    if exc.code not in option_errors:
+                        raise
                     reason = exc.code
                     continue
                 options.append(option("over", over, [*selected, group]))
@@ -499,8 +548,10 @@ class WorkspaceMigrationService:
                 for group in plan["groups"]:
                     self._bind_group(session, group, workspace, destination)
                 # Keep a source file if an external reference points to it.
-                external = {os.path.normcase(os.path.normpath(path)) for path in session.scalars(
-                    select(AssetLocation.external_path).where(AssetLocation.external_path.is_not(None)))}
+                from ..assets.service import external_file
+
+                external = {os.path.normcase(str(external_file(session, row))) for row in session.scalars(
+                    select(AssetLocation).where(AssetLocation.storage_mode == "external_reference"))}
                 cleanup = [key for key in plan["files"] if os.path.normcase(str(safe_join_workspace(source, key))) not in external]
                 receipt = {"groups": groups, "cleanup_remaining": cleanup, "completed_bytes": total,
                            "source_path": str(source), "target_path": str(target)}
@@ -644,26 +695,24 @@ class WorkspaceMigrationService:
     @staticmethod
     def _bind_group(session, group, workspace, destination):
         is_formal = group.get("formal", False)
-        rows = group.get("formal_outputs", ((group["id"], group["members"][0]),))
+        rows = group.get("formal_outputs") or group.get("asset_locations") or ((group["id"], group["members"][0]),)
         for output_id, key in rows:
             row = session.get(FormalOutput if is_formal else AssetLocation, output_id)
             if row is None or row.workspace_id != workspace or row.relative_key != key:
                 raise StorageError("MIGRATION_PLAN_STALE")
             row.workspace_id = destination
-            if not is_formal:
-                directory = key.rpartition("/")[0]
-                if claim := session.get(CollectionDirectory, (workspace, directory)):
-                    other = session.get(CollectionDirectory, (destination, directory))
-                    if other is None:
-                        session.add(CollectionDirectory(workspace_id=destination, relative_key=directory,
-                                                        collection_id=claim.collection_id))
-                    elif other.collection_id != claim.collection_id:
-                        raise StorageError("OBJECT_CONFLICT")
             if is_formal:
                 collected = session.scalar(select(AssetLocation).where(
                     AssetLocation.workspace_id == workspace, AssetLocation.relative_key == key))
                 if collected is not None:
                     collected.workspace_id = destination
+        if directory := group.get("collection_directory"):
+            claim = session.get(CollectionDirectory, (workspace, directory))
+            if claim is None or claim.collection_id != group["id"]:
+                raise StorageError("MIGRATION_PLAN_STALE")
+            if session.get(CollectionDirectory, (destination, directory)) is not None:
+                raise StorageError("OBJECT_CONFLICT")
+            claim.workspace_id = destination
 
     def _clean_partial(self, source, target, plan, receipt):
         pending = set(receipt["cleanup_remaining"])
@@ -858,8 +907,10 @@ class WorkspaceMigrationService:
                 if path.exists():
                     try:
                         self._matches(safe_join_workspace(source, key), path, expected, lambda: None)
-                    except StorageError:
-                        continue
+                    except StorageError as exc:
+                        if exc.code in {"SOURCE_CHANGED", "COPY_VERIFY_FAILED"}:
+                            continue
+                        raise
                     files.append(path)
                 if part.is_file():
                     files.append(part)

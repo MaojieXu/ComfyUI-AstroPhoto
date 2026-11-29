@@ -1,6 +1,8 @@
 <template>
   <div>
     <h1>{{ t("vue-basic.title") }}</h1>
+    <p v-if="restoreError" role="alert">{{ t('vue-basic.restore-error') }}</p>
+    <p v-if="errorState.failed" role="alert">{{ t('vue-basic.upload-error') }}</p>
     <div>
       <DrawingApp
           ref="drawingAppRef"
@@ -9,12 +11,11 @@
           @state-save="handleStateSave"
       />
     </div>
-    <p v-if="restoreError" role="alert">{{ t('vue-basic.restore-error') }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
-import {onMounted, ref, shallowRef, watch} from 'vue'
+import {onMounted, reactive, ref, shallowRef, watch} from 'vue'
 import { notifyHost } from '../../host/notify';
 import DrawingApp from "./DrawingApp.vue";
 import {useI18n} from 'vue-i18n'
@@ -27,13 +28,15 @@ const drawingAppRef = ref<InstanceType<typeof DrawingApp> | null>(null);
 const canvasDataURL = ref<string | null>(null);
 
 const props = defineProps<{
-  widget: DrawingWidget
+  widget: DrawingWidget;
+  errorState?: { failed: boolean };
 }>()
 // The host owns the widget object. Its callback properties are the widget API.
 const widget = props.widget;
 
 const restoreError = ref(false);
 watch(restoreError, value => { if (value) notifyHost('error', t('vue-basic.restore-error')); });
+const errorState = props.errorState ?? reactive({ failed: false });
 const normalizeValue = (value: unknown): DrawingValue => {
   if (!value || typeof value !== 'object') return { image: null };
   const saved = value as Partial<DrawingValue>;
@@ -75,7 +78,6 @@ function handleStateSave(dataURL: string, edited = false) {
 }
 
 async function uploadTempImage(imageData: string, prefix: string) {
-  try {
     const blob = await fetch(imageData).then((r) => r.blob())
     const name = `${prefix}_${Date.now()}.png`
     const file = new File([blob], name)
@@ -90,11 +92,13 @@ async function uploadTempImage(imageData: string, prefix: string) {
       body
     })
 
-    return resp.json()
-  } catch (error) {
-    console.error('Vue Component: Error uploading image:', error)
-    throw error
-  }
+    if (!resp.ok) throw new Error(`Image upload returned HTTP ${resp.status}`)
+    const data: unknown = await resp.json()
+    if (!data || typeof data !== 'object' || !('name' in data) || typeof data.name !== 'string' ||
+        !data.name.trim() || data.name === '.' || data.name === '..' || /[/\\]/.test(data.name)) {
+      throw new Error('Image upload returned an invalid filename')
+    }
+    return data.name
 }
 
 onMounted(() => {
@@ -106,24 +110,25 @@ onMounted(() => {
     void restoration.catch(() => { restoreError.value = true; });
   }, { immediate: true, flush: 'sync' });
   widget.serializeValue = async () => {
+    await restoration;
     try {
-      await restoration;
-
       const canvasData = canvasDataURL.value
 
       if (!canvasData) {
-        console.warn('Vue Component: No canvas data available')
-        return {image: null}
+        throw new Error('No canvas data available')
       }
 
-      const data = await uploadTempImage(canvasData, "test_vue_basic")
+      const name = await uploadTempImage(canvasData, "test_vue_basic")
+      errorState.failed = false;
 
       return {
-        image: `threed/${data.name} [temp]`
+        image: `threed/${name} [temp]`
       }
     } catch (error) {
       console.error('Vue Component: Error in serializeValue:', error)
-      return {image: null}
+      errorState.failed = true;
+      notifyHost('error', t('vue-basic.upload-error'));
+      throw new Error(t('vue-basic.upload-error'), { cause: error });
     }
   }
 })

@@ -1,12 +1,11 @@
 <template>
   <div class="toolbar">
-    <button type="button"
+    <Button type="button" size="md" :variant="currentTool === 'pen' ? 'primary' : 'secondary'"
         :title="t('vue-basic.pen-tooltip')"
         :aria-pressed="currentTool === 'pen'"
-        :class="{ active: currentTool === 'pen' }"
         @click="setTool('pen')">{{ t("vue-basic.pen") }}
-    </button>
-    <button type="button" @click="clearCanvas">{{ t("vue-basic.clear-canvas") }}</button>
+    </Button>
+    <Button type="button" size="md" variant="secondary" @click="clearCanvas">{{ t("vue-basic.clear-canvas") }}</Button>
   </div>
 
   <div class="color-picker">
@@ -21,16 +20,18 @@
   </div>
 
   <div class="size-slider">
-    <label>{{ t("vue-basic.brush-size") }}: {{ brushSize }}px</label>
-    <input type="range" min="1" max="50" :value="brushSize" @change="updateBrushSize($event)">
+    <label :for="brushSizeId">{{ t("vue-basic.brush-size") }}: {{ brushSize }}px</label>
+    <input :id="brushSizeId" type="range" min="1" max="50" :value="brushSize" @change="updateBrushSize($event)">
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, useId } from 'vue';
+import Button from '@comfyorg/design-system/button/Button';
 import {useI18n} from "vue-i18n";
 
 const { t } = useI18n()
+const brushSizeId = useId();
 
 interface Props {
   colors?: string[];
@@ -81,26 +82,6 @@ function updateBrushSize(event: Event): void {
   margin-bottom: 15px;
 }
 
-button {
-  padding: 8px 16px;
-  cursor: pointer;
-  background-color: #4CAF50;
-  color: white;
-  border: none;
-  border-radius: 4px;
-}
-
-button.active {
-  background-color: #2E7D32;
-}
-
-.toolbar button {
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 21px;
-}
-
 .color-picker {
   display: flex;
   flex-wrap: wrap;
@@ -130,13 +111,13 @@ button.active {
 }
 
 .color-button.active {
-  outline: 3px solid #0056b3;
+  outline: 3px solid var(--primary, #1689dc);
   outline-offset: 2px;
 
 }
 
 .color-button:not(.active):hover {
-   outline: 2px solid #ddd;
+   outline: 2px solid var(--border, #ddd);
    outline-offset: 2px;
 }
 

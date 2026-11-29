@@ -33,11 +33,17 @@ function storage(mode: Storage['imports']['default_mode'], revision: number): St
     status: 'ready', data_root: { path: 'C:/test', source: 'env' }, database: { assets: 'ready' },
     imports: { default_mode: mode, revision }, default_workspace_id: workspace.id, workspaces: [workspace],
     cache: { path: 'C:/test/cache', status: 'online', max_size_gb: 5, used_bytes: 0 },
-    capabilities: { write: true, import: true }, operations: [],
+    capabilities: { write: true, import: true }, operations: [], pending_deletion_cleanup: 0,
   };
 }
 type Handler = (route: string, request: RequestInit) => Response | undefined;
 const empty = () => Response.json({ items: [], next: null });
+function facet(row: { id: string; name: string; asset_type: string; [key: string]: unknown }) {
+  return { equipment_train_id: null, equipment_snapshot: null, filter_state: 'unknown', filter_id: null,
+    filter_snapshot: null, extensions: [], workspace_ids: ['external'],
+    ...(row.asset_type === 'subframe_collection' ? { frame_type: 'unknown', calibration_state: 'unknown' } : {}),
+    ...(row.asset_type === 'master_frame' ? { master_type: 'unknown' } : {}), ...row };
+}
 function serve(override?: Handler) {
   app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit = {}) => {
     const response = override?.(path, request);
@@ -48,7 +54,7 @@ function serve(override?: Handler) {
     }
     if (path === prefix + '/library/assets/' + asset.id) return Response.json(asset);
     if (path.startsWith(prefix + '/library/assets?')) return Response.json({ items: [asset], next: null });
-    if (path.startsWith(prefix + '/catalog/assets?')) return Response.json({ items: [{ id: asset.id, name: asset.name, asset_type: 'master_frame', master_type: 'unknown', extensions: ['fit'], workspace_ids: ['external'] }], next: null });
+    if (path.startsWith(prefix + '/catalog/assets?')) return Response.json({ items: [facet({ id: asset.id, name: asset.name, asset_type: 'master_frame', master_type: 'unknown', extensions: ['fit'] })], next: null });
     if (path.startsWith(prefix + '/library/') || path.includes('/equipment?') || path.includes('/optical-trains?') || path.includes('/catalog/calibration_master?') || path.includes('/catalog/projects?')) return empty();
     return new Response(null, { status: 404 });
   });
@@ -110,8 +116,8 @@ test('asset attribute inputs preserve numeric and empty values', async () => {
 test('asset type filter offers only types found in the catalog', async () => {
   serve(path => {
     if (path.startsWith(prefix + '/catalog/assets?')) return Response.json({ items: [
-      { id: asset.id, name: asset.name, asset_type: 'master_frame', master_type: 'unknown' },
-      { id: 'video', name: 'Moon.mp4', asset_type: 'video' },
+      facet({ id: asset.id, name: asset.name, asset_type: 'master_frame', master_type: 'unknown' }),
+      facet({ id: 'video', name: 'Moon.mp4', asset_type: 'video' }),
     ], next: null });
     return undefined;
   });
@@ -150,9 +156,9 @@ test('facet filtering keeps matching subframe groups and combines categories', a
       { id: 'dark-group', revision: 1, name: 'Darks', frame_type: 'dark', count: 1, workspaces: [] },
     ], next: null });
     if (path.startsWith(prefix + '/catalog/assets?')) return Response.json({ items: [
-      { id: 'light-group', name: 'Lights', asset_type: 'subframe_collection', frame_type: 'light' },
-      { id: 'dark-group', name: 'Darks', asset_type: 'subframe_collection', frame_type: 'dark' },
-      { id: asset.id, name: asset.name, asset_type: 'master_frame', master_type: 'dark' },
+      facet({ id: 'light-group', name: 'Lights', asset_type: 'subframe_collection', frame_type: 'light' }),
+      facet({ id: 'dark-group', name: 'Darks', asset_type: 'subframe_collection', frame_type: 'dark' }),
+      facet({ id: asset.id, name: asset.name, asset_type: 'master_frame', master_type: 'dark' }),
     ], next: null });
     return undefined;
   });
@@ -174,7 +180,7 @@ test.each([
   serve(path => {
     if (path === prefix + '/storage') return Response.json(storage('reference', 1));
     if (path === prefix + '/catalog/' + endpoint + '/' + asset.id) return Response.json({
-      id: asset.id, name: 'Result', external_path: 'C:/photos/result.fit', notes: 'Test note',
+      id: asset.id, name: 'Result', revision: 1, asset_type: kind, external_path: 'C:/photos/result.fit', notes: 'Test note',
       filter_state: 'unknown', equipment_snapshot: { name: 'Imaging train' },
       filter_snapshot: { name: 'Historic H-alpha' },
     });
@@ -187,9 +193,71 @@ test.each([
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
   await expect.element(page.getByText('C:/photos/result.fit')).toBeVisible();
   await expect.element(page.getByText('Test note')).toBeVisible();
+  expect(wrapper.find('.ap-catalog-subtitle').text()).toBe(endpoint === 'video' ? 'Video' : 'Image Result');
   await button('Equipment and filter').click();
   expect(page.getByText('Imaging train').elements().length).toBe(train ? 1 : 0);
   await expect.element(page.getByText('Historic H-alpha')).toBeVisible();
+});
+
+test.each([{}, { master_type: null }, { master_type: 'invalid' }])('master detail rejects missing or invalid purpose', async fields => {
+  serve(path => {
+    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/catalog/image_result/' + asset.id) return Response.json({
+      id: asset.id, name: 'Master', revision: 1, asset_type: 'master_frame', ...fields,
+    });
+    return undefined;
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const wrapper = mount(CatalogDetails, { attachTo: container,
+    props: { asset: { ...asset, catalog_resource: 'image_result' } }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); container.remove(); });
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+});
+
+test.each([undefined, 'video', 'subframe_collection', ['image_result']])('image detail rejects missing or mismatched asset type', async assetType => {
+  serve(path => {
+    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/catalog/image_result/' + asset.id) return Response.json({
+      id: asset.id, name: 'Result', revision: 1, asset_type: assetType,
+    });
+    return undefined;
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const wrapper = mount(CatalogDetails, { attachTo: container,
+    props: { asset: { ...asset, catalog_resource: 'image_result' } }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); container.remove(); });
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+});
+
+test.each([{ id: 'different' }, { name: '' }, { revision: 0 }, { revision: 1.5 }])('image detail rejects invalid identity or revision', async fields => {
+  serve(path => {
+    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/catalog/image_result/' + asset.id) return Response.json({
+      id: asset.id, name: 'Result', revision: 1, asset_type: 'image_result', ...fields,
+    });
+    return undefined;
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const wrapper = mount(CatalogDetails, { attachTo: container,
+    props: { asset: { ...asset, catalog_resource: 'image_result' } }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); container.remove(); });
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+});
+
+test('subframe detail rejects a response for a different file', async () => {
+  serve(path => {
+    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/catalog/subframe_collection/group?summary=1&bindings=1') return Response.json({
+      id: 'group', name: 'Group', revision: 1, asset_type: 'subframe_collection',
+    });
+    if (path === prefix + '/catalog/subframe_collection/group/files/' + asset.id) return Response.json({ id: 'other' });
+    return undefined;
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const wrapper = mount(CatalogDetails, { attachTo: container,
+    props: { asset: { ...asset, import_group_id: 'group' } }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); container.remove(); });
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
 });
 
 test('catalog deletion shows associations and respects cancel before submitting the inspected revision', async () => {
@@ -207,7 +275,7 @@ test('catalog deletion shows associations and respects cancel before submitting 
       deleted(JSON.parse(String(request.body)));
       return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 });
     }
-    if (route === path) return Response.json({ id: asset.id, name: 'Result', revision: 7 });
+    if (route === path) return Response.json({ id: asset.id, name: 'Result', asset_type: 'image_result', revision: 7 });
   });
   const container = document.createElement('div');
   document.body.append(container);
@@ -231,7 +299,7 @@ test('catalog deletion shows associations and respects cancel before submitting 
 });
 
 test('open group details refresh on library changes without losing an edit', async () => {
-  let record = { id: 'group', name: 'Original group', revision: 1, count: 2,
+  let record = { id: 'group', name: 'Original group', asset_type: 'subframe_collection', revision: 1, count: 2,
     frame_type: 'unknown', calibration_state: 'unknown' };
   serve(path => {
     if (path === prefix + '/storage') return Response.json(storage('reference', 1));
@@ -380,7 +448,7 @@ test('the library opens a calibration master through its catalog resource', asyn
     if (path === prefix + '/storage') return Response.json(storage('reference', 0));
     if (path.startsWith(prefix + '/library/assets?')) return Response.json({ items: [master], next: null });
     if (path === prefix + '/catalog/calibration_master/' + master.id) {
-      return Response.json({ id: master.id, name: 'Registered dark', asset_type: 'master_frame', master_type: 'dark' });
+      return Response.json({ id: master.id, name: 'Registered dark', revision: 1, asset_type: 'master_frame', master_type: 'dark' });
     }
     if (path === prefix + '/catalog/image_result/' + master.id) imageResult();
     return undefined;
@@ -416,6 +484,26 @@ test('calibration candidates show differences and missing metadata', async () =>
   await expect.element(page.getByText('Matching Dark')).toBeVisible();
   await expect.element(page.getByText('Unknown Dark')).toBeVisible();
   await expect.element(page.getByText('Wrong Dark')).toBeVisible();
+});
+
+test.each(['missing cursor', 'repeated cursor', 'missing comparison', 'empty comparison', 'duplicate master', 'missing assigned'])('calibration rejects %s instead of showing partial candidates', async failure => {
+  const id = '88888888-8888-4888-8888-888888888888';
+  serve((path, request) => {
+    if (path === prefix + '/catalog/subframe_collection/' + id) return Response.json({ frame_type: 'light', master_ids: failure === 'missing assigned' ? ['missing'] : [] });
+    if (path.startsWith(prefix + '/catalog/calibration_master?')) {
+      const item = { id: 'candidate', name: 'Dark', master_type: 'dark' };
+      const items = failure === 'duplicate master' ? [item, item] : [item];
+      if (failure === 'missing cursor') return Response.json({ items });
+      return Response.json({ items, next: failure === 'repeated cursor' ? 'again' : null });
+    }
+    if (path.endsWith('/bindings') && request.method === 'POST') return Response.json({ items: failure === 'empty comparison' ? [{ id: 'candidate', fields: {} }] : [] });
+    return undefined;
+  });
+  const element = document.createElement('div'); element.className = 'astrophoto-ui'; document.body.append(element);
+  const wrapper = mount(CatalogCalibration, { attachTo: element, props: { id }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); element.remove(); });
+  await vi.waitFor(() => expect(wrapper.text()).toContain(failure === 'missing assigned' ? 'REVISION_CONFLICT' : 'schema'));
+  expect(wrapper.text()).not.toContain('Dark');
 });
 
 test('subframe group editor submits group parameters and preserves optical snapshot when unchanged', async () => {
@@ -456,7 +544,7 @@ test('subframe group displays shared parameters and read-only frame details', as
     }
     if (path === prefix + '/catalog/subframe_collection/' + groupId + '/files/' + second.id && request.method === 'DELETE') {
       removed(JSON.parse(String(request.body)));
-      return Response.json({ id: second.id, deleted: true });
+      return Response.json({ id: second.id, deleted: true, cleanup_pending: true });
     }
     if (path.startsWith(prefix + '/library/import-groups?')) return Response.json({ items: [{
       id: groupId, name: 'M31 capture', frame_type: 'light', available: true, revision: 7, count: 2,
@@ -469,7 +557,7 @@ test('subframe group displays shared parameters and read-only frame details', as
     if (path === prefix + '/catalog/subframe_collection/' + groupId + '/files/' + second.id)
       return Response.json({ id: second.id, external_path: 'C:/photos/two.fit' });
     if (path === prefix + '/catalog/subframe_collection/' + groupId + '?summary=1&bindings=1') return Response.json({ id: groupId,
-      name: 'M31 capture', frame_type: 'light', calibration_state: 'uncalibrated', exposure_seconds: 180,
+      name: 'M31 capture', revision: 1, asset_type: 'subframe_collection', frame_type: 'light', calibration_state: 'uncalibrated', exposure_seconds: 180,
       equipment_snapshot: { name: 'Rig', components: [
         { id: 'camera', equipment_type: 'camera', name: 'Camera 1', product_name: 'ASI2600MM' },
         { id: 'filter1', equipment_type: 'filter', name: 'L filter' },
@@ -501,6 +589,7 @@ test('subframe group displays shared parameters and read-only frame details', as
   await page.getByRole('button', { name: 'More actions' }).nth(2).click();
   await page.getByRole('menuitem', { name: 'Remove subframe', exact: true }).click();
   await vi.waitFor(() => expect(removed).toHaveBeenCalledWith({ revision: 7, impact_revision: 'frame-impact' }));
+  await expect.element(page.getByText('The asset was deleted, but cleanup is incomplete. Check storage status.')).toBeVisible();
   await button('Back').click();
   await expect.element(groupRow).toBeVisible();
 });
@@ -544,6 +633,23 @@ test('reference import falls back to the browser and keeps a single selected fil
   await button('frame.fit').click();
   await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('frame.fit');
   await expect.element(page.getByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
+});
+
+test('file browser rejects a non-root directory response without files', async () => {
+  serve(path => {
+    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage/native-picker') return Response.json({ status: 'unavailable', path: null });
+    if (path.startsWith(prefix + '/storage/directories?')) {
+      const query = new URLSearchParams(path.split('?')[1]);
+      if (!query.get('path')) return Response.json({ path: null, parent: null, directories: [{ name: 'Photos', path: 'C:/Photos' }] });
+      return Response.json({ path: 'C:/Photos', parent: null, directories: [] });
+    }
+  });
+  openSidebar();
+  await importAssets();
+  await kindButton('Master Frame').click();
+  await button('Photos').click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schema');
 });
 
 test('UX-01/02: preserves the Assets filters and retains three host tabs in a narrow sidebar', async () => {
@@ -592,7 +698,7 @@ test('filter menu loads all catalog pages and preserves search on clear', async 
   serve((path) => {
     if (!path.startsWith(prefix + '/catalog/assets?')) return undefined;
     const params = new URLSearchParams(path.split('?')[1]);
-    return Response.json(params.get('after') ? { items: [{ id: 'video', name: 'Orion.mp4', asset_type: 'video' }], next: null } : { items: [{ id: asset.id, name: asset.name, asset_type: 'master_frame' }], next: 'next' });
+    return Response.json(params.get('after') ? { items: [facet({ id: 'video', name: 'Orion.mp4', asset_type: 'video' })], next: null } : { items: [facet({ id: asset.id, name: asset.name, asset_type: 'master_frame' })], next: 'next' });
   });
   openSidebar();
   await allAssets();
@@ -634,6 +740,33 @@ test('filter options report a loading failure and can retry', async () => {
   await expect.element(button('Master Frame 1')).toBeVisible();
 });
 
+test('filter options reject a missing pagination cursor and recover on retry', async () => {
+  let malformed = true;
+  serve(path => {
+    if (path.startsWith(prefix + '/catalog/assets?') && malformed) return Response.json({ items: [] });
+    return undefined;
+  });
+  openSidebar();
+  await allAssets();
+  await button('Filters').click();
+  await expect.element(page.getByRole('alert')).toBeVisible();
+  await expect.element(page.getByText('No filter options available yet.')).not.toBeInTheDocument();
+  malformed = false;
+  await button('Retry').click();
+  await expect.element(button('Master Frame 1')).toBeVisible();
+});
+
+test('filter options reject missing required group metadata rather than reporting unknown', async () => {
+  serve(path => path.startsWith(prefix + '/catalog/assets?') ? Response.json({ items: [
+    facet({ id: 'group', name: 'Group', asset_type: 'subframe_collection', frame_type: undefined }),
+  ], next: null }) : undefined);
+  openSidebar();
+  await allAssets();
+  await button('Filters').click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+  expect(page.getByRole('button', { name: 'Unknown 1', exact: true }).elements()).toHaveLength(0);
+});
+
 test('reference subframe import appends folders, removes frames and submits the retained files', async () => {
   const checked = vi.fn();
   const submitted = vi.fn();
@@ -666,6 +799,28 @@ test('reference subframe import appends folders, removes frames and submits the 
   expect(submitted).toHaveBeenCalledWith(expect.objectContaining({ preview_id: 'preview', idempotency_key: expect.any(String) }));
 });
 
+test('import calibration rejects malformed master capture data instead of comparing it', async () => {
+  serve(path => {
+    if (path === prefix + '/storage') return Response.json(storage('reference', 3));
+    if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/M31' });
+    if (path === prefix + '/catalog/source-folder') return Response.json({ names: ['a.fit'] });
+    if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [{
+      id: 'master', name: 'Dark', master_type: 'dark', camera_id: null, equipment_train_id: null,
+      filter_state: 'unknown', filter_id: null, exposure_seconds: null, iso: '100', gain: null, offset: null,
+      binning: null, readout_mode: null,
+    }], next: null });
+    return undefined;
+  });
+  openSidebar();
+  await importAssets();
+  await kindButton('Subframe Group').click();
+  await page.getByRole('combobox', { name: 'Frame Type' }).click();
+  await page.getByRole('option', { name: 'Light', exact: true }).click();
+  await page.getByRole('button', { name: /Calibration Library/ }).click();
+  await expect.element(page.getByText('The server response does not match the supported contract. schema')).toBeVisible();
+  expect(page.getByText('Dark', { exact: true }).elements()).toHaveLength(0);
+});
+
 test('copy subframe selection appends folders and removes only the selected frame', async () => {
   serve(path => path === prefix + '/storage' ? Response.json(storage('copy', 3)) : undefined);
   const { element } = openSidebar();
@@ -693,7 +848,7 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   for (const file of files) Object.defineProperty(file, 'webkitRelativePath', { value: 'Panel01/' + file.name });
   const entries = files.map((file, index) => ({ id: 'entry-' + index, index, name: file.name, size_bytes: file.size,
     last_modified_ms: file.lastModified, workspace_id: workspace.id, lane: 'disk-0', status: 'pending', error: null as string | null }));
-  const receipt = () => Response.json({ id: 'job', group_id: null, phase: entries.every(entry => entry.status === 'copied') ? 'completed' : 'importing', entries });
+  const receipt = () => Response.json({ id: 'job', group_id: null, phase: entries.every(entry => entry.status === 'copied') ? 'completed' : 'importing', entries, binding_error: null });
   const puts: string[] = [];
   const previews: Record<string, unknown>[] = [];
   serve((path, request) => {
@@ -994,7 +1149,7 @@ test('new projects create folders and reference an imported catalog record', asy
   const created = { ...project, id: 'new-project', name: 'Moon' };
   const writes = vi.fn();
   let exists = false;
-  const folder = { id: 'raw-folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
+  const folder = { id: 'raw-folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
   let folderCreated = false;
   serve((path, request) => {
     if (path === catalog + '/projects' && request.method === 'POST') {
@@ -1005,7 +1160,7 @@ test('new projects create folders and reference an imported catalog record', asy
     if (path === catalog + '/projects/' + created.id) return Response.json({
       project: created, items: folderCreated ? [folder] : [],
     });
-    if (path.startsWith(catalog + '/assets?')) return Response.json({ items: [{ id: asset.id, name: asset.name, asset_type: 'subframe_collection' }], next: null });
+    if (path.startsWith(catalog + '/assets?')) return Response.json({ items: [facet({ id: asset.id, name: asset.name, asset_type: 'subframe_collection' })], next: null });
     if (path === catalog + '/projects/' + created.id + '/folders' || path === catalog + '/projects/' + created.id + '/references') {
       writes(path.split('/').at(-1), JSON.parse(String(request.body)));
       if (path.endsWith('/folders')) folderCreated = true;
@@ -1031,19 +1186,241 @@ test('new projects create folders and reference an imported catalog record', asy
   }));
 });
 
+test('changing project while project editing loads does not switch back to the old selection', async () => {
+  const other = { ...project, id: 'other-project', name: 'Other project' };
+  const target = prefix + '/catalog/projects/' + project.id;
+  let resolveRead: ((response: Response) => void) | undefined;
+  serve(path => {
+    if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: [project, other], next: null });
+    if (path === prefix + '/catalog/projects/' + other.id) return Response.json({ project: other, items: [] });
+    return undefined;
+  });
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target) return fallback(path, request);
+    return new Promise<Response>(resolve => { resolveRead = resolve; });
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await projectAction(project.name, 'Edit project');
+  await vi.waitFor(() => expect(resolveRead).toBeDefined());
+  await button(other.name).click();
+  await vi.waitFor(() => expect(document.querySelector('.ap-project-tree .selected')?.textContent).toContain(other.name));
+  resolveRead!(Response.json({ project, items: [] }));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(page.getByRole('textbox', { name: 'Project name' }).elements()).toHaveLength(0);
+  expect(document.querySelector('.ap-project-tree .selected')?.textContent).toContain(other.name);
+});
+
+test('changing project while a new folder loads does not open an editor for the old selection', async () => {
+  const other = { ...project, id: 'other-project', name: 'Other project' };
+  const target = prefix + '/catalog/projects/' + project.id;
+  let resolveRead: ((response: Response) => void) | undefined;
+  serve(path => {
+    if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: [project, other], next: null });
+    if (path === prefix + '/catalog/projects/' + other.id) return Response.json({ project: other, items: [] });
+    return undefined;
+  });
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target) return fallback(path, request);
+    return new Promise<Response>(resolve => { resolveRead = resolve; });
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await projectAction(project.name, 'New folder');
+  await vi.waitFor(() => expect(resolveRead).toBeDefined());
+  await button(other.name).click();
+  await vi.waitFor(() => expect(document.querySelector('.ap-project-tree .selected')?.textContent).toContain(other.name));
+  resolveRead!(Response.json({ project, items: [] }));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(page.getByRole('textbox', { name: 'Folder name' }).elements()).toHaveLength(0);
+  await expect.element(button(other.name)).toBeVisible();
+});
+
+test('changing project while the asset picker loads does not open it for the new selection', async () => {
+  const other = { ...project, id: 'other-project', name: 'Other project' };
+  const target = prefix + '/catalog/projects/' + project.id;
+  let resolveRead: ((response: Response) => void) | undefined;
+  serve(path => {
+    if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: [project, other], next: null });
+    if (path === prefix + '/catalog/projects/' + other.id) return Response.json({ project: other, items: [] });
+    return undefined;
+  });
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target) return fallback(path, request);
+    return new Promise<Response>(resolve => { resolveRead = resolve; });
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await projectAction(project.name, 'Add existing assets');
+  await vi.waitFor(() => expect(resolveRead).toBeDefined());
+  await button(other.name).click();
+  await vi.waitFor(() => expect(document.querySelector('.ap-project-tree .selected')?.textContent).toContain(other.name));
+  resolveRead!(Response.json({ project, items: [] }));
+  await vi.waitFor(() => expect(app.api.fetchApi).toHaveBeenCalledWith(target, expect.anything()));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(document.querySelector('.ap-project-picker')).toBeNull();
+  await expect.element(button(other.name)).toBeVisible();
+});
+
+test('a cancelled asset picker read cannot open the picker after a newer refresh', async () => {
+  const target = prefix + '/catalog/projects/' + project.id;
+  const pending: { resolve: (value: Response) => void; signal: AbortSignal }[] = [];
+  let reads = 0;
+  serve(path => path.startsWith(prefix + '/catalog/projects?') ? Response.json({ items: [project], next: null }) : undefined);
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target) return fallback(path, request);
+    if (++reads === 1) return Promise.resolve(Response.json({ project, items: [
+      { id: 'folder', name: 'Original', kind: 'folder', parent_id: null, resource_id: null, revision: 1 },
+    ] }));
+    return new Promise<Response>(resolve => pending.push({ resolve, signal: request.signal as AbortSignal }));
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await button(project.name).click();
+  await expect.element(button('Original')).toBeVisible();
+  await projectAction(project.name, 'Add existing assets');
+  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  app.api.dispatchEvent(new Event('reconnected'));
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  expect(pending[0].signal.aborted).toBe(true);
+  pending[1].resolve(Response.json({ project, items: [
+    { id: 'folder', name: 'Current', kind: 'folder', parent_id: null, resource_id: null, revision: 2 },
+  ] }));
+  await expect.element(button('Current')).toBeVisible();
+  pending[0].resolve(Response.json({ project, items: [] }));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(document.querySelector('.ap-project-picker')).toBeNull();
+  await expect.element(button('Current')).toBeVisible();
+});
+
+test('project tree ignores an older refresh that finishes after a newer one', async () => {
+  const target = prefix + '/catalog/projects/' + project.id;
+  const pending: { resolve: (value: Response) => void; signal: AbortSignal }[] = [];
+  let reads = 0;
+  serve(path => path.startsWith(prefix + '/catalog/projects?') ? Response.json({ items: [project], next: null }) : undefined);
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target) return fallback(path, request);
+    reads++;
+    if (reads === 1) return Promise.resolve(Response.json({ project, items: [
+      { id: 'folder', name: 'Original', kind: 'folder', parent_id: null, resource_id: null, revision: 1 },
+    ] }));
+    return new Promise<Response>(resolve => pending.push({ resolve, signal: request.signal as AbortSignal }));
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await button(project.name).click();
+  await expect.element(button('Original')).toBeVisible();
+  app.api.dispatchEvent(new Event('reconnected'));
+  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  app.api.dispatchEvent(new Event('reconnected'));
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  expect(pending[0].signal.aborted).toBe(true);
+  pending[1].resolve(Response.json({ project, items: [
+    { id: 'folder', name: 'Current', kind: 'folder', parent_id: null, resource_id: null, revision: 2 },
+  ] }));
+  await expect.element(button('Current')).toBeVisible();
+  pending[0].resolve(Response.json({ project, items: [
+    { id: 'folder', name: 'Stale', kind: 'folder', parent_id: null, resource_id: null, revision: 1 },
+  ] }));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await expect.element(button('Current')).toBeVisible();
+  expect(page.getByRole('button', { name: 'Stale', exact: true }).elements()).toHaveLength(0);
+});
+
+test.each([
+  { project },
+  { project: { ...project, id: 'different' }, items: [] },
+  { project, items: [{ id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 }] },
+  { project, items: [
+    { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 },
+    { id: 'folder', name: 'Other', kind: 'folder', parent_id: null, resource_id: null, revision: 1 },
+  ] },
+])('project tree rejects malformed or mismatched responses', async response => {
+  const target = prefix + '/catalog/projects/' + project.id;
+  serve(path => {
+    if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: [project], next: null });
+    if (path === target) return Response.json(response);
+    return undefined;
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await button(project.name).click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schema');
+});
+
+test('project tree cancels its pending read when unmounted', async () => {
+  const target = prefix + '/catalog/projects/' + project.id;
+  let signal: AbortSignal | undefined;
+  serve(path => path.startsWith(prefix + '/catalog/projects?') ? Response.json({ items: [project], next: null }) : undefined);
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target) return fallback(path, request);
+    signal = request.signal as AbortSignal;
+    return new Promise<Response>(() => {});
+  });
+  const element = document.createElement('div'); element.className = 'astrophoto-ui'; document.body.append(element);
+  const wrapper = mount(CatalogProjects, { attachTo: element, global: { plugins: [createFrontendI18n()] } });
+  let unmounted = false;
+  try {
+    await button(project.name).click();
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    wrapper.unmount();
+    unmounted = true;
+    expect(signal?.aborted).toBe(true);
+  } finally {
+    if (!unmounted) wrapper.unmount();
+    element.remove();
+  }
+});
+
+test('deleting a project cancels its pending tree refresh', async () => {
+  const target = prefix + '/catalog/projects/' + project.id;
+  let deleted = false;
+  let reads = 0;
+  let pending: { resolve: (value: Response) => void; signal: AbortSignal } | undefined;
+  serve((path, request) => {
+    if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: deleted ? [] : [project], next: null });
+    if (path === target && request.method === 'DELETE') { deleted = true; return Response.json({ deleted: true }); }
+    return undefined;
+  });
+  const fallback = app.api.fetchApi.getMockImplementation()!;
+  app.api.fetchApi.mockImplementation((path: string, request: RequestInit = {}) => {
+    if (path !== target || request.method !== 'GET') return fallback(path, request);
+    reads++;
+    if (reads === 1) return Promise.resolve(Response.json({ project, items: [] }));
+    return new Promise<Response>(resolve => { pending = { resolve, signal: request.signal as AbortSignal }; });
+  });
+  openSidebar();
+  await tab('Projects').click();
+  await button(project.name).click();
+  await vi.waitFor(() => expect(reads).toBe(1));
+  app.api.dispatchEvent(new Event('reconnected'));
+  await vi.waitFor(() => expect(pending).toBeDefined());
+  await projectAction(project.name, 'Remove Project');
+  await vi.waitFor(() => expect(deleted).toBe(true));
+  await vi.waitFor(() => expect(pending?.signal.aborted).toBe(true));
+  pending!.resolve(Response.json({ project, items: [] }));
+  await expect.element(button(project.name)).not.toBeInTheDocument();
+});
+
 test('project picker retains selections across asset filters and submits mixed assets atomically', async () => {
   const catalog = prefix + '/catalog';
-  const folder = { id: 'raw-folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
-  const existing = { id: 'existing', name: 'Final result', kind: 'image_result', resource_id: 'result', parent_id: null, revision: 1 };
+  const folder = { id: 'raw-folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
+  const existing = { id: 'existing', name: 'Final result', kind: 'image_result', asset_type: 'image_result', resource_name: 'Final result', resource_id: 'result', parent_id: null, revision: 1 };
   const picked = vi.fn();
   serve((path, request) => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [folder, existing] });
     if (path.startsWith(catalog + '/assets?')) return Response.json({ items: [
-      { id: 'group', name: 'Light frames', asset_type: 'subframe_collection', frame_type: 'light' },
-      { id: 'video', name: 'Moon video', asset_type: 'video' },
-      { id: 'master', name: 'Moon master', asset_type: 'master_frame', master_type: 'light' },
-      { id: 'result', name: 'Final result', asset_type: 'image_result' },
+      facet({ id: 'group', name: 'Light frames', asset_type: 'subframe_collection', frame_type: 'light' }),
+      facet({ id: 'video', name: 'Moon video', asset_type: 'video' }),
+      facet({ id: 'master', name: 'Moon master', asset_type: 'master_frame', master_type: 'light' }),
+      facet({ id: 'result', name: 'Final result', asset_type: 'image_result' }),
     ], next: null });
     if (path === catalog + '/projects/' + project.id + '/references' && request.method === 'POST') {
       picked(JSON.parse(String(request.body))); return Response.json({ items: [] }, { status: 201 });
@@ -1099,7 +1476,7 @@ test('project picker keeps selection and shows a localized missing-record error'
   serve((path, request) => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [] });
-    if (path.startsWith(catalog + '/assets?')) return Response.json({ items: [{ id: 'group', name: 'Lights', asset_type: 'subframe_collection' }], next: null });
+    if (path.startsWith(catalog + '/assets?')) return Response.json({ items: [facet({ id: 'group', name: 'Lights', asset_type: 'subframe_collection' })], next: null });
     if (path === catalog + '/projects/' + project.id + '/references' && request.method === 'POST')
       return Response.json({ error: { code: 'LIBRARY_RECORD_NOT_FOUND' } }, { status: 404 });
   });
@@ -1118,7 +1495,7 @@ test('project picker keeps selection and shows a localized missing-record error'
 test('project opens a calibration master through its V1 image result', async () => {
   const catalog = prefix + '/catalog';
   const master = { id: 'master-node', resource_id: 'dark-master', name: 'Dark master', kind: 'image_result',
-    asset_type: 'master_frame', parent_id: null, revision: 1 };
+    asset_type: 'master_frame', resource_name: 'Dark master', parent_id: null, revision: 1 };
   const loaded = vi.fn();
   serve(path => {
     if (path === prefix + '/storage') return Response.json(storage('reference', 0));
@@ -1139,8 +1516,8 @@ test('project opens a calibration master through its V1 image result', async () 
 
 test('asset context menu adds to its parent folder', async () => {
   const catalog = prefix + '/catalog';
-  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
-  const video = { id: 'video', name: 'Moon video', kind: 'video', parent_id: 'folder', revision: 1, resource_id: 'video-resource' };
+  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
+  const video = { id: 'video', name: 'Moon video', kind: 'video', asset_type: 'video', resource_name: 'Moon video', parent_id: 'folder', revision: 1, resource_id: 'video-resource' };
   serve(path => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [folder, video] });
@@ -1156,7 +1533,7 @@ test('asset context menu adds to its parent folder', async () => {
 test('project inline creation cancels blank, invalid and duplicate inputs, and saves on blur', async () => {
   const catalog = prefix + '/catalog';
   const writes = vi.fn();
-  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
+  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
   serve((path, request) => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [folder] });
@@ -1189,9 +1566,9 @@ test('project inline creation cancels blank, invalid and duplicate inputs, and s
 test('project tree drag moves references within a project and rejects folder cycles', async () => {
   const catalog = prefix + '/catalog';
   const writes = vi.fn();
-  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
-  const child = { id: 'child', name: 'Nested', kind: 'folder', parent_id: 'folder', revision: 1 };
-  const video = { id: 'video', name: 'Moon', kind: 'video', parent_id: null, revision: 1, resource_id: 'video-resource' };
+  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
+  const child = { id: 'child', name: 'Nested', kind: 'folder', parent_id: 'folder', resource_id: null, revision: 1 };
+  const video = { id: 'video', name: 'Moon', kind: 'video', asset_type: 'video', resource_name: 'Moon', parent_id: null, revision: 1, resource_id: 'video-resource' };
   serve((path, request) => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [folder, child, video] });
@@ -1223,10 +1600,36 @@ test('project tree drag moves references within a project and rejects folder cyc
   await vi.waitFor(() => expect(writes).toHaveBeenCalledWith({ parent_id: 'folder', revision: 1 }));
 });
 
+test('a failed refresh after a project rename conflict remains visible', async () => {
+  const target = prefix + '/catalog/projects/' + project.id;
+  let reads = 0;
+  serve((path, request) => {
+    if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: [project], next: null });
+    if (path === target && request.method === 'PATCH') {
+      return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 });
+    }
+    if (path === target) {
+      if (++reads === 1) return Response.json({ project, items: [] });
+      return Response.json({ error: { code: 'STORAGE_UNAVAILABLE' } }, { status: 503 });
+    }
+    return undefined;
+  });
+  const container = document.createElement('div'); container.className = 'astrophoto-ui'; document.body.append(container);
+  const wrapper = mount(CatalogProjects, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); container.remove(); });
+  await button(project.name).click();
+  await vi.waitFor(() => expect(reads).toBe(1));
+  await userEvent.keyboard('{F2}');
+  await page.getByRole('textbox', { name: 'Name' }).fill('New name');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(page.getByRole('alert').getByText(/STORAGE_UNAVAILABLE/)).toBeVisible();
+  await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('New name');
+});
+
 test('project and node renames save on blur and escape cancels', async () => {
   const catalog = prefix + '/catalog';
   const writes = vi.fn();
-  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
+  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
   const renamedProject = { ...project };
   serve((path, request) => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [renamedProject], next: null });
@@ -1337,8 +1740,8 @@ test('project inline creation preserves a valid name and can retry after a servi
 
 test('project tree supports keyboard navigation and retains ancestors in search', async () => {
   const catalog = prefix + '/catalog';
-  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, revision: 1 };
-  const video = { id: 'video', name: 'Moon video', kind: 'video', parent_id: 'folder', revision: 1, resource_id: 'video-resource' };
+  const folder = { id: 'folder', name: 'Raw', kind: 'folder', parent_id: null, resource_id: null, revision: 1 };
+  const video = { id: 'video', name: 'Moon video', kind: 'video', asset_type: 'video', resource_name: 'Moon video', parent_id: 'folder', revision: 1, resource_id: 'video-resource' };
   serve(path => {
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [folder, video] });
@@ -1399,7 +1802,7 @@ test('project subframe groups expand in place, retry a page, and expose read-onl
   cleanups.push(() => vi.unstubAllGlobals());
   const catalog = prefix + '/catalog';
   const group = { id: 'project-group', name: 'Bias alias', kind: 'subframe_collection', parent_id: null,
-    revision: 1, resource_id: 'group-resource' };
+    revision: 1, resource_id: 'group-resource', resource_name: 'Bias', asset_type: 'subframe_collection' };
   const first = { id: asset.id, file_name: 'Bias_0001.fit', size_bytes: 55, file_path: 'D:/raw/Bias_0001.fit' };
   const second = { ...first, id: 'second', file_name: 'Bias_0002.fit' };
   let loads = 0;

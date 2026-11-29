@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import os
 import shutil
 import sys
@@ -22,11 +23,12 @@ from .initializer import (
     storage_directory_exists,
 )
 from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_direct_imports, rebind_workspace
-from .manager import choose_space, file_hash, rename_noreplace
+from .manager import choose_space, file_hash
 from .migration import managed_groups
-from .paths import canonicalize_root, checked_path, overlaps
+from .paths import canonicalize_root, checked_path, overlaps, rename_noreplace
 
 ROOT_LINK = Path("config/root-link.json")
+logger = logging.getLogger(__name__)
 
 
 class DataRoots:
@@ -197,6 +199,7 @@ class DataRoots:
             checked_path(self.catalog.parent).mkdir(exist_ok=True, parents=True)
         instance_lock = None
         root_lock = None
+        service = None
         try:
             with self._catalog_lock():
                 catalog = self._read()
@@ -244,16 +247,29 @@ class DataRoots:
                     catalog[instance] = entry
                     write_json_atomically(self.catalog, catalog)
                 service = factory(path)
+                service.instance_lock = instance_lock
+                service.root_lock = root_lock
+                instance_lock = root_lock = None
                 host_temp = service.workspaces.host_temp
                 entry = {**entry, "opened": True, "host_temp": str(host_temp) if host_temp else None}
                 entry.pop("initial_manifest", None)
                 catalog[instance] = entry
                 write_json_atomically(self.catalog, catalog)
-                service.instance_lock = instance_lock
-                service.root_lock = root_lock
                 service.data_root_receipt = entry.get("receipt")
                 return service
-        except BaseException:
+        except BaseException as exc:
+            if service is not None:
+                try:
+                    service.close(startup_failure=True)
+                except BaseException:
+                    logger.exception("Could not close storage after Data Root startup failed")
+                    service.retain_for_cleanup()
+            else:
+                unclosed = getattr(exc, "_astrophoto_unclosed_runtime", None)
+                if unclosed is not None:
+                    unclosed.instance_lock = instance_lock
+                    unclosed.root_lock = root_lock
+                    instance_lock = root_lock = None
             if root_lock is not None:
                 root_lock.release()
             if instance_lock is not None:
@@ -349,38 +365,77 @@ class DataRoots:
             catalog = self._require_catalog()
             instance, entry = self._move_entry(catalog, source, target)
             lease = self._instance_lock(instance)
+        root_lock = None
         try:
             if not source.is_dir():
                 raise StorageError("RECOVERY_REQUIRED", "The active Data Root is unavailable")
             root_lock = self._write_lock(source / "runtime/locks/host.lock")
-        except BaseException:
-            lease.release()
-            raise
-        try:
             plan, database, internal, files = self._inspect_move(source, target, instance, entry)
-            with TemporaryDirectory(prefix=".astrophoto-move-", dir=target.parent) as staging:
-                stage = Path(staging) / "root"
+            staging = TemporaryDirectory(prefix=".astrophoto-move-", dir=target.parent)
+            try:
+                stage = Path(staging.name) / "root"
                 self._copy(source, target, stage, internal, files, database, instance, progress)
                 write_json_atomically(checked_path(stage / ROOT_LINK),
                                       {"anchor": str(self.anchor), "instance_id": instance}, replace=False)
                 if target.exists():
                     target.rmdir()
                 rename_noreplace(stage, target)
+            except BaseException:
+                try:
+                    staging.cleanup()
+                except Exception:
+                    logger.exception("Could not clean up failed Data Root move staging directory")
+                raise
+            else:
+                try:
+                    staging.cleanup()
+                except Exception as exc:
+                    logger.exception("Could not clean up published Data Root move staging directory")
+                    raise StorageError("RECOVERY_REQUIRED", "Data Root copy was published but not activated; "
+                                       "inspect the target and staging directory before retrying",
+                                       details={"active": str(source), "target": str(target),
+                                                "staging": staging.name, "activated": False}) from exc
             with self._catalog_lock():
                 catalog = self._require_catalog()
                 if self._entry(catalog, target)[0] not in {None, instance}:
                     raise StorageError("STORAGE_PATH_CONFLICT")
                 receipt = {**plan, "old_root_retained": True, "activated": True}
-                write_json_atomically(checked_path(source / TRANSFER_MARKER), {"active": str(target)})
+                try:
+                    write_json_atomically(checked_path(source / TRANSFER_MARKER), {"active": str(target)})
+                except OSError as exc:
+                    logger.exception("Data Root move transfer marker could not be recorded")
+                    raise StorageError("RECOVERY_REQUIRED", "Data Root copy was published but not activated; "
+                                       "inspect the target and transfer marker before retrying",
+                                       details={"active": str(source), "target": str(target), "activated": False}) from exc
                 catalog[instance] = {"active": str(target), "previous": str(source),
                                      "aliases": list(dict.fromkeys([*entry["aliases"], str(target)])), "opened": False,
                                      "host_temp": entry.get("host_temp"),
                                      "receipt": receipt}
-                write_json_atomically(self.catalog, catalog)
+                try:
+                    write_json_atomically(self.catalog, catalog)
+                except OSError as exc:
+                    logger.exception("Data Root move activation could not be confirmed")
+                    raise StorageError("RECOVERY_REQUIRED", "Data Root activation is unconfirmed; "
+                                       "inspect the active root before retrying",
+                                       details={"source": str(source), "target": str(target),
+                                                "activated": None}) from exc
             return receipt
         finally:
-            root_lock.release()
-            lease.release()
+            original_error = sys.exc_info()[1]
+            cleanup_error = None
+            for name, lock in (("root", root_lock), ("instance", lease)):
+                if lock is None:
+                    continue
+                try:
+                    lock.release()
+                except Exception as exc:
+                    logger.exception("Could not release Data Root move %s lock", name)
+                    if cleanup_error is None:
+                        cleanup_error = exc
+            if original_error is None and cleanup_error is not None:
+                raise StorageError("RECOVERY_REQUIRED", "Data Root move was activated, but lock cleanup failed; "
+                                   "check the active root before retrying",
+                                   details={"active": str(target), "activated": True}) from cleanup_error
 
     @staticmethod
     def _copy(source, target, stage, internal, files, database, instance, progress):
@@ -443,6 +498,7 @@ class DataRoots:
             if (entry is None or entry["active"] != str(active) or entry["opened"] or not entry.get("previous")):
                 raise StorageError("RECOVERY_REQUIRED", "Move the active instance back or restore a backup")
             lease = self._instance_lock(instance)
+            committed = False
             try:
                 previous = canonicalize_root(entry["previous"])
                 previous_instance, _ = self._registered_entry(catalog, previous)
@@ -451,13 +507,42 @@ class DataRoots:
                     raise StorageError("RECOVERY_REQUIRED")
                 DatabaseManager(previous / DATABASE_FILE, read_only=True).health(instance_id=instance)
                 if active.is_dir():
-                    write_json_atomically(checked_path(active / TRANSFER_MARKER), {"active": str(previous)})
+                    try:
+                        write_json_atomically(checked_path(active / TRANSFER_MARKER), {"active": str(previous)})
+                    except OSError as exc:
+                        logger.exception("Data Root rollback transfer marker could not be recorded")
+                        raise StorageError("RECOVERY_REQUIRED", "Data Root rollback was not committed; "
+                                           "inspect the transfer marker before retrying",
+                                           details={"active": str(active), "target": str(previous),
+                                                    "rolled_back": False}) from exc
                 catalog[instance] = {**entry, "active": str(previous), "previous": None, "opened": True,
                                      "receipt": {"source": str(active), "target": str(previous), "rolled_back": True}}
-                write_json_atomically(self.catalog, catalog)
-                self._clear_active_transfer_marker(previous)
+                try:
+                    write_json_atomically(self.catalog, catalog)
+                except OSError as exc:
+                    logger.exception("Data Root rollback could not be confirmed")
+                    raise StorageError("RECOVERY_REQUIRED", "Data Root rollback is unconfirmed; "
+                                       "inspect the active root before retrying",
+                                       details={"source": str(active), "target": str(previous),
+                                                "rolled_back": None}) from exc
+                committed = True
+                try:
+                    self._clear_active_transfer_marker(previous)
+                except (OSError, StorageError) as exc:
+                    logger.exception("Data Root rollback marker cleanup failed")
+                    raise StorageError("RECOVERY_REQUIRED", "Data Root rollback was committed, but marker cleanup failed; "
+                                       "inspect the active root before retrying",
+                                       details={"active": str(previous), "rolled_back": True}) from exc
             finally:
-                lease.release()
+                original_error = sys.exc_info()[1]
+                try:
+                    lease.release()
+                except Exception as exc:
+                    logger.exception("Could not release Data Root rollback instance lock")
+                    if original_error is None:
+                        raise StorageError("RECOVERY_REQUIRED", "Data Root rollback was committed, but lock cleanup failed; "
+                                           "inspect the active root before retrying",
+                                           details={"active": str(previous), "rolled_back": committed}) from exc
             return {"active": str(previous), "instance_id": instance}
 
 

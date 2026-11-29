@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+import logging
 import math
 import os
 from pathlib import Path, PureWindowsPath
@@ -11,8 +12,9 @@ from uuid import UUID, uuid4
 
 from ._dependencies import config, errors, fits, manager, paths
 from .commands import command_for
+from .command_table import VERSION
 from .processing import prepare_fits, run_script
-from .software import SirilTemporaryDirectory, VERSION, executable
+from .software import SirilTemporaryDirectory, executable
 
 STEPS_HELP = "Connect steps from a previous Siril node. Enable Stage only there to build a single CLI session."
 ARGUMENTS_HELP = 'JSON array of Siril arguments, e.g. [1.5, "-linked"]. Use {input} for the connected file.'
@@ -25,6 +27,7 @@ PRODUCER = "siril-cli-session-v1"
 ABSOLUTE_ARGUMENT = re.compile(r"(?:^|=)(?:[/\\~]|[A-Za-z]:[/\\])")
 PARENT_COMPONENT = re.compile(r"(?:^|[/\\=])\.\.(?:[/\\]|$)")
 SET_VALUE = re.compile(r"^[a-z_]+\.[a-z_]+=", re.IGNORECASE)
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,18 @@ def _script_path(path):
         raise errors.StorageError("SIRIL_SCRIPT_NOT_CONFIGURED", "This script is not configured on the ComfyUI host")
 
 
+def astrometry_setting(*, required=False):
+    value = os.environ.get("ASTROPHOTO_SIRIL_ASTROMETRY")
+    if not value:
+        if required:
+            raise errors.StorageError("SIRIL_PLUGIN_NOT_CONFIGURED", "Set ASTROPHOTO_SIRIL_ASTROMETRY on the host")
+        return None
+    astrometry = paths.checked_path(value)
+    if not astrometry.is_dir():
+        raise errors.StorageError("SIRIL_PLUGIN_NOT_CONFIGURED", "Set the Astrometry.net installation directory")
+    return "set " + quote(f"core.asnet_dir={astrometry.as_posix()}")
+
+
 def _plugin_settings(steps):
     if any(step.name in {"starnet", "seqstarnet"} for step in steps):
         value = os.environ.get("ASTROPHOTO_SIRIL_STARNET")
@@ -124,11 +139,10 @@ def _plugin_settings(steps):
             weights = paths.checked_path(weights)
             manager.source_stat(weights)
             yield "set " + quote(f"core.starnet_weights={weights.as_posix()}")
-    if any("-localasnet" in step.args for step in steps) and (value := os.environ.get("ASTROPHOTO_SIRIL_ASTROMETRY")):
-        astrometry = paths.checked_path(value)
-        if not astrometry.is_dir():
-            raise errors.StorageError("SIRIL_PLUGIN_NOT_CONFIGURED", "Set the Astrometry.net installation directory")
-        yield "set " + quote(f"core.asnet_dir={astrometry.as_posix()}")
+    if any("-localasnet" in step.args for step in steps):
+        setting = astrometry_setting()
+        if setting:
+            yield setting
 
 
 def _stage(runtime, steps, work, checkpoint, source_revisions=None):
@@ -228,7 +242,7 @@ def _outputs(work, staged, checkpoint, keep_file_inputs):
             # Keep staged sequence members for downstream commands and in-place transformations.
             if path in staged and (path.name.startswith("_astrophoto_input_") or
                                    not keep_file_inputs and path.is_relative_to(work / "_astrophoto_inputs")):
-                path.unlink()
+                paths.retry_windows_file_operation(path.unlink, winerrors=(32,))
                 continue
             if path == work / PENDING:
                 raise errors.StorageError("SIRIL_OUTPUT_INVALID", "A result used the reserved AstroPhoto marker name")
@@ -277,7 +291,7 @@ def execute_session(runtime, software, steps, interrupted, *, source_revisions=N
                 if len(candidates) == 1:
                     primary = candidates[0]
             if not outputs:
-                return "", "", log
+                return "", "", log, False
             runtime.capacity.recheck(reservation, root, 0, sum(info.st_size for info in outputs.values()))
             records = []
             for relative, info in outputs.items():
@@ -290,24 +304,27 @@ def execute_session(runtime, software, steps, interrupted, *, source_revisions=N
                 }))
             config.write_json_atomically(work / PENDING, identity)
             checkpoint()
-            work.rename(destination)
+            paths.retry_windows_file_operation(lambda: work.rename(destination))
             try:
                 runtime.library.record_outputs(workspace, records)
             except BaseException:
                 destination.rename(work)
                 raise
-            _clear_pending(destination / PENDING)
+            cleanup_pending = not _clear_pending(destination / PENDING)
             if output_records is not None:
-                output_records.extend({"output_id": record[0], "media_type": Path(record[1]).suffix.lower().lstrip(".") or "file"} for record in records)
-            return str(destination / primary) if primary else "", str(destination), log
+                output_records.extend({"output_id": record[0], "media_type": Path(record[1]).suffix.lower().lstrip(".") or "file",
+                                       "cleanup_pending": cleanup_pending} for record in records)
+            return str(destination / primary) if primary else "", str(destination), log, cleanup_pending
 
 
 def _clear_pending(marker):
     try:
         marker.unlink(missing_ok=True)
-    except OSError:
+        return True
+    except Exception:
         # Rechecked at next startup if Windows still holds the file.
-        pass
+        logger.warning("Could not clear the completed Siril session marker %s", marker, exc_info=True)
+        return False
 
 
 def _pending_run(folder, workspace, instance):
@@ -342,4 +359,5 @@ def recover_sessions(runtime):
                         shutil.rmtree(folder)
         except (OSError, errors.StorageError):
             # The Workspace can be offline during startup.
+            logger.warning("Could not reconcile Siril sessions for workspace %s", row.id, exc_info=True)
             continue

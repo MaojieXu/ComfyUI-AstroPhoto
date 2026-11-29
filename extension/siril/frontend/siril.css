@@ -1,5 +1,5 @@
 .ap-siril-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.astrophoto-ui .ap-siril-actions button, .astrophoto-ui.ap-siril-widget button { background: var(--ap-surface); }
+.astrophoto-ui .ap-siril-actions button:not(.ap-native-button), .astrophoto-ui.ap-siril-widget button:not(.ap-native-button) { background: var(--ap-surface); }
 .astrophoto-ui.ap-siril-widget { display: block; height: auto; padding: 4px; }
 .astrophoto-ui.ap-siril-preview-widget { padding: 0; }
 .ap-siril-preview-content { display: flow-root; padding: 4px; }
@@ -31,10 +31,6 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: 0.75rem;
-}
-
-.ap-siril-command-usage > summary {
-    cursor: pointer;
 }
 
 .astrophoto-ui .ap-siril-connect h3, .astrophoto-ui .ap-software-guide h3 { margin: 0 0 10px; }

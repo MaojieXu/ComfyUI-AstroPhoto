@@ -1,10 +1,16 @@
 """Validate the Equipment and Optical Train JSON contracts before opening transactions."""
 
 from uuid import UUID
+from unicodedata import normalize
 
 from ..core.errors import StorageError
 
 KINDS = ("camera", "primary_optics", "optical_accessory", "filter", "other")
+
+
+def name_key(name):
+    return normalize("NFC", name.strip().casefold())
+
 
 def invalid(field, reason="invalid_value", code="EQUIPMENT_VALIDATION_FAILED"):
     raise StorageError(code, details={"fields": {field: reason}})

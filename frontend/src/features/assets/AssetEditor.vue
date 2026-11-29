@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
+import Input from '@comfyorg/design-system/input/Input';
 import { ApiError } from '../../api/client';
 import { readDocument, relocateReference, writeDocument, type Asset, type Attributes } from '../../api/assets';
 import { deleteAsset } from './deleteAsset';
@@ -10,7 +11,7 @@ import { bytes } from '../storage/format';
 import AssetAttributes from './AssetAttributes.vue';
 import LibraryError from './LibraryError.vue';
 
-const props = defineProps<{ asset?: Asset; selected?: Asset[] }>();
+const props = defineProps<{ asset: Asset }>();
 const emit = defineEmits<{ changed: []; close: []; notice: [message: string] }>();
 const { t } = useI18n();
 const current = shallowRef(props.asset);
@@ -18,32 +19,14 @@ const attributes = ref<Attributes>({ ...props.asset?.attributes });
 const path = ref('');
 const changed = computed(() => JSON.stringify(attributes.value) !== JSON.stringify(current.value?.attributes ?? {}));
 const { pending, run, error } = useMutation();
-const saved = () => {
+const saved = (message = t('assetLibrary.saved')) => {
   emit('changed');
-  emit('notice', t('assetLibrary.saved'));
+  emit('notice', message);
   emit('close');
 };
 
 function save() {
   void run(async signal => {
-    if (props.selected) {
-      let count = 0;
-      let first: unknown;
-      for (const asset of props.selected) {
-        if (signal.aborted) return;
-        try {
-          await writeDocument('assets', { attributes: { ...asset.attributes, ...attributes.value } }, signal, asset);
-          count++;
-        } catch (error) {
-          first ??= error;
-        }
-      }
-      emit('changed');
-      emit('notice', t('assetLibrary.batchResult', { count, failed: props.selected.length - count }));
-      if (first) throw first;
-      emit('close');
-      return;
-    }
     if (!current.value) return;
     const result = await writeDocument('assets', { attributes: attributes.value }, signal, current.value);
     if (signal.aborted) return;
@@ -60,7 +43,8 @@ function remove() {
   void run(async signal => {
     if (!current.value) return;
     const url = '/astrophoto/v1/library/assets/' + encodeURIComponent(current.value.id);
-    if (await deleteAsset(url, t, undefined, signal) && !signal.aborted) saved();
+    const result = await deleteAsset(url, t, undefined, signal);
+    if (result && !signal.aborted) saved(result.cleanupPending ? t('assetLibrary.deletionCleanupPending') : undefined);
   });
 }
 
@@ -101,16 +85,15 @@ defineExpose({ discardDraft });
       <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (current.available ? 'online' : 'offline')) }}</dd></div>
     </dl>
     <form class="ap-assets-form" @submit.prevent="save">
-      <p v-if="selected">{{ t('assetLibrary.bulkConfirm', { count: selected.length }) }}</p>
       <AssetAttributes id="ap-edit-asset" v-model="attributes" :saving="pending" />
       <LibraryError v-if="error" :error="error" :retry="current && error instanceof ApiError && error.code === 'REVISION_CONFLICT' ? reload : undefined" />
       <div class="ap-assets-toolbar">
-        <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="pending || ((current || selected) && !changed)">{{ t('assetLibrary.save') }}</Button>
+        <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="pending || !changed">{{ t('assetLibrary.save') }}</Button>
         <Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="pending" @click="discardDraft">{{ t('storage.cancel') }}</Button>
       </div>
     </form>
     <form v-if="current && !current.available && current.storage_mode === 'external_reference'" class="ap-assets-form" @submit.prevent="relocate">
-      <label>{{ t('assetLibrary.relocate') }}<input v-model="path" :disabled="pending" /></label>
+      <label>{{ t('assetLibrary.relocate') }}<Input v-model="path" class="ap-native-input" :disabled="pending" /></label>
       <Button type="submit" class="ap-native-button" variant="secondary" size="md" :disabled="pending || !path.trim()">{{ t('assetLibrary.relocate') }}</Button>
     </form>
     <div v-if="current" class="ap-assets-toolbar">

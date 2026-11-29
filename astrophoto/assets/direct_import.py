@@ -10,7 +10,6 @@ from time import time, time_ns
 from uuid import uuid4
 
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
 
 from ..core.config import load_storage_settings, sync_directory
 from ..core.errors import StorageError
@@ -37,6 +36,10 @@ REJECTED_PUBLICATION = {
     "WORKSPACE_QUOTA_EXCEEDED", "VOLUME_QUOTA_EXCEEDED", "INVALID_STORAGE_PATH",
     "LIBRARY_RECORD_NOT_FOUND", "INVALID_LIBRARY_REFERENCE", "INVALID_CALIBRATION_MASTER", "ASSET_NOT_FOUND",
     "REVISION_CONFLICT",
+}
+RECOVERY_DEFERRED = REJECTED_PUBLICATION | {
+    "WORKSPACE_NOT_FOUND", "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_READ_ONLY",
+    "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_IDENTITY_MISMATCH", "STORAGE_BUSY",
 }
 logger = logging.getLogger(__name__)
 
@@ -136,7 +139,11 @@ class DirectImportService:
         for job_id in cancelled:
             try:
                 self.cancel(job_id)
-            except (OSError, StorageError):
+            except StorageError as exc:
+                if exc.code not in RECOVERY_DEFERRED:
+                    raise
+                logger.warning("Could not reconcile cancelled direct import %s", job_id, exc_info=True)
+            except OSError:
                 logger.warning("Could not reconcile cancelled direct import %s", job_id, exc_info=True)
         for row in writing:
             data = row.data
@@ -151,6 +158,8 @@ class DirectImportService:
                         with self._reserve(job_id, row.id, root, 0, data["size_bytes"]) as reservation:
                             self._publish(job_id, row.id, root, reservation, expected)
             except StorageError as exc:
+                if exc.code not in RECOVERY_DEFERRED:
+                    raise
                 self._failure(job_id, row.id, exc.code)
                 logger.warning("Could not reconcile direct import frame %s", row.id, exc_info=True)
             except OSError:
@@ -178,6 +187,8 @@ class DirectImportService:
         parallel = body.get("parallel", False)
         if type(parallel) is not bool:
             raise StorageError("INVALID_REQUEST")
+        if attrs.get("role") == "raw" and attrs.get("file_kind") != "video" and parallel:
+            raise StorageError("INVALID_SOURCES", "A subframe group must use one workspace folder")
         ids = body.get("workspace_ids")
         if ids is not None and (not isinstance(ids, list) or not ids or not parallel or
                                 len({identifier(value) for value in ids}) != len(ids)):
@@ -335,8 +346,13 @@ class DirectImportService:
                         "writing": True, "status": "pending", "error": None}
         remaining = data["size_bytes"]
         owns_stage = False
+        publish_stat_write_started = False
         try:
-            with stage.open("xb") as stream:
+            try:
+                stream = stage.open("xb")
+            except FileExistsError as exc:
+                raise StorageError("OBJECT_CONFLICT") from exc
+            with stream:
                 owns_stage = True
                 while remaining:
                     if cancelled.is_set():
@@ -359,14 +375,32 @@ class DirectImportService:
                 active(record(session, job_id, JOB))
                 row = get_entry(session, job_id, entry_id)
                 row.data = {**row.data, "publish_stat": expected}
+                publish_stat_write_started = True
             return expected
         except BaseException:
-            if owns_stage:
-                remove_stage(stage)
-            with self.db.session(transaction="write") as session:
-                row = get_entry(session, job_id, entry_id)
-                if not row.data.get("publish_stat"):
-                    row.data = {k: v for k, v in row.data.items() if k != "writing"}
+            retain = False
+            if publish_stat_write_started:
+                try:
+                    _, current = self._file(job_id, entry_id)
+                    retain = current.get("publish_stat") == expected
+                except Exception:
+                    retain = True
+                    logger.exception("Could not verify direct import staged file identity for %s", entry_id)
+            removed = not retain
+            if owns_stage and not retain:
+                try:
+                    remove_stage(stage)
+                except Exception:
+                    logger.exception("Could not remove direct import staging file for %s", entry_id)
+                    removed = False
+            if removed:
+                try:
+                    with self.db.session(transaction="write") as session:
+                        row = get_entry(session, job_id, entry_id)
+                        if not row.data.get("publish_stat"):
+                            row.data = {k: v for k, v in row.data.items() if k != "writing"}
+                except Exception:
+                    logger.exception("Could not clear direct import staging state for %s", entry_id)
             raise
 
     @contextmanager
@@ -376,22 +410,18 @@ class DirectImportService:
         try:
             with self.runtime.capacity.reserve(root, needed, managed=managed) as reservation:
                 yield reservation
-        except (IntegrityError, FileExistsError) as exc:
-            self._discard_write(job_id, entry_id, root)
-            raise StorageError("OBJECT_CONFLICT") from exc
         except StorageError as exc:
             if exc.code in REJECTED_PUBLICATION:
                 self._discard_write(job_id, entry_id, root)
             raise
-        except OSError as exc:
-            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
-                self._discard_write(job_id, entry_id, root)
-            raise
 
     def _discard_write(self, job_id, entry_id, root):
-        _, data = self._file(job_id, entry_id)
-        if data.get("writing"):
-            self._clear_write(job_id, entry_id, root, data, remove_destination=True)
+        try:
+            _, data = self._file(job_id, entry_id)
+            if data.get("writing"):
+                self._clear_write(job_id, entry_id, root, data, remove_destination=True)
+        except Exception:
+            logger.exception("Could not discard rejected direct import frame %s", entry_id)
 
     def _matches_directory(self, path, intent):
         return path.is_dir() and self.registry.directory_identity(path) == intent["identity"]
@@ -410,6 +440,7 @@ class DirectImportService:
             key = f".staging/direct-dir-{uuid4().hex}"
             staged = safe_join_workspace(root, key)
             staged.mkdir()
+            intent_write_started = False
             try:
                 sync_directory(staged.parent)
                 intent = {"stage": key, "identity": self.registry.directory_identity(staged)}
@@ -417,16 +448,35 @@ class DirectImportService:
                     active(record(session, job_id, JOB))
                     row = get_entry(session, job_id, entry_id)
                     row.data = {**row.data, "directory_intent": intent}
+                    intent_write_started = True
             except Exception:
-                staged.rmdir()
+                retain = False
+                if intent_write_started:
+                    try:
+                        _, current = self._file(job_id, entry_id)
+                        retain = current.get("directory_intent") == intent
+                    except Exception:
+                        retain = True
+                        logger.exception("Could not verify direct import directory intent for %s", entry_id)
+                if not retain:
+                    try:
+                        staged.rmdir()
+                    except OSError:
+                        logger.exception("Could not remove staged direct import directory for %s", entry_id)
                 raise
         else:
             staged = safe_join_workspace(root, intent["stage"])
             if not self._matches_directory(staged, intent):
                 raise StorageError("RECOVERY_REQUIRED", "Direct import directory identity changed")
-        dest.parent.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            dest.parent.parent.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            raise StorageError("OBJECT_CONFLICT") from exc
         check_destination(dest)
-        publish_object(staged, dest.parent)
+        try:
+            publish_object(staged, dest.parent)
+        except FileExistsError as exc:
+            raise StorageError("OBJECT_CONFLICT") from exc
         sync_directory(staged.parent)
 
     def _publish(self, job_id, entry_id, root, reservation, expected):
@@ -461,7 +511,10 @@ class DirectImportService:
                 if not dest.exists():
                     if identity(stage) != expected:
                         raise StorageError("COPY_VERIFY_FAILED")
-                    publish_object(stage, dest)
+                    try:
+                        publish_object(stage, dest)
+                    except FileExistsError as exc:
+                        raise StorageError("OBJECT_CONFLICT") from exc
                 if identity(dest) != expected:
                     raise StorageError("OBJECT_CONFLICT")
                 if stage.exists():
@@ -499,6 +552,12 @@ class DirectImportService:
             if row.data["status"] != "copied":
                 row.data = {**row.data, "status": "failed", "error": code}
 
+    def _try_record_failure(self, job_id, entry_id, code):
+        try:
+            self._failure(job_id, entry_id, code)
+        except Exception:
+            logger.exception("Could not record direct import failure for %s", entry_id)
+
     def put(self, job_id, entry_id, length, read, preferred=None):
         identifier(entry_id)
         with self._guard:
@@ -521,7 +580,7 @@ class DirectImportService:
         if not copied and (job["phase"] != "importing" or job.get("cancel_requested")):
             raise StorageError("OPERATION_CANCELLED")
         if length != data["size_bytes"]:
-            self._failure(job_id, entry_id, "SOURCE_CHANGED")
+            self._try_record_failure(job_id, entry_id, "SOURCE_CHANGED")
             raise StorageError("SOURCE_CHANGED")
         if copied:
             return {"id": entry_id, "status": "copied", "workspace_id": data["workspace_id"]}
@@ -551,14 +610,17 @@ class DirectImportService:
                     self._publish(job_id, entry_id, root, reservation, expected)
         except StorageError as exc:
             if exc.code == "WORKSPACE_NOT_FOUND":
-                self._failure(job_id, entry_id, "DIRECT_IMPORT_REPLAN_REQUIRED")
+                self._try_record_failure(job_id, entry_id, "DIRECT_IMPORT_REPLAN_REQUIRED")
                 raise StorageError("DIRECT_IMPORT_REPLAN_REQUIRED") from exc
             if exc.code not in ("STORAGE_BUSY", "OPERATION_CANCELLED"):
-                self._failure(job_id, entry_id, exc.code)
+                self._try_record_failure(job_id, entry_id, exc.code)
             raise
+        except FileExistsError as exc:
+            logger.exception("Unexpected file-exists error during direct import %s", entry_id)
+            raise StorageError("INTERNAL_STORAGE_ERROR") from exc
         except OSError as exc:
             code = "INSUFFICIENT_DISK_SPACE" if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112 else "FILE_COPY_FAILED"
-            self._failure(job_id, entry_id, code)
+            self._try_record_failure(job_id, entry_id, code)
             raise StorageError(code) from exc
         return {"id": entry_id, "status": "copied", "workspace_id": target}
 
@@ -586,8 +648,10 @@ class DirectImportService:
                 if exc.code == "WORKSPACE_NOT_FOUND":
                     # The location is gone, so nothing there can still be written.
                     self._clear_intent(job_id, entry_id)
-                else:
+                elif exc.code in RECOVERY_DEFERRED:
                     logger.warning("Cannot reclaim direct import frame %s: %s", entry_id, exc.code)
+                else:
+                    raise
             except OSError:
                 logger.warning("Cannot reclaim direct import frame %s", entry_id, exc_info=True)
         with self.db.session(transaction="write") as session:

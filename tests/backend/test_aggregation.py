@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 
-from astrophoto.core.config import write_json_atomically
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.aggregation import aggregate
 from astrophoto.storage.runtime import StorageRuntime
@@ -64,34 +63,87 @@ def test_aggregate_rejects_source_changed_after_copy(tmp_path):
     assert list(destination.iterdir()) == []
 
 
-def test_prompt_cleanup_preserves_other_active_folders(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
-    source = tmp_path / "frame.fit"
-    source.write_bytes(b"sample")
-    try:
-        def progress(_done, _total):
-            pass
+def test_aggregate_preserves_copy_failure_when_cleanup_also_fails(tmp_path, monkeypatch, caplog):
+    source = tmp_path / "image.fit"
+    source.write_bytes(b"data")
+    destination = tmp_path / "work"
+    destination.mkdir()
+    staged = destination / "staged"
+    staged.mkdir()
 
-        first, mapping = storage.aggregation.prepare("first", [source], lambda: None, progress)
-        second, _ = storage.aggregation.prepare("second", [source], lambda: None, progress)
-        assert Path(first, source.name).read_bytes() == b"sample"
-        assert mapping == [(str(source), str(Path(first, source.name)))]
-        processing = Path(first).parents[2]
-        stale = processing / "aggregate-residual"
-        foreign = processing / "aggregate-foreign1"
-        for work in (stale, foreign):
-            (work / "files").mkdir(parents=True)
-            (work / "files" / source.name).write_bytes(b"residue")
-        write_json_atomically(stale / "owner.json", {
-            "instance_id": storage.workspaces.instance_id, "scratch": stale.name,
-        })
-        storage.cache.clear_after_session()
-        assert not stale.exists()
-        assert foreign.exists()
-        assert Path(first).exists() and Path(second).exists()
-        storage.aggregation.finish("first")
-        assert not Path(first).exists()
-        assert Path(second, source.name).read_bytes() == b"sample"
+    class FailedLease:
+        name = str(staged)
+
+        def cleanup(self):
+            raise OSError("cleanup failed")
+
+    def fail_copy(*_args):
+        raise StorageError("SOURCE_CHANGED")
+
+    monkeypatch.setattr("astrophoto.storage.aggregation.TemporaryDirectory", lambda **_kwargs: FailedLease())
+    monkeypatch.setattr("astrophoto.storage.aggregation.stage_copy", fail_copy)
+    with pytest.raises(StorageError) as caught:
+        aggregate([source], destination)
+    assert caught.value.code == "SOURCE_CHANGED"
+    assert "Could not clean up failed aggregation directory" in caplog.text
+    assert "cleanup failed" in caplog.text
+
+
+def test_scratch_preserves_body_failure_when_cleanup_also_fails(tmp_path, monkeypatch, caplog):
+    from tempfile import TemporaryDirectory
+
+    storage = StorageRuntime.initialize(tmp_path / "data", {})
+
+    class FailedCleanup(TemporaryDirectory):
+        def cleanup(self):
+            super().cleanup()
+            raise OSError("scratch cleanup failed")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr("astrophoto.storage.cache.TemporaryDirectory", FailedCleanup)
+            with pytest.raises(StorageError) as caught:
+                with storage.cache.scratch(4, prefix="aggregate-", files=("mapping.json",), tree="files"):
+                    raise StorageError("SOURCE_CHANGED")
+        assert caught.value.code == "SOURCE_CHANGED"
+        assert "scratch cleanup failed" in caplog.text
+        assert storage.cache._scratch_bytes == 0
+        with monkeypatch.context() as patch:
+            patch.setattr("astrophoto.storage.cache.TemporaryDirectory", FailedCleanup)
+            with pytest.raises(OSError, match="scratch cleanup failed"):
+                with storage.cache.scratch(4, prefix="aggregate-", files=("mapping.json",), tree="files"):
+                    pass
+        assert storage.cache._scratch_bytes == 0
+
+        def fail_owner(*_args, **_kwargs):
+            raise StorageError("RECOVERY_REQUIRED")
+
+        with monkeypatch.context() as patch:
+            patch.setattr("astrophoto.storage.cache.TemporaryDirectory", FailedCleanup)
+            patch.setattr("astrophoto.storage.cache.write_json_atomically", fail_owner)
+            with pytest.raises(StorageError) as caught:
+                with storage.cache.scratch(4, prefix="aggregate-", files=("mapping.json",), tree="files"):
+                    pytest.fail("scratch initialization should fail")
+        assert caught.value.code == "RECOVERY_REQUIRED"
+        assert storage.cache._scratch_bytes == 0
     finally:
         storage.close()
-    assert not Path(second).exists()
+
+
+def test_session_cache_cleanup_propagates_internal_storage_error(tmp_path, monkeypatch):
+    from astrophoto.core.errors import StorageError
+
+    storage = StorageRuntime.initialize(tmp_path / 'data', {})
+    original = storage.cache._clear_owned_entries
+    storage.cache.session_path = tmp_path
+    def fail(*_args):
+        raise StorageError('INTERNAL_STORAGE_ERROR')
+    try:
+        monkeypatch.setattr(storage.cache, '_clear_owned_entries', fail)
+        with pytest.raises(StorageError) as error:
+            storage.cache.clear_after_session()
+        assert error.value.code == 'INTERNAL_STORAGE_ERROR'
+    finally:
+        monkeypatch.setattr(storage.cache, '_clear_owned_entries', original)
+        storage.cache.session_path = None
+        storage.close()

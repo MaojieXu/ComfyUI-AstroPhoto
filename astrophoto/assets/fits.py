@@ -58,6 +58,7 @@ class FitsInfo:
     bitpix: int
     metadata: tuple
     coordinate_keys: tuple
+    cfa_period: int = 1
 
     @property
     def scratch_bytes(self) -> int:
@@ -119,7 +120,9 @@ def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LO
                 (str(key), str(value)) for key, value in header.items()
                 if key.startswith(("CD", "PC", "CRPIX", "CRVAL", "CTYPE", "CROTA", "ROWORDER"))
             ))
-            info = FitsInfo(tuple(initial), width, height, channels, bitpix, metadata, coordinate_keys)
+            pattern = str(header.get("BAYERPAT", "")).strip().upper()
+            period = 2 if pattern in {"RGGB", "BGGR", "GBRG", "GRBG"} else 6 if len(pattern) == 36 else 1
+            info = FitsInfo(tuple(initial), width, height, channels, bitpix, metadata, coordinate_keys, period)
             png = render_png(data, header, longest_edge) if thumbnail else None
             del data
     except StorageError:

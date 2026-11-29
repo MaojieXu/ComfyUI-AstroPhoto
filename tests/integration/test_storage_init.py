@@ -3,6 +3,8 @@
 import asyncio
 from contextlib import contextmanager
 import json
+import subprocess
+import sys
 from uuid import UUID
 
 from aiohttp import web
@@ -48,6 +50,107 @@ def ready_app(root):
     with storage_app(root) as (app, runtime):
         assert runtime.storage is not None, runtime.storage_error
         yield app
+
+
+def test_startup_closes_storage_if_final_settings_check_fails(root, monkeypatch):
+    import astrophoto.bootstrap as bootstrap_module
+
+    runtime = bootstrap(lambda: True, AppConfig("astrophoto", "0.0.1", root))
+    with monkeypatch.context() as patch:
+        def fail(_root):
+            raise RuntimeError("injected settings failure")
+
+        patch.setattr(bootstrap_module, "load_storage_settings", fail)
+        initialize_storage_runtime(runtime, coordinate=True)
+    assert runtime.storage is None
+    assert runtime.storage_error == "STORAGE_INITIALIZATION_FAILED"
+
+    # A new startup must acquire the same root and instance locks.
+    initialize_storage_runtime(runtime, coordinate=True)
+    assert runtime.storage is not None, runtime.storage_error
+    runtime.storage.close()
+
+
+def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
+    import astrophoto.bootstrap as bootstrap_module
+    from astrophoto.core.errors import StorageError
+    from astrophoto.storage.data_root import DataRoots
+
+    runtime = bootstrap(lambda: True, AppConfig("astrophoto", "0.0.1", root))
+    close = StorageRuntime.close
+    captured = []
+    registered = []
+
+    def fail_settings(_root):
+        raise RuntimeError("final settings failure")
+
+    def fail_close(storage, *_args, **_kwargs):
+        captured.append(storage)
+        raise RuntimeError("cleanup failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bootstrap_module, "load_storage_settings", fail_settings)
+        patch.setattr(StorageRuntime, "close", fail_close)
+        patch.setattr("astrophoto.storage.runtime.atexit.register", registered.append)
+        initialize_storage_runtime(runtime, coordinate=True)
+    assert runtime.storage is None and runtime.storage_error == "STORAGE_INITIALIZATION_FAILED"
+    assert captured[0].root_lock.is_locked and captured[0].instance_lock.is_locked
+    assert len(registered) == 1
+    with pytest.raises(StorageError) as error:
+        DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+    assert error.value.code == "STORAGE_BUSY"
+    close(captured[0])
+    DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {})).close()
+
+
+@pytest.mark.parametrize("point", ["before_submit", "after_rejection"])
+def test_unscheduled_import_receipt_survives_abrupt_process_exit(tmp_path, point):
+    from types import SimpleNamespace
+    from astrophoto.api.library import catalog_import_status
+    from astrophoto.storage.data_root import DataRoots
+
+    root = tmp_path / "data"
+    source = tmp_path / "input.fit"
+    source.write_bytes(b"isolated synthetic input")
+    script = r'''
+import json, os, sys
+from pathlib import Path
+from types import SimpleNamespace
+from astrophoto.api.library import direct_catalog_import
+from astrophoto.core.errors import StorageError
+from astrophoto.storage.data_root import DataRoots
+from astrophoto.storage.runtime import StorageRuntime
+root, source, point = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+service = DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+def fail(operation_id):
+    if point == "before_submit":
+        print(json.dumps({"operation_id": operation_id, "task": "IMP-" + operation_id.replace("-", "")[:8].upper()}), flush=True)
+        os._exit(23)
+    raise RuntimeError("injected scheduler failure")
+service.operations.submit = fail
+try:
+    direct_catalog_import(service, None, SimpleNamespace(headers={"X-AstroPhoto-Agent": "1"}),
+                          {"sources": [source], "catalog": {"kind": "image_result", "name": "Sample"}})
+except StorageError as error:
+    assert error.code == "IMPORT_SCHEDULING_FAILED"
+    print(json.dumps(error.details), flush=True)
+    os._exit(23)
+raise AssertionError("scheduling failure was not reported")
+'''
+    result = subprocess.run([sys.executable, "-c", script, str(root), str(source), point], capture_output=True,
+                            text=True, timeout=60, check=False)
+    assert result.returncode == 23, result.stderr
+    receipt = json.loads(result.stdout)
+    storage = DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+    try:
+        request = SimpleNamespace(headers={"X-AstroPhoto-Agent": "1"}, match_info={"id": receipt["task"]})
+        status = catalog_import_status(storage, None, request, None)
+        assert status["operation_id"] == receipt["operation_id"]
+        assert status["phase"] == "cancelled" and status["error"]["code"] == "IMPORT_SESSION_ENDED"
+        assert source.read_bytes() == b"isolated synthetic input"
+        assert storage.library.list("assets", {})["items"] == []
+    finally:
+        storage.close()
 
 
 def test_http_init_repairs_and_rechecks_the_host_root(root, ready_app):

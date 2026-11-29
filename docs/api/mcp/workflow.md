@@ -1,6 +1,6 @@
 # MCP：workflow
 
-以下 Schema 从自动发现模式的隔离进程内服务导出。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
+本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
 
 ## `workflow_list`
 
@@ -8,7 +8,7 @@ List saved native workflow files for the selected ComfyUI page.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 61 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 90 行）。
 
 [隔离调用与结果核对](examples.md#workflow-list)
 
@@ -95,7 +95,7 @@ Read a saved workflow and its file revision. Use canvas_get for live edits.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 68 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 97 行）。
 
 [隔离调用与结果核对](examples.md#workflow-get)
 
@@ -145,7 +145,7 @@ Open an empty workflow in a new tab; the current draft stays open.
 
 注解：idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 73 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 102 行）。
 
 [隔离调用与结果核对](examples.md#workflow-new)
 
@@ -187,7 +187,7 @@ Open a saved workflow or focus its existing tab and draft.
 
 注解：idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 78 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 107 行）。
 
 [隔离调用与结果核对](examples.md#workflow-open)
 
@@ -235,7 +235,7 @@ Save a snapshot of the guarded main graph as a new workflow file.
 
 注解：idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 83 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 112 行）。
 
 [隔离调用与结果核对](examples.md#workflow-save)
 
@@ -298,7 +298,7 @@ Move a closed saved workflow within the library without overwriting a destinatio
 
 注解：destructiveHint=True, idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 90 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 119 行）。
 
 [隔离调用与结果核对](examples.md#workflow-rename)
 
@@ -364,7 +364,7 @@ Delete a closed saved workflow only if its file revision still matches.
 
 注解：destructiveHint=True, idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 97 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 126 行）。
 
 [隔离调用与结果核对](examples.md#workflow-delete)
 
@@ -424,7 +424,7 @@ Store a native ComfyUI graph in a new workflow file.
 
 注解：idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 104 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 133 行）。
 
 [隔离调用与结果核对](examples.md#workflow-import)
 
@@ -484,7 +484,7 @@ Submit one snapshot of the current main graph. Keep request_id to recover the re
 
 注解：idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 110 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 139 行）。
 
 [隔离调用与结果核对](examples.md#workflow-run)
 
@@ -536,7 +536,7 @@ Read a host job by task_id, or recover its submission receipt using request_id.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 117 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 147 行）。
 
 [隔离调用与结果核对](examples.md#workflow-status)
 
@@ -590,7 +590,7 @@ Request cancellation of exactly this ComfyUI job.
 
 注解：destructiveHint=True, idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 147 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 180 行）。
 
 [隔离调用与结果核对](examples.md#workflow-cancel)
 
@@ -627,7 +627,7 @@ Resolve an output reported by this host job; return its native view reference.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 165 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/workflow.py)（第 198 行）。
 
 [隔离调用与结果核对](examples.md#artifact-get)
 

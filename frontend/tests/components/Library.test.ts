@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { AstroStatus } from '../../src/api/status';
-import { saveEquipment, saveTrainDraft, type Device, type Draft, type Train } from '../../src/api/equipment';
+import { fetchEquipment, saveEquipment, saveTrainDraft, type Device, type Draft, type Train } from '../../src/api/equipment';
 import { DetailAccordion } from '../../src/features/library/components/DetailAccordion';
 import { RecordRows } from '../../src/features/library/components/RecordRows';
 import type { EquipmentSession } from '../../src/features/library/pages/EquipmentPage';
@@ -55,6 +55,12 @@ function serve(override?: Handler) {
     return json({ error: { code: 'UNAUTHORIZED_STORAGE_OPERATION' } }, 403);
   });
 }
+
+test('equipment detail does not treat missing usage as empty', async () => {
+  const { usage_summary: _usage, ...incomplete } = camera;
+  serve(route => route.endsWith(cameraId) ? json(incomplete) : undefined);
+  await expect(fetchEquipment(cameraId, new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
+});
 
 test('equipment edits preserve concurrent changes and send explicit clears', async () => {
   let currentDevice = { ...camera, notes: 'Updated by another client' };
@@ -187,7 +193,7 @@ test('04-B: navigation cancellation retains the form, host remount restores it, 
 });
 
 test.each([true, false])('04-C: equipment deletion proceeds without confirmation (referenced: %s)', async referenced => {
-  const device = { ...camera, usage_summary: referenced ? [{ train_id: trainId, name: train.name, draft: true, revisions: [] }] : [] };
+  const device = { ...camera, usage_summary: referenced ? [{ train_id: trainId, name: train.name }] : [] };
   const deletions: unknown[] = [];
   serve((path, options) => {
     if (path.startsWith(`${base}/equipment?`)) return list(deletions.length ? [] : [device]);

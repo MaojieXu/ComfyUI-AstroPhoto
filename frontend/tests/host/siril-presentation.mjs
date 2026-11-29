@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const { COMFYUI_TEST_URL: url } = process.env;
 assert(url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname), 'Use a local ComfyUI test host');
 const current = process.argv.includes('--current');
+const expectedIds = Object.keys(JSON.parse(await readFile(new URL('../../../tests/nodes/siril_schema.json', import.meta.url), 'utf8'))).sort();
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 const sidebarButton = page.locator('button').filter({ has: page.locator('.astrophoto-sidebar-icon') });
@@ -13,18 +15,15 @@ const renderKey = 'Comfy.VueNodes.Enabled';
 let saved;
 
 const text = {
-    en: { group: 'Geometry and Resampling', title: 'Crop Image', sequence: 'Crop Image (Sequence)',
-        description: 'Keep a rectangular region of the current image.', usage: 'Command syntax',
-        required: 'Current image', field: 'Arguments', color: 'Color and Channels', channels: 'Channel Management',
-        compose: 'Compose RGB Image', settings: 'Settings', software: 'Software', alias: 'gradient removal' },
-    zh: { group: '几何变换与重采样', title: '裁剪图像', sequence: '序列 · 裁剪图像',
-        description: '保留当前图像的指定矩形区域。', usage: '命令用法',
-        required: '当前图像', field: '命令参数', color: '色彩与通道', channels: '通道管理',
-        compose: '合成 RGB 图像', settings: '设置', software: '软件管理', alias: '去梯度' },
+    en: { stage: '02 Basic Processing', group: '01 Geometry and Composition', title: 'Crop Image' },
+    zh: { stage: '02 基础处理', group: '01 几何与构图', title: '裁剪图像' },
 };
 
 async function ready() {
-    await sidebarButton.waitFor();
+    await page.waitForFunction(() => window.comfyAPI?.app?.app?.extensionManager?.getSidebarTabs?.()
+        .some(entry => entry.id === 'astrophoto.sidebar'), undefined, { timeout: 60000 });
+    await page.keyboard.press('Escape');
+    await sidebarButton.waitFor({ timeout: 60000 });
 }
 
 async function verify(locale, nodes2, commands) {
@@ -42,34 +41,21 @@ async function verify(locale, nodes2, commands) {
     await page.keyboard.press('Escape');
     if (!(await tab.isVisible())) await sidebarButton.click();
     await tab.click();
-    const root = page.locator('button.ap-tree-folder').filter({ hasText: /^Siril$/ });
-    await root.click();
-    const branch = root.locator('..');
-    assert.equal(await branch.locator(':scope > ul > li > button.ap-tree-folder').count(), 18);
-    const color = branch.getByRole('button', { name: words.color, exact: true });
-    await color.click();
-    await color.locator('..').getByRole('button', { name: words.channels, exact: true }).click();
-    await color.locator('..').getByRole('button', { name: words.compose, exact: true }).waitFor();
-    await branch.getByRole('button', { name: words.group, exact: true }).click();
-    await branch.getByRole('button', { name: words.title, exact: true }).waitFor();
-    await branch.getByRole('button', { name: words.sequence, exact: true }).waitFor();
-    assert.equal(await branch.getByRole('button', { name: 'CLI', exact: true }).count(), 0);
-    await branch.getByRole('button', { name: words.title, exact: true }).click();
-    const panel = page.getByRole('tabpanel', { name: /^(Nodes|节点)$/ });
-    await panel.getByText(words.description, { exact: true }).waitFor();
-    await panel.getByText(words.field, { exact: true }).waitFor();
-
-    await page.getByRole('tab', { name: words.settings, exact: true }).click();
-    await page.locator('.ap-module').getByText(words.software, { exact: true }).click();
-    await page.locator('.ap-software-open').getByText('Siril', { exact: true }).click();
-    assert.equal(await page.getByRole('button', { name: /^(Siril commands|Siril 命令)$/i }).count(), 0);
+    const catalogTree = page.getByRole('tabpanel', { name: /^(Nodes|节点)$/ }).getByRole('tree');
+    const root = catalogTree.getByRole('treeitem', { name: 'Siril', exact: true });
+    if (await root.getAttribute('aria-expanded') !== 'true') await root.click();
+    const stage = catalogTree.getByRole('treeitem', { name: words.stage, exact: true });
+    if (await stage.getAttribute('aria-expanded') !== 'true') await stage.click();
+    const group = catalogTree.getByRole('treeitem', { name: words.group, exact: true });
+    if (await group.getAttribute('aria-expanded') !== 'true') await group.click();
+    await catalogTree.getByRole('treeitem', { name: words.title, exact: true }).waitFor();
 
     const nativeCategories = await page.evaluate(() => Object.entries(window.LiteGraph.registered_node_types)
         .flatMap(([id, node]) => id.startsWith('AstroPhotoSiril') && node.nodeData
             ? [[id, node.nodeData.category]] : []));
     const byId = new Map(nativeCategories);
-    assert.equal(byId.size, 183);
-    for (const command of commands.filter(row => row.scriptable)) {
+    assert.deepEqual([...byId.keys()].sort(), expectedIds);
+    for (const command of commands) {
         assert.equal(byId.get(command.node_id), locale === 'zh' ? 'AstroPhoto/Siril/' + command.category_zh : command.category);
     }
     if (await tab.isVisible()) await sidebarButton.click();
@@ -83,7 +69,7 @@ async function verify(locale, nodes2, commands) {
         crop.pos = [350, 225];
         custom.pos = [750, 225];
         custom.title = 'Keep my custom title';
-        crop.widgets.find(widget => widget.name === 'arguments').value = '[0, 0, 20, 20]';
+        crop.widgets.find(widget => widget.name === 'rectangle').value = '[0, 0, 20, 20]';
         await app.loadGraphData({
             last_node_id: 2, last_link_id: 0, nodes: [crop.serialize(), custom.serialize()],
             links: [], groups: [], config: {}, extra: {}, version: 0.4,
@@ -95,38 +81,32 @@ async function verify(locale, nodes2, commands) {
         return { category: definition.category, displayName: definition.display_name };
     });
 
-    const guides = page.locator('.ap-siril-command-details').filter({ hasText: words.description });
-    await guides.first().waitFor({ state: 'visible' });
-    assert.equal(await guides.count(), 2);
-    await guides.first().getByText(words.usage, { exact: true }).click();
-    await guides.first().getByText('crop [x y width height]', { exact: true }).waitFor();
-    assert.ok((await guides.first().locator('.ap-siril-requirements').textContent()).includes(words.required));
     const nodes = await page.evaluate(() => window.comfyAPI.app.app.rootGraph.nodes.map(node => ({
         title: node.title,
-        widgetName: node.widgets.find(widget => widget.name === 'arguments')?.label,
+        rectangle: node.widgets.find(widget => widget.name === 'rectangle')?.value,
+        paths: node.outputs.map(output => output.type),
         saved: node.serialize().widgets_values,
     })));
     assert.equal(restored.displayName, words.title);
     assert.ok(restored.category.endsWith('/' + words.group), restored.category);
     assert.equal(nodes[0].title, words.title);
-    assert.equal(nodes[0].widgetName, words.field);
+    assert.deepEqual(JSON.parse(nodes[0].rectangle), [0, 0, 20, 20]);
+    assert.deepEqual(nodes[0].paths, ['IMAGE_PATH', 'FOLDER_PATH']);
     assert.equal(nodes[1].title, 'Keep my custom title');
-    assert.equal(nodes[0].saved[0], '[0, 0, 20, 20]');
     assert.equal(nodes[0].saved.length, nodes[1].saved.length);
-    console.log(`PASS ${locale} ${nodes2 ? 'Nodes 2.0' : 'classic'} categories, node help, and workflow title persistence`);
+    console.log(`PASS ${locale} ${nodes2 ? 'Nodes 2.0' : 'classic'} categories, crop rectangle and workflow title persistence`);
 }
 
 try {
     const info = await (await page.request.get(new URL('/object_info', url).href)).json();
     const defs = Object.values(info).filter(node => node.name.startsWith('AstroPhotoSiril'));
-    assert.equal(defs.length, 183);
-    assert.equal(new Set(defs.map(node => node.category)).size, 21);
+    assert.deepEqual(defs.map(node => node.name).sort(), expectedIds);
     assert.ok(defs.every(node => !node.display_name.startsWith('Siril · ') && node.description));
     const response = await page.request.get(new URL('/astrophoto/v1/software/siril/commands', url).href,
         { headers: { 'X-AstroPhoto-Local': '1' } });
     assert.ok(response.ok(), 'Siril command catalogue must be available on the local host');
     const { commands } = await response.json();
-    assert.equal(commands.length, 201);
+    assert.deepEqual(commands.map(command => command.node_id).sort(), expectedIds);
     await page.goto(url);
     await ready();
     saved = await page.evaluate(keys => keys.map(key => window.comfyAPI.app.app.extensionManager.setting.get(key)),

@@ -22,7 +22,7 @@ const storage = {
   workspaces: [{ id: 'workspace', name: 'Local', root_path: 'C:/fixture/workspace', status: 'online',
     enabled: true, revision: 0, is_default: true, free_bytes: 100 }],
   cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },
-  capabilities: { write: true, import: true }, operations: [],
+  capabilities: { write: true, import: true }, operations: [], pending_deletion_cleanup: 0,
 };
 function status(software: { available: boolean; reason: string | null }) {
   return {

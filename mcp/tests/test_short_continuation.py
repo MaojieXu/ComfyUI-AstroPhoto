@@ -85,29 +85,34 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
     async def page(self, route, params, cursor, limit, *, body=None, expected_instance=None):
         assert expected_instance == 'instance-1'
         name = 'first' if cursor is None else 'second'
+        resource_id = '12345678-1234-4123-8123-123456789abc' if cursor is None else '87654321-1234-4123-8123-123456789abc'
         if route == 'source-folder':
             items = [name]
         elif route.endswith('/files'):
-            items = [{'file_name': name, 'file_path': '/data/' + name}]
+            items = [{'id': resource_id, 'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
+                      'file_name': name, 'file_path': '/data/' + name, 'storage_mode': 'external_reference', 'size_bytes': 1}]
         elif route == 'calibration_master':
-            items = [{'name': name, 'id': name, 'asset_type': 'master_frame', 'status': 'match', 'comparison': {}}]
+            items = [{'name': name, 'id': resource_id, 'revision': 1, 'asset_type': 'master_frame', 'master_type': 'dark', 'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None, 'status': 'unknown', 'comparison': {
+                'iso': {'status': 'unknown', 'actual': None, 'expected': None},
+            }}]
         elif route.startswith('projects/'):
             items = [{'name': name, 'kind': 'folder'}]
         elif route == 'projects':
-            items = [{'name': name}]
+            items = [{'name': name, 'id': resource_id, 'revision': 1}]
         else:
-            items = [{'name': name, 'id': name, 'asset_type': 'image_result'}]
+            items = [{'name': name, 'id': resource_id, 'revision': 1, 'asset_type': 'image_result', 'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None}]
         result = {'items': items, 'next_cursor': 'backend-cursor' if cursor is None else None}
         if route.startswith('projects/'):
-            result['project'] = {'name': 'M31'}
+            result['project'] = {'id': project_id[0], 'name': 'M31', 'revision': 1}
         return result
 
     async def find_name(client, name, kind=None, **kwargs):
-        return {'id': 'collection', 'name': name, 'asset_type': 'subframe_collection', 'frame_type': 'light'}
+        return {'id': 'abcdef01-1234-4123-8123-123456789abc', 'name': name, 'revision': 1, 'asset_type': 'subframe_collection', 'frame_type': 'light', 'calibration_state': 'unknown', 'count': 0, 'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None}
 
-    project_id = ['project']
-    async def project_record(client, name):
-        return {'id': project_id[0], 'name': name}
+    project_id = ['abcdef01-1234-4123-8123-123456789abc']
+    async def project_record(client, name, expected_instance=None):
+        assert expected_instance == 'instance-1'
+        return {'id': project_id[0], 'name': name, 'revision': 1}
 
     async def probe(self, url, **kwargs):
         self.identities[url] = 'instance-1'
@@ -124,10 +129,10 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
             first_page = (await client.call_tool(tool, first)).data
             assert first_page['has_more'] and first_page['returned'] == 1
             if tool == 'project_get':
-                project_id[0] = 'replacement-project'
+                project_id[0] = 'abcdef02-1234-4123-8123-123456789abc'
                 replaced = await client.call_tool(tool, {**repeat, 'continue_with': first_page['continue_with']}, raise_on_error=False)
                 assert replaced.is_error
-                project_id[0] = 'project'
+                project_id[0] = 'abcdef01-1234-4123-8123-123456789abc'
             next_page = (await client.call_tool(tool, {**repeat, 'continue_with': first_page['continue_with']})).data
             assert not next_page['has_more'] and next_page['returned'] == 1
             assert first_page['items'] != next_page['items']

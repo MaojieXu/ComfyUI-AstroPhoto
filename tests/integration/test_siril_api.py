@@ -14,6 +14,7 @@ from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.models import Asset, AssetLocation
 from extension.siril.bundle import SirilBundle
+from extension.siril.commands import catalogue
 from extension.siril.processing import parameters
 
 BASE = "/astrophoto/v1"
@@ -49,14 +50,15 @@ def test_scientific_api_access_source_and_cache(tmp_path):
             assert (await status.json())["state"] == "SIRIL_NOT_CONFIGURED"
             catalog = await (await client.get(siril + "/commands", headers=LOCAL)).json()
             assert catalog["version"] == "1.4.5"
+            assert catalog["commands"] == catalogue()["commands"]
             commands = {row["id"]: row for row in catalog["commands"]}
-            assert len(commands) == 201 and sum(row["node_id"] is not None for row in commands.values()) == 183
-            assert commands["load_seq"]["node_id"] is None and not commands["load_seq"]["scriptable"]
+            assert {"load", "load_seq", "seqsubsky"}.isdisjoint(commands)
+            assert commands["gauss"]["node_id"] == "AstroPhotoSiril_gauss"
+            assert commands["neg"]["node_id"] == "AstroPhotoSiril_neg"
+            assert commands["satu"]["node_id"] == "AstroPhotoSiril_satu"
             assert "sequence files" in commands["stack"]["requires"]
-            assert commands["gauss"]["parameters"][0]["name"] == "sigma"
-            assert commands["gauss"]["category"] == "AstroPhoto/Siril/Convolution and Sharpening"
-            assert commands["pcc"]["category_zh"] == "色彩与通道/色彩校准"
-            assert "gradient removal" in commands["seqsubsky"]["search_aliases"]
+            assert commands["crop"]["category_zh"] == "04 跨阶段图像处理/01 几何与构图"
+            assert "seqcrop" in commands["crop"]["search_aliases"]
             unknown = await client.post(BASE + "/previews/siril/nonexistent", headers=LOCAL, json={})
             assert (await unknown.json())["error"]["code"] == "SIRIL_COMMAND_NOT_AVAILABLE"
             invalid = await client.put(siril, headers=LOCAL, json={"path": "./program.exe"})
@@ -97,8 +99,7 @@ def test_scientific_api_access_source_and_cache(tmp_path):
     try:
         asyncio.run(exercise())
     finally:
-        bundle.previews.shutdown()
-        runtime.storage.operations.pool.shutdown()
+        runtime.storage.close()
 
 
 def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatch, tmp_path):
@@ -110,12 +111,12 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatc
         plugin = extension.module.AstroPhotoExtension()
         await plugin.on_load()
         plugin.runtime.trusted_local = True
-        drawing, source, folder, collection = await plugin.get_node_list()
+        drawing, source, folder, collection, extract = await plugin.get_node_list()
         extension.registry["vue-basic"] = drawing
-        assert [node.define_schema().node_id for node in (drawing, source, folder, collection)] == [
-            "vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
+        assert [node.define_schema().node_id for node in (drawing, source, folder, collection, extract)] == [
+            "vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
         ]
-        assert source.execute(str(frame)).result == (str(frame), (str(frame),))
+        assert source.execute(str(frame)).result == (str(frame),)
         app = web.Application()
         app.add_routes(extension.routes)
         try:
@@ -161,6 +162,7 @@ def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp
     from shutil import copyfile
 
     from extension.siril import previews, processing
+    from extension.siril.commands import COMMANDS
 
     bundle = SirilBundle()
     runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"), processing_bundle=bundle)
@@ -181,13 +183,13 @@ def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp
     monkeypatch.setattr(previews, "stretch", copy_frame)
     source = tmp_path / "source.fit"
     fits.writeto(source, np.arange(100, dtype=np.uint16).reshape(10, 10))
-    params = {"shadowsclip": -2.8, "targetbg": .25, "linked": False}
+    params = {"sigma": 1.5}
 
     async def preview(client, upstream, formal=None):
         body = {"image_path": str(upstream), "owner": str(uuid4()), "parameters": params}
         if formal:
             body["formal_id"] = formal
-        response = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL, json=body)
+        response = await client.post(BASE + "/previews/siril/gauss", headers=LOCAL, json=body)
         assert response.status == 202
         job = BASE + "/previews/jobs/" + (await response.json())["job_id"]
         for _ in range(150):
@@ -201,12 +203,12 @@ def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp
     async def exercise():
         storage = runtime.storage
         upstream, upstream_id, _ = processing.formal_run(
-            storage, bundle.software, str(source), params, lambda: None, lambda _: None,
+            storage, bundle.software, str(source), params, lambda: None, lambda _: None, command=COMMANDS["gauss"],
         )
         with storage.db.session() as session:
             assert session.get(Asset, upstream_id) is None
         _, downstream_id, identity = processing.formal_run(
-            storage, bundle.software, str(upstream), params, lambda: None, lambda _: None,
+            storage, bundle.software, str(upstream), params, lambda: None, lambda _: None, command=COMMANDS["gauss"],
         )
         assert identity == upstream_id
         async with TestClient(TestServer(app)) as client:
@@ -221,5 +223,4 @@ def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp
     try:
         asyncio.run(exercise())
     finally:
-        bundle.previews.shutdown()
-        runtime.storage.operations.pool.shutdown()
+        runtime.storage.close()

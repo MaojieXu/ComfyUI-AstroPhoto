@@ -40,6 +40,7 @@ class SubframeCollection(NamedRecord, Timestamped, CaptureParameters, OpticalBin
     __tablename__ = "subframe_collections"
     frame_type: Mapped[str]
     calibration_state: Mapped[str]
+    external_folder: Mapped[str | None]
     __table_args__ = (
         CheckConstraint("frame_type IN ('light','dark','flat','bias','dark_flat','unknown')"),
         CheckConstraint("calibration_state IN ('calibrated','uncalibrated','unknown')"),

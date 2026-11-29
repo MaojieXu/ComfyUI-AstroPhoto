@@ -38,9 +38,9 @@ async def load_page(ctx: Context, handle: str, tool: str, target: list, identity
 
 async def save_page(ctx: Context, tool: str, target: list, identity: dict, arguments: dict, result: dict):
     """Replace an opaque backend cursor with an independent short handle."""
-    cursor = result.pop('next_cursor', None)
-    result['returned'] = len(result.get('items', []))
-    result['has_more'] = bool(cursor)
+    cursor = result.pop('next_cursor')
+    result['returned'] = len(result['items'])
+    result['has_more'] = cursor is not None
     result['continue_with'] = None
     if cursor:
         handle = secrets.token_hex(5).upper()

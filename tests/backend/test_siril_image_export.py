@@ -1,0 +1,95 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from uuid import uuid4
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from astrophoto.storage.node_results import NodeResultStore
+from extension.siril import image_export
+from extension.siril._dependencies import errors
+
+
+def test_export_command_format_options_and_inactive_values():
+    assert image_export.export_command() == ("save exported", ".fit")
+    assert image_export.export_command(format="fits", checksum=True, jpeg_quality=-1) == ("save exported -chksum", ".fit")
+    assert image_export.export_command(format="tiff", tiff_depth="32", astro=True, deflate=True) == (
+        "savetif32 exported -astro -deflate", ".tif")
+    assert image_export.export_command(format="jxl", jxl_effort=7, jxl_8bit=True) == ("savejxl exported -effort=7 -8bit", ".jxl")
+    for options in ({"format": "bad"}, {"format": "jpeg", "jpeg_quality": 9},
+                    {"format": "tiff", "tiff_depth": "64"}, {"format": "jxl", "jxl_effort": 10}):
+        with pytest.raises(errors.StorageError):
+            image_export.export_command(**options)
+
+
+def test_export_concurrent_names_and_postcommit_sync_error(tmp_path, monkeypatch):
+    source = tmp_path / "source.fit"
+    fits.writeto(source, np.array([[-0.2, 1.2]], dtype=np.float32))
+    output = tmp_path / "output"
+    output.mkdir()
+    runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
+    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: None))
+
+    def runner(_cli, work, _directory, _commands, _checkpoint, **_options):
+        fits.writeto(work / "exported.fit", np.array([[-0.2, 1.2]], dtype=np.float32))
+
+    monkeypatch.setattr(image_export, "run_script", runner)
+    def call():
+        return Path(image_export.export_image(runtime, None, str(source), output, "same", str(uuid4()), lambda: None))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        result = list(pool.map(lambda _: call(), range(2)))
+    assert result[0] != result[1] and all(path.exists() for path in result)
+    assert all(np.allclose(fits.getdata(path), [[-0.2, 1.2]]) for path in result)
+    monkeypatch.setattr(image_export.config, "sync_directory", lambda *_: (_ for _ in ()).throw(OSError("sync failed")))
+    with pytest.raises(errors.StorageError) as uncertain:
+        call()
+    assert uncertain.value.code == "EXPORT_COMMIT_UNCERTAIN"
+    assert len(list(output.glob("same_*.fit"))) == 3
+    assert not list(output.glob(".astrophoto-export-*"))
+
+
+def test_export_cancel_before_commit_leaves_old_file(tmp_path, monkeypatch):
+    source = tmp_path / "source.fit"
+    fits.writeto(source, np.ones((2, 2), dtype=np.float32))
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "existing.fit").write_bytes(b"old")
+    runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
+    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: (_ for _ in ()).throw(RuntimeError("cancelled"))))
+
+    def runner(_cli, work, _directory, _commands, _checkpoint, **_options):
+        fits.writeto(work / "exported.fit", np.ones((2, 2), dtype=np.float32))
+
+    monkeypatch.setattr(image_export, "run_script", runner)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        image_export.export_image(runtime, None, str(source), output, "same", str(uuid4()), lambda: None)
+    assert (output / "existing.fit").read_bytes() == b"old"
+    assert not list(output.glob(".astrophoto-export-*"))
+
+
+def test_export_never_overwrites_a_colliding_destination(tmp_path, monkeypatch):
+    source = tmp_path / "source.fit"
+    fits.writeto(source, np.ones((2, 2), dtype=np.float32))
+    output = tmp_path / "output"
+    output.mkdir()
+    existing = output / "same_collision.fit"
+    existing.write_bytes(b"previous export")
+    runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
+    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: None))
+    monkeypatch.setattr(image_export, "uuid4", lambda: SimpleNamespace(hex="collision"))
+
+    def runner(_cli, work, _directory, _commands, _checkpoint, **_options):
+        fits.writeto(work / "exported.fit", np.ones((2, 2), dtype=np.float32))
+
+    monkeypatch.setattr(image_export, "run_script", runner)
+    with pytest.raises(errors.StorageError) as failure:
+        image_export.export_image(runtime, None, str(source), output, "same", str(uuid4()), lambda: None)
+    assert failure.value.code == "OBJECT_CONFLICT"
+    assert existing.read_bytes() == b"previous export"
+    assert not list(output.glob(".astrophoto-export-*"))

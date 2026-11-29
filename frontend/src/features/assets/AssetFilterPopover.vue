@@ -26,10 +26,10 @@ const open = ref(false);
         <LibraryError v-else-if="error" :error="error" :retry="() => emit('open', true)" />
         <template v-else><p v-if="!groups.length" role="status">{{ t('assetLibrary.noFilterOptions') }}</p>
           <DetailAccordion v-for="item in groups" :key="item.key" :title="t('assetLibrary.facet.' + item.key)" :count="filters[item.key]?.length ? String(filters[item.key].length) : undefined" :initially-open="item.key === 'asset_type' || item.key === 'frame_type' || item.key === 'master_type' || !!filters[item.key]?.length">
-            <div class="ap-facet-options"><button v-for="option in item.options" :key="option.value" type="button" :aria-pressed="!!filters[item.key]?.includes(option.value)" @click="emit('change', item.key, option.value)">{{ option.label }} <small>{{ option.count }}</small></button></div>
+            <div class="ap-facet-options"><Button v-for="option in item.options" :key="option.value" type="button" class="ap-native-button" :variant="filters[item.key]?.includes(option.value) ? 'primary' : 'secondary'" size="sm" :aria-pressed="!!filters[item.key]?.includes(option.value)" @click="emit('change', item.key, option.value)">{{ option.label }} <small>{{ option.count }}</small></Button></div>
           </DetailAccordion>
         </template>
-        <button v-if="Object.values(filters).some(values => values.length)" type="button" @click="emit('clear')">{{ t('assetLibrary.clearFilters') }}</button>
+        <Button v-if="Object.values(filters).some(values => values.length)" type="button" class="ap-native-button" variant="textonly" size="md" @click="emit('clear')">{{ t('assetLibrary.clearFilters') }}</Button>
       </PopoverContent>
   </PopoverRoot>
 </template>

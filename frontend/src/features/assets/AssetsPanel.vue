@@ -3,8 +3,8 @@ import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import Menu from '@comfyorg/design-system/menu/Menu';
-import { allDocuments, listCollectionAssets, listDocuments, type Asset } from '../../api/assets';
-import { ApiError, getJson } from '../../api/client';
+import { allCatalogRows, allDocuments, listCollectionAssets, listDocuments, type Asset } from '../../api/assets';
+import { ApiError, displayError } from '../../api/client';
 import { deleteAsset } from './deleteAsset';
 import { fetchStorage } from '../../api/storage';
 import { app } from '../../host/comfy';
@@ -24,7 +24,7 @@ import ImportAssets from './ImportAssets.vue';
 import CatalogDetails from './CatalogDetails.vue';
 import CatalogProjects from './CatalogProjects.vue';
 import AssetFilterPopover from './AssetFilterPopover.vue';
-import { facetGroups, matchesFacet, type FacetRecord } from './assetFacets';
+import { facetGroups, matchesFacet, validFacetRecord, type FacetRecord } from './assetFacets';
 import './assets.css';
 
 const props = defineProps<{ active: boolean; openStorage: () => void }>();
@@ -57,7 +57,7 @@ function showNotice(message: string) {
 }
 const canvasNotified = ref(false);
 function errorMessage(error: unknown) {
-  const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : 'network';
+  const code = displayError(error).code;
   return t('assetLibrary.errors.' + code, t('storage.errors.' + code, t('errors.' + code, t('errors.unknown'))));
 }
 const menu = ref('');
@@ -158,14 +158,15 @@ function removeFrame(asset: Asset) {
   void runRemoveFrame(async signal => {
     const path = '/astrophoto/v1/catalog/subframe_collection/' + encodeURIComponent(group.id) + '/files/' + encodeURIComponent(asset.id);
     try {
-      if (!await deleteAsset(path, t, group.revision, signal)) return;
+      const result = await deleteAsset(path, t, group.revision, signal);
+      if (!result) return;
+      menu.value = '';
+      reload();
+      showNotice(t(result.cleanupPending ? 'assetLibrary.deletionCleanupPending' : 'assetLibrary.saved'));
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'REVISION_CONFLICT') reload();
       throw cause;
     }
-    menu.value = '';
-    reload();
-    showNotice(t('assetLibrary.saved'));
   });
 }
 async function open(dialog: Form) {
@@ -229,7 +230,7 @@ function bindCanvas(resource: Resource, point?: [number, number]) {
   createCanvasNode(sourceNode(resource), point, app, undefined, node => {
     const input = node.widgets?.find(widget => widget.name === field);
     if (!input) throw new ApiError('CANVAS_UNSUPPORTED');
-    input.value = 'asset' in resource ? resource.asset.id : 'assetId' in resource ? resource.assetId : resource.collectionId;
+    input.value = 'collectionId' in resource ? resource.collectionId : 'asset' in resource ? resource.asset.id : resource.assetId;
   });
 }
 function addSource(resource: Resource) {
@@ -244,7 +245,7 @@ function startDrag(event: DragEvent, resource: Resource) {
   if (!event.dataTransfer || form.value) { event.preventDefault(); return; }
   cancelDrag();
   drag = { resource };
-  draggedId.value = 'asset' in resource ? resource.asset.id : 'assetId' in resource ? resource.assetId : resource.collectionId;
+  draggedId.value = 'collectionId' in resource ? resource.collectionId : 'asset' in resource ? resource.asset.id : resource.assetId;
   canvas.start(event.dataTransfer, sourceNode(resource));
 }
 function cancelDrag() {
@@ -261,12 +262,7 @@ function matchesFilters(id: string) {
 const availableFilters = computed(() => facetGroups(facetRows.value, query.value, filters.value, t, facetWorkspaces.value));
 function openFilters(open: boolean) {
   if (open) void runFilterLoad(async signal => {
-    const rows: FacetRecord[] = []; let after = '';
-    do {
-      const page = await getJson('/astrophoto/v1/catalog/assets?after=' + encodeURIComponent(after), signal) as { items: FacetRecord[]; next: string | null };
-      rows.push(...page.items); after = page.next || '';
-    } while (after);
-    facetRows.value = rows;
+    facetRows.value = await allCatalogRows<FacetRecord>('/astrophoto/v1/catalog/assets', signal, validFacetRecord);
   });
 }
 function assetType(asset: Asset) {
@@ -287,7 +283,7 @@ function assetType(asset: Asset) {
       </div>
       <ImportAssets v-if="form.kind === 'import'" ref="importEditor" :active="active" :resume-task-id="form.resumeTaskId"
         @changed="reload()" @close="close" />
-      <CatalogDetails v-else-if="form.kind === 'detail'" ref="catalogDetails" :asset="form.asset" @group="selectedImportGroup = $event; close()" @changed="detailChanged" @removed="reload(); close()" @source="addSource({ asset: form.asset })" />
+      <CatalogDetails v-else-if="form.kind === 'detail'" ref="catalogDetails" :asset="form.asset" @group="selectedImportGroup = $event; close()" @changed="detailChanged" @removed="reload(); close(); if ($event) showNotice(t('assetLibrary.deletionCleanupPending'))" @source="addSource({ asset: form.asset })" />
       <AssetEditor v-else-if="form.kind === 'asset'" ref="assetEditor"
         :asset="form.asset"
         @changed="reload" @notice="showNotice($event)" @close="close" />
@@ -301,7 +297,7 @@ function assetType(asset: Asset) {
 
     <section v-show="!form && tab === 'projects'" id="ap-asset-panel-projects" class="ap-assets-view ap-scroll"
       role="tabpanel" aria-labelledby="ap-asset-tab-projects">
-      <CatalogProjects v-if="tab === 'projects'" @source="addSource" @source-drag="(event, id, group) => startDrag(event, group ? { collectionId: id } : { assetId: id })" @source-drag-end="cancelDrag" />
+      <CatalogProjects v-if="tab === 'projects'" @notice="showNotice" @source="addSource" @source-drag="(event, id, group) => startDrag(event, group ? { collectionId: id } : { assetId: id })" @source-drag-end="cancelDrag" />
     </section>
 
     <section v-show="!form && tab === 'allAssets'" id="ap-asset-panel-allAssets" class="ap-assets-view ap-scroll"
@@ -316,7 +312,7 @@ function assetType(asset: Asset) {
       <div v-if="selectedImportGroup" class="ap-assets-toolbar">
         <BackButton @back="closeGroup" />
       </div>
-      <CatalogDetails v-if="openGroup" :key="openGroup.id" ref="groupDetails" :group-id="openGroup.id" @changed="reload" @removed="selectedImportGroup = ''; reload()" @source="addSource({ collectionId: openGroup.id })" />
+      <CatalogDetails v-if="openGroup" :key="openGroup.id" ref="groupDetails" :group-id="openGroup.id" @changed="reload" @removed="selectedImportGroup = ''; reload(); if ($event) showNotice(t('assetLibrary.deletionCleanupPending'))" @source="addSource({ collectionId: openGroup.id })" />
       <button v-if="openGroup && !groupDetails?.editing" type="button" class="ap-detail-toggle ap-tree-row ap-tree-folder ap-frame-list-toggle"
         :aria-expanded="groupFramesExpanded" @click="groupFramesExpanded = !groupFramesExpanded">
         <DisclosureChevron /><span>{{ t('assetLibrary.frameCount', { count: openGroup.count }) }}</span>
@@ -336,7 +332,7 @@ function assetType(asset: Asset) {
         <div v-if="!filteredAssets.length && !(browseGroups && matchingGroups.length)" class="ap-assets-empty" role="status">
           <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 11v6M12 7h.01" /></svg>
           <p>{{ t(query || Object.values(filters).some(values => values.length) ? 'assetLibrary.noMatches' : 'assetLibrary.noAssets') }}</p>
-          <button v-if="Object.values(filters).some(values => values.length)" type="button" @click="clearFilters">{{ t('assetLibrary.clearFilters') }}</button>
+          <Button v-if="Object.values(filters).some(values => values.length)" type="button" class="ap-native-button" variant="secondary" size="md" @click="clearFilters">{{ t('assetLibrary.clearFilters') }}</Button>
         </div>
         <div>
           <ul class="ap-assets-list">
@@ -357,7 +353,7 @@ function assetType(asset: Asset) {
           </ul>
         </div>
         <LibraryError v-if="pageError" :error="pageError" :retry="loadMore" />
-        <button v-if="cursor" type="button" :disabled="pagePending" @click="loadMore">{{ t('assetLibrary.loadMore') }}</button>
+        <Button v-if="cursor" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pagePending" @click="loadMore">{{ t('assetLibrary.loadMore') }}</Button>
       </template>
     </section>
 

@@ -5,8 +5,9 @@ export type Kind = typeof kinds[number];
 export type DeviceInput = { name: string; product_name: string; notes: string | null };
 export type Device = DeviceInput & {
   id: string; equipment_type: Kind; row_version: number; archived_at_utc: string | null;
-  usage_summary?: { train_id: string; name: string; draft: boolean; revisions: { id: string; revision_number: number }[] }[];
+  usage_summary?: { train_id: string; name: string }[];
 };
+export type DeviceDetail = Device & { usage_summary: NonNullable<Device['usage_summary']> };
 export type Draft = {
   name: string; notes: string | null; camera_id: string | null; primary_optics_id: string | null;
   accessory_id: string | null; filter_ids: string[]; other_ids: string[];
@@ -30,8 +31,7 @@ function assertDevice(value: unknown): Device {
     !version(value.row_version) || !nullable(value.archived_at_utc) || !nullable(value.notes) ||
     typeof value.product_name !== 'string') throw new ApiError('schema');
   if (value.usage_summary !== undefined && (!Array.isArray(value.usage_summary) || !value.usage_summary.every(
-    usage => isRecord(usage) && id(usage.train_id) && typeof usage.name === 'string' && typeof usage.draft === 'boolean' &&
-    Array.isArray(usage.revisions) && usage.revisions.every(rev => isRecord(rev) && id(rev.id) && version(rev.revision_number)))))
+    usage => isRecord(usage) && id(usage.train_id) && typeof usage.name === 'string')))
     throw new ApiError('schema');
   return value as unknown as Device;
 }
@@ -61,7 +61,11 @@ const trainPath = (key: string) => `${base}/optical-trains/${encodeURIComponent(
 export async function fetchEquipmentList(options: Options, signal: AbortSignal) {
   return page(await getJson(`${base}/equipment?${query(options)}`, signal), assertDevice);
 }
-export async function fetchEquipment(key: string, signal: AbortSignal) { return assertDevice(await getJson(devicePath(key), signal)); }
+export async function fetchEquipment(key: string, signal: AbortSignal): Promise<DeviceDetail> {
+  const result = assertDevice(await getJson(devicePath(key), signal));
+  if (result.usage_summary === undefined || result.id !== key) throw new ApiError('schema');
+  return result as DeviceDetail;
+}
 function changedFields<T extends DeviceInput | Draft>(input: T, original: T): Partial<T> {
   const patch: Partial<T> = {};
   for (const key of Object.keys(input) as (keyof T)[]) {

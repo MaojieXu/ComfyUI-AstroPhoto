@@ -14,6 +14,17 @@ from ..core.errors import StorageError
 from . import catalog
 
 
+def check_deletion_approval(session, kind, ident, member_id, body, files):
+    """Require confirmation of the current impact before destructive work starts."""
+    impact = inspect_deletion(session, kind, ident, member_id, files=files)
+    approval = body.get("impact_revision")
+    if approval is not None and approval != impact["impact_revision"]:
+        raise StorageError("REVISION_CONFLICT", "Deletion impact has changed", details=impact)
+    if impact["has_associations"] and approval != impact["impact_revision"]:
+        raise StorageError("DELETION_CONFIRMATION_REQUIRED", "Confirm deletion impact first", details=impact)
+    return impact
+
+
 def inspect_deletion(session, kind, ident, member_id=None, *, files):
     """Compute a deterministic impact snapshot from the current database state."""
     if kind == "subframe_collection":

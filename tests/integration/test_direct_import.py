@@ -40,6 +40,423 @@ def payload(storage, files, **extra):
             "files": files, "attributes": {"role": "raw"}, **extra}
 
 
+def test_subframe_direct_import_uses_one_folder(host):
+    files = [{"name": "one.fit", "size_bytes": 3}, {"name": "two.fit", "size_bytes": 3}]
+    service = host.storage.direct_imports
+    preview = service.preview(payload(host.storage, files))
+    assert preview["file_count"] == 2
+    job = service.start(preview["preview_id"], str(uuid4()))
+    for entry in job["entries"]:
+        service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    result = service.status(job["id"])
+    assert result["copied"] == 2
+    paths = [host.storage.assets.resolve_asset(entry["id"]) for entry in result["entries"]]
+    assert len({p.parent for p in paths}) == 1
+    assert {p.name for p in paths} == {"one.fit", "two.fit"}
+    with pytest.raises(StorageError, match="one workspace"):
+        service.preview(payload(host.storage, files, parallel=True))
+
+
+@pytest.mark.parametrize("purpose", [{}, {"master_type": None}])
+def test_direct_master_import_persists_unknown_purpose(host, purpose):
+    from astrophoto.database.library_models import AssetAttributes
+
+    service = host.storage.direct_imports
+    body = {"settings_revision": host.storage.snapshot("test")["imports"]["revision"],
+            "files": [{"name": "master.fit", "size_bytes": 3}],
+            "catalog": {"kind": "image_result", "asset_type": "master_frame", "name": "Master", **purpose}}
+    preview = service.preview(body)
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+    with host.storage.db.session() as session:
+        assert session.get(AssetAttributes, entry["id"]).attributes["master_type"] == "unknown"
+        dates = session.get(LibraryRecord, "catalog_dates_" + entry["id"])
+        assert dates.kind == "catalog_dates"
+        assert set(dates.data) == {"created_at_utc", "updated_at_utc"}
+
+
+def test_stage_cleanup_failure_preserves_original_error_and_recoverable_marker(host, monkeypatch, caplog):
+    from astrophoto.assets import direct_import
+
+    service = host.storage.direct_imports
+    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+
+    def fail_cleanup(_stage):
+        raise OSError("injected cleanup failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(direct_import, "remove_stage", fail_cleanup)
+        with pytest.raises(StorageError, match="SOURCE_CHANGED"):
+            service.put(job["id"], entry["id"], 3, BytesIO(b"").read)
+    with host.storage.db.session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+        assert data["writing"] is True and data["error"] == "SOURCE_CHANGED"
+    root = host.storage.workspaces.require(data["workspace_id"])
+    assert (root / ".staging" / f"direct-{entry['id']}.part").exists()
+    assert "injected cleanup failure" in caplog.text
+    result = service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    assert result["status"] == "copied"
+    assert host.storage.assets.resolve_asset(entry["id"]).read_bytes() == b"fit"
+
+
+def test_stage_state_cleanup_failure_preserves_original_error_and_retries(host, monkeypatch, caplog):
+    from astrophoto.assets import direct_import
+
+    service = host.storage.direct_imports
+    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    get_entry = direct_import.get_entry
+    fault = {"armed": False}
+
+    def read_failure(_size):
+        fault["armed"] = True
+        return b""
+
+    def fail_cleanup_state(*args):
+        if fault["armed"]:
+            fault["armed"] = False
+            raise RuntimeError("injected state cleanup failure")
+        return get_entry(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(direct_import, "get_entry", fail_cleanup_state)
+        with pytest.raises(StorageError, match="SOURCE_CHANGED"):
+            service.put(job["id"], entry["id"], 3, read_failure)
+    with host.storage.db.session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+        assert data["writing"] is True and data["error"] == "SOURCE_CHANGED"
+    assert "injected state cleanup failure" in caplog.text
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
+def test_recording_upload_failure_cannot_replace_original_error(host, monkeypatch, caplog):
+    service = host.storage.direct_imports
+    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+
+    def fail_record(*_args):
+        raise RuntimeError("injected failure recording")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "_failure", fail_record)
+        with pytest.raises(StorageError, match="SOURCE_CHANGED"):
+            service.put(job["id"], entry["id"], 3, BytesIO(b"").read)
+    assert "injected failure recording" in caplog.text
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
+def test_rejected_publication_cleanup_failure_preserves_error_and_retry(host, monkeypatch, caplog):
+    from astrophoto.assets import direct_import
+
+    service = host.storage.direct_imports
+    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+
+    def reject_publication(*_args):
+        raise FileExistsError("injected publication conflict")
+
+    def fail_cleanup(*_args, **_kwargs):
+        raise OSError("injected discard failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(direct_import, "publish_object", reject_publication)
+        patch.setattr(service, "_clear_write", fail_cleanup)
+        with pytest.raises(StorageError, match="OBJECT_CONFLICT"):
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    with host.storage.db.session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+        assert data["writing"] is True and data["publish_stat"]
+    assert "injected discard failure" in caplog.text
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
+def test_staged_directory_cleanup_failure_preserves_original_error(host, monkeypatch, caplog):
+    from pathlib import Path
+
+    service = host.storage.direct_imports
+    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    remove_directory = Path.rmdir
+    directory_identity = service.registry.directory_identity
+
+    def fail_identity(path):
+        if path.name.startswith("direct-dir-"):
+            raise RuntimeError("injected directory identity failure")
+        return directory_identity(path)
+
+    def fail_staged_directory(path):
+        if path.name.startswith("direct-dir-"):
+            raise OSError("injected staged directory cleanup failure")
+        return remove_directory(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.registry, "directory_identity", fail_identity)
+        patch.setattr(Path, "rmdir", fail_staged_directory)
+        with pytest.raises(RuntimeError, match="injected directory identity failure"):
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    assert "injected staged directory cleanup failure" in caplog.text
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
+@pytest.mark.parametrize("verification_fails", [False, True])
+@pytest.mark.parametrize("failure_kind", ["runtime", "integrity", "no_space"])
+def test_staged_file_identity_commit_receipt_failure_preserves_bytes(host, monkeypatch, caplog, verification_fails, failure_kind):
+    from contextlib import contextmanager
+    import errno
+    from sqlalchemy.exc import IntegrityError
+
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    original_session = storage.db.session
+    original_file = service._file
+    injected = False
+    verification_injected = False
+    failure = {"integrity": lambda: IntegrityError("insert", {}, Exception("injected database failure")),
+               "no_space": lambda: OSError(errno.ENOSPC, "injected no space"),
+               "runtime": lambda: RuntimeError("injected file identity receipt failure")}[failure_kind]()
+
+    @contextmanager
+    def fail_after_commit(*args, **kwargs):
+        nonlocal injected
+        with original_session(*args, **kwargs) as session:
+            yield session
+            row = session.get(LibraryRecord, entry["id"]) if kwargs.get("transaction") == "write" else None
+            committed_stat = bool(row and row.data.get("publish_stat"))
+        if committed_stat and not injected:
+            injected = True
+            raise failure
+
+    def file_with_failure(*args):
+        nonlocal verification_injected
+        if injected and verification_fails and not verification_injected:
+            verification_injected = True
+            raise OSError("injected identity verification failure")
+        return original_file(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.db, "session", fail_after_commit)
+        patch.setattr(service, "_file", file_with_failure)
+        with pytest.raises(StorageError if failure_kind == "no_space" else type(failure)) as caught:
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+        if failure_kind == "no_space":
+            assert caught.value.code == "INSUFFICIENT_DISK_SPACE" and caught.value.__cause__ is failure
+        else:
+            assert caught.value is failure
+    if verification_fails:
+        assert "Could not verify direct import staged file identity" in caplog.text
+    with original_session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+    root = storage.workspaces.require(data["workspace_id"])
+    assert (root / ".staging" / f"direct-{entry['id']}.part").read_bytes() == b"fit"
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"").read)["status"] == "copied"
+
+
+def test_staged_file_identity_rollback_cleans_unregistered_bytes(host, monkeypatch):
+    from contextlib import contextmanager
+
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    original_session = storage.db.session
+
+    @contextmanager
+    def fail_before_commit(*args, **kwargs):
+        with original_session(*args, **kwargs) as session:
+            yield session
+            row = session.get(LibraryRecord, entry["id"]) if kwargs.get("transaction") == "write" else None
+            if row and row.data.get("publish_stat"):
+                raise RuntimeError("injected pre-commit identity failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.db, "session", fail_before_commit)
+        with pytest.raises(RuntimeError, match="pre-commit identity failure"):
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    with original_session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+    root = storage.workspaces.require(data["workspace_id"])
+    assert "publish_stat" not in data and not (root / ".staging" / f"direct-{entry['id']}.part").exists()
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
+@pytest.mark.parametrize("integrity_failure", [False, True])
+def test_publish_commit_error_does_not_delete_published_file(host, monkeypatch, integrity_failure):
+    from contextlib import contextmanager
+    from sqlalchemy.exc import IntegrityError
+
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    original_session = storage.db.session
+    injected = False
+    failure = (IntegrityError("commit", {}, Exception("injected receipt failure")) if integrity_failure
+               else FileExistsError("injected post-commit failure"))
+
+    @contextmanager
+    def fail_after_commit(*args, **kwargs):
+        nonlocal injected
+        with original_session(*args, **kwargs) as session:
+            yield session
+            row = session.get(LibraryRecord, entry["id"]) if kwargs.get("transaction") == "write" else None
+            copied = bool(row and row.data.get("status") == "copied")
+        if copied and not injected:
+            injected = True
+            raise failure
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.db, "session", fail_after_commit)
+        with pytest.raises(IntegrityError if integrity_failure else StorageError) as caught:
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+        if integrity_failure:
+            assert caught.value is failure
+        else:
+            assert caught.value.code == "INTERNAL_STORAGE_ERROR" and caught.value.__cause__ is failure
+    assert storage.assets.resolve_asset(entry["id"]).read_bytes() == b"fit"
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"").read)["status"] == "copied"
+
+
+def test_http_publish_commit_error_preserves_queryable_completed_result(host, monkeypatch):
+    from contextlib import contextmanager
+    from sqlalchemy.exc import IntegrityError
+
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    original_session = storage.db.session
+    injected = False
+
+    @contextmanager
+    def fail_after_commit(*args, **kwargs):
+        nonlocal injected
+        with original_session(*args, **kwargs) as session:
+            yield session
+            row = session.get(LibraryRecord, entry["id"]) if kwargs.get("transaction") == "write" else None
+            copied = bool(row and row.data.get("status") == "copied")
+        if copied and not injected:
+            injected = True
+            raise IntegrityError("commit", {}, Exception("private receipt failure"))
+
+    async def exercise():
+        routes = web.RouteTableDef()
+        register_routes(routes, host)
+        app = web.Application()
+        app.add_routes(routes)
+        async with TestClient(TestServer(app)) as client:
+            with monkeypatch.context() as patch:
+                patch.setattr(storage.db, "session", fail_after_commit)
+                response = await client.put(PATH + f"/{job['id']}/files/{entry['id']}", data=b"fit", headers=BROWSER)
+                result = await response.json()
+                assert response.status == 500 and result["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+                assert "private receipt failure" not in str(result)
+            status = await client.get(PATH + "/" + job["id"], headers=BROWSER)
+            result = await status.json()
+            assert status.status == 200 and result["phase"] == "completed"
+            assert result["entries"][0]["status"] == "copied"
+            assert storage.assets.resolve_asset(entry["id"]).read_bytes() == b"fit"
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("verification_fails", [False, True])
+@pytest.mark.parametrize("no_space", [False, True])
+def test_directory_intent_commit_receipt_failure_preserves_retry(host, monkeypatch, caplog, verification_fails, no_space):
+    from contextlib import contextmanager
+    import errno
+    from astrophoto.database.library_models import LibraryRecord
+
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    original_session = storage.db.session
+    original_file = service._file
+    injected = False
+    verification_injected = False
+    failure = OSError(errno.ENOSPC, "injected no space") if no_space else RuntimeError("injected post-commit receipt failure")
+
+    @contextmanager
+    def fail_after_commit(*args, **kwargs):
+        nonlocal injected
+        with original_session(*args, **kwargs) as session:
+            yield session
+            row = session.get(LibraryRecord, entry["id"]) if kwargs.get("transaction") == "write" else None
+            committed_intent = bool(row and row.data.get("directory_intent"))
+        if committed_intent and not injected:
+            injected = True
+            raise failure
+
+    def file_with_failure(*args):
+        nonlocal verification_injected
+        if injected and verification_fails and not verification_injected:
+            verification_injected = True
+            raise OSError("injected intent verification failure")
+        return original_file(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.db, "session", fail_after_commit)
+        patch.setattr(service, "_file", file_with_failure)
+        with pytest.raises(StorageError if no_space else RuntimeError) as caught:
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+        if no_space:
+            assert caught.value.code == "INSUFFICIENT_DISK_SPACE" and caught.value.__cause__ is failure
+        else:
+            assert caught.value is failure
+    if verification_fails:
+        assert "Could not verify direct import directory intent" in caplog.text
+    with original_session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+    root = storage.workspaces.require(data["workspace_id"])
+    assert (root / data["directory_intent"]["stage"]).is_dir()
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
+def test_directory_intent_rollback_cleans_unregistered_staging(host, monkeypatch):
+    from contextlib import contextmanager
+    from astrophoto.database.library_models import LibraryRecord
+
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    entry = job["entries"][0]
+    original_session = storage.db.session
+    staged = []
+
+    @contextmanager
+    def fail_before_commit(*args, **kwargs):
+        with original_session(*args, **kwargs) as session:
+            yield session
+            row = session.get(LibraryRecord, entry["id"]) if kwargs.get("transaction") == "write" else None
+            if row and row.data.get("directory_intent"):
+                staged.append(row.data["directory_intent"]["stage"])
+                raise RuntimeError("injected pre-commit failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.db, "session", fail_before_commit)
+        with pytest.raises(RuntimeError, match="pre-commit failure"):
+            service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    with original_session(transaction="read") as session:
+        data = session.get(LibraryRecord, entry["id"]).data
+    root = storage.workspaces.require(data["workspace_id"])
+    assert staged and "directory_intent" not in data and not (root / staged[0]).exists()
+    assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
+
+
 def test_manifest_and_direct_upload_routes(host):
     async def run():
         routes = web.RouteTableDef()
@@ -278,6 +695,67 @@ def test_path_conflicts_release_stage_without_touching_other_assets(host, regist
         assert destination.read_bytes() == b"other bytes"
 
 
+def test_direct_import_recovery_does_not_hide_internal_error(host, monkeypatch):
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{'name': 'interrupted.fit', 'size_bytes': 10}]))
+    job = service.start(preview['preview_id'], str(uuid4()))
+    entry = job['entries'][0]
+    with storage.db.session(transaction='write') as session:
+        row = session.get(LibraryRecord, entry['id'])
+        row.data = {**row.data, 'writing': True}
+    def fail(*_args):
+        raise StorageError('INTERNAL_STORAGE_ERROR')
+    monkeypatch.setattr(service, '_recoverable_bytes', fail)
+    with pytest.raises(StorageError) as error:
+        service.recover()
+    assert error.value.code == 'INTERNAL_STORAGE_ERROR'
+    with storage.db.session(transaction='read') as session:
+        data = session.get(LibraryRecord, entry['id']).data
+        assert data['writing'] is True and data['status'] != 'failed'
+
+
+def test_direct_import_recovery_records_unavailable_workspace(host, monkeypatch):
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{'name': 'interrupted.fit', 'size_bytes': 10}]))
+    job = service.start(preview['preview_id'], str(uuid4()))
+    entry = job['entries'][0]
+    with storage.db.session(transaction='write') as session:
+        row = session.get(LibraryRecord, entry['id'])
+        row.data = {**row.data, 'writing': True}
+    def offline(*_args):
+        raise StorageError('WORKSPACE_OFFLINE')
+    monkeypatch.setattr(service, '_recoverable_bytes', offline)
+    service.recover()
+    with storage.db.session(transaction='read') as session:
+        data = session.get(LibraryRecord, entry['id']).data
+        assert data['writing'] is True and data['status'] == 'failed' and data['error'] == 'WORKSPACE_OFFLINE'
+
+
+def test_direct_import_cancel_recovery_preserves_unfinished_state_on_internal_error(host, monkeypatch):
+    storage = host.storage
+    service = storage.direct_imports
+    preview = service.preview(payload(storage, [{'name': 'cancel.fit', 'size_bytes': 3}]))
+    job = service.start(preview['preview_id'], str(uuid4()))
+    entry = job['entries'][0]
+    with storage.db.session(transaction='write') as session:
+        row = session.get(LibraryRecord, entry['id'])
+        row.data = {**row.data, 'writing': True}
+    def fail(*_args, **_kwargs):
+        raise StorageError('INTERNAL_STORAGE_ERROR')
+    monkeypatch.setattr(service, '_clear_write', fail)
+    with pytest.raises(StorageError) as error:
+        service.cancel(job['id'])
+    assert error.value.code == 'INTERNAL_STORAGE_ERROR'
+    with storage.db.session(transaction='read') as session:
+        data = session.get(LibraryRecord, job['id']).data
+        assert data['phase'] == 'importing' and data['cancel_requested'] is True
+    with pytest.raises(StorageError) as error:
+        service.recover()
+    assert error.value.code == 'INTERNAL_STORAGE_ERROR'
+
+
 def test_startup_reconciles_partial_stage_and_interrupted_cancel(host):
     storage = host.storage
     service = storage.direct_imports
@@ -317,6 +795,7 @@ def test_parallel_writes_and_reassignment_keep_order(host, tmp_path, monkeypatch
     monkeypatch.setattr(import_planner, "_physical_disks", lambda root, volume: {volume})
     manifest = payload(storage, [{"name": f"f{i}.fit", "size_bytes": 1} for i in range(4)],
                        parallel=True, workspace_ids=[first, second])
+    manifest["attributes"] = {}
     service = storage.direct_imports
     preview = service.preview(manifest)
     assert len(preview["workspaces"]) == 2
@@ -341,9 +820,7 @@ def test_parallel_writes_and_reassignment_keep_order(host, tmp_path, monkeypatch
     assert service.put(job["id"], c["id"], 1, BytesIO(b"y").read, other)["workspace_id"] == other
     service.put(job["id"], d["id"], 1, BytesIO(b"z").read)
     assert service.status(job["id"])["copied"] == 4
-    with storage.db.session() as session:
-        links = list(session.scalars(select(AssetImportFrame).order_by(AssetImportFrame.frame_index)))
-        assert [link.asset_id for link in links] == [a["id"], b["id"], c["id"], d["id"]]
+    assert [entry["id"] for entry in service.status(job["id"])["entries"]] == [a["id"], b["id"], c["id"], d["id"]]
 
 def test_cancel_releases_a_stalled_browser_stream(host):
     from types import SimpleNamespace

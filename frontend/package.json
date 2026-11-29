@@ -28,6 +28,7 @@
     "lint": "cd .. && eslint --config frontend/eslint.config.mjs frontend/src extension --max-warnings 0",
     "watch": "vite build --watch",
     "test:host": "node tests/host/host-runtime.mjs",
+    "test:drawing-host": "node tests/host/drawing-upload-failure.mjs",
     "test:equipment-host": "node tests/host/equipment-host.mjs",
     "test:storage-host": "node tests/host/storage-host.mjs",
     "test:siril-host": "node tests/host/siril-host.mjs",

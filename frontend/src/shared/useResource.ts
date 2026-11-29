@@ -1,6 +1,7 @@
 import { shallowRef, unref, watch, type MaybeRef } from 'vue';
+import { ApiError, displayError } from '../api/client';
 
-export type Resource<T> = { state: 'loading' } | { state: 'error'; error: unknown } | { state: 'ready'; data: T };
+export type Resource<T> = { state: 'loading' } | { state: 'error'; error: ApiError } | { state: 'ready'; data: T };
 
 export function useResource<T>(load: MaybeRef<(signal: AbortSignal) => Promise<T>>, keepData = false) {
   const resource = shallowRef<Resource<T>>({ state: 'loading' });
@@ -20,10 +21,10 @@ export function useResource<T>(load: MaybeRef<(signal: AbortSignal) => Promise<T
       if (pending === controller) pending = undefined;
     });
     if (!keepData || resource.value.state !== 'ready') resource.value = { state: 'loading' };
-    void request(controller.signal).then(data => {
+    void (async () => request(controller.signal))().then(data => {
       if (!controller.signal.aborted) resource.value = { state: 'ready', data };
     }, error => {
-      if (!controller.signal.aborted) resource.value = { state: 'error', error };
+      if (!controller.signal.aborted) resource.value = { state: 'error', error: displayError(error) };
     });
   }, { immediate: true });
 

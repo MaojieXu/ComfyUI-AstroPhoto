@@ -12,6 +12,7 @@ from uuid import UUID
 
 from .errors import ConfigurationError, StorageError
 from .paths import data_home
+from ..storage.paths import checked_path, rename_noreplace, retry_windows_file_operation
 
 DEFAULT_PREVIEW_LONGEST_EDGE = 1024
 PREVIEW_LONGEST_EDGE_OPTIONS = (512, 1024, 2048, 4096, 0)
@@ -65,11 +66,9 @@ def write_json_atomically(path: Path, data: dict, *, replace=True) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         if replace:
-            os.replace(temporary, path)
+            retry_windows_file_operation(lambda: os.replace(temporary, path))
         else:
-            from ..storage.manager import rename_noreplace
-
-            rename_noreplace(Path(temporary), path)
+            retry_windows_file_operation(lambda: rename_noreplace(Path(temporary), path))
         sync_directory(path.parent)
     finally:
         Path(temporary).unlink(missing_ok=True)
@@ -110,8 +109,6 @@ def canvas_preview(settings: dict) -> dict:
 
 
 def load_storage_settings(root: Path) -> dict:
-    from ..storage.paths import checked_path
-
     try:
         path = checked_path(root / "config/settings.json")
         if not path.is_file() or path.stat().st_nlink != 1:
@@ -137,8 +134,6 @@ def load_storage_settings(root: Path) -> dict:
 
 def write_storage_settings(root: Path, settings: dict, expected_revision: int) -> dict:
     """Caller holds the configuration lock across validation and write."""
-    from ..storage.paths import checked_path
-
     if type(expected_revision) is not int or load_storage_settings(root)["revision"] != expected_revision:
         raise StorageError("REVISION_CONFLICT")
     settings["revision"] = expected_revision + 1

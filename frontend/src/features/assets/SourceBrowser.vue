@@ -8,7 +8,8 @@ import DialogHeader from '@comfyorg/design-system/dialog/DialogHeader';
 import DialogOverlay from '@comfyorg/design-system/dialog/DialogOverlay';
 import DialogPortal from '@comfyorg/design-system/dialog/DialogPortal';
 import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
-import { ApiError, isRecord, requestJson } from '../../api/client';
+import { displayError } from '../../api/client';
+import { browseDirectory } from '../../api/storage';
 import StorageError from '../storage/StorageError.vue';
 import '../storage/storage.css';
 
@@ -41,20 +42,13 @@ async function browse(path: string | null = null) {
   pending.value = true;
   error.value = '';
   try {
-    const params = new URLSearchParams({ files: '1' });
-    if (path !== null) params.set('path', path);
-    const data = await requestJson('/astrophoto/v1/storage/directories?' + params, 'GET', undefined, controller.signal);
-    const validEntries = (value: unknown) => Array.isArray(value) && value.every(item =>
-      isRecord(item) && typeof item.name === 'string' && typeof item.path === 'string');
-    if (!isRecord(data) || !(data.path === null || typeof data.path === 'string') ||
-      !(data.parent === null || typeof data.parent === 'string') || !validEntries(data.directories) ||
-      (data.files !== undefined && !validEntries(data.files))) throw new ApiError('schema');
-    current.value = data.path as string | null;
-    parent.value = data.parent as string | null;
-    directories.value = data.directories as { name: string; path: string }[];
-    files.value = (data.files ?? []) as { name: string; path: string }[];
+    const data = await browseDirectory(path, true, controller.signal);
+    current.value = data.path;
+    parent.value = data.parent;
+    directories.value = data.directories;
+    files.value = data.files;
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = cause instanceof ApiError ? cause.code : 'network';
+    if (!controller.signal.aborted) error.value = displayError(cause).code;
   } finally { pending.value = false; }
 }
 onMounted(() => { void browse(); });
@@ -72,9 +66,9 @@ function choose(path: string) { emit('choose', path); emit('close'); }
       </DialogHeader>
     <div class="ap-directory-dialog-body">
       <nav class="ap-directory-breadcrumbs" :aria-label="t('storage.currentPath')">
-        <button type="button" :disabled="pending" @click="browse()">{{ t('storage.directoryRoots') }}</button>
+        <Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browse()">{{ t('storage.directoryRoots') }}</Button>
         <template v-for="crumb in breadcrumbs" :key="crumb.path">
-          <span aria-hidden="true">/</span><button type="button" :disabled="pending" @click="browse(crumb.path)">{{ crumb.name }}</button>
+          <span aria-hidden="true">/</span><Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browse(crumb.path)">{{ crumb.name }}</Button>
         </template>
       </nav>
       <StorageError v-if="error" :code="error" />

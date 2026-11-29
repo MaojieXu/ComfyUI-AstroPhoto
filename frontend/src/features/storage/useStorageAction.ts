@@ -1,5 +1,5 @@
 import { onScopeDispose, ref } from 'vue';
-import { ApiError } from '../../api/client';
+import { displayError } from '../../api/client';
 
 export function useStorageAction() {
   const lifetime = new AbortController();
@@ -19,8 +19,9 @@ export function useStorageAction() {
       await action(signal);
     } catch (cause) {
       if (!signal.aborted) {
-        error.value = cause instanceof ApiError ? cause.code : 'network';
-        details.value = cause instanceof ApiError ? cause.details : undefined;
+        const problem = displayError(cause);
+        error.value = problem.code;
+        details.value = problem.details;
       }
     } finally {
       if (!signal.aborted) pending.value = false;

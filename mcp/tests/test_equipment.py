@@ -7,7 +7,9 @@ import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
+from fastmcp.exceptions import ToolError
 
+from astrophoto_mcp.api.equipment import EquipmentHTTP
 from astrophoto_mcp.server import create_server
 from mcp.types import Tool
 
@@ -19,10 +21,95 @@ async def business_tools(client):
 
 URL = "http://127.0.0.1:8188"
 ID = "11111111-1111-4111-8111-111111111111"
+FILTER_ID = "22222222-2222-4222-8222-222222222222"
 EQUIPMENT = {"id": ID, "equipment_type": "camera", "name": "Camera", "product_name": "Canon",
-             "notes": None, "archived_at_utc": None, "row_version": 1}
+             "notes": None, "archived_at_utc": None, "row_version": 1, "usage_summary": []}
 EXPECTED = {"equipment_list", "equipment_get", "optical_train_list", "optical_train_get",
             }
+
+
+def test_invalid_json_request_is_rejected_before_transport():
+    def unexpected(_request):
+        pytest.fail("invalid JSON must not reach the transport")
+
+    api = EquipmentHTTP(URL, httpx.MockTransport(unexpected))
+    for body in ({"value": object()}, {"value": float("nan")}):
+        with pytest.raises(ToolError, match="INVALID_REQUEST"):
+            asyncio.run(api.request("POST", "equipment", "equipment", body=body))
+
+
+@pytest.mark.parametrize('usage', [None, {}, [{'train_id': ID}], [{'train_id': 'bad', 'name': 'Group'}]])
+def test_equipment_detail_requires_valid_usage(usage):
+    row = {**EQUIPMENT, 'usage_summary': usage}
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    with pytest.raises(ToolError, match='INVALID_RESPONSE'):
+        asyncio.run(api.get('equipment/' + ID, 'equipment'))
+
+
+@pytest.mark.parametrize("failure", [ValueError, TypeError])
+def test_internal_transport_errors_are_not_reported_as_invalid_input(failure):
+    def broken(_request):
+        raise failure("internal transport defect")
+
+    api = EquipmentHTTP(URL, httpx.MockTransport(broken))
+    with pytest.raises(failure, match="internal transport defect"):
+        asyncio.run(api.request("GET", "equipment", "equipment", collection=True))
+
+
+@pytest.mark.parametrize("summary", [
+    {}, {"camera": None, "primary_optics": None, "accessories": [], "filters": [], "others": None},
+    {"camera": [], "primary_optics": None, "accessories": [], "filters": [], "others": []},
+    {"camera": None, "primary_optics": None, "accessories": ["one", "two"], "filters": [], "others": []},
+    {"camera": None, "primary_optics": None, "accessories": [], "filters": [None], "others": []},
+])
+def test_malformed_train_summary_is_not_treated_as_empty(summary):
+    row = {"id": ID, "name": "Group", "status": "draft", "row_version": 1, "summary": summary,
+           "camera_id": None, "primary_optics_id": None, "accessory_id": None, "filter_ids": [], "other_ids": []}
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+        asyncio.run(api.get("optical-trains/" + ID, "train"))
+
+
+def test_train_summary_accepts_real_empty_and_populated_values():
+    summary = {"camera": "Camera", "primary_optics": None, "accessories": [], "filters": ["H-alpha"], "others": []}
+    row = {"id": ID, "name": "Group", "status": "draft", "row_version": 1, "summary": summary,
+           "camera_id": ID, "primary_optics_id": None, "accessory_id": None, "filter_ids": [FILTER_ID], "other_ids": []}
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    assert asyncio.run(api.get("optical-trains/" + ID, "train"))["summary"] == summary
+
+
+@pytest.mark.parametrize("changes", [
+    {"camera_id": "not-uuid"}, {"camera_id": None}, {"filter_ids": None}, {"filter_ids": [FILTER_ID, FILTER_ID]},
+    {"filter_ids": []}, {"other_ids": ["not-uuid"]}, {"accessory_id": ID},
+])
+def test_invalid_train_member_references_do_not_reach_tools(changes):
+    summary = {"camera": "Camera", "primary_optics": None, "accessories": [], "filters": ["H-alpha"], "others": []}
+    row = {"id": ID, "name": "Group", "status": "draft", "row_version": 1, "summary": summary,
+           "camera_id": ID, "primary_optics_id": None, "accessory_id": None, "filter_ids": [FILTER_ID], "other_ids": []}
+    row.update(changes)
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+        asyncio.run(api.get("optical-trains/" + ID, "train"))
+
+
+def test_missing_train_member_field_is_not_interpreted_as_empty():
+    row = {"id": ID, "name": "Group", "status": "draft", "row_version": 1,
+           "summary": {"camera": None, "primary_optics": None, "accessories": [], "filters": [], "others": []},
+           "camera_id": None, "primary_optics_id": None, "accessory_id": None, "filter_ids": []}
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+        asyncio.run(api.get("optical-trains/" + ID, "train"))
+
+
+@pytest.mark.parametrize("page", [
+    {"items": [], "next": None}, {"items": [], "next": None, "total": True},
+    {"items": [], "next": None, "total": -1}, {"items": [EQUIPMENT], "next": None, "total": 0},
+    {"items": [], "next": "", "total": 0},
+])
+def test_invalid_equipment_pagination_is_not_treated_as_complete(page):
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=page)))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+        asyncio.run(api.get("equipment", "equipment", collection=True, paged=True))
 
 
 def test_read_tools_schema_permissions_and_adapter(monkeypatch):

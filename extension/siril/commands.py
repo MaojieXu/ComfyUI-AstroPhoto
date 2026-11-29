@@ -5,8 +5,7 @@ import math
 
 from ._dependencies import errors
 from .command_presentation import GROUPS, PRESENTATION, SEARCH_ALIASES, SEQUENCE_VARIANTS
-from .command_table import COMMAND_TABLE
-from .software import VERSION
+from .command_table import COMMAND_TABLE, VERSION
 
 
 @dataclass(frozen=True)
@@ -37,16 +36,6 @@ class Command:
     build_feature: str
 
     @property
-    def node_id(self):
-        if self.name == "autostretch":
-            return "AstroPhotoSirilAutoStretch"
-        if self.name == "gauss":
-            return "AstroPhotoSirilGaussianBlur"
-        if self.name == "neg":
-            return "AstroPhotoSirilNegative"
-        return f"AstroPhotoSiril_{self.name}"
-
-    @property
     def title(self):
         return PRESENTATION[self.name][1]
 
@@ -66,11 +55,19 @@ class Command:
 
     @property
     def parameters(self):
+        if self.name == "autostretch":
+            from .autostretch import PARAMETERS
+
+            return PARAMETERS
+        if self.name in {"find_cosme", "find_cosme_cfa", "seqfind_cosme", "seqfind_cosme_cfa"}:
+            from .bad_pixels import CFA_COSMETIC_PARAMETERS
+
+            return CFA_COSMETIC_PARAMETERS
         return FITS_PARAMETERS.get(self.name, ())
 
     @property
     def fits_preview(self):
-        return self.name in FITS_PARAMETERS
+        return self.name == "autostretch" or self.name in FITS_PARAMETERS
 
     @property
     def producer(self):
@@ -130,7 +127,7 @@ class Command:
             "title_zh": title_zh, "description_zh": description_zh,
             "id": self.name, "usage": self.usage, "scriptable": self.scriptable,
             "requires": requirements, "build_feature": self.build_feature or None,
-            "node_id": self.node_id if self.scriptable else None,
+            "node_id": None,
             "title": self.title, "description": self.description,
             "search_aliases": self.search_aliases,
             "preview": self.fits_preview, "parameters": [p.describe() for p in self.parameters],
@@ -144,12 +141,6 @@ FILE_INPUTS = {
     "seqrl", "seqsb", "seqwiener", "start_ls", "unpurple", "wiener",
 }
 FITS_PARAMETERS = {
-    "autostretch": (
-        Parameter("shadowsclip", "Shadows clip (σ)", -2.8, "Shadows clipping in standard deviations."),
-        Parameter("targetbg", "Target background", 0.25, "Target normalized background, from 0 to 1.", 0, 1),
-        Parameter("linked", "Link RGB channels", True, "Unlinked color stretching can alter white balance. Ignored for mono.",
-                  rgb_only=True),
-    ),
     "gauss": (
         Parameter("sigma", "Sigma", 1.0, "Positive Gaussian radius in pixels.", 0),
     ),
@@ -167,4 +158,6 @@ def command_for(name):
 
 
 def catalogue():
-    return {"version": VERSION, "commands": [command.describe() for command in COMMANDS.values()]}
+    from .registry import NODE_DEFINITIONS
+
+    return {"version": VERSION, "commands": [definition.describe() for definition in NODE_DEFINITIONS]}

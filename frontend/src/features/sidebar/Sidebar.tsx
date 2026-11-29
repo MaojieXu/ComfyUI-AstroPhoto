@@ -5,12 +5,11 @@ import TabList from '@comfyorg/design-system/tab/TabList';
 import Tab from '@comfyorg/design-system/tab/Tab';
 import { PopoverRoot, PopoverTrigger } from 'reka-ui';
 import { useI18n } from 'vue-i18n';
-import { NodesPage } from '../nodes/NodesPage';
+import { NodeCatalogView } from '../nodes/NodeCatalogView';
 import AssetsPanel from '../assets/AssetsPanel.vue';
 import type { FrontendBundle } from '../../bundles/types';
 import { SettingsPage } from './SettingsPage';
 import { useResource } from '../../shared/useResource';
-import { fetchNodes } from '../../api/nodes';
 import { fetchStatus } from '../../api/status';
 import { fetchStorage } from '../../api/storage';
 import type { EquipmentSession } from '../library/pages/EquipmentPage';
@@ -40,11 +39,9 @@ export const Sidebar = defineComponent(
         const nodesHome = shallowRef(0);
         const assetsPanel = shallowRef<InstanceType<typeof AssetsPanel> | null>(null);
         const NodesView = defineComponent(() => {
-            const { resource, refresh } = useResource(fetchNodes);
-            refreshNodes.value = refresh;
             return () => (
-                <NodesPage active={selected.value === 'nodes'} resource={resource.value} refresh={refresh}
-                    homeActivation={nodesHome.value} />
+                <NodeCatalogView active={selected.value === 'nodes'} bundles={props.bundles}
+                    homeActivation={nodesHome.value} onRefreshReady={(refresh) => { refreshNodes.value = refresh; }} />
             );
         });
         const refreshNodes = shallowRef<() => void>();
@@ -86,6 +83,7 @@ export const Sidebar = defineComponent(
                 }
                 if (view === 'assets') assetsVisited.value = true;
                 if (view === 'settings') {
+                    if (settingsVisited.value && previous !== 'settings') refreshSettings.value?.();
                     settingsVisited.value = true;
                     settingsModule.value = module;
                 }

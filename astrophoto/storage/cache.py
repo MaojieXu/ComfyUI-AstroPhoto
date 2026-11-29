@@ -16,7 +16,7 @@ from ..core.config import load_storage_settings, validate_limit, write_json_atom
 from ..core.errors import StorageError
 from .initializer import CACHE_MARKER, DEFAULT_CACHE, claim_directory, marker_matches
 from .manager import choose_space, remove_stage
-from .paths import checked_path, validate_no_overlap
+from .paths import checked_path, retry_windows_file_operation, validate_no_overlap
 
 BUCKETS = ("thumbnails", "previews", "processing", "tmp")
 ENTRY = re.compile(r"[0-9a-f]{32}\.cache")
@@ -44,7 +44,14 @@ class CacheManager:
         return self.session_path or Path(settings["cache"]["path"])
 
     def _open(self, settings):
-        path = checked_path(self.active_path(settings))
+        return self._open_path(self.active_path(settings))
+
+    def initialize_node_cache(self):
+        # The node result store owns a subtree of the default cache even with a host temp cache.
+        self._open_path(self.root / DEFAULT_CACHE)
+
+    def _open_path(self, path):
+        path = checked_path(path)
         validate_no_overlap(path, self.registry.reserved(), self.root, self.root / DEFAULT_CACHE)
         if path in (self.session_path, self.root / DEFAULT_CACHE) and not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,7 +69,11 @@ class CacheManager:
                         try:
                             candidate = checked_path(candidate)
                             info = candidate.lstat()
-                        except (StorageError, OSError):
+                        except StorageError as exc:
+                            if exc.code != "INVALID_STORAGE_PATH":
+                                raise
+                            continue
+                        except FileNotFoundError:
                             continue
                         if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
                                 marker_matches(folder, candidate.name + ".json", self._entry_identity(candidate, info))):
@@ -113,7 +124,11 @@ class CacheManager:
                     if {child.name for child in folder.iterdir()} == {"owner.json"}:
                         remove_stage(folder / "owner.json")
                         folder.rmdir()
-            except (OSError, StorageError, Timeout):
+            except StorageError as exc:
+                if exc.code != "INVALID_STORAGE_PATH":
+                    raise
+                continue
+            except (FileNotFoundError, Timeout):
                 continue
 
     def _scratch_lock(self, folder):
@@ -127,7 +142,8 @@ class CacheManager:
             raise ValueError("Invalid processing scratch policy")
         if tree is not None and (prefix, tree) != (AGGREGATION_PREFIX, "files"):
             raise ValueError("Invalid processing scratch tree")
-        with ExitStack() as cleanup:
+        cleanup = ExitStack()
+        try:
             with self.registry.lock():
                 settings = load_storage_settings(self.root)
                 path = self._open(settings)
@@ -140,12 +156,20 @@ class CacheManager:
                 lock = self._scratch_lock(folder)
                 cleanup.callback(remove_stage, Path(lock.lock_file))
                 cleanup.enter_context(lock)
-                cleanup.callback(scratch.cleanup)
+                cleanup.callback(retry_windows_file_operation, scratch.cleanup)
                 write_json_atomically(folder / "owner.json", {"instance_id": self.registry.instance_id, "scratch": folder.name})
                 if tree:
                     self._scratch_bytes += budget
                     cleanup.callback(self._release_scratch, budget)
             yield folder
+        except BaseException:
+            try:
+                cleanup.close()
+            except Exception:
+                logger.exception("Could not clean up failed processing scratch directory")
+            raise
+        else:
+            cleanup.close()
 
     def _release_scratch(self, budget):
         with self.registry.lock():
@@ -199,7 +223,11 @@ class CacheManager:
             else:
                 status = "online" if os.access(path, os.W_OK) and path.stat().st_mode & 0o222 else "read_only"
                 used = sum(size for _, size in self._entries(path, BUCKETS))
-        except (StorageError, OSError):
+        except StorageError as exc:
+            if exc.code != "INVALID_STORAGE_PATH":
+                raise
+            status = "error"
+        except OSError:
             status = "error"
         return {**settings["cache"], "path": str(path), "session_managed": self.session_path is not None,
                 "status": status, "used_bytes": used}
@@ -252,7 +280,11 @@ class CacheManager:
                         self._recover_processing_scratch(bucket, AGGREGATION_PREFIX, ("mapping.json",), "files")
                     if result["skipped"] or result["failed"]:
                         logger.warning("AstroPhoto cache cleanup incomplete for %s: %s", value, result)
-                except (OSError, StorageError):
+                except StorageError as exc:
+                    if exc.code not in {"INVALID_STORAGE_PATH", "STORAGE_PATH_CONFLICT", "CACHE_IDENTITY_MISMATCH"}:
+                        raise
+                    logger.warning("AstroPhoto cache cleanup deferred for %s", value, exc_info=True)
+                except OSError:
                     logger.warning("AstroPhoto cache cleanup deferred for %s", value, exc_info=True)
 
     def _clear_owned_entries(self, path, scope):

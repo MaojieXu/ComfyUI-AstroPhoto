@@ -54,7 +54,7 @@ async def remove_test_records(client):
 
 @asynccontextmanager
 async def equipment_client(tmp_path):
-    runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"))
+    runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "data"))
     initialize_storage_runtime(runtime)
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
@@ -72,6 +72,46 @@ async def equipment_client(tmp_path):
     finally:
         runtime.storage.operations.pool.shutdown(wait=True)
         runtime.storage.db.engine.dispose()
+
+
+def test_train_dangling_member_is_recovery_error_not_empty_summary(tmp_path):
+    from uuid import uuid4
+    from astrophoto.database.equipment_models import OpticalTrain
+
+    async def exercise():
+        async with equipment_client(tmp_path) as (client, runtime):
+            runtime.trusted_local = True
+            response = await client.post(TRAINS, headers=BROWSER, json={"name": "Group"})
+            assert response.status == 201
+            train_id = (await response.json())["id"]
+            with runtime.storage.db.session(transaction="write") as session:
+                session.get(OpticalTrain, train_id).filter_ids = [str(uuid4())]
+            try:
+                for path in (TRAINS, TRAINS + "/" + train_id):
+                    response = await client.get(path, headers=BROWSER)
+                    assert response.status == 409
+                    assert (await response.json())["error"]["code"] == "RECOVERY_REQUIRED"
+            finally:
+                with runtime.storage.db.session(transaction="write") as session:
+                    session.get(OpticalTrain, train_id).filter_ids = []
+
+    asyncio.run(exercise())
+
+
+def test_equipment_sort_cursor_rejects_deep_json(tmp_path):
+    import base64
+
+    cursor = base64.urlsafe_b64encode(("[" * 1100 + "]" * 1100).encode()).decode()
+    async def exercise():
+        async with equipment_client(tmp_path) as (client, runtime):
+            runtime.trusted_local = True
+            for path in (EQUIPMENT, TRAINS):
+                response = await client.get(path, headers=BROWSER, params={"sort": "name_asc", "after": cursor})
+                assert response.status == 422
+                error = (await response.json())["error"]
+                assert error["code"] == "EQUIPMENT_VALIDATION_FAILED"
+                assert error["details"]["fields"]["after"] == "invalid_cursor"
+    asyncio.run(exercise())
 
 
 def test_equipment_and_train_api_permissions_receipts_and_errors(tmp_path):

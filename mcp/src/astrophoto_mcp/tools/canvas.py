@@ -7,9 +7,6 @@ from uuid import UUID, uuid4
 from fastmcp.exceptions import ToolError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 
-from .workflow import register_workflow_tools
-
-
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -78,14 +75,25 @@ def register_canvas_tools(server, api):
         sessions = (await request("GET", "sessions")).get("sessions")
         if not isinstance(sessions, list):
             raise ToolError("INVALID_RESPONSE: missing canvas sessions")
+        try:
+            if any(not isinstance(session, str) or str(UUID(session)) != session for session in sessions):
+                raise ValueError
+        except ValueError:
+            raise ToolError("INVALID_RESPONSE: invalid canvas session identifier") from None
+        if len(set(sessions)) != len(sessions):
+            raise ToolError("INVALID_RESPONSE: duplicate canvas session identifier")
 
         async def inspect(session):
             try:
-                return await dispatch(session, {"action": "inspect", "summary": True})
+                result = await dispatch(session, {"action": "inspect", "summary": True})
             except ToolError as exc:
                 if str(exc).startswith("CANVAS_UNAVAILABLE:"):
                     return {"session_id": session, "state": "rejected", "error": "CANVAS_UNAVAILABLE"}
                 raise
+            if (result.get("session_id") != session or result.get("state") not in ("completed", "rejected", "unconfirmed")
+                    or (result.get("state") == "rejected" and not isinstance(result.get("error"), str))):
+                raise ToolError("INVALID_RESPONSE: invalid canvas session receipt")
+            return result
 
         return await asyncio.gather(*(inspect(session) for session in sessions))
 
@@ -94,11 +102,14 @@ def register_canvas_tools(server, api):
             return session_id
         targets = await online_targets()
         matches = [row for row in targets if row.get("state") == "completed"]
-        uncertain = any(row.get("state") == "unconfirmed" for row in targets)
+        uncertain = any(row["state"] == "unconfirmed" or
+                        (row["state"] == "rejected" and row["error"] != "CANVAS_UNAVAILABLE") for row in targets)
         if len(matches) > 1 or (matches and uncertain):
             raise ToolError("CANVAS_TARGET_AMBIGUOUS: use canvas_list_sessions and select a session explicitly")
         if len(matches) == 1:
             return matches[0]["session_id"]
+        if uncertain:
+            raise ToolError("CANVAS_TARGET_UNCONFIRMED: inspect canvas_list_sessions and select a session explicitly")
         raise ToolError("CANVAS_UNAVAILABLE: open a ComfyUI workflow and retry")
 
     read = {"readOnlyHint": True, "openWorldHint": False}
@@ -141,17 +152,11 @@ def register_canvas_tools(server, api):
     @server.tool(annotations={"destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
     async def canvas_apply(
         session_id: UUID, target_id: UUID, expected_revision: UUID,
-        command_id: UUID, commands: Annotated[list[Command], Field(min_length=1, max_length=32)] | None = None,
-        node_id: NodeId | None = None, preview_id: UUID | None = None,
+        command_id: UUID, commands: Annotated[list[Command], Field(min_length=1, max_length=32)],
     ) -> dict:
-        """Apply commands, or apply a verified preview using node_id and preview_id. Reuse command_id for retries."""
-        payload = {"action": "apply", "target_id": str(target_id), "expected_revision": str(expected_revision)}
-        if commands is not None and node_id is None and preview_id is None:
-            payload["commands"] = [edit.model_dump(mode="json", by_alias=True, exclude_none=True) for edit in commands]
-        elif commands is None and node_id is not None and preview_id is not None:
-            payload.update(node_id=node_id, preview_id=str(preview_id))
-        else:
-            raise ToolError("INVALID_REQUEST: supply commands or both node_id and preview_id")
+        """Apply canvas edits. Set parameters to update the node and its current preview."""
+        payload = {"action": "apply", "target_id": str(target_id), "expected_revision": str(expected_revision),
+                   "commands": [edit.model_dump(mode="json", by_alias=True, exclude_none=True) for edit in commands]}
         return await dispatch(session_id, payload, command_id)
 
     @server.tool(annotations=read)
@@ -170,7 +175,4 @@ def register_canvas_tools(server, api):
         return await dispatch(session_id, {"action": "canvas_open_subgraph",
             "target_id": str(target_id), "graph_id": graph_id}, request_id)
 
-    register_workflow_tools(server, api, dispatch, select)
-    from .node_tuning import register_node_tools
-
-    register_node_tools(server, api, dispatch)
+    return dispatch, select

@@ -1,0 +1,209 @@
+import { computed, defineComponent, onUnmounted, ref, shallowRef, useId, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { ComfyApp } from '../../../frontend/src/host/comfy';
+import type { FrontendBundle } from '../../../frontend/src/bundles/types';
+import { mountWidget } from '../../../frontend/src/host/mountWidget';
+import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
+import { sourcePath } from '../../../frontend/src/host/runFileNode';
+import { canvasPreviewWidth } from '../../../frontend/src/api/previewSettings';
+import { ApiError } from '../../../frontend/src/api/client';
+import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
+import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
+import { updateNodeParameters, type ParameterValue, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
+import { nodeInputLabel, nodeInputTooltip } from '../../../frontend/src/i18n/nodeDefinitions';
+import { sirilOptionLabel } from './optionLabels';
+import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
+import { Input, Switch } from '../../../frontend/src/shared/designSystem';
+import { renderSingleImagePreview, validatePreview, type Preview } from './api';
+
+type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
+
+export function mountSingleImagePreview(
+    host: ComfyApp, bundles: readonly FrontendBundle[], node: Node, owner: string,
+    operation: string, fields: readonly PreviewField[], fingerprint: () => string,
+) {
+    const element = document.createElement('div');
+    element.className = 'astrophoto-ui ap-siril-widget ap-siril-preview-widget';
+    const content = document.createElement('div');
+    content.className = 'ap-siril-preview-content';
+    element.append(content);
+    let height = 40;
+    const widget = node.addDOMWidget('astrophoto_preview', 'astrophoto-single-image-preview', element, {
+        serialize: false, hideOnZoom: false, getMinHeight: () => height, getMaxHeight: () => height,
+    });
+    widget.serialize = false;
+    trackDomWidget(widget);
+
+    const View = defineComponent(() => {
+        const { locale, t } = useI18n();
+        const id = useId();
+        const expanded = ref(false);
+        const inspector = ref(false);
+        const preview = shallowRef<Preview>();
+        const status = ref<'empty' | 'invalid' | 'loading' | 'failed' | 'ready'>('empty');
+        const shownKey = ref('');
+        const currentKey = ref('');
+        const refreshVersion = ref(0);
+        const values = shallowRef<Record<string, unknown>>({});
+        const defaults = Object.fromEntries(fields.map(field => [field.name, field.defaultValue]));
+        let pending: AbortController | undefined;
+        let validation: AbortController | undefined;
+        const locked = () => !node.graph || !!(host.canvas?.read_only || host.canvas?.selectOnly);
+        const scan = () => {
+            currentKey.value = node.graph ? fingerprint() : '';
+            const next = Object.fromEntries(fields.map(field => {
+                const widget = node.widgets?.find(item => item.name === field.name);
+                return [field.name, widget ? widget.value : field.defaultValue];
+            }));
+            if (fields.some(field => !Object.is(next[field.name], values.value[field.name]))) values.value = next;
+        };
+        const timer = window.setInterval(() => { if (expanded.value || inspector.value) scan(); }, 250);
+        const validationTimer = window.setInterval(() => {
+            const id = preview.value?.jobId;
+            if ((!expanded.value && !inspector.value) || status.value !== 'ready' || !id || validation) return;
+            const controller = new AbortController();
+            validation = controller;
+            void validatePreview(id, controller.signal).catch(error => {
+                if (!controller.signal.aborted && error instanceof ApiError && ['PREVIEW_STALE', 'PREVIEW_NOT_FOUND', 'SOURCE_NOT_FOUND', 'SOURCE_UNREADABLE', 'SOURCE_CHANGED'].includes(error.code)) {
+                    status.value = 'loading';
+                    refreshVersion.value++;
+                }
+            }).finally(() => { if (validation === controller) validation = undefined; });
+        }, 2000);
+        function release(result?: Preview) {
+            if (result?.before) URL.revokeObjectURL(result.before);
+            if (result?.after) URL.revokeObjectURL(result.after);
+        }
+        onUnmounted(() => { clearInterval(timer); clearInterval(validationTimer); pending?.abort(); validation?.abort(); release(preview.value); });
+
+        function update(changes: Record<string, ParameterValue>) {
+            updateNodeParameters(node, host.canvas, changes);
+            scan();
+        }
+        const reset = fields.length ? () => update(defaults) : undefined;
+        const stale = computed(() => !!preview.value && shownKey.value !== currentKey.value);
+
+        async function refresh() {
+            pending?.abort();
+            scan();
+            const input = node.graph && node.getInputNode(0);
+            const link = node.graph && node.getInputLink(0);
+            if (!input || !link) { status.value = 'empty'; return; }
+            const hasReference = ['linear_match', 'epf', 'sb', 'wiener', 'rl', 'arithmetic'].includes(operation);
+            const referenceSlot = ['sb', 'wiener', 'rl'].includes(operation) ? 2 : 1;
+            const reference = hasReference && node.graph ? node.getInputNode(referenceSlot) : null;
+            const referenceLink = hasReference && node.graph ? node.getInputLink(referenceSlot) : null;
+            if (['linear_match', 'rl'].includes(operation) && (!reference || !referenceLink)) { status.value = 'empty'; return; }
+            if (operation === 'arithmetic' && ['add_image', 'sub_image', 'mul_image', 'div_image', 'scaled_divide'].includes(String(values.value.operation)) && (!reference || !referenceLink)) { status.value = 'empty'; return; }
+            const parameters: Record<string, ParameterValue> = {};
+            for (const field of fields) {
+                const value = values.value[field.name];
+                if (typeof value !== typeof field.defaultValue ||
+                    (typeof value === 'number' && !Number.isFinite(value)) ||
+                    (field.options && !field.options.includes(value as string))) {
+                    status.value = 'invalid';
+                    return;
+                }
+                parameters[field.name] = value as ParameterValue;
+            }
+            if (operation === 'fill') {
+                parameters.rectangle = String(node.widgets?.find(item => item.name === 'rectangle')?.value ?? '[]');
+            }
+            const controller = new AbortController();
+            pending = controller;
+            const key = currentKey.value;
+            status.value = 'loading';
+            try {
+                const path = await sourcePath(host, input, 'IMAGE_PATH', link.origin_slot);
+                const useReference = (operation !== 'arithmetic' || ['add_image', 'sub_image', 'mul_image', 'div_image', 'scaled_divide'].includes(String(values.value.operation))) &&
+                    (operation !== 'epf' || values.value.mode === 'guided');
+                const referencePath = useReference && reference && referenceLink ? await sourcePath(host, reference, 'IMAGE_PATH', referenceLink.origin_slot) : undefined;
+                if (controller.signal.aborted) return;
+                const result = await renderSingleImagePreview(operation, path, owner, parameters, controller.signal, referencePath);
+                scan();
+                if (controller.signal.aborted || key !== currentKey.value || result.state !== 'ready' || !result.after) {
+                    release(result);
+                    if (!controller.signal.aborted && key === currentKey.value) status.value = 'failed';
+                    return;
+                }
+                release(preview.value);
+                preview.value = result;
+                shownKey.value = key;
+                status.value = 'ready';
+            } catch {
+                if (!controller.signal.aborted) status.value = 'failed';
+            }
+        }
+
+        watch([expanded, inspector, currentKey, refreshVersion], ([canvasOpen, inspectorOpen], _, onCleanup) => {
+            pending?.abort();
+            if ((!canvasOpen && !inspectorOpen) || !currentKey.value) return;
+            const timer = window.setTimeout(() => void refresh(), 500);
+            onCleanup(() => clearTimeout(timer));
+        });
+
+        return () => {
+            const lang = locale.value === 'zh' ? 1 : 0;
+            const tr = (en: string, zh: string) => lang ? zh : en;
+            const message = status.value === 'loading' ? tr('Generating preview', '正在生成预览')
+                : status.value === 'failed' ? tr('Preview failed. Check the upstream result.', '预览失败，请检查上游结果。')
+                    : status.value === 'invalid' ? t('siril.states.INVALID_SIRIL_PARAMETERS')
+                    : status.value === 'empty' ? tr('Connect an available upstream image.', '请连接可用的上游图像。')
+                        : stale.value ? tr('Updating preview', '正在更新预览') : '';
+            const badge = preview.value && status.value !== 'ready' ? tr('Previous preview', '上次预览') : message;
+            const parameters = fields.length ? <div class="ap-inspector-fields">{fields.map(field => {
+                const fieldLocked = locked() || (operation === 'background' && ((field.name === 'degree' && values.value.model !== 'Polynomial') || (field.name === 'smooth' && values.value.model !== 'RBF'))) ||
+                    (operation === 'rmgreen' && field.name === 'amount' && !['maximum_mask', 'additive_mask'].includes(String(values.value.method))) ||
+                    (operation === 'denoise' && ['iterations', 'rho'].includes(field.name) && values.value.mode !== 'sos') ||
+                    (operation === 'epf' && field.name === 'spatial' && values.value.mode !== 'bilateral') ||
+                    (operation === 'wavelet' && /^weight[1-6]$/.test(field.name) && Number(field.name.slice(-1)) > Number(values.value.layers)) ||
+                    (operation === 'rl' && ((field.name === 'step' && values.value.method !== 'gradient') || (field.name === 'alpha' && values.value.regularization === 'none') || (field.name === 'stop' && !values.value.stop_enabled))) ||
+                    (operation === 'arithmetic' && ((field.name === 'scalar' && !['multiply', 'scaled_divide'].includes(String(values.value.operation))) || (field.name === 'offset' && values.value.operation !== 'offset'))) ||
+                    (operation === 'threshold' && ((field.name === 'low' && values.value.mode === 'upper') || (field.name === 'high' && values.value.mode === 'lower')));
+                const label = nodeInputLabel(node.comfyClass ?? '', field.name, locale.value, field.label);
+                const help = nodeInputTooltip(node.comfyClass ?? '', field.name, locale.value, field.tooltip);
+                const heading = <span>{label}{help && <> <InfoTip text={help} /></>}</span>;
+                const value = values.value[field.name];
+                if (field.options) return <label key={field.name}>
+                    {heading}
+                    <ComfySingleSelect id={id + '-' + field.name} label={label} value={String(value)} disabled={fieldLocked}
+                        options={field.options.map(option => ({ value: option, label: sirilOptionLabel(node.comfyClass ?? '', field.name, option, lang ? 'zh' : 'en') }))}
+                        onChange={next => update({ [field.name]: next })} />
+                </label>;
+                if (typeof field.defaultValue === 'boolean') return <label class="ap-inspector-toggle" key={field.name}>
+                    {heading}
+                    <Switch class="ap-native-button" aria-label={label} modelValue={Boolean(value)} disabled={fieldLocked}
+                        onUpdate:modelValue={(next: boolean) => update({ [field.name]: next })} />
+                </label>;
+                return <label key={field.name}>{heading}
+                    <Input {...{ 'aria-label': label, type: 'number', step: 'any', disabled: fieldLocked }} modelValue={String(value)}
+                        onUpdate:modelValue={(next: string | number | undefined) => {
+                            if (next !== '' && next !== undefined && Number.isFinite(Number(next))) update({ [field.name]: Number(next) });
+                        }} />
+                </label>;
+            })}</div> : undefined;
+            return <>
+                <NodePreview expanded={expanded.value} images={preview.value} status={message} badge={badge || undefined}
+                    imageClassName="ap-siril-main" onToggle={() => {
+                        expanded.value = !expanded.value;
+                        if (expanded.value) scan();
+                    }}
+                    onCompare={() => { if (preview.value) { scan(); inspector.value = true; } }}
+                    onReset={reset} />
+                {inspector.value && <Inspector preview={preview.value} title={node.title} status={message || undefined}
+                    parameters={parameters} onReset={reset} onClose={() => { inspector.value = false; }} />}
+            </>;
+        };
+    });
+    const dispose = mountWidget(host, content, View, {}, bundles);
+    const resize = new ResizeObserver(() => {
+        if (!node.graph || !content.offsetHeight || height === content.offsetHeight) return;
+        height = content.offsetHeight;
+        node.setSize([node.size[0], node.computeSize()[1]]);
+        node.setDirtyCanvas(true, true);
+    });
+    resize.observe(content, { box: 'border-box' });
+    const remove = widget.onRemove;
+    widget.onRemove = () => { resize.disconnect(); dispose(); remove?.call(widget); };
+    node.setSize([Math.max(node.size[0], canvasPreviewWidth() + 8 + 2 * widget.margin), node.size[1]]);
+}

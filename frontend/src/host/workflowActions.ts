@@ -33,15 +33,37 @@ function check(response: Response) {
 export async function workflowAction(host: ComfyApp, request: Record<string, unknown>, guard: () => void) {
   const store = host.extensionManager.workflow;
   const { action } = request;
+  const synchronize = async (present?: string, absent?: string, previouslyPresent = true) => {
+    try {
+      await store.syncWorkflows();
+      if ((present && !store.getWorkflowByPath(prefix + present)?.isPersisted) ||
+          (absent && (!previouslyPresent || store.getWorkflowByPath(prefix + absent)?.isPersisted))) {
+        throw new Error('Workflow list does not reflect the file operation');
+      }
+      return { state: 'completed' as const, sync_state: 'synced' as const };
+    } catch (error) {
+      console.error('AstroPhoto workflow list synchronization failed', error);
+      return { state: 'partial' as const, sync_state: 'failed' as const, error: 'WORKFLOW_SYNC_FAILED' };
+    }
+  };
+  const attemptFileChange = async (send: () => Promise<Response>) => {
+    try {
+      const response = await send();
+      return response.status >= 500 ? undefined : response;
+    } catch (error) {
+      console.error('AstroPhoto workflow file operation is unconfirmed', error);
+      return undefined;
+    }
+  };
   const read = async (path: string) => {
     const content = await check(await host.api.getUserData(prefix + path, { cache: 'no-store' })).text();
     return { path, content, file_revision: await revision(content) };
   };
   if (action === 'workflow_list') {
     const folder = request.folder === undefined ? '' : safePath(request.folder, true) + '/';
-    const query = typeof request.query === 'string' ? request.query.toLocaleLowerCase() : '';
-    const cursor = typeof request.cursor === 'string' ? request.cursor : '';
-    const limit = Math.max(1, Math.min(100, Number(request.limit) || 50));
+    const query = (request.query as string | undefined)?.toLocaleLowerCase() ?? '';
+    const cursor = (request.cursor as string | undefined) ?? '';
+    const limit = (request.limit as number | undefined) ?? 50;
     const files = await host.api.listUserDataFullInfo('workflows');
     const matching = files.flatMap(file => {
       const path = file.path.replaceAll('\\', '/');
@@ -80,13 +102,16 @@ export async function workflowAction(host: ComfyApp, request: Record<string, unk
     if (action === 'workflow_save') guard();
     const data = action === 'workflow_save' ? host.rootGraph.serialize() : document(request.workflow);
     const content = JSON.stringify(data);
+    const file_revision = await revision(content);
     // Do not switch tabs after saving, so an existing dirty draft stays intact.
-    check(await host.api.fetchApi('/astrophoto/v1/canvas/workflows', {
+    const response = await attemptFileChange(() => host.api.fetchApi('/astrophoto/v1/canvas/workflows', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AstroPhoto-Local': '1' },
       body: JSON.stringify({ path, content }),
     }));
-    await store.syncWorkflows().catch(() => undefined);
-    return { path, file_revision: await revision(content) };
+    if (!response) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path,
+      intended_file_revision: file_revision };
+    check(response);
+    return { path, file_revision, ...await synchronize(path) };
   }
   if (action === 'workflow_rename' || action === 'workflow_delete') {
     const saved = await read(path);
@@ -97,13 +122,17 @@ export async function workflowAction(host: ComfyApp, request: Record<string, unk
     if ([path, ...(newPath ? [newPath] : [])].some(candidate => open.has((prefix + candidate).normalize('NFC').toLocaleLowerCase())))
       throw new Error('WORKFLOW_OPEN');
     if (newPath) {
-      check(await host.api.moveUserData(prefix + path, prefix + newPath, { overwrite: false }));
-      await store.syncWorkflows().catch(() => undefined);
-      return { path: newPath, file_revision: saved.file_revision };
+      const response = await attemptFileChange(() => host.api.moveUserData(prefix + path, prefix + newPath, { overwrite: false }));
+      if (!response) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path: newPath, source_path: path };
+      check(response);
+      return { path: newPath, file_revision: saved.file_revision, ...await synchronize(newPath, path) };
     }
-    check(await host.api.deleteUserData(prefix + path));
-    await store.syncWorkflows().catch(() => undefined);
-    return { path, deleted: true };
+    if (!store.getWorkflowByPath(prefix + path)?.isPersisted) await store.syncWorkflows();
+    const previouslyPresent = !!store.getWorkflowByPath(prefix + path)?.isPersisted;
+    const response = await attemptFileChange(() => host.api.deleteUserData(prefix + path));
+    if (!response) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path };
+    check(response);
+    return { path, deleted: true, ...await synchronize(undefined, path, previouslyPresent) };
   }
   throw new Error('INVALID_CANVAS_COMMAND');
 }
