@@ -40,6 +40,8 @@ class PreviewJob:
     expected_revision: tuple | None = None
     ready: threading.Event = field(default_factory=threading.Event)
     output: Path | None = None
+    queue_readers: int = 0
+    keep_output: bool = False
     before_png: bytes | None = None
     before_key: tuple | None = None
     operation: str | None = None
@@ -54,7 +56,7 @@ class PreviewService:
     def __init__(self, runtime, software):
         self.runtime = runtime
         self.software = software
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.jobs = OrderedDict()
         self.workers = set()
         self.current = {}
@@ -82,8 +84,10 @@ class PreviewService:
 
     def forget_current(self, owner):
         with self.lock:
-            job = self.current.pop(owner, None)
-            if job is not None:
+            self.current.pop(owner, None)
+            for job in tuple(self.jobs.values()):
+                if job.owner != owner:
+                    continue
                 job.stop.set()
                 self.jobs.pop(job.id, None)
             published = self.published.pop(owner, None)
@@ -97,13 +101,25 @@ class PreviewService:
             except (OSError, errors.StorageError):
                 logger.warning("Could not remove retired Siril result %s", job.id, exc_info=True)
 
+    def _discard_candidate(self, job):
+        if job.output is not None and not job.keep_output and not job.queue_readers:
+            try:
+                self.runtime.node_results.for_scope(job.owner).discard_version(job.id)
+            except (OSError, errors.StorageError):
+                logger.warning("Could not remove superseded Siril preview %s", job.id, exc_info=True)
+
     def current_job(self, owner, asset, values):
         with self.lock:
             job = self.current.get(owner)
             if job is None or job.values != values or job.stop.is_set():
                 return None
-        if job.asset != asset and fits.resolve_input(self.runtime, job.asset)[1] != fits.resolve_input(self.runtime, asset)[1]:
-            return None
+        if job.asset != asset:
+            try:
+                previous_path = fits.resolve_input(self.runtime, job.asset)[1]
+            except errors.StorageError:
+                return None
+            if previous_path != fits.resolve_input(self.runtime, asset)[1]:
+                return None
         if job.state == "ready":
             try:
                 self.validate(job.id)
@@ -112,18 +128,27 @@ class PreviewService:
         return job
 
     def execute_current(self, owner, asset, values, checkpoint):
-        job = self.current_job(owner, asset, values)
-        if job is None or job.state in {"failed", "cancelled"}:
-            started = self.start(owner, asset, values)
-            with self.lock:
+        with self.lock:
+            job = self.current_job(owner, asset, values)
+            if job is None or job.state in {"failed", "cancelled"}:
+                started = self.start(owner, asset, values)
                 job = self._job(started["job_id"])
-        while not job.ready.wait(.05):
+            job.queue_readers += 1
+        try:
+            while not job.ready.wait(.05):
+                checkpoint()
             checkpoint()
-        checkpoint()
-        if job.state != "ready" or job.stop.is_set() or job.output is None:
-            raise errors.StorageError(job.result.get("error", "PREVIEW_CANCELLED"))
-        self.validate(job.id)
-        return job.output, job.id
+            with self.lock:
+                if job.state != "ready" or job.stop.is_set() or job.output is None:
+                    raise errors.StorageError(job.result.get("error", "PREVIEW_CANCELLED"))
+                self.validate(job.id)
+                job.keep_output = True
+                return job.output, job.id
+        finally:
+            with self.lock:
+                job.queue_readers -= 1
+                if self.current.get(owner) is not job and self.published.get(owner) is not job:
+                    self._discard_candidate(job)
 
     def current_view(self, job_id, view):
         with self.lock:
@@ -151,18 +176,23 @@ class PreviewService:
                     return {"job_id": reusable.id, "state": reusable.state}
             now = time.monotonic()
             for job in list(self.jobs.values()):
+                if job.queue_readers:
+                    continue
                 if job.owner == owner and job.state in {"queued", "running"}:
                     job.stop.set()
                 if (self.current.get(job.owner) is not job and job.state not in {"queued", "running"}
                         and (now - job.touched > TTL or len(self.jobs) >= 128)):
                     self.jobs.pop(job.id, None)
+                    if self.published.get(job.owner) is not job:
+                        self._discard_candidate(job)
             job = PreviewJob(str(uuid4()), owner, asset, values, formal, display_only, command,
                              expected_revision=expected_revision, operation=operation)
             if managed:
                 previous = self.current.get(owner)
                 if previous is not None:
                     job.before_png, job.before_key = previous.before_png, previous.before_key
-                    self.jobs.pop(previous.id, None)
+                    if not previous.queue_readers:
+                        self.jobs.pop(previous.id, None)
                 self.current[owner] = job
             worker = threading.Thread(target=self._run_worker, args=(job,), name="astrophoto-preview", daemon=True)
             self.jobs[job.id] = job
@@ -192,7 +222,8 @@ class PreviewService:
     def cancel(self, job_id):
         with self.lock:
             job = self._job(job_id)
-            job.stop.set()
+            if not job.queue_readers:
+                job.stop.set()
             return {"job_id": job.id, "state": job.state}
 
     def read(self, job_id, side, *, validate_only=False):
@@ -214,8 +245,7 @@ class PreviewService:
                 if side == "before" and job.before_png is not None:
                     return None if validate_only else job.before_png
                 if side == "after" and job.output is not None and job.output.is_file():
-                    scope = self.runtime.node_results.for_scope(job.owner)
-                    preview = scope.preview(scope.root, CURRENT_PREVIEW_NAME)
+                    preview = job.images["after"]
                     if preview.is_file():
                         return None if validate_only else preview.read_bytes()
                 raise errors.StorageError("PREVIEW_NOT_FOUND")
@@ -568,24 +598,30 @@ class PreviewService:
                                 revision=source.revision, scratch_bytes=source.scratch_bytes, command=job.command)
             result, after = fits.inspect_fits(output, thumbnail=True, longest_edge=longest_edge)
             check_output(source, result)
-            image = scope.output(work, CURRENT_IMAGE_PORT, CURRENT_IMAGE_NAME)
+            prepared = work / "version"
+            image = scope.output(prepared, CURRENT_IMAGE_PORT, CURRENT_IMAGE_NAME)
             image.parent.mkdir(parents=True)
             output.replace(image)
-            preview = scope.preview(work, CURRENT_PREVIEW_NAME)
+            preview = scope.preview(prepared, CURRENT_PREVIEW_NAME)
             preview.parent.mkdir()
             preview.write_bytes(after)
-            published_image = scope.output(scope.root, CURRENT_IMAGE_PORT, CURRENT_IMAGE_NAME)
             with self.lock:
                 job.checkpoint()
-                if self.current.get(job.owner) is not job:
+                current = self.current.get(job.owner) is job
+                if not current and not job.queue_readers:
                     raise errors.StorageError("PREVIEW_CANCELLED")
-                scope.publish(work, files=(image, preview))
-                job.output = published_image
+                published = scope.publish_version(work, job.id)
+                job.output = published / image.relative_to(prepared)
+                job.images["after"] = published / preview.relative_to(prepared)
                 job.software_fingerprint = config["fingerprint"]
                 job.result.update(after=True, aligned=self._aligned(source, result), version=config["version"],
                                   image_path=str(job.output))
                 job.state = "ready"
-                self.published[job.owner] = job
+                if current:
+                    previous = self.published.get(job.owner)
+                    self.published[job.owner] = job
+                    if previous is not None:
+                        self._discard_candidate(previous)
 
     @staticmethod
     def _aligned(source, result):

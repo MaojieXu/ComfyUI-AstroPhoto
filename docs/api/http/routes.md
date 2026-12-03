@@ -1,443 +1,459 @@
 # HTTP 注册路由清单
 
-本页由接口清单生成，负责注册方法、路径与声明状态的快照；路由注册变化时重新提取清单并生成本页。请求、条件分支、错误和副作用见 [HTTP 契约](contracts.md)。
-
-## 状态
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/status` | 200 | [status_handler](../../../astrophoto/api/routes.py)（注册行 15） |
-
-## 存储
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/storage` | 200 | [snapshot](../../../astrophoto/api/storage.py)（注册行 399） |
-| `GET` | `/astrophoto/v1/storage/operations` | 200 | [list_operations](../../../astrophoto/api/storage.py)（注册行 400） |
-| `POST` | `/astrophoto/v1/storage/init` | 200 | [init_storage](../../../astrophoto/api/storage.py)（注册行 401） |
-| `PATCH` | `/astrophoto/v1/storage/settings` | 200 | [settings](../../../astrophoto/api/storage.py)（注册行 402） |
-| `PUT` | `/astrophoto/v1/storage/location-policy` | 200 | [update_location_policy](../../../astrophoto/api/storage.py)（注册行 403） |
-| `POST` | `/astrophoto/v1/storage/locations` | 201 | [add_location](../../../astrophoto/api/storage.py)（注册行 404） |
-| `GET` | `/astrophoto/v1/storage/directories` | 200 | [browse_directories](../../../astrophoto/api/storage.py)（注册行 405） |
-| `GET` | `/astrophoto/v1/storage/collection-folder/{id}` | 200 | [collection_folder](../../../astrophoto/api/storage.py)（注册行 406） |
-| `POST` | `/astrophoto/v1/storage/native-picker` | 200 | [native_picker](../../../astrophoto/api/storage.py)（注册行 407） |
-| `PATCH` | `/astrophoto/v1/storage/locations/{id}` | 200 | [update_location](../../../astrophoto/api/storage.py)（注册行 408） |
-| `DELETE` | `/astrophoto/v1/storage/locations/{id}` | 200 | [remove_location](../../../astrophoto/api/storage.py)（注册行 409） |
-| `POST` | `/astrophoto/v1/storage/locations/{id}/validate` | 200 | [validate_location](../../../astrophoto/api/storage.py)（注册行 410） |
-| `POST` | `/astrophoto/v1/storage/locations/{id}/relocate` | 200 | [relocate](../../../astrophoto/api/storage.py)（注册行 411） |
-| `PATCH` | `/astrophoto/v1/storage/locations/{id}/volume` | 200 | [update_volume](../../../astrophoto/api/storage.py)（注册行 412） |
-| `POST` | `/astrophoto/v1/storage/cache/configure` | 200 | [configure_cache](../../../astrophoto/api/storage.py)（注册行 413） |
-| `POST` | `/astrophoto/v1/storage/cache/clear` | 200 | [clear_cache](../../../astrophoto/api/storage.py)（注册行 414） |
-| `POST` | `/astrophoto/v1/storage/migrations/preflight` | 200 | [migration_preflight](../../../astrophoto/api/storage.py)（注册行 415） |
-| `POST` | `/astrophoto/v1/storage/data-root/preflight` | 200 | [data_root_preflight](../../../astrophoto/api/storage.py)（注册行 416） |
-| `POST` | `/astrophoto/v1/storage/migrations` | 202 | [start_migration](../../../astrophoto/api/storage.py)（注册行 417） |
-| `GET` | `/astrophoto/v1/storage/migrations/{id}` | 200 | [operation_handler('migration')](../../../astrophoto/api/storage.py)（注册行 418） |
-| `POST` | `/astrophoto/v1/storage/migrations/{id}/cancel` | 200 | [operation_handler('migration', 'cancel')](../../../astrophoto/api/storage.py)（注册行 419） |
-| `POST` | `/astrophoto/v1/storage/migrations/{id}/retry` | 202 | [operation_handler('migration', 'retry')](../../../astrophoto/api/storage.py)（注册行 420） |
-| `POST` | `/astrophoto/v1/storage/migrations/{id}/discard-target` | 200 | [discard_migration_target](../../../astrophoto/api/storage.py)（注册行 421） |
-
-### POST `/storage/init`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(payload)`
-
-### PATCH `/storage/settings`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(payload, ('expected_revision',), ('imports', 'workspace', 'cache'))`
-- `fields(payload['cache'], ('max_size_gb',))`
-- `fields(payload['imports'], ('default_mode',))`
-- `fields(payload['workspace'], ('default_workspace_id',))`
-
-### PUT `/storage/location-policy`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('expected_revision', 'order', 'quotas'))`
-
-### POST `/storage/locations`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('path', 'name'), ('request_id',))`
-
-### POST `/storage/native-picker`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('kind',), ('language',))`
-
-### PATCH `/storage/locations/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('expected_revision',), ('name', 'enabled', 'default'))`
-
-### DELETE `/storage/locations/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('expected_revision',), ('target_workspace_id',))`
-
-### POST `/storage/locations/{id}/relocate`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('new_path',), ('allow_partial',))`
-
-### PATCH `/storage/locations/{id}/volume`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('quota_bytes', 'expected_revision'))`
-
-### POST `/storage/cache/configure`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('path', 'max_size_gb', 'expected_revision'))`
-
-### POST `/storage/cache/clear`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('scope',))`
-
-### POST `/storage/migrations/preflight`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('workspace_id', 'target_path'))`
-- `fields(body, ('workspace_id', 'target_workspace_id', 'amount', 'unit'))`
-
-### POST `/storage/data-root/preflight`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('target_path',))`
-
-### POST `/storage/migrations`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('plan_id', 'option_id', 'idempotency_key'))`
-- `fields(body, ('workspace_id', 'target_path', 'idempotency_key'))`
-
-### POST `/storage/migrations/{id}/discard-target`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, (), ('confirm',))`
-
-## 设备和设备组合
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/equipment` | 200 | [list_equipment](../../../astrophoto/api/equipment.py)（注册行 61） |
-| `GET` | `/astrophoto/v1/equipment/{id}` | 200 | [get_equipment](../../../astrophoto/api/equipment.py)（注册行 62） |
-| `POST` | `/astrophoto/v1/equipment` | 201 | [create_equipment](../../../astrophoto/api/equipment.py)（注册行 63） |
-| `PATCH` | `/astrophoto/v1/equipment/{id}` | 200 | [update_equipment](../../../astrophoto/api/equipment.py)（注册行 64） |
-| `DELETE` | `/astrophoto/v1/equipment/{id}` | 204 | [delete_equipment](../../../astrophoto/api/equipment.py)（注册行 65） |
-| `POST` | `/astrophoto/v1/equipment/{id}/archive` | 200 | [archive('equipment', True)](../../../astrophoto/api/equipment.py)（注册行 66） |
-| `POST` | `/astrophoto/v1/equipment/{id}/restore` | 200 | [archive('equipment', False)](../../../astrophoto/api/equipment.py)（注册行 67） |
-| `GET` | `/astrophoto/v1/optical-trains` | 200 | [list_trains](../../../astrophoto/api/equipment.py)（注册行 68） |
-| `POST` | `/astrophoto/v1/optical-trains` | 201 | [create_train](../../../astrophoto/api/equipment.py)（注册行 69） |
-| `GET` | `/astrophoto/v1/optical-trains/{id}` | 200 | [get_train](../../../astrophoto/api/equipment.py)（注册行 70） |
-| `DELETE` | `/astrophoto/v1/optical-trains/{id}` | 204 | [delete_train](../../../astrophoto/api/equipment.py)（注册行 71） |
-| `PATCH` | `/astrophoto/v1/optical-trains/{id}` | 200 | [update_train](../../../astrophoto/api/equipment.py)（注册行 72） |
-| `POST` | `/astrophoto/v1/optical-trains/{id}/archive` | 200 | [archive('optical_trains', True)](../../../astrophoto/api/equipment.py)（注册行 73） |
-| `POST` | `/astrophoto/v1/optical-trains/{id}/restore` | 200 | [archive('optical_trains', False)](../../../astrophoto/api/equipment.py)（注册行 74） |
-
-### DELETE `/equipment/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `object_fields(body, ())`
-
-### DELETE `/optical-trains/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `object_fields(body, ())`
-
-## 素材目录、校准与项目
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/catalog/projects` | 200 | [project_route](../../../astrophoto/api/catalog.py)（注册行 329） |
-| `POST` | `/astrophoto/v1/catalog/projects` | 201 | [project_route](../../../astrophoto/api/catalog.py)（注册行 330） |
-| `GET` | `/astrophoto/v1/catalog/projects/{id}` | 200 | [project_route](../../../astrophoto/api/catalog.py)（注册行 331） |
-| `PATCH` | `/astrophoto/v1/catalog/projects/{id}` | 200 | [project_route](../../../astrophoto/api/catalog.py)（注册行 332） |
-| `DELETE` | `/astrophoto/v1/catalog/projects/{id}` | 200 | [project_route](../../../astrophoto/api/catalog.py)（注册行 333） |
-| `POST` | `/astrophoto/v1/catalog/projects/{id}/folders` | 201 | [project_folders](../../../astrophoto/api/catalog.py)（注册行 334） |
-| `POST` | `/astrophoto/v1/catalog/source-folder` | 200 | [inspect_folder](../../../astrophoto/api/catalog.py)（注册行 335） |
-| `POST` | `/astrophoto/v1/catalog/projects/{id}/nodes` | 201 | [project_node](../../../astrophoto/api/catalog.py)（注册行 336） |
-| `POST` | `/astrophoto/v1/catalog/projects/{id}/references` | 201 | [add_references](../../../astrophoto/api/catalog.py)（注册行 337） |
-| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/files` | 200 | [collection_files](../../../astrophoto/api/catalog.py)（注册行 338） |
-| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/files/{file_id}` | 200 | [collection_files](../../../astrophoto/api/catalog.py)（注册行 339） |
-| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/files/{file_id}/deletion-impact` | 200 | [deletion_impact](../../../astrophoto/api/catalog.py)（注册行 340） |
-| `POST` | `/astrophoto/v1/catalog/subframe_collection/{id}/files` | 202 | [append_subframes](../../../astrophoto/api/catalog.py)（注册行 341） |
-| `DELETE` | `/astrophoto/v1/catalog/subframe_collection/{id}/files/{file_id}` | 200 | [remove_file](../../../astrophoto/api/catalog.py)（注册行 342） |
-| `PATCH` | `/astrophoto/v1/catalog/projects/{id}/nodes/{node_id}` | 200 | [project_node](../../../astrophoto/api/catalog.py)（注册行 343） |
-| `DELETE` | `/astrophoto/v1/catalog/projects/{id}/nodes/{node_id}` | 200 | [project_node](../../../astrophoto/api/catalog.py)（注册行 344） |
-| `POST` | `/astrophoto/v1/catalog/subframe_collection/{id}/bindings` | 200 | [assignments](../../../astrophoto/api/catalog.py)（注册行 345） |
-| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/bindings` | 200 | [linked_masters](../../../astrophoto/api/catalog.py)（注册行 346） |
-| `DELETE` | `/astrophoto/v1/catalog/subframe_collection/{id}/bindings/{master_id}` | 200 | [unlink](../../../astrophoto/api/catalog.py)（注册行 347） |
-| `DELETE` | `/astrophoto/v1/catalog/subframe_collection/{id}` | 200 | [remove_collection](../../../astrophoto/api/catalog.py)（注册行 348） |
-| `GET` | `/astrophoto/v1/catalog/{resource}/{id}/deletion-impact` | 200 | [deletion_impact](../../../astrophoto/api/catalog.py)（注册行 349） |
-| `GET` | `/astrophoto/v1/catalog/{resource}` | 200 | [listing](../../../astrophoto/api/catalog.py)（注册行 350） |
-| `GET` | `/astrophoto/v1/catalog/{resource}/{id}` | 200 | [detail](../../../astrophoto/api/catalog.py)（注册行 351） |
-| `PATCH` | `/astrophoto/v1/catalog/{resource}/{id}` | 200 | [edit](../../../astrophoto/api/catalog.py)（注册行 352） |
-| `DELETE` | `/astrophoto/v1/catalog/{resource}/{id}` | 200 | [remove_file](../../../astrophoto/api/catalog.py)（注册行 353） |
-
-### GET `/catalog/projects`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('name',), ('notes',))`
-- `fields(body, (), ('revision', 'name', 'notes'))`
-
-### POST `/catalog/projects`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('name',), ('notes',))`
-- `fields(body, (), ('revision', 'name', 'notes'))`
-
-### GET `/catalog/projects/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('name',), ('notes',))`
-- `fields(body, (), ('revision', 'name', 'notes'))`
-
-### PATCH `/catalog/projects/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('name',), ('notes',))`
-- `fields(body, (), ('revision', 'name', 'notes'))`
-
-### DELETE `/catalog/projects/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('name',), ('notes',))`
-- `fields(body, (), ('revision', 'name', 'notes'))`
-
-### POST `/catalog/projects/{id}/folders`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('paths',))`
-
-### POST `/catalog/source-folder`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('path',))`
-
-### POST `/catalog/projects/{id}/nodes`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('kind',), ('name', 'parent_id', 'parent_path', 'resource_id'))`
-- `fields(body, (), ('revision', 'name', 'parent_id', 'parent_path'))`
-
-### POST `/catalog/projects/{id}/references`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('parent_path', 'assets'))`
-
-### POST `/catalog/subframe_collection/{id}/files`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('sources',))`
-
-### DELETE `/catalog/subframe_collection/{id}/files/{file_id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, (), ('revision', 'impact_revision'))`
-
-### PATCH `/catalog/projects/{id}/nodes/{node_id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('kind',), ('name', 'parent_id', 'parent_path', 'resource_id'))`
-- `fields(body, (), ('revision', 'name', 'parent_id', 'parent_path'))`
-
-### DELETE `/catalog/projects/{id}/nodes/{node_id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-- `fields(body, ('kind',), ('name', 'parent_id', 'parent_path', 'resource_id'))`
-- `fields(body, (), ('revision', 'name', 'parent_id', 'parent_path'))`
-
-### POST `/catalog/subframe_collection/{id}/bindings`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('master_ids',), ('preview',))`
-
-### DELETE `/catalog/subframe_collection/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, (), ('revision', 'impact_revision'))`
-
-### PATCH `/catalog/{resource}/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, (), ('revision', *optional))`
-
-### DELETE `/catalog/{resource}/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, (), ('revision', 'impact_revision'))`
-
-## 浏览器直传
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `POST` | `/astrophoto/v1/library/direct-imports/preview` | 200 | [preview](../../../astrophoto/api/direct_import.py)（注册行 71） |
-| `POST` | `/astrophoto/v1/library/direct-imports` | 201 | [start](../../../astrophoto/api/direct_import.py)（注册行 72） |
-| `GET` | `/astrophoto/v1/library/direct-imports/{id}` | 200 | [status](../../../astrophoto/api/direct_import.py)（注册行 73） |
-| `DELETE` | `/astrophoto/v1/library/direct-imports/{id}` | 200 | [cancel](../../../astrophoto/api/direct_import.py)（注册行 74） |
-| `PUT` | `/astrophoto/v1/library/direct-imports/{id}/files/{entry_id}` | 200 | [put_file](../../../astrophoto/api/direct_import.py)（注册行 75） |
-
-### POST `/library/direct-imports/preview`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('files', 'settings_revision'), ('attributes', 'parallel', 'workspace_ids', 'catalog'))`
-
-### POST `/library/direct-imports`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('preview_id', 'idempotency_key'))`
-
-### DELETE `/library/direct-imports/{id}`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
-
-## 在线画布
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/canvas/socket` | 101 | [partial(socket, runtime=runtime, broker=broker, tuning=tuning)](../../../astrophoto/api/canvas.py)（注册行 325） |
-| `GET` | `/astrophoto/v1/canvas/sessions` | 200 | [partial(bound, action='sessions')](../../../astrophoto/api/canvas.py)（注册行 326） |
-| `POST` | `/astrophoto/v1/canvas/commands` | 200 | [partial(bound, action='command')](../../../astrophoto/api/canvas.py)（注册行 327） |
-| `GET` | `/astrophoto/v1/canvas/commands/{id}` | 200 | [partial(bound, action='receipt')](../../../astrophoto/api/canvas.py)（注册行 328） |
-| `POST` | `/astrophoto/v1/canvas/node/{action}` | 200 | [partial(bound, action='node')](../../../astrophoto/api/canvas.py)（注册行 329） |
-| `POST` | `/astrophoto/v1/canvas/workflows` | 200 | [partial(create_workflow, runtime=runtime)](../../../astrophoto/api/canvas.py)（注册行 330） |
-| `GET` | `/astrophoto/v1/canvas/outputs/{id}` | 200 | [partial(bound, action='output')](../../../astrophoto/api/canvas.py)（注册行 331） |
-
-## 素材记录、导入与受管文件
-
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `POST` | `/astrophoto/v1/library/catalog-import` | 202 | [direct_catalog_import](../../../astrophoto/api/library.py)（注册行 81） |
-| `GET` | `/astrophoto/v1/library/catalog-import/{id}` | 200 | [catalog_import_status](../../../astrophoto/api/library.py)（注册行 82） |
-| `POST` | `/astrophoto/v1/library/imports/{id}/retry-remaining` | 202 | [retry_import](../../../astrophoto/api/library.py)（注册行 83） |
-| `GET` | `/astrophoto/v1/library/assets` | 200 | [list_assets](../../../astrophoto/api/library.py)（注册行 84） |
-| `GET` | `/astrophoto/v1/library/assets/{id}` | 200 | [asset_detail](../../../astrophoto/api/library.py)（注册行 85） |
-| `GET` | `/astrophoto/v1/library/import-groups` | 200 | [list_import_groups](../../../astrophoto/api/library.py)（注册行 86） |
-| `POST` | `/astrophoto/v1/library/assets` | 201 | [write_asset](../../../astrophoto/api/library.py)（注册行 87） |
-| `PATCH` | `/astrophoto/v1/library/assets/{id}` | 200 | [write_asset](../../../astrophoto/api/library.py)（注册行 88） |
-| `GET` | `/astrophoto/v1/library/assets/{id}/deletion-impact` | 200 | [deletion_impact](../../../astrophoto/api/library.py)（注册行 89） |
-| `DELETE` | `/astrophoto/v1/library/assets/{id}` | 200 | [remove_file](../../../astrophoto/api/library.py)（注册行 90） |
-
-### POST `/library/catalog-import`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('sources', 'catalog'))`
-
-### POST `/library/imports/{id}/retry-remaining`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body)`
+本页从实际宿主路由表生成。素材和设备接口的字段来自运行时使用的 Pydantic 模型。JSON 响应的业务字段由相应响应模型描述，公共处理器另加 `request_id`。204 响应通过 `X-Request-ID` 提供请求标识。接口或模型变化时重新提取并渲染本页。[HTTP 操作与副作用](contracts.md) · [机器可读清单](../inventory.json)
 
 ## 宿主路径导入与引用重定位
 
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `POST` | `/astrophoto/v1/assets/import` | 202 | [import_assets](../../../astrophoto/api/assets.py)（注册行 33） |
-| `POST` | `/astrophoto/v1/assets/import/preview` | 200 | [preview](../../../astrophoto/api/assets.py)（注册行 34） |
-| `GET` | `/astrophoto/v1/assets/imports/{id}` | 200 | [operation_handler('import')](../../../astrophoto/api/assets.py)（注册行 35） |
-| `POST` | `/astrophoto/v1/assets/imports/{id}/cancel` | 200 | [operation_handler('import', 'cancel')](../../../astrophoto/api/assets.py)（注册行 36） |
-| `POST` | `/astrophoto/v1/assets/imports/{id}/retry` | 202 | [operation_handler('import', 'retry')](../../../astrophoto/api/assets.py)（注册行 37） |
-| `POST` | `/astrophoto/v1/assets/{id}/relocate` | 200 | [relocate_asset](../../../astrophoto/api/assets.py)（注册行 38） |
-| `GET` | `/astrophoto/v1/assets/{id}/path` | 200 | [asset_path](../../../astrophoto/api/assets.py)（注册行 39） |
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/astrophoto/v1/assets/import` | 202 | [submit](../../../astrophoto/assets/imports/routes.py) | storage · JSON ≤ 524288 B | [JSON](#assets--imports--schemas--importsubmission--输入) · [响应](#assets--imports--schemas--operationid--响应) |
+| `POST` | `/astrophoto/v1/assets/import/preview` | 200 | [preview](../../../astrophoto/assets/imports/routes.py) | storage · JSON ≤ 524288 B | [JSON](#assets--imports--schemas--importpreview--输入) · [响应](#assets--imports--schemas--previewresult--响应) |
+| `GET` | `/astrophoto/v1/assets/imports/{id}` | 200 | [status](../../../astrophoto/assets/imports/routes.py) | storage | [路径](#api--contract--idpath--输入) · [响应](#assets--imports--schemas--importstatus--响应) |
+| `POST` | `/astrophoto/v1/assets/imports/{id}/cancel` | 200 | [cancel](../../../astrophoto/assets/imports/routes.py) | storage | [路径](#api--contract--idpath--输入) · [响应](#assets--imports--schemas--importstatus--响应) |
+| `POST` | `/astrophoto/v1/assets/imports/{id}/retry` | 202 | [retry](../../../astrophoto/assets/imports/routes.py) | storage | [路径](#api--contract--idpath--输入) · [响应](#assets--imports--schemas--importstatus--响应) |
+| `GET` | `/astrophoto/v1/assets/{id}/path` | 200 | [asset_path](../../../astrophoto/assets/imports/routes.py) | storage | [路径](#api--contract--idpath--输入) · [响应](#assets--imports--schemas--assetpath--响应) |
 
-### POST `/assets/import`
+## 在线画布
 
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/canvas/socket` | 101 | [socket](../../../astrophoto/api/canvas.py) |  |  |
+| `GET` | `/astrophoto/v1/canvas/sessions` | 200 | [agent](../../../astrophoto/api/canvas.py) |  |  |
+| `POST` | `/astrophoto/v1/canvas/commands` | 200 | [agent](../../../astrophoto/api/canvas.py) |  |  |
+| `GET` | `/astrophoto/v1/canvas/commands/{id}` | 200 | [agent](../../../astrophoto/api/canvas.py) |  |  |
+| `POST` | `/astrophoto/v1/canvas/node/{action}` | 200 | [agent](../../../astrophoto/api/canvas.py) |  |  |
+| `POST` | `/astrophoto/v1/canvas/workflows` | 200 | [create_workflow](../../../astrophoto/api/canvas.py) |  |  |
+| `GET` | `/astrophoto/v1/canvas/outputs/{id}` | 200 | [agent](../../../astrophoto/api/canvas.py) |  |  |
 
-- `fields(body, ('idempotency_key',), (*IMPORT_OPTIONS, 'preview_id'))`
+## 素材目录、校准与项目
 
-### POST `/assets/import/preview`
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/catalog/projects` | 200 | [list_projects](../../../astrophoto/assets/projects/routes.py) | library | [查询](#assets--projects--schemas--projectquery--输入) · [响应](#assets--projects--routes--list-projects--response-get-catalogprojects--响应) |
+| `POST` | `/astrophoto/v1/catalog/projects` | 201 | [create_project](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [JSON](#assets--projects--schemas--createproject--输入) · [响应](#assets--projects--schemas--projectrecord--响应) |
+| `GET` | `/astrophoto/v1/catalog/projects/{id}` | 200 | [get_project](../../../astrophoto/assets/projects/routes.py) | library | [路径](#api--contract--idpath--输入) · [查询](#assets--projects--schemas--projectviewquery--输入) · [响应](#assets--projects--schemas--projectview--响应) |
+| `PATCH` | `/astrophoto/v1/catalog/projects/{id}` | 200 | [update_project](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--projects--schemas--updateproject--输入) · [响应](#assets--projects--schemas--projectrecord--响应) |
+| `DELETE` | `/astrophoto/v1/catalog/projects/{id}` | 200 | [delete_project](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#assets--projects--schemas--removal--响应) |
+| `POST` | `/astrophoto/v1/catalog/projects/{id}/folders` | 201 | [create_folders](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--projects--schemas--createfolders--输入) · [响应](#assets--projects--schemas--nodes--响应) |
+| `POST` | `/astrophoto/v1/catalog/projects/{id}/nodes` | 201 | [create_node](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--projects--schemas--createnode--输入) · [响应](#assets--projects--schemas--projectnode--响应) |
+| `POST` | `/astrophoto/v1/catalog/projects/{id}/references` | 201 | [add_references](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--projects--schemas--addreferences--输入) · [响应](#assets--projects--schemas--nodes--响应) |
+| `PATCH` | `/astrophoto/v1/catalog/projects/{id}/nodes/{node_id}` | 200 | [update_node](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#assets--projects--schemas--nodepath--输入) · [JSON](#assets--projects--schemas--updatenode--输入) · [响应](#assets--projects--schemas--projectnode--响应) |
+| `DELETE` | `/astrophoto/v1/catalog/projects/{id}/nodes/{node_id}` | 200 | [delete_node](../../../astrophoto/assets/projects/routes.py) | library · JSON ≤ 65536 B | [路径](#assets--projects--schemas--nodepath--输入) · [JSON](#api--contract--empty--输入) · [响应](#assets--projects--schemas--removal--响应) |
+| `POST` | `/astrophoto/v1/catalog/source-folder` | 200 | [inspect_folder](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [查询](#assets--catalog--schemas--directoryquery--输入) · [JSON](#assets--catalog--schemas--directoryrequest--输入) · [响应](#assets--catalog--routes--inspect-folder--response-post-catalogsource-folder--响应) |
+| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/files` | 200 | [collection_files](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#api--contract--idpath--输入) · [查询](#assets--catalog--schemas--membersquery--输入) · [响应](#assets--catalog--schemas--memberpage--响应) |
+| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/files/{file_id}` | 200 | [collection_file](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#assets--catalog--schemas--memberpath--输入) · [响应](#assets--catalog--schemas--subframefile--响应) |
+| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/files/{file_id}/deletion-impact` | 200 | [member_impact](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#assets--catalog--schemas--memberpath--输入) · [响应](#assets--managed-schemas--deletionimpact--响应) |
+| `POST` | `/astrophoto/v1/catalog/subframe_collection/{id}/files` | 202 | [append_subframes](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--imports--schemas--catalogimportsources--输入) · [响应](#assets--imports--schemas--catalogtask--响应) |
+| `DELETE` | `/astrophoto/v1/catalog/subframe_collection/{id}/files/{file_id}` | 200 | [remove_member](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [路径](#assets--catalog--schemas--memberpath--输入) · [JSON](#assets--managed-schemas--deleterequest--输入) · [响应](#assets--managed-schemas--deletionreceipt--响应) |
+| `POST` | `/astrophoto/v1/catalog/subframe_collection/{id}/bindings` | 200 | [assignments](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--catalog--schemas--bindmasters--输入) · [响应](#assets--catalog--schemas--comparisons--响应) |
+| `GET` | `/astrophoto/v1/catalog/subframe_collection/{id}/bindings` | 200 | [linked_masters](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#api--contract--idpath--输入) · [响应](#assets--catalog--schemas--masterlist--响应) |
+| `DELETE` | `/astrophoto/v1/catalog/subframe_collection/{id}/bindings/{master_id}` | 200 | [unlink](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#assets--catalog--schemas--bindingpath--输入) · [响应](#assets--catalog--schemas--unlinked--响应) |
+| `DELETE` | `/astrophoto/v1/catalog/subframe_collection/{id}` | 200 | [remove_collection](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--managed-schemas--deleterequest--输入) · [响应](#assets--managed-schemas--deletionreceipt--响应) |
+| `GET` | `/astrophoto/v1/catalog/{resource}/{id}/deletion-impact` | 200 | [resource_impact](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#assets--catalog--schemas--resourcepath--输入) · [响应](#assets--managed-schemas--deletionimpact--响应) |
+| `GET` | `/astrophoto/v1/catalog/{resource}` | 200 | [listing](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#assets--catalog--schemas--listingpath--输入) · [查询](#assets--catalog--schemas--catalogquery--输入) · [响应](#assets--catalog--schemas--catalogpage--响应) |
+| `GET` | `/astrophoto/v1/catalog/{resource}/{id}` | 200 | [detail](../../../astrophoto/assets/catalog/routes.py) | library | [路径](#assets--catalog--schemas--resourcepath--输入) · [查询](#assets--catalog--schemas--detailquery--输入) · [响应](#assets--catalog--schemas--catalogresource--响应) |
+| `PATCH` | `/astrophoto/v1/catalog/{resource}/{id}` | 200 | [edit](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [路径](#assets--catalog--schemas--resourcepath--输入) · [JSON](#assets--catalog--schemas--resourcepatch--输入) · [响应](#assets--catalog--schemas--catalogresource--响应) |
+| `DELETE` | `/astrophoto/v1/catalog/{resource}/{id}` | 200 | [remove_file](../../../astrophoto/assets/catalog/routes.py) | library · JSON ≤ 65536 B | [路径](#assets--catalog--schemas--resourcepath--输入) · [JSON](#assets--managed-schemas--deleterequest--输入) · [响应](#assets--managed-schemas--deletionreceipt--响应) |
 
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
+## 浏览器直传
 
-- `fields(body, (), IMPORT_OPTIONS)`
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/astrophoto/v1/library/direct-imports/preview` | 200 | [preview](../../../astrophoto/assets/direct_imports/routes.py) | direct · JSON ≤ 16777216 B | [JSON](#assets--direct-imports--schemas--previewrequest--输入) · [响应](#assets--direct-imports--schemas--previewresponse--响应) |
+| `POST` | `/astrophoto/v1/library/direct-imports` | 201 | [start](../../../astrophoto/assets/direct_imports/routes.py) | direct · JSON ≤ 65536 B | [JSON](#assets--direct-imports--schemas--startrequest--输入) · [响应](#assets--direct-imports--schemas--jobresponse--响应) |
+| `GET` | `/astrophoto/v1/library/direct-imports/{id}` | 200 | [status](../../../astrophoto/assets/direct_imports/routes.py) | direct | [路径](#api--contract--idpath--输入) · [响应](#assets--direct-imports--schemas--jobresponse--响应) |
+| `DELETE` | `/astrophoto/v1/library/direct-imports/{id}` | 200 | [cancel](../../../astrophoto/assets/direct_imports/routes.py) | direct · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#assets--direct-imports--schemas--jobresponse--响应) |
+| `PUT` | `/astrophoto/v1/library/direct-imports/{id}/files/{entry_id}` | 200 | [put_file](../../../astrophoto/assets/direct_imports/routes.py) | direct · 原始文件流 | [路径](#assets--direct-imports--schemas--uploadpath--输入) · [查询](#assets--direct-imports--schemas--uploadquery--输入) · [响应](#assets--direct-imports--schemas--filereceipt--响应) |
 
-### POST `/assets/{id}/relocate`
+## 设备和设备组合
 
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/equipment` | 200 | [listing](../../../astrophoto/equipment/devices/routes.py) | equipment | [查询](#equipment--devices--schemas--devicequery--输入) · [响应](#equipment--devices--schemas--devicepage--响应) |
+| `GET` | `/astrophoto/v1/equipment/{id}` | 200 | [detail](../../../astrophoto/equipment/devices/routes.py) | equipment | [路径](#api--contract--idpath--输入) · [响应](#equipment--devices--schemas--devicedetail--响应) |
+| `POST` | `/astrophoto/v1/equipment` | 201 | [create](../../../astrophoto/equipment/devices/routes.py) | equipment · JSON ≤ 65536 B | [JSON](#equipment--devices--schemas--createdevice--输入) · [响应](#equipment--devices--schemas--devicedetail--响应) |
+| `PATCH` | `/astrophoto/v1/equipment/{id}` | 200 | [edit](../../../astrophoto/equipment/devices/routes.py) | equipment · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#equipment--devices--schemas--patchdevice--输入) · [响应](#equipment--devices--schemas--devicedetail--响应) |
+| `DELETE` | `/astrophoto/v1/equipment/{id}` | 204 | [remove](../../../astrophoto/equipment/devices/routes.py) | equipment · JSON ≤ 65536 B · 空响应 | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) |
+| `POST` | `/astrophoto/v1/equipment/{id}/archive` | 200 | [archive](../../../astrophoto/equipment/devices/routes.py) | equipment · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#equipment--devices--schemas--devicedetail--响应) |
+| `POST` | `/astrophoto/v1/equipment/{id}/restore` | 200 | [restore](../../../astrophoto/equipment/devices/routes.py) | equipment · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#equipment--devices--schemas--devicedetail--响应) |
+| `GET` | `/astrophoto/v1/optical-trains` | 200 | [listing](../../../astrophoto/equipment/trains/routes.py) | equipment | [查询](#equipment--trains--schemas--trainquery--输入) · [响应](#equipment--trains--schemas--trainpage--响应) |
+| `POST` | `/astrophoto/v1/optical-trains` | 201 | [create](../../../astrophoto/equipment/trains/routes.py) | equipment · JSON ≤ 65536 B | [JSON](#equipment--trains--schemas--createtrain--输入) · [响应](#equipment--trains--schemas--traindetail--响应) |
+| `GET` | `/astrophoto/v1/optical-trains/{id}` | 200 | [detail](../../../astrophoto/equipment/trains/routes.py) | equipment | [路径](#api--contract--idpath--输入) · [响应](#equipment--trains--schemas--traindetail--响应) |
+| `DELETE` | `/astrophoto/v1/optical-trains/{id}` | 204 | [remove](../../../astrophoto/equipment/trains/routes.py) | equipment · JSON ≤ 65536 B · 空响应 | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) |
+| `PATCH` | `/astrophoto/v1/optical-trains/{id}` | 200 | [edit](../../../astrophoto/equipment/trains/routes.py) | equipment · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#equipment--trains--schemas--patchtrain--输入) · [响应](#equipment--trains--schemas--traindetail--响应) |
+| `POST` | `/astrophoto/v1/optical-trains/{id}/archive` | 200 | [archive](../../../astrophoto/equipment/trains/routes.py) | equipment · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#equipment--trains--schemas--traindetail--响应) |
+| `POST` | `/astrophoto/v1/optical-trains/{id}/restore` | 200 | [restore](../../../astrophoto/equipment/trains/routes.py) | equipment · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#equipment--trains--schemas--traindetail--响应) |
 
-- `fields(body, ('new_path',))`
+## 素材记录、导入与受管文件
+
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `POST` | `/astrophoto/v1/library/catalog-import` | 202 | [catalog_import](../../../astrophoto/assets/imports/routes.py) | library · agent · JSON ≤ 65536 B | [JSON](#assets--imports--schemas--agentcatalogimport--输入) · [响应](#assets--imports--schemas--catalogtask--响应) |
+| `GET` | `/astrophoto/v1/library/catalog-import/{id}` | 200 | [catalog_status](../../../astrophoto/assets/imports/routes.py) | library · agent | [路径](#assets--imports--schemas--taskpath--输入) · [响应](#assets--imports--schemas--importstatus--响应) |
+| `POST` | `/astrophoto/v1/library/imports/{id}/retry-remaining` | 202 | [retry_remaining](../../../astrophoto/assets/imports/routes.py) | library · browser · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#api--contract--empty--输入) · [响应](#assets--imports--schemas--operationid--响应) |
+| `GET` | `/astrophoto/v1/library/assets` | 200 | [list_assets](../../../astrophoto/assets/library/routes.py) | library | [查询](#assets--library--schemas--assetlistquery--输入) · [响应](#assets--library--schemas--assetpage--响应) |
+| `GET` | `/astrophoto/v1/library/assets/{id}` | 200 | [asset_detail](../../../astrophoto/assets/library/routes.py) | library | [路径](#api--contract--idpath--输入) · [响应](#assets--library--schemas--assetrecord--响应) |
+| `GET` | `/astrophoto/v1/library/import-groups` | 200 | [list_groups](../../../astrophoto/assets/library/routes.py) | library | [查询](#assets--library--schemas--groupquery--输入) · [响应](#assets--library--schemas--importgrouppage--响应) |
+| `POST` | `/astrophoto/v1/library/assets` | 201 | [collect_output](../../../astrophoto/assets/library/routes.py) | library · JSON ≤ 65536 B | [JSON](#assets--library--schemas--collectoutput--输入) · [响应](#assets--library--schemas--assetrecord--响应) |
+| `PATCH` | `/astrophoto/v1/library/assets/{id}` | 200 | [update_asset](../../../astrophoto/assets/library/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--library--schemas--editfile--输入) · [响应](#assets--library--schemas--assetrecord--响应) |
+| `GET` | `/astrophoto/v1/library/assets/{id}/deletion-impact` | 200 | [deletion_impact](../../../astrophoto/assets/library/routes.py) | library | [路径](#api--contract--idpath--输入) · [响应](#assets--managed-schemas--deletionimpact--响应) |
+| `DELETE` | `/astrophoto/v1/library/assets/{id}` | 200 | [remove_file](../../../astrophoto/assets/library/routes.py) | library · JSON ≤ 65536 B | [路径](#api--contract--idpath--输入) · [JSON](#assets--managed-schemas--deleterequest--输入) · [响应](#assets--managed-schemas--deletionreceipt--响应) |
 
 ## 科学接口
 
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/fits/assets` | 200 | [frames](../../../astrophoto/api/scientific.py)（注册行 46） |
-| `GET` | `/astrophoto/v1/previews/settings` | 200 | [get_preview_settings](../../../astrophoto/api/scientific.py)（注册行 47） |
-| `PUT` | `/astrophoto/v1/previews/settings` | 200 | [set_preview_settings](../../../astrophoto/api/scientific.py)（注册行 48） |
-| `DELETE` | `/astrophoto/v1/node-results/{owner}` | 200 | [retire_node_result](../../../astrophoto/api/scientific.py)（注册行 49） |
-
-### PUT `/previews/settings`
-
-处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：
-
-- `fields(body, ('expected_revision', 'longest_edge'), ('canvas',))`
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/fits/assets` | 200 | [frames](../../../astrophoto/api/scientific.py) |  |  |
+| `GET` | `/astrophoto/v1/previews/settings` | 200 | [get_preview_settings](../../../astrophoto/api/scientific.py) |  |  |
+| `PUT` | `/astrophoto/v1/previews/settings` | 200 | [set_preview_settings](../../../astrophoto/api/scientific.py) |  |  |
+| `DELETE` | `/astrophoto/v1/node-results/{owner}` | 200 | [retire_node_result](../../../astrophoto/api/scientific.py) |  |  |
 
 ## Siril Bundle
 
-| 方法 | 路径 | 成功码 | 注册处理器与源码 |
-| --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/software/siril` | 200 | [partial(status, bundle)](../../../extension/siril/routes.py)（注册行 225） |
-| `POST` | `/astrophoto/v1/software/siril/discover` | 200 | [partial(discover, bundle)](../../../extension/siril/routes.py)（注册行 226） |
-| `PUT` | `/astrophoto/v1/software/siril` | 200 | [partial(save, bundle)](../../../extension/siril/routes.py)（注册行 227） |
-| `DELETE` | `/astrophoto/v1/software/siril` | 200 | [partial(clear, bundle)](../../../extension/siril/routes.py)（注册行 228） |
-| `PUT` | `/astrophoto/v1/software/siril/enabled` | 200 | [partial(set_enabled, bundle)](../../../extension/siril/routes.py)（注册行 229） |
-| `GET` | `/astrophoto/v1/software/siril/commands` | 200 | [commands](../../../extension/siril/routes.py)（注册行 230） |
-| `GET` | `/astrophoto/v1/siril/spcc-references` | 200 | [partial(spcc_references, bundle)](../../../extension/siril/routes.py)（注册行 231） |
-| `POST` | `/astrophoto/v1/siril/crop-preview` | 200 | [crop_preview](../../../extension/siril/routes.py)（注册行 232） |
-| `POST` | `/astrophoto/v1/siril/result-preview` | 202 | [partial(start_result_preview, bundle)](../../../extension/siril/routes.py)（注册行 233） |
-| `POST` | `/astrophoto/v1/siril/single-image-preview/{kind}` | 202 | [partial(start_single_image_preview, bundle)](../../../extension/siril/routes.py)（注册行 234） |
-| `POST` | `/astrophoto/v1/previews/siril/{command_id}` | 202 | [partial(start_preview, bundle)](../../../extension/siril/routes.py)（注册行 235） |
-| `GET` | `/astrophoto/v1/previews/jobs/{id}` | 200 | [partial(preview_status, bundle)](../../../extension/siril/routes.py)（注册行 236） |
-| `POST` | `/astrophoto/v1/previews/jobs/{id}/cancel` | 200 | [partial(cancel_preview, bundle)](../../../extension/siril/routes.py)（注册行 237） |
-| `GET` | `/astrophoto/v1/previews/jobs/{id}/validate` | 200 | [partial(validate_preview, bundle)](../../../extension/siril/routes.py)（注册行 238） |
-| `GET` | `/astrophoto/v1/previews/jobs/{id}/{side}` | 200 | [partial(image, bundle)](../../../extension/siril/routes.py)（注册行 239） |
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/software/siril` | 200 | [status](../../../extension/siril/routes.py) |  |  |
+| `POST` | `/astrophoto/v1/software/siril/discover` | 200 | [discover](../../../extension/siril/routes.py) |  |  |
+| `PUT` | `/astrophoto/v1/software/siril` | 200 | [save](../../../extension/siril/routes.py) |  |  |
+| `DELETE` | `/astrophoto/v1/software/siril` | 200 | [clear](../../../extension/siril/routes.py) |  |  |
+| `PUT` | `/astrophoto/v1/software/siril/enabled` | 200 | [set_enabled](../../../extension/siril/routes.py) |  |  |
+| `GET` | `/astrophoto/v1/software/siril/commands` | 200 | [commands](../../../extension/siril/routes.py) |  |  |
+| `GET` | `/astrophoto/v1/siril/spcc-references` | 200 | [spcc_references](../../../extension/siril/routes.py) |  |  |
+| `POST` | `/astrophoto/v1/siril/crop-preview` | 200 | [crop_preview](../../../extension/siril/routes.py) |  |  |
+| `POST` | `/astrophoto/v1/siril/result-preview` | 202 | [start_result_preview](../../../extension/siril/routes.py) |  |  |
+| `POST` | `/astrophoto/v1/siril/single-image-preview/{kind}` | 202 | [start_single_image_preview](../../../extension/siril/routes.py) |  |  |
+| `POST` | `/astrophoto/v1/previews/siril/{command_id}` | 202 | [start_preview](../../../extension/siril/routes.py) |  |  |
+| `GET` | `/astrophoto/v1/previews/jobs/{id}` | 200 | [preview_status](../../../extension/siril/routes.py) |  |  |
+| `POST` | `/astrophoto/v1/previews/jobs/{id}/cancel` | 200 | [cancel_preview](../../../extension/siril/routes.py) |  |  |
+| `GET` | `/astrophoto/v1/previews/jobs/{id}/validate` | 200 | [validate_preview](../../../extension/siril/routes.py) |  |  |
+| `GET` | `/astrophoto/v1/previews/jobs/{id}/{side}` | 200 | [image](../../../extension/siril/routes.py) |  |  |
+
+## 状态
+
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/status` | 200 | [status_handler](../../../astrophoto/api/status.py) |  |  |
+
+## 存储
+
+| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/astrophoto/v1/storage` | 200 | [snapshot](../../../astrophoto/api/storage.py) |  |  |
+| `GET` | `/astrophoto/v1/storage/operations` | 200 | [list_operations](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/init` | 200 | [init_storage](../../../astrophoto/api/storage.py) |  |  |
+| `PATCH` | `/astrophoto/v1/storage/settings` | 200 | [settings](../../../astrophoto/api/storage.py) |  |  |
+| `PUT` | `/astrophoto/v1/storage/location-policy` | 200 | [update_location_policy](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/locations` | 201 | [add_location](../../../astrophoto/api/storage.py) |  |  |
+| `GET` | `/astrophoto/v1/storage/directories` | 200 | [browse_directories](../../../astrophoto/api/storage.py) |  |  |
+| `GET` | `/astrophoto/v1/storage/collection-folder/{id}` | 200 | [collection_folder](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/native-picker` | 200 | [native_picker](../../../astrophoto/api/storage.py) |  |  |
+| `PATCH` | `/astrophoto/v1/storage/locations/{id}` | 200 | [update_location](../../../astrophoto/api/storage.py) |  |  |
+| `DELETE` | `/astrophoto/v1/storage/locations/{id}` | 200 | [remove_location](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/locations/{id}/validate` | 200 | [validate_location](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/locations/{id}/relocate` | 200 | [relocate](../../../astrophoto/api/storage.py) |  |  |
+| `PATCH` | `/astrophoto/v1/storage/locations/{id}/volume` | 200 | [update_volume](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/cache/configure` | 200 | [configure_cache](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/cache/clear` | 200 | [clear_cache](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/migrations/preflight` | 200 | [migration_preflight](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/data-root/preflight` | 200 | [data_root_preflight](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/migrations` | 202 | [start_migration](../../../astrophoto/api/storage.py) |  |  |
+| `GET` | `/astrophoto/v1/storage/migrations/{id}` | 200 | [operation_handler.handle](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/migrations/{id}/cancel` | 200 | [operation_handler.handle](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/migrations/{id}/retry` | 202 | [operation_handler.handle](../../../astrophoto/api/storage.py) |  |  |
+| `POST` | `/astrophoto/v1/storage/migrations/{id}/discard-target` | 200 | [discard_migration_target](../../../astrophoto/api/storage.py) |  |  |
+
+## 字段模型
+
+每个模型按导入名与使用方向索引。属性、约束、联合类型及嵌套结构可在机器可读清单的 `http_schemas` 中按 JSON Pointer 解析。[清单](../inventory.json)
+
+### assets / catalog / routes / inspect folder / response POST /catalog/source-folder · 响应
+
+`serialization.astrophoto.assets.catalog.routes.inspect_folder.response POST /catalog/source-folder`。适用结构 `NamedFiles`、`FileNamePage`。
+
+### assets / catalog / schemas / CatalogPage · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.CatalogPage`。必填 `items`、`next`、`total`。
+
+### assets / catalog / schemas / CatalogResource · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.CatalogResource`。适用结构 `CollectionRecord`、`VideoRecord`、`ImageRecord`、`MasterRecord`。按 `asset_type` 区分。
+
+### assets / catalog / schemas / Comparisons · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.Comparisons`。必填 `items`。
+
+### assets / catalog / schemas / MasterList · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.MasterList`。必填 `items`。
+
+### assets / catalog / schemas / MemberPage · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.MemberPage`。必填 `collection_name`、`items`、`next`、`total`。
+
+### assets / catalog / schemas / SubframeFile · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.SubframeFile`。必填 `collection_id`、`file_name`、`file_path`、`id`、`relative_path`、`size_bytes`、`workspace_id`。
+
+### assets / catalog / schemas / Unlinked · 响应
+
+`serialization.astrophoto.assets.catalog.schemas.Unlinked`。必填 `deleted`。
+
+### assets / direct imports / schemas / FileReceipt · 响应
+
+`serialization.astrophoto.assets.direct_imports.schemas.FileReceipt`。必填 `id`、`status`、`workspace_id`。
+
+### assets / direct imports / schemas / JobResponse · 响应
+
+`serialization.astrophoto.assets.direct_imports.schemas.JobResponse`。必填 `binding_error`、`copied`、`entries`、`failed`、`group_id`、`id`、`pending`、`phase`、`total`。
+
+### assets / direct imports / schemas / PreviewResponse · 响应
+
+`serialization.astrophoto.assets.direct_imports.schemas.PreviewResponse`。必填 `failed`、`file_count`、`preview_id`、`size_bytes`、`workspaces`。可选 `calibration`。
+
+### assets / imports / schemas / AssetPath · 响应
+
+`serialization.astrophoto.assets.imports.schemas.AssetPath`。必填 `path`。
+
+### assets / imports / schemas / CatalogTask · 响应
+
+`serialization.astrophoto.assets.imports.schemas.CatalogTask`。必填 `operation_id`、`task`。
+
+### assets / imports / schemas / ImportStatus · 响应
+
+`serialization.astrophoto.assets.imports.schemas.ImportStatus`。必填 `cancel_requested`、`error`、`kind`、`operation_id`、`phase`、`receipt`、`workspace_id`。
+
+### assets / imports / schemas / OperationId · 响应
+
+`serialization.astrophoto.assets.imports.schemas.OperationId`。必填 `operation_id`。
+
+### assets / imports / schemas / PreviewResult · 响应
+
+`serialization.astrophoto.assets.imports.schemas.PreviewResult`。必填 `failed`、`file_count`、`free_bytes`、`originals_retained`、`size_bytes`、`workspace_id`。可选 `calibration`、`errors`、`preview_id`。
+
+### assets / library / schemas / AssetPage · 响应
+
+`serialization.astrophoto.assets.library.schemas.AssetPage`。必填 `items`、`next`。
+
+### assets / library / schemas / AssetRecord · 响应
+
+`serialization.astrophoto.assets.library.schemas.AssetRecord`。必填 `attributes`、`available`、`id`、`import_group_id`、`import_index`、`mtime_ns`、`name`、`reason`、`revision`、`size_bytes`、`workspace_id`。可选 `catalog_resource`。
+
+### assets / library / schemas / ImportGroupPage · 响应
+
+`serialization.astrophoto.assets.library.schemas.ImportGroupPage`。必填 `items`、`next`。
+
+### assets / managed schemas / DeletionImpact · 响应
+
+`serialization.astrophoto.assets.managed_schemas.DeletionImpact`。必填 `asset_ids`、`calibration_bindings`、`files`、`has_associations`、`id`、`impact_revision`、`kind`、`member_id`、`name`、`projects`、`revision`、`sources`。
+
+### assets / managed schemas / DeletionReceipt · 响应
+
+`serialization.astrophoto.assets.managed_schemas.DeletionReceipt`。必填 `cleanup_pending`、`deleted`、`deleted_files`、`id`、`removed_asset_ids`、`removed_associations`。
+
+### assets / projects / routes / list projects / response GET /catalog/projects · 响应
+
+`serialization.astrophoto.assets.projects.routes.list_projects.response GET /catalog/projects`。适用结构 `ProjectPage`、`Summary`、`Tree`、`NodePage`、`DescendantPage`、`Impact`、`NodeDetails`、`ReferenceDetails`。
+
+### assets / projects / schemas / Nodes · 响应
+
+`serialization.astrophoto.assets.projects.schemas.Nodes`。必填 `items`。
+
+### assets / projects / schemas / ProjectNode · 响应
+
+`serialization.astrophoto.assets.projects.schemas.ProjectNode`。适用结构 `FolderRecord`、`ReferenceRecord`。按 `kind` 区分。
+
+### assets / projects / schemas / ProjectRecord · 响应
+
+`serialization.astrophoto.assets.projects.schemas.ProjectRecord`。必填 `created_at_utc`、`id`、`name`、`notes`、`revision`、`updated_at_utc`。
+
+### assets / projects / schemas / ProjectView · 响应
+
+`serialization.astrophoto.assets.projects.schemas.ProjectView`。适用结构 `Summary`、`Tree`、`NodePage`、`DescendantPage`、`Impact`、`NodeDetails`、`ReferenceDetails`。
+
+### assets / projects / schemas / Removal · 响应
+
+`serialization.astrophoto.assets.projects.schemas.Removal`。必填 `affected_folders`、`affected_references`、`deleted`、`id`。
+
+### equipment / devices / schemas / DeviceDetail · 响应
+
+`serialization.astrophoto.equipment.devices.schemas.DeviceDetail`。必填 `archived_at_utc`、`created_at_utc`、`equipment_type`、`id`、`name`、`notes`、`product_name`、`row_version`、`updated_at_utc`、`usage_summary`。
+
+### equipment / devices / schemas / DevicePage · 响应
+
+`serialization.astrophoto.equipment.devices.schemas.DevicePage`。必填 `items`、`next`、`total`。
+
+### equipment / trains / schemas / TrainDetail · 响应
+
+`serialization.astrophoto.equipment.trains.schemas.TrainDetail`。必填 `accessory_id`、`archived_at_utc`、`camera_id`、`components`、`created_at_utc`、`deleted_at_utc`、`filter_ids`、`id`、`name`、`notes`、`other_ids`、`primary_optics_id`、`row_version`、`status`、`summary`、`updated_at_utc`。
+
+### equipment / trains / schemas / TrainPage · 响应
+
+`serialization.astrophoto.equipment.trains.schemas.TrainPage`。必填 `items`、`next`、`total`。
+
+### api / contract / Empty · 输入
+
+`validation.astrophoto.api.contract.Empty`。空对象 `{}`。
+
+### api / contract / IdPath · 输入
+
+`validation.astrophoto.api.contract.IdPath`。必填 `id`。
+
+### assets / catalog / schemas / BindMasters · 输入
+
+`validation.astrophoto.assets.catalog.schemas.BindMasters`。必填 `master_ids`。可选 `preview`。
+
+### assets / catalog / schemas / BindingPath · 输入
+
+`validation.astrophoto.assets.catalog.schemas.BindingPath`。必填 `id`、`master_id`。
+
+### assets / catalog / schemas / CatalogQuery · 输入
+
+`validation.astrophoto.assets.catalog.schemas.CatalogQuery`。可选 `after`、`asset_type`、`binning`、`calibration_state`、`camera`、`collection`、`equipment`、`exact_name`、`exposure_seconds`、`filter`、`frame_type`、`gain`、`iso`、`limit`、`master_type`、`offset`、`q`、`readout_mode`、`sort`、`temperature_c`。
+
+### assets / catalog / schemas / DetailQuery · 输入
+
+`validation.astrophoto.assets.catalog.schemas.DetailQuery`。可选 `bindings`、`summary`。
+
+### assets / catalog / schemas / DirectoryQuery · 输入
+
+`validation.astrophoto.assets.catalog.schemas.DirectoryQuery`。可选 `after`、`limit`。
+
+### assets / catalog / schemas / DirectoryRequest · 输入
+
+`validation.astrophoto.assets.catalog.schemas.DirectoryRequest`。必填 `path`。
+
+### assets / catalog / schemas / ListingPath · 输入
+
+`validation.astrophoto.assets.catalog.schemas.ListingPath`。必填 `resource`。
+
+### assets / catalog / schemas / MemberPath · 输入
+
+`validation.astrophoto.assets.catalog.schemas.MemberPath`。必填 `file_id`、`id`。
+
+### assets / catalog / schemas / MembersQuery · 输入
+
+`validation.astrophoto.assets.catalog.schemas.MembersQuery`。可选 `after`、`limit`、`view`。
+
+### assets / catalog / schemas / ResourcePatch · 输入
+
+`validation.astrophoto.assets.catalog.schemas.ResourcePatch`。适用结构 `CollectionPatch`、`ImagePatch`、`VideoPatch`。
+
+### assets / catalog / schemas / ResourcePath · 输入
+
+`validation.astrophoto.assets.catalog.schemas.ResourcePath`。必填 `id`、`resource`。
+
+### assets / direct imports / schemas / PreviewRequest · 输入
+
+`validation.astrophoto.assets.direct_imports.schemas.PreviewRequest`。必填 `files`、`settings_revision`。可选 `attributes`、`catalog`、`parallel`、`workspace_ids`。
+
+### assets / direct imports / schemas / StartRequest · 输入
+
+`validation.astrophoto.assets.direct_imports.schemas.StartRequest`。必填 `idempotency_key`、`preview_id`。
+
+### assets / direct imports / schemas / UploadPath · 输入
+
+`validation.astrophoto.assets.direct_imports.schemas.UploadPath`。必填 `entry_id`、`id`。
+
+### assets / direct imports / schemas / UploadQuery · 输入
+
+`validation.astrophoto.assets.direct_imports.schemas.UploadQuery`。可选 `workspace_id`。
+
+### assets / imports / schemas / AgentCatalogImport · 输入
+
+`validation.astrophoto.assets.imports.schemas.AgentCatalogImport`。必填 `catalog`、`sources`。可选 `operation_id`。
+
+### assets / imports / schemas / CatalogImportSources · 输入
+
+`validation.astrophoto.assets.imports.schemas.CatalogImportSources`。必填 `sources`。可选 `operation_id`。
+
+### assets / imports / schemas / ImportPreview · 输入
+
+`validation.astrophoto.assets.imports.schemas.ImportPreview`。必填 `sources`。可选 `allow_duplicate`、`attributes`、`catalog`、`settings_revision`、`workspace_id`。
+
+### assets / imports / schemas / ImportSubmission · 输入
+
+`validation.astrophoto.assets.imports.schemas.ImportSubmission`。必填 `idempotency_key`、`sources`。可选 `allow_duplicate`、`attributes`、`catalog`、`preview_id`、`settings_revision`、`workspace_id`。
+
+### assets / imports / schemas / TaskPath · 输入
+
+`validation.astrophoto.assets.imports.schemas.TaskPath`。必填 `id`。
+
+### assets / library / schemas / AssetListQuery · 输入
+
+`validation.astrophoto.assets.library.schemas.AssetListQuery`。可选 `after`、`asset_ids`、`available`、`band`、`batch`、`binning`、`calibration_method`、`calibration_source_asset_id`、`calibration_state`、`camera_id`、`captured_at`、`channel`、`equipment_ids`、`exclude_calibration`、`exposure`、`extension`、`file_kind`、`filter`、`fwhm`、`gain`、`import_group_id`、`iso`、`limit`、`node`、`notes`、`offset`、`optical_train_id`、`order`、`panel`、`q`、`readout_mode`、`region`、`role`、`snr`、`sort`、`source_asset_id`、`source_collection_id`、`stage`、`target`、`target_type`、`temperature`、`usage`、`workflow`、`workspace_id`。
+
+### assets / library / schemas / CollectOutput · 输入
+
+`validation.astrophoto.assets.library.schemas.CollectOutput`。必填 `output_id`。可选 `attributes`。
+
+### assets / library / schemas / EditFile · 输入
+
+`validation.astrophoto.assets.library.schemas.EditFile`。必填 `attributes`。
+
+### assets / library / schemas / GroupQuery · 输入
+
+`validation.astrophoto.assets.library.schemas.GroupQuery`。可选 `after`、`limit`。
+
+### assets / managed schemas / DeleteRequest · 输入
+
+`validation.astrophoto.assets.managed_schemas.DeleteRequest`。可选 `impact_revision`、`revision`。
+
+### assets / projects / schemas / AddReferences · 输入
+
+`validation.astrophoto.assets.projects.schemas.AddReferences`。必填 `assets`、`parent_path`。
+
+### assets / projects / schemas / CreateFolders · 输入
+
+`validation.astrophoto.assets.projects.schemas.CreateFolders`。必填 `paths`。
+
+### assets / projects / schemas / CreateNode · 输入
+
+`validation.astrophoto.assets.projects.schemas.CreateNode`。适用结构 `CreateFolder`、`CreateReference`。按 `kind` 区分。
+
+### assets / projects / schemas / CreateProject · 输入
+
+`validation.astrophoto.assets.projects.schemas.CreateProject`。必填 `name`。可选 `notes`。
+
+### assets / projects / schemas / NodePath · 输入
+
+`validation.astrophoto.assets.projects.schemas.NodePath`。必填 `id`、`node_id`。
+
+### assets / projects / schemas / ProjectQuery · 输入
+
+`validation.astrophoto.assets.projects.schemas.ProjectQuery`。适用结构 `ProjectListQuery`、`NamedProjectQuery`。
+
+### assets / projects / schemas / ProjectViewQuery · 输入
+
+`validation.astrophoto.assets.projects.schemas.ProjectViewQuery`。可选 `after`、`exact_name`、`limit`、`path`、`q`、`sort`、`view`。
+
+### assets / projects / schemas / UpdateNode · 输入
+
+`validation.astrophoto.assets.projects.schemas.UpdateNode`。可选 `name`、`parent_id`、`parent_path`、`revision`。
+
+### assets / projects / schemas / UpdateProject · 输入
+
+`validation.astrophoto.assets.projects.schemas.UpdateProject`。可选 `name`、`notes`、`revision`。
+
+### equipment / devices / schemas / CreateDevice · 输入
+
+`validation.astrophoto.equipment.devices.schemas.CreateDevice`。必填 `equipment_type`、`name`、`product_name`。可选 `notes`。
+
+### equipment / devices / schemas / DeviceQuery · 输入
+
+`validation.astrophoto.equipment.devices.schemas.DeviceQuery`。可选 `after`、`archived`、`limit`、`q`、`sort`、`type`。
+
+### equipment / devices / schemas / PatchDevice · 输入
+
+`validation.astrophoto.equipment.devices.schemas.PatchDevice`。可选 `name`、`notes`、`product_name`。
+
+### equipment / trains / schemas / CreateTrain · 输入
+
+`validation.astrophoto.equipment.trains.schemas.CreateTrain`。必填 `name`。可选 `accessory_id`、`camera_id`、`filter_ids`、`notes`、`other_ids`、`primary_optics_id`。
+
+### equipment / trains / schemas / PatchTrain · 输入
+
+`validation.astrophoto.equipment.trains.schemas.PatchTrain`。可选 `accessory_id`、`camera_id`、`filter_ids`、`name`、`notes`、`other_ids`、`primary_optics_id`。
+
+### equipment / trains / schemas / TrainQuery · 输入
+
+`validation.astrophoto.equipment.trains.schemas.TrainQuery`。可选 `after`、`archived`、`limit`、`q`、`sort`、`status`。

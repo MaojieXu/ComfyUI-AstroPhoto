@@ -9,7 +9,7 @@ type Impact = {
   projects: { project: string; name: string }[];
   calibration_bindings: { collection: string; master: string }[];
   sources: { name?: string; id: string }[];
-  files: { storage_mode: string; blocked?: string }[];
+  files: { blocked?: string }[];
 };
 
 export async function deleteAsset(url: string, t: Translate, revision?: number, signal?: AbortSignal) {
@@ -17,7 +17,6 @@ export async function deleteAsset(url: string, t: Translate, revision?: number, 
   const blocked = impact.files.find(file => file.blocked);
   if (blocked?.blocked) throw new ApiError(blocked.blocked);
   if (impact.has_associations) {
-    const managed = impact.files.filter(file => file.storage_mode === 'managed').length;
     const lines = [
       ...impact.projects.map(row => t('assetLibrary.deletionProject', row)),
       ...impact.calibration_bindings.map(row => t('assetLibrary.deletionCalibration', row)),
@@ -25,7 +24,7 @@ export async function deleteAsset(url: string, t: Translate, revision?: number, 
     ];
     const shown = lines.slice(0, 4);
     const message = [
-      t('assetLibrary.deletionFiles', { managed, external: impact.files.length - managed }),
+      t('assetLibrary.deletionFiles', { managed: impact.files.length }),
       t('assetLibrary.deletionMessage', {
         projects: impact.projects.length, calibration: impact.calibration_bindings.length, sources: impact.sources.length,
       }),

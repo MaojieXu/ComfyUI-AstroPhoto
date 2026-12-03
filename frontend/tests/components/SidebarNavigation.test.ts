@@ -32,7 +32,7 @@ const assetList = () => Response.json({ items: [], next: null });
 test('returning to settings refreshes the persisted storage status', async () => {
   let pending = 0;
   const snapshot = () => ({ status: 'ready', data_root: { path: 'C:/fixture', source: 'default' },
-    database: { assets: 'ready' }, imports: { default_mode: 'reference', revision: 0 },
+    database: { assets: 'ready' }, settings_revision: 0,
     default_workspace_id: 'workspace', pending_deletion_cleanup: pending,
     workspaces: [{ id: 'workspace', name: 'Local', root_path: 'C:/fixture/workspace', status: 'online',
       enabled: true, revision: 0, is_default: true, free_bytes: 100 }],

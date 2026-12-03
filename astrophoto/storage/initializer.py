@@ -140,7 +140,6 @@ def load_or_create_settings(root: Path, manifest: dict) -> dict:
     settings = {
         "schema_version": 1, "revision": 0,
         "workspace": {"default_workspace_id": manifest["initial_workspace_id"], "write_policy": "default"},
-        "imports": {"default_mode": "reference"},
         "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": 20},
     }
     write_json_atomically(path, settings)

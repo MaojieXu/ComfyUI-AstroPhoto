@@ -47,4 +47,4 @@
 
 调用方法、分页、权限和错误分别见[设备 HTTP 契约](../api/http/contracts.md#设备与设备组合)与[MCP 设备工具](../api/mcp/contracts.md#设备与设备组合)。设备更新使用字段级提交；归档及删除的调用需要指定对象 ID，MCP 先按名称解析。
 
-实现入口为 [设备与设备组合服务](../../astrophoto/equipment/) 和 [HTTP 路由](../../astrophoto/api/equipment.py)，隔离验证见 [设备接口测试](../../tests/integration/test_equipment_api.py)。
+HTTP 声明和业务用例分别维护在[单台设备](../../astrophoto/equipment/devices/)和[设备组合](../../astrophoto/equipment/trains/)模块。删除设备时，解除当前关联和设备记录变更共用设备服务的写事务。[设备接口测试](../../tests/integration/test_equipment_api.py)

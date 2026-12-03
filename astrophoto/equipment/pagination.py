@@ -4,10 +4,13 @@ import base64
 import hashlib
 import json
 
+from pydantic import TypeAdapter
 from sqlalchemy import and_, func, or_, select
 
-from ..core.errors import StorageError
-from .schemas import id_value, invalid, name_key
+from ..api.contract import CanonicalId
+from .rules import invalid, name_key
+
+_cursor_id = TypeAdapter(CanonicalId)
 
 
 def sorted_page(session, model, conditions, sort, cursor, limit, filters):
@@ -24,8 +27,8 @@ def sorted_page(session, model, conditions, sort, cursor, limit, filters):
                     not isinstance(data.get("k"), str) or not isinstance(data.get("i"), str)):
                 raise ValueError()
             key, item_id = data["k"], data["i"]
-            id_value(item_id, "after")
-        except (ValueError, TypeError, UnicodeError, RecursionError, StorageError):
+            _cursor_id.validate_python(item_id)
+        except (ValueError, TypeError, RecursionError):
             invalid("after", "invalid_cursor")
         conditions = [*conditions, or_(column < key if descending else column > key,
                                        and_(column == key, model.id > item_id))]

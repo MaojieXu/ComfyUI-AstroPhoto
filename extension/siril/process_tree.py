@@ -1,11 +1,15 @@
 """Run a CLI in an isolated process tree and reap it on interruption."""
 
 import json
+import logging
 import os
 import signal
 import subprocess
 import sys
 import time
+
+
+logger = logging.getLogger(__name__)
 
 
 class _WindowsJob:
@@ -120,39 +124,42 @@ def run_process_tree(argv, *, cwd, env, log, checkpoint, timeout=None, post_exit
         checkpoint()
         return returncode
     except BaseException:
-        if process is not None:
-            if job is not None and assigned:
-                job.terminate()
-                process.wait()
-                end = time.monotonic() + 10
-                while job.active():
-                    if time.monotonic() >= end:
-                        raise RuntimeError("Failed to terminate CLI descendants")
-                    time.sleep(0.05)
-            elif job is not None:
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
-            else:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                end = time.monotonic() + 1
-                while _group_exists(process.pid) and time.monotonic() < end:
-                    process.poll()
-                    time.sleep(0.05)
-                if _group_exists(process.pid):
+        try:
+            if process is not None:
+                if job is not None and assigned:
+                    job.terminate()
+                    process.wait(timeout=10)
+                    end = time.monotonic() + 10
+                    while job.active():
+                        if time.monotonic() >= end:
+                            raise RuntimeError("Failed to terminate CLI descendants")
+                        time.sleep(0.05)
+                elif job is not None:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=10)
+                else:
                     try:
-                        os.killpg(process.pid, signal.SIGKILL)
+                        os.killpg(process.pid, signal.SIGTERM)
                     except ProcessLookupError:
                         pass
-                process.wait()
-                end = time.monotonic() + 10
-                while _group_exists(process.pid):
-                    if time.monotonic() >= end:
-                        raise RuntimeError("Failed to terminate CLI process group")
-                    time.sleep(0.05)
+                    end = time.monotonic() + 1
+                    while _group_exists(process.pid) and time.monotonic() < end:
+                        process.poll()
+                        time.sleep(0.05)
+                    if _group_exists(process.pid):
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    process.wait(timeout=10)
+                    end = time.monotonic() + 10
+                    while _group_exists(process.pid):
+                        if time.monotonic() >= end:
+                            raise RuntimeError("Failed to terminate CLI process group")
+                        time.sleep(0.05)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            logger.exception("Could not terminate or reap the Siril process tree")
         raise
     finally:
         if job is not None:

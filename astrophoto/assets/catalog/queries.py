@@ -1,0 +1,317 @@
+"""SQLAlchemy reads and public projections for classified assets."""
+
+from pathlib import Path
+
+from sqlalchemy import func, select, tuple_
+
+from ...core.errors import StorageError
+from ...database.catalog_models import (
+    CATALOG_MODELS, AssetName, CalibrationBinding, CalibrationMaster, ImageResult, Subframe, SubframeCollection,
+)
+from ...database.equipment_models import Equipment, OpticalTrain
+from ...database.library_models import AssetAttributes, LibraryRecord
+from ...database.models import Asset, AssetLocation, StorageLocation
+from ...equipment.snapshots import train_members
+from ..library.queries import location as asset_location
+from ..library_rules import identifier
+from ..pagination import filtered_page
+from .rules import (
+    CAPTURE_PROPERTY_NAMES, binding_types, choice, comparison, data, date_fields, name_key, result_type_from_attributes,
+)
+
+
+def read_dates(session, resource_id):
+    return date_fields(session.get(LibraryRecord, "catalog_dates_" + resource_id))
+
+
+def require(session, model, key):
+    row = session.get(model, identifier(key))
+    if row is None:
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+    return row
+
+
+def check_name(session, name, resource_id=None):
+    existing = session.get(AssetName, name_key(name))
+    if existing and existing.resource_id != resource_id:
+        raise StorageError("ASSET_NAME_CONFLICT", details={"name": name})
+
+
+def name_in_use(session, name):
+    return session.get(AssetName, name_key(name)) is not None
+
+
+def find_resource(session, kind, key):
+    return session.get(CATALOG_MODELS[kind], key)
+
+
+def device_exists(session, key):
+    return session.get(Equipment, key) is not None
+
+
+def optical(session, fields):
+    train_id, filter_id = fields.get("equipment_train_id"), fields.get("filter_id")
+    state = choice(fields.get("filter_state", "unknown"), {"selected", "none", "unknown"})
+    if (filter_id is not None) != (state == "selected"):
+        raise StorageError("INVALID_LIBRARY_REFERENCE")
+    train = require(session, OpticalTrain, train_id) if train_id is not None else None
+    if train and (train.deleted_at_utc or train.archived_at_utc):
+        raise StorageError("INVALID_LIBRARY_REFERENCE")
+    members = train_members(session, train) if train else None
+    if filter_id is not None and (not train or filter_id not in train.filter_ids):
+        raise StorageError("INVALID_LIBRARY_REFERENCE")
+    selected = require(session, Equipment, filter_id) if filter_id is not None else None
+    if selected and (selected.equipment_type != "filter" or selected.archived_at_utc):
+        raise StorageError("INVALID_LIBRARY_REFERENCE")
+    snapshot = data(train) if train else None
+    if train:
+        snapshot["components"] = [data(row) for row in members]
+    return {"equipment_train_id": train_id, "equipment_snapshot": snapshot, "filter_state": state,
+            "filter_id": filter_id, "filter_snapshot": data(selected) if selected else None}
+
+
+def current_camera_id(session, camera_id):
+    camera = session.get(Equipment, camera_id) if camera_id else None
+    return camera.id if camera and camera.equipment_type == "camera" else None
+
+
+def inherited_camera_binding(session, snapshot):
+    if snapshot is None:
+        return None, None
+    if not isinstance(snapshot, dict) or "camera_id" not in snapshot or not isinstance(snapshot.get("components"), list):
+        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot")
+    camera_id = snapshot["camera_id"]
+    components = snapshot["components"]
+    if any(not isinstance(item, dict) or "id" not in item or "equipment_type" not in item for item in components):
+        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot components")
+    historical = next((item for item in components if item["id"] == camera_id), None) if camera_id is not None else None
+    if camera_id is not None and historical is None:
+        raise StorageError("RECOVERY_REQUIRED", "Historical camera snapshot is missing")
+    camera = session.get(Equipment, camera_id) if camera_id else None
+    if (historical and historical["equipment_type"] != "camera") or (camera and camera.equipment_type != "camera"):
+        raise StorageError("RECOVERY_REQUIRED", "Historical camera reference has an incorrect type")
+    return camera.id if camera else None, historical
+
+
+def camera_binding(session, camera_id):
+    if camera_id is None:
+        return None, None
+    camera = require(session, Equipment, camera_id)
+    if camera.equipment_type != "camera" or camera.archived_at_utc:
+        raise StorageError("INVALID_LIBRARY_REFERENCE")
+    return camera.id, data(camera)
+
+
+def comparisons(session, plan):
+    return [{"id": key, "name": master.name, "fields": comparison(plan["fields"], master)}
+            for key in plan["master_ids"] for master in [require(session, CalibrationMaster, key)]]
+
+
+def location(session, key):
+    row = asset_location(session, key)
+    workspace = session.get(StorageLocation, row.workspace_id) if row.workspace_id else None
+    return location_fields(session, row, workspace)
+
+
+def location_fields(session, row, workspace):
+    path = str(Path(workspace.root_path) / row.relative_key) if workspace else None
+    return {"workspace_id": row.workspace_id, "relative_path": row.relative_key, "file_path": path}
+
+
+def collection_members(session, collection_id, *, after=None, limit=None, member_id=None):
+    query = (select(Subframe, Asset, AssetLocation, StorageLocation)
+             .select_from(Subframe)
+             .join(Asset, Asset.id == Subframe.id)
+             .outerjoin(AssetLocation, AssetLocation.asset_id == Subframe.id)
+             .outerjoin(StorageLocation, StorageLocation.id == AssetLocation.workspace_id)
+             .where(Subframe.collection_id == collection_id)
+             .order_by(Subframe.frame_index, Subframe.id))
+    if member_id is not None:
+        query = query.where(Subframe.id == member_id)
+    if after is not None:
+        query = query.where(tuple_(Subframe.frame_index, Subframe.id) > after)
+    if limit is not None:
+        query = query.limit(limit)
+    items = []
+    for member, asset, registered, workspace in session.execute(query):
+        if registered is None:
+            raise StorageError("ASSET_NOT_FOUND")
+        items.append({"id": member.id, "collection_id": collection_id, "file_name": asset.name,
+                      "size_bytes": asset.size_bytes, **location_fields(session, registered, workspace)})
+    return items
+
+
+def image_result_type(session, asset_id):
+    attrs = session.get(AssetAttributes, asset_id)
+    return result_type_from_attributes(attrs.attributes if attrs else None)
+
+
+def view(session, kind, row, *, detail=False, bindings=False):
+    result = data(row)
+    result["asset_type"] = image_result_type(session, row.id) if kind == "image_result" else ("master_frame" if kind == "calibration_master" else kind)
+    if kind == "calibration_master":
+        result["master_type"] = result.pop("type")
+    result.update(read_dates(session, row.id))
+    if kind == "subframe_collection":
+        result["count"] = session.scalar(select(func.count()).select_from(Subframe).where(Subframe.collection_id == row.id))
+        facts = session.execute(select(Asset.name, AssetLocation.workspace_id).select_from(Subframe)
+                                .join(Asset, Asset.id == Subframe.id)
+                                .join(AssetLocation, AssetLocation.asset_id == Subframe.id)
+                                .where(Subframe.collection_id == row.id)).all()
+        result["extensions"] = sorted({Path(name).suffix.lstrip(".").lower() for name, _ in facts if Path(name).suffix})
+        result["workspace_ids"] = sorted({workspace for _, workspace in facts})
+        if detail:
+            result["subframes"] = collection_members(session, row.id)
+        if detail or bindings:
+            result["master_ids"] = list(session.scalars(select(CalibrationBinding.master_id)
+                                        .where(CalibrationBinding.collection_id == row.id)))
+    else:
+        result.update(location(session, row.id))
+        asset = session.get(Asset, row.id)
+        result["file_name"] = asset.name if asset else None
+        result["extensions"] = [Path(asset.name).suffix.lstrip(".").lower()] if asset and Path(asset.name).suffix else []
+        result["workspace_ids"] = [result["workspace_id"]]
+        if kind == "image_result":
+            master = session.get(CalibrationMaster, row.id)
+            attrs = session.get(AssetAttributes, row.id)
+            result["master_type"] = master.type if master else (attrs.attributes["master_type"] if result["asset_type"] == "master_frame" else None)
+            if master:
+                result["revision"] = master.revision
+                for key in ("camera_id", "camera_snapshot", "source_collection_id", *CAPTURE_PROPERTY_NAMES):
+                    result[key] = getattr(master, key)
+                source = session.get(SubframeCollection, master.source_collection_id) if master.source_collection_id else None
+                result["source_collection_name"] = source.name if source else None
+            elif result["asset_type"] == "master_frame":
+                source = session.get(SubframeCollection, row.source_collection_id) if row.source_collection_id else None
+                result["source_collection_name"] = source.name if source else None
+            else:
+                for key in ("source_collection_id", *CAPTURE_PROPERTY_NAMES):
+                    result.pop(key, None)
+    return result
+
+
+def listing_rows(session, kind):
+    model = CATALOG_MODELS[kind]
+    query = select(model, LibraryRecord).outerjoin(LibraryRecord, LibraryRecord.id == "catalog_dates_" + model.id)
+    if kind == "image_result":
+        query = (query.add_columns(AssetAttributes.attributes, CalibrationMaster)
+                 .outerjoin(AssetAttributes, AssetAttributes.asset_id == model.id)
+                 .outerjoin(CalibrationMaster, CalibrationMaster.id == model.id))
+    for row, dates, *image_fields in session.execute(query.order_by(model.id)):
+        summary = {**data(row), **date_fields(dates)}
+        if kind == "calibration_master":
+            summary["master_type"] = summary.pop("type")
+        if image_fields:
+            attrs, master = image_fields
+            result_type = result_type_from_attributes(attrs)
+            summary["asset_type"] = result_type
+            summary["master_type"] = master.type if master else (
+                attrs["master_type"] if result_type == "master_frame" else None)
+            if master:
+                summary.update({field: getattr(master, field) for field in (*CAPTURE_PROPERTY_NAMES, "camera_id", "camera_snapshot")})
+            elif result_type == "image_result":
+                for field in CAPTURE_PROPERTY_NAMES:
+                    summary.pop(field, None)
+        yield row, summary
+
+
+def filter_listing(rows, kind, filters):
+    if asset_type := filters.get("asset_type"):
+        if kind != "image_result":
+            raise StorageError("INVALID_REQUEST")
+        rows = [row for row in rows if row["asset_type"] == asset_type]
+    for field in ("frame_type", "master_type", "calibration_state", *CAPTURE_PROPERTY_NAMES):
+        value = filters.get(field)
+        if value is not None and value != "":
+            rows = [row for row in rows if row.get(field) == value]
+    for field in ("equipment", "filter", "camera"):
+        if value := filters.get(field):
+            wanted = name_key(value)
+            rows = [row for row in rows if name_key((row.get(field + "_snapshot") or {}).get("name", "")) == wanted]
+    return rows
+
+
+def list_resources(session, kind, query):
+    kinds = ("subframe_collection", "video", "image_result") if kind == "assets" else (kind,)
+    records, rows = {}, []
+    for key in kinds:
+        for row, summary in listing_rows(session, key):
+            records[row.id] = (key, row)
+            rows.append(summary)
+    if collection_id := query.get("collection"):
+        if kind != "calibration_master":
+            raise StorageError("INVALID_REQUEST")
+        collection = require(session, SubframeCollection, collection_id)
+        allowed = binding_types(collection.frame_type)
+        bound = set(session.scalars(select(CalibrationBinding.master_id).where(
+            CalibrationBinding.collection_id == collection.id)))
+        rows = [row for row in rows if row["id"] not in bound and row["master_type"] in allowed]
+        capture = data(collection)
+        for summary in rows:
+            fields = comparison(capture, records[summary["id"]][1])
+            states = {item["status"] for item in fields.values()}
+            summary.update(comparison=fields,
+                           status="difference" if "difference" in states else "unknown" if "unknown" in states else "match")
+        rows.sort(key=lambda row: (row["status"], name_key(row["name"]), row["id"]))
+    result = filtered_page(filter_listing(rows, kind, query), query)
+    items = []
+    for summary in result["items"]:
+        resource_kind, row = records[summary["id"]]
+        item = view(session, resource_kind, row)
+        if "comparison" in summary:
+            item.update(comparison=summary["comparison"], status=summary["status"])
+        items.append(item)
+    return {**result, "items": items}
+
+
+def list_members(session, group_id, limit, after):
+    group = require(session, SubframeCollection, group_id)
+    total = session.scalar(select(func.count()).select_from(Subframe).where(Subframe.collection_id == group.id))
+    cursor_key = None
+    if after:
+        cursor = session.get(Subframe, after)
+        if cursor is None or cursor.collection_id != group.id:
+            raise StorageError("REVISION_CONFLICT")
+        cursor_key = (cursor.frame_index, cursor.id)
+    members = collection_members(session, group.id, after=cursor_key, limit=limit + 1)
+    return {"items": members[:limit], "total": total, "collection_name": group.name,
+            "next": members[limit - 1]["id"] if len(members) > limit else None}
+
+
+def get_member(session, group_id, member_id):
+    require(session, SubframeCollection, group_id)
+    member = require(session, Subframe, member_id)
+    if member.collection_id != group_id:
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+    return collection_members(session, group_id, member_id=member.id)[0]
+
+
+def linked_masters(session, group_id):
+    group = require(session, SubframeCollection, group_id)
+    statement = select(CalibrationMaster).join(CalibrationBinding, CalibrationBinding.master_id == CalibrationMaster.id)
+    rows = session.scalars(statement.where(CalibrationBinding.collection_id == group.id).order_by(CalibrationMaster.id))
+    return {"items": [view(session, "calibration_master", row) for row in rows]}
+
+
+def unbound_ids(session, group_id, master_ids):
+    return [key for key in master_ids if session.get(CalibrationBinding, (group_id, key)) is None]
+
+
+def edit_records(session, kind, resource_id):
+    row = require(session, CATALOG_MODELS[kind], resource_id)
+    if kind == "calibration_master":
+        return row, require(session, ImageResult, row.id), row
+    if kind == "image_result":
+        return row, row, session.get(CalibrationMaster, row.id)
+    return row, None, None
+
+
+def images_from_collection(session, group_id):
+    return session.execute(select(ImageResult, AssetAttributes.attributes).outerjoin(
+        AssetAttributes, ImageResult.id == AssetAttributes.asset_id
+    ).where(ImageResult.source_collection_id == group_id))
+
+
+def image_metadata(session, image_id):
+    record = session.get(AssetAttributes, image_id)
+    return record.attributes if record else None

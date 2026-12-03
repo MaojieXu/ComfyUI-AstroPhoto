@@ -10,7 +10,7 @@ from .session import quote
 MODES = ("copy", "clear")
 
 
-def _read_image(path, *, reference=False):
+def _read_image(path, *, reference=False, with_wcs=True):
     from astropy.io import fits as astrofits
     from astropy.wcs import WCS
 
@@ -19,7 +19,7 @@ def _read_image(path, *, reference=False):
             index, image = fits.image_hdu(hdus)
             if reference and index != 0:
                 raise errors.StorageError("FITS_INVALID", "The WCS reference must be in the primary FITS image")
-            return image.data.copy(), WCS(image.header).celestial
+            return image.data.copy(), WCS(image.header).celestial if with_wcs else None
     except (OSError, ValueError, TypeError) as exc:
         raise errors.StorageError("FITS_INVALID", "Cannot read FITS image and WCS") from exc
 
@@ -27,7 +27,7 @@ def _read_image(path, *, reference=False):
 def verify_result(source, result, reference, *, mode, flip=False):
     import numpy as np
 
-    original, _ = _read_image(source)
+    original, _ = _read_image(source, with_wcs=False)
     pixels, output_wcs = _read_image(result)
     if pixels.shape != original.shape or not np.array_equal(pixels, original, equal_nan=True):
         raise errors.StorageError("SIRIL_OUTPUT_INVALID", "WCS editing changed image pixels")

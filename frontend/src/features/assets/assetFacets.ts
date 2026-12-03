@@ -42,7 +42,7 @@ export function facetValues(row: FacetRecord, key: string, t: Translate, workspa
   return values.map(value => ({ value, label: key === 'asset_type' ? t('assetLibrary.importTypes.' + value, value)
     : key === 'equipment' && value !== 'unspecified' ? row.equipment_snapshot?.name || value
     : key === 'filter' && value !== 'none' && value !== 'unknown' ? row.filter_snapshot?.name || value
-    : key === 'workspace' ? (value === 'external' ? t('assetLibrary.projectUi.externalLocation') : workspaces.find(ws => ws.id === value)?.name || value)
+    : key === 'workspace' ? (workspaces.find(ws => ws.id === value)?.name || value)
     : key === 'extension' ? value.toUpperCase() : key === 'filter' && value === 'none' ? t('assetLibrary.noFilter') : key === 'master_type' && value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value, value) }));
 }
 

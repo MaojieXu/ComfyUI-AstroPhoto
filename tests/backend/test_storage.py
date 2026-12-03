@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
+from astrophoto.assets.imports.schemas import ImportPreview, ImportSubmission
 from astrophoto.core.config import load_storage_settings, write_json_atomically
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
@@ -47,7 +48,7 @@ def default_id(service):
     return load_storage_settings(service.root)["workspace"]["default_workspace_id"]
 
 
-def test_subframe_import_requires_one_complete_folder(service, tmp_path):
+def test_subframe_import_accepts_multiple_sources_in_one_workspace(service, tmp_path):
     first = tmp_path / "first"
     second = tmp_path / "second"
     first.mkdir()
@@ -56,10 +57,9 @@ def test_subframe_import_requires_one_complete_folder(service, tmp_path):
     two = second / "two.fit"
     one.write_bytes(b"one")
     two.write_bytes(b"two")
-    payload = {"sources": [str(first)], "attributes": {"role": "raw"}, "import_mode_override": "reference"}
-    assert service.imports.preview(payload)["file_count"] == 1
-    with pytest.raises(StorageError, match="one complete subframe folder"):
-        service.imports.preview({**payload, "sources": [str(one), str(two)]})
+    payload = {"sources": [str(first)], "attributes": {"role": "raw"}}
+    assert service.imports.preview(ImportPreview(**payload))["file_count"] == 1
+    assert service.imports.preview(ImportPreview.model_validate({**payload, "sources": [str(one), str(two)]}))["file_count"] == 2
 
     from astrophoto.api.storage import update_location_policy
 
@@ -70,7 +70,9 @@ def test_subframe_import_requires_one_complete_folder(service, tmp_path):
         "order": [original, secondary], "quotas": {original: 4, secondary: 4},
     })
     with pytest.raises(StorageError, match="NO_AVAILABLE_WORKSPACE"):
-        service.imports.preview({**payload, "sources": [str(one), str(two)], "import_mode_override": "copy"})
+        service.imports.preview(ImportPreview(
+            sources=[str(one), str(two)], attributes=payload["attributes"],
+        ))
 
 
 def test_register_requires_empty_selected_directory(service, tmp_path):
@@ -122,23 +124,21 @@ def test_import_preview_freezes_automatic_location(service, tmp_path):
     first = default_id(service)
     second = service.workspaces.register(str(tmp_path / "second"), "Second")["id"]
     settings = load_storage_settings(service.root)
-    service.update_settings(settings["revision"], imports="copy")
-    settings = load_storage_settings(service.root)
     update_location_policy(service, None, None, {
         "expected_revision": settings["revision"], "order": [first, second], "quotas": {first: 1},
     })
     source = file_at(tmp_path / "capture" / "automatic.fit")
     payload = {"sources": [str(source)], "settings_revision": load_storage_settings(service.root)["revision"]}
-    preview = service.imports.preview(payload)
+    preview = service.imports.preview(ImportPreview(**payload))
     assert preview["workspace_id"] == second
-    operation = service.imports.import_assets({**payload, "preview_id": preview["preview_id"], "idempotency_key": "auto"})
+    operation = service.imports.import_assets(ImportSubmission(**payload, preview_id=preview["preview_id"], idempotency_key="auto"))
     result = receipt(service, operation)
     assert result["phase"] == "completed"
     assert result["workspace_id"] == second
 
 
 def start_import(service, source, key="test", **options):
-    return service.imports.import_assets({"sources": [str(source)], "idempotency_key": key, **options})
+    return service.imports.import_assets(ImportSubmission(sources=[str(source)], idempotency_key=key, **options))
 
 
 def test_first_start_and_reentry(service):
@@ -146,7 +146,7 @@ def test_first_start_and_reentry(service):
     other = StorageRuntime.initialize(service.root, {})
     assert initial["default_workspace_id"] == default_id(other)
     assert service.workspaces.instance_id == other.workspaces.instance_id
-    assert initial["imports"] == {"default_mode": "reference", "revision": 0}
+    assert initial["settings_revision"] == 0
     assert initial["cache"]["max_size_gb"] == 20
     assert {path.name for path in (service.root / "database").iterdir()} == {"assets.db"}
     assert initial["database"]["journal_mode"] == "wal"
@@ -208,8 +208,7 @@ def test_multi_process_bootstrap(tmp_path):
 def test_foreign_keys_busy_rollback_and_backup(service, tmp_path):
     with pytest.raises(IntegrityError):
         with service.db.session() as session:
-            session.add(AssetLocation(id="orphan", asset_id="missing", external_key="one",
-                                      external_path="one", storage_mode="external_reference"))
+            session.add(AssetLocation(id="orphan", asset_id="missing", workspace_id=default_id(service), relative_key="one"))
     with service.db.session() as session:
         assert not list(session.scalars(select(AssetLocation)))
     with service.db.engine.connect() as owner, service.db.engine.connect() as contender:
@@ -321,34 +320,20 @@ def test_processing_scratch_retries_transient_windows_cleanup(service, monkeypat
         assert not folder.exists()
 
 
-def test_reference_multiple_roots_mode_snapshot_and_relocation(service, tmp_path, monkeypatch):
+def test_multiple_source_roots_are_copied_without_modifying_originals(service, tmp_path):
     a = file_at(tmp_path / "capture/one/a.fits")
     b = file_at(tmp_path / "capture/two/b.ser")
-    wire = {"sources": [str(a.parent), str(b.parent)], "idempotency_key": "reference"}
-    with monkeypatch.context() as patched:
-        patched.setattr(service.operations, "submit", lambda _id: None)
-        operation = service.imports.import_assets(wire)
-        service.update_settings(0, imports="copy")
-    service.operations.run(operation)
-    result = receipt(service, operation)
-    assert result["effective_import_mode"] == "reference"
-    assert result["receipt"]["registered"] == 2
-    assert not list((service.root / "storage" / "Local" / "objects").iterdir())
-    assert a.read_bytes() == b.read_bytes() == b"FITS bytes\x00\xff"
-    again = service.imports.import_assets({**wire, "idempotency_key": "again", "import_mode_override": "reference"})
-    assert receipt(service, again)["receipt"]["skipped"] == 2
-    asset = next(row for row in service.assets.list()["assets"] if row["name"] == a.name)
-    moved = a.with_name("moved.fits")
-    a.rename(moved)
-    with pytest.raises(StorageError, match="SOURCE_NOT_FOUND"):
-        service.assets.resolve_asset(asset["id"])
-    service.assets.relocate(asset["id"], str(moved))
-    assert service.assets.resolve_asset(asset["id"]) == moved
+    operation = service.imports.import_assets(ImportSubmission(sources=[str(a.parent), str(b.parent)], idempotency_key="copy"))
+    assert receipt(service, operation)["receipt"]["copied"] == 2
+    assets = service.assets.list()["assets"]
+    assert {service.assets.resolve_asset(row["id"]).read_bytes() for row in assets} == {a.read_bytes(), b.read_bytes()}
+    assert all(service.assets.resolve_asset(row["id"]) not in {a, b} for row in assets)
+    assert a.exists() and b.exists()
 
 
-def test_copy_override_idempotency_and_real_bytes(service, tmp_path):
+def test_copy_import_idempotency_and_real_bytes(service, tmp_path):
     source = file_at(tmp_path / "capture/photo.fit")
-    operation = start_import(service, source, import_mode_override="copy")
+    operation = start_import(service, source)
     result = receipt(service, operation)
     assert result["phase"] == "completed"
     assert result["receipt"]["copied"] == 1
@@ -357,28 +342,29 @@ def test_copy_override_idempotency_and_real_bytes(service, tmp_path):
     managed = service.assets.resolve_asset(asset["id"])
     assert managed.read_bytes() == source.read_bytes()
     assert managed.stat().st_ino != source.stat().st_ino
-    assert start_import(service, source, import_mode_override="copy") == operation
+    assert start_import(service, source) == operation
     with pytest.raises(StorageError, match="IDEMPOTENCY_CONFLICT"):
-        start_import(service, source, import_mode_override="reference")
+        start_import(service, file_at(tmp_path / "capture/other.fit"))
     assert not list((service.root / "storage" / "Local" / ".staging").iterdir())
 
 
 def test_copy_preflight_blocks_offline_read_only_full_and_unauthorized(service, tmp_path, monkeypatch):
     path = file_at(tmp_path / "capture/file.fits")
     root = service.root / "storage" / "Local"
+    workspace = default_id(service)
     root.rename(service.root / "offline")
     with pytest.raises(StorageError, match="WORKSPACE_OFFLINE"):
-        start_import(service, path, import_mode_override="copy")
+        start_import(service, path, workspace_id=workspace)
     (service.root / "offline").rename(root)
     with monkeypatch.context() as patched:
         patched.setattr(os, "access", lambda *_: False)
         with pytest.raises(StorageError, match="WORKSPACE_READ_ONLY"):
-            start_import(service, path, import_mode_override="copy")
+            start_import(service, path, workspace_id=workspace)
     with monkeypatch.context() as patched:
         patched.setattr(shutil, "disk_usage", lambda *_: shutil._ntuple_diskusage(20, 20, 0))
         with pytest.raises(StorageError, match="INSUFFICIENT_DISK_SPACE"):
-            service.imports.preview({"sources": [str(path)], "import_mode_override": "copy"})
-        operation = start_import(service, path, import_mode_override="copy")
+            service.imports.preview(ImportPreview(sources=[str(path)], workspace_id=workspace))
+        operation = start_import(service, path, workspace_id=workspace)
         assert receipt(service, operation)["error"]["code"] == "INSUFFICIENT_DISK_SPACE"
     with pytest.raises(StorageError, match="SOURCE_NOT_AUTHORIZED"):
         start_import(service, service.root / "config/settings.json", key="unsafe")
@@ -397,7 +383,7 @@ def test_copy_detects_inflight_source_change(service, tmp_path, monkeypatch):
                 stream.write(b"new content")
 
     monkeypatch.setattr(service.operations, "checkpoint", modify)
-    operation = start_import(service, source, import_mode_override="copy")
+    operation = start_import(service, source)
     assert receipt(service, operation)["receipt"]["errors"][0]["code"] == "SOURCE_CHANGED"
     assert not service.assets.list()["assets"]
     assert not list((service.root / "storage" / "Local" / ".staging").iterdir())
@@ -413,7 +399,7 @@ def test_restart_discards_published_copy_without_db_commit(service, tmp_path):
 
     event.listen(service.db.sessions.class_, "after_flush", rollback_before_commit)
     try:
-        operation = start_import(service, source, import_mode_override="copy")
+        operation = start_import(service, source)
         result = receipt(service, operation)
         assert result["phase"] == "publishing"
         assert result["error"]["code"] == "INTERNAL_STORAGE_ERROR"
@@ -446,15 +432,13 @@ def test_copy_name_race_finishes_without_leaving_staged_bytes(service, tmp_path,
     monkeypatch.setattr(service.operations, "advance", pause_after_checkpoint)
     config = {"kind": "image_result", "asset_type": "image_result", "name": "Same result"}
     settings = load_storage_settings(service.root)
-    settings["imports"]["default_mode"] = "copy"
-    write_json_atomically(service.root / "config/settings.json", settings)
     targets = iter((loser_workspace, default_id(service)))
     monkeypatch.setattr(service.capacity, "select_workspace", lambda _total: next(targets))
 
     def request_for(path, key):
         body = {"sources": [str(path)], "catalog": config, "settings_revision": settings["revision"]}
-        preview = service.imports.preview(body)
-        return {**body, "preview_id": preview["preview_id"], "idempotency_key": key}
+        preview = service.imports.preview(ImportPreview(**body))
+        return ImportSubmission(**body, preview_id=preview["preview_id"], idempotency_key=key)
 
     loser_request = request_for(loser_path, "loser")
     winner_request = request_for(winner_path, "winner")
@@ -475,11 +459,9 @@ def test_copy_name_race_finishes_without_leaving_staged_bytes(service, tmp_path,
 
 
 def remove_registered_asset(service, asset_id):
-    from types import SimpleNamespace
-    from astrophoto.api.catalog import remove_file
+    from astrophoto.assets.managed_delete import remove_file
 
-    request = SimpleNamespace(path=f"/astrophoto/v1/library/assets/{asset_id}", match_info={"id": asset_id})
-    return remove_file(service, None, request, {})
+    return remove_file(service, "asset_lookup", asset_id, None, {})
 
 
 def test_copy_group_members_move_together_and_delete_individually(service, tmp_path):
@@ -487,10 +469,10 @@ def test_copy_group_members_move_together_and_delete_individually(service, tmp_p
     target = service.workspaces.register(str(tmp_path / "disk2"), "Disk 2")
     first = file_at(tmp_path / "capture/a/light.fit", b"first")
     second = file_at(tmp_path / "capture/b/light2.fit", b"second")
-    job = service.imports.import_assets({
-        "sources": [str(first), str(second)], "attributes": {"role": "raw"},
-        "idempotency_key": "group", "import_mode_override": "copy",
-    })
+    job = service.imports.import_assets(ImportSubmission(
+        sources=[str(first), str(second)], attributes={"role": "raw"},
+        idempotency_key="group",
+    ))
     assert receipt(service, job)["receipt"]["copied"] == 2
     ids = [row["id"] for row in service.assets.list()["assets"]]
     before = [service.assets.resolve_asset(asset_id) for asset_id in ids]
@@ -508,28 +490,28 @@ def test_copy_group_members_move_together_and_delete_individually(service, tmp_p
     assert first.read_bytes() == b"first" and second.read_bytes() == b"second"
 
 
-def test_reference_subframes_are_grouped_and_visible(service, tmp_path):
-    from astrophoto.assets.import_groups import group_summaries
+def test_copied_subframes_are_grouped_and_visible(service, tmp_path):
+    from astrophoto.assets.groups.queries import group_summaries
     from astrophoto.database.library_models import AssetImportFrame
 
     source = tmp_path / "capture"
     file_at(source / "a.fit")
     file_at(source / "b.fit")
     payload = {
-        "sources": [str(source)], "settings_revision": service.snapshot("test")["imports"]["revision"],
+        "sources": [str(source)], "settings_revision": service.snapshot("test")["settings_revision"],
         "catalog": {"kind": "subframe_collection", "name": "Capture"},
     }
-    checked = service.imports.preview(payload)
-    operation = service.imports.import_assets({
-        **payload, "preview_id": checked["preview_id"], "idempotency_key": "reference-group",
-    })
-    assert receipt(service, operation)["receipt"]["registered"] == 2
+    checked = service.imports.preview(ImportPreview(**payload))
+    operation = service.imports.import_assets(ImportSubmission(
+        **payload, preview_id=checked["preview_id"], idempotency_key="copied-group",
+    ))
+    assert receipt(service, operation)["receipt"]["copied"] == 2
     with service.db.session() as session:
         links = list(session.scalars(select(AssetImportFrame).order_by(AssetImportFrame.frame_index)))
         groups = group_summaries(session)
     assert [link.frame_index for link in links] == [0, 1]
     assert len({link.group_id for link in links}) == 1
-    assert len(groups) == 1 and groups[0]["count"] == 2 and groups[0]["workspaces"] == []
+    assert len(groups) == 1 and groups[0]["count"] == 2 and len(groups[0]["workspaces"]) == 1
 
 
 def test_group_retry_after_publication_preserves_original_indices_and_sibling(service, tmp_path):
@@ -546,10 +528,9 @@ def test_group_retry_after_publication_preserves_original_indices_and_sibling(se
 
     event.listen(service.db.sessions.class_, "after_flush", rollback_second)
     try:
-        operation = service.imports.import_assets({
-            "sources": [str(a), str(b)], "attributes": {"role": "raw"}, "idempotency_key": "restart-group",
-            "import_mode_override": "copy",
-        })
+        operation = service.imports.import_assets(ImportSubmission(
+            sources=[str(a), str(b)], attributes={"role": "raw"}, idempotency_key="restart-group",
+        ))
         assert receipt(service, operation)["phase"] == "publishing"
     finally:
         event.remove(service.db.sessions.class_, "after_flush", rollback_second)
@@ -572,7 +553,7 @@ def test_named_group_key_stays_owned_after_move(service, tmp_path):
 
     capture = tmp_path / "capture"
     picked = file_at(capture / "full-capture-name.fit")
-    job = start_import(service, capture, import_mode_override="copy", attributes={"role": "raw"})
+    job = start_import(service, capture, attributes={"role": "raw"})
     assert receipt(service, job)["receipt"]["copied"] == 1
     asset, = service.assets.list()["assets"]
     assert asset["name"] == picked.name
@@ -628,7 +609,7 @@ def test_cancel_partial_staging(service, tmp_path, monkeypatch):
         original(operation)
 
     monkeypatch.setattr(service.operations, "checkpoint", cancel)
-    operation = start_import(service, source, import_mode_override="copy")
+    operation = start_import(service, source)
     assert receipt(service, operation)["phase"] == "cancelled"
     assert not service.assets.list()["assets"]
     assert source.exists() and not list((service.root / "storage" / "Local" / ".staging").iterdir())
@@ -639,14 +620,12 @@ def test_migration_recovers_around_database_switch(service, tmp_path, monkeypatc
     from astrophoto.storage import migration
 
     source = file_at(tmp_path / "capture/a.fits")
-    copied = start_import(service, source, import_mode_override="copy")
+    copied = start_import(service, source)
     initial = receipt(service, copied)
     assert initial["receipt"]["copied"] == 1, initial
-    outside = start_import(service, source, key="external")
-    assert receipt(service, outside)["receipt"]["registered"] == 1
     archived = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     (tmp_path / "archive").rename(tmp_path / "unmounted")
-    asset = next(row for row in service.assets.list()["assets"] if row["storage_mode"] == "managed")
+    asset, = service.assets.list()["assets"]
     old_file = service.assets.resolve_asset(asset["id"])
     workspace = default_id(service)
     target = tmp_path / "migrated"
@@ -664,7 +643,7 @@ def test_migration_recovers_around_database_switch(service, tmp_path, monkeypatc
         assert Path(service.workspaces.get(workspace).root_path) == expected
         if checkpoint == "before":
             with pytest.raises(StorageError, match="STORAGE_BUSY"):
-                start_import(service, source, key="busy", import_mode_override="copy")
+                start_import(service, source, key="busy", workspace_id=workspace)
     recovered = StorageRuntime.initialize(service.root, service.environ)
     recovered.operations.pool.shutdown(wait=True)
     assert receipt(recovered, operation, "migration")["phase"] == "completed"
@@ -674,8 +653,7 @@ def test_migration_recovers_around_database_switch(service, tmp_path, monkeypatc
     assert recovered.assets.resolve_asset(asset["id"]).read_bytes() == source.read_bytes()
     assert (target / WORKSPACE_MARKER).exists()
     assert recovered.workspaces.check_status(recovered.workspaces.get(archived["id"]))["status"] == "offline"
-    ref = next(row for row in service.assets.list()["assets"] if row["storage_mode"] == "external_reference")
-    assert service.assets.resolve_asset(ref["id"]) == source
+    assert source.exists()
 
 
 def test_migration_actual_cross_volume(service, tmp_path):
@@ -700,6 +678,7 @@ def test_process_exit_during_copy_discards_own_staging(service, tmp_path):
 import os
 import sys
 from pathlib import Path
+from astrophoto.assets.imports.schemas import ImportSubmission
 from astrophoto.storage.runtime import StorageRuntime
 root, capture = (Path(p) for p in sys.argv[1:])
 service = StorageRuntime.initialize(root, {})
@@ -710,7 +689,7 @@ def stop(operation_id):
         os._exit(77)
     original(operation_id)
 service.operations.checkpoint = stop
-service.imports.import_assets({"sources": [str(capture)], "import_mode_override": "copy", "idempotency_key": "abrupt"})
+service.imports.import_assets(ImportSubmission(sources=[str(capture)], idempotency_key="abrupt"))
 service.operations.pool.shutdown(wait=True)
 """
     process = subprocess.run([sys.executable, "-c", child, str(service.root), str(source)], timeout=20)
@@ -732,7 +711,7 @@ def test_partial_migration_requires_explicit_smallest_overshoot_and_cleans_sourc
     target_workspace = service.workspaces.register(str(tmp_path / "target"), "Target")
     for name, size in (("a", 3000), ("b", 5000), ("c", 9000)):
         original = file_at(tmp_path / f"capture/{name}.fit", bytes(size))
-        job = start_import(service, original, key=name, import_mode_override="copy")
+        job = start_import(service, original, key=name)
         assert receipt(service, job)["phase"] == "completed"
     assets = {row["name"]: row["id"] for row in service.assets.list()["assets"]}
     original = service.assets.resolve_asset(assets["a.fit"])
@@ -755,6 +734,51 @@ def test_partial_migration_requires_explicit_smallest_overshoot_and_cleans_sourc
     assert (tmp_path / "capture/a.fit").stat().st_size == 3000
 
 
+def test_partial_migration_same_disk_honors_target_workspace_quota(service, tmp_path):
+    workspace = default_id(service)
+    target = service.workspaces.register(str(tmp_path / "target"), "Target")
+    from astrophoto.core.config import write_storage_settings
+
+    settings = load_storage_settings(service.root)
+    settings["location_quotas"] = {target["id"]: 4}
+    write_storage_settings(service.root, settings, settings["revision"])
+    source = file_at(tmp_path / "capture" / "frame.fit", b"12345")
+    assert receipt(service, start_import(service, source))["phase"] == "completed"
+
+    preview = service.migrations.preflight({"workspace_id": workspace, "target_workspace_id": target["id"],
+                                           "amount": 0.000000005, "unit": "GB"})
+    assert preview["options"] == []
+
+
+def test_partial_migration_rolls_back_owned_copy_when_source_changes(service, tmp_path, monkeypatch):
+    from astrophoto.storage import migration
+
+    workspace = default_id(service)
+    target = service.workspaces.register(str(tmp_path / "target"), "Target")
+    source = file_at(tmp_path / "capture" / "frame.fit", b"12345")
+    assert receipt(service, start_import(service, source))["phase"] == "completed"
+    asset = service.assets.list()["assets"][0]
+    original = service.assets.resolve_asset(asset["id"])
+    preview = service.migrations.preflight({"workspace_id": workspace, "target_workspace_id": target["id"],
+                                           "amount": 0.000000005, "unit": "GB"})
+    publish = migration.publish_object
+    copied = []
+
+    def change_input_after_copy(staged, destination):
+        publish(staged, destination)
+        copied.append(destination)
+        original.write_bytes(b"changed source")
+
+    monkeypatch.setattr(migration, "publish_object", change_input_after_copy)
+    job = service.migrations.start({"plan_id": preview["plan_id"], "option_id": "exact", "idempotency_key": "changed"})
+    result = receipt(service, job, "migration")
+    assert result["phase"] == "failed" and result["error"]["code"] == "SOURCE_CHANGED"
+    assert len(copied) == 1 and not copied[0].exists()
+    assert service.assets.resolve_asset(asset["id"]).read_bytes() == b"changed source"
+    assert service.workspaces.require(workspace) == Path(service.workspaces.get(workspace).root_path)
+    assert service.workspaces.require(target["id"]) == Path(target["root_path"])
+
+
 @pytest.mark.parametrize("failure", ["INSUFFICIENT_DISK_SPACE", "COPY_VERIFY_FAILED"])
 def test_remove_location_retries_after_second_copy_fails(service, tmp_path, monkeypatch, failure):
     import errno
@@ -765,7 +789,7 @@ def test_remove_location_retries_after_second_copy_fails(service, tmp_path, monk
     target = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     for name in ("first.fit", "second.fit"):
         original = file_at(tmp_path / "capture" / name, name.encode())
-        job = start_import(service, original, key=name, import_mode_override="copy")
+        job = start_import(service, original, key=name)
         assert receipt(service, job)["phase"] == "completed"
     ids = [asset["id"] for asset in service.assets.list()["assets"]]
     paths = [service.assets.resolve_asset(asset_id) for asset_id in ids]
@@ -820,7 +844,7 @@ def test_remove_location_rejects_insufficient_target_quota_on_same_volume(servic
     source = service.workspaces.get(default_id(service))
     target = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     original = file_at(tmp_path / "capture" / "frame.fit", b"12345")
-    assert receipt(service, start_import(service, original, import_mode_override="copy"))["phase"] == "completed"
+    assert receipt(service, start_import(service, original))["phase"] == "completed"
     asset, = service.assets.list()["assets"]
     path = service.assets.resolve_asset(asset["id"])
     assert path.stat().st_dev == Path(target["root_path"]).stat().st_dev
@@ -855,8 +879,7 @@ def test_partial_migration_moves_formal_result_and_required_receipt_together(ser
     with service.db.session(transaction="write") as session:
         session.add(Asset(id=output_id, name=output.name, size_bytes=output.stat().st_size, mtime_ns=output.stat().st_mtime_ns))
         session.flush()
-        session.add(AssetLocation(id=output_id, asset_id=output_id, storage_mode="managed",
-                                  workspace_id=workspace, relative_key=relative_key))
+        session.add(AssetLocation(id=output_id, asset_id=output_id,                                   workspace_id=workspace, relative_key=relative_key))
     target = service.workspaces.register(str(tmp_path / "target"), "Target")
     request = {"workspace_id": workspace, "target_workspace_id": target["id"], "amount": 100, "unit": "%"}
     recorded = read_json(manifest)
@@ -897,7 +920,7 @@ def test_rebind_partial_keeps_available_assets_and_write_access(service, tmp_pat
     workspace = default_id(service)
     for filename in ("present.fit", "missing.fit"):
         source = file_at(tmp_path / "capture" / filename)
-        job = start_import(service, source, key=filename, import_mode_override="copy")
+        job = start_import(service, source, key=filename)
         assert receipt(service, job)["phase"] == "completed"
     rows = {row["name"]: row["id"] for row in service.assets.list()["assets"]}
     missing = service.assets.resolve_asset(rows["missing.fit"])
@@ -916,7 +939,7 @@ def test_rebind_partial_keeps_available_assets_and_write_access(service, tmp_pat
     with pytest.raises(StorageError, match="SOURCE_NOT_FOUND"):
         service.assets.resolve_asset(rows["missing.fit"])
     new_file = file_at(tmp_path / "capture/new.fit")
-    assert receipt(service, start_import(service, new_file, key="new", import_mode_override="copy"))["phase"] == "completed"
+    assert receipt(service, start_import(service, new_file, key="new"))["phase"] == "completed"
     (path / relative_missing).write_bytes(new_file.read_bytes())
     assert service.workspaces.validate(workspace)["status"] == "online"
 
@@ -930,7 +953,7 @@ def test_offline_root_move_restarts_from_new_root_and_protects_old_snapshot(tmp_
     original = roots.open(source, open_storage)
     workspace = default_id(original)
     capture = file_at(tmp_path / "capture/sample.fit")
-    job = start_import(original, capture, import_mode_override="copy")
+    job = start_import(original, capture)
     assert receipt(original, job)["phase"] == "completed"
     asset = original.assets.list()["assets"][0]["id"]
     with pytest.raises(StorageError, match="already open"):
@@ -970,7 +993,7 @@ def test_offline_root_move_can_roll_back_before_new_root_opens(tmp_path):
 
 def test_committed_workspace_cleanup_retries_without_changing_authority(service, tmp_path, monkeypatch):
     original = file_at(tmp_path / "capture/owned.fit")
-    job = start_import(service, original, import_mode_override="copy")
+    job = start_import(service, original)
     assert receipt(service, job)["phase"] == "completed"
     asset_id = service.assets.list()["assets"][0]["id"]
     old = service.assets.resolve_asset(asset_id)
@@ -998,7 +1021,7 @@ def test_committed_workspace_cleanup_retries_without_changing_authority(service,
 def test_close_clears_nonempty_session_cache_and_keeps_managed_assets(tmp_path):
     storage = StorageRuntime.initialize(tmp_path / "data", {}, host_temp=tmp_path / "host-temp")
     reference = file_at(tmp_path / "capture/asset.fit")
-    job = start_import(storage, reference, import_mode_override="copy")
+    job = start_import(storage, reference)
     assert receipt(storage, job)["phase"] == "completed"
     asset = storage.assets.resolve_asset(storage.assets.list()["assets"][0]["id"])
     preview = storage.cache.store("previews", b"preview")
@@ -1051,7 +1074,7 @@ def test_reject_links_unc_and_relative_paths(service, tmp_path):
     assert not list(real.iterdir())
 
 
-def test_reference_on_distinct_windows_volumes(service, tmp_path):
+def test_copy_from_distinct_windows_volumes(service, tmp_path):
     volume = os.environ.get("ASTROPHOTO_TEST_SECOND_VOLUME")
     if not volume:
         pytest.skip("Second local volume unavailable")
@@ -1061,14 +1084,14 @@ def test_reference_on_distinct_windows_volumes(service, tmp_path):
         first = file_at(capture_a / "first.fit", b"from first volume")
         second = file_at(capture_b / "second.ser", b"from second volume")
         assert first.stat().st_dev != second.stat().st_dev
-        operation = service.imports.import_assets({
-            "sources": [str(capture_a), str(capture_b)], "idempotency_key": "cross-volume-reference",
-        })
+        operation = service.imports.import_assets(ImportSubmission(
+            sources=[str(capture_a), str(capture_b)], idempotency_key="cross-volume-reference",
+        ))
         result = receipt(service, operation)
-        assert result["receipt"]["registered"] == 2
-        assert {service.assets.resolve_asset(asset["id"]) for asset in service.assets.list()["assets"]} == {first, second}
+        assert result["receipt"]["copied"] == 2
+        assert {service.assets.resolve_asset(asset["id"]).read_bytes() for asset in service.assets.list()["assets"]} == {first.read_bytes(), second.read_bytes()}
         assert first.read_bytes() == b"from first volume" and second.read_bytes() == b"from second volume"
-        assert not list((service.root / "storage" / "Local" / "objects").iterdir())
+        assert any((service.root / "storage" / "Local" / "objects").iterdir())
 
 
 def test_explicit_wal_failure_has_no_fake_ready(tmp_path):

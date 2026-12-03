@@ -18,7 +18,7 @@ const code = ref('');
 const restart = ref(0);
 const { pending, error, run } = useStorageAction();
 const terminal = ['completed', 'failed', 'cancelled'];
-const receiptFields = ['registered', 'copied', 'skipped', 'failed', 'verification'] as const;
+const receiptFields = ['copied', 'skipped', 'failed', 'verification'] as const;
 
 watch([() => props.job.operation_id, () => props.job.kind, restart], ([operationId, kind], _, onCleanup) => {
   const controller = new AbortController();

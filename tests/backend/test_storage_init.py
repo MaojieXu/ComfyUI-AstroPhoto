@@ -466,8 +466,7 @@ def test_init_cannot_recreate_directory_over_missing_registered_asset(storage):
     with storage.db.session() as session:
         session.add(Asset(id="known", name="known.fit", size_bytes=128, mtime_ns=1))
         session.flush()
-        session.add(AssetLocation(id="managed", asset_id="known", storage_mode="managed",
-                                  workspace_id=workspace_id, relative_key="objects/known.fit"))
+        session.add(AssetLocation(id="managed", asset_id="known",                                   workspace_id=workspace_id, relative_key="objects/known.fit"))
     (initial_root(storage) / "objects").rmdir()
     with pytest.raises(StorageError) as exc:
         storage.ensure_layout()

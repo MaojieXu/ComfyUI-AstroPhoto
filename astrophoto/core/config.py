@@ -74,12 +74,6 @@ def write_json_atomically(path: Path, data: dict, *, replace=True) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
-def validate_mode(value) -> str:
-    if value not in ("reference", "copy"):
-        raise StorageError("INVALID_IMPORT_MODE")
-    return value
-
-
 def validate_limit(value) -> float:
     if type(value) not in (int, float) or not 0 < value <= 100000 or not math.isfinite(value):
         raise StorageError("INVALID_CACHE_LIMIT")
@@ -120,7 +114,6 @@ def load_storage_settings(root: Path) -> dict:
         default_id = settings["workspace"]["default_workspace_id"]
         if str(UUID(default_id)) != default_id:
             raise ValueError("Invalid default workspace ID")
-        validate_mode(settings["imports"]["default_mode"])
         validate_limit(settings["cache"]["max_size_gb"])
         preview_longest_edge(settings)
         canvas_preview(settings)

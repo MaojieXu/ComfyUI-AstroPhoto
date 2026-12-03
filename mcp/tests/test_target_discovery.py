@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sys
 
@@ -293,19 +294,21 @@ def test_import_poll_remains_bound_to_original_host(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
     monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
     live = {8000: "original"}
-    operation = "12345678-1111-4111-8111-111111111111"
-    task = "IMP-12345678"
+    operation = task = None
 
     def respond(request):
+        nonlocal operation, task
         if request.url.port not in live:
             raise httpx.ConnectError("offline", request=request)
         if request.url.path == "/astrophoto/v1/status":
             return httpx.Response(200, json={"extension": {"id": "ComfyUI_AstroPhoto"},
                                              "runtime": {"routes_registered": True}, "data_home": "same-path", "capabilities": {"assets": {"available": True}, "equipment": {"available": True}}, "storage_instance_id": live[request.url.port]})
         if request.url.path == "/astrophoto/v1/library/catalog-import":
+            operation = json.loads(request.content)["operation_id"]
+            task = "IMP-" + operation[:8].upper()
             return httpx.Response(202, json={"operation_id": operation, "task": task})
-        if request.url.path == "/astrophoto/v1/library/catalog-import/" + task:
-            return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "receipt": {"total": 1, "processed": 1, "registered": 1, "copied": 0, "skipped": 0, "failed": 0, "errors": []}})
+        if request.url.path.rsplit("/", 1)[-1] == task:
+            return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "receipt": {"total": 1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": []}})
         return httpx.Response(404, json={})
 
     async def run():

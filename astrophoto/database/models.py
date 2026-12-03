@@ -37,22 +37,10 @@ class AssetLocation(Base):
     __tablename__ = "asset_locations"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     asset_id: Mapped[str] = mapped_column(ForeignKey("assets.id"), index=True)
-    storage_mode: Mapped[str] = mapped_column(String)
-    external_path: Mapped[str | None] = mapped_column(String)
-    external_key: Mapped[str | None] = mapped_column(String, index=True)
-    external_collection_id: Mapped[str | None] = mapped_column(ForeignKey("subframe_collections.id"), index=True)
-    workspace_id: Mapped[str | None] = mapped_column(ForeignKey("storage_locations.id"), index=True)
-    relative_key: Mapped[str | None] = mapped_column(String)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("storage_locations.id"), index=True)
+    relative_key: Mapped[str] = mapped_column(String)
     __table_args__ = (
         UniqueConstraint("workspace_id", "relative_key"),
-        CheckConstraint(
-            "(storage_mode = 'external_reference' AND external_path IS NOT NULL AND external_key IS NOT NULL "
-            "AND external_collection_id IS NULL AND workspace_id IS NULL AND relative_key IS NULL) OR "
-            "(storage_mode = 'external_reference' AND external_path IS NULL AND external_key IS NULL "
-            "AND external_collection_id IS NOT NULL AND workspace_id IS NULL AND relative_key IS NULL) OR "
-            "(storage_mode = 'managed' AND external_path IS NULL AND external_key IS NULL "
-            "AND external_collection_id IS NULL AND workspace_id IS NOT NULL AND relative_key IS NOT NULL)"
-        ),
     )
 
 

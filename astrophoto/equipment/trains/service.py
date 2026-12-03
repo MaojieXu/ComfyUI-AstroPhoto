@@ -1,0 +1,60 @@
+"""Transactional optical train operations."""
+
+from ...core.errors import StorageError
+from ..rules import invalid
+from ..snapshots import ROLES, train_members, validate_train_components
+from . import queries, writes
+from .schemas import CreateTrain, PatchTrain
+
+
+class OpticalTrainService:
+    def __init__(self, db):
+        self.db = db
+
+    def list_trains(self, *, q="", archived="false", after=None, limit=50, status=None, sort=None):
+        with self.db.session(transaction="read") as session:
+            return queries.list_trains(session, q=q, archived=archived, after=after, limit=limit, status=status, sort=sort)
+
+    def get_train(self, train_id):
+        with self.db.session(transaction="read") as session:
+            return queries.describe(session, queries.require(session, train_id), detail=True)
+
+    def create_train(self, body: CreateTrain):
+        values = body.model_dump()
+        with self.db.session(transaction="write") as session:
+            if queries.name_taken(session, body.name):
+                invalid("name", "duplicate")
+            validate_train_components(session, values)
+            train = writes.create(session, values)
+            return queries.describe(session, train, detail=True)
+
+    def update_train(self, train_id, body: PatchTrain):
+        changes = body.model_dump(exclude_unset=True)
+        with self.db.session(transaction="write") as session:
+            train = queries.require(session, train_id)
+            if train.deleted_at_utc:
+                raise StorageError("TRAIN_NOT_FOUND")
+            if train.archived_at_utc:
+                raise StorageError("TRAIN_ARCHIVED")
+            train_members(session, train)
+            previous = {role: getattr(train, role) for role in ROLES}
+            validate_train_components(session, {**previous, **changes}, previous)
+            if "name" in changes and queries.name_taken(session, body.name, excluding=train.id):
+                invalid("name", "duplicate")
+            writes.patch(session, train, changes)
+            return queries.describe(session, train, detail=True)
+
+    def delete_train(self, train_id):
+        with self.db.session(transaction="write") as session:
+            train = queries.require(session, train_id)
+            if train.deleted_at_utc:
+                raise StorageError("TRAIN_NOT_FOUND")
+            writes.remove(session, train)
+
+    def set_archived(self, train_id, archived):
+        with self.db.session(transaction="write") as session:
+            train = queries.require(session, train_id)
+            if train.deleted_at_utc:
+                raise StorageError("TRAIN_NOT_FOUND")
+            writes.set_archived(session, train, archived)
+            return queries.describe(session, train, detail=True)

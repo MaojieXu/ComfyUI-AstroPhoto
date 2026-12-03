@@ -1198,7 +1198,7 @@ def test_preview_worker_start_failure_does_not_leave_unjoinable_worker(storage, 
     bundle.previews.shutdown()
 
 
-def test_current_result_reused_by_queue_and_replaced(storage, bundle, sample, monkeypatch):
+def test_current_result_reused_by_queue_without_replacing_its_output(storage, bundle, sample, monkeypatch):
     from extension.siril import previews
 
     calls = []
@@ -1223,16 +1223,18 @@ def test_current_result_reused_by_queue_and_replaced(storage, bundle, sample, mo
 
     next_params = {**PARAMS, "targetbg": .4}
     second, second_id = service.execute_current(owner, str(sample), next_params, lambda: None)
-    assert second.is_file() and second == first
+    assert second.is_file() and second != first
     scope = storage.root / "runtime/cache/nodes" / owner
-    assert second == scope / "outputs/image/result.fit"
-    assert (scope / "previews/image.png").is_file()
+    assert second == scope / "versions" / second_id / "outputs/image/result.fit"
+    assert (scope / "versions" / second_id / "previews/image.png").is_file()
     assert second_id != first_id and len(calls) == 2
-    downstream, _ = service.execute_current(str(uuid4()), str(second), next_params, lambda: None)
-    np.testing.assert_allclose(fits.getdata(downstream), fits.getdata(second) * .4)
+    downstream, _ = service.execute_current(str(uuid4()), str(first), next_params, lambda: None)
+    np.testing.assert_allclose(fits.getdata(downstream), fits.getdata(sample) * PARAMS["targetbg"] * .4)
 
 
-def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, bundle, sample, monkeypatch):
+@pytest.mark.parametrize("queue_waiting", [False, True])
+def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, bundle, sample, monkeypatch, queue_waiting):
+    from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     from extension.siril import previews
 
@@ -1252,18 +1254,28 @@ def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, 
     owner = str(uuid4())
     service.start(owner, str(sample), PARAMS)
     obsolete = service.current[owner]
-    try:
-        assert started.wait(5)
-        params = {**PARAMS, "targetbg": .4}
-        output, version = service.execute_current(owner, str(sample), params, lambda: None)
-    finally:
-        release.set()
+    waiting = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert started.wait(5)
+            if queue_waiting:
+                queue = pool.submit(service.execute_current, owner, str(sample), PARAMS, waiting.set)
+                assert waiting.wait(5)
+                service.cancel(obsolete.id)
+            params = {**PARAMS, "targetbg": .4}
+            output, version = service.execute_current(owner, str(sample), params, lambda: None)
+        finally:
+            release.set()
+        if queue_waiting:
+            first, first_version = queue.result(5)
+            assert first_version == obsolete.id and first != output
+            np.testing.assert_allclose(fits.getdata(first), fits.getdata(sample) * PARAMS["targetbg"])
     assert obsolete.ready.wait(5)
-    assert obsolete.state == "cancelled"
+    assert obsolete.state == ("ready" if queue_waiting else "cancelled")
     assert service.current_job(owner, str(sample), params).id == version
     scope = storage.root / "runtime/cache/nodes" / owner
-    assert {entry.name for entry in scope.iterdir()} == {"outputs", "previews"}
-    assert output == scope / "outputs/image/result.fit"
+    assert {entry.name for entry in (scope / "versions").iterdir()} == ({version, obsolete.id} if queue_waiting else {version})
+    assert output == scope / "versions" / version / "outputs/image/result.fit"
 
 
 def test_cli_provenance_rejects_changed_or_replaced_input(storage, bundle, sample):
@@ -1483,11 +1495,15 @@ def test_real_cli_immutable_source_and_formal_output(storage, bundle, sample, tm
     revision = load_storage_settings(storage.root)["revision"]
     storage.update_settings(revision, workspace=workspace["id"])
     asset_id = str(uuid4())
+    original_sample = sample
+    relative = f"objects/images/{asset_id}/{sample.name}"
+    sample = storage.workspaces.require(workspace["id"]) / relative
+    sample.parent.mkdir(parents=True)
+    sample.write_bytes(original_sample.read_bytes())
     with storage.db.session() as db:
         db.add(Asset(id=asset_id, name=sample.name, size_bytes=sample.stat().st_size, mtime_ns=sample.stat().st_mtime_ns))
         db.flush()
-        db.add(AssetLocation(id=str(uuid4()), asset_id=asset_id, storage_mode="external_reference",
-                             external_path=str(sample), external_key=os.path.normcase(str(sample))))
+        db.add(AssetLocation(id=str(uuid4()), asset_id=asset_id, workspace_id=workspace["id"], relative_key=relative))
     before = sample.read_bytes()
     job_id = bundle.previews.start(str(uuid4()), asset_id, PARAMS)["job_id"]
     deadline = time.monotonic() + 20
@@ -1511,10 +1527,10 @@ def test_real_cli_immutable_source_and_formal_output(storage, bundle, sample, tm
     assert receipt["workflow_source"] == provenance
     recover_runs(storage)
     assert path.is_file()
-    registered = storage.library.write("assets", {"output_id": result_id})
+    registered = storage.library.collect_output(result_id)
     assert registered["attributes"]["source_asset_id"] == asset_id
     assert registered["attributes"]["node"] == "42" and registered["attributes"]["workflow"] == "astronomy-test"
-    assert storage.library.write("assets", {"output_id": result_id})["id"] == result_id
+    assert storage.library.collect_output(result_id)["id"] == result_id
     assert storage.assets.resolve_asset(result_id) == path
     assert inspect_fits(path)[0].bitpix == -32 and not np.allclose(fits.getdata(path), fits.getdata(sample))
     assert sample.read_bytes() == before and events[0]["state"] == "running"
@@ -1543,9 +1559,10 @@ def test_real_cli_direct_path_and_chained_output(storage, bundle, sample):
     assert not np.allclose(fits.getdata(first_path), fits.getdata(sample))
     assert inspect_fits(downstream)[0].channels == 3
     assert first_path.read_bytes() == first_bytes
-    replacement, _ = service.execute_current(owner, str(sample), {**PARAMS, "targetbg": .4}, lambda: None)
-    assert replacement == first_path and replacement.read_bytes() != first_bytes
-    assert (storage.root / "runtime/cache/nodes" / owner / "previews/image.png").is_file()
+    replacement, version = service.execute_current(owner, str(sample), {**PARAMS, "targetbg": .4}, lambda: None)
+    assert replacement != first_path and replacement.read_bytes() != first_bytes
+    assert first_path.read_bytes() == first_bytes
+    assert (storage.root / "runtime/cache/nodes" / owner / "versions" / version / "previews/image.png").is_file()
     assert sample.read_bytes() == before
 
 
@@ -1597,7 +1614,7 @@ def test_migrate_workspace_with_uncollected_formal_output(storage, tmp_path, par
     assert (new_root / relative).is_file()
     with pytest.raises(StorageError, match="ASSET_NOT_FOUND"):
         storage.assets.resolve_asset(result_id)
-    storage.library.write("assets", {"output_id": result_id})
+    storage.library.collect_output(result_id)
     assert storage.capacity.snapshot(storage.snapshot("test")["workspaces"])[0]["used_bytes"] == size
 
 

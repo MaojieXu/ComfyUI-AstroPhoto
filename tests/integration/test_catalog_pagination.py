@@ -135,8 +135,8 @@ def test_large_calibration_candidate_listing(tmp_path):
                 session.add_all(date_record(key) for key, _ in rows)
                 session.add_all(Asset(id=key, name=f"frame-{index}.fit", size_bytes=7, mtime_ns=0) for key, index in rows)
                 session.flush()
-                session.add_all(AssetLocation(id=key, asset_id=key, storage_mode="external_reference",
-                                              external_path=str(source), external_key=str(source)) for key, _ in rows)
+                session.add_all(AssetLocation(id=key, asset_id=key, workspace_id=storage.initial_workspace_id,
+                                              relative_key=f"objects/masters/{key}/frame.fit") for key, _ in rows)
                 session.add_all(CalibrationMaster(id=key, name=f"Master {index:04}", type="dark_flat" if index % 5 == 0 else "dark",
                                                   gain=200 if index % 2 else 100, created_at_utc="now",
                                                   updated_at_utc="now") for key, index in rows)

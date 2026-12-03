@@ -12,14 +12,12 @@ import DialogHeader from '@comfyorg/design-system/dialog/DialogHeader';
 import DialogOverlay from '@comfyorg/design-system/dialog/DialogOverlay';
 import DialogPortal from '@comfyorg/design-system/dialog/DialogPortal';
 import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
-import RadioGroup from '@comfyorg/design-system/radio-group/RadioGroup';
-import RadioGroupItem from '@comfyorg/design-system/radio-group/RadioGroupItem';
 import { PopoverRoot, PopoverTrigger, TooltipProvider } from 'reka-ui';
 import { ApiError } from '../../api/client';
 import { nativePicker } from '../../api/nativePicker';
 import { notifyHost } from '../../host/notify';
 import { notifyTask } from '../tasks/taskState';
-import { browseDirectory, mutate, type Mode, type Storage, type Workspace } from '../../api/storage';
+import { browseDirectory, mutate, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import StorageError from './StorageError.vue';
@@ -44,7 +42,6 @@ const directories = ref<{ name: string; path: string }[]>([]);
 const dragging = ref<string | null>(null);
 const dragTarget = ref<string | null>(null);
 const addId = useId();
-const modeId = useId();
 const { pending, error, details, run } = useStorageAction();
 const storage = computed(() => props.resource.state === 'ready' ? props.resource.data : undefined);
 const disabled = computed(() => pending.value || !storage.value?.capabilities.write);
@@ -59,7 +56,6 @@ const removalTargets = computed(() => {
   }) ?? [];
 });
 const configuredVolumes = computed(() => storage.value?.volumes?.filter(volume => volume.quota_bytes !== null) ?? []);
-const modes = ['reference', 'copy'] as const;
 const breadcrumbs = computed(() => {
   const current = directoryPath.value;
   if (!current) return [];
@@ -74,18 +70,6 @@ const breadcrumbs = computed(() => {
   }
   return result;
 });
-
-function setImportMode(mode: Mode) {
-  const current = storage.value;
-  if (disabled.value || !current || mode === current.imports.default_mode) return;
-  void run(async signal => {
-    await mutate('/storage/settings', {
-      expected_revision: current.imports.revision,
-      imports: { default_mode: mode },
-    }, signal, 'PATCH');
-    if (!signal.aborted) props.refresh();
-  });
-}
 
 function add() {
   const input = { path: path.value.trim(), name: name.value.trim() };
@@ -175,7 +159,7 @@ async function saveLocation() {
   panelError.value = '';
   await run(async signal => {
     if (quota !== (row.quota_bytes ?? null)) {
-      await mutate('/storage/location-policy', { expected_revision: current.imports.revision,
+      await mutate('/storage/location-policy', { expected_revision: current.settings_revision,
         order: current.workspaces.map(item => item.id), quotas: { ...currentQuotas(), [row.id]: quota } }, signal, 'PUT');
       row.quota_bytes = quota;
       partialSaved.value = true;
@@ -234,7 +218,7 @@ async function updatePolicy(order: Workspace[], quotas: Record<string, number | 
   if (!current || disabled.value) return;
   await run(async signal => {
     await mutate('/storage/location-policy', {
-      expected_revision: current.imports.revision, order: order.map(row => row.id), quotas,
+      expected_revision: current.settings_revision, order: order.map(row => row.id), quotas,
     }, signal, 'PUT');
     if (!signal.aborted) props.refresh();
   });
@@ -302,18 +286,7 @@ function drop(event: DragEvent, target: Workspace) {
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
       {{ t('actions.refresh') }}
     </Button>
-    <section class="ap-storage-group">
-      <fieldset class="ap-storage-radio-group" :disabled="disabled">
-        <legend>{{ t('storage.importMode') }}</legend>
-        <RadioGroup class="flex-col" :model-value="storage.imports.default_mode" :disabled="disabled" :aria-label="t('storage.importMode')">
-          <label v-for="mode in modes" :key="mode" :for="modeId + '-' + mode">
-            <RadioGroupItem :id="modeId + '-' + mode" class="ap-native-button p-0" :value="mode" :disabled="disabled" @select.prevent="setImportMode(mode)" />
-            <span>{{ t('storage.' + mode) }}<small>{{ t('storage.' + mode + 'Help') }}</small></span>
-          </label>
-        </RadioGroup>
-      </fieldset>
-    </section>
-    <section class="ap-storage-group">
+    <section class="ap-storage-group ap-storage-first-group">
       <div class="ap-storage-group-heading">
         <h3>{{ t('storage.workspaces') }}</h3>
         <Button type="button" class="ap-native-button ap-workspace-add" variant="secondary" size="md" :aria-expanded="adding" :aria-controls="addId"

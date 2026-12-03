@@ -105,8 +105,6 @@ def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
 
 @pytest.mark.parametrize("point", ["before_submit", "after_rejection"])
 def test_unscheduled_import_receipt_survives_abrupt_process_exit(tmp_path, point):
-    from types import SimpleNamespace
-    from astrophoto.api.library import catalog_import_status
     from astrophoto.storage.data_root import DataRoots
 
     root = tmp_path / "data"
@@ -115,8 +113,7 @@ def test_unscheduled_import_receipt_survives_abrupt_process_exit(tmp_path, point
     script = r'''
 import json, os, sys
 from pathlib import Path
-from types import SimpleNamespace
-from astrophoto.api.library import direct_catalog_import
+from astrophoto.assets.imports.schemas import ImageImport
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.data_root import DataRoots
 from astrophoto.storage.runtime import StorageRuntime
@@ -129,8 +126,7 @@ def fail(operation_id):
     raise RuntimeError("injected scheduler failure")
 service.operations.submit = fail
 try:
-    direct_catalog_import(service, None, SimpleNamespace(headers={"X-AstroPhoto-Agent": "1"}),
-                          {"sources": [source], "catalog": {"kind": "image_result", "name": "Sample"}})
+    service.imports.import_catalog([source], ImageImport(kind="image_result", name="Sample"))
 except StorageError as error:
     assert error.code == "IMPORT_SCHEDULING_FAILED"
     print(json.dumps(error.details), flush=True)
@@ -143,12 +139,11 @@ raise AssertionError("scheduling failure was not reported")
     receipt = json.loads(result.stdout)
     storage = DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
     try:
-        request = SimpleNamespace(headers={"X-AstroPhoto-Agent": "1"}, match_info={"id": receipt["task"]})
-        status = catalog_import_status(storage, None, request, None)
+        status = storage.imports.catalog_status(receipt["task"])
         assert status["operation_id"] == receipt["operation_id"]
         assert status["phase"] == "cancelled" and status["error"]["code"] == "IMPORT_SESSION_ENDED"
         assert source.read_bytes() == b"isolated synthetic input"
-        assert storage.library.list("assets", {})["items"] == []
+        assert storage.library.list_assets({})["items"] == []
     finally:
         storage.close()
 

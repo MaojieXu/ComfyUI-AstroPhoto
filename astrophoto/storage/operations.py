@@ -19,6 +19,13 @@ from .paths import checked_path
 logger = logging.getLogger(__name__)
 
 
+def write_operation(session, operation_id, **changes):
+    """Persist a job transition in the transaction owned by its caller."""
+    row = session.get(StorageOperation, operation_id)
+    for key, value in changes.items():
+        setattr(row, key, value)
+
+
 class Operations:
     def __init__(self, runtime):
         self.runtime = runtime
@@ -39,19 +46,24 @@ class Operations:
                 raise StorageError("IDEMPOTENCY_CONFLICT")
             return operation
 
-    def create(self, kind, key, request, plan, *, short_task=False):
+    def create(self, kind, key, request, plan, *, short_task=False, operation_id=None):
         with self.db.session(transaction="write") as session:
             if session.scalar(select(func.count()).select_from(StorageOperation).where(
                 StorageOperation.phase.not_in(TERMINAL)
             )) >= 16:
                 raise StorageError("STORAGE_BUSY")
-            for _ in range(32):
-                operation_id = str(uuid4())
+            if operation_id is not None:
                 task = "IMP-" + operation_id.replace("-", "")[:8].upper()
-                if not short_task or session.get(LibraryRecord, task) is None:
-                    break
+                if session.get(StorageOperation, operation_id) is not None or (short_task and session.get(LibraryRecord, task) is not None):
+                    raise StorageError("IDEMPOTENCY_CONFLICT")
             else:
-                raise StorageError("STORAGE_BUSY")
+                for _ in range(32):
+                    operation_id = str(uuid4())
+                    task = "IMP-" + operation_id.replace("-", "")[:8].upper()
+                    if not short_task or session.get(LibraryRecord, task) is None:
+                        break
+                else:
+                    raise StorageError("STORAGE_BUSY")
             operation = StorageOperation(id=operation_id, kind=kind, key=key, phase="queued",
                                          request=request, plan=plan, receipt={}, created_ns=time_ns())
             session.add(operation)
@@ -92,7 +104,6 @@ class Operations:
         if kind == "migration" and row.phase in {"failed", "cancelled"} and "target_workspace_id" not in row.plan:
             receipt["target_cleanup_available"] = "files" in row.plan
         return {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
-                "effective_import_mode": row.plan.get("effective_import_mode"),
                 "workspace_id": row.plan.get("workspace_id"), "receipt": receipt,
                 "cancel_requested": row.cancel_requested, "error": {"code": row.error} if row.error else None}
 
@@ -150,14 +161,12 @@ class Operations:
                 if job["copied"] < job["total"]:
                     receipt["errors"] = [{"entry": offset + 1, "code": code} for offset, code, _, _ in errors]
                 results.append({"operation_id": task.id, "kind": "import", "phase": task.phase,
-                                "effective_import_mode": "copy", "error": None, "receipt": receipt})
+                                "error": None, "receipt": receipt})
         return results
 
     def advance(self, operation_id, **changes):
         with self.db.session() as session:
-            row = session.get(StorageOperation, operation_id)
-            for key, value in changes.items():
-                setattr(row, key, value)
+            write_operation(session, operation_id, **changes)
 
     def cancel(self, operation_id, kind):
         row = self.get(operation_id, kind)

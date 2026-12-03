@@ -1,0 +1,88 @@
+"""Mutations to file registrations in the caller's transaction."""
+
+from sqlalchemy import delete, select
+
+from ...database.library_models import AssetAttributes, FormalOutput
+from ...database.models import Asset, AssetLocation
+from ..catalog.writes import register_output_image, remove_file_catalog, remove_master_bindings, touch_dates
+from ..projects.writes import unlink_resources
+
+
+def insert_asset(session, asset_id, name, size_bytes, mtime_ns):
+    record = Asset(id=asset_id, name=name, size_bytes=size_bytes, mtime_ns=mtime_ns)
+    session.add(record)
+    session.flush()
+    return record
+
+
+def insert_location(session, asset_id, *, location_id=None, **placement):
+    session.add(AssetLocation(id=location_id or asset_id, asset_id=asset_id, **placement))
+
+
+def add_attributes(session, asset_id, values):
+    session.add(AssetAttributes(asset_id=asset_id, attributes=values))
+
+
+def set_attributes(session, asset_id, row, values, *, reclassified_image=None):
+    if row is None:
+        add_attributes(session, asset_id, values)
+    else:
+        row.attributes = values
+        row.revision += 1
+    if reclassified_image is not None:
+        reclassified_image.revision += 1
+        touch_dates(session, reclassified_image.id)
+    session.flush()
+
+
+def detach_equipment(session, equipment_id):
+    for row in session.scalars(select(AssetAttributes)):
+        changes = {}
+        if row.attributes.get("camera_id") == equipment_id:
+            changes["camera_id"] = None
+        ids = row.attributes.get("equipment_ids") or []
+        if equipment_id in ids:
+            changes["equipment_ids"] = [item for item in ids if item != equipment_id]
+        if changes:
+            row.attributes = {**row.attributes, **changes}
+            row.revision += 1
+
+
+def remove_assets(session, record_ids, removed_collection_id=None):
+    if not record_ids and removed_collection_id is None:
+        return
+    # Keep each statement within SQLite's parameter limit.
+    batches = [record_ids[index:index + 500] for index in range(0, len(record_ids), 500)]
+    for batch in batches:
+        remove_master_bindings(session, batch)
+        unlink_resources(session, ("video", "image_result"), batch)
+    removed_ids = set(record_ids)
+    for attrs in session.scalars(select(AssetAttributes)):
+        if attrs.asset_id in removed_ids:
+            continue
+        removed = {field: None for field in ("source_asset_id", "calibration_source_asset_id")
+                   if isinstance(value := attrs.attributes.get(field), str) and value in removed_ids}
+        if removed_collection_id and attrs.attributes.get("source_collection_id") == removed_collection_id:
+            removed["source_collection_id"] = None
+        if removed:
+            attrs.attributes = {**attrs.attributes, **removed}
+            attrs.revision += 1
+    for batch in batches:
+        remove_file_catalog(session, batch)
+        session.execute(delete(FormalOutput).where(FormalOutput.id.in_(batch)))
+        session.execute(delete(AssetLocation).where(AssetLocation.asset_id.in_(batch)))
+        session.execute(delete(Asset).where(Asset.id.in_(batch)))
+
+
+def register_outputs(session, workspace_id, records):
+    session.add_all([
+        FormalOutput(id=output_id, workspace_id=workspace_id, relative_key=relative_key,
+                     source_id=source_id, provenance=provenance)
+        for output_id, relative_key, source_id, provenance in records
+    ])
+
+
+def register_image_result(session, record, attributes):
+    register_output_image(session, record.id, record.name, attributes.get("notes"))
+    add_attributes(session, record.id, attributes)
+    session.flush()

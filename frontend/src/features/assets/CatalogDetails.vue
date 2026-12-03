@@ -25,7 +25,7 @@ const actionMenu = ref(false);
 const editor = ref<InstanceType<typeof CatalogEditor>>();
 const error = shallowRef<unknown>();
 const busy = ref(false);
-type Location = { id: string; file_name?: string | null; external_path?: string | null; relative_path?: string | null; workspace_id?: string | null };
+type Location = { id: string; file_name?: string | null; relative_path?: string | null; workspace_id?: string | null };
 type EquipmentSnapshot = { id: string; name: string; equipment_type: string; product_name?: string | null };
 type RecordData = Location & { name: string; asset_type: 'subframe_collection' | 'video' | 'master_frame' | 'image_result'; revision?: number; equipment_train_id?: string | null; filter_id?: string | null; notes?: string | null; frame_type?: string; calibration_state?: string;
   filter_state?: string; filter_snapshot?: { name?: string; product_name?: string | null } | null;
@@ -89,7 +89,6 @@ function fileSize(size: number) {
   return (size / 1024 ** 3).toFixed(2) + ' GiB';
 }
 function filePath(location: Location, workspaces: { id: string; root_path: string }[]) {
-  if (location.external_path) return location.external_path;
   const root = workspaces.find(row => row.id === location.workspace_id)?.root_path;
   if (!root || !location.relative_path) return empty.value;
   const separator = root.includes('\\') ? '\\' : '/';

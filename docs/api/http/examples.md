@@ -16,9 +16,9 @@
 {"equipment_type":"camera","name":"Example camera","product_name":"Fixture"}
 ```
 
-## 宿主路径引用导入
+## 宿主路径复制导入
 
-1. 查询 `GET /astrophoto/v1/storage`，确认默认导入模式为 `reference`，读取 `imports.revision`。
+1. 查询 `GET /astrophoto/v1/storage`，读取 `settings_revision`。
 2. `POST /astrophoto/v1/assets/import/preview` 发送下例，并记录 `preview_id`。
 3. 对 `POST /astrophoto/v1/assets/import` 重用同样的参数，再加入返回的 `preview_id` 与本次专用的 `idempotency_key`。保存任务 ID 并轮询 `GET /astrophoto/v1/assets/imports/{id}`。
 4. 收到完成回执后，查询 `GET /astrophoto/v1/catalog/image_result?exact_name=Example%20image`，核对登记与原件仍可读。
@@ -33,6 +33,6 @@
 
 ## 浏览器复制与恢复
 
-Copy 模式下先 `POST /library/direct-imports/preview` 校验清单，再以返回的 `preview_id` 和唯一幂等键创建直传作业。按作业的条目 ID 逐个 PUT 文件原始字节。刷新后查询作业，保留已复制的条目，只重新选择和上传待传原文件。实际用例同时核对目标副本及原始文件内容。
+先 `POST /library/direct-imports/preview` 校验清单，再以返回的 `preview_id` 和唯一幂等键创建直传作业。按作业的条目 ID 逐个 PUT 文件原始字节。刷新后查询作业，保留已复制的条目，只重新选择和上传待传原文件。实际用例同时核对目标副本及原始文件内容。
 
-[设备请求测试](../../../tests/integration/test_equipment_api.py) · [项目及引用导入测试](../../../tests/integration/test_photography_library.py) · [浏览器直传测试](../../../tests/integration/test_direct_import.py)
+[设备请求测试](../../../tests/integration/test_equipment_api.py) · [项目及导入测试](../../../tests/integration/test_photography_library.py) · [浏览器直传测试](../../../tests/integration/test_direct_import.py)

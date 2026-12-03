@@ -33,20 +33,20 @@ OPTICAL = {"filter_state": "unknown", "filter_id": None, "equipment_train_id": N
 
 @pytest.mark.parametrize("changes", [
     {"id": "../other"}, {"collection_id": OTHER_CATALOG_ID}, {"file_name": ""},
-    {"size_bytes": True}, {"size_bytes": -1}, {"storage_mode": "unknown"}, {"file_path": "relative.fit"},
+    {"size_bytes": True}, {"size_bytes": -1}, {"file_path": "relative.fit"},
 ])
 def test_subframe_response_rejects_invalid_identity_and_fields(changes):
     from fastmcp.exceptions import ToolError
 
     row = {"id": OTHER_CATALOG_ID, "collection_id": CATALOG_ID, "file_name": "frame.fit",
-           "size_bytes": 3, "storage_mode": "external_reference", "file_path": "/data/frame.fit"}
+           "size_bytes": 3, "file_path": "/data/frame.fit"}
     with pytest.raises(ToolError, match="INVALID_RESPONSE"):
         subframe_path({**row, **changes}, CATALOG_ID)
 
 
 def test_subframe_response_preserves_explicit_unavailable_path():
     row = {"id": OTHER_CATALOG_ID, "collection_id": CATALOG_ID, "file_name": "frame.fit",
-           "size_bytes": 3, "storage_mode": "managed", "file_path": None}
+           "size_bytes": 3, "file_path": None}
     assert subframe_path(row, CATALOG_ID) is None
 
 
@@ -211,10 +211,10 @@ def test_catalog_cursor_rejects_deep_json_and_preserves_internal_errors(monkeypa
 
 def test_catalog_path_uses_backend_resolved_path_only():
     assert path_of({"file_path": "/workspace/objects/a.fit", "relative_path": "objects/a.fit"}) == "/workspace/objects/a.fit"
-    assert path_of({"file_path": "C:\\data\\a.fit", "external_path": "C:\\data\\a.fit"}) == "C:\\data\\a.fit"
+    assert path_of({"file_path": "C:\\data\\a.fit"}) == "C:\\data\\a.fit"
     assert path_of({"file_path": "\\\\server\\share\\a.fit"}) == "\\\\server\\share\\a.fit"
     assert path_of({"file_path": None, "relative_path": "objects/a.fit"}) is None
-    assert path_of({"external_path": "/unverified/a.fit"}) is None
+    assert path_of({"relative_path": "unverified/a.fit"}) is None
 
 
 @pytest.mark.parametrize("path", ["objects/a.fit", "", 123, ["a.fit"]])
@@ -420,7 +420,7 @@ def test_import_status_rejects_operation_for_a_different_task():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("field,value", [("registered", "1"), ("copied", None),
+@pytest.mark.parametrize("field,value", [("total", "1"), ("copied", None),
                                           ("failed", -1), ("skipped", True)])
 def test_in_progress_import_rejects_invalid_counts(field, value):
     from fastmcp.exceptions import ToolError
@@ -536,7 +536,7 @@ def test_import_status_reports_binding_failure_as_partial():
     operation = "12345678-1234-4123-8123-123456789abc"
     def handler(_request):
         return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "receipt": {
-            "total": 1, "processed": 1, "registered": 1, "copied": 0, "skipped": 0, "failed": 0, "errors": [],
+            "total": 1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": [],
             "binding_error": {"code": "MASTER_NOT_FOUND", "details": {"private": "secret"}},
         }})
 
@@ -551,9 +551,9 @@ def test_import_status_reports_binding_failure_as_partial():
 
 @pytest.mark.parametrize("receipt", [
     {},
-    {"total": 1, "processed": 1, "registered": True, "copied": 0, "skipped": 0, "failed": 0},
-    {"total": 2, "processed": 1, "registered": 1, "copied": 0, "skipped": 0, "failed": 0},
-    {"total": 1, "processed": 1, "registered": 0, "copied": 0, "skipped": 0, "failed": 0},
+    {"total": 1, "processed": 1, "copied": True, "skipped": 0, "failed": 0},
+    {"total": 2, "processed": 1, "copied": 1, "skipped": 0, "failed": 0},
+    {"total": 1, "processed": 1, "copied": 0, "skipped": 0, "failed": 0},
 ])
 def test_import_status_rejects_incomplete_completed_counts(receipt):
     from fastmcp.exceptions import ToolError
@@ -575,7 +575,7 @@ def test_import_status_rejects_inconsistent_completed_errors(errors):
     from astrophoto_mcp.api.host import HostHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
-    receipt = {"total": 1, "processed": 1, "registered": 0, "copied": 0, "skipped": 0, "failed": 1, "errors": errors}
+    receipt = {"total": 1, "processed": 1, "copied": 0, "skipped": 0, "failed": 1, "errors": errors}
     async def run():
         api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
             "operation_id": operation, "phase": "completed", "receipt": receipt,

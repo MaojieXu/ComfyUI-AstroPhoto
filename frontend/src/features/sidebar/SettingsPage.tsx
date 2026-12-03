@@ -111,7 +111,7 @@ export const SettingsPage = defineComponent(
                                 <>
                                     <StoragePage resource={storage} refresh={refreshStorage} />
                                     <EnvironmentPage
-                                        settingsRevision={storage.state === 'ready' ? storage.data.imports.revision : undefined}
+                                        settingsRevision={storage.state === 'ready' ? storage.data.settings_revision : undefined}
                                         onSaved={refreshStorage}
                                     />
                                 </>

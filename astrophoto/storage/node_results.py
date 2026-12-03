@@ -113,6 +113,27 @@ class NodeResults:
             self.store.check_active(self.scope)
             return self._publish(staging, files=files, names=("previews",))
 
+    def publish_version(self, staging: Path, version: str):
+        """Install a complete result whose path stays valid until its owner releases it."""
+        with self.store.lock:
+            self.store.check_active(self.scope)
+            staging = checked_path(staging)
+            if staging.parent != self.root or not staging.name.startswith("working-"):
+                raise StorageError("INVALID_STORAGE_PATH")
+            destination = safe_join_workspace(self.root, f"versions/{version}")
+            destination.parent.mkdir(exist_ok=True)
+            if destination.exists():
+                raise StorageError("OBJECT_CONFLICT")
+            prepared = safe_join_workspace(staging, "version")
+            retry_windows_file_operation(lambda: prepared.rename(destination))
+            return destination
+
+    def discard_version(self, version: str):
+        with self.store.lock:
+            path = safe_join_workspace(self.root, f"versions/{version}")
+            if path.is_dir():
+                rmtree(path)
+
     def _publish(self, staging: Path, *, files=(), folders=(), names):
         staging = checked_path(staging)
         if staging.parent != self.root or not staging.name.startswith("working-"):
@@ -153,7 +174,7 @@ class NodeResults:
             logger.warning("Could not clean retired node results %s", retired, exc_info=True)
 
     def clear(self):
-        for name in RESULT_DIRECTORIES:
+        for name in (*RESULT_DIRECTORIES, "versions"):
             path = checked_path(self.root / name)
             if path.is_dir():
                 rmtree(path)

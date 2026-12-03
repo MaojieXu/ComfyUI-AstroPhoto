@@ -1,24 +1,8 @@
-"""Validate metadata."""
+"""Canonical identifiers and names shared by catalog domain operations."""
 
-import math
-from datetime import datetime
 from uuid import UUID
 
 from ..core.errors import StorageError
-
-ENUMS = {
-    "file_kind": {"image", "video", "other", "unknown"},
-    "usage": {"light", "dark", "flat", "bias", "dark_flat", "other", "unknown"},
-    "role": {"raw", "calibration_master", "master_frame", "processed"},
-    "calibration_method": {"bias", "dark_flat"},
-    "calibration_state": {"uncalibrated", "calibrated", "unknown", "not_applicable"},
-    "stage": {"raw", "preprocessed", "registered", "stacked", "mosaiced", "postprocessed", "finished", "unknown"},
-}
-ID_FIELDS = {"camera_id", "optical_train_id", "source_asset_id", "source_collection_id", "calibration_source_asset_id"}
-NUMBERS = {"exposure", "iso", "gain", "offset", "temperature", "fwhm", "snr", "order"}
-TEXT = {"target", "target_type", "captured_at", "notes", "filter", "band", "binning", "panel", "channel",
-        "region", "batch", "workflow", "node", "readout_mode"}
-METADATA = set(ENUMS) | ID_FIELDS | NUMBERS | TEXT | {"equipment_ids"}
 
 
 def identifier(value):
@@ -43,38 +27,3 @@ def identifiers(value):
     if len(set(checked)) != len(checked):
         raise StorageError("INVALID_REQUEST")
     return checked
-
-
-def properties(value):
-    if not isinstance(value, dict) or value.keys() - METADATA:
-        raise StorageError("INVALID_REQUEST")
-    result = {}
-    for key, item in value.items():
-        if item is None:
-            result[key] = None
-        elif key in ENUMS:
-            if not isinstance(item, str) or item not in ENUMS[key]:
-                raise StorageError("INVALID_REQUEST")
-            result[key] = item
-        elif key in ID_FIELDS:
-            result[key] = identifier(item)
-        elif key in NUMBERS:
-            try:
-                finite = type(item) in (int, float) and math.isfinite(item)
-            except OverflowError:
-                finite = False
-            if not finite:
-                raise StorageError("INVALID_REQUEST")
-            if key in {"exposure", "iso", "fwhm", "snr"} and item < 0:
-                raise StorageError("INVALID_REQUEST")
-            result[key] = item
-        elif key == "equipment_ids":
-            result[key] = identifiers(item)
-        else:
-            result[key] = label(item, 4000 if key == "notes" else 256)
-            if key == "captured_at":
-                try:
-                    datetime.fromisoformat(result[key])
-                except ValueError as exc:
-                    raise StorageError("INVALID_REQUEST") from exc
-    return result

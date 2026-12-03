@@ -1,72 +1,73 @@
 import pytest
-from types import SimpleNamespace
+from pydantic import TypeAdapter, ValidationError
 
-from astrophoto.api.catalog import filter_listing, filtered_page
-from astrophoto.assets.library import PhotographyLibrary, page_limit
+from astrophoto.assets.catalog.queries import filter_listing
+from astrophoto.assets.catalog.schemas import CatalogQuery, DirectoryRequest, MembersQuery, ResourcePatch, ResourcePath
+from astrophoto.assets.library.queries import matches
+from astrophoto.assets.pagination import PageLimit
 from astrophoto.core.errors import StorageError
 from astrophoto.api.storage import update_location_policy
-from astrophoto.assets.library_rules import properties
-
-
-def test_project_descendants_keep_hierarchical_order_and_parent_paths(monkeypatch):
-    from astrophoto.assets import projects
-
-    rows = [SimpleNamespace(id="b", name="Beta", name_key="beta", parent_id=None),
-            SimpleNamespace(id="child", name="Child", name_key="child", parent_id="a"),
-            SimpleNamespace(id="a", name="Alpha", name_key="alpha", parent_id=None)]
-    monkeypatch.setattr(projects, "describe", lambda _session, row: {"id": row.id})
-    assert projects.descendant_entries(None, rows, None, "/") == [
-        {"id": "a", "parent_path": ""},
-        {"id": "child", "parent_path": "/Alpha"},
-        {"id": "b", "parent_path": ""},
-    ]
-    assert projects.descendant_entries(None, [rows[1]], "a", "/Alpha/") == [
-        {"id": "child", "parent_path": "/Alpha"},
-    ]
+from astrophoto.assets.library.schemas import AssetProperties
 
 
 @pytest.mark.parametrize("value", ["bad", "0", "101", None])
 def test_page_limit_reports_invalid_input_at_parsing_boundary(value):
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        page_limit({"limit": value})
+    with pytest.raises(ValidationError):
+        TypeAdapter(PageLimit).validate_python(value)
 
 
 def test_page_limit_preserves_endpoint_defaults():
-    assert page_limit({}) == 100
-    assert page_limit({}, default=50) == 50
-    assert page_limit({"limit": "1"}) == 1
+    assert CatalogQuery().limit == 100
+    assert MembersQuery().limit == 50
+    assert MembersQuery(limit="1").limit == 1
 
 
 @pytest.mark.parametrize("value", ["", "name", "newest"])
 def test_catalog_rejects_unknown_sort_even_with_no_rows(value):
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        filtered_page([], {"sort": value})
-    assert filtered_page([], {})["items"] == []
+    with pytest.raises(ValidationError):
+        CatalogQuery(sort=value)
 
 
 def test_numeric_catalog_filter_reports_invalid_input_at_parsing_boundary():
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        filter_listing([], "subframe_collection", {"exposure_seconds": "not-a-number"})
-    assert filter_listing([{"exposure_seconds": 1.5}], "subframe_collection", {"exposure_seconds": "1.5"}) == [
+    with pytest.raises(ValidationError):
+        CatalogQuery(exposure_seconds="not-a-number")
+    filters = CatalogQuery(exposure_seconds="1.5").model_dump(exclude_unset=True)
+    assert filter_listing([{"exposure_seconds": 1.5}], "subframe_collection", filters) == [
         {"exposure_seconds": 1.5}
     ]
 
 
 @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1e999"])
 def test_numeric_catalog_filter_rejects_nonfinite_values_even_for_an_empty_result(value):
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        filter_listing([], "subframe_collection", {"exposure_seconds": value})
+    with pytest.raises(ValidationError):
+        CatalogQuery(exposure_seconds=value)
 
 
 def test_library_matches_parsed_numeric_and_unknown_filters():
-    assert PhotographyLibrary._matches(1.5, 1.5)
-    assert not PhotographyLibrary._matches(1.5, "unknown")
-    assert PhotographyLibrary._matches(None, "unknown")
+    assert matches(1.5, 1.5)
+    assert not matches(1.5, "unknown")
+    assert matches(None, "unknown")
+
+
+def test_catalog_patch_accepts_only_fields_for_the_url_resource():
+    resource_id = "00000000-0000-0000-0000-000000000001"
+    adapter = TypeAdapter(ResourcePatch)
+    path = ResourcePath(resource="subframe_collection", id=resource_id)
+    assert adapter.validate_python({"frame_type": "bias"}, context={"path": path}).frame_type == "bias"
+    path = ResourcePath(resource="video", id=resource_id)
+    with pytest.raises(ValidationError):
+        adapter.validate_python({"frame_type": "bias"}, context={"path": path})
+
+
+@pytest.mark.parametrize("path", [None, True, ["folder"]])
+def test_directory_source_preserves_invalid_storage_path_error(path):
+    with pytest.raises(StorageError, match="INVALID_STORAGE_PATH"):
+        DirectoryRequest(path=path)
 
 
 def test_oversized_numeric_metadata_is_an_input_error():
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        properties({"exposure": 10 ** 400})
+    with pytest.raises(ValidationError):
+        AssetProperties(exposure=10 ** 400)
 
 
 @pytest.mark.parametrize("item", [{}, [], None, 123])

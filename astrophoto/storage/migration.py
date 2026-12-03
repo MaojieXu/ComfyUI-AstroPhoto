@@ -24,8 +24,8 @@ from .paths import checked_path, safe_join_workspace, volume_identity
 
 MIGRATION_MARKER = ".astrophoto-migration.json"
 logger = logging.getLogger(__name__)
-REMOVAL_REPLAN_ERRORS = {"SOURCE_CHANGED", "SOURCE_NOT_FOUND", "COPY_VERIFY_FAILED", "OBJECT_CONFLICT",
-                         "MIGRATION_PLAN_STALE", "INVALID_STORAGE_PATH"}
+MIGRATION_REPLAN_ERRORS = {"SOURCE_CHANGED", "SOURCE_NOT_FOUND", "COPY_VERIFY_FAILED", "OBJECT_CONFLICT",
+                           "MIGRATION_PLAN_STALE", "INVALID_STORAGE_PATH"}
 
 
 def _publication_record(staging, group, member):
@@ -278,7 +278,8 @@ class WorkspaceMigrationService:
             raise StorageError("INVALID_REQUEST")
         plan = frozen["plan"]
         if "target_workspace_id" in plan:
-            plan = {**plan, "groups": [group for group in plan["groups"] if group["id"] in option["groups"]]}
+            selected = (group for group in plan["groups"] if group["id"] in option["groups"])
+            plan = {**plan, "groups": [{**group, "journal_index": index} for index, group in enumerate(selected)]}
         self._verify_frozen(plan, confirm=True)
         return plan
 
@@ -324,8 +325,9 @@ class WorkspaceMigrationService:
         return 0 if volume_identity(source) == volume_identity(target if target.exists() else target.parent) else total
 
     def _check_capacity(self, source, target, total, *, managed=None):
-        return self.capacity.check(target, total, managed=self._managed_delta(
-            source, target, total if managed is None else managed))
+        owned = total if managed is None else managed
+        return self.capacity.check(target, total, managed=self._managed_delta(source, target, owned),
+                                   location_managed=owned)
 
     def preflight(self, payload):
         workspace = payload["workspace_id"]
@@ -504,10 +506,10 @@ class WorkspaceMigrationService:
                 try:
                     receipt = self._publish_removal(operation, source, target)
                 except StorageError as exc:
-                    if exc.code not in REMOVAL_REPLAN_ERRORS:
+                    if exc.code not in MIGRATION_REPLAN_ERRORS:
                         raise
                     try:
-                        self._clear_removal_records(operation.id, plan, rollback=True)
+                        self._clear_group_records(operation.id, plan, plan["groups"], rollback=True)
                     except (StorageError, OSError, ValueError):
                         # A user may have replaced a target path or its journal.
                         # Release the workspaces and leave unverifiable copies in
@@ -520,7 +522,7 @@ class WorkspaceMigrationService:
             if receipt["cleanup_remaining"]:
                 self.ops.advance(operation.id, receipt=receipt, error="SOURCE_CLEANUP_PENDING")
                 return
-            self._clear_removal_records(operation.id, plan, rollback=False)
+            self._clear_group_records(operation.id, plan, plan["groups"], rollback=False)
             with self.registry.lock(), self.db.session(transaction="write") as session:
                 self.registry.unregister_empty(session, workspace, operation.request["expected_revision"],
                                                target=destination, operation=operation.id)
@@ -547,12 +549,7 @@ class WorkspaceMigrationService:
                 self.capacity.recheck(reservation, target, 0, managed, location_managed=total)
                 for group in plan["groups"]:
                     self._bind_group(session, group, workspace, destination)
-                # Keep a source file if an external reference points to it.
-                from ..assets.service import external_file
-
-                external = {os.path.normcase(str(external_file(session, row))) for row in session.scalars(
-                    select(AssetLocation).where(AssetLocation.storage_mode == "external_reference"))}
-                cleanup = [key for key in plan["files"] if os.path.normcase(str(safe_join_workspace(source, key))) not in external]
+                cleanup = list(plan["files"])
                 receipt = {"groups": groups, "cleanup_remaining": cleanup, "completed_bytes": total,
                            "source_path": str(source), "target_path": str(target)}
                 job = session.get(StorageOperation, operation.id)
@@ -584,19 +581,38 @@ class WorkspaceMigrationService:
                 self._finish_partial(operation_id, receipt)
                 return
             pending = plan["groups"][receipt["processed"]:]
+            if self.ops.get(operation_id).cancel_requested:
+                self._stop_partial(operation_id, plan, receipt)
+                return
             physical = sum(plan["files"][key][0] for group in pending for key in group["members"]
                            if not safe_join_workspace(target, key).exists())
-            managed = self._managed_delta(source, target, sum(group["bytes"] for group in pending))
-            with self.capacity.reserve(target, physical, managed=managed) as reservation:
+            owned = sum(group["bytes"] for group in pending)
+            managed = self._managed_delta(source, target, owned)
+            with self.capacity.reserve(target, physical, managed=managed, location_managed=owned) as reservation:
                 for group in pending:
-                    if self.ops.get(operation_id).cancel_requested and operation.phase != "publishing":
-                        self._finish_partial(operation_id, receipt, cancelled=True)
+                    if self.ops.get(operation_id).cancel_requested:
+                        self._stop_partial(operation_id, plan, receipt)
                         return
-                    receipt = self._copy_group(operation_id, plan, group, receipt, source, target, reservation)
+                    try:
+                        receipt = self._copy_group(operation_id, plan, group, receipt, source, target, reservation)
+                    except StorageError as exc:
+                        if exc.code not in MIGRATION_REPLAN_ERRORS:
+                            raise
+                        self._stop_partial(operation_id, plan, receipt, failure=exc.code)
+                        return
                     receipt = self._clean_partial(source, target, plan, receipt)
                     self.ops.advance(operation_id, receipt=receipt)
-                    operation = self.ops.get(operation_id)
             self._finish_partial(operation_id, receipt)
+
+    def _stop_partial(self, operation_id, plan, receipt, *, failure=None):
+        pending = plan["groups"][receipt["processed"]:]
+        try:
+            self._clear_group_records(operation_id, plan, pending, rollback=True)
+        except (StorageError, OSError, ValueError):
+            logger.warning("Could not roll back unpublished migration groups for %s", operation_id, exc_info=True)
+            self.ops.advance(operation_id, phase="failed", receipt=receipt, error="RECOVERY_REQUIRED")
+            return
+        self._finish_partial(operation_id, receipt, stopped=failure or "OPERATION_CANCELLED")
 
     def _copy_group(self, operation_id, plan, group, receipt, source, target, reservation):
         workspace, destination = plan["workspace_id"], plan["target_workspace_id"]
@@ -608,11 +624,11 @@ class WorkspaceMigrationService:
                   "cleanup_remaining": [*receipt["cleanup_remaining"], *group["members"]]}
         managed = self._managed_delta(source, target, group["bytes"])
         with self.capacity.lock, self.db.session() as session:
-            self.capacity.recheck(reservation, target, 0, managed)
+            self.capacity.recheck(reservation, target, 0, managed, location_managed=group["bytes"])
             self._bind_group(session, group, workspace, destination)
             job = session.get(StorageOperation, operation_id)
             job.phase, job.receipt = "copying", result
-        self.capacity.committed(reservation, managed)
+        self.capacity.committed(reservation, group["bytes"])
         return result
 
     def _publish_group(self, operation_id, plan, group, source, target, reservation):
@@ -634,8 +650,8 @@ class WorkspaceMigrationService:
                 expected_result = json.dumps(updated, ensure_ascii=False, allow_nan=False).encode("utf-8")
             else:
                 expected_result = None
-            record = _publication_record(staging, group, index) if plan.get("remove_workspace") else None
-            if record is not None and new.exists():
+            record = _publication_record(staging, group, index)
+            if new.exists():
                 if not record.exists() or read_json(record).get("identity") != _file_identity(new):
                     raise StorageError("OBJECT_CONFLICT")
             if not new.exists():
@@ -649,12 +665,11 @@ class WorkspaceMigrationService:
                 created_directory = None
                 if not new.parent.exists():
                     new.parent.mkdir(parents=True)
-                    if record is not None and key.startswith("objects/"):
+                    if key.startswith("objects/"):
                         created_directory = _directory_identity(new.parent)
-                if record is not None:
-                    digest = original_hash if expected_result is None else hashlib.sha256(expected_result).hexdigest()
-                    write_json_atomically(record, {"identity": _file_identity(part), "sha256": digest,
-                                                   "created_directory": created_directory})
+                digest = original_hash if expected_result is None else hashlib.sha256(expected_result).hexdigest()
+                write_json_atomically(record, {"identity": _file_identity(part), "sha256": digest,
+                                               "created_directory": created_directory})
                 publish_object(part, new)
                 self.capacity.materialized(reservation, expected[0])
             new_hash = file_hash(new, lambda: None)
@@ -665,7 +680,7 @@ class WorkspaceMigrationService:
             hashes[key] = [original_hash, new_hash]
         return {"id": group["id"], "workspace_id": destination, "files": hashes, "bytes": group["bytes"]}
 
-    def _clear_removal_records(self, operation_id, plan, *, rollback):
+    def _clear_group_records(self, operation_id, plan, groups, *, rollback):
         target = Path(plan["target"])
         staging = safe_join_workspace(target, f".staging/{operation_id}")
         owner = {"instance_id": self.registry.instance_id, "operation_id": operation_id,
@@ -673,7 +688,7 @@ class WorkspaceMigrationService:
         if not marker_matches(staging, MIGRATION_MARKER, owner):
             return
         directories = {}
-        for group in plan["groups"]:
+        for group in groups:
             for index, key in enumerate(group["members"]):
                 record = _publication_record(staging, group, index)
                 if record.exists():
@@ -746,12 +761,13 @@ class WorkspaceMigrationService:
             (staging / MIGRATION_MARKER).unlink()
             staging.rmdir()
 
-    def _finish_partial(self, operation_id, receipt, *, cancelled=False):
-        self._remove_group_staging(operation_id, self.ops.get(operation_id).plan)
-        phase = "cancelled" if cancelled or receipt.get("stopped_early") else "completed"
-        error = "OPERATION_CANCELLED" if phase == "cancelled" else None
+    def _finish_partial(self, operation_id, receipt, *, stopped=None):
+        plan = self.ops.get(operation_id).plan
+        self._clear_group_records(operation_id, plan, plan["groups"][:receipt["processed"]], rollback=False)
+        error = stopped or receipt.get("stopped_with_error")
+        phase = "cancelled" if error == "OPERATION_CANCELLED" else "failed" if error else "completed"
         if receipt["cleanup_remaining"]:
-            receipt = {**receipt, "stopped_early": phase == "cancelled"}
+            receipt = {**receipt, "stopped_with_error": error}
             phase, error = "committed", "SOURCE_CLEANUP_PENDING"
         self.ops.advance(operation_id, phase=phase, receipt=receipt, error=error)
 

@@ -18,7 +18,7 @@ import { app, tabs } from '../host';
 const api = '/astrophoto/v1';
 const storage = {
   status: 'ready', data_root: { path: 'C:/fixture', source: 'default' }, database: { assets: 'ready' },
-  imports: { default_mode: 'reference', revision: 1 }, default_workspace_id: 'workspace',
+  settings_revision: 1, default_workspace_id: 'workspace',
   workspaces: [{ id: 'workspace', name: 'Local', root_path: 'C:/fixture/workspace', status: 'online',
     enabled: true, revision: 0, is_default: true, free_bytes: 100 }],
   cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },

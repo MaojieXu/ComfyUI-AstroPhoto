@@ -1,4 +1,3 @@
-import os
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,17 +15,20 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
     runtime = runtime_type.initialize(tmp_path / "node-data", {})
     asset_node, collection_node = extension.module.SOURCE_NODES[:2]
     asset_node.runtime = collection_node.runtime = SimpleNamespace(storage=runtime, trusted_local=True)
-    paths = [tmp_path / "first.ser", tmp_path / "second.ser"]
+    workspace = runtime.initial_workspace_id
+    root = runtime.workspaces.require(workspace)
+    paths = [root / "objects/images/first/first.ser", root / "objects/images/second/second.ser"]
     ids = [str(uuid4()), str(uuid4())]
     try:
         with runtime.db.session() as db:
             for path, asset_id in zip(paths, ids, strict=True):
+                path.parent.mkdir(parents=True)
                 path.write_bytes(b"test bytes, not decoded by AstroPhoto")
                 db.add(models.Asset(id=asset_id, name=path.name, size_bytes=path.stat().st_size,
                                     mtime_ns=path.stat().st_mtime_ns))
                 db.flush()
-                db.add(models.AssetLocation(id=asset_id, asset_id=asset_id, storage_mode="external_reference",
-                                            external_path=str(path), external_key=os.path.normcase(str(path))))
+                db.add(models.AssetLocation(id=asset_id, asset_id=asset_id, workspace_id=workspace,
+                                            relative_key=path.relative_to(root).as_posix()))
         assert asset_node.execute(ids[0]).result == (str(paths[0]),)
         folder = tmp_path / "frames"
         folder.mkdir()
@@ -34,11 +36,15 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
         group_id = str(uuid4())
         with runtime.db.session() as db:
             db.add(catalog.SubframeCollection(
-                id=group_id, name="Referenced frames", external_folder=str(folder),
+                id=group_id, name="Managed frames",
                 frame_type="light", calibration_state="unknown",
                 created_at_utc="2026-11-28T00:00:00Z", updated_at_utc="2026-11-28T00:00:00Z",
             ))
-        assert collection_node.execute(group_id).result == (str(folder),)
+            db.flush()
+            managed_folder = root / "objects/subframes/frames"
+            managed_folder.mkdir(parents=True)
+            db.add(catalog.CollectionDirectory(workspace_id=workspace, relative_key="objects/subframes/frames", collection_id=group_id))
+        assert collection_node.execute(group_id).result == (str(managed_folder),)
         assert asset_node.execute(str(paths[0])).result == (str(paths[0]),)
         paths[0].unlink()
         with pytest.raises(errors.StorageError, match="SOURCE_NOT_FOUND"):

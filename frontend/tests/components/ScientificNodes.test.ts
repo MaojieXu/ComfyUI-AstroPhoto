@@ -61,7 +61,7 @@ test('calibration output labels retain their purpose when input changes', () => 
     getInputLink: (index: number) => index === 0 ? {} : null,
     setDirtyCanvas: vi.fn() } as unknown as HostNode;
   updateBadPixelOutputLabels(node, 'zh');
-  expect(outputs.map(output => output.label)).toEqual(['校准结果 · 文件路径', '校准结果 · 文件夹路径（未使用）']);
+  expect(outputs.map(output => output.label)).toEqual(['校准结果 · 文件路径', '校准结果 · 文件夹路径（不可用）']);
 });
 
 async function mountStretch(channels: number, deferCandidate = false, staleFormal = false, command = stretch, upstream?: object, missingImage = false) {

@@ -29,21 +29,10 @@ let project;
 let registered;
 let copied;
 let settings;
-let changedMode = false;
 let verifiedIsolation = false;
 const copyName = 'test-browser-copy-' + randomUUID() + '.ser';
 const syntheticVideo = Buffer.from('AstroPhoto browser Copy verification bytes');
 
-async function setMode(default_mode) {
-  const current = await api('/storage');
-  assert.ok(current.ok(), await current.text());
-  const { imports } = await current.json();
-  if (imports.default_mode === default_mode) return;
-  const result = await api('/storage/settings', {
-    method: 'PATCH', data: { expected_revision: imports.revision, imports: { default_mode } },
-  });
-  assert.ok(result.ok(), await result.text());
-}
 async function record(kind, name) {
   const response = await api('/catalog/' + kind + '?q=' + encodeURIComponent(name));
   assert.ok(response.ok(), await response.text());
@@ -62,24 +51,21 @@ try {
   settings = await storage.json();
   assert.equal(resolve(settings.data_root.path), resolve(root));
   verifiedIsolation = true;
-  changedMode = true;
-  await setMode('reference');
-
-  await page.route('**/astrophoto/v1/storage/native-picker', route => route.fulfill({
-    json: { status: 'selected', path: source },
-  }));
   await page.goto(host.href);
   await page.waitForFunction(() => window.comfyAPI?.app?.app?.extensionManager?.getSidebarTabs?.()
     .some(tab => tab.id === 'astrophoto.sidebar'));
   await openSidebar();
   await button('Import Assets').click();
+  const sourceChooser = page.waitForEvent('filechooser');
   await button(/^Image Result/).click();
-  const name = 'Reference ' + randomUUID();
+  await (await sourceChooser).setFiles(source);
+  const name = 'Imported ' + randomUUID();
   await library.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
   await button('Import').click();
-  await library.getByText('Registered 1', { exact: true }).waitFor();
+  await library.getByText('Imported 1 of 1 files', { exact: true }).waitFor();
   registered = await record('image_result', name);
-  assert.equal(registered.external_path, source);
+  assert.notEqual(resolve(registered.file_path), resolve(source));
+  assert.deepEqual(await readFile(registered.file_path), await readFile(source));
   await button('Back').click();
 
   await tab('Projects').click();
@@ -105,9 +91,6 @@ try {
   assert.ok(linked.ok(), await linked.text());
   assert.equal((await linked.json()).resource.id, registered.id);
 
-  await setMode('copy');
-  await page.reload();
-  await openSidebar();
   await tab('All Assets').click();
   await button('Import Assets').click();
   const chooser = page.waitForEvent('filechooser');
@@ -116,11 +99,10 @@ try {
   await button('Import').click();
   await library.getByText('Imported 1 of 1 files', { exact: true }).waitFor();
   copied = await record('video', copyName);
-  assert.equal(copied.storage_mode, 'managed');
   const workspace = settings.workspaces.find(row => row.id === copied.workspace_id);
   assert.deepEqual(await readFile(resolve(workspace.root_path, copied.relative_path)), syntheticVideo);
   assert.deepEqual(errors, []);
-  console.log('PASS reference, copy and project reference on the isolated host');
+  console.log('PASS copied imports and project references on the isolated host');
 } finally {
   try {
     if (verifiedIsolation) {
@@ -136,12 +118,6 @@ try {
         const details = await api('/library/assets/' + asset.id);
         assert.ok(details.ok(), await details.text());
         await details.json();
-        if (asset.storage_mode === 'managed') {
-          const deleted = await api('/library/assets/' + asset.id + '/delete-file', {
-            method: 'POST', data: {},
-          });
-          assert.ok(deleted.ok(), await deleted.text());
-        }
         const removed = await api('/library/assets/' + asset.id, { method: 'DELETE', data: {} });
         assert.ok(removed.ok(), await removed.text());
       }
@@ -150,8 +126,6 @@ try {
       assert.equal(after.mtimeMs, initial.mtimeMs);
     }
   } finally {
-    try {
-      if (changedMode) await setMode(settings.imports.default_mode);
-    } finally { await browser.close(); }
+    await browser.close();
   }
 }

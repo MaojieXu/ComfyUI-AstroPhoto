@@ -7,8 +7,7 @@ export type Document = { id: string; revision: number };
 export type Asset = Document & {
   name: string;
   size_bytes: number;
-  storage_mode: 'external_reference' | 'managed';
-  workspace_id: string | null;
+  workspace_id: string;
   available: boolean;
   attributes: Attributes;
   import_group_id?: string | null;
@@ -58,8 +57,7 @@ const attributes = (value: unknown) => isRecord(value) && Object.values(value).e
   nullableString(entry) || ids(entry) || (typeof entry === 'number' && Number.isFinite(entry)));
 const validators: Record<DocumentKind, (value: Record<string, unknown>) => boolean> = {
   assets: row => typeof row.name === 'string' && typeof row.size_bytes === 'number' &&
-    (row.storage_mode === 'external_reference' || row.storage_mode === 'managed') &&
-    nullableString(row.workspace_id) && typeof row.available === 'boolean' && attributes(row.attributes),
+    typeof row.workspace_id === 'string' && typeof row.available === 'boolean' && attributes(row.attributes),
   'import-groups': row => typeof row.name === 'string' && Number.isSafeInteger(row.count) &&
     Array.isArray(row.workspaces) && row.workspaces.every(entry => isRecord(entry) &&
       typeof entry.id === 'string' && typeof entry.name === 'string' && Number.isSafeInteger(entry.count)),
@@ -139,13 +137,3 @@ export type ImportPreview = {
   workspace_id?: string | null;
   skipped?: number; errors?: { entry: number; code: string }[];
 };
-export async function previewImport(fields: Record<string, unknown>, signal: AbortSignal): Promise<ImportPreview> {
-  const data = await requestJson(base + '/assets/import/preview', 'POST', fields, signal, 60000);
-  if (!isRecord(data) || typeof data.file_count !== 'number' || typeof data.failed !== 'number' ||
-    typeof data.size_bytes !== 'number' || typeof data.preview_id !== 'string') throw new ApiError('schema');
-  return data as ImportPreview;
-}
-
-export async function relocateReference(id: string, newPath: string, signal: AbortSignal) {
-  await requestJson(`${base}/assets/${encodeURIComponent(id)}/relocate`, 'POST', { new_path: newPath }, signal);
-}

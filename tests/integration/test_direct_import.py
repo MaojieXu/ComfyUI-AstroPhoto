@@ -11,7 +11,8 @@ from aiohttp.test_utils import TestClient, TestServer
 from sqlalchemy import select
 
 from astrophoto.api.routes import BASE, register_routes
-from astrophoto.assets.direct_import import JOB
+from astrophoto.assets.direct_imports.queries import ENTRY, JOB, PREVIEW
+from astrophoto.assets.direct_imports.schemas import PreviewRequest, UploadPath, UploadQuery
 from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
@@ -30,20 +31,23 @@ def host(tmp_path):
     initialize_storage_runtime(runtime)
     assert runtime.storage is not None, runtime.storage_error
     runtime.trusted_local = True
-    runtime.storage.update_settings(0, imports="copy")
     yield runtime
     runtime.storage.close()
 
 
 def payload(storage, files, **extra):
-    return {"settings_revision": storage.snapshot("test")["imports"]["revision"],
+    return {"settings_revision": storage.snapshot("test")["settings_revision"],
             "files": files, "attributes": {"role": "raw"}, **extra}
+
+
+def manifest(storage, files, **extra):
+    return PreviewRequest.model_validate(payload(storage, files, **extra))
 
 
 def test_subframe_direct_import_uses_one_folder(host):
     files = [{"name": "one.fit", "size_bytes": 3}, {"name": "two.fit", "size_bytes": 3}]
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, files))
+    preview = service.preview(manifest(host.storage, files))
     assert preview["file_count"] == 2
     job = service.start(preview["preview_id"], str(uuid4()))
     for entry in job["entries"]:
@@ -54,7 +58,7 @@ def test_subframe_direct_import_uses_one_folder(host):
     assert len({p.parent for p in paths}) == 1
     assert {p.name for p in paths} == {"one.fit", "two.fit"}
     with pytest.raises(StorageError, match="one workspace"):
-        service.preview(payload(host.storage, files, parallel=True))
+        service.preview(manifest(host.storage, files, parallel=True))
 
 
 @pytest.mark.parametrize("purpose", [{}, {"master_type": None}])
@@ -62,10 +66,10 @@ def test_direct_master_import_persists_unknown_purpose(host, purpose):
     from astrophoto.database.library_models import AssetAttributes
 
     service = host.storage.direct_imports
-    body = {"settings_revision": host.storage.snapshot("test")["imports"]["revision"],
+    body = {"settings_revision": host.storage.snapshot("test")["settings_revision"],
             "files": [{"name": "master.fit", "size_bytes": 3}],
             "catalog": {"kind": "image_result", "asset_type": "master_frame", "name": "Master", **purpose}}
-    preview = service.preview(body)
+    preview = service.preview(PreviewRequest.model_validate(body))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     assert service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
@@ -77,10 +81,10 @@ def test_direct_master_import_persists_unknown_purpose(host, purpose):
 
 
 def test_stage_cleanup_failure_preserves_original_error_and_recoverable_marker(host, monkeypatch, caplog):
-    from astrophoto.assets import direct_import
+    from astrophoto.assets.direct_imports import service as direct_import
 
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
 
@@ -103,13 +107,13 @@ def test_stage_cleanup_failure_preserves_original_error_and_recoverable_marker(h
 
 
 def test_stage_state_cleanup_failure_preserves_original_error_and_retries(host, monkeypatch, caplog):
-    from astrophoto.assets import direct_import
+    from astrophoto.assets.direct_imports import queries
 
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
-    get_entry = direct_import.get_entry
+    get_entry = queries.entry
     fault = {"armed": False}
 
     def read_failure(_size):
@@ -123,7 +127,7 @@ def test_stage_state_cleanup_failure_preserves_original_error_and_retries(host, 
         return get_entry(*args)
 
     with monkeypatch.context() as patch:
-        patch.setattr(direct_import, "get_entry", fail_cleanup_state)
+        patch.setattr(queries, "entry", fail_cleanup_state)
         with pytest.raises(StorageError, match="SOURCE_CHANGED"):
             service.put(job["id"], entry["id"], 3, read_failure)
     with host.storage.db.session(transaction="read") as session:
@@ -135,7 +139,7 @@ def test_stage_state_cleanup_failure_preserves_original_error_and_retries(host, 
 
 def test_recording_upload_failure_cannot_replace_original_error(host, monkeypatch, caplog):
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
 
@@ -151,10 +155,10 @@ def test_recording_upload_failure_cannot_replace_original_error(host, monkeypatc
 
 
 def test_rejected_publication_cleanup_failure_preserves_error_and_retry(host, monkeypatch, caplog):
-    from astrophoto.assets import direct_import
+    from astrophoto.assets.direct_imports import service as direct_import
 
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
 
@@ -180,7 +184,7 @@ def test_staged_directory_cleanup_failure_preserves_original_error(host, monkeyp
     from pathlib import Path
 
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(host.storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     remove_directory = Path.rmdir
@@ -214,7 +218,7 @@ def test_staged_file_identity_commit_receipt_failure_preserves_bytes(host, monke
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_session = storage.db.session
@@ -266,7 +270,7 @@ def test_staged_file_identity_rollback_cleans_unregistered_bytes(host, monkeypat
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_session = storage.db.session
@@ -297,7 +301,7 @@ def test_publish_commit_error_does_not_delete_published_file(host, monkeypatch, 
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_session = storage.db.session
@@ -334,7 +338,7 @@ def test_http_publish_commit_error_preserves_queryable_completed_result(host, mo
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_session = storage.db.session
@@ -380,7 +384,7 @@ def test_directory_intent_commit_receipt_failure_preserves_retry(host, monkeypat
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_session = storage.db.session
@@ -431,7 +435,7 @@ def test_directory_intent_rollback_cleans_unregistered_staging(host, monkeypatch
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_session = storage.db.session
@@ -484,6 +488,10 @@ def test_manifest_and_direct_upload_routes(host):
             entries = job["entries"]
             assert "workspaces" not in job
             assert {entry["workspace_id"] for entry in entries} == {host.storage.initial_workspace_id}
+            rejected = await client.put(PATH + f"/{job['id']}/files/{entries[0]['id']}?extra=1",
+                                        data=b"fits", headers=BROWSER)
+            assert rejected.status == 422
+            assert (await rejected.json())["error"]["code"] == "INVALID_REQUEST"
             for frame in (entries[1], entries[0], entries[1]):
                 put = await client.put(PATH + f"/{job['id']}/files/{frame['id']}", data=b"fits", headers=BROWSER)
                 assert put.status == 200, await put.text()
@@ -497,7 +505,7 @@ def test_manifest_and_direct_upload_routes(host):
                 links = list(session.scalars(select(AssetImportFrame)))
                 assert {link.group_id for link in links} == {job["group_id"]}
                 assert {link.frame_index for link in links} == {0, 1}
-            assert host.storage.library.get("assets", entries[0]["id"])["name"] == manifest["files"][0]["name"]
+            assert host.storage.library.get_asset(entries[0]["id"])["name"] == manifest["files"][0]["name"]
             groups = await client.get(BASE + "/library/import-groups", headers=BROWSER)
             group, = (await groups.json())["items"]
             assert group["id"] == job["group_id"] and group["count"] == 2
@@ -518,13 +526,54 @@ def test_manifest_and_direct_upload_routes(host):
     asyncio.run(run())
 
 
+def test_upload_contract_validates_manifest_before_creating_a_job(host):
+    async def run():
+        table = web.RouteTableDef()
+        register_routes(table, host)
+        app = web.Application()
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as client:
+            row = {"name": "one.fit", "size_bytes": 3}
+            request = payload(host.storage, [row])
+            for changes, status, code in (
+                ({"files": []}, 422, "INVALID_SOURCES"),
+                ({"files": [], "unexpected": True}, 422, "INVALID_REQUEST"),
+                ({"files": [{**row, "size_bytes": True}]}, 422, "INVALID_REQUEST"),
+                ({"files": [{**row, "last_modified_ms": None}]}, 422, "INVALID_REQUEST"),
+                ({"files": [{**row, "extra": 4}]}, 422, "INVALID_REQUEST"),
+                ({"settings_revision": "1"}, 409, "REVISION_CONFLICT"),
+                ({"workspace_ids": [host.storage.initial_workspace_id]}, 422, "INVALID_REQUEST"),
+            ):
+                response = await client.post(PATH + "/preview", json={**request, **changes}, headers=BROWSER)
+                assert response.status == status
+                assert (await response.json())["error"]["code"] == code
+            response = await client.post(PATH + "/preview", json={"files": []}, headers=BROWSER)
+            assert response.status == 422
+            assert (await response.json())["error"]["code"] == "INVALID_REQUEST"
+            response = await client.post(PATH + "/preview", json=request, headers={**BROWSER, "Authorization": "test"})
+            assert response.status == 403
+            assert (await response.json())["error"]["code"] == "UNAUTHORIZED_LIBRARY_OPERATION"
+            response = await client.post(PATH + "/preview", json=request, headers=BROWSER)
+            assert response.status == 200
+            plan = await response.json()
+            assert "calibration" not in plan
+            response = await client.post(PATH, json={"preview_id": plan["preview_id"], "idempotency_key": ""}, headers=BROWSER)
+            assert response.status == 422
+            assert (await response.json())["error"]["code"] == "INVALID_IDEMPOTENCY_KEY"
+            response = await client.get(PATH + "/" + plan["preview_id"], headers=BROWSER)
+            assert response.status == 404
+            assert (await response.json())["error"]["code"] == "OPERATION_NOT_FOUND"
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("replace_directory", [False, True])
 def test_restart_after_direct_import_directory_publication(host, monkeypatch, replace_directory):
-    from astrophoto.assets import direct_import
+    from astrophoto.assets.direct_imports import service as direct_import
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     with monkeypatch.context() as patch:
@@ -565,7 +614,7 @@ def test_restart_after_direct_import_directory_publication(host, monkeypatch, re
 
 def test_retry_only_failed_frame_and_recover_after_publish(host, monkeypatch):
     service = host.storage.direct_imports
-    preview = service.preview(payload(host.storage, [
+    preview = service.preview(manifest(host.storage, [
         {"name": "Light.fit", "size_bytes": 3}, {"name": "Light2.fit", "size_bytes": 3},
     ]))
     job = service.start(preview["preview_id"], str(uuid4()))
@@ -599,7 +648,7 @@ def test_retry_only_failed_frame_and_recover_after_publish(host, monkeypatch):
 def test_paused_failure_releases_location_and_preserves_cancelled_errors(host, tmp_path):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     with pytest.raises(StorageError, match="SOURCE_CHANGED"):
@@ -622,7 +671,7 @@ def test_paused_failure_releases_location_and_preserves_cancelled_errors(host, t
 def test_missing_publication_checkpoint_restages_from_the_browser(host):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     with storage.db.session() as session:
@@ -640,7 +689,7 @@ def test_missing_publication_checkpoint_restages_from_the_browser(host):
 def test_rejected_publication_releases_owned_bytes(host, monkeypatch, component, method, code):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     root = storage.workspaces.require(entry["workspace_id"])
@@ -665,7 +714,7 @@ def test_rejected_publication_releases_owned_bytes(host, monkeypatch, component,
 def test_path_conflicts_release_stage_without_touching_other_assets(host, registered):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     root = storage.workspaces.require(entry["workspace_id"])
@@ -676,8 +725,7 @@ def test_path_conflicts_release_stage_without_touching_other_assets(host, regist
             other_id = str(uuid4())
             session.add(Asset(id=other_id, name="other.fit", size_bytes=3, mtime_ns=0))
             session.flush()
-            session.add(AssetLocation(id=other_id, asset_id=other_id, storage_mode="managed",
-                                      workspace_id=entry["workspace_id"], relative_key=key))
+            session.add(AssetLocation(id=other_id, asset_id=other_id,                                       workspace_id=entry["workspace_id"], relative_key=key))
     destination = root / key
     if not registered:
         destination.parent.mkdir(parents=True)
@@ -698,7 +746,7 @@ def test_path_conflicts_release_stage_without_touching_other_assets(host, regist
 def test_direct_import_recovery_does_not_hide_internal_error(host, monkeypatch):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{'name': 'interrupted.fit', 'size_bytes': 10}]))
+    preview = service.preview(manifest(storage, [{'name': 'interrupted.fit', 'size_bytes': 10}]))
     job = service.start(preview['preview_id'], str(uuid4()))
     entry = job['entries'][0]
     with storage.db.session(transaction='write') as session:
@@ -718,7 +766,7 @@ def test_direct_import_recovery_does_not_hide_internal_error(host, monkeypatch):
 def test_direct_import_recovery_records_unavailable_workspace(host, monkeypatch):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{'name': 'interrupted.fit', 'size_bytes': 10}]))
+    preview = service.preview(manifest(storage, [{'name': 'interrupted.fit', 'size_bytes': 10}]))
     job = service.start(preview['preview_id'], str(uuid4()))
     entry = job['entries'][0]
     with storage.db.session(transaction='write') as session:
@@ -736,7 +784,7 @@ def test_direct_import_recovery_records_unavailable_workspace(host, monkeypatch)
 def test_direct_import_cancel_recovery_preserves_unfinished_state_on_internal_error(host, monkeypatch):
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{'name': 'cancel.fit', 'size_bytes': 3}]))
+    preview = service.preview(manifest(storage, [{'name': 'cancel.fit', 'size_bytes': 3}]))
     job = service.start(preview['preview_id'], str(uuid4()))
     entry = job['entries'][0]
     with storage.db.session(transaction='write') as session:
@@ -756,12 +804,15 @@ def test_direct_import_cancel_recovery_preserves_unfinished_state_on_internal_er
     assert error.value.code == 'INTERNAL_STORAGE_ERROR'
 
 
-def test_startup_reconciles_partial_stage_and_interrupted_cancel(host):
+@pytest.mark.parametrize("already_cancelled", [False, True])
+def test_startup_reconciles_partial_stage_and_interrupted_cancel(host, already_cancelled):
+    from astrophoto.assets.direct_imports.service import identity
+
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "interrupted.fit", "size_bytes": 10}]))
+    preview = service.preview(manifest(storage, [{"name": "interrupted.fit", "size_bytes": 10}]))
     interrupted = service.start(preview["preview_id"], str(uuid4()))
-    preview = service.preview(payload(storage, [{"name": "cancelled.fit", "size_bytes": 10}]))
+    preview = service.preview(manifest(storage, [{"name": "cancelled.fit", "size_bytes": 10}]))
     cancelling = service.start(preview["preview_id"], str(uuid4()))
     root = storage.workspaces.require(interrupted["entries"][0]["workspace_id"])
     with storage.db.session() as session:
@@ -769,9 +820,13 @@ def test_startup_reconciles_partial_stage_and_interrupted_cancel(host):
             entry_id = job["entries"][0]["id"]
             row = session.get(LibraryRecord, entry_id)
             row.data = {**row.data, "writing": True}
-            (root / ".staging" / f"direct-{entry_id}.part").write_bytes(b"ab")
+            stage = root / ".staging" / f"direct-{entry_id}.part"
+            stage.write_bytes(b"ab" if job is interrupted else b"1234567890")
+            if job is cancelling and already_cancelled:
+                row.data = {**row.data, "publish_stat": identity(stage)}
         row = session.get(LibraryRecord, cancelling["id"])
-        row.data = {**row.data, "cancel_requested": True}
+        row.data = {**row.data, "cancel_requested": True,
+                    "phase": "cancelled" if already_cancelled else "importing"}
     storage.close()
     restored = StorageRuntime.initialize(storage.root, {})
     try:
@@ -797,7 +852,7 @@ def test_parallel_writes_and_reassignment_keep_order(host, tmp_path, monkeypatch
                        parallel=True, workspace_ids=[first, second])
     manifest["attributes"] = {}
     service = storage.direct_imports
-    preview = service.preview(manifest)
+    preview = service.preview(PreviewRequest.model_validate(manifest))
     assert len(preview["workspaces"]) == 2
     job = service.start(preview["preview_id"], str(uuid4()))
     a, b, c, d = job["entries"]
@@ -825,12 +880,12 @@ def test_parallel_writes_and_reassignment_keep_order(host, tmp_path, monkeypatch
 def test_cancel_releases_a_stalled_browser_stream(host):
     from types import SimpleNamespace
 
-    from astrophoto.api.direct_import import put_file
+    from astrophoto.assets.direct_imports.routes import put_file
 
     async def run():
         storage = host.storage
         service = storage.direct_imports
-        preview = service.preview(payload(storage, [{"name": "stalled.fit", "size_bytes": 3}]))
+        preview = service.preview(manifest(storage, [{"name": "stalled.fit", "size_bytes": 3}]))
         job = service.start(preview["preview_id"], str(uuid4()))
         entry = job["entries"][0]
         waiting = asyncio.Event()
@@ -838,9 +893,9 @@ def test_cancel_releases_a_stalled_browser_stream(host):
         async def read(_size):
             waiting.set()
             await asyncio.Event().wait()
-        request = SimpleNamespace(query={}, headers=BROWSER, match_info={"id": job["id"], "entry_id": entry["id"]},
-                                  content_length=3, content=SimpleNamespace(read=read))
-        uploading = asyncio.create_task(put_file(storage, request))
+        call = SimpleNamespace(path=UploadPath(id=job["id"], entry_id=entry["id"]), query=UploadQuery())
+        request = SimpleNamespace(content_length=3, content=SimpleNamespace(read=read))
+        uploading = asyncio.create_task(put_file(storage, call, request))
         await asyncio.wait_for(waiting.wait(), timeout=10)
         stopped = await asyncio.wait_for(asyncio.to_thread(service.cancel, job["id"]), timeout=8)
         assert stopped["phase"] == "cancelled" and not stopped["copied"]
@@ -855,24 +910,24 @@ def test_cancel_releases_a_stalled_browser_stream(host):
 def test_abandoned_browser_stream_pauses_and_releases_staging(host, monkeypatch):
     from types import SimpleNamespace
 
-    from astrophoto.api import direct_import
+    from astrophoto.assets.direct_imports import routes as direct_import
 
     monkeypatch.setattr(direct_import, "BODY_IDLE_TIMEOUT", 0.01)
 
     async def run():
         storage = host.storage
         service = storage.direct_imports
-        preview = service.preview(payload(storage, [{"name": "stalled.fit", "size_bytes": 3}]))
+        preview = service.preview(manifest(storage, [{"name": "stalled.fit", "size_bytes": 3}]))
         job = service.start(preview["preview_id"], str(uuid4()))
         entry = job["entries"][0]
 
         async def read(_size):
             await asyncio.Event().wait()
 
-        request = SimpleNamespace(query={}, headers=BROWSER, match_info={"id": job["id"], "entry_id": entry["id"]},
-                                  content_length=3, content=SimpleNamespace(read=read))
+        call = SimpleNamespace(path=UploadPath(id=job["id"], entry_id=entry["id"]), query=UploadQuery())
+        request = SimpleNamespace(content_length=3, content=SimpleNamespace(read=read))
         with pytest.raises(StorageError, match="SOURCE_UNREADABLE"):
-            await asyncio.wait_for(direct_import.put_file(storage, request), timeout=5)
+            await asyncio.wait_for(direct_import.put_file(storage, call, request), timeout=5)
         task = service.status(job["id"])
         assert task["phase"] == "paused" and task["failed"] == 1
         root = storage.workspaces.require(entry["workspace_id"])
@@ -886,12 +941,12 @@ def test_cancel_finishes_after_its_location_was_removed(host, monkeypatch):
 
     from sqlalchemy import delete
 
-    from astrophoto.assets import direct_import as direct_import_module
+    from astrophoto.assets.direct_imports import service as direct_import_module
     from astrophoto.database.models import StorageLocation
 
     storage = host.storage
     service = storage.direct_imports
-    preview = service.preview(payload(storage, [{"name": "frame.fit", "size_bytes": 3}]))
+    preview = service.preview(manifest(storage, [{"name": "frame.fit", "size_bytes": 3}]))
     job = service.start(preview["preview_id"], str(uuid4()))
     entry = job["entries"][0]
     original_publish = direct_import_module.publish_object
@@ -919,7 +974,7 @@ def test_preview_expiry_and_revision_conflict_leave_no_job(host):
     """TC-118: both invalidation paths reject before creating a job or asset."""
     service = host.storage.direct_imports
     files = [{"name": "frame.fit", "size_bytes": 3}]
-    preview = service.preview(payload(host.storage, files))
+    preview = service.preview(manifest(host.storage, files))
     with host.storage.db.session(transaction="write") as session:
         row = session.get(LibraryRecord, preview["preview_id"])
         row.data = {**row.data, "expires": 0.0}
@@ -927,8 +982,8 @@ def test_preview_expiry_and_revision_conflict_leave_no_job(host):
         service.start(preview["preview_id"], str(uuid4()))
     assert expired.value.code == "PREVIEW_EXPIRED"
 
-    fresh = service.preview(payload(host.storage, files))
-    host.storage.update_settings(host.storage.snapshot("test")["imports"]["revision"], imports="reference")
+    fresh = service.preview(manifest(host.storage, files))
+    host.storage.update_settings(host.storage.snapshot("test")["settings_revision"], cache=19)
     with pytest.raises(StorageError) as stale:
         service.start(fresh["preview_id"], str(uuid4()))
     assert stale.value.code == "REVISION_CONFLICT"
@@ -936,3 +991,57 @@ def test_preview_expiry_and_revision_conflict_leave_no_job(host):
     with host.storage.db.session() as session:
         assert list(session.scalars(select(Asset))) == []
         assert list(session.scalars(select(LibraryRecord).where(LibraryRecord.kind == JOB))) == []
+
+
+@pytest.mark.parametrize(("key", "damage"), [
+    ("catalog_request", "unknown_field"), ("catalog_request", "missing"), ("catalog_request", "null"),
+    ("catalog", "empty"), ("catalog", "null"), ("catalog", "missing"),
+])
+def test_damaged_saved_catalog_cannot_start_direct_job(host, key, damage):
+    storage = host.storage
+    request = PreviewRequest.model_validate({
+        "settings_revision": storage.snapshot("test")["settings_revision"],
+        "files": [{"name": "one.fit", "size_bytes": 3}],
+        "catalog": {"kind": "subframe_collection", "name": "Light"},
+    })
+    preview_id = storage.direct_imports.preview(request)["preview_id"]
+    root = storage.workspaces.require(storage.initial_workspace_id)
+    before = set(root.rglob("*"))
+    with storage.db.session(transaction="write") as session:
+        row = session.get(LibraryRecord, preview_id)
+        plan = dict(row.data)
+        if damage == "unknown_field":
+            plan[key] = {**plan[key], "unexpected": True}
+        elif damage == "missing":
+            del plan[key]
+        else:
+            plan[key] = {} if damage == "empty" else None
+        row.data = plan
+
+    with pytest.raises(StorageError) as failure:
+        storage.direct_imports.start(preview_id, str(uuid4()))
+    assert failure.value.code == "RECOVERY_REQUIRED"
+    with storage.db.session(transaction="read") as session:
+        assert session.get(LibraryRecord, preview_id).kind == PREVIEW
+        assert session.scalar(select(LibraryRecord.id).where(LibraryRecord.kind.in_((JOB, ENTRY, "import_group")))) is None
+        assert session.scalar(select(Asset.id)) is None
+    assert set(root.rglob("*")) == before
+
+
+def test_direct_catalog_preview_detects_changed_equipment_snapshot(host):
+    from astrophoto.equipment.trains.schemas import CreateTrain, PatchTrain
+
+    storage = host.storage
+    train = storage.optical_trains.create_train(CreateTrain(name="A"))
+    request = PreviewRequest.model_validate({
+        "settings_revision": storage.snapshot("test")["settings_revision"],
+        "files": [{"name": "one.fit", "size_bytes": 3}],
+        "catalog": {"kind": "video", "name": "Video", "equipment_train_id": train["id"]},
+    })
+    preview_id = storage.direct_imports.preview(request)["preview_id"]
+    storage.optical_trains.update_train(train["id"], PatchTrain(name="B"))
+    with pytest.raises(StorageError) as stale:
+        storage.direct_imports.start(preview_id, str(uuid4()))
+    assert stale.value.code == "REVISION_CONFLICT"
+    with storage.db.session(transaction="read") as session:
+        assert session.get(LibraryRecord, preview_id).kind == PREVIEW

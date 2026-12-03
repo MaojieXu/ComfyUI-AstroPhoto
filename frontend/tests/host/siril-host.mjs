@@ -128,7 +128,7 @@ try {
   const secondary = join(await realpath(evidence), 'secondary workspace');
   const existing = storage.workspaces.find(row => row.root_path === secondary || row.path === secondary);
   const workspace = existing ?? await api('/storage/locations', { path: secondary, name: 'Siril integration' });
-  await api('/storage/settings', { expected_revision: storage.imports.revision, workspace: { default_workspace_id: workspace.id } }, 'PATCH');
+  await api('/storage/settings', { expected_revision: storage.settings_revision, workspace: { default_workspace_id: workspace.id } }, 'PATCH');
   console.log('PASS verified configuration and rejected bad path');
   await sidebar.click();
   const nodes = await createInitialNodes(page, resolve(fits));

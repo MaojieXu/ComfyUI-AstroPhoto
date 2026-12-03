@@ -1,7 +1,6 @@
 """Native aiohttp routes and live asset/cache paths in a temporary Data Root."""
 
 import asyncio
-import os
 from uuid import uuid4
 
 from aiohttp import web
@@ -29,7 +28,8 @@ def test_scientific_api_access_source_and_cache(tmp_path):
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
     app.add_routes(routes)
-    sample = tmp_path / "external frame.fit"
+    sample = runtime.storage.root / "storage/Local/objects/images/sample/external frame.fit"
+    sample.parent.mkdir(parents=True)
     fits.writeto(sample, np.arange(100, dtype=np.uint16).reshape(10, 10))
     direct = tmp_path / "direct frame.fit"
     fits.writeto(direct, np.arange(100, dtype=np.uint16).reshape(10, 10))
@@ -37,8 +37,8 @@ def test_scientific_api_access_source_and_cache(tmp_path):
     with runtime.storage.db.session() as db:
         db.add(Asset(id=asset_id, name=sample.name, size_bytes=sample.stat().st_size, mtime_ns=sample.stat().st_mtime_ns))
         db.flush()
-        db.add(AssetLocation(id=str(uuid4()), asset_id=asset_id, storage_mode="external_reference",
-                             external_path=str(sample), external_key=os.path.normcase(str(sample))))
+        db.add(AssetLocation(id=str(uuid4()), asset_id=asset_id, workspace_id=runtime.storage.initial_workspace_id,
+                             relative_key="objects/images/sample/external frame.fit"))
 
     async def exercise():
         async with TestClient(TestServer(app)) as client:

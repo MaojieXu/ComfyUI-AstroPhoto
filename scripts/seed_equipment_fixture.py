@@ -12,9 +12,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from astrophoto.database.manager import DatabaseManager, SCHEMA_REVISION
-from astrophoto.equipment.service import EquipmentService
-from astrophoto.equipment.schemas import name_key
-from astrophoto.equipment.trains import OpticalTrainService
+from astrophoto.equipment.devices.schemas import CreateDevice
+from astrophoto.equipment.devices.service import EquipmentService
+from astrophoto.equipment.rules import name_key
+from astrophoto.equipment.trains.schemas import CreateTrain
+from astrophoto.equipment.trains.service import OpticalTrainService
 
 DEVICES = [
     ('primary_optics', "2047STUDIO 12'' F/4 Imaging Newtonian"),
@@ -101,15 +103,17 @@ def main():
         for kind, name in devices:
             row = existing.get(name_key(name))
             if row is None:
-                row = equipment.create_equipment({'equipment_type': kind, 'name': name, 'product_name': name})
+                row = equipment.create_equipment(CreateDevice(equipment_type=kind, name=name, product_name=name))
                 created.append(name)
             ids[name] = row['id']
         train = existing_trains.get(name_key(train_name))
         if train is None:
-            train = trains.create_train({'name': train_name, 'notes': train_notes, 'primary_optics_id': ids[devices[0][1]],
-                'camera_id': ids[devices[1][1]], 'other_ids': [ids[name] for kind, name in devices if kind == 'other'],
-                'filter_ids': [ids[name] for kind, name in devices if kind == 'filter'],
-                'accessory_id': next((ids[name] for kind, name in devices if kind == 'optical_accessory'), None)})
+            train = trains.create_train(CreateTrain(
+                name=train_name, notes=train_notes, primary_optics_id=ids[devices[0][1]], camera_id=ids[devices[1][1]],
+                other_ids=[ids[name] for kind, name in devices if kind == 'other'],
+                filter_ids=[ids[name] for kind, name in devices if kind == 'filter'],
+                accessory_id=next((ids[name] for kind, name in devices if kind == 'optical_accessory'), None),
+            ))
             created.append(train_name)
         train = trains.get_train(train['id'])
         print(json.dumps({'database': str(path), 'created': created, 'equipment': ids,

@@ -2,29 +2,76 @@
 import asyncio
 import json
 import re
+from urllib.parse import unquote
 
 from fastmcp import Client
 from jsonschema import Draft202012Validator
 
 from astrophoto_mcp.server import create_server
 
-from scripts.api_inventory import ROOT, routes, schemas, verify_registration
+from scripts.api_inventory import BASE, ROOT, http_inventory, registered_routes, schemas
 
 
 def test_registered_http_definitions_match_inventory():
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))
-    # Source line numbers can change without changing the contract.
-    def normalize(groups):
-        return {name: [{key: value for key, value in row.items() if key != 'line'}
-                       for row in rows] for name, rows in groups.items()}
-    assert normalize(routes()) == normalize(snapshot['http'])
+    assert http_inventory() == {key: snapshot[key] for key in ('http', 'http_schemas')}
 
 
 def test_siril_bundle_routes_are_listed_only_when_registered(extension):
     from importlib import import_module
 
     module = import_module(f"{extension.module.__name__}.extension.siril.bundle")
-    verify_registration(routes(), module.SirilBundle())
+    base = {(row.method, row.path) for row in registered_routes()}
+    complete = {(row.method, row.path) for row in registered_routes(module.SirilBundle())}
+    snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))['http']
+    expected = {(row['method'], BASE + row['path']) for group in snapshot.values() for row in group}
+    optional = {(row['method'], BASE + row['path']) for row in snapshot['siril']}
+    assert (len(base), len(complete)) == (95, 110)
+    assert complete == expected
+    assert base == expected - optional
+
+
+def test_http_schema_coverage_and_references():
+    snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))
+    scope = {'assets', 'library', 'direct-import', 'catalog', 'equipment'}
+    scoped = [row for group, rows in snapshot['http'].items() if group in scope for row in rows]
+    assert len(scoped) == 60
+    registry = snapshot['http_schemas']
+    referenced = set()
+    for row in scoped:
+        models = row['schemas']
+        assert ('path' in models) == ('{' in row['path']), row
+        assert ('body' in models) == (row['request_body'] == 'json'), row
+        assert ('response' in models) == (row['status'] != 204), row
+        for slot, model in models.items():
+            mode = 'serialization' if slot == 'response' else 'validation'
+            assert model['$ref'].startswith('#/http_schemas/models/' + mode + '.')
+            referenced.add(unquote(model['$ref'].rsplit('/', 1)[1]).replace('~1', '/').replace('~0', '~'))
+    assert referenced == set(registry['models'])
+    def check_refs(value):
+        if isinstance(value, list):
+            for member in value:
+                check_refs(member)
+        elif isinstance(value, dict):
+            if '$ref' in value:
+                pointer = value['$ref']
+                assert pointer.startswith('#/http_schemas/$defs/'), pointer
+                assert pointer.rsplit('/', 1)[1] in registry['$defs'], pointer
+            for child in value.values():
+                check_refs(child)
+    check_refs(registry)
+    for schema in registry['$defs'].values():
+        Draft202012Validator.check_schema(schema)
+    create = next(row for row in scoped if (row['method'], row['path']) == ('POST', '/equipment'))
+    validator = Draft202012Validator({**create['schemas']['body'], 'http_schemas': registry})
+    assert validator.is_valid({'equipment_type': 'camera', 'name': 'Guide camera', 'product_name': 'Camera'})
+    assert not validator.is_valid({'equipment_type': 'camera'})
+
+    projects = next(row for row in scoped if (row['method'], row['path']) == ('GET', '/catalog/projects'))
+    query = Draft202012Validator({**projects['schemas']['query'], 'http_schemas': registry})
+    assert query.is_valid({'name': 'M31'})
+    assert query.is_valid({'q': 'M31'})
+    assert not query.is_valid({'name': ''})
 
 
 def test_mcp_tool_names_and_input_schemas_match_inventory(monkeypatch):

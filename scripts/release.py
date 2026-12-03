@@ -88,15 +88,14 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "astrophoto/bootstrap.py", "astrophoto/api/routes.py", "astrophoto/api/status.py",
                      "astrophoto/core/config.py", "astrophoto/core/paths.py", "astrophoto/core/capabilities.py", "astrophoto/core/errors.py",
                     "astrophoto/database/manager.py", "astrophoto/database/models.py",
-                    "astrophoto/api/direct_import.py", "astrophoto/assets/direct_import.py",
-                    "astrophoto/api/catalog.py", "astrophoto/api/library.py",
-                    "astrophoto/assets/catalog.py", "astrophoto/assets/projects.py",
-                    "astrophoto/assets/import_groups.py", "astrophoto/storage/import_planner.py",
-                    "astrophoto/database/equipment_models.py", "astrophoto/api/equipment.py",
-                    "astrophoto/equipment/service.py", "astrophoto/equipment/trains.py",
-                    "astrophoto/equipment/schemas.py", "astrophoto/equipment/snapshots.py",
+                    "astrophoto/api/contract.py", "astrophoto/assets/library/locations.py",
+                    "astrophoto/assets/managed_delete.py", "astrophoto/assets/managed_rename.py",
+                    "astrophoto/assets/groups/queries.py", "astrophoto/assets/groups/writes.py",
+                    "astrophoto/storage/import_planner.py", "astrophoto/database/catalog_models.py",
+                    "astrophoto/database/library_models.py", "astrophoto/database/equipment_models.py",
+                    "astrophoto/equipment/snapshots.py",
                     "astrophoto/storage/runtime.py",
-                    "astrophoto/storage/migration.py", "astrophoto/assets/imports.py",
+                    "astrophoto/storage/migration.py",
                     "astrophoto/assets/fits.py", "astrophoto/api/scientific.py", "astrophoto/bundles.py",
                     "nodes/scientific.py", "extension/__init__.py", "extension/siril/__init__.py",
                     "extension/siril/_dependencies.py", "extension/siril/bundle.py", "extension/siril/node.py",
@@ -106,6 +105,9 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
                     "locales/zh/nodeDefs.json",
                     "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
+        library_modules = ("assets/imports", "assets/direct_imports", "assets/library", "assets/catalog",
+                           "assets/projects", "equipment/devices", "equipment/trains")
+        required.update(f"astrophoto/{module}/routes.py" for module in library_modules)
         if not required.issubset(names):
             raise ValueError(f"Missing Registry files: {required - set(names)}")
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:

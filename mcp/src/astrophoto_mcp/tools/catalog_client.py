@@ -6,6 +6,7 @@ import math
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from hashlib import sha256
 from json import dumps, loads
+from uuid import uuid4
 
 from fastmcp.exceptions import ToolError
 from pydantic import MISSING
@@ -49,7 +50,6 @@ def subframe_path(row, collection_id):
     if (not isinstance(row, dict) or row.get("collection_id") != collection_id
             or not isinstance(row.get("file_name"), str) or not row["file_name"]
             or type(row.get("size_bytes")) is not int or row["size_bytes"] < 0
-            or row.get("storage_mode") not in ("managed", "external_reference")
             or "file_path" not in row):
         raise ToolError("INVALID_RESPONSE: invalid subframe record")
     try:
@@ -128,7 +128,7 @@ def view(row):
                      equipment_group=equipment["name"] if equipment is not None else None,
                      camera=camera,
                      filter_state=row.get("filter_state"), filter_name=(row.get("filter_snapshot") or {}).get("name"),
-                     file_name=row.get("file_name"), file_path=path_of(row), storage_mode=row.get("storage_mode"), workspace=row.get("workspace_id"))
+                     file_name=row.get("file_name"), file_path=path_of(row), workspace=row.get("workspace_id"))
     result["asset_type"] = kind
     if capture:
         result["capture"] = capture
@@ -172,6 +172,8 @@ class CatalogClient:
         self.equipment_api = equipment_api
 
     async def call(self, method, route, *, params=None, body=None, expected_instance=None, import_receipt=False):
+        if import_receipt:
+            body = {**body, "operation_id": str(uuid4())}
         return await self.api.catalog_request(method, route, params=params, body=body,
                                               **({'import_receipt': True} if import_receipt else {}),
                                               **({'expected_instance': expected_instance} if expected_instance else {}))
@@ -223,6 +225,7 @@ class CatalogClient:
         return await self.call("PATCH", route, body={"revision": row["revision"], **changes}, expected_instance=expected_instance)
 
     async def submit(self, sources, config, *, expected_instance=None):
-        result = await self.api.request("POST", "catalog-import", body={"sources": sources, "catalog": config},
+        result = await self.api.request("POST", "catalog-import", body={"sources": sources, "catalog": config,
+                                                                      "operation_id": str(uuid4())},
                                         result="operation", expected_instance=expected_instance)
         return {"task": result["task"], "status": "queued"}

@@ -19,7 +19,7 @@ const workspace = {
 function storageSnapshot(): Storage {
   return {
     status: 'ready', data_root: { path: 'C:/fixture', source: 'default' }, database: { assets: 'ready' },
-    imports: { default_mode: 'reference', revision: 1 }, default_workspace_id: 'workspace', workspaces: [workspace],
+    settings_revision: 1, default_workspace_id: 'workspace', workspaces: [workspace],
     cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },
     capabilities: { write: true, import: true }, operations: [], pending_deletion_cleanup: 0,
   };
@@ -67,7 +67,7 @@ test.each([['ready'], ['degraded'], null, 0])('storage does not coerce malformed
 
 test.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])('storage rejects invalid settings and workspace revisions: %s', async revision => {
   const snapshot = storageSnapshot();
-  app.api.fetchApi.mockResolvedValueOnce(response({ ...snapshot, imports: { ...snapshot.imports, revision } }));
+  app.api.fetchApi.mockResolvedValueOnce(response({ ...snapshot, settings_revision: revision }));
   await expect(fetchStorage()).rejects.toMatchObject({ code: 'schema' });
   app.api.fetchApi.mockResolvedValueOnce(response({ ...snapshot, workspaces: [{ ...snapshot.workspaces[0], revision }] }));
   await expect(fetchStorage()).rejects.toMatchObject({ code: 'schema' });
@@ -79,38 +79,15 @@ test.each([
   { phase: 'copying', receipt: { errors: [{ entry: 1.5, code: 'SOURCE_CHANGED' }] } },
 ])('task list rejects unsupported phases and fractional counters', async value => {
   app.api.fetchApi.mockResolvedValue(response({ operations: [{ operation_id: 'job', kind: 'migration',
-    error: null, effective_import_mode: null, ...value }] }));
+    error: null, ...value }] }));
   await expect(fetchOperations(new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
 });
 
-test('03-C rejected mode revision preserves the checked server value, accepted mode refreshes it', async () => {
-  const snapshot = storageSnapshot();
-  const update = vi.fn(() => response({ error: { code: 'REVISION_CONFLICT' } }, 409));
-  app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
-    if (path === `${api}/storage`) return response(snapshot);
-    expect(path).toBe(`${api}/storage/settings`);
-    expect(init.method).toBe('PATCH');
-    expect(new Headers(init.headers).get('X-AstroPhoto-Local')).toBe('1');
-    expect(JSON.parse(String(init.body))).toEqual({ expected_revision: 1, imports: { default_mode: 'copy' } });
-    return update();
-  });
-
+test('storage page does not offer an import mode', async () => {
+  app.api.fetchApi.mockResolvedValue(response(storageSnapshot()));
   mountStorage();
-  const reference = page.getByRole('radio', { name: /Index original files/ });
-  const copy = page.getByRole('radio', { name: /Copy to storage/ });
-  await expect.element(reference).toBeChecked();
-  await copy.click();
-  await expect.element(page.getByRole('alert').getByText('REVISION_CONFLICT', { exact: true })).toBeVisible();
-  await expect.element(reference).toBeChecked();
-
-  update.mockImplementationOnce(() => {
-    snapshot.imports = { default_mode: 'copy', revision: 2 };
-    return response({ request_id: 'accepted' });
-  });
-  await copy.click();
-  await expect.element(copy).toBeChecked();
-  expect(update).toHaveBeenCalledTimes(2);
-  expect(app.api.fetchApi.mock.calls.some(([path]) => String(path).includes('/assets/'))).toBe(false);
+  await expect.element(page.getByRole('heading', { name: 'Storage locations' })).toBeVisible();
+  await expect.element(page.getByRole('radio', { name: /Index original files|Copy to storage/ })).not.toBeInTheDocument();
 });
 
 test('03-A the storage page shows only workspace registration and existing quotas are read-only', async () => {
@@ -288,7 +265,7 @@ test('storage location order is saved through the policy API', async () => {
     const body = JSON.parse(String(init.body));
     expect(body.order).toEqual(['second', workspace.id]);
     snapshot.workspaces.reverse();
-    snapshot.imports.revision++;
+    snapshot.settings_revision++;
     return response({ request_id: 'reorder' });
   });
   mountStorage();
@@ -308,7 +285,7 @@ test('dragging a storage location saves the reordered IDs', async () => {
     const body = JSON.parse(String(init.body));
     orders.push(body.order);
     snapshot.workspaces.reverse();
-    snapshot.imports.revision++;
+    snapshot.settings_revision++;
     return response({ request_id: 'drag-reorder' });
   });
   const wrapper = mountStorage();
@@ -444,7 +421,7 @@ test('location panel saves name and limit, and cancel discards changes', async (
     if (path.endsWith('/location-policy')) {
       expect(body.quotas.workspace).toBe(2 * 1073741824);
       snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: body.quotas.workspace };
-      snapshot.imports.revision++;
+      snapshot.settings_revision++;
     } else {
       expect(body.name).toBe('Renamed');
       snapshot.workspaces[0] = { ...snapshot.workspaces[0], name: body.name };
@@ -503,7 +480,7 @@ test('location panel reports a partially saved limit and retries only the name',
     calls.push(path);
     if (path.endsWith('/location-policy')) {
       snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: 1073741824 };
-      snapshot.imports.revision++;
+      snapshot.settings_revision++;
     } else if (++nameAttempts === 1) {
       return response({ error: { code: 'TEMPORARY_FAILURE' } }, 500);
     } else {

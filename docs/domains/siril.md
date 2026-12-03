@@ -63,7 +63,9 @@ AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节�
 图像处理节点可复用 `frontend/src/features/nodes/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
 4. 自动拉伸在改参数后更新节点当前结果。运行 ComfyUI 队列时，若输入版本、参数和 Siril 未变化，节点复用同一份 FITS；否则生成新结果再交给下游。工作流保存输入、参数和连线，重开后重新生成缓存。
 
-自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域内发布 `outputs/image/result.fit` 和 `previews/image.png`。工作流与调参共用当前结果，较旧的任务无法覆盖新请求。选择文件节点与下游通过 `IMAGE_PATH` 传递文件绝对路径。
+自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域的 `versions/<版本>` 下发布 FITS 和 PNG。正式队列复用符合当前输入与参数的候选结果。交付给队列的版本保留到作用域清理，新的预览既不覆盖这些字节，也不中断仍在等待该版本的队列执行。选择文件节点与下游通过 `IMAGE_PATH` 传递文件绝对路径。
+
+导出 FITS 时保留源图像的像素、位深、缩放信息及扩展 HDU。启用校验和时为各 HDU 更新 `CHECKSUM` 和 `DATASUM`。其他格式由 Siril 编码。
 
 ## 实现与复用
 

@@ -42,7 +42,18 @@ jobs:
       - name: Extension unit tests (host API doubles)
         run: uv run pytest tests/nodes tests/backend
       - name: Native aiohttp integration (no ComfyUI process)
-        run: uv run pytest tests/integration -m "not host"
+        id: library_http
+        run: >
+          uv run python -m pytest tests/integration -m "not host"
+          -p tests.library_http_report
+          --library-http-report "${{ runner.temp }}/library-http-coverage.json"
+      - name: Library HTTP test coverage
+        if: ${{ !cancelled() && steps.library_http.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-http-coverage-py${{ matrix.python }}
+          path: ${{ runner.temp }}/library-http-coverage.json
+          if-no-files-found: ignore
       - name: Distribution boundaries
         run: uv run pytest tests/packaging
       - name: Independent MCP server and client

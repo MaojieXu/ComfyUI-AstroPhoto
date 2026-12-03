@@ -136,6 +136,41 @@ def test_equipment_and_train_api_permissions_receipts_and_errors(tmp_path):
     asyncio.run(exercise())
 
 
+def test_equipment_validation_preserves_field_reasons_and_query_errors(tmp_path):
+    from uuid import uuid4
+
+    async def exercise():
+        async with equipment_client(tmp_path) as (client, runtime):
+            runtime.trusted_local = True
+            device = await client.post(EQUIPMENT, headers=BROWSER, json={
+                "equipment_type": "camera", "name": "Camera", "product_name": "Product",
+            })
+            assert device.status == 201
+            path = f"{EQUIPMENT}/{(await device.json())['id']}"
+            member_id = str(uuid4())
+            for method, url, body, fields in (
+                ("PATCH", path, {"name": None}, {"name": "invalid_value"}),
+                ("PATCH", path, {}, {"body": "invalid_value"}),
+                ("PATCH", path, {"product_name": "  "}, {"product_name": "required"}),
+                ("POST", TRAINS, {"name": "Group", "filter_ids": [member_id, member_id]}, {"filter_ids": "duplicate"}),
+                ("POST", TRAINS, {"name": "Group", "other_ids": [None]}, {"other_ids": "invalid_value"}),
+            ):
+                response = await client.request(method, url, headers=BROWSER, json=body)
+                error = (await response.json())["error"]
+                assert (response.status, error["code"], error["details"]["fields"]) == (
+                    422, "EQUIPMENT_VALIDATION_FAILED", fields,
+                )
+            for query in ("?limit=1&limit=2", "?unexpected=1"):
+                response = await client.get(EQUIPMENT + query, headers=BROWSER)
+                assert (response.status, (await response.json())["error"]["code"]) == (400, "INVALID_REQUEST")
+            for query, field in (("?limit=1.0", "limit"), ("?after=bad-id", "after"), ("?status=invalid", "status")):
+                response = await client.get(TRAINS + query, headers=BROWSER)
+                error = (await response.json())["error"]
+                assert (response.status, error["details"]["fields"]) == (422, {field: "invalid_value"})
+
+    asyncio.run(exercise())
+
+
 def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
 
     async def exercise():

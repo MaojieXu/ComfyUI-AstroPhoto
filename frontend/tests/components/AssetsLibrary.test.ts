@@ -20,7 +20,7 @@ import { app } from '../host';
 const prefix = '/astrophoto/v1';
 const asset: Asset = {
   id: '11111111-1111-4111-8111-111111111111', revision: 1, name: 'Andromeda.fit', size_bytes: 55,
-  storage_mode: 'external_reference', workspace_id: null, available: true,
+  workspace_id: '33333333-3333-4333-8333-333333333333', available: true,
   attributes: { target: 'M31', usage: 'light', calibration_state: 'uncalibrated', role: 'master_frame' },
 };
 const project: Project = { id: '22222222-2222-4222-8222-222222222222', revision: 1, name: 'Andromeda project' };
@@ -28,10 +28,10 @@ const workspace = {
   id: '33333333-3333-4333-8333-333333333333', revision: 1, is_default: true, enabled: true,
   name: 'Default', root_path: 'C:/test/workspace', status: 'online', free_bytes: 10000,
 };
-function storage(mode: Storage['imports']['default_mode'], revision: number): Storage {
+function storage(revision: number): Storage {
   return {
     status: 'ready', data_root: { path: 'C:/test', source: 'env' }, database: { assets: 'ready' },
-    imports: { default_mode: mode, revision }, default_workspace_id: workspace.id, workspaces: [workspace],
+    settings_revision: revision, default_workspace_id: workspace.id, workspaces: [workspace],
     cache: { path: 'C:/test/cache', status: 'online', max_size_gb: 5, used_bytes: 0 },
     capabilities: { write: true, import: true }, operations: [], pending_deletion_cleanup: 0,
   };
@@ -40,7 +40,7 @@ type Handler = (route: string, request: RequestInit) => Response | undefined;
 const empty = () => Response.json({ items: [], next: null });
 function facet(row: { id: string; name: string; asset_type: string; [key: string]: unknown }) {
   return { equipment_train_id: null, equipment_snapshot: null, filter_state: 'unknown', filter_id: null,
-    filter_snapshot: null, extensions: [], workspace_ids: ['external'],
+    filter_snapshot: null, extensions: [], workspace_ids: [workspace.id],
     ...(row.asset_type === 'subframe_collection' ? { frame_type: 'unknown', calibration_state: 'unknown' } : {}),
     ...(row.asset_type === 'master_frame' ? { master_type: 'unknown' } : {}), ...row };
 }
@@ -80,6 +80,14 @@ function openSidebar(width = 340) {
 const tab = (name: string) => page.getByRole('tab', { name, exact: true });
 const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
 const kindButton = (name: string) => page.getByRole('button', { name: new RegExp('^' + name + '(?:\\s|$)') });
+function selectImportFile(element: HTMLElement, file: File, directory = false) {
+  const input = element.querySelector<HTMLInputElement>(directory ? 'input[webkitdirectory]' : 'input[type=file]:not([multiple])')!;
+  const transfer = new DataTransfer();
+  if (directory) Object.defineProperty(file, 'webkitRelativePath', { value: 'M31/' + file.name });
+  transfer.items.add(file);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
 async function projectAction(row: string, action: string) {
   await expect.element(button(row)).toBeVisible();
   const target = button(row).elements()[0];
@@ -178,9 +186,9 @@ test.each([
   { kind: 'image_result', endpoint: 'image_result', train: true },
 ])('catalog $endpoint detail shows the registered location', async ({ kind, endpoint, train }) => {
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/' + endpoint + '/' + asset.id) return Response.json({
-      id: asset.id, name: 'Result', revision: 1, asset_type: kind, external_path: 'C:/photos/result.fit', notes: 'Test note',
+      id: asset.id, name: 'Result', revision: 1, asset_type: kind, workspace_id: workspace.id, relative_path: 'objects/images/result.fit', notes: 'Test note',
       filter_state: 'unknown', equipment_snapshot: { name: 'Imaging train' },
       filter_snapshot: { name: 'Historic H-alpha' },
     });
@@ -191,7 +199,7 @@ test.each([
   const wrapper = mount(CatalogDetails, { attachTo: container,
     props: { asset: { ...asset, catalog_resource: kind } }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
-  await expect.element(page.getByText('C:/photos/result.fit')).toBeVisible();
+  await expect.element(page.getByText('C:/test/workspace/objects/images/result.fit')).toBeVisible();
   await expect.element(page.getByText('Test note')).toBeVisible();
   expect(wrapper.find('.ap-catalog-subtitle').text()).toBe(endpoint === 'video' ? 'Video' : 'Image Result');
   await button('Equipment and filter').click();
@@ -201,7 +209,7 @@ test.each([
 
 test.each([{}, { master_type: null }, { master_type: 'invalid' }])('master detail rejects missing or invalid purpose', async fields => {
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/image_result/' + asset.id) return Response.json({
       id: asset.id, name: 'Master', revision: 1, asset_type: 'master_frame', ...fields,
     });
@@ -216,7 +224,7 @@ test.each([{}, { master_type: null }, { master_type: 'invalid' }])('master detai
 
 test.each([undefined, 'video', 'subframe_collection', ['image_result']])('image detail rejects missing or mismatched asset type', async assetType => {
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/image_result/' + asset.id) return Response.json({
       id: asset.id, name: 'Result', revision: 1, asset_type: assetType,
     });
@@ -231,7 +239,7 @@ test.each([undefined, 'video', 'subframe_collection', ['image_result']])('image 
 
 test.each([{ id: 'different' }, { name: '' }, { revision: 0 }, { revision: 1.5 }])('image detail rejects invalid identity or revision', async fields => {
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/image_result/' + asset.id) return Response.json({
       id: asset.id, name: 'Result', revision: 1, asset_type: 'image_result', ...fields,
     });
@@ -246,7 +254,7 @@ test.each([{ id: 'different' }, { name: '' }, { revision: 0 }, { revision: 1.5 }
 
 test('subframe detail rejects a response for a different file', async () => {
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/subframe_collection/group?summary=1&bindings=1') return Response.json({
       id: 'group', name: 'Group', revision: 1, asset_type: 'subframe_collection',
     });
@@ -265,11 +273,11 @@ test('catalog deletion shows associations and respects cancel before submitting 
   app.extensionManager.dialog.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   const path = prefix + '/catalog/image_result/' + asset.id;
   serve((route, request) => {
-    if (route === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (route === prefix + '/storage') return Response.json(storage(1));
     if (route === path + '/deletion-impact') return Response.json({
       name: 'Result', impact_revision: 'asset-impact', has_associations: true,
       projects: [{ project: 'M31', name: 'Result' }],
-      calibration_bindings: [], sources: [], files: [{ storage_mode: 'managed' }],
+      calibration_bindings: [], sources: [], files: [{}],
     });
     if (route === path && request.method === 'DELETE') {
       deleted(JSON.parse(String(request.body)));
@@ -286,7 +294,7 @@ test('catalog deletion shows associations and respects cancel before submitting 
   await page.getByRole('menuitem', { name: 'Delete asset', exact: true }).click();
   await vi.waitFor(() => expect(app.extensionManager.dialog.confirm).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ title: 'Delete Result?',
-      message: expect.stringContaining('Files managed by AstroPhoto to delete (1)'),
+      message: expect.stringContaining('Delete 1 files managed by AstroPhoto'),
       itemList: ['Project M31 · Result'],
     }),
   ));
@@ -302,7 +310,7 @@ test('open group details refresh on library changes without losing an edit', asy
   let record = { id: 'group', name: 'Original group', asset_type: 'subframe_collection', revision: 1, count: 2,
     frame_type: 'unknown', calibration_state: 'unknown' };
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/subframe_collection/group?summary=1&bindings=1')
       return Response.json(record);
     return undefined;
@@ -445,7 +453,7 @@ test('the library opens a calibration master through its catalog resource', asyn
   const master = { ...asset, catalog_resource: 'calibration_master', name: 'Dark.fit' };
   const imageResult = vi.fn();
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 0));
+    if (path === prefix + '/storage') return Response.json(storage(0));
     if (path.startsWith(prefix + '/library/assets?')) return Response.json({ items: [master], next: null });
     if (path === prefix + '/catalog/calibration_master/' + master.id) {
       return Response.json({ id: master.id, name: 'Registered dark', revision: 1, asset_type: 'master_frame', master_type: 'dark' });
@@ -538,7 +546,7 @@ test('subframe group displays shared parameters and read-only frame details', as
   const removed = vi.fn();
   app.extensionManager.dialog.confirm.mockResolvedValue(true);
   serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
+    if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/subframe_collection/' + groupId + '/files/' + second.id + '/deletion-impact') {
       return Response.json({ name: second.name, impact_revision: 'frame-impact', has_associations: false, files: [] });
     }
@@ -555,7 +563,7 @@ test('subframe group displays shared parameters and read-only frame details', as
       return Response.json({ items: [first, second], next: null });
     }
     if (path === prefix + '/catalog/subframe_collection/' + groupId + '/files/' + second.id)
-      return Response.json({ id: second.id, external_path: 'C:/photos/two.fit' });
+      return Response.json({ id: second.id, workspace_id: workspace.id, relative_path: 'objects/subframes/two.fit' });
     if (path === prefix + '/catalog/subframe_collection/' + groupId + '?summary=1&bindings=1') return Response.json({ id: groupId,
       name: 'M31 capture', revision: 1, asset_type: 'subframe_collection', frame_type: 'light', calibration_state: 'uncalibrated', exposure_seconds: 180,
       equipment_snapshot: { name: 'Rig', components: [
@@ -583,7 +591,7 @@ test('subframe group displays shared parameters and read-only frame details', as
   expect(app.api.fetchApi.mock.calls.some(([path]) => path.includes('/files?view=assets'))).toBe(false);
   await button('2 frames').click();
   await button(/Andromeda-2/).click();
-  await expect.element(page.getByText('C:/photos/two.fit')).toBeVisible();
+  await expect.element(page.getByText('C:/test/workspace/objects/subframes/two.fit')).toBeVisible();
   expect(page.getByRole('button', { name: 'Save' }).elements()).toHaveLength(0);
   await button('Back').click();
   await page.getByRole('button', { name: 'More actions' }).nth(2).click();
@@ -594,62 +602,13 @@ test('subframe group displays shared parameters and read-only frame details', as
   await expect.element(groupRow).toBeVisible();
 });
 
-test('reference import offers four types and returns to the type choices on cancel', async () => {
-  const native = vi.fn();
-  serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
-    if (path === prefix + '/storage/native-picker') {
-      native(JSON.parse(String(request.body)));
-      return Response.json({ status: 'cancelled', path: null });
-    }
-  });
+test('import offers four types and opens the appropriate browser file picker', async () => {
+  serve(path => path === prefix + '/storage' ? Response.json(storage(1)) : undefined);
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   openSidebar();
   await importAssets();
-  for (const kind of ['Subframe Group', 'Video', 'Master Frame', 'Image Result']) {
-    await kindButton(kind).click();
-    await expect.element(kindButton(kind)).toBeEnabled();
-  }
-  expect(native.mock.calls.map(([body]) => body.kind)).toEqual(['folder', 'file', 'file', 'file']);
-});
-
-test('reference import falls back to the browser and keeps a single selected file', async () => {
-  serve((path) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
-    if (path === prefix + '/storage/native-picker') return Response.json({ status: 'unavailable', path: null });
-    if (path.startsWith(prefix + '/storage/directories?')) {
-      const query = new URLSearchParams(path.split('?')[1]);
-      if (!query.get('path')) return Response.json({ path: null, parent: null, directories: [{ name: 'Photos', path: 'C:/Photos' }] });
-      return Response.json({ path: 'C:/Photos', parent: null, directories: [], files: [{ name: 'frame.fit', path: 'C:/Photos/frame.fit' }] });
-    }
-  });
-  openSidebar();
-  await importAssets();
-  await kindButton('Master Frame').click();
-  await expect.element(page.getByRole('dialog', { name: 'Browse files and folders' })).toBeVisible();
-  await userEvent.keyboard('{Escape}');
-  await expect.element(page.getByRole('dialog', { name: 'Browse files and folders' })).not.toBeInTheDocument();
-  await kindButton('Master Frame').click();
-  await button('Photos').click();
-  await button('frame.fit').click();
-  await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('frame.fit');
-  await expect.element(page.getByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
-});
-
-test('file browser rejects a non-root directory response without files', async () => {
-  serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 1));
-    if (path === prefix + '/storage/native-picker') return Response.json({ status: 'unavailable', path: null });
-    if (path.startsWith(prefix + '/storage/directories?')) {
-      const query = new URLSearchParams(path.split('?')[1]);
-      if (!query.get('path')) return Response.json({ path: null, parent: null, directories: [{ name: 'Photos', path: 'C:/Photos' }] });
-      return Response.json({ path: 'C:/Photos', parent: null, directories: [] });
-    }
-  });
-  openSidebar();
-  await importAssets();
-  await kindButton('Master Frame').click();
-  await button('Photos').click();
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schema');
+  for (const kind of ['Subframe Group', 'Video', 'Master Frame', 'Image Result']) await kindButton(kind).click();
+  expect(click).toHaveBeenCalledTimes(4);
 });
 
 test('UX-01/02: preserves the Assets filters and retains three host tabs in a narrow sidebar', async () => {
@@ -767,41 +726,9 @@ test('filter options reject missing required group metadata rather than reportin
   expect(page.getByRole('button', { name: 'Unknown 1', exact: true }).elements()).toHaveLength(0);
 });
 
-test('reference subframe import appends folders, removes frames and submits the retained files', async () => {
-  const checked = vi.fn();
-  const submitted = vi.fn();
-  let pickerCount = 0;
-  serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 3));
-    if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: ++pickerCount === 1 ? 'C:/Photos/M31' : 'C:/Photos/M42' });
-    if (path === prefix + '/catalog/source-folder') return Response.json({ names: ['a.fit', 'b.fit'] });
-    if (path === prefix + '/assets/import/preview') {
-      checked(JSON.parse(String(request.body)));
-      return Response.json({ preview_id: 'preview', file_count: 2, failed: 0, size_bytes: 8 });
-    }
-    if (path === prefix + '/assets/import') {
-      submitted(JSON.parse(String(request.body)));
-      return Response.json({ operation_id: 'job', kind: 'import', phase: 'queued' });
-    }
-  });
-  openSidebar();
-  await importAssets();
-  await kindButton('Subframe Group').click();
-  await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('M31');
-  await button('Choose folder').click();
-  await button('4 frames').click();
-  await button('Remove M31/a.fit').click();
-  await expect.element(button('3 frames')).toBeVisible();
-  await button('Import').click();
-  await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
-  expect(checked).toHaveBeenCalledWith({ sources: ['C:/Photos/M31/b.fit', 'C:/Photos/M42/a.fit', 'C:/Photos/M42/b.fit'], settings_revision: 3,
-    catalog: expect.objectContaining({ kind: 'subframe_collection', name: 'M31', calibration_state: 'unknown' }) });
-  expect(submitted).toHaveBeenCalledWith(expect.objectContaining({ preview_id: 'preview', idempotency_key: expect.any(String) }));
-});
-
 test('import calibration rejects malformed master capture data instead of comparing it', async () => {
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 3));
+    if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/M31' });
     if (path === prefix + '/catalog/source-folder') return Response.json({ names: ['a.fit'] });
     if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [{
@@ -811,9 +738,11 @@ test('import calibration rejects malformed master capture data instead of compar
     }], next: null });
     return undefined;
   });
-  openSidebar();
+  const { element } = openSidebar();
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   await importAssets();
   await kindButton('Subframe Group').click();
+  selectImportFile(element, new File(['12345678'], 'a.fit', { lastModified: 1234 }), true);
   await page.getByRole('combobox', { name: 'Frame Type' }).click();
   await page.getByRole('option', { name: 'Light', exact: true }).click();
   await page.getByRole('button', { name: /Calibration Library/ }).click();
@@ -822,7 +751,7 @@ test('import calibration rejects malformed master capture data instead of compar
 });
 
 test('copy subframe selection appends folders and removes only the selected frame', async () => {
-  serve(path => path === prefix + '/storage' ? Response.json(storage('copy', 3)) : undefined);
+  serve(path => path === prefix + '/storage' ? Response.json(storage(3)) : undefined);
   const { element } = openSidebar();
   vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   await importAssets();
@@ -852,10 +781,10 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   const puts: string[] = [];
   const previews: Record<string, unknown>[] = [];
   serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('copy', 3));
+    if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/operations') return Response.json({ operations: puts.length ? [{
       operation_id: 'job', kind: 'import', phase: entries.every(entry => entry.status === 'copied') ? 'completed' : 'importing',
-      error: null, effective_import_mode: 'copy', receipt: { direct_import: true, copied: entries.filter(entry => entry.status === 'copied').length, total: 2 },
+      error: null, receipt: { direct_import: true, copied: entries.filter(entry => entry.status === 'copied').length, total: 2 },
     }] : [] });
     if (path === direct + '/preview') {
       previews.push(JSON.parse(String(request.body)));
@@ -880,9 +809,10 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   await importAssets();
   await kindButton('Subframe Group').click();
   expect(picker).toHaveBeenCalledOnce();
-  const inputs = element.querySelectorAll<HTMLInputElement>('input[type=file]');
-  expect(inputs[0].multiple).toBe(false);
-  expect(inputs[1].hasAttribute('webkitdirectory')).toBe(true);
+  const filePicker = element.querySelector<HTMLInputElement>('input[type=file]:not([multiple])')!;
+  const directoryPicker = element.querySelector<HTMLInputElement>('input[type=file][webkitdirectory]')!;
+  expect(filePicker.multiple).toBe(false);
+  expect(directoryPicker.multiple).toBe(true);
   function pick(input: HTMLInputElement, file: File) {
     const selected = new DataTransfer();
     selected.items.add(file);
@@ -891,12 +821,13 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   }
   const captured = new DataTransfer();
   files.forEach(file => captured.items.add(file));
-  inputs[1].files = captured.files;
-  inputs[1].dispatchEvent(new Event('change', { bubbles: true }));
+  directoryPicker.files = captured.files;
+  directoryPicker.dispatchEvent(new Event('change', { bubbles: true }));
   await button('Import').click();
-  await vi.waitFor(() => expect(previews).toEqual([expect.objectContaining({ parallel: false, settings_revision: 3,
+  await vi.waitFor(() => expect(previews).toEqual([expect.objectContaining({ settings_revision: 3,
     catalog: expect.objectContaining({ kind: 'subframe_collection', name: 'Panel01' }),
     files: entries.map(({ name, size_bytes, last_modified_ms }) => ({ name, size_bytes, last_modified_ms })) })]));
+  expect([undefined, false]).toContain(previews[0].parallel);
   await expect.element(button('Retry remaining files (1)')).toBeEnabled();
   expect(puts).toEqual(['M31.fit', 'Moon.fit']);
   const taskToggle = page.getByRole('button', { name: /Tasks/ });
@@ -922,21 +853,41 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   await vi.waitFor(() => expect(sessionStorage.getItem('astrophoto.directImport.v1')).toBeNull());
 });
 
-test('parallel copy is opt-in and preflights only the selected online locations', async () => {
+test('subframe copy preflights the whole manifest and uploads it to the single workspace assigned to the group', async () => {
+  const direct = prefix + '/library/direct-imports';
+  const jobId = crypto.randomUUID();
+  const groupId = crypto.randomUUID();
+  const destination = { ...workspace, id: crypto.randomUUID(), name: 'External', is_default: false };
   const preview = vi.fn();
+  const start = vi.fn();
+  const files = ['Light_001.fit', 'Light_002.fit'].map(name => new File(['x'], name, { lastModified: 1000 }));
+  const entries = files.map((file, index) => ({ id: crypto.randomUUID(), index, name: file.name, size_bytes: file.size,
+    last_modified_ms: file.lastModified, workspace_id: destination.id, lane: 'disk-1', status: 'pending', error: null }));
+  const uploaded: string[] = [];
+  const receipt = () => Response.json({ id: jobId, group_id: groupId, entries, total: entries.length, binding_error: null,
+    phase: uploaded.length === entries.length ? 'completed' : 'importing' });
   serve((path, request) => {
     if (path === prefix + '/storage') {
-      const current = storage('copy', 5);
-      current.workspaces.push(...['External', 'Archive', 'Offline'].map(name => ({
-        ...workspace, id: name, name, is_default: false, status: name === 'Offline' ? 'offline' : 'online',
-      })));
+      const current = storage(5);
+      current.workspaces.push(destination, { ...workspace, id: crypto.randomUUID(), is_default: false, name: 'Offline', status: 'offline' });
       return Response.json(current);
     }
-    if (path === prefix + '/library/direct-imports/preview') {
+    if (path === direct + '/preview') {
       preview(JSON.parse(String(request.body)));
-      return Response.json({ preview_id: 'copy', file_count: 1, failed: 0, size_bytes: 1, workspaces: [
-        { workspace_id: workspace.id, lane: 'disk-0', file_count: 1, size_bytes: 1 },
+      return Response.json({ preview_id: jobId, file_count: 2, failed: 0, size_bytes: 2, workspaces: [
+        { workspace_id: destination.id, lane: 'disk-1', file_count: 2, size_bytes: 2 },
       ] });
+    }
+    if (path === direct) { start(JSON.parse(String(request.body))); return receipt(); }
+    if (path === direct + '/' + jobId) return receipt();
+    if (path.startsWith(direct + '/' + jobId + '/files/')) {
+      const url = new URL(path, 'http://localhost');
+      const entry = entries.find(item => url.pathname.endsWith('/' + item.id))!;
+      expect(url.searchParams.get('workspace_id') ?? entry.workspace_id).toBe(destination.id);
+      expect((request.body as File).name).toBe(entry.name);
+      entry.status = 'copied';
+      uploaded.push(entry.name);
+      return Response.json({ id: entry.id, status: entry.status, workspace_id: entry.workspace_id });
     }
   });
   const { element } = openSidebar();
@@ -945,20 +896,22 @@ test('parallel copy is opt-in and preflights only the selected online locations'
   await kindButton('Subframe Group').click();
   const input = element.querySelector<HTMLInputElement>('input[webkitdirectory]')!;
   const selected = new DataTransfer();
-  const file = new File(['x'], 'Light_001.fit');
-  Object.defineProperty(file, 'webkitRelativePath', { value: 'M31/Light_001.fit' });
-  selected.items.add(file);
+  for (const file of files) {
+    Object.defineProperty(file, 'webkitRelativePath', { value: 'M31/' + file.name });
+    selected.items.add(file);
+  }
   input.files = selected.files;
   input.dispatchEvent(new Event('change', { bubbles: true }));
-  const check = (name: string) => page.getByRole('checkbox', { name, exact: true });
-  await expect.element(check('Import across multiple disks')).not.toBeChecked();
-  await check('Import across multiple disks').click();
-  await expect.element(check('Offline')).not.toBeInTheDocument();
-  await check('Archive').click();
   await button('Import').click();
-  await vi.waitFor(() => expect(preview).toHaveBeenCalledWith(expect.objectContaining({
-    parallel: true, workspace_ids: [workspace.id, 'External'],
-  })));
+  await expect.element(page.getByText('Imported 2 of 2 files', { exact: true })).toBeVisible();
+  expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ settings_revision: 5,
+    files: files.map(file => ({ name: file.name, size_bytes: file.size, last_modified_ms: file.lastModified })),
+    catalog: expect.objectContaining({ kind: 'subframe_collection', name: 'M31' }) }));
+  const manifest = preview.mock.calls[0][0];
+  expect([undefined, false]).toContain(manifest.parallel);
+  expect(manifest.workspace_ids).toBeUndefined();
+  expect(start).toHaveBeenCalledExactlyOnceWith({ preview_id: jobId, idempotency_key: expect.any(String) });
+  expect(uploaded).toEqual(files.map(file => file.name));
 });
 
 test('UX-14/20/23: revision conflict preserves modified metadata; Reference has the unified delete action', async () => {
@@ -991,18 +944,20 @@ test.each(['Master Frame', 'Image Result'])('%s saves the same image result mode
     camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [filterId], other_ids: [],
     summary: { camera: null, primary_optics: null, accessories: [], filters: ['L'], others: [] } };
   serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 3));
+    if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/stack.fit' });
     if (path.startsWith(prefix + '/optical-trains?')) return Response.json({ items: [train], next: null });
     if (path === prefix + '/optical-trains/' + trainId) return Response.json(train);
-    if (path === prefix + '/assets/import/preview') {
+    if (path === prefix + '/library/direct-imports/preview') {
       checked(JSON.parse(String(request.body)));
-      return Response.json({ preview_id: 'preview', file_count: 1, failed: 0, size_bytes: 8 });
+      return Response.json({ preview_id: 'preview', file_count: 1, failed: 1, size_bytes: 8, workspaces: [] });
     }
   });
-  openSidebar();
+  const { element } = openSidebar();
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   await importAssets();
   await kindButton(kind).click();
+  selectImportFile(element, new File(['12345678'], 'stack.fit', { lastModified: 1234 }));
   await page.getByRole('textbox', { name: 'Name' }).fill('Stack');
   if (kind === 'Image Result') {
     await expect.element(button('Equipment and filter')).toHaveAttribute('aria-expanded', 'false');
@@ -1016,7 +971,7 @@ test.each(['Master Frame', 'Image Result'])('%s saves the same image result mode
   }
   await button('Import').click();
   await vi.waitFor(() => expect(checked).toHaveBeenCalledWith({
-    sources: ['C:/Photos/stack.fit'], settings_revision: 3, catalog: { kind: 'image_result', name: 'Stack', notes: null,
+    files: [{ name: 'stack.fit', size_bytes: 8, last_modified_ms: 1234 }], settings_revision: 3, catalog: { kind: 'image_result', name: 'Stack', notes: null,
       asset_type: kind === 'Master Frame' ? 'master_frame' : 'image_result',
       ...(kind === 'Master Frame' ? { master_type: 'unknown', exposure_seconds: null, iso: null, gain: null,
         offset: null, temperature_c: null, binning: '1', readout_mode: null } : {}),
@@ -1029,16 +984,18 @@ test.each(['Master Frame', 'Image Result'])('%s saves the same image result mode
 test('calibration master is configured during the master frame import', async () => {
   const checked = vi.fn();
   serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 3));
+    if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/dark.fit' });
-    if (path === prefix + '/assets/import/preview') {
+    if (path === prefix + '/library/direct-imports/preview') {
       checked(JSON.parse(String(request.body)));
-      return Response.json({ preview_id: 'preview', file_count: 1, failed: 0, size_bytes: 8 });
+      return Response.json({ preview_id: 'preview', file_count: 1, failed: 1, size_bytes: 8, workspaces: [] });
     }
   });
-  openSidebar();
+  const { element } = openSidebar();
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   await importAssets();
   await kindButton('Master Frame').click();
+  selectImportFile(element, new File(['12345678'], 'dark.fit', { lastModified: 1234 }));
   await page.getByRole('combobox', { name: 'Master purpose' }).click();
   await page.getByRole('option', { name: 'Dark', exact: true }).click();
   await button('Import').click();
@@ -1087,15 +1044,17 @@ test('catalog editor displays a clear duplicate name error', async () => {
 
 test('asset import displays a clear duplicate name error', async () => {
   serve((path, request) => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 3));
+    if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/duplicate.fit' });
-    if (path === prefix + '/assets/import/preview' && request.method === 'POST')
+    if (path === prefix + '/library/direct-imports/preview' && request.method === 'POST')
       return Response.json({ error: { code: 'ASSET_NAME_CONFLICT' } }, { status: 409 });
     return undefined;
   });
-  openSidebar();
+  const { element } = openSidebar();
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   await importAssets();
   await kindButton('Master Frame').click();
+  selectImportFile(element, new File(['12345678'], 'duplicate.fit', { lastModified: 1234 }));
   await button('Import').click();
   await expect.element(page.getByRole('alert').getByText(/asset name is already in use/i)).toBeVisible();
 });
@@ -1498,7 +1457,7 @@ test('project opens a calibration master through its V1 image result', async () 
     asset_type: 'master_frame', resource_name: 'Dark master', parent_id: null, revision: 1 };
   const loaded = vi.fn();
   serve(path => {
-    if (path === prefix + '/storage') return Response.json(storage('reference', 0));
+    if (path === prefix + '/storage') return Response.json(storage(0));
     if (path.startsWith(catalog + '/projects?')) return Response.json({ items: [project], next: null });
     if (path === catalog + '/projects/' + project.id) return Response.json({ project, items: [master] });
     if (path === catalog + '/image_result/dark-master') {

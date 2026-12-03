@@ -9,7 +9,7 @@ AstroPhoto 的浏览器前端使用宿主提供的 HTTP 接口，外部 Agent �
 - [素材规则](../domains/assets.md)、[设备规则](../domains/equipment.md)、[存储规则](../domains/storage.md)：业务对象和数据所有权。
 - [MCP 安装与连接](../integrations/mcp.md)：进程启动和目标发现。
 
-`inventory.json` 是从当前实际 HTTP 路由注册及隔离进程内 MCP 服务提取的快照，不是 OpenAPI 规范。实时注册的 Schema 和实现表现需要同契约、测试分别核对；快照不证明响应字段或业务语义完整。
+`inventory.json` 从宿主实际注册的 aiohttp 路由和隔离进程内的 MCP 服务提取。`http` 按功能列出方法、路径、成功状态和处理器。素材与设备条目的 `schemas` 使用 JSON Pointer 指向同一文件的 `http_schemas`。模型以验证或序列化用途及模块限定名索引，嵌套定义共用 `$defs`。HTTP 操作契约和领域文档分别负责副作用与业务不变量。
 
 ## 更新与检查
 
@@ -21,4 +21,4 @@ AstroPhoto 的浏览器前端使用宿主提供的 HTTP 接口，外部 Agent �
 .\.venv\Scripts\python.exe -m pytest tests/packaging/test_api_inventory.py tests/packaging/test_document_navigation.py -q
 ```
 
-提取器创建进程内 MCP 服务并读取工具目录，不调用业务工具或连接真实用户数据库。漂移测试核对源码路由定义、不同连接模式的 MCP 输入/输出 Schema 与注解，以及生成页面是否包含条目；请求字段、错误分支及工具业务行为由对应处理器、契约页与隔离集成测试核对。
+提取器在进程内注册标准 Siril Bundle 的路由并读取各 MCP 连接模式的工具目录。提取过程仅需要项目环境。漂移测试分别核对基础及挂载 Siril 后的实际注册表、运行时模型产生的 JSON Schema、生成页和 MCP 声明。路由匹配顺序、授权、请求错误及数据库与文件副作用由真实 HTTP 请求用例验证。

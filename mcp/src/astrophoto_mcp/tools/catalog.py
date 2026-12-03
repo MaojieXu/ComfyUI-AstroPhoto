@@ -16,6 +16,7 @@ from .projects import register_projects
 from .session_state import get_state, set_state
 from .continuation import load_page, save_page, target_binding as pagination_target_binding
 from ..target import LocalTarget
+from ..api import canonical_id
 
 Sources = Annotated[list[Path], Field(min_length=1, max_length=1000)]
 CalibrationType = Literal['dark', 'flat', 'bias', 'dark_flat']
@@ -233,8 +234,7 @@ def register_catalog_tools(server: FastMCP, api, equipment_api):
         items = []
         for item in result['items']:
             path = subframe_path(item, row['id'])
-            items.append(compact(file_name=item['file_name'], file_path=path,
-                                 storage_mode=item['storage_mode'], size_bytes=item['size_bytes']))
+            items.append(compact(file_name=item['file_name'], file_path=path, size_bytes=item['size_bytes']))
         result['items'] = items
         return await save_page(ctx, 'library_list_subframes', target, identity, args, result)
 
@@ -265,7 +265,7 @@ def register_catalog_tools(server: FastMCP, api, equipment_api):
                              equipment: EquipmentBinding | None = None, frame_type: FrameType | None = None,
                              calibration_state: CalibrationState | None = None, master_type: FrameType | None = None,
                              source_collection_name: Name | None = None, capture: CaptureParameters | None = None) -> dict:
-        """Import one asset. Reference a collection by one folder, or copy files and folders into one managed collection.
+        """Copy files or folders into managed storage and import one asset.
 
         Example: asset_type='subframe_collection', name='M31 Light',
         source_paths=['D:/Astro/M31/Light'], frame_type='light'.
@@ -275,7 +275,7 @@ def register_catalog_tools(server: FastMCP, api, equipment_api):
         Args:
             asset_type: Type of the asset to import.
             name: Unique name for the asset.
-            source_paths: Host paths. Reference collections require one folder. Copy collections accept multiple sources. Single-file assets require one file.
+            source_paths: Host paths. Collections accept multiple sources. Single-file assets require one file.
             notes: Optional user notes.
             equipment: Equipment group name and the filter used for capture.
             frame_type: Frame type for a subframe collection.
@@ -317,10 +317,13 @@ def register_catalog_tools(server: FastMCP, api, equipment_api):
         """Get the progress and result of an import or subframe append.
 
         Args:
-            task: Short task number returned by library_import or library_add_subframes.
+            task: Short task number or the operation UUID from an unconfirmed import result.
         """
         if not re.fullmatch(r'IMP-[A-F0-9]{8}', task):
-            raise ToolError('INVALID_TASK: use the short task number returned by the import')
+            try:
+                canonical_id(task)
+            except ToolError:
+                raise ToolError('INVALID_TASK: use the task number or operation UUID returned by the import') from None
         result = await api.request('GET', 'catalog-import/' + task, result='operation_status')
         receipt = result['receipt']
         phase = result['phase']
@@ -329,10 +332,10 @@ def register_catalog_tools(server: FastMCP, api, equipment_api):
             raise ToolError('INVALID_RESPONSE: invalid import binding error')
         status = 'partial' if phase == 'completed' and (receipt.get('failed') or receipt.get('skipped') or binding_error) else ('running' if phase in ('preparing', 'importing', 'publishing') else phase)
         output = {'task': task, 'status': status, 'phase': phase,
-                  **{k: receipt[k] for k in ('total', 'processed', 'registered', 'copied', 'skipped', 'failed') if k in receipt}}
+                  **{k: receipt[k] for k in ('total', 'processed', 'copied', 'skipped', 'failed') if k in receipt}}
         if 'errors' in receipt:
             output['errors'] = [{'entry': item['entry'], 'code': item['code']} for item in receipt['errors']]
-        output['imported'] = receipt.get('registered', 0) + receipt.get('copied', 0)
+        output['imported'] = receipt.get('copied', 0)
         if binding_error is not None:
             output['binding_error'] = {'code': binding_error['code']}
         if result.get('error'):
@@ -517,8 +520,12 @@ def register_catalog_tools(server: FastMCP, api, equipment_api):
         if len({row['id'] for row in masters}) != len(masters):
             raise ToolError('INVALID_ARGUMENT: repeated master name')
         result = await client.call('POST', f"subframe_collection/{group['id']}/bindings", body={'master_ids': [row['id'] for row in masters]}, expected_instance=target[1])
+        by_id = {row['id']: row for row in masters}
+        items = result['items']
+        if {item['id'] for item in items} != by_id.keys() or len(items) != len(by_id):
+            raise ToolError('INVALID_RESPONSE: calibration binding was submitted; read the collection to confirm its state')
         return {'collection_name': group['name'], 'masters': master_names,
-                'comparison': [{'name': item['name'], 'fields': comparison_view(item['fields'], group, next(row for row in masters if row['name'] == item['name']))} for item in result['items']], 'status': 'bound'}
+                'comparison': [{'name': item['name'], 'fields': comparison_view(item['fields'], group, by_id[item['id']])} for item in items], 'status': 'bound'}
 
     @server.tool(annotations=DELETE)
     async def library_unbind_calibration(collection_name: Name, master_name: Name) -> dict:

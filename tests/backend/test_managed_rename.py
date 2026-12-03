@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from astrophoto.assets import managed_rename
+from astrophoto.core.errors import StorageError
 from astrophoto.database.catalog_models import CollectionDirectory, Subframe, SubframeCollection
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.runtime import StorageRuntime
@@ -33,7 +34,7 @@ def test_managed_group_directory_rename_and_recovery(tmp_path, monkeypatch, inte
             ident = str(uuid4())
             session.add(Asset(id=ident, name=source.name, size_bytes=5, mtime_ns=source.stat().st_mtime_ns))
             session.flush()
-            session.add(AssetLocation(id=ident, asset_id=ident, storage_mode="managed", workspace_id=workspace,
+            session.add(AssetLocation(id=ident, asset_id=ident, workspace_id=workspace,
                                       relative_key=key))
             session.add(Subframe(id=ident, collection_id=resource, frame_index=index))
 
@@ -73,3 +74,52 @@ def test_managed_group_directory_rename_and_recovery(tmp_path, monkeypatch, inte
         assert (root / key.replace("Original", expected)).read_bytes() == b"frame"
     assert not list((runtime.root / "runtime").glob("catalog-rename-*.json"))
     runtime.close()
+
+
+@pytest.mark.parametrize("failure", ["foreign_directory", "foreign_claim", "rollback"])
+def test_renaming_an_empty_group_retains_the_original_claim_on_failure(tmp_path, failure):
+    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    try:
+        workspace = runtime.initial_workspace_id
+        group_id, other_id = str(uuid4()), str(uuid4())
+        old_key, new_key = "objects/subframes/Original", "objects/subframes/Renamed"
+        root = runtime.workspaces.require(workspace)
+        with runtime.db.session(transaction="write") as session:
+            groups = [(group_id, "Original")]
+            if failure == "foreign_claim":
+                groups.append((other_id, "Other"))
+            for ident, name in groups:
+                session.add(SubframeCollection(id=ident, name=name, frame_type="light",
+                                               calibration_state="unknown", created_at_utc="", updated_at_utc=""))
+            session.flush()
+            session.add(CollectionDirectory(workspace_id=workspace, collection_id=group_id, relative_key=old_key))
+            if failure == "foreign_claim":
+                session.add(CollectionDirectory(workspace_id=workspace, collection_id=other_id,
+                                                relative_key=new_key.lower()))
+        foreign_file = root / new_key / "foreign.fit"
+        if failure == "foreign_directory":
+            foreign_file.parent.mkdir(parents=True)
+            foreign_file.write_bytes(b"foreign")
+
+        with pytest.raises(RuntimeError if failure == "rollback" else StorageError) as error:
+            with managed_rename.catalog_edit(runtime, True) as (session, move):
+                move(session, "subframe_collection", group_id, "Renamed")
+                if failure == "rollback":
+                    session.flush()
+                    assert session.get(CollectionDirectory, (workspace, new_key)).collection_id == group_id
+                    raise RuntimeError("later catalog operation failed")
+        if failure == "rollback":
+            assert str(error.value) == "later catalog operation failed"
+        else:
+            assert error.value.code == "OBJECT_CONFLICT"
+        with runtime.db.session(transaction="read") as session:
+            assert session.get(CollectionDirectory, (workspace, old_key)).collection_id == group_id
+            assert session.get(CollectionDirectory, (workspace, new_key)) is None
+            if failure == "foreign_claim":
+                assert session.get(CollectionDirectory, (workspace, new_key.lower())).collection_id == other_id
+        assert not (root / old_key).exists()
+        assert not list((runtime.root / "runtime").glob("catalog-rename-*.json"))
+        if failure == "foreign_directory":
+            assert foreign_file.read_bytes() == b"foreign"
+    finally:
+        runtime.close()

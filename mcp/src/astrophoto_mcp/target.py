@@ -20,11 +20,21 @@ _active_target = ContextVar("astrophoto_target", default=None)
 logger = logging.getLogger(__name__)
 
 
-class ImportSchedulingError(ToolError):
+class ImportTaskError(ToolError):
     def __init__(self, message, task, operation_id):
         super().__init__(message)
         self.task = task
         self.operation_id = operation_id
+
+
+class ImportSchedulingError(ImportTaskError):
+    pass
+
+
+class ImportOutcomeUnknown(ImportTaskError):
+    def __init__(self, operation_id):
+        super().__init__(f"IMPORT_OUTCOME_UNKNOWN: call library_import_status(task={operation_id}) before retrying",
+                         operation_id, operation_id)
 
 
 def owns_listener(pid, port):
@@ -125,7 +135,7 @@ class LocalTarget:
             self.health[url] = False
             return False
 
-    async def discover(self):
+    async def discover(self, *, required_identity=None):
         async def available(ports):
             urls = [f"http://127.0.0.1:{port}/" for port in sorted(ports)]
             results = await asyncio.gather(*(self.probe(url) for url in urls))
@@ -134,8 +144,9 @@ class LocalTarget:
         ports = await asyncio.to_thread(desktop_ports)
         self.health = {}
         self.candidates = await available(ports)
-        if not self.candidates:
-            self.candidates = await available({8000, 8188} - ports)
+        required = required_identity or self.selected_identity
+        if not self.candidates or (required is not None and not any(self.identities[url] == required for url in self.candidates)):
+            self.candidates.extend(await available({8000, 8188} - ports))
         matches = [url for url in self.candidates if self.identities[url] == self.selected_identity]
         self.selected = matches[0] if len(matches) == 1 else None
         return self.candidates
@@ -187,7 +198,7 @@ class TargetMiddleware(Middleware):
                 raise ToolError("TASK_ORIGIN_AMBIGUOUS: use the explicitly configured original host")
             url, identity = origins[0]
             if not await self.target.probe(url) or self.target.identities.get(url) != identity:
-                candidates = await self.target.discover()
+                candidates = await self.target.discover(required_identity=identity)
                 matches = [candidate for candidate in candidates if self.target.identities[candidate] == identity]
                 if len(matches) != 1:
                     raise ToolError("TASK_ORIGIN_UNAVAILABLE: the original AstroPhoto instance is unavailable")
@@ -222,7 +233,7 @@ class TargetMiddleware(Middleware):
                         raise ToolError(f"INTERNAL_ERROR: import accepted task={data['task']}; "
                                         "query the original host before retrying") from origin_error
             return result
-        except ImportSchedulingError as exc:
+        except ImportTaskError as exc:
             if name not in {"library_import", "library_add_subframes"}:
                 raise
             try:

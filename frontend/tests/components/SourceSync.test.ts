@@ -59,7 +59,7 @@ test('folder picker lists files from a local folder', async () => {
 test('folder picker lists all registered collection members across pages', async () => {
   const id = '00000000-0000-4000-8000-000000000002';
   const asset = (index: number) => ({ id: String(index), revision: 1, name: `${index}.fit`, size_bytes: 1,
-    storage_mode: 'managed', workspace_id: null, available: true, attributes: {} });
+    workspace_id: 'workspace', available: true, attributes: {} });
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path.includes('/library/import-groups')) return Response.json({ items: [], next: null });
     if (path.includes('/files?')) return path.includes('after=next')
@@ -92,7 +92,7 @@ test('folder picker lists all registered collection members across pages', async
 test('extract picker selects registered collection members', async () => {
   const id = '00000000-0000-4000-8000-000000000002';
   const asset = { id: 'one', revision: 1, name: 'one.fit', size_bytes: 1,
-    storage_mode: 'managed', workspace_id: null, available: true, attributes: {} };
+    workspace_id: 'workspace', available: true, attributes: {} };
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path.includes('/catalog/subframe_collection/') && path.includes('/files?'))
       return Response.json({ items: [asset, { ...asset, id: 'two', name: 'two.fit' }], next: null });

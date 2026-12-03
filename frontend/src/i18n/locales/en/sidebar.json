@@ -84,7 +84,7 @@
     },
     "storage": {
       "title": "Configuration",
-      "description": "Storage locations, import mode and preview resolution"
+      "description": "Storage locations and preview resolution"
     },
     "software": {
       "title": "Software",
@@ -152,11 +152,6 @@
     "pendingDeletionCleanup": "{count} deletion cleanup items are pending. Check the service logs.",
     "dataRoot": "Data Root",
     "db": "Asset database",
-    "importMode": "Default import mode",
-    "reference": "Index original files",
-    "copy": "Copy to storage",
-    "referenceHelp": "Keep original locations without copying.",
-    "copyHelp": "Keep originals and use additional space.",
     "workspaces": "Storage locations",
     "moveUp": "Move up",
     "dragLocation": "Drag {name} to reorder",
@@ -274,7 +269,6 @@
     "cancel": "Cancel operation",
     "retry": "Retry operation",
     "emptyAssets": "No matching assets.",
-    "external_reference": "External reference",
     "managed": "Managed copy",
     "error": "The storage request failed.",
     "source": {

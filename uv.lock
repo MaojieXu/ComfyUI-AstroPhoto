@@ -843,6 +843,7 @@ dependencies = [
     { name = "astropy" },
     { name = "filelock" },
     { name = "pillow" },
+    { name = "pydantic" },
     { name = "sqlalchemy" },
 ]
 
@@ -862,6 +863,7 @@ requires-dist = [
     { name = "astropy", specifier = ">=6.1,<8" },
     { name = "filelock", specifier = ">=3.16,<5" },
     { name = "pillow", specifier = ">=10,<14" },
+    { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "sqlalchemy", specifier = ">=2,<3" },
 ]
 

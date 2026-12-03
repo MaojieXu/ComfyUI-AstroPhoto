@@ -42,6 +42,17 @@ def test_verify_result_rejects_changed_pixels_or_wrong_coordinates(tmp_path):
         wcs_edit.verify_result(source, output, reference, mode="copy")
 
 
+def test_clear_accepts_pixels_from_source_with_invalid_projection(tmp_path):
+    source, output = tmp_path / "source.fit", tmp_path / "clear.fit"
+    pixels = np.arange(32 * 32, dtype=np.float32).reshape(32, 32)
+    header = _header()
+    header["CTYPE1"] = "RA---XXX"
+    header["CTYPE2"] = "DEC--XXX"
+    fits.writeto(source, pixels, header)
+    fits.writeto(output, pixels)
+    wcs_edit.verify_result(source, output, None, mode="clear")
+
+
 def test_missing_or_wrong_reference_keeps_previous_result(tmp_path, monkeypatch):
     source, reference = tmp_path / "source.fit", tmp_path / "reference.fit"
     pixels = np.ones((32, 32), dtype=np.float32)

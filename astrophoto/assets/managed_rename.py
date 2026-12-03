@@ -4,15 +4,11 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import select
-
 from ..core.config import read_json, sync_directory, write_json_atomically
 from ..core.errors import StorageError
-from ..database.catalog_models import CollectionDirectory, Subframe
-from ..database.models import AssetLocation
-from ..storage.import_planner import disk_name_key, managed_destination, managed_relative_key
-from ..storage.paths import rename_noreplace
-from ..storage.paths import checked_path, safe_join_workspace
+from ..storage.import_planner import check_destination, disk_name_key, managed_destination, managed_relative_key
+from ..storage.paths import checked_path, rename_noreplace, safe_join_workspace
+from . import managed_queries, managed_writes
 
 
 def _identity(path):
@@ -39,14 +35,7 @@ def _reconcile(runtime, journal):
     entries = read_json(journal)["entries"]
     with runtime.db.session() as session:
         for entry in entries:
-            if collection := entry.get("collection"):
-                directory = next((key for key in (entry["old"], entry["new"])
-                                  if (row := session.get(CollectionDirectory, (entry["workspace"], key)))
-                                  and row.collection_id == collection), None)
-            else:
-                row = session.get(AssetLocation, entry["location"])
-                directory = (row.relative_key.rpartition("/")[0]
-                             if row is not None and row.workspace_id == entry["workspace"] else None)
+            directory = managed_queries.registered_directory(session, entry)
             old, temporary, new = _paths(runtime, entry)
             if directory not in {entry["old"], entry["new"]}:
                 raise StorageError("RECOVERY_REQUIRED")
@@ -86,26 +75,7 @@ def catalog_edit(runtime, rename):
 
         def rename_directories(session, kind, resource_id, name):
             nonlocal journal
-            query = select(AssetLocation).where(AssetLocation.storage_mode == "managed")
-            if kind == "subframe_collection":
-                query = query.join(Subframe, Subframe.id == AssetLocation.asset_id).where(
-                    Subframe.collection_id == resource_id
-                )
-            else:
-                query = query.where(AssetLocation.asset_id == resource_id)
-            groups = {}
-            for location in session.scalars(query):
-                if location.relative_key.startswith("objects/"):
-                    directory = location.relative_key.rpartition("/")[0]
-                    groups.setdefault((location.workspace_id, directory), []).append(location)
-            owned = {}
-            if kind == "subframe_collection":
-                for claim in session.scalars(select(CollectionDirectory).where(
-                    CollectionDirectory.collection_id == resource_id
-                )):
-                    pair = (claim.workspace_id, claim.relative_key)
-                    owned[pair] = claim
-                    groups.setdefault(pair, [])
+            groups, owned = managed_queries.rename_registrations(session, kind, resource_id)
             for workspace in sorted({workspace for workspace, _ in groups}):
                 locks.enter_context(runtime.workspaces.lease(workspace))
             entries = []
@@ -116,31 +86,32 @@ def catalog_edit(runtime, rename):
                 category = directory.split("/")[1]
                 attrs = {"subframes": {"role": "raw"}, "masters": {"role": "master_frame"},
                          "videos": {"file_kind": "video"}, "images": {}}[category]
+                destination = managed_destination(root, managed_relative_key("_", attrs, name))
+                new = destination.parent
+                new_key = new.relative_to(root).as_posix()
                 names = {Path(row.relative_key).name for row in locations}
                 claim = owned.get((workspace, directory))
                 if claim and not locations and not old.exists():
-                    session.delete(claim)
+                    # Removing the last frame may remove the directory. The group still owns
+                    # its workspace and must keep the destination for its next append.
+                    check_destination(destination)
+                    managed_writes.move_directory_claim(session, claim, new_key)
                     continue
                 files = [checked_path(path) for path in old.iterdir()] if old.is_dir() else []
                 actual = {path.name for path in files}
                 if (not old.is_dir() or any(not path.is_file() for path in files)
                         or not names <= actual or (claim is None and actual != names)):
                     raise StorageError("OBJECT_CONFLICT", "Unexpected or missing files in the material directory")
-                new = managed_destination(root, managed_relative_key("_", attrs, name)).parent
                 for filename in actual:
                     managed_destination(root, managed_relative_key(filename, attrs, name))
-                for row in locations:
-                    row.relative_key = managed_relative_key(Path(row.relative_key).name, attrs, name)
+                managed_writes.update_file_keys(locations, attrs, name)
                 if str(old) == str(new):
                     continue
                 if any(item.name != old.name and disk_name_key(item.name) == disk_name_key(new.name)
                        for item in new.parent.iterdir()):
                     raise StorageError("OBJECT_CONFLICT")
-                new_key = new.relative_to(root).as_posix()
                 if claim:
-                    if session.get(CollectionDirectory, (workspace, new_key)):
-                        raise StorageError("OBJECT_CONFLICT")
-                    claim.relative_key = new_key
+                    managed_writes.move_directory_claim(session, claim, new_key)
                 anchor = {"collection": resource_id} if claim else {"location": locations[0].id}
                 entries.append({"workspace": workspace, "old": directory, "new": new_key,
                                 "temporary": f".staging/rename-{operation}", "identity": _identity(old),

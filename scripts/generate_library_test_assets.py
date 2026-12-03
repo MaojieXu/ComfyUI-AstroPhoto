@@ -115,7 +115,7 @@ def main() -> None:
         train_name, filter_name = GROUP_EQUIPMENT.get(folder, ('设备1', DEFAULT_L if filt == 'L' else None))
         manifest['groups'].append({'path': f'subframes/{folder}', 'import_entry': 'subframe_collection',
                                    'count': count, 'named_parameters': parameters, 'train_name': train_name,
-                                   'filter_name': filter_name, 'mode': 'reference' if folder == 'Light_MinimalName' else 'copy'})
+                                   'filter_name': filter_name})
         for index in range(1, count + 1):
             if folder == 'Light_MinimalName':
                 name = f'Light_{index:04d}.fit'

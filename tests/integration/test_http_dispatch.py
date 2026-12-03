@@ -1,0 +1,180 @@
+"""Protocol boundaries common to the library and equipment route declarations."""
+
+import asyncio
+from types import SimpleNamespace
+from uuid import UUID
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from pydantic import ConfigDict
+
+from astrophoto.api.contract import IdPath, InputModel, OutputModel, QueryModel, RouteSpec
+from astrophoto.api.dispatch import handler
+from astrophoto.api.storage import init_storage, snapshot
+
+
+class Value(InputModel):
+    value: int
+
+
+class Receipt(OutputModel):
+    count: int
+
+
+class Filters(QueryModel):
+    model_config = ConfigDict(extra="forbid")
+    sort: str | None = None
+
+
+AGENT = {"X-AstroPhoto-Agent": "1"}
+BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
+
+
+def client_for(runtime, *specs):
+    app = web.Application()
+    for spec in specs:
+        app.router.add_route(spec.method, spec.path, handler(runtime, spec))
+    return TestClient(TestServer(app))
+
+
+def test_caller_policy_precedes_typed_body_validation():
+    calls = []
+
+    def accept(_service, call):
+        calls.append(call.body.value)
+        return {"count": call.body.value}
+
+    async def exercise():
+        spec = RouteSpec("POST", "/entry", accept, group="library", auth="library", caller="agent",
+                         body_model=Value, response_model=Receipt)
+        runtime = SimpleNamespace(trusted_local=True, storage=object())
+        async with client_for(runtime, spec) as client:
+            denied = await client.post("/entry", json={}, headers=BROWSER)
+            assert denied.status == 403
+            assert (await denied.json())["error"]["code"] == "UNAUTHORIZED_LIBRARY_OPERATION"
+            invalid = await client.post("/entry", json={}, headers=AGENT)
+            assert invalid.status == 422
+            assert (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
+            response = await client.post("/entry", json={"value": 4}, headers=AGENT)
+            receipt = await response.json()
+            assert response.status == 200 and receipt["count"] == 4
+            assert UUID(receipt["request_id"])
+        assert calls == [4]
+
+    asyncio.run(exercise())
+
+
+def test_chunked_json_is_limited_before_dispatch_and_output_errors_are_internal():
+    calls = []
+
+    def invalid_output(_service, call):
+        calls.append(call.body.value)
+        return {"count": "17", "internal_trace": "private producer defect"}
+
+    async def chunks():
+        yield b'{"value":'
+        yield b' ' * 20 + b'1}'
+
+    async def exercise():
+        spec = RouteSpec("POST", "/entry", invalid_output, group="library", auth="library",
+                         body_model=Value, response_model=Receipt, json_limit=20)
+        runtime = SimpleNamespace(trusted_local=True, storage=object())
+        async with client_for(runtime, spec) as client:
+            large = await client.post("/entry", data=chunks(), headers={**BROWSER, "Content-Type": "application/json"})
+            assert large.status == 422
+            assert (await large.json())["error"]["code"] == "INVALID_REQUEST"
+            failed = await client.post("/entry", json={"value": 1}, headers=BROWSER)
+            receipt = await failed.json()
+            assert failed.status == 500
+            assert receipt["error"] == {"code": "INTERNAL_STORAGE_ERROR", "message": "INTERNAL_STORAGE_ERROR"}
+            assert UUID(receipt["request_id"])
+        assert calls == [1]
+
+    asyncio.run(exercise())
+
+
+def test_equipment_request_errors_distinguish_wire_encoding_query_path_and_fields():
+    def unused(_service, _call):
+        raise AssertionError("Invalid input reached the business action")
+
+    spec = RouteSpec("POST", "/entry/{id}", unused, group="equipment", auth="equipment",
+                     path_model=IdPath, query_model=Filters, body_model=Value, response_model=Receipt)
+    runtime = SimpleNamespace(trusted_local=True, storage=object())
+    path = "/entry/12345678-1234-1234-1234-123456789abc"
+
+    async def exercise():
+        async with client_for(runtime, spec) as client:
+            for query in ("?unknown=1", "?sort=a&sort=b"):
+                response = await client.post(path + query, json={"value": 1}, headers=BROWSER)
+                assert response.status == 400
+                assert (await response.json())["error"]["code"] == "INVALID_REQUEST"
+            for target, payload, fields in (
+                ("/entry/bad", {"value": 1}, {"id": "invalid_value"}),
+                (path, {}, {"value": "required"}),
+                (path, {"value": 1, "other": 2}, {"other": "unknown_field"}),
+                (path, {"value": True}, {"value": "invalid_value"}),
+            ):
+                response = await client.post(target, json=payload, headers=BROWSER)
+                assert response.status == 422
+                error = (await response.json())["error"]
+                assert error["code"] == "EQUIPMENT_VALIDATION_FAILED"
+                assert error["details"]["fields"] == fields
+            # CPython's accelerated JSON parser has its own recursion bound.
+            depth = 25_000
+            for body in (b'"\xff"', b"[" * depth + b"]" * depth):
+                response = await client.post(path, data=body, headers={**BROWSER, "Content-Type": "application/json"})
+                assert response.status == 400
+                assert (await response.json())["error"]["code"] == "INVALID_REQUEST"
+
+    asyncio.run(exercise())
+
+
+def test_direct_upload_checks_caller_before_binding_or_consuming_raw_body():
+    calls = []
+
+    async def receive(_service, call, request):
+        calls.append(call.path.id)
+        return {"count": len(await request.content.read())}
+
+    spec = RouteSpec("PUT", "/upload/{id}", receive, group="direct-import", auth="direct",
+                     path_model=IdPath, response_model=Receipt, raw=True)
+    runtime = SimpleNamespace(trusted_local=True, storage=object())
+    entry = "12345678-1234-1234-1234-123456789abc"
+
+    async def exercise():
+        async with client_for(runtime, spec) as client:
+            denied = await client.put("/upload/bad", data=b"bin", headers={**BROWSER, "Authorization": "test"})
+            assert denied.status == 403
+            assert (await denied.json())["error"]["code"] == "UNAUTHORIZED_LIBRARY_OPERATION"
+            response = await client.put("/upload/" + entry, data=b"bin", headers=BROWSER)
+            assert response.status == 200
+            assert (await response.json())["count"] == 3
+            assert calls == [entry]
+
+    asyncio.run(exercise())
+
+
+def test_untyped_storage_status_and_init_preserve_their_unavailable_receipts():
+    read = RouteSpec("GET", "/storage", snapshot, group="storage", auth="storage", typed=False)
+    init = RouteSpec("POST", "/storage/init", init_storage, group="storage", auth="storage", typed=False)
+    runtime = SimpleNamespace(trusted_local=False, storage=None, storage_error="DEV_SCHEMA_RESET_REQUIRED",
+                              storage_error_message="Diagnostic from initialization")
+
+    async def exercise():
+        async with client_for(runtime, read, init) as client:
+            limited = await client.get("/storage", headers=BROWSER)
+            receipt = await limited.json()
+            assert limited.status == 200 and receipt["status"] == "unavailable"
+            assert receipt["reason"] == "UNAUTHORIZED_STORAGE_OPERATION"
+            assert receipt["capabilities"] == {"write": False, "import": False}
+            assert limited.headers["Cache-Control"] == "no-store" and UUID(receipt["request_id"])
+            runtime.trusted_local = True
+            failed = await client.get("/storage", headers=BROWSER)
+            receipt = await failed.json()
+            assert failed.status == 503 and receipt["status"] == "error"
+            assert receipt["reason"] == "DEV_SCHEMA_RESET_REQUIRED"
+            diagnosed = await client.post("/storage/init", json={}, headers=BROWSER)
+            assert diagnosed.status == 503
+            assert (await diagnosed.json())["error"]["message"] == runtime.storage_error_message
+
+    asyncio.run(exercise())

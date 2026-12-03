@@ -14,7 +14,7 @@ from fastmcp.exceptions import ToolError
 
 from astrophoto.api.routes import register_routes
 from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
-from astrophoto.core.config import AppConfig, load_storage_settings, write_json_atomically
+from astrophoto.core.config import AppConfig
 from astrophoto_mcp.server import create_server
 from astrophoto_mcp.tools.catalog_client import CatalogClient
 
@@ -22,11 +22,12 @@ from astrophoto_mcp.tools.catalog_client import CatalogClient
 def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, monkeypatch):
     from tests.integration.test_photography_library import import_items, library_client
 
-    source = tmp_path / "frame.fit"
+    source = tmp_path / "lights" / "frame.fit"
+    source.parent.mkdir()
     source.write_bytes(b"original")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
-            await import_items(client, sources=[str(source)], catalog={
+            await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights",
             })
             page, call = CatalogClient.page, CatalogClient.call
@@ -43,7 +44,7 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
             monkeypatch.setattr(CatalogClient, "call", reject_changed_target)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("library_add_subframes", {
-                    "collection_name": "Lights", "source_paths": [str(source)],
+                    "collection_name": "Lights", "source_paths": [str(source.parent)],
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
             assert [step for step, _ in seen] == ["lookup", "submit"]
@@ -89,11 +90,12 @@ def test_asset_update_pins_lookup_optics_and_write_to_original_instance(tmp_path
 def test_asset_import_pins_source_optics_and_submit_to_original_instance(tmp_path, monkeypatch):
     from tests.integration.test_photography_library import import_items, library_client, request
 
-    source = tmp_path / "frame.fit"
+    source = tmp_path / "lights" / "frame.fit"
+    source.parent.mkdir()
     source.write_bytes(b"original")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
-            await import_items(client, sources=[str(source)], catalog={
+            await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights",
             })
             original_page = CatalogClient.page
@@ -163,7 +165,7 @@ def test_project_asset_addition_pins_lookups_and_write(tmp_path, monkeypatch):
 
 
 def test_project_create_reports_unconfirmed_when_response_fails_after_commit(tmp_path, monkeypatch):
-    from astrophoto.assets import projects
+    from astrophoto.assets.projects import service as projects
     from tests.integration.test_photography_library import library_client, request
 
     original = projects.save_project
@@ -184,13 +186,14 @@ def test_project_create_reports_unconfirmed_when_response_fails_after_commit(tmp
 def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, tool):
     from tests.integration.test_photography_library import import_items, library_client, request
 
-    source = tmp_path / "frame.fit"
+    source = tmp_path / "lights" / "frame.fit"
+    source.parent.mkdir()
     source.write_bytes(b"original")
     master_source = tmp_path / "dark.fit"
     master_source.write_bytes(b"master")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
-            receipt = await import_items(client, sources=[str(source)], catalog={
+            receipt = await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "light",
             })
             await import_items(client, sources=[str(master_source)], catalog={
@@ -221,7 +224,7 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
 
 
 def test_import_failure_limit_matches_mcp_completed_receipt():
-    from astrophoto.assets.imports import AssetImportService, COUNTS
+    from astrophoto.assets.imports.service import AssetImportService, COUNTS
     from astrophoto_mcp.api.host import HostHTTP
 
     service = object.__new__(AssetImportService)
@@ -229,7 +232,7 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
     receipt = {**COUNTS, "processed": 0, "total": 102, "errors": []}
     for _ in range(101):
         receipt = service._record("operation", receipt, "failed", "SOURCE_NOT_FOUND")
-    receipt = service._record("operation", receipt, "registered")
+    receipt = service._record("operation", receipt, "copied")
     assert receipt["failed"] == 101 and len(receipt["errors"]) == 100
     operation = "12345678-1234-4123-8123-123456789abc"
 
@@ -242,19 +245,28 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('mode', ['reference', 'copy'])
-def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch, mode):
-    paths = [tmp_path / name for name in ('one.fit', 'two.fit', 'dark.fit', 'three.fit', 'dark2.fit', 'four.fit', 'final.fit')]
-    for path in paths:
+def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
+    lights_folder = tmp_path / 'lights'
+    dark_folder = tmp_path / 'darks'
+    lights_folder.mkdir()
+    dark_folder.mkdir()
+    first_light = lights_folder / 'one.fit'
+    second_light = lights_folder / 'two.fit'
+    third_light = tmp_path / 'three.fit'
+    dark_frame = dark_folder / 'dark.fit'
+    other_dark = tmp_path / 'dark2.fit'
+    final_image = tmp_path / 'final.fit'
+    for path in (first_light, dark_frame, other_dark, final_image):
         path.write_bytes(b'fixture')
+
+    def collection_sources(folder, *files):
+        return [str(file) for file in files]
+
     root = tmp_path / 'data'
     runtime = bootstrap(lambda: True, AppConfig('ComfyUI_AstroPhoto', '0.0.1', root))
     initialize_storage_runtime(runtime)
     runtime.trusted_local = True
     assert runtime.storage is not None, runtime.storage_error
-    settings = load_storage_settings(root)
-    settings['imports']['default_mode'] = mode
-    write_json_atomically(root / 'config' / 'settings.json', settings)
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
     app = web.Application()
@@ -282,27 +294,35 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch, mode):
             assert 'calibration_bind' not in names
             assert set(next(tool for tool in tools if tool['name'] == 'library_get')['inputSchema']['properties']) == {'name'}
             started = await call('library_import', asset_type='subframe_collection', name='Lights',
-                                 source_paths=[str(paths[0])], frame_type='light', capture={'gain': 100})
+                                 source_paths=collection_sources(lights_folder, first_light), frame_type='light', capture={'gain': 100})
             await finish(started)
-            await finish(await call('library_add_subframes', collection_name='Lights', source_paths=[str(paths[1])]))
+            second_light.write_bytes(b'fixture')
+            added = await finish(await call('library_add_subframes', collection_name='Lights',
+                                            source_paths=collection_sources(lights_folder, second_light)),
+                                 'completed')
+            assert added['skipped'] == 0
             group = await call('library_get', name='Lights')
             assert group['subframe_count'] == 2 and group['capture']['gain'] == 100 and 'reference' not in group
             assert len((await call('library_list_subframes', collection_name='Lights'))['items']) == 2
-            partial = await finish(await call('library_add_subframes', collection_name='Lights', source_paths=[str(paths[1]), str(paths[3])]), 'partial')
+            third_light.write_bytes(b'fixture')
+            partial = await finish(await call('library_add_subframes', collection_name='Lights',
+                                              source_paths=collection_sources(lights_folder, second_light, third_light)), 'partial')
             assert partial['skipped'] == 1
             assert (await call('library_get', name='Lights'))['subframe_count'] == 3
             listed = await call('library_list_subframes', collection_name='Lights')
             second = next(item for item in listed['items'] if item['file_name'] == 'two.fit')
             await call('library_remove_subframe', collection_name='Lights', file_name='two.fit')
-            assert paths[1].exists()
-            if mode == 'copy':
-                assert not Path(second['file_path']).exists()
-            await finish(await call('library_add_subframes', collection_name='Lights', source_paths=[str(paths[1])]))
+            assert second_light.exists()
+            assert not Path(second['file_path']).exists()
+            restored = await finish(await call('library_add_subframes', collection_name='Lights',
+                                               source_paths=collection_sources(lights_folder, second_light)),
+                                    'completed')
+            assert restored['skipped'] == 0
             assert (await call('library_get', name='Lights'))['subframe_count'] == 3
             await finish(await call('library_import', asset_type='master_frame', name='Dark',
-                                    source_paths=[str(paths[2])], master_type='dark', capture={'gain': 200}))
+                                    source_paths=[str(dark_frame)], master_type='dark', capture={'gain': 200}))
             await finish(await call('library_import', asset_type='master_frame', name='Dark2',
-                                    source_paths=[str(paths[4])], master_type='dark', capture={'gain': 100}))
+                                    source_paths=[str(other_dark)], master_type='dark', capture={'gain': 100}))
             candidates = await call('library_find_calibration', collection_name='Lights')
             assert next(item for item in candidates['items'] if item['name'] == 'Dark')['status'] == 'difference'
             bound = await call('library_bind_calibration', collection_name='Lights', master_names=['Dark', 'Dark2'])
@@ -376,28 +396,28 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch, mode):
             assert preview == {'project_name': 'M31', 'path': '/', 'affected_references': 1, 'affected_folders': 3}
             await call('project_delete', project_name='M31')
             assert (await call('project_list'))['items'] == []
-            assert paths[0].exists() and (await call('library_get', name='Dark'))['name'] == 'Dark'
+            assert first_light.exists() and (await call('library_get', name='Dark'))['name'] == 'Dark'
             await finish(await call('library_import', asset_type='subframe_collection', name='Dark source',
-                                    source_paths=[str(paths[2])], frame_type='dark', capture={'binning': '2'}))
+                                    source_paths=collection_sources(dark_folder, dark_frame), frame_type='dark', capture={'binning': '2'}))
             await finish(await call('library_import', asset_type='master_frame', name='Inherited',
-                                   source_paths=[str(paths[2])], master_type='dark', source_collection_name='Dark source'))
+                                   source_paths=[str(dark_frame)], master_type='dark', source_collection_name='Dark source'))
             assert (await call('library_get', name='Inherited'))['capture']['binning'] == '2'
             await finish(await call('library_import', asset_type='master_frame', name='Explicit unknown',
-                                   source_paths=[str(paths[2])], master_type='dark', source_collection_name='Dark source',
+                                   source_paths=[str(dark_frame)], master_type='dark', source_collection_name='Dark source',
                                    capture={'binning': None}))
             assert (await call('library_get', name='Explicit unknown'))['capture']['binning'] is None
             await finish(await call('library_import', asset_type='master_frame', name='Explicit value',
-                                   source_paths=[str(paths[2])], master_type='dark', source_collection_name='Dark source',
+                                   source_paths=[str(dark_frame)], master_type='dark', source_collection_name='Dark source',
                                    capture={'binning': '3'}))
             assert (await call('library_get', name='Explicit value'))['capture']['binning'] == '3'
             frame, = (await call('library_list_subframes', collection_name='Dark source'))['items']
             await call('library_remove_subframe', collection_name='Dark source', file_path=frame['file_path'])
             assert (await call('library_get', name='Dark source'))['subframe_count'] == 0
-            if mode == 'copy':
-                assert not Path(frame['file_path']).exists()
-                assert paths[2].read_bytes() == b'fixture'
+            assert not Path(frame['file_path']).exists()
+            assert dark_frame.read_bytes() == b'fixture'
             await call('library_update', name='Dark source', new_name='Renamed dark')
-            await finish(await call('library_add_subframes', collection_name='Renamed dark', source_paths=[str(paths[4])]))
+            await finish(await call('library_add_subframes', collection_name='Renamed dark',
+                                    source_paths=collection_sources(dark_folder, other_dark)))
             assert (await call('library_get', name='Renamed dark'))['subframe_count'] == 1
             headers = {'X-AstroPhoto-Local': '1', 'Sec-Fetch-Site': 'same-origin'}
             response = await browser.post('/astrophoto/v1/equipment', headers=headers,
@@ -407,7 +427,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch, mode):
             response = await browser.post('/astrophoto/v1/optical-trains', headers=headers,
                                           json={'name': 'Test train', 'filter_ids': [filter_id]})
             assert response.status == 201
-            final_import = await finish(await call('library_import', asset_type='image_result', name='Final', source_paths=[str(paths[6])],
+            final_import = await finish(await call('library_import', asset_type='image_result', name='Final', source_paths=[str(final_image)],
                                    equipment={'equipment_group': 'Test train', 'filter_name': 'L filter'}))
             final = await call('library_get', name='Final')
             assert final_import['asset']['asset_type'] == final['asset_type'] == 'image_result'

@@ -1,6 +1,8 @@
-"""Render API inventories as Markdown; do not infer undocumented HTTP contracts."""
+"""Render the registered HTTP and MCP APIs from the checked-in inventory."""
 import json
 from pathlib import Path
+import re
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'docs/api/inventory.json'
@@ -12,26 +14,92 @@ GROUPS = {
 }
 
 
-def main():
-    data = json.loads(DATA.read_text(encoding='utf-8'))
+SLOTS = {'path': '路径', 'query': '查询', 'body': 'JSON', 'response': '响应'}
+
+
+def pointer_name(reference):
+    return unquote(reference['$ref'].rsplit('/', 1)[1]).replace('~1', '/').replace('~0', '~')
+
+
+def model_heading(name):
+    mode, qualified = name.split('.', 1)
+    parts = qualified.removeprefix('astrophoto.').replace('_', ' ').split('.')
+    usage = '输入' if mode == 'validation' else '响应'
+    return ' / '.join(parts) + ' · ' + usage
+
+
+def heading_anchor(name):
+    return re.sub(r'\s', '-', re.sub(r'[^\w\-\s]', '', name.lower()))
+
+
+def field_summary(schema):
+    variants = schema.get('oneOf') or schema.get('anyOf')
+    if variants:
+        members = [pointer_name(v) if '$ref' in v else v.get('type', 'JSON') for v in variants]
+        summary = '适用结构 ' + '、'.join(f'`{member}`' for member in members)
+        if discriminator := schema.get('discriminator'):
+            summary += f"。按 `{discriminator['propertyName']}` 区分"
+        return summary + '。'
+    if schema.get('type') != 'object':
+        return f"类型 `{schema.get('type', 'JSON')}`。"
+    required = set(schema.get('required', ()))
+    properties = schema.get('properties', {})
+    groups = []
+    for label, expected in (('必填', True), ('可选', False)):
+        fields = [f'`{key}`' for key in properties if (key in required) == expected]
+        if fields:
+            groups.append(label + ' ' + '、'.join(fields))
+    if groups:
+        return '。'.join(groups) + '。'
+    return '空对象 `{}`。' if schema.get('additionalProperties') is False else '键值对象。'
+
+
+def render_http(data):
     out = ROOT / 'docs/api/http/routes.md'
     out.parent.mkdir(parents=True, exist_ok=True)
-    rows = ['# HTTP 注册路由清单', '', '本页由接口清单生成，负责注册方法、路径与声明状态的快照；'
-            '路由注册变化时重新提取清单并生成本页。请求、条件分支、错误和副作用见 [HTTP 契约](contracts.md)。', '']
-    for group, title in GROUPS.items():
-        rows += [f'## {title}', '', '| 方法 | 路径 | 成功码 | 注册处理器与源码 |', '| --- | --- | --- | --- |']
-        for item in data['http'][group]:
-            ref = '../../../' + item['source']
-            action = item.get('handler', 'status_handler').replace('|', '\\|')
-            rows.append(f"| `{item['method']}` | `/astrophoto/v1{item['path']}` | {item['status']} | [{action}]({ref})（注册行 {item['line']}） |")
+    rows = ['# HTTP 注册路由清单', '',
+            '本页从实际宿主路由表生成。素材和设备接口的字段来自运行时使用的 Pydantic 模型。'
+            'JSON 响应的业务字段由相应响应模型描述，公共处理器另加 `request_id`。'
+            '204 响应通过 `X-Request-ID` 提供请求标识。'
+            '接口或模型变化时重新提取并渲染本页。[HTTP 操作与副作用](contracts.md) · [机器可读清单](../inventory.json)', '']
+    for group, items in data['http'].items():
+        rows += [f'## {GROUPS[group]}', '', '| 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |',
+                 '| --- | --- | --- | --- | --- | --- |']
+        for item in items:
+            policy = []
+            links = []
+            if 'schemas' in item:
+                policy.append(item['auth'])
+                if 'caller' in item:
+                    policy.append(item['caller'])
+                if item['request_body'] == 'stream':
+                    policy.append('原始文件流')
+                elif item['request_body'] == 'json':
+                    policy.append(f"JSON ≤ {item['json_limit']} B")
+                if item['status'] == 204:
+                    policy.append('空响应')
+                for slot, label in SLOTS.items():
+                    model = item['schemas'].get(slot)
+                    if model:
+                        links.append(f'[{label}](#{heading_anchor(model_heading(pointer_name(model)))})')
+            rows.append(f"| `{item['method']}` | `/astrophoto/v1{item['path']}` | {item['status']} "
+                        f"| [{item['handler']}](../../../{item['source']}) "
+                        f"| {' · '.join(policy)} | {' · '.join(links)} |")
         rows.append('')
-        for item in data['http'][group]:
-            if item.get('field_checks'):
-                rows += [f"### {item['method']} `{item['path']}`", '',
-                         '处理器中的字段校验线索（原始源码表达式；可能因方法或分支不同而变化，非完整 Schema）：', '']
-                rows += [f'- `{expr}`' for expr in item['field_checks']]
-                rows.append('')
+    rows += ['## 字段模型', '',
+             '每个模型按导入名与使用方向索引。属性、约束、联合类型及嵌套结构可在机器可读清单的 '
+             '`http_schemas` 中按 JSON Pointer 解析。[清单](../inventory.json)', '']
+    registry = data['http_schemas']
+    for name, schema in sorted(registry['models'].items()):
+        if '$ref' in schema:
+            schema = registry['$defs'][pointer_name(schema)]
+        rows += [f'### {model_heading(name)}', '', f'`{name}`。{field_summary(schema)}', '']
     out.write_text('\n'.join(rows), encoding='utf-8')
+
+
+def main():
+    data = json.loads(DATA.read_text(encoding='utf-8'))
+    render_http(data)
     out = ROOT / 'docs/api/mcp'
     out.mkdir(parents=True, exist_ok=True)
     for category, tools in data['mcp']['auto'].items():

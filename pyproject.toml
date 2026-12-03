@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 classifiers = []
 dependencies = [
     "astrophoto-mcp==0.0.1",
+    "pydantic>=2.14,<3",
     "SQLAlchemy>=2,<3",
     "filelock>=3.16,<5",
     "astropy>=6.1,<8",

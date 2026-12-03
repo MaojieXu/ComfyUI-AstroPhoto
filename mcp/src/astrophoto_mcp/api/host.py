@@ -7,7 +7,7 @@ import httpx
 from fastmcp.exceptions import ToolError
 
 from ..config import HTTP_TIMEOUT
-from ..target import INSTANCE_HEADER, ImportSchedulingError, LocalTarget
+from ..target import INSTANCE_HEADER, ImportOutcomeUnknown, ImportSchedulingError, LocalTarget
 from . import PREFIX, canonical_id, safe_fields
 
 
@@ -17,8 +17,15 @@ class HostResponseError(ToolError):
         self.status = status
 
 
-def validate_import_receipt(status, payload):
+class HostTransportError(ToolError):
+    pass
+
+
+def validate_import_receipt(status, payload, expected_operation=None):
     operation = payload.get("operation_id")
+    if expected_operation is not None and (operation != expected_operation or status != 202
+            or payload.get("task") != "IMP-" + expected_operation.replace("-", "")[:8].upper()):
+        raise ImportOutcomeUnknown(expected_operation)
     try:
         canonical_id(operation)
     except ToolError:
@@ -126,21 +133,31 @@ class HostHTTP:
             except httpx.HTTPStatusError as exc:
                 raise self._http_error(exc.response) from None
             except httpx.TimeoutException:
-                raise ToolError("TIMEOUT: AstroPhoto did not respond in time") from None
+                raise HostTransportError("TIMEOUT: AstroPhoto did not respond in time") from None
             except httpx.HTTPError:
-                raise ToolError("NETWORK_ERROR: AstroPhoto could not be reached") from None
+                raise HostTransportError("NETWORK_ERROR: AstroPhoto could not be reached") from None
         return response
 
     async def _send(self, method, route, *, params=None, body=None, expected_instance=None, import_receipt=False):
-        response = await self._response(method, PREFIX + route, params=params, body=body, expected_instance=expected_instance)
+        operation = body.get("operation_id") if import_receipt and body else None
+        try:
+            response = await self._response(method, PREFIX + route, params=params, body=body, expected_instance=expected_instance)
+        except HostTransportError as exc:
+            if operation is not None:
+                raise ImportOutcomeUnknown(operation) from exc
+            raise
         try:
             payload = response.json()
         except (ValueError, RecursionError):
             if import_receipt and response.status_code == 202:
+                if operation is not None:
+                    raise ImportOutcomeUnknown(operation) from None
                 raise ToolError("IMPORT_RECEIPT_INVALID: submission may have been accepted; query the original host before retrying") from None
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned invalid JSON") from None
         if not isinstance(payload, dict):
             if import_receipt and response.status_code == 202:
+                if operation is not None:
+                    raise ImportOutcomeUnknown(operation)
                 raise ToolError("IMPORT_RECEIPT_INVALID: submission may have been accepted; query the original host before retrying")
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected host response")
         return response.status_code, payload
@@ -150,7 +167,7 @@ class HostHTTP:
                                            import_receipt=result == "operation")
         operation = payload.get("operation_id")
         if result == "operation":
-            return validate_import_receipt(status, payload)
+            return validate_import_receipt(status, payload, body.get("operation_id") if body else None)
         try:
             canonical_id(operation)
         except ToolError:
@@ -162,7 +179,7 @@ class HostHTTP:
             raise ToolError("INVALID_RESPONSE: invalid import error")
         if result == "operation_status" and isinstance(payload.get("receipt"), dict):
             receipt = payload["receipt"]
-            counts = ("total", "processed", "registered", "copied", "skipped", "failed")
+            counts = ("total", "processed", "copied", "skipped", "failed")
             if any(key in receipt and (type(receipt[key]) is not int or receipt[key] < 0) for key in counts):
                 raise ToolError("INVALID_RESPONSE: invalid import counts")
             if "errors" in receipt:
@@ -183,7 +200,7 @@ class HostHTTP:
                     raise ToolError("INVALID_RESPONSE: invalid imported asset summary") from None
         if result == "operation_status" and payload.get("phase") == "completed":
             receipt = payload.get("receipt")
-            counts = ("total", "processed", "registered", "copied", "skipped", "failed")
+            counts = ("total", "processed", "copied", "skipped", "failed")
             if (not isinstance(receipt, dict)
                     or any(type(receipt.get(key)) is not int or receipt[key] < 0 for key in counts)
                     or receipt["processed"] != receipt["total"]
@@ -202,7 +219,7 @@ class HostHTTP:
         status, payload = await self._send(method, "catalog/" + route, params=params, body=body, expected_instance=expected_instance,
                                            import_receipt=import_receipt)
         if import_receipt:
-            return validate_import_receipt(status, payload)
+            return validate_import_receipt(status, payload, body.get("operation_id") if body else None)
         if page and (not isinstance(payload.get("items"), list) or "next" not in payload
                      or (payload["next"] is not None and
                          (not isinstance(payload["next"], str) or not payload["next"]))):

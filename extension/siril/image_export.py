@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from ._dependencies import config, errors, fits as frame_io, paths
+from ._dependencies import config, errors, fits as frame_io, manager, paths
 from .node_definition import NodeDefinition
 from .processing import prepare_result, run_script, script_target
 from .session import _relative_name, quote
@@ -46,7 +46,7 @@ def export_command(*, format="fits", tiff_depth="16", astro=False, deflate=False
     if format == "fits":
         if type(checksum) is not bool:
             raise errors.StorageError("INVALID_SIRIL_PARAMETERS")
-        return "save exported" + (" -chksum" if checksum else ""), ".fit"
+        return None, ".fit"
     if format == "tiff":
         if tiff_depth not in ("8", "16", "32") or type(astro) is not bool or type(deflate) is not bool:
             raise errors.StorageError("INVALID_SIRIL_PARAMETERS")
@@ -103,8 +103,18 @@ def export_image(runtime, software, image_path, output_directory, filename, scop
         # can fail on Windows and must not turn a committed export into a retry.
         with prepare_result(scope) as directory:
             work = Path(directory)
-            run_script(cli, work, work, ("setext fit", f"load {quote(source.as_posix())}", command), checkpoint, timeout=3600)
             result = work / f"exported{suffix}"
+            if image_format == "fits":
+                manager.stage_copy(source, result, list(info.revision), checkpoint)
+                if values.get("checksum"):
+                    from astropy.io import fits
+
+                    with fits.open(result, mode="update", memmap=False, do_not_scale_image_data=True) as hdus:
+                        for hdu in hdus:
+                            hdu.add_checksum()
+                            checkpoint()
+            else:
+                run_script(cli, work, work, ("setext fit", f"load {quote(source.as_posix())}", command), checkpoint, timeout=3600)
             _signature(result, image_format)
             fd, temp_name = tempfile.mkstemp(prefix=".astrophoto-export-", suffix=suffix, dir=output)
             staging = Path(temp_name)

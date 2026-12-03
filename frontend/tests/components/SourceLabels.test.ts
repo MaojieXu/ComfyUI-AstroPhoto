@@ -11,7 +11,7 @@ test('collection input labels follow newly added inputs and language without cha
   const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
   const queuePrompt = vi.fn().mockResolvedValue(true);
   const host = { ...app, registerExtension, queuePrompt } as unknown as ComfyApp;
-  const first = { name: 'file0', label: '' };
+  const first = { name: 'files.file0', label: '', localized_name: '' };
   const widget = { onRemove: vi.fn(), serialize: true };
   let start: (() => void) | undefined;
   const node = {
@@ -25,16 +25,16 @@ test('collection input labels follow newly added inputs and language without cha
   registerFitsSource(host);
   const extension = registerExtension.mock.calls[0][0];
   extension.nodeCreated?.(node as never, host);
-  expect(first).toEqual({ name: 'file0', label: '待汇集 · 文件路径' });
+  expect(first).toEqual({ name: 'files.file0', label: '文件 1 · 路径', localized_name: '文件 1 · 路径' });
   start?.();
   expect(runFileNode).toHaveBeenCalledWith(host, node);
-  const second = { name: 'folder0', label: '' };
+  const second = { name: 'folders.folder0', label: '', localized_name: '' };
   node.inputs.push(second);
   (node as typeof node & { onInputAdded: (input: typeof second) => void }).onInputAdded(second);
-  expect(second).toEqual({ name: 'folder0', label: '待汇集 · 文件夹路径' });
+  expect(second).toEqual({ name: 'folders.folder0', label: '文件夹 1 · 路径', localized_name: '文件夹 1 · 路径' });
   settings.set('Comfy.Locale', 'en');
   app.ui.settings.dispatchEvent(new Event('Comfy.Locale.change'));
-  expect(node.inputs.map(input => input.label)).toEqual(['Collect · File path', 'Collect · Folder path']);
+  expect(node.inputs.map(input => input.label)).toEqual(['File 1 · Path', 'Folder 1 · Path']);
   (node as typeof node & { onRemoved: () => void }).onRemoved();
   settings.delete('Comfy.Locale');
 });

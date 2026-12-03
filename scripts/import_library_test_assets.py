@@ -93,7 +93,7 @@ def make_tasks(root, manifest, mapping, trains):
             config["exposure_seconds"] = float(exposure[:-1])
         config.update(meta.get("catalog", {}))
         tasks.append({"path": rel, "source": str(safe_path(root, rel)), "catalog": config,
-                      "project_path": meta.get("project_path", "/Raw/" + frame), "expected_count": group["count"], "mode": meta.get("mode", "copy")})
+                      "project_path": meta.get("project_path", "/Raw/" + frame), "expected_count": group["count"]})
     for file in manifest["files"]:
         rel = file["path"]
         kind = file["import_entry"]
@@ -122,7 +122,7 @@ def make_tasks(root, manifest, mapping, trains):
         config.update(meta.get("catalog", {}))
         default_path = {"video": "/Videos", "master_frame": "/Integrate", "image_result": "/Processed"}.get(kind)
         tasks.append({"path": rel, "source": str(source), "catalog": config,
-                      "project_path": meta.get("project_path", default_path), "expected_count": 1, "mode": meta.get("mode", "reference" if source.stem == "Sun_ASI662MC" else "copy")})
+                      "project_path": meta.get("project_path", default_path), "expected_count": 1})
     return tasks
 
 
@@ -210,12 +210,8 @@ def main():
     print(json.dumps({"status": "project_created", "name": project_name, "id": project["id"]}, ensure_ascii=False), flush=True)
     imported = {}
     for task in tasks:
-        settings = request("GET", "/storage")["imports"]
-        if settings["default_mode"] != task["mode"]:
-            request("PATCH", "/storage/settings", {"expected_revision": settings["revision"],
-                                                    "imports": {"default_mode": task["mode"]}})
-            settings = request("GET", "/storage")["imports"]
-        payload = {"sources": [task["source"]], "settings_revision": settings["revision"],
+        settings = request("GET", "/storage")
+        payload = {"sources": [task["source"]], "settings_revision": settings["settings_revision"],
                    "catalog": task["catalog"]}
         preview = request("POST", "/assets/import/preview", payload)
         if preview["failed"] or preview["file_count"] != task["expected_count"]:
@@ -232,7 +228,7 @@ def main():
         receipt = status["receipt"]
         if status["phase"] != "completed" or receipt.get("failed") or receipt.get("skipped") or receipt.get("binding_error"):
             raise RuntimeError(f"Import failed or partially completed: {status}")
-        if receipt.get("copied" if task["mode"] == "copy" else "registered") != task["expected_count"]:
+        if receipt.get("copied") != task["expected_count"]:
             raise RuntimeError(f"Import receipt count mismatch for {task['path']}: {receipt}")
         rows = [row for row in all_pages("/catalog/" + task["catalog"]["kind"]) if row["name"] == task["catalog"]["name"]]
         if len(rows) != 1:

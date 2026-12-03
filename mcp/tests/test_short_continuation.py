@@ -90,7 +90,7 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
             items = [name]
         elif route.endswith('/files'):
             items = [{'id': resource_id, 'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
-                      'file_name': name, 'file_path': '/data/' + name, 'storage_mode': 'external_reference', 'size_bytes': 1}]
+                      'file_name': name, 'file_path': '/data/' + name, 'size_bytes': 1}]
         elif route == 'calibration_master':
             items = [{'name': name, 'id': resource_id, 'revision': 1, 'asset_type': 'master_frame', 'master_type': 'dark', 'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None, 'status': 'unknown', 'comparison': {
                 'iso': {'status': 'unknown', 'actual': None, 'expected': None},

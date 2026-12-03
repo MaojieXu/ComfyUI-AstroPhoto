@@ -14,8 +14,8 @@ from extension.siril._dependencies import errors
 
 
 def test_export_command_format_options_and_inactive_values():
-    assert image_export.export_command() == ("save exported", ".fit")
-    assert image_export.export_command(format="fits", checksum=True, jpeg_quality=-1) == ("save exported -chksum", ".fit")
+    assert image_export.export_command() == (None, ".fit")
+    assert image_export.export_command(format="fits", checksum=True, jpeg_quality=-1) == (None, ".fit")
     assert image_export.export_command(format="tiff", tiff_depth="32", astro=True, deflate=True) == (
         "savetif32 exported -astro -deflate", ".tif")
     assert image_export.export_command(format="jxl", jxl_effort=7, jxl_8bit=True) == ("savejxl exported -effort=7 -8bit", ".jxl")
@@ -23,6 +23,32 @@ def test_export_command_format_options_and_inactive_values():
                     {"format": "tiff", "tiff_depth": "64"}, {"format": "jxl", "jxl_effort": 10}):
         with pytest.raises(errors.StorageError):
             image_export.export_command(**options)
+
+
+@pytest.mark.parametrize("checksum", [False, True])
+def test_fits_export_preserves_integer_values_extensions_and_metadata(tmp_path, monkeypatch, checksum):
+    source = tmp_path / "source.fit"
+    samples = np.array([[-50000, 0, 200, 80000]], dtype=np.int32)
+    primary = fits.PrimaryHDU(samples)
+    primary.header["BUNIT"] = "ADU"
+    fits.HDUList([primary, fits.ImageHDU(samples + 5, name="EXTRA")]).writeto(source)
+    original = source.read_bytes()
+    runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
+    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, Path(value)))
+    monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: None))
+
+    output = image_export.export_image(runtime, None, str(source), tmp_path, "export", str(uuid4()), lambda: None,
+                                       checksum=checksum)
+
+    with fits.open(output) as hdus:
+        assert hdus[0].header["BITPIX"] == 32 and hdus[0].header["BUNIT"] == "ADU"
+        np.testing.assert_array_equal(hdus[0].data, samples)
+        np.testing.assert_array_equal(hdus["EXTRA"].data, samples + 5)
+        if checksum:
+            assert all(hdu.verify_checksum() == hdu.verify_datasum() == 1 for hdu in hdus)
+    if not checksum:
+        assert Path(output).read_bytes() == original
+    assert source.read_bytes() == original
 
 
 def test_export_concurrent_names_and_postcommit_sync_error(tmp_path, monkeypatch):

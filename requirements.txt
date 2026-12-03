@@ -1,6 +1,7 @@
 # Source checkout installation (run from this directory). Registry staging replaces
 # this local path with astrophoto-mcp==<root version> after PyPI is available.
 ./mcp
+pydantic>=2.14,<3
 SQLAlchemy>=2,<3
 filelock>=3.16,<5
 astropy>=6.1,<8

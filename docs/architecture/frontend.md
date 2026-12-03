@@ -42,7 +42,6 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 素材导入表单 | [ImportAssets](../../frontend/src/features/assets/ImportAssets.vue)的名称、备注和分类选择使用设计系统输入与项目单选适配，导入策略和预检仍由业务流程处理。 |
 | 素材导入多选 | 校准主帧、并行导入和目标位置采用设计系统 Checkbox；选中、任务期间禁用与位置选择规则由导入流程管理。 |
 | 来源浏览 | [SourceBrowser](../../frontend/src/features/assets/SourceBrowser.vue)的目录、文件及关闭操作使用设计系统 Button 与宿主 Lucide 图标，路径遍历及选择由业务服务处理。 |
-| 导入模式 | [StoragePage](../../frontend/src/features/storage/StoragePage.vue)使用设计系统 RadioGroup；已选状态以服务端设置为准，变更失败时保留原值。 |
 | 存储位置输入 | 存储位置名称、路径和容量限制使用设计系统 Input，保留原有必填、禁用及容量校验行为。 |
 | 存储位置操作 | 新增、编辑、保存、刷新及操作进度使用设计系统 Button；新增位置使用 Lucide 加减图标。 |
 | 存储状态 | 存储位置与操作阶段使用设计系统 Badge，在线、离线及完成状态的圆点保留业务语义，文字继续表达状态。 |

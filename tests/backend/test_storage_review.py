@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from astrophoto.assets.imports.schemas import ImportSubmission
 from astrophoto.core.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import StorageOperation
@@ -330,8 +331,9 @@ def copied_asset(service, tmp_path, name="a.fit"):
     source = tmp_path / "capture" / name
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(f"FITS payload {name}".encode())
-    job = service.imports.import_assets({"sources": [str(source)], "import_mode_override": "copy",
-                                        "idempotency_key": name})
+    job = service.imports.import_assets(ImportSubmission(
+        sources=[str(source)], idempotency_key=name,
+    ))
     assert wait(service, job)["phase"] == "completed"
     asset = next(row for row in service.assets.list()["assets"] if row["name"] == name)
     return asset["id"], service.assets.resolve_asset(asset["id"])

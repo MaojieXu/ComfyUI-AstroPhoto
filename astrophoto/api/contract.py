@@ -1,0 +1,124 @@
+"""Public HTTP contracts shared by the host dispatcher and API reference."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import KW_ONLY, dataclass
+from functools import cache
+from typing import Annotated, Any
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError
+
+from ..core.errors import StorageError
+
+
+class InputModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class QueryModel(BaseModel):
+    # Query parameters arrive as strings; individual fields define their wire format.
+    model_config = ConfigDict(extra="ignore")
+
+
+class OutputModel(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+
+
+class Empty(InputModel):
+    """An explicit empty JSON object."""
+
+
+CanonicalId = Annotated[str, Field(
+    min_length=36, max_length=36, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    json_schema_extra={"format": "uuid"},
+)]
+
+
+class IdPath(InputModel):
+    id: CanonicalId
+
+
+def _host_path(value):
+    if not isinstance(value, str):
+        raise StorageError("INVALID_STORAGE_PATH")
+    return value
+
+
+HostPath = Annotated[str, BeforeValidator(_host_path)]
+
+
+def _expected_revision(value):
+    if type(value) is not int:
+        raise StorageError("REVISION_CONFLICT")
+    return value
+
+
+ExpectedRevision = Annotated[int, BeforeValidator(_expected_revision)]
+
+
+@dataclass(frozen=True, slots=True)
+class HttpCall:
+    path: Any
+    query: Any
+    body: Any
+    agent: bool
+
+
+@cache
+def _adapter(annotation):
+    return TypeAdapter(annotation)
+
+
+def _equipment_error(exc, location):
+    errors = exc.errors(include_url=False, include_context=False, include_input=False)
+    unknown = next((error for error in errors if error["type"] == "extra_forbidden"), None)
+    if location == "query" and unknown:
+        return StorageError("INVALID_REQUEST")
+    error = unknown or errors[0]
+    field = str(error["loc"][0]) if error["loc"] else "body"
+    reason = {"missing": "required", "required": "required", "extra_forbidden": "unknown_field",
+              "duplicate": "duplicate"}.get(error["type"], "invalid_value")
+    return StorageError("EQUIPMENT_VALIDATION_FAILED", details={"fields": {field: reason}})
+
+
+@dataclass(frozen=True, slots=True)
+class RouteSpec:
+    method: str
+    path: str
+    action: Callable
+    status: int = 200
+    _: KW_ONLY
+    group: str
+    auth: str
+    path_model: Any = None
+    query_model: Any = None
+    body_model: Any = None
+    response_model: Any = None
+    raw: bool = False
+    json_limit: int = 65536
+    caller: str | None = None
+    typed: bool = True
+
+    def _input(self, model, value, location, context):
+        if model is None:
+            return None
+        try:
+            return _adapter(model).validate_python(value, context=context)
+        except ValidationError as exc:
+            if self.auth == "equipment":
+                raise _equipment_error(exc, location) from exc
+            raise StorageError("INVALID_REQUEST") from exc
+
+    def parse(self, path: Mapping, query: Mapping, body, *, agent: bool) -> HttpCall:
+        if self.auth == "equipment" and self.query_model and len(query) != len(set(query)):
+            raise StorageError("INVALID_REQUEST")
+        context = {"agent": agent}
+        context["path"] = self._input(self.path_model, dict(path), "path", context)
+        context["query"] = self._input(self.query_model, dict(query), "query", context)
+        data = self._input(self.body_model, body, "body", context)
+        return HttpCall(context["path"], context["query"], data, agent)
+
+    def serialize(self, result) -> dict:
+        # Output validation is a producer error and is deliberately outside input error conversion.
+        adapter = _adapter(self.response_model)
+        value = adapter.validate_python(result)
+        return adapter.dump_python(value, mode="json", by_alias=True, exclude_unset=True)

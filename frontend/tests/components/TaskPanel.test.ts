@@ -12,9 +12,9 @@ test('tracks import and migration across views, restores state and clears only f
   const error = vi.fn();
   Object.assign(app.extensionManager, { toast: { success, error, warning: vi.fn() } });
   const migration = { operation_id: 'migration-test', kind: 'migration', phase: 'copying',
-    effective_import_mode: null, error: null, receipt: { processed: 1, total: 3 } };
+    error: null, receipt: { processed: 1, total: 3 } };
   const imported = { operation_id: 'import-test', kind: 'import', phase: 'importing',
-    effective_import_mode: 'copy', error: null, receipt: { processed: 2, total: 4, direct_import: true } };
+    error: null, receipt: { processed: 2, total: 4, direct_import: true } };
   let operations = [migration, imported];
   app.api.fetchApi.mockImplementation(async (path: string) => {
     expect(path).toBe('/astrophoto/v1/storage/operations');
@@ -52,7 +52,7 @@ test('tracks import and migration across views, restores state and clears only f
 test('paused direct imports can resume or dismiss and cancelled imports retain frame errors', async () => {
   sessionStorage.clear();
   const operation = { operation_id: 'paused-test', kind: 'import', phase: 'paused',
-    effective_import_mode: 'copy', error: null, receipt: { processed: 1, total: 2, direct_import: true,
+    error: null, receipt: { processed: 1, total: 2, direct_import: true,
       errors: [{ entry: 2, code: 'SOURCE_CHANGED' }] } };
   let operations = [operation];
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
@@ -83,7 +83,7 @@ test.each([true, false])('completed import with binding failure is partial (dire
   const warning = vi.fn();
   Object.assign(app.extensionManager, { toast: { success, error: vi.fn(), warning } });
   let operations: Array<Record<string, unknown>> = [{ operation_id: 'binding-test', kind: 'import', phase: 'importing',
-    effective_import_mode: direct ? 'copy' : 'reference', error: null,
+    error: null,
     receipt: { processed: 0, total: 1, ...(direct ? { direct_import: true } : {}) } }];
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
@@ -113,7 +113,7 @@ test.each([
 ])('invalid failure data does not appear as a successful task: %j', async invalid => {
   sessionStorage.clear();
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [{
-    operation_id: 'invalid-binding', kind: 'import', phase: 'completed', effective_import_mode: 'copy', error: null,
+    operation_id: 'invalid-binding', kind: 'import', phase: 'completed', error: null,
     receipt: { processed: 1, total: 1, ...invalid },
   }] }));
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
@@ -152,7 +152,7 @@ test('first poll failure is visible and clears when the empty list loads', async
 test('poll failure retains previous tasks and marks them as potentially stale', async () => {
   sessionStorage.clear();
   const operation = { operation_id: 'active-test', kind: 'import', phase: 'importing',
-    effective_import_mode: 'copy', error: null, receipt: { processed: 1, total: 2 } };
+    error: null, receipt: { processed: 1, total: 2 } };
   let available = true;
   app.api.fetchApi.mockImplementation(async () => {
     if (!available) throw new TypeError('offline');
@@ -182,7 +182,7 @@ test('page suspension aborts polling and restores one tracker without stale resp
   let releaseFirst!: (response: Response) => void;
   const first = new Promise<Response>(resolve => { releaseFirst = resolve; });
   const job = { operation_id: 'current', kind: 'import', phase: 'importing',
-    effective_import_mode: 'copy', error: null, receipt: { processed: 1, total: 2 } };
+    error: null, receipt: { processed: 1, total: 2 } };
   app.api.fetchApi.mockImplementation((_path: string, options: RequestInit) => {
     if (!firstSignal) { firstSignal = options.signal as AbortSignal; return first; }
     return Promise.resolve(Response.json({ operations: [job] }));

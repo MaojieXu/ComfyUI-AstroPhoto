@@ -19,6 +19,25 @@ BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
+@pytest.mark.parametrize(("payload", "code"), [
+    ({"attributes": None}, "INVALID_SOURCES"),
+    ({"attributes": None, "unknown": True}, "INVALID_REQUEST"),
+    ({"sources": [], "unknown": True}, "INVALID_REQUEST"),
+    ({"workspace_id": "invalid", "attributes": None}, "INVALID_REQUEST"),
+])
+def test_host_import_preview_reports_source_or_envelope_error(coordinated_storage_app, payload, code):
+    app, storage = coordinated_storage_app
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(BASE + "/assets/import/preview", json=payload, headers=LOCAL)
+            assert response.status == 422
+            assert (await response.json())["error"]["code"] == code
+            assert storage.operations.recent() == []
+
+    asyncio.run(exercise())
+
+
 @pytest.fixture
 def coordinated_storage_app(tmp_path, monkeypatch):
     home = tmp_path / "home"
@@ -216,7 +235,7 @@ def test_settings_internal_errors_are_not_reported_as_invalid_input(coordinated_
             invalid = await client.patch(url, headers=LOCAL, json={"expected_revision": 0, "imports": {}})
             assert invalid.status == 422 and (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
             response = await client.patch(url, headers=LOCAL,
-                                          json={"expected_revision": 0, "imports": {"default_mode": "copy"}})
+                                          json={"expected_revision": 0, "cache": {"max_size_gb": 19}})
             result = await response.json()
             assert response.status == 500 and result["error"]["code"] == "INTERNAL_STORAGE_ERROR"
             assert "private diagnostic" not in str(result)
@@ -245,7 +264,7 @@ def test_database_operational_error_uses_sqlite_code_and_logs_unexpected(
     async def exercise():
         async with TestClient(TestServer(app)) as client:
             response = await client.patch(BASE + '/storage/settings', headers=LOCAL,
-                                          json={'expected_revision': 0, 'imports': {'default_mode': 'copy'}})
+                                          json={'expected_revision': 0, 'cache': {'max_size_gb': 19}})
             body = await response.json()
             assert response.status == status and body['error']['code'] == code
             assert message not in str(body)
@@ -274,7 +293,7 @@ def test_real_sqlite_write_lock_maps_to_storage_busy(coordinated_storage_app, mo
     async def exercise():
         async with TestClient(TestServer(app)) as client:
             response = await client.patch(BASE + '/storage/settings', headers=LOCAL,
-                                          json={'expected_revision': 0, 'imports': {'default_mode': 'copy'}})
+                                          json={'expected_revision': 0, 'cache': {'max_size_gb': 19}})
             assert response.status == 423 and (await response.json())['error']['code'] == 'STORAGE_BUSY'
     asyncio.run(exercise())
 
@@ -345,7 +364,7 @@ def test_operation_list_reports_live_import_and_migration_without_storage_scan(c
     from astrophoto.database.library_models import LibraryRecord
 
     migration = storage.operations.create("migration", str(uuid4()), {}, {"workspace_id": storage.initial_workspace_id})
-    imported = storage.operations.create("import", str(uuid4()), {}, {"effective_import_mode": "reference"})
+    imported = storage.operations.create("import", str(uuid4()), {}, {})
     storage.operations.advance(migration.id, phase="copying", receipt={"processed": 1, "total": 3, "_private": "secret"})
     storage.operations.advance(imported.id, phase="importing", receipt={"processed": 2, "total": 4})
     active_direct = {str(uuid4()) for _ in range(17)}
@@ -368,7 +387,6 @@ def test_operation_list_reports_live_import_and_migration_without_storage_scan(c
             assert items[migration.id]["phase"] == "copying"
             assert items[migration.id]["receipt"] == {"processed": 1, "total": 3}
             assert items[imported.id]["receipt"] == {"processed": 2, "total": 4}
-            assert items[imported.id]["effective_import_mode"] == "reference"
             assert {item["operation_id"] for item in items.values() if item["receipt"].get("direct_import")
                     and item["phase"] == "importing"} == active_direct
         storage.operations.advance(migration.id, phase="cancelled")
@@ -388,7 +406,7 @@ def test_location_policy_http_and_ordered_capacity(coordinated_storage_app, tmp_
             assert response.status == 201
             second = (await response.json())["id"]
             response = await client.get(BASE + "/storage", headers=LOCAL)
-            revision = (await response.json())["imports"]["revision"]
+            revision = (await response.json())["settings_revision"]
             policy = {"expected_revision": revision, "order": [second, first],
                       "quotas": {first: 10, second: 20}}
             response = await client.put(BASE + "/storage/location-policy", headers=LOCAL, json=policy)
@@ -671,19 +689,16 @@ def test_http_storage_import_and_access_boundary(tmp_path, monkeypatch):
             assert (await removed.json())["removed"] and (tmp_path / "extra").is_dir()
             after_cleanup = await client.get(path, headers=LOCAL)
             assert workspace["id"] not in {row["id"] for row in (await after_cleanup.json())["workspaces"]}
-            for invalid in ["move", None]:
-                invalid_mode = await client.patch(path + "/settings", json={
-                    "expected_revision": 0, "imports": {"default_mode": invalid},
-                }, headers=LOCAL)
-                assert invalid_mode.status == 422
-                assert (await invalid_mode.json())["error"]["code"] == "INVALID_IMPORT_MODE"
-            settings = await client.patch(path + "/settings", json={
-                "expected_revision": 0, "imports": {"default_mode": "copy"},
-            }, headers=LOCAL)
-            assert settings.status == 200
-            assert (await settings.json())["revision"] == 1
-            conflict = await client.patch(path + "/settings", json={
+            removed_mode = await client.patch(path + "/settings", json={
                 "expected_revision": 0, "imports": {"default_mode": "reference"},
+            }, headers=LOCAL)
+            assert removed_mode.status == 422 and (await removed_mode.json())["error"]["code"] == "INVALID_REQUEST"
+            settings = await client.patch(path + "/settings", json={
+                "expected_revision": 0, "cache": {"max_size_gb": 19},
+            }, headers=LOCAL)
+            assert settings.status == 200 and (await settings.json())["revision"] == 1
+            conflict = await client.patch(path + "/settings", json={
+                "expected_revision": 0, "cache": {"max_size_gb": 18},
             }, headers=LOCAL)
             assert conflict.status == 409
             invalid_source = await client.post(BASE + "/assets/import/preview", headers=LOCAL,
@@ -691,7 +706,7 @@ def test_http_storage_import_and_access_boundary(tmp_path, monkeypatch):
             assert invalid_source.status == 403
             preview = await client.post(BASE + "/assets/import/preview", headers=LOCAL, json={"sources": [str(file)]})
             assert (await preview.json())["size_bytes"] == 8
-            payload = {"sources": [str(file)], "idempotency_key": "http", "import_mode_override": "copy"}
+            payload = {"sources": [str(file)], "idempotency_key": "http"}
             accepted = await client.post(BASE + "/assets/import", json=payload, headers=LOCAL)
             data = await accepted.json()
             assert accepted.status == 202 and "phase" not in data
@@ -703,7 +718,7 @@ def test_http_storage_import_and_access_boundary(tmp_path, monkeypatch):
                 await asyncio.sleep(0.025)
             assert job["phase"] == "completed" and job["receipt"]["copied"] == 1
             listing = await client.get(BASE + "/library/assets", headers={**LOCAL, "Sec-Fetch-Site": "same-origin"})
-            assert (await listing.json())["items"][0]["storage_mode"] == "managed"
+            assert (await listing.json())["items"][0]["workspace_id"] == job["workspace_id"]
 
     asyncio.run(exercise())
     runtime.storage.operations.pool.shutdown(wait=True)
@@ -742,7 +757,7 @@ def test_http_data_root_preflight_reports_move_blockers(coordinated_storage_app,
             snapshot = await client.get(path, headers=LOCAL)
             workspace = (await snapshot.json())["default_workspace_id"]
             accepted = await client.post(BASE + "/assets/import", headers=LOCAL, json={
-                "sources": [str(capture)], "import_mode_override": "copy", "idempotency_key": "preflight-copy",
+                "sources": [str(capture)], "idempotency_key": "preflight-copy",
             })
             assert accepted.status == 202
             operation = (await accepted.json())["operation_id"]
@@ -847,10 +862,12 @@ def test_http_active_migration_target_cannot_be_removed(coordinated_storage_app,
     asyncio.run(exercise())
 
 
-async def import_test_asset(storage, path, mode):
-    operation = storage.imports.import_assets({
-        "sources": [str(path)], "idempotency_key": path.name, "import_mode_override": mode,
-    })
+async def import_test_asset(storage, path):
+    from astrophoto.assets.imports.schemas import ImportSubmission
+
+    operation = storage.imports.import_assets(ImportSubmission(
+        sources=[str(path)], idempotency_key=path.name,
+    ))
     for _ in range(400):
         status = storage.operations.status(operation, "import")
         if status["phase"] in {"completed", "failed", "cancelled"}:
@@ -877,7 +894,7 @@ def test_removal_migration_is_visible_before_delete_returns(coordinated_storage_
     monkeypatch.setattr(storage.migrations, "run", pause)
 
     async def exercise():
-        asset = await import_test_asset(storage, original, "copy")
+        asset = await import_test_asset(storage, original)
         async with TestClient(TestServer(app)) as client:
             removal = asyncio.create_task(client.delete(BASE + "/storage/locations/" + source.id, headers=LOCAL, json={
                 "expected_revision": source.revision, "target_workspace_id": target["id"],
@@ -922,8 +939,8 @@ def test_delete_migrates_local_library_and_preserves_references(coordinated_stor
     unrelated.write_bytes(b"user notes")
 
     async def exercise():
-        managed_id = await import_test_asset(storage, capture, "copy")
-        reference_id = await import_test_asset(storage, external, "reference")
+        managed_id = await import_test_asset(storage, capture)
+        reference_id = await import_test_asset(storage, external)
         old_path = storage.assets.resolve_asset(managed_id)
         async with TestClient(TestServer(app)) as client:
             locations = BASE + "/storage/locations/"
@@ -952,9 +969,10 @@ def test_delete_migrates_local_library_and_preserves_references(coordinated_stor
         assert [row["id"] for row in snapshot["workspaces"]] == [target["id"]]
         managed_path = restarted.assets.resolve_asset(managed_id)
         assert managed_path.is_relative_to(target_root) and managed_path.read_bytes() == capture.read_bytes()
-        assert restarted.assets.resolve_asset(reference_id) == external
+        assert restarted.assets.resolve_asset(reference_id).is_relative_to(target_root)
+        assert restarted.assets.resolve_asset(reference_id).read_bytes() == external.read_bytes()
         assert external.read_bytes() == b"reference only"
-        member = restarted.library.get("assets", managed_id)
+        member = restarted.library.get_asset(managed_id)
         assert member["id"] == managed_id
         result = restarted.library.resolve_output(output_id)
         assert result.is_relative_to(target_root) and result.read_bytes() == b"processed image"
@@ -972,7 +990,7 @@ def test_delete_collision_keeps_registered_source_and_can_retry(coordinated_stor
         item.write_bytes(item.name.encode())
 
     async def exercise():
-        asset_ids = [await import_test_asset(storage, item, "copy") for item in inputs]
+        asset_ids = [await import_test_asset(storage, item) for item in inputs]
         old_paths = [storage.assets.resolve_asset(asset_id) for asset_id in asset_ids]
         old_path = old_paths[-1]
         occupied = Path(target["root_path"]) / old_path.relative_to(source.root_path)

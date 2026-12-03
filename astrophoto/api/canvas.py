@@ -121,6 +121,8 @@ class CanvasBroker:
             if ticket.session != session or ticket.payload != payload:
                 return fail("COMMAND_ID_CONFLICT", 409)
         else:
+            if payload["action"] in {"workflow_rename", "workflow_delete"} and len(self.pages) != 1:
+                return fail("WORKFLOW_PAGE_AMBIGUOUS", 409)
             page = self.pages.get(session)
             if page is None or page.closed:
                 return fail("CANVAS_UNAVAILABLE", 404)
@@ -312,8 +314,6 @@ async def agent(request, *, runtime, broker, tuning, action):
                     workflow_path(runtime, payload.get("new_path"))
         except (StorageError, OSError) as exc:
             return fail(getattr(exc, "code", "WORKFLOW_LIBRARY_UNAVAILABLE"))
-    if payload["action"] in {"workflow_rename", "workflow_delete"} and len(broker.pages) != 1:
-        return fail("WORKFLOW_PAGE_AMBIGUOUS", 409)
     return await broker.dispatch(session, payload, command_id)
 
 

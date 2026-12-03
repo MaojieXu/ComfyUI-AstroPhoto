@@ -1,10 +1,9 @@
 """Execute native Siril sequences and publish verified per-frame results."""
 
 import re
-import shutil
 from pathlib import Path
 
-from ._dependencies import errors, fits
+from ._dependencies import errors, fits, manager
 from .processing import prepare_result, run_script, script_target
 from .session import quote
 from .software import SirilTemporaryDirectory
@@ -89,10 +88,11 @@ def process_batch(runtime, software, source, owner, interrupted, command, ports,
                     checkpoint()
                     name = f"{sequence_name}{index:05d}.fit"
                     try:
-                        shutil.copyfile(frame, staged / name)
-                    except FileNotFoundError:
-                        if frame.is_file():
+                        manager.stage_copy(frame, staged / name, list(info.revision), checkpoint)
+                    except errors.StorageError as exc:
+                        if exc.code not in FRAME_ERRORS:
                             raise
+                        manager.remove_stage(staged / name)
                         continue
                     if identities is not None and digest(staged / name) != identities[frame.name.casefold()]["sha256"]:
                         raise errors.StorageError("SOURCE_CHANGED", "CFA frame changed while preparing processing")

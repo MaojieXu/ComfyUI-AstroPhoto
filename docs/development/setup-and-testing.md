@@ -10,9 +10,9 @@
 | --- | --- |
 | `__init__.py`、`nodes/` | V3 扩展入口，绘图板与科学数据节点 |
 | `astrophoto/bootstrap.py`、`astrophoto/bundles.py` | 宿主运行时装配与处理 Bundle 接口 |
-| `astrophoto/core/`、`astrophoto/api/` | 配置、能力和领域错误，原生 aiohttp 状态及业务路由 |
+| `astrophoto/core/`、`astrophoto/api/` | 配置、能力、领域错误、宿主原生路由注册及请求处理 |
 | `astrophoto/storage/`、`astrophoto/database/` | 数据根、工作区、缓存和迁移，SQLite 模型、连接及 Schema 版本 |
-| `astrophoto/assets/`、`astrophoto/equipment/` | 摄影素材库、文件导入与 FITS 元数据，设备、光路及配置快照 |
+| `astrophoto/assets/`、`astrophoto/equipment/` | 素材、设备与组合的 HTTP 声明、Pydantic 模型、业务操作、查询和持久写入，另含 FITS 元数据及设备快照 |
 | `extension/frontend-entry.ts`、`extension/siril/` | Vite 统一入口，Siril 命令、处理会话、节点和路由。Bundle 专用界面位于 `extension/siril/frontend/` |
 | `frontend/src/` | `api/` 请求客户端，`bundles/` 接口，`features/` 业务界面，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
 | `frontend/tests/`、`frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
@@ -79,6 +79,8 @@ MCP 测试使用 FastMCP 内存 Client、HTTPX MockTransport 和可选真实 std
 
 ### Integration Tests
 
+定位素材、项目、设备或直传的单项测试入口见[素材库与设备库测试](testing.md#素材库与设备库)。生成接口清单和参考页的命令见[API 维护入口](../api/README.md)。
+
 ```sh
 uv run pytest tests/integration -m "not host"  # 运行不依赖真实宿主的集成测试
 ```
@@ -92,11 +94,11 @@ aiohttp TestServer/TestClient 测试真实 HTTP、原生 RouteTableDef、重复�
 
 #### 本机前端预览
 
-本机启动 ComfyUI 前端时，统一使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。宿主程序和 Python 环境位于相邻的 `ComfyUI-migration-v0.46.0/`，其 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端开发启动时按上述流程启动或复用监听构建，等待构建成功后使用宿主。
+本机启动 ComfyUI 前端时，统一使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。当前 ComfyUI 0.46.0 源码和 Python 环境位于系统临时目录下的 `astrophoto-http-host-v046-src/` 与 `astrophoto-http-host-v046-env/`；预览工作区的 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端开发启动时按上述流程启动或复用监听构建，等待构建成功后使用宿主。
 
 验收时分别记录 ComfyUI CLI 和 Desktop 实机结果。CLI 用隔离 Data Root 和回环地址，可验证扩展路由、stdio 连通性和常用端口回退。Desktop 还需启动一个已加载 AstroPhoto 的本机安装实例，核对 Desktop 端口锁记录的 PID、实际监听端口和 MCP 候选地址，并在宿主重启后检查重新发现。只有 Comfy Cloud 配置时，保留 Desktop 本机项的未覆盖状态。
 
-当前预览将 `ASTROPHOTO_HOME` 指向同一工作区内的 `astrophoto-train-v3/`。新数据根的默认工作区位于 `storage/Local/`，旧测试数据根由开发环境按需重建。
+当前预览将 `ASTROPHOTO_HOME` 指向同一工作区内的 `astrophoto-managed-import/`。新数据根的默认工作区位于 `storage/Local/`，旧测试数据根由开发环境按需重建。
 
 从仓库根目录打开宿主环境的 PowerShell 执行以下命令。在 Codex 中，启动与探测都使用宿主环境执行（`require_escalated`）。沙箱中看不到端口或进程不能证明宿主未运行；应在宿主环境核对监听进程、工作区及 HTTP 状态，无法核实时报告限制。
 
@@ -110,8 +112,9 @@ Get-NetTCPConnection -LocalPort 8188 -State Listen -ErrorAction SilentlyContinue
 ```powershell
 New-Item -ItemType Directory -Force -Path '.artifact/frontend-preview/input', '.artifact/frontend-preview/output', '.artifact/frontend-preview/temp', '.artifact/frontend-preview/user' | Out-Null  # 创建预览目录
 $previewRoot = (Resolve-Path '.artifact/frontend-preview').Path  # 获取预览工作区绝对路径
-$comfyHostRoot = (Resolve-Path '../ComfyUI-migration-v0.46.0').Path  # 获取 ComfyUI 宿主目录
-$env:ASTROPHOTO_HOME = Join-Path $previewRoot 'astrophoto-train-v3'  # 设置扩展数据根
+$comfyHostRoot = (Resolve-Path (Join-Path $env:TEMP 'astrophoto-http-host-v046-src')).Path  # 获取 ComfyUI 宿主目录
+$comfyPython = (Resolve-Path (Join-Path $env:TEMP 'astrophoto-http-host-v046-env/Scripts/python.exe')).Path  # 获取隔离环境的 Python
+$env:ASTROPHOTO_HOME = Join-Path $previewRoot 'astrophoto-managed-import'  # 设置扩展数据根
 $launchArgs = @(  # 配置 CPU、本地端口、扩展白名单及预览目录
     'main.py'
     '--cpu'
@@ -119,13 +122,12 @@ $launchArgs = @(  # 配置 CPU、本地端口、扩展白名单及预览目录
     '--port', '8188'
     '--disable-all-custom-nodes'
     '--whitelist-custom-nodes', 'ComfyUI_AstroPhoto'
-    '--input-directory', ('"{0}\input"' -f $previewRoot)
-    '--output-directory', ('"{0}\output"' -f $previewRoot)
-    '--temp-directory', ('"{0}\temp"' -f $previewRoot)
+    '--base-directory', ('"{0}"' -f $previewRoot)
     '--user-directory', ('"{0}\user"' -f $previewRoot)
+    '--offline'
 )
 # 隐藏窗口启动目标宿主，将输出写入预览日志并返回进程信息
-Start-Process -FilePath (Join-Path $comfyHostRoot '.venv\Scripts\python.exe') `
+Start-Process -FilePath $comfyPython `
     -WorkingDirectory $comfyHostRoot -ArgumentList $launchArgs -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $previewRoot 'comfy-stdout.log') `
     -RedirectStandardError (Join-Path $previewRoot 'comfy-stderr.log') -PassThru
@@ -144,7 +146,7 @@ curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.
 ```powershell
 .\.venv\Scripts\python.exe scripts/generate_library_test_assets.py .artifact/test-assets  # 生成测试素材及清单
 .\.venv\Scripts\python.exe scripts/verify_library_test_assets.py .artifact/test-assets  # 验证测试素材及清单
-.\.venv\Scripts\python.exe scripts/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-train-v3 --seed-equipment --execute  # 核对数据根并导入测试素材和设备
+.\.venv\Scripts\python.exe scripts/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-managed-import --seed-equipment --execute  # 核对数据根并导入测试素材和设备
 ```
 
 首页返回 HTTP 200 即确认预览已启动。第二条请求确认 AstroPhoto 前端资源也返回 HTTP 200。进程 ID 只表明启动命令已创建进程，须等 HTTP 检查通过再报告就绪。

@@ -85,18 +85,7 @@ try {
   const defaultWorkspace = snapshot.workspaces.find(workspace => workspace.is_default);
   await sidebar.getByText(defaultWorkspace.name, { exact: true }).waitFor();
 
-  const checkedMode = snapshot.imports.default_mode;
-  const nextMode = checkedMode === 'copy' ? 'reference' : 'copy';
-  const radioNames = { reference: /Index original files/, copy: /Copy to storage/ };
-  assert.equal(await sidebar.getByRole('radio', { name: radioNames[checkedMode] }).isChecked(), true);
-  const mode = sidebar.getByRole('radio', { name: radioNames[nextMode] });
-  assert.deepEqual(await mode.evaluate(input => [input.offsetWidth, input.offsetHeight]), [16, 16]);
-  const modeWrite = waitForWrite('/storage/settings', 'PATCH');
-  await mode.press('Space');
-  assert.equal((await modeWrite).status(), 200);
-  await page.waitForFunction(input => input?.checked, await mode.elementHandle());
-  assert.equal(await mode.isChecked(), true);
-  assert.equal((await api('/storage')).imports.default_mode, nextMode);
+  assert.equal(await sidebar.getByRole('radio', { name: /Index original files|Copy to storage/ }).count(), 0);
 
   const add = sidebar.getByRole('button', { name: /Add storage location/ });
   const form = sidebar.locator('form').filter({ has: page.getByRole('textbox', { name: 'Location name', exact: true }) });
@@ -119,7 +108,7 @@ try {
   assert.equal(await storagePanel.getByRole('button', { name: /Move AstroPhoto data|Edit quota|Actions for|Migrate workspace|Clear cache/ }).count(), 0);
   assert.equal(await storagePanel.getByRole('heading', { name: 'Cache', exact: true }).count(), 0);
   assert.equal(await storagePanel.getByText(/clears AstroPhoto Cache on exit/).count(), 0);
-  console.log('PASS 03-A real System/Storage readings, keyboard import mode and append-only workspace registration');
+  console.log('PASS 03-A real System/Storage readings, workspace registration without an import mode');
 
   const before = await api('/previews/settings');
   const edge = before.options.find(option => option !== before.longest_edge);
@@ -144,9 +133,8 @@ try {
   }
   await rows.nth(0).getByText((await api('/storage')).workspaces[0].name, { exact: true }).waitFor();
   await rows.nth(0).getByText('Preferred', { exact: true }).waitFor();
-  assert.equal(await mode.isChecked(), true);
   assert.deepEqual(errors, []);
-  console.log('PASS 03-B preview settings, workspace order and import mode after reload');
+  console.log('PASS 03-B preview settings and workspace order after reload');
 } finally {
   if (testWorkspaces.length) {
     const latest = await api('/storage');

@@ -1,0 +1,98 @@
+"""aiohttp contracts for classified resources, subframes and master bindings."""
+
+from functools import partial
+
+from ...api.contract import IdPath, RouteSpec
+from .. import managed_delete
+from ..imports.schemas import CatalogImportSources, CatalogTask
+from ..managed_schemas import DeleteRequest, DeletionImpact, DeletionReceipt
+from . import schemas, service
+
+
+def listing(runtime, call):
+    return service.list_resources(runtime, call.path.resource, call.query.model_dump(exclude_unset=True))
+
+
+def detail(runtime, call):
+    return service.get_resource(runtime, call.path.resource, call.path.id,
+                                detail=call.query.summary != "1", bindings=call.query.bindings == "1")
+
+
+def edit(runtime, call):
+    return service.edit_resource(runtime, call.path.resource, call.path.id, call.body.model_dump(exclude_unset=True))
+
+
+def inspect_folder(runtime, call):
+    return service.inspect_folder(runtime, call.body.path, limit=call.query.limit, after=call.query.after)
+
+
+def collection_files(runtime, call):
+    return service.list_members(runtime, call.path.id, limit=call.query.limit, after=call.query.after,
+                                asset_view=call.query.view == "assets")
+
+
+def collection_file(runtime, call):
+    return service.get_member(runtime, call.path.id, call.path.file_id)
+
+
+def append_subframes(runtime, call):
+    return runtime.imports.append_subframes(call.path.id, call.body.sources,
+                                            operation_id=call.body.model_dump(exclude_unset=True).get("operation_id"))
+
+
+def assignments(runtime, call):
+    return service.assign(runtime, call.path.id, call.body.master_ids, preview=call.body.preview)
+
+
+def linked_masters(runtime, call):
+    return service.list_masters(runtime, call.path.id)
+
+
+def unlink(runtime, call):
+    return service.unbind(runtime, call.path.id, call.path.master_id)
+
+
+def resource_impact(runtime, call):
+    return managed_delete.deletion_impact(runtime, call.path.resource, call.path.id)
+
+
+def member_impact(runtime, call):
+    return managed_delete.deletion_impact(runtime, "subframe_collection", call.path.id, call.path.file_id)
+
+
+def remove_collection(runtime, call):
+    return managed_delete.remove_collection(runtime, call.path.id, call.body.model_dump(exclude_unset=True))
+
+
+def remove_file(runtime, call):
+    return managed_delete.remove_file(runtime, call.path.resource, call.path.id, None, call.body.model_dump(exclude_unset=True))
+
+
+def remove_member(runtime, call):
+    return managed_delete.remove_file(runtime, "subframe_collection", call.path.id, call.path.file_id,
+                                      call.body.model_dump(exclude_unset=True))
+
+
+def routes():
+    route = partial(RouteSpec, group="catalog", auth="library")
+    members = "/catalog/subframe_collection/{id}/files"
+    bindings = "/catalog/subframe_collection/{id}/bindings"
+    resource = "/catalog/{resource}/{id}"
+    return [
+        route("POST", "/catalog/source-folder", inspect_folder, query_model=schemas.DirectoryQuery,
+              body_model=schemas.DirectoryRequest, response_model=schemas.NamedFiles | schemas.FileNamePage),
+        route("GET", members, collection_files, path_model=IdPath, query_model=schemas.MembersQuery, response_model=schemas.MemberPage),
+        route("GET", members + "/{file_id}", collection_file, path_model=schemas.MemberPath, response_model=schemas.SubframeFile),
+        route("GET", members + "/{file_id}/deletion-impact", member_impact, path_model=schemas.MemberPath, response_model=DeletionImpact),
+        route("POST", members, append_subframes, 202, path_model=IdPath, body_model=CatalogImportSources, response_model=CatalogTask),
+        route("DELETE", members + "/{file_id}", remove_member, path_model=schemas.MemberPath, body_model=DeleteRequest, response_model=DeletionReceipt),
+        route("POST", bindings, assignments, path_model=IdPath, body_model=schemas.BindMasters, response_model=schemas.Comparisons),
+        route("GET", bindings, linked_masters, path_model=IdPath, response_model=schemas.MasterList),
+        route("DELETE", bindings + "/{master_id}", unlink, path_model=schemas.BindingPath, response_model=schemas.Unlinked),
+        route("DELETE", "/catalog/subframe_collection/{id}", remove_collection, path_model=IdPath, body_model=DeleteRequest, response_model=DeletionReceipt),
+        route("GET", resource + "/deletion-impact", resource_impact, path_model=schemas.ResourcePath, response_model=DeletionImpact),
+        route("GET", "/catalog/{resource}", listing, path_model=schemas.ListingPath, query_model=schemas.CatalogQuery, response_model=schemas.CatalogPage),
+        route("GET", resource, detail, path_model=schemas.ResourcePath, query_model=schemas.DetailQuery, response_model=schemas.CatalogResource),
+        route("PATCH", resource, edit, path_model=schemas.ResourcePath, body_model=schemas.ResourcePatch, response_model=schemas.CatalogResource),
+        route("DELETE", resource, remove_file, path_model=schemas.ResourcePath, body_model=DeleteRequest, response_model=DeletionReceipt),
+    ]

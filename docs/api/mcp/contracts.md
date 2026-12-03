@@ -80,10 +80,10 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 导入已受理但 MCP 本地来源登记失败时，`TASK_ORIGIN_STORAGE_ERROR` 包含已受理任务号；应指定原宿主查询状态后再决定是否重试。
 来源登记发生未预期的内部异常时，MCP 记录诊断并返回 `INTERNAL_ERROR` 与任务号；调度本身已失败时同时保留 `IMPORT_SCHEDULING_FAILED`。
 
-导入或追加收到不完整、不匹配的受理回执时，MCP 返回 `IMPORT_RECEIPT_INVALID`：服务端可能已经受理，先查询原宿主，不要直接重试。若回执中的操作 UUID 有效，错误会附上该 ID；短任务号与操作 UUID 的前八位必须一致，状态响应也必须对应所查询的任务。
+导入或追加的回包中断、受理回执不完整或与请求不符时，MCP 返回 `IMPORT_OUTCOME_UNKNOWN`，附上提交前生成的操作 UUID。自动发现模式保存该 UUID 的原宿主，调用 `library_import_status` 可按 UUID 回查。短任务号与操作 UUID 的前八位必须一致，状态响应必须对应所查询的任务。
 
 导入状态响应的阶段必须为 `queued`、`preparing`、`importing`、`publishing`、`completed`、`failed` 或 `cancelled`；缺失或其他值返回 `INVALID_RESPONSE`，不会作为任务状态转发。
-已完成导入的回执必须包含非负整数计数 `total`、`processed`、`registered`、`copied`、`skipped`、`failed`；处理数须等于总数和四种结果计数之和。不完整或矛盾的回执返回 `INVALID_RESPONSE`。
+已完成导入的回执必须包含非负整数计数 `total`、`processed`、`copied`、`skipped`、`failed`；处理数须等于总数和三种结果计数之和。不完整或矛盾的回执返回 `INVALID_RESPONSE`。
 回执的 `errors` 最多记录前 100 个失败条目，数量须与失败数及该上限一致，条目序号有效且不重复；不一致时同样返回 `INVALID_RESPONSE`。
 
 素材已导入但校准绑定失败时，`library_import_status` 的 `status` 为 `partial`，`binding_error.code` 给出绑定错误；已导入数量仍按实际回执返回，不表示需要重新导入。
@@ -94,10 +94,10 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | --- | --- | --- |
 | `library_list` | 名称、类型、设备、滤镜、校准等筛选及分页，返回素材页 | `GET /catalog/assets` 或对应类型列表。 |
 | `library_get` | 唯一素材 `name`，返回详情，组附校准主帧 | 查询名称、类型详情和适用绑定。 |
-| `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,storage_mode,size_bytes` | 解析组后 `GET /catalog/subframe_collection/{id}/files`。 |
+| `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | 解析组后 `GET /catalog/subframe_collection/{id}/files`。 |
 | `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `POST /catalog/source-folder`。只列授权文件名，使用短续读编号翻页。 |
-| `library_import` | 类型、名称、来源路径和可选登记信息，返回 `task,status` | 对应的设备、来源组按名称解析，调用 `POST /library/catalog-import`。根据宿主设置引用或复制。非组只接收一个文件。 |
-| `library_import_status` | `IMP-…` 任务号，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{task}`。作业已归属某实例时回到该实例查询。 |
+| `library_import` | 类型、名称、来源路径和可选登记信息，返回 `task,status` | 对应的设备、来源组按名称解析，调用 `POST /library/catalog-import`。复制到受管存储并保留来源文件。非组只接收一个文件。 |
+| `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{task}`。作业已归属某实例时回到该实例查询。 |
 | `library_add_subframes` | `collection_name,source_paths`，返回 `task,status,collection_name` | 解析组后 `POST /catalog/subframe_collection/{id}/files`。保留现有拍摄数据和成员顺序。 |
 | `library_update` | 名称和本次编辑的字段，返回更新摘要 | 解析素材、设备或来源组后 `PATCH /catalog/{resource}/{id}`。受管改名会同步磁盘目录。 |
 | `library_remove` | `name,confirmation?,confirmed?` | 删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |

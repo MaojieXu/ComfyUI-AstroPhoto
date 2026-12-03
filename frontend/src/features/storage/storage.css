@@ -9,8 +9,9 @@
   border-top: 1px solid var(--border, var(--ap-border));
   padding-block: 16px;
 }
+.astrophoto-ui .ap-storage-first-group { border-top: 0; }
 .astrophoto-ui .ap-storage-group h3, .astrophoto-ui .ap-storage-group p { margin: 0; }
-.astrophoto-ui .ap-storage-group h3, .astrophoto-ui .ap-storage-radio-group legend {
+.astrophoto-ui .ap-storage-group h3 {
   font-size: 14px;
   font-weight: 600;
   line-height: 20px;
@@ -30,20 +31,6 @@
   padding: 0;
   border: 0;
 }
-.astrophoto-ui .ap-storage-group .ap-storage-radio-group { gap: 4px; }
-.astrophoto-ui .ap-storage-radio-group legend { margin-bottom: 6px; padding: 0; }
-.astrophoto-ui .ap-storage-radio-group label {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-  margin-inline: -4px;
-  padding: 4px;
-  border-radius: 8px;
-}
-.astrophoto-ui .ap-storage-radio-group label:hover { background: var(--accent, var(--ap-surface)); }
-.astrophoto-ui .ap-storage-radio-group label > span { display: grid; gap: 2px; line-height: 20px; }
-.astrophoto-ui .ap-storage-radio-group label small { color: var(--muted-foreground, var(--ap-muted)); line-height: 18px; }
 .astrophoto-ui .ap-storage-fields label {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));

@@ -20,7 +20,7 @@ def test_wavelet_command_contract_and_temp_path_bytes():
 def test_reconstruction_detects_silent_cli_errors_and_cleans_temp(tmp_path, monkeypatch):
     source = tmp_path / "input.fit"
     fits.writeto(source, np.ones((64, 64), dtype=np.float32))
-    monkeypatch.setattr(wavelet_adjust.tempfile, "gettempdir", lambda: str(Path.cwd()))
+    monkeypatch.setattr(wavelet_adjust, "check_temp_path", lambda _directory: None)
     observed = []
 
     def failed(_cli, work, _script, _commands, _checkpoint, **kwargs):

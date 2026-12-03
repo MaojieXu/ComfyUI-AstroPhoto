@@ -13,24 +13,24 @@ from uuid import UUID
 from filelock import Timeout
 from sqlalchemy import or_, select
 
-from ..assets.direct_import import DirectImportService
-from ..assets.imports import AssetImportService
-from ..assets.library import PhotographyLibrary
+from ..assets.direct_imports.service import DirectImportService
+from ..assets.imports.service import AssetImportService
+from ..assets.library.locations import AssetService
+from ..assets.library.service import PhotographyLibrary
 from ..assets.managed_rename import recover_managed_renames
 from ..assets.managed_delete import pending_cleanup_count
-from ..assets.service import AssetService
 from .migration import WorkspaceMigrationService
 from .operations import Operations
 
 from ..core.config import (
-    load_storage_settings, validate_canvas_preview, validate_limit, validate_mode, validate_preview_longest_edge,
+    load_storage_settings, validate_canvas_preview, validate_limit, validate_preview_longest_edge,
     write_json_atomically, write_storage_settings,
 )
 from ..core.errors import StorageError
 from ..database.manager import DatabaseManager
 from ..database.models import StorageOperation
-from ..equipment.service import EquipmentService
-from ..equipment.trains import OpticalTrainService
+from ..equipment.devices.service import EquipmentService
+from ..equipment.trains.service import OpticalTrainService
 from .cache import CacheManager
 from .capacity import VolumeCapacity
 from .initializer import (
@@ -251,13 +251,11 @@ class StorageRuntime:
             return {"status": "ready", "data_root": str(self.root), "created": list(directories),
                     "checks": dict.fromkeys(("config", "database", "storage", "runtime"), "ready")}
 
-    def update_settings(self, revision, imports=None, workspace=None, cache=None, *, preview_edge=None, preview_canvas=None):
+    def update_settings(self, revision, workspace=None, cache=None, *, preview_edge=None, preview_canvas=None):
         with self.workspaces.lock():
             settings = load_storage_settings(self.root)
             if type(revision) is not int or settings["revision"] != revision:
                 raise StorageError("REVISION_CONFLICT")
-            if imports is not None:
-                settings["imports"]["default_mode"] = validate_mode(imports)
             if workspace is not None:
                 self.workspaces.require(workspace)
                 settings["workspace"]["default_workspace_id"] = workspace
@@ -283,7 +281,7 @@ class StorageRuntime:
             row["is_default"] and row["status"] in {"online", "partial"} for row in workspaces
         )
         return {"status": "ready" if healthy else "degraded", "data_root": {"path": str(self.root), "source": source},
-                "database": database, "imports": {**settings["imports"], "revision": settings["revision"]},
+                "database": database, "settings_revision": settings["revision"],
                 "default_workspace_id": default_id, "workspaces": workspaces,
                 "pending_deletion_cleanup": pending_cleanup_count(self),
                 "volumes": self.capacity.snapshot(workspaces), "cache": cache,

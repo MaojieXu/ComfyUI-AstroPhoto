@@ -1,10 +1,13 @@
 from pathlib import Path
 import zipfile
 import subprocess
+import sys
 import re
+import tomllib
 from urllib.parse import urljoin
 
 import pytest
+from packaging.requirements import Requirement
 
 from scripts.release import ROOT, build_registry, check_registry, check_versions, registry_files, check_wheel, check_sdist
 
@@ -40,6 +43,39 @@ def test_registry_archive(tmp_path, leak):
         package.writestr(leak, "")
     with pytest.raises(ValueError, match="Unexpected Registry"):
         check_registry(archive, check_versions())
+
+
+def test_registry_loads_library_http_and_declares_its_validator(tmp_path):
+    archive = build_registry(tmp_path / "registry.zip")
+    installed = tmp_path / "installed"
+    with zipfile.ZipFile(archive) as package:
+        package.extractall(installed)
+    project = tomllib.loads((installed / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    validator, = [dep for dep in project["dependencies"] if Requirement(dep).name == "pydantic"]
+    assert validator in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+
+    # Isolate sys.path so imports only succeed if the built Registry ships the modules.
+    smoke = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from aiohttp.web import RouteTableDef
+
+installed = Path(sys.argv[1])
+sys.path.insert(0, str(installed))
+from astrophoto.api import routes
+from astrophoto.storage import runtime
+
+assert Path(routes.__file__).is_relative_to(installed)
+assert Path(runtime.__file__).is_relative_to(installed)
+table = RouteTableDef()
+routes.register_routes(table, SimpleNamespace(processing_bundle=None))
+registered = {(item.method, item.path) for item in table}
+assert ('POST', '/astrophoto/v1/library/direct-imports') in registered
+assert ('PATCH', '/astrophoto/v1/equipment/{id}') in registered
+"""
+    subprocess.run([sys.executable, "-I", "-c", smoke, str(installed)], cwd=tmp_path, check=True)
 
 
 @pytest.mark.parametrize("leak", ["nodes/ComfyUIFEExampleVueBasic.py", "astrophoto/core/config.py"])

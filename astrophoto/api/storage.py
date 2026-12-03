@@ -1,27 +1,17 @@
-"""Storage DTO boundary. Calls are run outside the aiohttp event loop."""
+"""Storage operations registered on ComfyUI's native route table."""
 
-import asyncio
-import errno
+import base64
 import json
 import logging
 import os
-import sqlite3
-import base64
 import subprocess
 import threading
 from pathlib import Path
 from string import ascii_uppercase
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from aiohttp import web
-
-from filelock import Timeout
-from sqlalchemy.exc import OperationalError
-
-from ..core.config import validate_limit, validate_mode
+from ..core.config import validate_limit
 from ..core.errors import StorageError
-from .errors import storage_error_response
-from .security import authorize_equipment_request, authorize_storage_operation
 
 logger = logging.getLogger(__name__)
 BASE = "/astrophoto/v1"
@@ -141,12 +131,11 @@ def init_storage(service, _runtime, _request, payload):
 
 
 def settings(service, _runtime, _request, payload):
-    fields(payload, ("expected_revision",), ("imports", "workspace", "cache"))
+    fields(payload, ("expected_revision",), ("workspace", "cache"))
     if len(payload) < 2:
         raise StorageError("INVALID_REQUEST")
     return service.update_settings(
         payload["expected_revision"],
-        imports=validate_mode(fields(payload["imports"], ("default_mode",))["default_mode"]) if "imports" in payload else None,
         workspace=uuid_value(fields(payload["workspace"], ("default_workspace_id",))["default_workspace_id"])
         if "workspace" in payload else None,
         cache=validate_limit(fields(payload["cache"], ("max_size_gb",))["max_size_gb"]) if "cache" in payload else None,
@@ -316,82 +305,6 @@ def operation_handler(kind, command="status"):
         action = getattr(service.operations, command)
         return action(uuid_value(request.match_info["id"]), kind)
     return handle
-
-
-def handler(runtime, action, status, *, equipment=False, authorize=None, raw=False, json_limit=65536):
-    custom_auth = authorize is not None
-    authorize = authorize or (authorize_equipment_request if equipment else authorize_storage_operation)
-
-    def respond(exc, request_id):
-        return storage_error_response(exc, request_id, equipment=equipment)
-
-    async def wrapped(request):
-        request_id = str(uuid4())
-        try:
-            if not authorize(request, runtime):
-                if action is snapshot:
-                    return web.json_response({"status": "unavailable",
-                                              "reason": "UNAUTHORIZED_STORAGE_OPERATION",
-                                              "capabilities": {"write": False, "import": False},
-                                              "request_id": request_id}, headers={"Cache-Control": "no-store"})
-                code = ("UNAUTHORIZED_LIBRARY_OPERATION" if custom_auth else
-                        "UNAUTHORIZED_EQUIPMENT_OPERATION" if equipment else "UNAUTHORIZED_STORAGE_OPERATION")
-                raise StorageError(code)
-            service = runtime.storage
-            if service is None:
-                code = runtime.storage_error or ("EQUIPMENT_UNAVAILABLE" if equipment else "STORAGE_UNAVAILABLE")
-                if action is not snapshot:
-                    message = runtime.storage_error_message if action is init_storage else None
-                    return respond(StorageError(code, message), request_id)
-                return web.json_response({"status": "error", "reason": code, "error": {"code": code, "message": code},
-                                          "capabilities": {"write": False, "import": False}, "request_id": request_id},
-                                         status=503, headers={"Cache-Control": "no-store"})
-            expected_instance = request.headers.get("X-AstroPhoto-Instance-ID")
-            if expected_instance is not None and expected_instance != service.workspaces.instance_id:
-                raise StorageError("TARGET_INSTANCE_MISMATCH")
-            payload = None if action is init_storage else {}
-            if request.can_read_body and not raw:
-                if request.content_type != "application/json" or (request.content_length or 0) > json_limit:
-                    raise StorageError("INVALID_REQUEST")
-                data = bytearray()
-                async for chunk in request.content.iter_chunked(8192):
-                    data.extend(chunk)
-                    if len(data) > json_limit:
-                        raise StorageError("INVALID_REQUEST")
-                try:
-                    payload = json.loads(data)
-                except (ValueError, RecursionError) as exc:
-                    raise StorageError("INVALID_REQUEST") from exc
-            result = (await action(service, request) if raw else
-                      await asyncio.to_thread(action, service, runtime, request, payload))
-            if isinstance(result, web.Response):
-                result.headers["X-Request-ID"] = request_id
-                return result
-            if status == 204:
-                return web.Response(status=204, headers={"Cache-Control": "no-store", "X-Request-ID": request_id})
-            return web.json_response({**result, "request_id": request_id}, status=status,
-                                     headers={"Cache-Control": "no-store"})
-        except StorageError as exc:
-            return respond(exc, request_id)
-        except Timeout:
-            return respond(StorageError("STORAGE_BUSY"), request_id)
-        except OperationalError as exc:
-            error_code = getattr(exc.orig, "sqlite_errorcode", None)
-            if isinstance(error_code, int) and error_code & 0xff in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-                return respond(StorageError("STORAGE_BUSY"), request_id)
-            logger.exception("AstroPhoto database request %s failed", request_id)
-            return respond(StorageError("DATABASE_INVALID"), request_id)
-        except OSError as exc:
-            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
-                return respond(StorageError("INSUFFICIENT_DISK_SPACE"), request_id)
-            if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
-                return respond(StorageError("STORAGE_PATH_UNWRITABLE"), request_id)
-            logger.exception("AstroPhoto filesystem request %s failed", request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), request_id)
-        except Exception:
-            logger.exception("AstroPhoto API request %s failed", request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), request_id)
-    return wrapped
 
 
 def storage_routes():

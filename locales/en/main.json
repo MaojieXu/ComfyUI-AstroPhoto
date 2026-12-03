@@ -9,6 +9,7 @@
     "pen-tooltip": "this is a pen"
   },
   "nodeCategories": {
+    "examples": "Examples",
     "Siril": "Siril",
     "Color and Channels": "Color and Channels",
     "Files, Sequences and Metadata": "Files, Sequences and Metadata",
