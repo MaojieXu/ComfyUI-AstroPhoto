@@ -1,6 +1,8 @@
 """Device persistence mutations in the service's active write transaction."""
 
-from ...database.equipment_models import Equipment
+from uuid import uuid4
+
+from ...database.equipment_models import CameraPreset, Equipment
 from ..writes import insert_record, now, revise_record
 from .schemas import CreateDevice, PatchDevice
 
@@ -20,3 +22,14 @@ def set_archived(session, device, archived):
 
 def remove(session, device):
     session.delete(device)
+
+
+def insert_preset(session, camera_id, fields):
+    preset = CameraPreset(id=str(uuid4()), camera_id=camera_id, created_at_utc=now(), **fields)
+    session.add(preset)
+    session.flush()
+    return preset
+
+
+def remove_preset(session, preset):
+    session.delete(preset)

@@ -123,6 +123,24 @@ class WorkspaceRegistry:
         if previous and any(previous.get(k) != v for k, v in current.items()):
             raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace directory identity changed")
 
+    def verify_restored_bindings(self):
+        """Check snapshot paths against the current root's independent location records."""
+        for location in self.list():
+            if self._evidence(location.id).get("path") != location.root_path:
+                raise StorageError(
+                    "RECOVERY_REQUIRED", "Database backup does not match the current workspace locations",
+                    details={"workspace_id": location.id, "path": location.root_path},
+                )
+
+    def require_default_workspace(self, workspace_id):
+        location = self.get(workspace_id)
+        status = self.check_status(location, probe_migration=False, inspect_contents=False)["status"]
+        if status not in {"online", "read_only"}:
+            raise StorageError(
+                f"WORKSPACE_{status.upper()}", "Default Workspace location cannot be verified",
+                details={"path": location.root_path, "workspace_id": workspace_id},
+            )
+
     def audit_files(self, workspace_id, root):
         with self.db.session() as session:
             entries = list(session.execute(

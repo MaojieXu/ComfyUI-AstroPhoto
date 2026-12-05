@@ -38,6 +38,7 @@ def storage_app(root, *, opened=True, on_ready=None):
                         host_temp=root.parent / "host-temp", on_ready=on_ready)
     if opened:
         runtime.lifecycle.open()
+        runtime.lifecycle.wait()
     runtime.trusted_local = True
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
@@ -210,14 +211,14 @@ def test_http_open_preserves_missing_or_invalid_settings_then_retries(root, file
     async def exercise(app, runtime):
         async with TestClient(TestServer(app)) as client:
             response = await client.post(OPEN, json={}, headers=BROWSER)
-            payload = await response.json()
-            assert response.status == 409
-            assert payload["error"]["code"] == "RECOVERY_REQUIRED"
-            assert reason in payload["error"]["message"]
-            assert str(root) not in payload["error"]["message"]
+            assert response.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
             assert runtime.storage is None
             status = await (await client.get(STATUS, headers=LOCAL)).json()
-            assert status["status"] == "failed" and status["error"] == payload["error"]
+            assert status["status"] == "waiting_user"
+            assert status["error"]["code"] == "RECOVERY_REQUIRED"
+            assert reason in status["error"]["message"]
+            assert str(root) not in status["error"]["message"]
             assert source.read_bytes() == b"retained" and database.read_bytes() == db_bytes
             if filename == "settings.json":
                 assert config.read_bytes() == b"{invalid json"
@@ -226,8 +227,9 @@ def test_http_open_preserves_missing_or_invalid_settings_then_retries(root, file
 
             config.write_bytes(original)
             recovered = await client.post(OPEN, json={}, headers=BROWSER)
-            assert recovered.status == 200
-            assert (await recovered.json())["status"] == "ready"
+            assert recovered.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            assert runtime.lifecycle.status()["status"] == "ready"
             assert source.read_bytes() == b"retained"
 
     with storage_app(root, opened=False) as (app, runtime):
@@ -246,7 +248,7 @@ def test_http_open_waits_for_browser_and_shares_an_attempt(root):
         reached_ready.set()
         assert finish_open.wait(10)
 
-    async def exercise(app):
+    async def exercise(app, runtime):
         async with TestClient(TestServer(app)) as client:
             before = await client.get(STATUS, headers=LOCAL)
             assert (await before.json())["status"] == "not_open"
@@ -257,30 +259,32 @@ def test_http_open_waits_for_browser_and_shares_an_attempt(root):
             invalid = await client.post(OPEN, headers=BROWSER, json={"path": str(root)})
             assert invalid.status == 422 and not root.exists()
 
-            first = asyncio.create_task(client.post(OPEN, headers=BROWSER, json={}))
+            first = await client.post(OPEN, headers=BROWSER, json={})
             try:
+                assert first.status == 202
                 assert await asyncio.to_thread(reached_ready.wait, 10)
                 opening = await client.get(STATUS, headers=LOCAL)
                 assert (await opening.json())["status"] == "opening"
-                second = asyncio.create_task(client.post(OPEN, headers=BROWSER, json={}))
+                second = await client.post(OPEN, headers=BROWSER, json={})
+                assert second.status == 202
+                assert (await second.json())["status"] == "opening"
+                assert len(ready_instances) == 1
             finally:
                 finish_open.set()
-            results = await asyncio.gather(first, second)
-            receipts = [await response.json() for response in results]
-            assert all(response.status == 200 for response in results)
-            assert len(ready_instances) == 1
-            assert all(receipt["storage_instance_id"] == ready_instances[0] for receipt in receipts)
+            await asyncio.to_thread(runtime.lifecycle.wait)
             snapshot = await (await client.get(STATUS, headers=LOCAL)).json()
             assert snapshot["database"]["assets"] == "ready"
 
-    with storage_app(root, opened=False, on_ready=on_ready) as (app, _runtime):
-        asyncio.run(exercise(app))
+    with storage_app(root, opened=False, on_ready=on_ready) as (app, runtime):
+        asyncio.run(exercise(app, runtime))
     with storage_app(root) as (_app, reopened):
         assert reopened.storage.workspaces.instance_id == ready_instances[0]
 
 
-@pytest.mark.parametrize("missing", ["database", "workspace"])
-def test_open_reports_missing_database_or_default_workspace(root, missing):
+@pytest.mark.parametrize(("missing", "missing_settings"), [
+    ("database", False), ("database", True), ("workspace", False),
+])
+def test_open_reports_missing_database_or_default_workspace(root, missing, missing_settings):
     with storage_app(root) as (_app, ready):
         instance_id = ready.storage.workspaces.instance_id
     workspace = root / "storage/Local"
@@ -290,25 +294,34 @@ def test_open_reports_missing_database_or_default_workspace(root, missing):
     affected = database if missing == "database" else workspace
     retained = root.parent / "restore-later"
     affected.rename(retained)
+    settings = root / "config/settings.json"
+    if missing_settings:
+        settings.unlink()
 
-    async def exercise(app):
+    async def exercise(app, runtime):
         async with TestClient(TestServer(app)) as client:
             response = await client.post(OPEN, headers=BROWSER, json={})
-            assert response.status == 409
-            error = (await response.json())["error"]
+            assert response.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            status = await (await client.get(STATUS, headers=LOCAL)).json()
+            error = status["error"]
             assert error["details"]["path"] == str(affected)
             if missing == "database":
+                assert status["step"] == "preparing_database"
                 assert "Restore the original database" in error["message"]
             else:
                 assert error["code"] == "WORKSPACE_OFFLINE"
             assert not affected.exists()
+            if missing_settings:
+                assert not settings.exists()
             retained.rename(affected)
             response = await client.post(OPEN, headers=BROWSER, json={})
-            assert response.status == 200
-            assert (await response.json())["storage_instance_id"] == instance_id
+            assert response.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            assert runtime.lifecycle.status()["storage_instance_id"] == instance_id
 
-    with storage_app(root, opened=False) as (app, _runtime):
-        asyncio.run(exercise(app))
+    with storage_app(root, opened=False) as (app, runtime):
+        asyncio.run(exercise(app, runtime))
         assert original_photo.read_bytes() == b"retained"
 
 
@@ -342,13 +355,38 @@ def test_development_database_is_rejected(tmp_path, revision, wal):
         assert rejected.value.code == "DEV_SCHEMA_RESET_REQUIRED"
         assert rejected.value.details["schema"] == revision
         assert "new Data Root" in str(rejected.value)
-        async def read_public_error(app):
+        async def read_public_error(app, runtime):
             async with TestClient(TestServer(app)) as client:
                 response = await client.post(OPEN, headers=BROWSER, json={})
-                assert response.status == 503
-                return (await response.json())["error"]
+                assert response.status == 202
+                await asyncio.to_thread(runtime.lifecycle.wait)
+                return (await (await client.get(STATUS, headers=LOCAL)).json())["error"]
         with storage_app(root, opened=False) as (app, failed):
-            error = asyncio.run(read_public_error(app))
+            error = asyncio.run(read_public_error(app, failed))
             assert failed.storage is None
             assert error["code"] == "DEV_SCHEMA_RESET_REQUIRED"
             assert "Restore a supported asset database" in error["message"]
+
+
+def test_missing_settings_are_rebuilt_with_persistent_notice(root):
+    with storage_app(root) as (_, initial):
+        instance_id = initial.storage.workspaces.instance_id
+    settings = root / "config/settings.json"
+    settings.unlink()
+
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(OPEN, headers=BROWSER, json={})
+            assert response.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            snapshot = await (await client.get(STATUS, headers=LOCAL)).json()
+            assert snapshot["status"] == "ready"
+            assert snapshot["storage_instance_id"] == instance_id
+            notice = next(item for item in snapshot["notices"] if item["type"] == "settings_restored")
+            assert notice["details"]["defaults"]
+            return notice["id"]
+
+    with storage_app(root, opened=False) as (app, runtime):
+        notice_id = asyncio.run(exercise(app, runtime))
+    with storage_app(root) as (_, reopened):
+        assert notice_id in [notice["id"] for notice in reopened.lifecycle.status()["notices"]]

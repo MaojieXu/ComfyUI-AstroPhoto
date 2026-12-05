@@ -19,6 +19,8 @@ export type DirectEntry = {
 export type DirectJob = {
   id: string; phase: 'paused' | 'importing' | 'completed' | 'cancelled'; group_id: string | null; entries: DirectEntry[];
   binding_error: { code: string; master_ids: string[] } | null;
+  project_reference?: string;
+  project_error?: { code: string };
 };
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 const path = (id: string) => base + '/' + encodeURIComponent(id);
@@ -38,6 +40,8 @@ function job(data: unknown, expectedId: string): DirectJob {
       !(data.group_id === null || typeof data.group_id === 'string') ||
       !(data.binding_error === null || (isRecord(data.binding_error) && typeof data.binding_error.code === 'string' &&
         Array.isArray(data.binding_error.master_ids) && data.binding_error.master_ids.every(id => typeof id === 'string'))) ||
+      !(data.project_reference === undefined || typeof data.project_reference === 'string') ||
+      !(data.project_error === undefined || isRecord(data.project_error) && typeof data.project_error.code === 'string') ||
       !Array.isArray(data.entries) || !data.entries.every(entry => isRecord(entry) &&
         typeof entry.id === 'string' && count(entry.index) && typeof entry.name === 'string' && count(entry.size_bytes) &&
         typeof entry.workspace_id === 'string' && typeof entry.lane === 'string' &&

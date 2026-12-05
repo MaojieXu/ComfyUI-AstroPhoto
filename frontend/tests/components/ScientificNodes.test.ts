@@ -288,7 +288,7 @@ test('starts collapsed, coalesces edits, and stops when the preview is closed', 
   expect(requests[3]).toMatchObject({ image_path: 'C:/next.fit' });
 });
 
-test('changing resolution affects one node and its choices survive workflow serialization', async () => {
+test('preview display settings are per node and are not serialized', async () => {
   const first = await mountStretch(3, false, false, stretch, undefined, false, false, false);
   const second = await mountStretch(3, false, false, stretch, undefined, false, false, false);
   first.togglePreview();
@@ -299,23 +299,29 @@ test('changing resolution affects one node and its choices survive workflow seri
   const secondOwner = (second.requests[1] as { owner: string }).owner;
   expect(secondOwner).not.toBe(firstOwner);
   expect(second.requests).toEqual([
-    expect.objectContaining({ owner: firstOwner, input_factor: 2 }),
-    expect.objectContaining({ owner: secondOwner, input_factor: 2 }),
+    expect.objectContaining({ owner: firstOwner, input_factor: 1, display_factor: 2, display_linked: true }),
+    expect.objectContaining({ owner: secondOwner, input_factor: 1, display_factor: 2, display_linked: true }),
   ]);
 
   await page.elementLocator(first.container).getByRole('combobox', { name: 'Preview resolution' }).click();
   await page.getByRole('option', { name: '1/4', exact: true }).click();
   await vi.advanceTimersByTimeAsync(400);
   expect(second.requests).toHaveLength(3);
-  expect(second.requests[2]).toMatchObject({ owner: firstOwner, input_factor: 4 });
-  expect(first.graph.change).toHaveBeenCalledOnce();
+  expect(second.requests[2]).toMatchObject({ owner: firstOwner, input_factor: 1, display_factor: 4 });
+  expect(first.graph.change).not.toHaveBeenCalled();
   expect(second.graph.change).not.toHaveBeenCalled();
+
+  await page.elementLocator(first.container).getByRole('combobox', { name: 'Preview resolution' }).click();
+  await page.getByRole('option', { name: '1/8', exact: true }).click();
+  await page.elementLocator(first.container).getByRole('button', { name: 'Link RGB channels' }).click();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(second.requests.at(-1)).toMatchObject({ owner: firstOwner, display_factor: 8, display_linked: false });
 
   const saved = JSON.parse(JSON.stringify(first.node.properties));
   const reopened = await mountStretch(3, false, false, stretch, undefined, false, false, false, saved);
   reopened.togglePreview();
   await vi.advanceTimersByTimeAsync(400);
-  expect(reopened.requests[0]).toMatchObject({ input_factor: 4 });
+  expect(reopened.requests[0]).toMatchObject({ input_factor: 1, display_factor: 2, display_linked: true });
 });
 
 test('keeps the previous images while parameters update and when the requested preview fails', async () => {
@@ -369,7 +375,7 @@ test('a new early image replaces an older saved preview while its FITS is pendin
 test('Inspector preserves host change boundaries and stale candidate cancellation', async () => {
   const { node, graph, canvas, requests, signals, previousExecuted } = await mountStretch(3, true);
   await vi.advanceTimersByTimeAsync(600);
-  expect(requests).toEqual([{ image_path: source, owner: expect.any(String), parameters: defaults, input_factor: 2 }]);
+  expect(requests).toEqual([{ image_path: source, owner: expect.any(String), parameters: defaults, input_factor: 1, display_factor: 2, display_linked: true }]);
   input(values()[1], '1.1');
   expect(graph.change).not.toHaveBeenCalled();
   input(values()[0], '-2.3');
@@ -443,7 +449,7 @@ test('current AutoStretch result feeds the downstream preview through its versio
   await vi.advanceTimersByTimeAsync(600);
   const { requests } = await mountStretch(3, false, false, stretch, upstream);
   await vi.advanceTimersByTimeAsync(600);
-  expect(requests).toContainEqual({ image_path: currentOutput, owner: expect.any(String), parameters: defaults, input_factor: 2 });
+  expect(requests).toContainEqual({ image_path: currentOutput, owner: expect.any(String), parameters: defaults, input_factor: 1, display_factor: 2, display_linked: true });
 });
 
 test('an explicit Agent parameter application requests the AutoStretch preview', async () => {
@@ -460,7 +466,7 @@ test('an explicit Agent parameter application requests the AutoStretch preview',
 test('an explicit Agent preview request also survives widget mounting', async () => {
   const {requests} = await mountStretch(3, false, false, stretch, undefined, false, true, false);
   await vi.advanceTimersByTimeAsync(400);
-  expect(requests).toEqual([{image_path: source, owner: expect.any(String), parameters: defaults, input_factor: 2}]);
+  expect(requests).toEqual([{image_path: source, owner: expect.any(String), parameters: defaults, input_factor: 1, display_factor: 2, display_linked: true}]);
 });
 
 test('crop result becomes unavailable when its upstream selection changes', async () => {

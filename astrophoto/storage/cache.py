@@ -47,14 +47,16 @@ class CacheManager:
     def _open(self, settings):
         return self._open_path(self.active_path(settings))
 
-    def initialize_node_cache(self):
+    def initialize_node_cache(self, *, creating=False):
         # The node result store owns a subtree of the default cache even with a host temp cache.
-        self._open_path(self.root / DEFAULT_CACHE)
+        self._open_path(self.root / DEFAULT_CACHE, resume_empty=creating)
 
-    def _open_path(self, path):
+    def _open_path(self, path, *, resume_empty=False):
         path = checked_path(path)
         validate_no_overlap(path, self.registry.reserved(), self.root, self.root / DEFAULT_CACHE)
-        if path in (self.session_path, self.root / DEFAULT_CACHE) and not path.exists():
+        if path in (self.session_path, self.root / DEFAULT_CACHE) and (
+            not path.exists() or (resume_empty and path.is_dir() and not any(path.iterdir()))
+        ):
             path.parent.mkdir(parents=True, exist_ok=True)
             claim_directory(path, CACHE_MARKER, self.identity)
         if not marker_matches(path, CACHE_MARKER, self.identity):

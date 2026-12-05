@@ -12,6 +12,7 @@ import { confirmAction } from '../library/components/useMutation';
 import { DetailAccordion } from '../library/components/DetailAccordion';
 import LibraryError from './LibraryError.vue';
 import CaptureFields from './CaptureFields.vue';
+import CameraPresetSelect from './CameraPresetSelect.vue';
 
 const fields = ['exposure_seconds', 'iso', 'gain', 'offset', 'binning', 'readout_mode', 'temperature_c'] as const;
 type CaptureKey = typeof fields[number];
@@ -22,6 +23,7 @@ type CatalogRecord = Partial<Record<CaptureKey, string | number | null>> & {
   frame_type?: string;
   calibration_state?: string;
   master_type?: string;
+  bias_calibration_state?: string;
   camera_id?: string | null;
   camera_snapshot?: { name?: string } | null;
   source_collection_id?: string | null;
@@ -41,13 +43,15 @@ const cameraId = useId();
 const sourceId = useId();
 const trainSelectId = useId();
 const filterSelectId = useId();
+const biasCalibrationId = useId();
 
 const numeric = new Set(['exposure_seconds', 'iso', 'gain', 'offset', 'temperature_c']);
 const draft = ref({ name: props.record.name, notes: props.record.notes || '',
   frame_type: props.record.frame_type ?? 'unknown', calibration_state: props.record.calibration_state ?? 'unknown',
-  master_type: props.record.asset_type === 'master_frame' ? props.record.master_type! : 'unknown', camera_id: props.record.camera_id || '', source_collection_id: props.record.source_collection_id || '',
+  master_type: props.record.asset_type === 'master_frame' ? props.record.master_type! : 'unknown', bias_calibration_state: props.record.bias_calibration_state ?? 'unknown', camera_id: props.record.camera_id || '', source_collection_id: props.record.source_collection_id || '',
   ...Object.fromEntries(fields.map(key => [key, props.record[key] ?? ''])) as Record<CaptureKey, string | number> });
 const initial = JSON.stringify(draft.value);
+const binningConfirmed = ref(false);
 const isMaster = computed(() => !props.group && props.record.asset_type === 'master_frame');
 const isCalibration = computed(() => isMaster.value && ['dark', 'bias', 'dark_flat', 'flat'].includes(draft.value.master_type));
 const initialTrain = props.record.equipment_train_id || '';
@@ -111,7 +115,7 @@ watch(trainId, (id, old, cleanup) => {
   const controller = new AbortController(); cleanup(() => controller.abort());
   void fetchTrain(id, controller.signal).then(row => { train.value = row; }).catch(cause => { if (!controller.signal.aborted) error.value = cause; });
 }, { immediate: true });
-const dirty = computed(() => JSON.stringify(draft.value) !== initial || trainId.value !== initialTrain || filter.value !== initialFilter);
+const dirty = computed(() => JSON.stringify(draft.value) !== initial || binningConfirmed.value || trainId.value !== initialTrain || filter.value !== initialFilter);
 async function discard() {
   if (!dirty.value || await confirmAction(t('assetLibrary.discard'), t('assetLibrary.discardConfirm'))) { emit('cancel'); return true; }
   return false;
@@ -130,18 +134,24 @@ async function save() {
         if (draft.value[key] !== props.record[key]) body[key] = draft.value[key];
       }
     }
-    if (props.group || isMaster.value) {
+    if (props.group || isMaster.value || props.record.asset_type === 'image_result') {
       for (const key of fields) {
         const next = draft.value[key] === '' ? null : numeric.has(key) ? Number(draft.value[key]) : draft.value[key];
-        if (next !== (props.record[key] ?? null)) body[key] = next;
+        if (next !== (props.record[key] ?? null) || key === 'binning' && binningConfirmed.value) body[key] = next;
       }
     }
     if (isMaster.value) {
       if (draft.value.master_type !== props.record.master_type) body.master_type = draft.value.master_type;
-      for (const key of isCalibration.value ? ['camera_id', 'source_collection_id'] as const : ['source_collection_id'] as const) {
+      if (isCalibration.value && draft.value.bias_calibration_state !== (props.record.bias_calibration_state ?? 'unknown')) body.bias_calibration_state = draft.value.bias_calibration_state;
+      for (const key of ['camera_id', 'source_collection_id'] as const) {
+        if (key === 'camera_id' && trainId.value) continue;
         const next = draft.value[key] || null;
         if (next !== (props.record[key] || null)) body[key] = next;
       }
+    }
+    if (props.record.asset_type === 'image_result' && !trainId.value) {
+      const next = draft.value.camera_id || null;
+      if (next !== (props.record.camera_id || null)) body.camera_id = next;
     }
     if (trainId.value !== initialTrain) body.equipment_train_id = trainId.value || null;
     if (filter.value !== initialFilter) {
@@ -160,16 +170,21 @@ async function save() {
     <small id="ap-edit-name-hint" class="ap-catalog-meta ap-catalog-editor-wide">{{ t('assetLibrary.uniqueAssetName') }}</small>
     <template v-if="isMaster">
       <label class="ap-catalog-editor-wide" :for="masterId">{{ t('assetLibrary.facet.master_type') }}<ComfySingleSelect :id="masterId" :label="t('assetLibrary.facet.master_type')" :value="draft.master_type" :options="['unknown','light','dark','flat','bias','dark_flat'].map(value => ({ value, label: value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value) }))" @change="draft.master_type = $event" /></label>
-      <template v-if="isCalibration">
+      <label v-if="isCalibration" class="ap-catalog-editor-wide" :for="biasCalibrationId">{{ t('assetLibrary.biasCalibrationState') }}<ComfySingleSelect :id="biasCalibrationId" :label="t('assetLibrary.biasCalibrationState')" :value="draft.bias_calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.bias_calibration_state = $event" /></label>
+      <template v-if="!trainId">
         <label class="ap-catalog-editor-wide" :for="cameraId">{{ t('assetLibrary.catalogFields.camera_id') }}<ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="draft.camera_id" :options="cameraOptions" @change="draft.camera_id = $event" /></label>
       </template>
       <label class="ap-catalog-editor-wide" :for="sourceId">{{ t('assetLibrary.calibrationSource') }}<ComfySingleSelect :id="sourceId" :label="t('assetLibrary.calibrationSource')" :value="draft.source_collection_id" :options="sourceOptions" @change="draft.source_collection_id = $event" /></label>
     </template>
+    <label v-if="record.asset_type === 'image_result' && !trainId" class="ap-catalog-editor-wide" :for="cameraId">{{ t('assetLibrary.catalogFields.camera_id') }}<ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="draft.camera_id" :options="cameraOptions" @change="draft.camera_id = $event" /></label>
     <template v-if="group">
       <label class="ap-catalog-editor-wide">{{ t('assetLibrary.catalogFields.frame_type') }}<ComfySingleSelect id="ap-edit-frame-type" :label="t('assetLibrary.catalogFields.frame_type')" :value="draft.frame_type" :options="['light','dark','flat','bias','dark_flat','unknown'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.frame_type = $event" /></label>
       <label class="ap-catalog-editor-wide">{{ t('assetLibrary.fields.calibration_state') }}<ComfySingleSelect id="ap-edit-calibration-state" :label="t('assetLibrary.fields.calibration_state')" :value="draft.calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.calibration_state = $event" /></label>
     </template>
-    <div v-if="group || isMaster" class="ap-catalog-editor-wide"><CaptureFields v-model="draft" /></div>
+    <div v-if="group || isMaster || record.asset_type === 'image_result'" class="ap-catalog-editor-wide">
+      <CameraPresetSelect :camera-id="trainId ? (train?.camera_id || null) : (draft.camera_id || null)" :values="draft" @binning-confirmed="binningConfirmed = true" />
+      <CaptureFields v-model="draft" @binning-confirmed="binningConfirmed = true" />
+    </div>
     <DetailAccordion class="ap-catalog-editor-wide" :title="t('assetLibrary.equipmentAndFilter')" :initially-open="record.asset_type !== 'image_result' || !!trainId">
       <div class="ap-assets-form ap-import-fields">
         <label class="ap-catalog-editor-wide" :for="trainSelectId">{{ t('assetLibrary.catalogFields.equipment_train_id') }}<ComfySingleSelect :id="trainSelectId" :label="t('assetLibrary.catalogFields.equipment_train_id')" :value="trainId" :options="trainOptions" @change="trainId = $event" /></label>

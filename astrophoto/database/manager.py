@@ -1,6 +1,5 @@
 """Independent SQLite lifecycle with explicit schema and identity checks."""
 
-import os
 import logging
 import sqlite3
 import tempfile
@@ -8,9 +7,10 @@ from contextlib import closing, contextmanager
 from functools import lru_cache
 from itertools import chain
 from pathlib import Path
+from time import monotonic
 
 from sqlalchemy import create_engine, event, inspect
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -29,6 +29,32 @@ logger = logging.getLogger(__name__)
 LIBRARY_TABLES = frozenset({"assets", "asset_locations", "asset_attributes", "asset_import_frames",
                             "subframe_collections", "subframes", "videos", "image_results",
                             "calibration_masters", "calibration_bindings"})
+SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
+SQLITE_BUSY_CODES = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+
+
+def _sqlite_failure(exc: DBAPIError | sqlite3.Error) -> StorageError:
+    original = exc.orig if isinstance(exc, DBAPIError) else exc
+    # SQLite's extended result codes keep the primary result in the low byte.
+    code = getattr(original, "sqlite_errorcode", 0) & 0xff
+    if code in SQLITE_BUSY_CODES:
+        return StorageError("STORAGE_BUSY")
+    if code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY}:
+        return StorageError("STORAGE_UNAVAILABLE")
+    if code == sqlite3.SQLITE_FULL:
+        return StorageError("INSUFFICIENT_DISK_SPACE")
+    return StorageError("DATABASE_INVALID")
+
+
+def require_empty_database_target(target: Path, *, sidecars_only: bool = False) -> None:
+    suffixes = SIDECAR_SUFFIXES if sidecars_only else ("", *SIDECAR_SUFFIXES)
+    for suffix in suffixes:
+        path = checked_path(str(target) + suffix)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise FileExistsError(path)
 
 
 def normalize_sql(value):
@@ -84,7 +110,7 @@ class DatabaseManager:
         return sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=3, check_same_thread=False)
 
     def _check_sidecars(self):
-        for suffix in ("-wal", "-shm", "-journal"):
+        for suffix in SIDECAR_SUFFIXES:
             sidecar = checked_path(str(self.path) + suffix)
             if sidecar.exists() and sidecar.stat().st_nlink != 1:
                 raise StorageError("RECOVERY_REQUIRED", "Unsafe database sidecar")
@@ -152,8 +178,8 @@ class DatabaseManager:
                     raise StorageError("DATABASE_INVALID")
                 if fresh:
                     connection.commit()
-        except (SQLAlchemyError, sqlite3.DatabaseError) as exc:
-            raise StorageError("DATABASE_INVALID") from exc
+        except (DBAPIError, sqlite3.Error) as exc:
+            raise _sqlite_failure(exc) from exc
 
     @staticmethod
     def _check_schema(connection):
@@ -176,7 +202,7 @@ class DatabaseManager:
                 except Exception:
                     logger.exception("Could not publish library change notification")
 
-    def health(self, *, instance_id: str | None = None) -> dict:
+    def health(self, *, instance_id: str | None = None, require_wal: bool = True) -> dict:
         if not self.path.is_file():
             raise StorageError("DATABASE_INVALID")
         if instance_id is not None:
@@ -194,29 +220,45 @@ class DatabaseManager:
                     raise StorageError("DATABASE_INVALID")
                 mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar_one()
                 foreign_keys = bool(conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one())
-                if mode.lower() != "wal":
+                if require_wal and mode.lower() != "wal":
                     raise StorageError("WAL_UNAVAILABLE")
                 if not foreign_keys:
                     raise StorageError("DATABASE_INVALID")
                 return {"assets": "ready", "schema": revision, "journal_mode": mode, "foreign_keys": foreign_keys,
                         "knowledge": "not_initialized", "memory": "not_initialized"}
-        except SQLAlchemyError as exc:
-            raise StorageError("DATABASE_INVALID") from exc
+        except (DBAPIError, sqlite3.Error) as exc:
+            raise _sqlite_failure(exc) from exc
+
+    @contextmanager
+    def backup_snapshot(self, target: Path):
+        """Stage a consistent SQLite snapshot on the target volume."""
+        target = checked_path(target)
+        last_progress = monotonic()
+
+        def check_progress(status, _remaining, _total):
+            nonlocal last_progress
+            if status not in SQLITE_BUSY_CODES:
+                last_progress = monotonic()
+            elif monotonic() - last_progress >= 3:
+                raise StorageError("STORAGE_BUSY")
+
+        with tempfile.TemporaryDirectory(prefix=".assets-backup-", dir=target.parent) as directory:
+            staging = Path(directory) / target.name
+            try:
+                with closing(self._connect()) as source, closing(sqlite3.connect(staging)) as copy:
+                    source.backup(copy, pages=256, progress=check_progress)
+                    if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                        raise StorageError("DATABASE_INVALID")
+                    if copy.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
+                        raise StorageError("WAL_UNAVAILABLE")
+            except sqlite3.Error as exc:
+                raise _sqlite_failure(exc) from exc
+            yield staging
 
     def backup(self, target: Path) -> None:
-        target = checked_path(target)
-        if target.exists():
-            raise FileExistsError(target)
-        fd, staging_name = tempfile.mkstemp(prefix=".assets-backup-", suffix=".tmp", dir=target.parent)
-        os.close(fd)
-        staging = Path(staging_name)
-        try:
-            with closing(self._connect()) as source, closing(sqlite3.connect(staging)) as copy:
-                source.backup(copy)
-                if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                    raise StorageError("DATABASE_INVALID")
+        require_empty_database_target(target)
+        with self.backup_snapshot(target) as staging:
+            require_empty_database_target(target)
             rename_noreplace(staging, target)
             sync_directory(target.parent)
-        finally:
-            staging.unlink(missing_ok=True)
 

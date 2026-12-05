@@ -59,7 +59,9 @@ def test_archive_restore_and_partial_patch_preserve_device_records(tmp_path, col
             restored = await request(client, "POST", path + "/restore", 200, {})
             assert restored["id"] == created["id"] and restored["archived_at_utc"] is None
             assert (await request(client, "GET", collection, 200))["total"] == 1
-            removed = await client.delete(BASE + path, headers=BROWSER)
+            impact = await request(client, "GET", path + "/deletion-impact", 200)
+            assert impact["target"]["id"] == created["id"]
+            removed = await client.delete(BASE + path, headers=BROWSER, json={"token": impact["token"]})
             assert removed.status == 204 and await removed.read() == b""
             assert str(UUID(removed.headers["X-Request-ID"])) == removed.headers["X-Request-ID"]
     asyncio.run(exercise())
@@ -205,7 +207,9 @@ def test_agent_folder_import_append_and_calibration_bindings(tmp_path):
             second = folder / "second.fit"
             second.write_bytes(b"second exposure")
             appended = await request(client, "POST", group + "/files", 202, {"sources": [str(folder)]})
-            await wait_import(client, appended["operation_id"])
+            append_receipt = await wait_import(client, appended["operation_id"])
+            assert append_receipt["copied"] == append_receipt["failed"] == 1
+            assert append_receipt["errors"][0]["code"] == "OBJECT_CONFLICT"
             members = await request(client, "GET", group + "/files", 200)
             assert [row["file_name"] for row in members["items"]] == [first.name, second.name]
 
@@ -214,9 +218,10 @@ def test_agent_folder_import_append_and_calibration_bindings(tmp_path):
             })
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
             bindings = group + "/bindings"
-            await request(client, "POST", bindings, 200, {"master_ids": [master["id"]], "preview": True})
+            preview = await request(client, "POST", bindings, 200, {"master_ids": [master["id"]], "preview": True})
             assert (await request(client, "GET", bindings, 200))["items"] == []
-            await request(client, "POST", bindings, 200, {"master_ids": [master["id"]]})
+            await request(client, "POST", bindings, 200, {"master_ids": [master["id"]],
+                                                          "confirmation_token": preview["confirmation_token"]})
             bound, = (await request(client, "GET", bindings, 200))["items"]
             assert bound["id"] == master["id"] and bound["master_type"] == "dark"
             assert (await request(client, "DELETE", bindings + "/" + master["id"], 200))["deleted"]

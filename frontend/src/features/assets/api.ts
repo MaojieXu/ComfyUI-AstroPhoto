@@ -134,4 +134,6 @@ export async function writeDocument<K extends DocumentKind>(kind: K, fields: Rec
 export type CalibrationComparison = {
   id: string; name: string;
   fields: Record<string, { status: 'match' | 'difference' | 'unknown'; actual: unknown; expected: unknown }>;
+  previous_master_id?: string | null; previous_master_name?: string | null;
+  bias_exposure_seconds?: number | null; warnings?: string[];
 };

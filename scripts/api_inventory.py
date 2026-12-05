@@ -5,7 +5,6 @@ import asyncio
 from functools import partial
 import inspect
 import json
-import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -76,7 +75,7 @@ def http_inventory():
             row['auth'] = spec.auth
             if spec.caller:
                 row['caller'] = spec.caller
-            row['request_body'] = 'stream' if spec.raw else 'json' if spec.body_model else 'none'
+            row['request_body'] = 'json' if spec.body_model else 'stream' if spec.raw else 'none'
             if row['request_body'] == 'json':
                 row['json_limit'] = spec.json_limit
             row['schemas'] = {}
@@ -94,7 +93,7 @@ def http_inventory():
 
 
 async def schemas():
-    modes = {'auto': None, 'local': 'http://127.0.0.1:8188', 'remote': 'http://example.test'}
+    modes = {'local': 'http://127.0.0.1:8188'}
     definitions = {}
     for source in sorted((ROOT / 'mcp/src/astrophoto_mcp/tools').glob('*.py')):
         for node in ast.walk(ast.parse(source.read_text(encoding='utf-8'))):
@@ -102,13 +101,7 @@ async def schemas():
                 definitions[node.name] = {'source': source.relative_to(ROOT).as_posix(), 'source_line': node.lineno}
     result = {}
     for mode, address in modes.items():
-        # Isolate server construction from any configured local MCP target.
-        configured_url = os.environ.pop('COMFYUI_URL', None)
-        try:
-            server = create_server(address)
-        finally:
-            if configured_url is not None:
-                os.environ['COMFYUI_URL'] = configured_url
+        server = create_server(address)
         async with Client(server) as client:
             discovered = (await client.call_tool('list_tool_categories', {})).data
             result[mode] = {}
@@ -130,8 +123,8 @@ def main():
     data = {**http_inventory(), 'mcp': mcp}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-    print(f"HTTP definitions: {sum(map(len, data['http'].values()))}; MCP auto/local/remote: "
-          + '/'.join(str(sum(map(len, data['mcp'][m].values()))) for m in ('auto', 'local', 'remote')))
+    print(f"HTTP definitions: {sum(map(len, data['http'].values()))}; MCP local: "
+          + str(sum(map(len, data['mcp']['local'].values()))))
 
 
 if __name__ == '__main__':

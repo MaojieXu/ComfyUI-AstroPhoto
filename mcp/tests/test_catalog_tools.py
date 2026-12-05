@@ -2,15 +2,12 @@
 
 import asyncio
 import base64
-import os
-import sys
 import warnings
 
 import httpx
 import anyio
 import pytest
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
 from pydantic.json_schema import PydanticJsonSchemaWarning
 from pydantic import ValidationError
 
@@ -124,14 +121,17 @@ def test_catalog_summary_preserves_historical_filter_snapshot():
                                  {"id": CATALOG_ID, "name": "Asset", "asset_type": "video"}])
 def test_name_lookup_rejects_invalid_summary_before_classification(row):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.tools.catalog import find_name
+    from astrophoto_mcp.tools.catalog import resolve_name
 
     class Catalog:
-        async def page(self, *_args):
-            return {"items": [row], "next_cursor": None}
+        api = None
+        def __init__(self):
+            self.api = self
+        async def request_object(self, *_args, **_kwargs):
+            return {"kind": "video", "resource": row}
     async def exercise():
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
-            await find_name(Catalog(), "Asset", "video")
+            await resolve_name(Catalog(), "Asset", "video")
     asyncio.run(exercise())
 
 
@@ -161,24 +161,22 @@ def test_catalog_camera_uses_explicit_snapshot_instead_of_guessing_from_train():
     assert view({**row, "camera_snapshot": {"name": "explicit camera"}})["camera"] == "explicit camera"
 
 
-@pytest.mark.parametrize("detail,code", [
-    ({"id": CATALOG_ID, "name": "Asset", "revision": 1, "asset_type": "master_frame", "master_type": "unknown"}, "REVISION_CONFLICT"),
-    ({"id": CATALOG_ID, "name": "Renamed", "revision": 1, "asset_type": "image_result"}, "REVISION_CONFLICT"),
-    ({"id": OTHER_CATALOG_ID, "name": "Asset", "revision": 1, "asset_type": "image_result"}, "INVALID_RESPONSE"),
-    ({"id": CATALOG_ID, "name": "Asset", "revision": 1}, "INVALID_RESPONSE"),
+@pytest.mark.parametrize("detail", [
+    {"id": CATALOG_ID, "name": "Renamed", "revision": 1, "asset_type": "image_result"},
+    {"id": CATALOG_ID, "name": "Asset", "revision": 1},
 ])
-def test_catalog_detail_does_not_overwrite_changed_identity_or_type(detail, code):
+def test_catalog_resolution_rejects_wrong_or_invalid_resource(detail):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.tools.catalog import find_name
+    from astrophoto_mcp.tools.catalog import resolve_name
 
     class Catalog:
-        async def page(self, *_args):
-            return {"items": [{"id": CATALOG_ID, "name": "Asset", "revision": 1, "asset_type": "image_result"}], "next_cursor": None}
-        async def call(self, *_args):
-            return detail
+        def __init__(self):
+            self.api = self
+        async def request_object(self, *_args, **_kwargs):
+            return {"kind": "image_result", "resource": detail}
     async def exercise():
-        with pytest.raises(ToolError, match=code):
-            await find_name(Catalog(), "Asset", detail=True)
+        with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+            await resolve_name(Catalog(), "Asset")
     asyncio.run(exercise())
 
 
@@ -229,7 +227,8 @@ def test_catalog_path_rejects_malformed_backend_value(path):
 TOOLS = {
     "library_list", "library_get", "library_list_subframes", "library_inspect_folder", "library_import",
     "library_import_status", "library_add_subframes", "library_update", "library_remove", "library_remove_subframe",
-    "library_find_calibration", "library_bind_calibration", "library_unbind_calibration", "library_deletion_impact",
+    "library_find_calibration", "library_find_import_calibration", "library_bind_calibration", "library_unbind_calibration", "library_batch_calibration", "library_deletion_impact",
+    "library_batch_update", "library_batch_remove", "library_batch_remove_subframes", "library_apply_preset",
     "project_list", "project_get", "project_create", "project_update", "project_delete", "project_create_folders",
     "project_add_assets", "project_update_node", "project_remove_node", "project_impact",
 }
@@ -290,12 +289,10 @@ def test_tools_require_direct_loopback(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_stdio_update_schemas_preserve_optional_and_nullable_fields():
+def test_update_schemas_preserve_optional_and_nullable_fields():
     async def exercise():
-        env = dict(os.environ)
-        transport = StdioTransport(command=sys.executable, args=['-m', 'astrophoto_mcp'], env=env)
         with anyio.fail_after(30):
-            async with Client(transport) as client:
+            async with Client(create_server('http://127.0.0.1:8188')) as client:
                 tools = {tool.name: tool for tool in await business_tools(client)}
                 for name, primary in [('library_update', 'name'), ('project_update', 'project_name'),
                                       ('equipment_update', 'name'), ('optical_train_update', 'name')]:
@@ -605,4 +602,325 @@ def test_catalog_schema_rejects_invalid_requests_before_http(monkeypatch):
             ]:
                 assert (await client.call_tool(tool, args, raise_on_error=False)).is_error, (tool, args)
 
+    asyncio.run(exercise())
+
+
+def test_batch_calibration_previews_confirms_and_reports_partial_failure(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    from fastmcp.exceptions import ToolError
+
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        base_url = 'http://localhost:8188'
+        async def _send(self, *args, **kwargs):
+            return 200, {'storage_instance_id': 'instance'}
+    class Backend:
+        api = API()
+        def __init__(self):
+            self.calls = []
+            self.changed = False
+        async def call(self, method, route, *, body, **kwargs):
+            self.calls.append(body['preview'])
+            comparison = {'id': OTHER_CATALOG_ID, 'name': 'Dark', 'fields': {'gain': {
+                'status': 'difference' if self.changed else 'match', 'actual': 1, 'expected': 1}},
+                'previous_master_name': 'Old', 'warnings': ['bias_calibration_unknown']}
+            return {'items': [{'collection_id': CATALOG_ID, 'collection_name': body['collection_names'][0], 'comparison': comparison,
+                               'confirmation_token': 'token' if body['preview'] else None},
+                              {'collection_id': None, 'collection_name': body['collection_names'][1], 'error': 'INVALID_CALIBRATION_MASTER'}]}
+    async def find(client, name, *args, **kwargs):
+        return {'id': {'Dark': 'master', 'one': 'one-id', 'two': 'two-id'}[name], 'name': name}
+    state = {}
+    async def set_state(ctx, key, value):
+        state[key] = value
+    async def get_state(ctx, key):
+        return state.get(key)
+    monkeypatch.setattr(catalog, 'set_state', set_state)
+    monkeypatch.setattr(catalog, 'get_state', get_state)
+    server, backend = Server(), Backend()
+    catalog.register_catalog_tools(server, backend)
+    tool = server.tools['library_batch_calibration']
+
+    async def exercise():
+        args = dict(collection_names=['one', 'two'], master_name='Dark', action='bind', ctx=object())
+        preview = await tool(**args)
+        assert preview['items'][0]['comparison']['previous_master_name'] == 'Old'
+        assert preview['items'][1]['error'] == 'INVALID_CALIBRATION_MASTER'
+        with pytest.raises(ToolError, match='USER_CONFIRMATION_REQUIRED'):
+            await tool(**args, confirmation=preview['confirmation'])
+        result = await tool(**args, confirmation=preview['confirmation'], confirmed=True)
+        assert result['status'] == 'submitted'
+        assert result['items'][1]['error'] == 'INVALID_CALIBRATION_MASTER'
+        assert backend.calls == [True, False]
+    asyncio.run(exercise())
+
+
+def test_import_forwards_project_and_validates_project_receipt(monkeypatch):
+    import astrophoto_mcp.clients.catalog as catalog
+    from pydantic import ValidationError
+
+    async def prepare(*args):
+        pass
+    class API:
+        async def request(self, method, route, **kwargs):
+            self.body = kwargs['body']
+            return {'task': 'IMP-TEST'}
+    monkeypatch.setattr(catalog, 'prepare_operation', prepare)
+    api = API()
+    client = catalog.CatalogClient(api)
+    project = {'project_id': '12345678-1234-4123-8123-123456789abc', 'parent_path': '/lights'}
+    async def exercise():
+        await client.submit(['D:/lights'], {'kind': 'subframe_collection'}, project=project,
+                            expected_instance='instance')
+    asyncio.run(exercise())
+    assert api.body['project'] == project
+    assert catalog.ImportReceipt.model_validate({'project_error': {'code': 'PROJECT_NOT_FOUND'}}).project_error.code == 'PROJECT_NOT_FOUND'
+    with pytest.raises(ValidationError):
+        catalog.ImportReceipt.model_validate({'project_reference': 'invalid'})
+
+
+def test_batch_remove_confirms_original_ids_and_preserves_partial_errors(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    from fastmcp.exceptions import ToolError
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        base_url = 'http://localhost:8188'
+        def __init__(self):
+            self.requests = []
+        async def _send(self, *args, **kwargs):
+            return 200, {'storage_instance_id': 'instance'}
+        async def request_object(self, method, route, *, body, **kwargs):
+            self.requests.append((route, body))
+            if route.endswith('batch-deletion-impact'):
+                return {'items': [
+                    {'name': 'one', 'kind': 'video', 'id': CATALOG_ID, 'status': 'succeeded',
+                     'result': {'impact_revision': 'impact', 'files': 1}},
+                    {'name': 'missing', 'status': 'failed', 'error': {'code': 'LIBRARY_RECORD_NOT_FOUND'}}]}
+            assert body == {'items': [{'kind': 'video', 'id': CATALOG_ID, 'impact_revision': 'impact'}]}
+            return {'items': [{'kind': 'video', 'id': CATALOG_ID, 'status': 'succeeded', 'result': {'deleted': True}}]}
+    class Backend:
+        def __init__(self):
+            self.api = API()
+    state = {}
+    async def set_state(ctx, key, value):
+        state[key] = value
+    async def get_state(ctx, key):
+        return state.get(key)
+    monkeypatch.setattr(catalog, 'set_state', set_state)
+    monkeypatch.setattr(catalog, 'get_state', get_state)
+    server, backend = Server(), Backend()
+    catalog.register_catalog_tools(server, backend)
+    tool = server.tools['library_batch_remove']
+    async def exercise():
+        args = {'names': ['one', 'missing'], 'ctx': object()}
+        preview = await tool(**args)
+        with pytest.raises(ToolError, match='USER_CONFIRMATION_REQUIRED'):
+            await tool(**args, confirmation=preview['confirmation'])
+        result = await tool(**args, confirmation=preview['confirmation'], confirmed=True)
+        assert result['items'][0]['name'] == 'one'
+        assert result['items'][1]['error']['code'] == 'LIBRARY_RECORD_NOT_FOUND'
+        assert len(backend.api.requests) == 2
+    asyncio.run(exercise())
+
+
+def test_single_collection_multi_master_confirmation_uses_backend_token(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        base_url = 'http://localhost:8188'
+        async def _send(self, *args, **kwargs):
+            return 200, {'storage_instance_id': 'instance'}
+    class Backend:
+        api = API()
+        def __init__(self):
+            self.requests = []
+        async def call(self, method, route, *, body, **kwargs):
+            self.requests.append(body)
+            items = [{'id': CATALOG_ID if master == 'dark' else OTHER_CATALOG_ID, 'name': master, 'fields': {'gain': {'status': 'unknown', 'actual': None, 'expected': None}},
+                      'previous_master_name': None, 'warnings': []} for master in body['master_names']]
+            return {'collection_id': CATALOG_ID, 'items': items, **({'confirmation_token': 'backend-token'} if body['preview'] else {})}
+    async def find(client, name, *args, **kwargs):
+        return {'id': name, 'name': name}
+    state = {}
+    async def set_state(ctx, key, value):
+        state[key] = value
+    async def get_state(ctx, key):
+        return state.get(key)
+    monkeypatch.setattr(catalog, 'set_state', set_state)
+    monkeypatch.setattr(catalog, 'get_state', get_state)
+    monkeypatch.setattr(catalog, 'comparison_view', lambda fields, *_args: fields)
+    server, backend = Server(), Backend()
+    catalog.register_catalog_tools(server, backend)
+    tool = server.tools['library_bind_calibration']
+    async def exercise():
+        args = {'collection_name': 'lights', 'master_names': ['dark', 'flat'], 'ctx': object()}
+        preview = await tool(**args)
+        assert len(preview['items']) == 2
+        result = await tool(**args, confirmation=preview['confirmation'], confirmed=True)
+        assert result['status'] == 'submitted'
+        assert backend.requests[-1]['confirmation_token'] == 'backend-token'
+        assert backend.requests[-1]['master_names'] == ['dark', 'flat']
+    asyncio.run(exercise())
+
+
+def test_batch_subframe_deletion_uses_member_token_and_reports_missing(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        base_url = 'http://localhost:8188'
+        async def _send(self, *args, **kwargs):
+            return 200, {'storage_instance_id': 'instance'}
+        async def request_object(self, method, route, *, body, **kwargs):
+            if route.endswith('batch-deletion-impact'):
+                return {'items': [
+                    {'name': 'Lights', 'kind': 'subframe_collection', 'id': CATALOG_ID, 'member_id': OTHER_CATALOG_ID,
+                     'status': 'succeeded', 'result': {'impact_revision': 'token'}},
+                    {'name': 'Lights', 'status': 'failed', 'error': {'code': 'FILE_NOT_FOUND'}}]}
+            assert body['items'] == [{'kind': 'subframe_collection', 'id': CATALOG_ID,
+                                      'member_id': OTHER_CATALOG_ID, 'impact_revision': 'token'}]
+            return {'items': [{'kind': 'subframe_collection', 'id': CATALOG_ID, 'member_id': OTHER_CATALOG_ID,
+                               'status': 'succeeded', 'result': {'deleted': True}}]}
+    class Backend:
+        api = API()
+    state = {}
+    async def set_state(ctx, key, value):
+        state[key] = value
+    async def get_state(ctx, key):
+        return state.get(key)
+    monkeypatch.setattr(catalog, 'set_state', set_state)
+    monkeypatch.setattr(catalog, 'get_state', get_state)
+    server = Server()
+    catalog.register_catalog_tools(server, Backend())
+    tool = server.tools['library_batch_remove_subframes']
+    async def exercise():
+        args = {'collection_name': 'Lights', 'files': ['one.fit', 'missing.fit'], 'ctx': object()}
+        preview = await tool(**args)
+        result = await tool(**args, confirmation=preview['confirmation'], confirmed=True)
+        assert result['items'][0]['file_name'] == 'one.fit'
+        assert result['items'][1]['error']['code'] == 'FILE_NOT_FOUND'
+    asyncio.run(exercise())
+
+
+def test_apply_preset_forwards_identity_and_partial_errors(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        base_url = 'http://localhost:8188'
+        async def _send(self, *args, **kwargs):
+            return 200, {'storage_instance_id': 'instance'}
+        async def request_object(self, method, route, *, body, expected_instance):
+            assert route == 'library/batch-apply-preset'
+            assert expected_instance == 'instance'
+            assert body['preset_id'] == CATALOG_ID
+            assert body['items'] == [{'name': 'one'}, {'name': 'two'}]
+            return {'items': [{'name': 'one', 'status': 'succeeded', 'result': {'gain': 1}},
+                              {'name': 'two', 'status': 'failed', 'error': {'code': 'CAMERA_MISMATCH'}}]}
+    class Backend:
+        api = API()
+    server = Server()
+    catalog.register_catalog_tools(server, Backend())
+    async def exercise():
+        result = await server.tools['library_apply_preset'](['one', 'two'], CATALOG_ID)
+        assert result['items'][1]['error']['code'] == 'CAMERA_MISMATCH'
+    asyncio.run(exercise())
+
+
+def test_import_calibration_candidates_forward_draft_without_writes(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    from astrophoto_mcp.tools.catalog_models import CaptureParameters
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class Backend:
+        api = object()
+        async def page(self, route, params, cursor, limit, *, body, expected_instance):
+            assert route == 'calibration-candidates'
+            assert body == {'frame_type': 'light', 'gain': 12}
+            assert expected_instance == 'instance'
+            return {'items': [{'status': 'unknown', 'warnings': ['bias_calibration_unknown'],
+                               'comparison': {'gain': {'status': 'unknown', 'actual': 12, 'expected': None}}}],
+                    'total': 1, 'next_cursor': None}
+    async def target(_api):
+        return ['url', 'instance']
+    monkeypatch.setattr(catalog, 'pagination_target_binding', target)
+    monkeypatch.setattr(catalog, 'public', lambda _item: {'name': 'Dark'})
+    server = Server()
+    catalog.register_catalog_tools(server, Backend())
+    async def exercise():
+        result = await server.tools['library_find_import_calibration'](
+            frame_type='light', capture=CaptureParameters(gain=12), ctx=object())
+        assert result['items'][0]['warnings'] == ['bias_calibration_unknown']
+        assert result['items'][0]['comparison']['gain']['status'] == 'unknown'
+    asyncio.run(exercise())
+
+
+def test_library_list_forwards_combined_project_and_unknown_filters(monkeypatch):
+    import astrophoto_mcp.tools.catalog as catalog
+    from astrophoto_mcp.tools.catalog_models import CaptureParameters
+    class Server:
+        def __init__(self):
+            self.tools = {}
+        def tool(self, **kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class Backend:
+        api = object()
+        async def page(self, route, params, cursor, limit, *, expected_instance):
+            assert route == 'assets'
+            assert params['asset_type'] == 'subframe_collection'
+            assert params['project_name'] == 'M31'
+            assert params['camera'] == 'Camera'
+            assert params['unknown'] == 'gain,filter'
+            assert params['exposure_seconds'] == 120
+            return {'items': [], 'total': 0, 'next_cursor': None}
+    async def target(_api):
+        return ['url', 'instance']
+    monkeypatch.setattr(catalog, 'pagination_target_binding', target)
+    server = Server()
+    catalog.register_catalog_tools(server, Backend())
+    async def exercise():
+        result = await server.tools['library_list'](asset_type='subframe_collection', project_name='M31',
+            camera='Camera', unknown=['gain', 'filter'], capture=CaptureParameters(exposure_seconds=120), ctx=object())
+        assert result['items'] == []
     asyncio.run(exercise())

@@ -1,8 +1,10 @@
 """Public contracts for workflow preview settings and result retirement."""
 
+from functools import partial
+
 from ...api.contract import Empty, RouteSpec
 from ...core.errors import StorageError
-from . import settings
+from . import candidates, settings
 from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
 
 
@@ -34,9 +36,15 @@ def _settings_error(exc, _location):
     return StorageError("INVALID_REQUEST")
 
 
-def routes():
+def routes(runtime):
     policy = {"group": "workflow_preview", "auth": "storage"}
+    declarations = getattr(runtime, "preview_candidates", {})
     return [
+        RouteSpec("GET", "/previews/nodes", partial(candidates.discover, candidates=declarations),
+                  response_model=candidates.PreviewNodes, requires_storage=False, **policy),
+        RouteSpec("POST", "/previews/nodes/{node_type}", partial(candidates.run, candidates=declarations),
+                  path_model=candidates.PreviewNodePath, body_model=candidates.PreviewCandidateInput,
+                  response_model=candidates.PreviewImages, body_required=True, raw=True, **policy),
         RouteSpec("GET", "/previews/settings", get_preview_settings, response_model=PreviewSettings, **policy),
         RouteSpec("PUT", "/previews/settings", set_preview_settings, body_model=UpdatePreviewSettings,
                   response_model=PreviewSettings, body_required=True, validation_error=_settings_error, **policy),

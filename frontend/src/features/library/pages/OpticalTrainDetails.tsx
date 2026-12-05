@@ -1,10 +1,10 @@
 import { computed, defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { deleteTrain, fetchTrain, setTrainArchived, type Train } from '../../equipment/api';
+import { deleteTrain, equipmentDeletionImpact, fetchTrain, setTrainArchived, type Train } from '../../equipment/api';
 import { useResource } from '../../../shared/useResource';
 import { DetailAccordion } from '../components/DetailAccordion';
 import { DetailActions } from '../components/DetailActions';
-import { useMutation } from '../components/useMutation';
+import { confirmAction, useMutation } from '../components/useMutation';
 import { EquipmentError, renderEquipmentError } from '../components/equipmentFields';
 import { ResourceContent } from '../components/ResourceContent';
 
@@ -36,7 +36,11 @@ export const OpticalTrainDetails = defineComponent((props: {
             if (!signal.aborted) { changed(result.status === 'archived' ? 'archivedReceipt' : 'restoredReceipt'); train.refresh(); }
           })} onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
-            await deleteTrain(current, signal);
+            const impact = await equipmentDeletionImpact(`/astrophoto/v1/optical-trains/${encodeURIComponent(current.id)}`, signal);
+            const entries = Object.values(impact.references).flat();
+            const names = entries.map(item => item.name || '').filter(Boolean);
+            if (!await confirmAction(t('equipment.deleteAction'), t('equipment.deletionImpact', { count: entries.length }), names, 'delete')) return;
+            await deleteTrain(current, signal, impact.token);
             if (!signal.aborted) deleted();
           })} />}
       </>;

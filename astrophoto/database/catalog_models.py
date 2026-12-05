@@ -1,6 +1,6 @@
 """Business records backed by the existing file identity and location registry."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, JSON, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, JSON, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .models import Base
@@ -24,6 +24,7 @@ class CaptureParameters:
     gain: Mapped[float | None]
     offset: Mapped[float | None]
     binning: Mapped[str | None]
+    binning_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     readout_mode: Mapped[str | None]
     temperature_c: Mapped[float | None]
 
@@ -67,6 +68,8 @@ class Video(NamedRecord, OpticalBinding, Base):
 
 class ImageResult(NamedRecord, OpticalBinding, CaptureParameters, Base):
     __tablename__ = "image_results"
+    camera_id: Mapped[str | None]
+    camera_snapshot: Mapped[dict | None] = mapped_column(JSON)
     id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
     source_collection_id: Mapped[str | None] = mapped_column(ForeignKey("subframe_collections.id", ondelete="SET NULL"))
 
@@ -80,7 +83,9 @@ class CalibrationMaster(NamedRecord, Timestamped, CaptureParameters, OpticalBind
     )
     camera_id: Mapped[str | None]
     camera_snapshot: Mapped[dict | None] = mapped_column(JSON)
-    __table_args__ = (CheckConstraint("type IN ('dark','bias','dark_flat','flat')"),)
+    bias_calibration_state: Mapped[str] = mapped_column(default="unknown")
+    __table_args__ = (CheckConstraint("type IN ('dark','bias','dark_flat','flat')"),
+                      CheckConstraint("bias_calibration_state IN ('calibrated','uncalibrated','unknown')"))
 
 
 class CalibrationBinding(Base):
@@ -114,7 +119,7 @@ class ProjectNode(Base):
     __table_args__ = (
         CheckConstraint("(kind = 'folder' AND resource_id IS NULL) OR "
                         "(kind IN ('subframe_collection','video','image_result') AND resource_id IS NOT NULL)"),
-        UniqueConstraint("project_id", "kind", "resource_id"),
+        Index("uq_project_node_resource", "project_id", func.coalesce(parent_id, ""), "kind", "resource_id", unique=True),
         Index("uq_project_node_name", "project_id", func.coalesce(parent_id, ""), "name_key", unique=True),
     )
 

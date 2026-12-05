@@ -21,6 +21,10 @@
 .astrophoto-ui .ap-equipment-picker .ap-equipment-quick-add { flex: 0 0 32px; }
 .astrophoto-ui .ap-equipment-picker .ap-comfy-select { min-width: 0; }
 .astrophoto-ui .ap-equipment-grid { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.astrophoto-ui .ap-camera-presets { display: grid; gap: 6px; min-width: 0; }
+.astrophoto-ui .ap-camera-presets ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.astrophoto-ui .ap-camera-presets li { display: flex; align-items: center; gap: 6px; min-width: 0; border-bottom: 1px solid var(--ap-border); }
+.astrophoto-ui .ap-camera-presets li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-equipment :is(.ap-equipment-field, fieldset, textarea, select, dd, li) { min-width: 0; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-equipment-field > label { display: block; margin: 2px 0; }
 /* Keep the official trigger above the sidebar's generic button rules. */

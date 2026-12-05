@@ -9,7 +9,7 @@ type PreviewSettings = {
   revision: number;
 };
 
-export const previewFactorLabels: Record<number, string> = { 1: 'environment.fullResolution', 2: 'environment.halfResolution', 4: 'environment.quarterResolution' };
+export const previewFactorLabels: Record<number, string> = { 1: 'environment.fullResolution', 2: 'environment.halfResolution', 4: 'environment.quarterResolution', 8: 'environment.eighthResolution' };
 let current: PreviewSettings | undefined;
 
 export function canvasPreviewWidth() {

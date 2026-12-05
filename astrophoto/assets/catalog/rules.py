@@ -67,7 +67,17 @@ def capture_filter(state, filter_id, snapshot):
 
 
 def binding_types(frame_type):
-    return {"light": {"dark", "bias", "flat"}, "flat": {"bias", "dark_flat"}}.get(frame_type, set())
+    return {"light": {"dark", "bias", "flat"}, "flat": {"bias", "dark_flat"},
+            "dark": {"bias"}, "dark_flat": {"bias"}}.get(frame_type, set())
+
+
+def snapshot_members(snapshot):
+    if snapshot is None:
+        return None
+    components = snapshot.get("components")
+    if not isinstance(components, list) or any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in components):
+        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot components")
+    return ",".join(sorted(item["id"] for item in components))
 
 
 def comparison(fields, master):
@@ -95,19 +105,22 @@ def comparison(fields, master):
     for key, other in (("iso", "gain"), ("gain", "iso")):
         if values[key] == (None, None) and None not in values[other]:
             del values[key]
+    values["temperature_c"] = (fields["temperature_c"], master.temperature_c)
+    values["dimensions"] = (None, None)
+    values["channels"] = (None, None)
     if master.type in {"dark", "dark_flat"}:
         values["exposure_seconds"] = (fields["exposure_seconds"], master.exposure_seconds)
     if master.type == "flat":
-        values.update(equipment_train_id=(fields["equipment_train_id"], master.equipment_train_id),
+        values.update(optical_members=(snapshot_members(snapshot), snapshot_members(master.equipment_snapshot)),
                       filter=(capture_filter(fields["filter_state"], fields["filter_id"], fields.get("filter_snapshot")),
                               capture_filter(master.filter_state, master.filter_id, master.filter_snapshot)),
-                      optical_state=(None, None))
+                      )
     result = {}
     for key, (actual, expected) in values.items():
         if actual in (None, "unknown") or expected in (None, "unknown"):
             status = "unknown"
         else:
-            status = "match" if actual == expected else "difference"
+            status = "match" if (abs(actual - expected) <= 1 if key == "temperature_c" else actual == expected) else "difference"
         result[key] = {"status": status, "actual": actual, "expected": expected}
     return result
 

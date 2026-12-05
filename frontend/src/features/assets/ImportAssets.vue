@@ -5,9 +5,8 @@ import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
 import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Button from '@comfyorg/design-system/button/Button';
-import { ApiError, getJson } from '../../api/client';
+import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
 import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Device, type Train } from '../equipment/api';
-import { allCatalogRows } from './api';
 import { fetchStorage } from '../../api/storage';
 import { useResource } from '../../shared/useResource';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
@@ -17,6 +16,8 @@ import { DetailAccordion } from '../library/components/DetailAccordion';
 import { bytes } from '../storage/format';
 import LibraryError from './LibraryError.vue';
 import CaptureFields from './CaptureFields.vue';
+import CameraPresetSelect from './CameraPresetSelect.vue';
+import { listProjects } from './projects/api';
 import { previewDirectImport, type DirectPreview, type ImportTicket } from './imports/api';
 import DirectImportProgress from './DirectImportProgress.vue';
 import { savedTicket, saveTicket } from './directTransfer';
@@ -27,6 +28,9 @@ const emit = defineEmits<{ changed: []; close: [] }>();
 const { t } = useI18n();
 const frameTypeId = useId(), masterTypeId = useId(), sourceId = useId(), cameraIdControl = useId(), trainSelectId = useId(), filterSelectId = useId(), stateId = useId();
 const { resource: storage, refresh } = useResource(fetchStorage);
+const { resource: projects } = useResource(listProjects);
+const projectId = ref('');
+const projectSelectId = useId();
 type PendingEntry = { id: string; name: string; file: File };
 const selected = shallowRef<PendingEntry[]>([]);
 const listExpanded = ref(false);
@@ -39,8 +43,7 @@ const types = ['subframe_collection', 'video', 'master_frame', 'image_result'] a
 type Selection = typeof types[number];
 const selectionKind = ref<Selection | ''>('');
 const grouped = computed(() => selectionKind.value === 'subframe_collection');
-const calibration = computed(() => selectionKind.value === 'master_frame' && ['dark', 'bias', 'dark_flat', 'flat'].includes(masterType.value));
-const capture = computed(() => grouped.value || selectionKind.value === 'master_frame');
+const capture = computed(() => grouped.value || selectionKind.value === 'master_frame' || selectionKind.value === 'image_result');
 const frameTypes = ['light', 'dark', 'flat', 'bias', 'dark_flat', 'unknown'];
 const name = ref('');
 const notes = ref('');
@@ -49,14 +52,15 @@ const masterType = ref('unknown');
 const sourceCollection = ref('');
 const cameraId = ref('');
 const state = ref('unknown');
+const biasCalibrationState = ref('unknown');
+const biasCalibrationId = useId();
 const parameters = ref<Record<string, string | number>>({ binning: '1' });
+const binningConfirmed = ref(false);
 const numeric = ['exposure_seconds', 'iso', 'gain', 'offset', 'temperature_c'];
 const trainId = ref('');
 const filter = ref('unknown');
 const train = shallowRef<Train>();
 const masterIds = ref<string[]>([]);
-const matches = computed(() => frameType.value === 'light' ? ['dark', 'bias', 'flat'] :
-  frameType.value === 'flat' ? ['bias', 'dark_flat'] : []);
 const { resource: trains } = useResource(async signal => {
   const rows: Train[] = [];
   let after: string | null = null;
@@ -67,27 +71,54 @@ const { resource: trains } = useResource(async signal => {
   } while (after);
   return rows;
 });
-type Master = { id: string; name: string; master_type: string; camera_id?: string | null; equipment_train_id?: string | null; filter_state?: string; filter_id?: string | null; exposure_seconds?: number | null; iso?: number | null; gain?: number | null; offset?: number | null; binning?: string | null; readout_mode?: string | null };
-const { resource: masters } = useResource(signal => allCatalogRows<Master>('/astrophoto/v1/catalog/calibration_master', signal,
-  row => typeof row.master_type === 'string' && ['dark', 'bias', 'dark_flat', 'flat'].includes(row.master_type) &&
-    typeof row.filter_state === 'string' && ['selected', 'none', 'unknown'].includes(row.filter_state) &&
-    ['camera_id', 'equipment_train_id', 'filter_id', 'binning', 'readout_mode'].every(key => row[key] === null || typeof row[key] === 'string') &&
-    ['exposure_seconds', 'iso', 'gain', 'offset'].every(key => row[key] === null || typeof row[key] === 'number' && Number.isFinite(row[key]))));
-const candidates = computed(() => masters.value.state === 'ready'
-  ? masters.value.data.filter(item => matches.value.includes(item.master_type)).map(item => {
-    const pairs: [unknown, unknown][] = [[train.value?.camera_id, item.camera_id]];
-    for (const key of ['iso', 'gain', 'offset', 'binning', 'readout_mode'] as const) {
-      const other = key === 'iso' ? 'gain' : key === 'gain' ? 'iso' : '';
-      if (other && (parameters.value[key] == null || parameters.value[key] === '') && item[key] == null && parameters.value[other] != null && parameters.value[other] !== '' && item[other] != null) continue;
-      pairs.push([parameters.value[key], item[key]]);
-    }
-    if (['dark', 'dark_flat'].includes(item.master_type)) pairs.push([parameters.value.exposure_seconds, item.exposure_seconds]);
-    if (item.master_type === 'flat') pairs.push([trainId.value, item.equipment_train_id], [filter.value, item.filter_state === 'selected' ? item.filter_id : item.filter_state]);
-    const difference = pairs.some(([a, b]) => a != null && b != null && a !== '' && b !== '' && a !== 'unknown' && b !== 'unknown' && String(a) !== String(b));
-    const unknown = item.master_type === 'flat' || pairs.some(([a, b]) => a == null || b == null || a === '' || b === '' || a === 'unknown' || b === 'unknown');
-    return { ...item, comparisonStatus: difference ? 'difference' : unknown ? 'unknown' : 'match' };
-  }) : []);
-watch(candidates, rows => { masterIds.value = masterIds.value.filter(id => rows.some(row => row.id === id)); });
+type Master = { id: string; name: string; master_type: string; status: 'match' | 'difference' | 'unknown';
+  comparison: Record<string, { status: 'match' | 'difference' | 'unknown'; actual: unknown; expected: unknown }>; warnings?: string[] };
+const candidateRequest = computed(() => {
+  const body: Record<string, unknown> = { frame_type: frameType.value, equipment_train_id: trainId.value || null,
+    filter_state: ['unknown', 'none'].includes(filter.value) ? filter.value : 'selected',
+    filter_id: ['unknown', 'none'].includes(filter.value) ? null : filter.value, selected_master_ids: masterIds.value };
+  for (const key of [...numeric, 'binning', 'readout_mode']) {
+    const value = parameters.value[key];
+    if (value != null && String(value).trim() !== '') body[key] = numeric.includes(key) ? Number(value) : String(value).trim();
+  }
+  return body;
+});
+const { resource: masters } = useResource(computed(() => {
+  const body = candidateRequest.value;
+  const enabled = grouped.value && frameType.value !== 'unknown';
+  return async (signal: AbortSignal) => {
+    if (!enabled) return [];
+    const rows: Master[] = []; const cursors = new Set<string>(); const ids = new Set<string>(); let after = '';
+    do {
+      const value = await requestJson('/astrophoto/v1/catalog/calibration-candidates?' + new URLSearchParams({ limit: '100', ...(after ? { after } : {}) }), 'POST', body, signal);
+      if (!isRecord(value) || !Array.isArray(value.items) || !(value.next === null || typeof value.next === 'string') ||
+        !value.items.every(item => isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string' &&
+          typeof item.master_type === 'string' && ['match', 'difference', 'unknown'].includes(String(item.status)) &&
+          isRecord(item.comparison) && Object.values(item.comparison).every(field => isRecord(field) &&
+            ['match', 'difference', 'unknown'].includes(String(field.status)) && 'actual' in field && 'expected' in field))) throw new ApiError('schema');
+      for (const item of value.items as Master[]) {
+        if (ids.has(item.id)) throw new ApiError('schema');
+        ids.add(item.id); rows.push(item);
+      }
+      after = value.next || '';
+      if (after && cursors.has(after)) throw new ApiError('schema');
+      if (after) cursors.add(after);
+    } while (after);
+    return rows;
+  };
+}));
+const candidates = computed(() => masters.value.state === 'ready' ? masters.value.data : []);
+watch(masters, result => {
+  if (result.state !== 'ready') return;
+  const valid = masterIds.value.filter(id => result.data.some(row => row.id === id));
+  if (valid.length !== masterIds.value.length) masterIds.value = valid;
+});
+function selectMaster(id: string, selected: boolean | 'indeterminate') {
+  const chosen = candidates.value.find(item => item.id === id);
+  if (!chosen || selected !== true) { masterIds.value = masterIds.value.filter(item => item !== id); return; }
+  const sameType = new Set(candidates.value.filter(item => item.master_type === chosen.master_type).map(item => item.id));
+  masterIds.value = [...masterIds.value.filter(item => !sameType.has(item)), id];
+}
 const { resource: calibrationSources } = useResource(async signal => {
   const rows: { id: string; name: string; frame_type: string }[] = [];
   let after = '';
@@ -161,9 +192,6 @@ const submissionStarted = ref(false);
 onScopeDispose(() => action?.abort());
 
 const policy = computed(() => storage.value.state === 'ready' ? storage.value.data : undefined);
-function toggleChoice(values: string[], id: string, value: boolean | 'indeterminate') {
-  return value === true ? [...values, id] : values.filter(item => item !== id);
-}
 const canImport = computed(() => policy.value?.capabilities.import && policy.value?.workspaces.some(row => row.status === 'online'));
 const visible = computed(() => selected.value.slice(page.value * pageSize, (page.value + 1) * pageSize));
 
@@ -223,6 +251,7 @@ function pick() {
 function chooseKind(kind: Selection) {
   clear();
   parameters.value = { binning: '1' };
+  binningConfirmed.value = false;
   selectionKind.value = kind;
   pick();
 }
@@ -263,18 +292,22 @@ function importSelected() {
     });
     if (capture.value)
       for (const key of [...numeric, 'binning', 'readout_mode']) {
+        if (key === 'binning' && !binningConfirmed.value && parameters.value.binning === '1') continue;
         const value = parameters.value[key];
         config[key] = value == null || String(value).trim() === '' ? null : numeric.includes(key) ? Number(value) : String(value).trim();
       }
     if (grouped.value) Object.assign(config, { frame_type: frameType.value, calibration_state: state.value, master_ids: masterIds.value });
     if (selectionKind.value === 'master_frame') {
       if (sourceCollection.value) config.source_collection_id = sourceCollection.value;
-      if (calibration.value && cameraId.value) config.camera_id = cameraId.value;
+      if (!trainId.value && cameraId.value) config.camera_id = cameraId.value;
+      if (['dark', 'flat', 'dark_flat', 'bias'].includes(masterType.value)) config.bias_calibration_state = biasCalibrationState.value;
     }
+    if (selectionKind.value === 'image_result' && !trainId.value && cameraId.value) config.camera_id = cameraId.value;
     const payload: Record<string, unknown> = {
       settings_revision: current.settings_revision, catalog: config,
       files: directFiles.value.map(file => ({ name: file.name, size_bytes: file.size, last_modified_ms: file.lastModified })),
     };
+    if (projectId.value) payload.project = { project_id: projectId.value, parent_path: '/' };
     const checked = await previewDirectImport(payload, signal);
     signal.throwIfAborted();
     results.value = checked;
@@ -385,17 +418,26 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
         </div>
         <label>{{ t('assetLibrary.fields.name') }} <Input v-model="name" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" required aria-describedby="ap-import-name-hint" /></label>
         <small id="ap-import-name-hint" class="ap-catalog-meta">{{ t('assetLibrary.uniqueAssetName') }}</small>
+        <label v-if="projects.state === 'ready'" :for="projectSelectId">{{ t('assetLibrary.importProject') }}
+          <ComfySingleSelect :id="projectSelectId" :label="t('assetLibrary.importProject')" :value="projectId"
+            :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...projects.data.map(item => ({ value: item.id, label: item.name }))]" @change="projectId = $event" />
+        </label>
+        <LibraryError v-else-if="projects.state === 'error'" :error="projects.error" />
         <label v-if="grouped" :for="frameTypeId">{{ t('assetLibrary.catalogFields.frame_type') }}
           <ComfySingleSelect :id="frameTypeId" :label="t('assetLibrary.catalogFields.frame_type')" :value="frameType" :options="frameTypes.map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="frameType = $event" />
         </label>
         <label v-if="selectionKind === 'master_frame'" :for="masterTypeId">{{ t('assetLibrary.facet.master_type') }}
           <ComfySingleSelect :id="masterTypeId" :label="t('assetLibrary.facet.master_type')" :value="masterType" :options="['unknown', 'light', 'dark', 'bias', 'dark_flat', 'flat'].map(value => ({ value, label: value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value) }))" @change="masterType = $event" />
         </label>
+        <label v-if="selectionKind === 'master_frame' && ['dark', 'flat', 'dark_flat', 'bias'].includes(masterType)" :for="biasCalibrationId">
+          {{ t('assetLibrary.biasCalibrationState') }}
+          <ComfySingleSelect :id="biasCalibrationId" :label="t('assetLibrary.biasCalibrationState')" :value="biasCalibrationState" :options="['unknown', 'uncalibrated', 'calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="biasCalibrationState = $event" />
+        </label>
         <label v-if="selectionKind === 'master_frame' && calibrationSources.state === 'ready'" :for="sourceId">
           {{ t('assetLibrary.calibrationSource') }}
           <ComfySingleSelect :id="sourceId" :label="t('assetLibrary.calibrationSource')" :value="sourceCollection" :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...calibrationSources.data.filter(item => masterType === 'unknown' || item.frame_type === masterType).map(row => ({ value: row.id, label: row.name }))]" @change="sourceCollection = $event" />
         </label>
-        <label v-if="calibration && cameras.state === 'ready'" :for="cameraIdControl">
+        <label v-if="(selectionKind === 'master_frame' || selectionKind === 'image_result') && !trainId && cameras.state === 'ready'" :for="cameraIdControl">
           {{ t('assetLibrary.catalogFields.camera_id') }}
           <ComfySingleSelect :id="cameraIdControl" :label="t('assetLibrary.catalogFields.camera_id')" :value="cameraId" :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...cameras.data.map(row => ({ value: row.id, label: row.name }))]" @change="cameraId = $event" />
         </label>
@@ -418,15 +460,22 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
             </label>
           </div>
         </DetailAccordion>
-        <CaptureFields v-if="capture" v-model="parameters" />
+        <template v-if="capture">
+          <CameraPresetSelect :camera-id="trainId ? (train?.camera_id || null) : (cameraId || null)" :values="parameters" @binning-confirmed="binningConfirmed = true" />
+          <CaptureFields v-model="parameters" @binning-confirmed="binningConfirmed = true" />
+        </template>
         <label v-if="grouped" :for="stateId">{{ t('assetLibrary.fields.calibration_state') }}
           <ComfySingleSelect :id="stateId" :label="t('assetLibrary.fields.calibration_state')" :value="state" :options="['unknown', 'uncalibrated', 'calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="state = $event" />
         </label>
-        <DetailAccordion v-if="grouped && matches.length" :title="t('assetLibrary.calibration')" :count="t('assetLibrary.importCompact.bound', { count: masterIds.length })">
+        <DetailAccordion v-if="grouped && frameType !== 'unknown' && frameType !== 'bias'" :title="t('assetLibrary.calibration')" :count="t('assetLibrary.importCompact.bound', { count: masterIds.length })">
           <LibraryError v-if="masters.state === 'error'" :error="masters.error" />
           <p v-else-if="masters.state === 'ready' && !candidates.length">{{ t('assetLibrary.noMatchingMasters') }}</p>
           <label v-for="item in candidates" :key="item.id" class="ap-assets-checkbox">
-            <Checkbox class="ap-native-button" :model-value="masterIds.includes(item.id)" :disabled="busy || submissionStarted" @update:model-value="masterIds = toggleChoice(masterIds, item.id, $event)" /> {{ item.name }} · {{ t('assetLibrary.comparison.' + item.comparisonStatus) }}
+            <Checkbox class="ap-native-button" :model-value="masterIds.includes(item.id)" :disabled="busy || submissionStarted" @update:model-value="selectMaster(item.id, $event)" /> {{ item.name }} · {{ t('assetLibrary.comparison.' + item.status) }}
+            <span v-for="(field, key) in item.comparison" :key="key" class="ap-catalog-meta">
+              <template v-if="field.status !== 'match'">{{ t('assetLibrary.catalogFields.' + key, key) }}: {{ t('assetLibrary.comparison.' + field.status) }} ({{ field.actual ?? t('assetLibrary.values.unknown') }} / {{ field.expected ?? t('assetLibrary.values.unknown') }})</template>
+            </span>
+            <small v-for="warning in item.warnings || []" :key="warning">{{ t('assetLibrary.calibrationWarnings.' + warning) }}</small>
           </label>
         </DetailAccordion>
         <DetailAccordion :title="t('assetLibrary.fields.notes')" :count="notes ? t('assetLibrary.importCompact.hasNotes') : t('assetLibrary.importCompact.notFilled')"><label class="ap-import-notes"><span class="sr-only">{{ t('assetLibrary.fields.notes') }}</span><Textarea v-model="notes" class="ap-native-input" maxlength="4000" /></label></DetailAccordion>

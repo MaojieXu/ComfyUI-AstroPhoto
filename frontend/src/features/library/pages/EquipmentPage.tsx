@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, onScopeDispose, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { fetchEquipment, kinds, type Device, type DeviceInput, type Kind, type Train } from '../../equipment/api';
+import { fetchEquipment, kinds, specificationFields, type Device, type DeviceInput, type Kind, type Train } from '../../equipment/api';
 import { SidebarTabs } from '../../../shared/SidebarTabs';
 import { BackButton } from '../../../shared/BackButton';
 import { EquipmentError } from '../components/equipmentFields';
@@ -120,6 +120,7 @@ export const EquipmentPage = defineComponent((props: {
   function editDevice(kind: Kind, original: Device | null, quick = false) {
     deviceInput.value = original ? {
       name: original.name, product_name: original.product_name, notes: original.notes,
+      ...Object.fromEntries(specificationFields.map(key => [key, original[key] ?? null])),
     } : emptyDevice;
     deviceDirty.value = false;
     show({ name: 'equipment-form', kind, original, quick });

@@ -17,6 +17,7 @@ PREVIEW_INPUT_FACTORS = (1, 2, 4)
 DEFAULT_CANVAS_PREVIEW = {"width": 480, "max_height": 320}
 CANVAS_PREVIEW_MIN = 64
 CANVAS_PREVIEW_MAX = 4096
+CONFIG_JSON_SIZE_LIMIT = 65536
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> AppConfig:
 
 
 def read_json(path: Path) -> dict:
-    if path.stat().st_size > 65536:
+    if path.stat().st_size > CONFIG_JSON_SIZE_LIMIT:
         raise ValueError("Configuration exceeds size limit")
     result = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(result, dict):

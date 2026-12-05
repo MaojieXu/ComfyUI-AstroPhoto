@@ -66,6 +66,14 @@ export function addProjectAssets(projectId: string, parentPath: string, assets: 
   return requestJson(projectPath(projectId) + '/references', 'POST', { parent_path: parentPath, assets });
 }
 
-export function deleteProjectItem(projectId: string, nodeId?: string) {
-  return requestJson(nodeId === undefined ? projectPath(projectId) : nodePath(projectId, nodeId), 'DELETE', {});
+export async function projectRemovalImpact(projectId: string, path: string) {
+  const value = await getJson(projectPath(projectId) + '?' + new URLSearchParams({ path, view: 'impact' }));
+  if (!isRecord(value) || typeof value.impact_token !== 'string' || !Number.isSafeInteger(value.affected_folders) ||
+      !Number.isSafeInteger(value.affected_references)) throw new ApiError('schema');
+  return value as { impact_token: string; affected_folders: number; affected_references: number };
+}
+
+export function deleteProjectItem(projectId: string, nodeId?: string, impactToken?: string) {
+  return requestJson(nodeId === undefined ? projectPath(projectId) : nodePath(projectId, nodeId), 'DELETE',
+    impactToken ? { expected_impact: impactToken } : {});
 }

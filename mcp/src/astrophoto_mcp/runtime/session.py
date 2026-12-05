@@ -6,17 +6,14 @@ from fastmcp.exceptions import ToolError
 
 
 def _scope(ctx):
-    # FastMCP 4.2 legacy sessions have stable ctx state. In the modern
-    # protocol it is request-scoped; this application's stdio entry point
-    # serves exactly one client per process, so process scope is sufficient.
+    # Legacy HTTP has stable session state. Modern HTTP uses unguessable
+    # capability handles with short-lived process state instead.
     request = ctx.request_context
     if request is None or not request.protocol_version:
         raise ToolError('SESSION_SCOPE_UNAVAILABLE: no negotiated MCP session')
     if request.protocol_version < '2026-07-28':
         return 'session'
-    if ctx.transport == 'stdio':
-        return 'stdio'
-    raise ToolError('SESSION_SCOPE_UNAVAILABLE: reconnect using the stdio MCP service')
+    return 'capability'
 
 
 async def get_state(ctx, key):

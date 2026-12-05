@@ -23,6 +23,11 @@ from .processing import (
 from .resident_preview import ResidentPreview
 from .session import quote
 
+if __package__ == "extension.siril":
+    from astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
+else:
+    from ...astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
+
 TTL = 900
 logger = logging.getLogger(__name__)
 CURRENT_IMAGE_PORT = "image"
@@ -57,9 +62,12 @@ class PreviewJob:
     keep_output: bool = False
     before_png: bytes | None = None
     before_key: tuple | None = None
+    before_stretch: DisplayStretch | None = None
     operation: str | None = None
     preview_revisions: dict = field(default_factory=dict)
     input_factor: int = 1
+    display_factor: int | None = None
+    display_linked: bool = True
     queue: bool = False
     execution_candidate: bool = False
 
@@ -125,15 +133,19 @@ class PreviewService:
                     and (not thumbnail.done() or thumbnail.exception() is None)):
                 self._thumbnail_readers[thumbnail] += 1
                 return thumbnail
-            path, revision, longest_edge = key
-            thumbnail = self._thumbnail_worker.submit(self._inspect_thumbnail, path, revision, longest_edge)
+            thumbnail = self._thumbnail_worker.submit(self._inspect_thumbnail, *key)
             self._pending_thumbnails[key] = thumbnail
             self._thumbnail_readers[thumbnail] = 1
             thumbnail.add_done_callback(lambda completed: self._finish_thumbnail(key, completed))
             return thumbnail
 
     @staticmethod
-    def _inspect_thumbnail(path, revision, longest_edge):
+    def _inspect_thumbnail(path, revision, longest_edge, linked=None):
+        if linked is not None:
+            rendered = render_preview_png(path, resize_factor=longest_edge, linked=linked)
+            if tuple(manager.fingerprint(manager.source_stat(path))) != revision:
+                raise errors.StorageError("SOURCE_CHANGED")
+            return rendered
         options = {"compress_level": 1} if longest_edge == 0 else {}
         inspected, png = fits.inspect_fits(path, thumbnail=True, longest_edge=longest_edge, **options)
         if inspected.revision != revision:
@@ -157,10 +169,12 @@ class PreviewService:
             elif readers:
                 self._thumbnail_readers[thumbnail] = readers - 1
 
-    def _publish_before(self, job, key, png):
+    def _publish_before(self, job, key, rendered):
         with self.lock:
             if not job.stop.is_set():
+                png, stretch = (rendered, None) if job.display_factor is None else rendered
                 job.before_png, job.before_key = png, key
+                job.before_stretch = stretch
                 job.result["before"] = True
 
     def _attach_thumbnail(self, job, key):
@@ -176,7 +190,8 @@ class PreviewService:
     def _wait_before(self, job, key, thumbnail):
         while not wait((thumbnail,), timeout=.05).done:
             job.checkpoint()
-        self._publish_before(job, key, thumbnail.result())
+        rendered = thumbnail.result()
+        self._publish_before(job, key, rendered)
 
     def _run_worker(self, job):
         try:
@@ -239,10 +254,11 @@ class PreviewService:
         else:
             self._retire_published(previous)
 
-    def _restore_result(self, owner, asset, values, factor):
+    def _restore_result(self, owner, asset, values, factor, display_factor, display_linked):
         for candidate in (self.published.get(owner), self._recent_result):
             if (candidate is None or candidate.owner != owner or candidate.asset != asset or candidate.values != values
                     or candidate.stop.is_set() or candidate.input_factor != factor or candidate.before_key is None
+                    or candidate.display_factor != display_factor or candidate.display_linked != display_linked
                     or time.monotonic() - candidate.touched > TTL):
                 continue
             try:
@@ -324,7 +340,8 @@ class PreviewService:
             return fits.agent_views(job.output, revision, (view,))[view]
 
     def start(self, owner, asset, values, formal=None, *, command=AUTOSTRETCH,
-              expected_revision=None, display_only=False, operation=None, queue=False, input_factor=1):
+              expected_revision=None, display_only=False, operation=None, queue=False, input_factor=1,
+              display_factor=None, display_linked=True):
         if operation is None:
             command.values(values, 3)
         managed = command.name == "autostretch" and not formal and not display_only
@@ -341,13 +358,13 @@ class PreviewService:
                 current.input_factor != 1 or not current.execution_candidate
             )
             if not detached and reusable and self.current.get(owner) is reusable and not reusable.stop.is_set():
-                if reusable.input_factor == factor and (not queue or reusable.execution_candidate) and reusable.state in {
-                    "queued", "running", "ready",
-                }:
+                if (reusable.input_factor == factor and (not queue or reusable.execution_candidate)
+                        and reusable.display_factor == display_factor and reusable.display_linked == display_linked
+                        and reusable.state in {"queued", "running", "ready"}):
                     return {"job_id": reusable.id, "state": reusable.state}
             if managed and not detached:
                 if expected_revision is None:
-                    restored = self._restore_result(owner, asset, values, factor)
+                    restored = self._restore_result(owner, asset, values, factor, display_factor, display_linked)
                     if restored is not None:
                         return {"job_id": restored.id, "state": restored.state}
                 self._drop_recent_result()
@@ -365,11 +382,13 @@ class PreviewService:
                     self.jobs.pop(job.id, None)
                     self._discard_candidate(job)
             job = PreviewJob(str(uuid4()), owner, asset, values, formal, display_only, command,
-                             expected_revision=expected_revision, operation=operation, input_factor=factor, queue=queue)
+                             expected_revision=expected_revision, operation=operation, input_factor=factor, queue=queue,
+                             display_factor=display_factor, display_linked=display_linked)
             if managed and not detached:
                 previous = self.current.get(owner)
                 if previous is not None:
                     job.before_png, job.before_key = previous.before_png, previous.before_key
+                    job.before_stretch = previous.before_stretch
                     if not previous.queue_readers and self.published.get(owner) is not previous:
                         self.jobs.pop(previous.id, None)
                 self.current[owner] = job
@@ -430,7 +449,7 @@ class PreviewService:
                         raise errors.StorageError("PREVIEW_STALE")
                     return None if validate_only else path.read_bytes()
             if job.output is not None or (side == "before" and job.before_png is not None and expected is not None):
-                if not self._current_source_matches(job, expected):
+                if (job.display_factor is not None and job.stop.is_set()) or not self._current_source_matches(job, expected):
                     raise errors.StorageError("PREVIEW_STALE")
                 if side == "before" and job.before_png is not None:
                     return None if validate_only else job.before_png
@@ -576,7 +595,7 @@ class PreviewService:
         source, _ = fits.inspect_fits(path)
         operation = job.operation.split()[0]
         same_display = operation == "satu"
-        display_factor = 1 if operation == "asinh" else job.input_factor
+        display_factor = job.display_factor or (1 if operation == "asinh" else job.input_factor)
         if same_display:
             from .nodes.saturation import saturation_input
 
@@ -741,7 +760,13 @@ class PreviewService:
                 raise errors.StorageError("SIRIL_OUTPUT_INVALID")
             if operation == "rmgreen":
                 check_output(source, result)
-            if same_display:
+            if job.display_factor is not None:
+                before, display_stretch = render_preview_png(
+                    path, resize_factor=display_factor, linked=job.display_linked, checkpoint=checkpoint,
+                )
+                after, _ = render_preview_png(result_path, resize_factor=display_factor, stretch=display_stretch,
+                                              checkpoint=checkpoint)
+            elif same_display:
                 check_output(source, result)
                 before = after
                 if result_path != path:
@@ -776,7 +801,10 @@ class PreviewService:
                 job.result.update(before=True, after=True, revision=revision,
                                   reference_revision=[str(value) for value in reference_revision] if reference_revision else None,
                                   width=width, height=height, input_factor=job.input_factor,
-                                  aligned=same_display, channels=result.channels)
+                                  aligned=same_display or (job.display_factor is not None and self._aligned(source, result)),
+                                  channels=result.channels)
+                if job.display_factor is not None:
+                    job.result.update(display_factor=job.display_factor, display_linked=job.display_linked)
                 job.state = "ready"
 
     def _drop_prepared_input(self):
@@ -829,9 +857,14 @@ class PreviewService:
             config = self.software.current()
         except errors.StorageError as exc:
             if exc.code == "SIRIL_NOT_CONFIGURED":
-                key = (path, source.revision, core_config.DEFAULT_PREVIEW_LONGEST_EDGE)
+                key = ((path, source.revision, job.display_factor, job.display_linked) if job.display_factor is not None
+                       else (path, source.revision, core_config.DEFAULT_PREVIEW_LONGEST_EDGE))
                 with self.lock:
                     job.result.update(revision=[str(item) for item in source.revision], channels=source.channels)
+                    if job.display_factor is not None:
+                        width, height = fits.preview_dimensions(source.width, source.height, 0, resize_factor=job.display_factor)
+                        job.result.update(width=width, height=height, display_factor=job.display_factor,
+                                          display_linked=job.display_linked, input_factor=job.input_factor)
                 thumbnail = self._attach_thumbnail(job, key)
                 try:
                     self._wait_before(job, key, thumbnail)
@@ -839,23 +872,29 @@ class PreviewService:
                     self._release_thumbnail(thumbnail)
             raise
         with self._preview_input(job, path, source, config) as (effective_path, effective):
-            self._run_current_input(job, source, effective_path, effective, config)
+            self._run_current_input(job, path, source, effective_path, effective, config)
 
-    def _run_current_input(self, job, source, path, effective, config):
+    def _run_current_input(self, job, original_path, source, path, effective, config):
         params = job.command.values(job.values, source.channels)
         edge = core_config.DEFAULT_PREVIEW_LONGEST_EDGE if job.queue else 0
-        key = (path, effective.revision, edge)
-        width, height = fits.preview_dimensions(effective.width, effective.height, edge)
+        if job.display_factor is None:
+            key = (path, effective.revision, edge)
+            width, height = fits.preview_dimensions(effective.width, effective.height, edge)
+        else:
+            key = (original_path, source.revision, job.display_factor, job.display_linked)
+            width, height = fits.preview_dimensions(source.width, source.height, 0, resize_factor=job.display_factor)
         with self.lock:
             job.checkpoint()
             job.execution_candidate = job.queue or (job.input_factor == 1 and effective is source)
             needs_thumbnail = key != job.before_key
             if needs_thumbnail:
-                job.before_png, job.before_key = None, None
+                job.before_png, job.before_key, job.before_stretch = None, None, None
             job.result.update(before=not needs_thumbnail, revision=[str(item) for item in source.revision],
                               width=width, height=height, channels=source.channels, parameters=params)
             if not job.queue:
                 job.result["input_factor"] = job.input_factor
+            if job.display_factor is not None:
+                job.result.update(display_factor=job.display_factor, display_linked=job.display_linked)
         thumbnail = self._attach_thumbnail(job, key) if needs_thumbnail else None
         try:
             self._process_current(job, path, effective, params, key, thumbnail, config)
@@ -868,7 +907,7 @@ class PreviewService:
                 self._release_thumbnail(thumbnail)
 
     def _process_current(self, job, path, source, params, key, thumbnail, config):
-        longest_edge = key[-1]
+        longest_edge = key[2] if job.display_factor is None else None
         scope = self.runtime.node_results.for_scope(job.owner)
         metadata = dict(source.metadata)
         order = metadata.get("ROWORDER")
@@ -897,6 +936,11 @@ class PreviewService:
             else:
                 output, after, result = candidate
             check_output(source, result)
+            if thumbnail is not None:
+                self._wait_before(job, key, thumbnail)
+            if job.display_factor is not None:
+                after, _ = render_preview_png(output, resize_factor=job.display_factor, stretch=job.before_stretch,
+                                              checkpoint=job.checkpoint)
             prepared = work / "version"
             image = scope.output(prepared, CURRENT_IMAGE_PORT, CURRENT_IMAGE_NAME)
             image.parent.mkdir(parents=True)
@@ -904,8 +948,6 @@ class PreviewService:
             preview = scope.preview(prepared, CURRENT_PREVIEW_NAME)
             preview.parent.mkdir()
             preview.write_bytes(after)
-            if thumbnail is not None:
-                self._wait_before(job, key, thumbnail)
             with self.lock:
                 job.checkpoint()
                 current = self.current.get(job.owner) is job
@@ -949,8 +991,10 @@ class PreviewService:
                             bottom_up=row_order != "TOP-DOWN", unsigned16=source.bitpix == 16) as (pixels, invalid):
             job.checkpoint()
             worker.start_save(output, settle)
-            after = memory_preview_png(pixels, shape, key[-1], self._channel_workers)
-            if not invalid and not job.stop.is_set():
+            after = None
+            if job.display_factor is None:
+                after = memory_preview_png(pixels, shape, key[2], self._channel_workers)
+            if after is not None and not invalid and not job.stop.is_set():
                 with self.lock:
                     if (job.before_key == key and job.before_png is not None
                             and self.current.get(job.owner) is job and self._current_source_matches(job, revision)):
@@ -965,7 +1009,8 @@ class PreviewService:
         metadata = dict(result.metadata)
         if (invalid or result.bitpix != source.bitpix or metadata.get("ROWORDER") != row_order
                 or float(metadata.get("BZERO", 0)) != zero or float(metadata.get("BSCALE", 1)) != 1):
-            after = prepare_fits(output, job.checkpoint, preview_edge=key[-1], channel_executor=self._channel_workers)
+            longest_edge = key[2] if job.display_factor is None else None
+            after = prepare_fits(output, job.checkpoint, preview_edge=longest_edge, channel_executor=self._channel_workers)
             result, _ = fits.inspect_fits(output)
         return output, after, result
 

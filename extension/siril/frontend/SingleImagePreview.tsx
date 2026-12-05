@@ -8,6 +8,7 @@ import { sourcePath } from '../../../frontend/src/host/runFileNode';
 import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
 import { ApiError } from '../../../frontend/src/api/client';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
+import { useDisplaySettings } from '../../../frontend/src/features/nodes/preview/sessionSettings';
 import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
 import { updateNodeParameters, type ParameterValue, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
 import { nodeInputLabel, nodeInputTooltip } from '../../../frontend/src/i18n/nodeDefinitions';
@@ -40,6 +41,8 @@ export function mountSingleImagePreview(
         const id = useId();
         const expanded = ref(false);
         const resolution = usePreviewFactor(node, () => host.canvas);
+        const displaySettings = useDisplaySettings(node);
+        const isPilot = operation === 'asinh';
         const inspector = ref(false);
         const preview = shallowRef<Preview>();
         const status = ref<'empty' | 'invalid' | 'loading' | 'failed' | 'ready'>('empty');
@@ -114,7 +117,9 @@ export function mountSingleImagePreview(
             const controller = new AbortController();
             pending = controller;
             const key = currentKey.value;
-            const factor = resolution.factor.value;
+            const factor = isPilot ? 1 : resolution.factor.value;
+            const displayFactor = displaySettings.factor.value;
+            const displayLinked = displaySettings.linked.value;
             status.value = 'loading';
             try {
                 const path = await sourcePath(host, input, 'IMAGE_PATH', link.origin_slot);
@@ -122,9 +127,11 @@ export function mountSingleImagePreview(
                     (operation !== 'epf' || values.value.mode === 'guided');
                 const referencePath = useReference && reference && referenceLink ? await sourcePath(host, reference, 'IMAGE_PATH', referenceLink.origin_slot) : undefined;
                 if (controller.signal.aborted) return;
-                const result = await renderSingleImagePreview(operation, path, owner, parameters, controller.signal, factor, referencePath);
+                const result = await renderSingleImagePreview(operation, path, owner, parameters, controller.signal, factor, referencePath,
+                    isPilot ? { display_factor: displayFactor, display_linked: displayLinked } : undefined);
                 scan();
-                if (controller.signal.aborted || key !== currentKey.value || factor !== resolution.factor.value || result.state !== 'ready' || !result.after) {
+                if (controller.signal.aborted || key !== currentKey.value || (!isPilot && factor !== resolution.factor.value) ||
+                    (isPilot && (displayFactor !== displaySettings.factor.value || displayLinked !== displaySettings.linked.value)) || result.state !== 'ready' || !result.after) {
                     release(result);
                     if (!controller.signal.aborted && key === currentKey.value) status.value = 'failed';
                     return;
@@ -138,7 +145,7 @@ export function mountSingleImagePreview(
             }
         }
 
-        watch([expanded, inspector, currentKey, resolution.factor, refreshVersion], ([canvasOpen, inspectorOpen], _, onCleanup) => {
+        watch([expanded, inspector, currentKey, resolution.factor, displaySettings.factor, displaySettings.linked, refreshVersion], ([canvasOpen, inspectorOpen], _, onCleanup) => {
             pending?.abort();
             if ((!canvasOpen && !inspectorOpen) || !currentKey.value) return;
             const timer = window.setTimeout(() => void refresh(), 500);
@@ -191,7 +198,11 @@ export function mountSingleImagePreview(
             })}</div> : undefined;
             return <>
                 <NodePreview expanded={expanded.value} images={preview.value} status={message} badge={badge || undefined}
-                    factor={resolution.factor.value} factorDisabled={locked()} onFactorChange={resolution.change}
+                    factor={isPilot ? undefined : resolution.factor.value} factorDisabled={locked()} onFactorChange={isPilot ? undefined : resolution.change}
+                    displayFactor={isPilot ? displaySettings.factor.value : undefined}
+                    onDisplayFactorChange={isPilot ? value => { displaySettings.factor.value = value; } : undefined}
+                    displayLinked={isPilot ? displaySettings.linked.value : undefined}
+                    onDisplayLinkedChange={isPilot ? value => { displaySettings.linked.value = value; } : undefined}
                     imageClassName="ap-siril-main" onToggle={() => {
                         expanded.value = !expanded.value;
                         if (expanded.value) scan();

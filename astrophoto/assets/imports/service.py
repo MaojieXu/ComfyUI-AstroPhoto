@@ -24,7 +24,7 @@ from ..catalog.planning import preflight
 from ..groups.writes import create_group
 from ..library.managed_paths import managed_relative_key
 from . import MAX_FILES, queries, writes
-from .intake import PublishedFile, register_file
+from .intake import PublishedFile, associate_project, register_file
 
 if TYPE_CHECKING:
     from .schemas import AgentImportCatalog, ImportPreview, ImportSubmission
@@ -42,14 +42,19 @@ class AssetImportService:
         self.ops = runtime.operations
         self.db = runtime.db
 
-    def import_catalog(self, sources, catalog: AgentImportCatalog, *, operation_id=None):
+    def import_catalog(self, sources, catalog: AgentImportCatalog, *, project=None, operation_id=None):
         """Preview and submit one catalog operation against the current storage settings."""
         return self._submit_catalog({
             "sources": sources, "catalog": catalog.model_dump(exclude_unset=True), "allow_duplicate": True,
+            **({"project": project} if project is not None else {}),
         }, operation_id=operation_id)
 
     def append_subframes(self, collection_id, sources, *, operation_id=None):
         return self._submit_catalog({"sources": sources, "append_collection_id": collection_id,
+                                     "allow_duplicate": False}, operation_id=operation_id)
+
+    def append_named_subframes(self, collection_name, sources, *, operation_id=None):
+        return self._submit_catalog({"sources": sources, "append_collection_name": collection_name,
                                      "allow_duplicate": False}, operation_id=operation_id)
 
     def _submit_catalog(self, selection, *, operation_id):
@@ -61,7 +66,8 @@ class AssetImportService:
     def catalog_status(self, task):
         operation_id = self.ops.resolve_catalog_task(task) if task.startswith("IMP-") else task
         operation = self.ops.get(operation_id, "import")
-        if not (operation.request.get("catalog") or operation.request.get("append_collection_id")):
+        if not (operation.request.get("catalog") or operation.request.get("append_collection_id")
+                or operation.request.get("append_collection_name")):
             raise StorageError("OPERATION_NOT_FOUND")
         if not isinstance(operation.plan.get("catalog"), dict) or not operation.plan["catalog"]:
             raise StorageError("RECOVERY_REQUIRED", "Import plan is missing catalog data")
@@ -87,10 +93,13 @@ class AssetImportService:
         paths = [str(self.validate_selected_source_path(path)) for path in sources] if "settings_revision" not in payload else sources
         typed = None
         append_id = payload.get("append_collection_id")
+        append_name = payload.get("append_collection_name")
         claims = []
-        if append_id:
+        if append_id or append_name:
             with self.db.session(transaction="read") as session:
-                group = queries.require_collection(session, append_id)
+                group = (catalog_queries.collection_by_name(session, append_name) if append_name
+                         else queries.require_collection(session, append_id))
+                append_id = group.id
                 typed = {"kind": "subframe_collection", "asset_type": "subframe_collection", "fields": catalog_rules.data(group), "master_ids": [],
                          "comparison": []}
                 claims = queries.collection_directories(session, append_id)
@@ -109,6 +118,8 @@ class AssetImportService:
             if not valid:
                 raise StorageError("INVALID_SOURCES")
         attrs = catalog_rules.import_attributes(typed) if typed else payload.get("attributes", {})
+        if payload.get("project") and not typed:
+            raise StorageError("INVALID_REQUEST", "Project association requires a catalog resource")
         self.runtime.library.validate_import(attrs)
         managed_folder = None
         if append_id:
@@ -120,10 +131,10 @@ class AssetImportService:
                 "attributes": attrs,
                 "allow_duplicate": payload.get("allow_duplicate", False),
                 "settings_revision": payload.get("settings_revision"), "catalog": typed,
-                "append_collection_id": append_id, "managed_folder": managed_folder}
+                "append_collection_id": append_id, "managed_folder": managed_folder,
+                "project": payload.get("project")}
 
     def _files(self, plan):
-        seen = set()
         result = []
         source_errors = {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE"}
 
@@ -140,18 +151,8 @@ class AssetImportService:
                 root = self.validate_selected_source_path(value)
                 candidates = self._walk(root, on_error=scan_error) if root.is_dir() else (root,)
                 for file in candidates:
-                    key = os.path.normcase(str(file))
-                    if key in seen and (not plan.get("allow_duplicate") or plan.get("catalog")):
-                        continue
-                    seen.add(key)
                     try:
                         source = self.validate_selected_source_path(file)
-                        if plan.get("append_collection_id"):
-                            with self.db.session(transaction="read") as session:
-                                duplicate = queries.source_exists(session, plan["append_collection_id"], str(source))
-                            if duplicate:
-                                result.append({"source": str(source), "duplicate": True})
-                                continue
                         result.append({"id": str(uuid4()), "source": str(source), "stat": fingerprint(source_stat(source))})
                     except StorageError as exc:
                         scan_error(file, exc)
@@ -225,8 +226,14 @@ class AssetImportService:
             target = self.runtime.capacity.select_workspace(total)
             plan["workspace_id"] = target
         root = self.registry.require(target)
+        checked = [dict(item) for item in files]
+        self._assign_destinations({**plan, "files": checked}, root, preflight=True)
+        for item, candidate in zip(files, checked, strict=True):
+            if "error" in candidate:
+                item["error"] = candidate["error"]
+                item.pop("stat", None)
+        total = sum(item["stat"][0] for item in files if "stat" in item)
         free = self.runtime.capacity.check(root, total)
-        self._assign_destinations({**plan, "files": [dict(item) for item in files]}, root, preflight=True)
         preview = {}
         if "settings_revision" in payload:
             preview_id = str(uuid4())
@@ -289,7 +296,7 @@ class AssetImportService:
                         if "workspace_id" not in payload:
                             plan["workspace_id"] = preview["workspace_id"]
                     if not any("stat" in item for item in plan["files"]):
-                        raise StorageError("DUPLICATE_ASSET" if any(item.get("duplicate") for item in plan["files"]) else "INVALID_SOURCES")
+                        raise StorageError("INVALID_SOURCES")
                 attrs = plan["attributes"]
                 if attrs.get("role") == "raw" and attrs.get("file_kind") != "video":
                     plan["group_id"] = plan.get("append_collection_id") or str(uuid4())
@@ -407,7 +414,7 @@ class AssetImportService:
                 elif preflight:
                     check_destination(destination)
             except StorageError as exc:
-                if preflight or exc.code not in {"INVALID_MANAGED_NAME", "MANAGED_PATH_TOO_LONG", "OBJECT_CONFLICT"}:
+                if exc.code not in {"INVALID_MANAGED_NAME", "MANAGED_PATH_TOO_LONG", "OBJECT_CONFLICT"}:
                     raise
                 item["error"] = exc.code
                 item.pop("stat")
@@ -440,9 +447,7 @@ class AssetImportService:
             current = self.ops.get(operation_id)
             if current.phase != "publishing" and current.cancel_requested:
                 break
-            if item.get("duplicate"):
-                receipt = self._record(operation_id, receipt, "skipped")
-            elif "error" in item:
+            if "error" in item:
                 receipt = self._record(operation_id, receipt, "failed", item["error"])
             else:
                 if current.phase != "publishing":
@@ -533,15 +538,10 @@ class AssetImportService:
                 writes.advance_collection(session, group)
             group_record = create_group(session, group_id, plan["group_first_name"],
                                         name=plan["catalog"]["fields"]["name"] if plan.get("catalog") else None)
-            source_id = queries.source_key(group_id, item["source"])
-            if queries.source_exists(session, group_id, item["source"]):
-                raise StorageError("DUPLICATE_ASSET")
         size, mtime, *_ = published_stat
         file = PublishedFile(item["id"], Path(item["source"]).name, size, mtime, workspace_id, relative_key)
         register_file(session, self.runtime.library, file, plan.get("attributes", {}),
                       catalog=plan.get("catalog"), group=group_record, index=frame_index)
-        if group_id:
-            writes.record_source(session, source_id, item["id"])
 
     def import_copy(self, operation_id, root, staging, item, plan, receipt, current, reservation):
         workspace = plan["workspace_id"]
@@ -589,8 +589,6 @@ class AssetImportService:
                             or group is not None and group.name != typed["fields"]["name"]):
                         raise StorageError("REVISION_CONFLICT")
                     catalog_queries.check_name(session, typed["fields"]["name"], resource_id)
-                if plan.get("group_id") and queries.source_exists(session, plan["group_id"], item["source"]):
-                    raise StorageError("DUPLICATE_ASSET")
                 if staged:
                     owned = queries.group_owns_directory(session, workspace, plan.get("group_id"), relative)
                     check_destination(destination, allow_directory=owned)
@@ -613,5 +611,7 @@ class AssetImportService:
                 raise StorageError("COPY_VERIFY_FAILED")
             receipt = {key: value for key, value in receipt.items() if key != "_staged"}
             self._asset(session, item, plan, workspace_id=workspace, relative_key=relative, published_stat=verified)
+            if plan.get("project") and not ({"project_reference", "project_error"} & receipt.keys()):
+                receipt.update(associate_project(session, plan["project"], typed, resource_id))
             return self._record(operation_id, {**receipt, "verification": "size_and_stat"}, "copied", session=session)
 

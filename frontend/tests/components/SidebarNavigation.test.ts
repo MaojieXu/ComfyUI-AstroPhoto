@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { registerSidebar } from '../../src/host/sidebar';
 import type { ComfyApp } from '../../src/host/comfy';
 import { SearchField } from '../../src/shared/SearchField';
@@ -31,69 +31,75 @@ function tab(container: HTMLElement, id: string) {
 const assetList = () => Response.json({ items: [], next: null });
 const statusPath = '/astrophoto/v1/status';
 const openPath = '/astrophoto/v1/storage/open';
-const defaultResponse = (path: string) => path === statusPath ? Response.json(status) : assetList();
-
-function unopenedStatus(phase: 'not_open' | 'failed') {
-  return Response.json({
-    ...status,
-    status: phase === 'failed' ? 'degraded' : 'ok',
-    storage_instance_id: null,
-    storage: storageStatus(phase),
-  });
-}
+const lifecyclePath = '/astrophoto/v1/storage/lifecycle';
+const lifecycle = (phase: 'not_open' | 'opening' | 'waiting_retry' | 'ready') => ({
+  ...storageStatus(phase), step: phase === 'opening' ? 'preparing_database' : null,
+  next_retry_at: null, notices: [],
+});
+const defaultResponse = (path: string) => path === statusPath ? Response.json(status)
+  : path === lifecyclePath ? Response.json(lifecycle('ready')) : assetList();
 
 test('first visit waits for the library to open before loading assets', async () => {
   const opening = Promise.withResolvers<Response>();
+  let state: 'not_open' | 'opening' | 'ready' = 'not_open';
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path === statusPath) return unopenedStatus('not_open');
-    if (path === openPath) return opening.promise;
-    return assetList();
+    if (path === lifecyclePath) return Response.json(lifecycle(state));
+    if (path === openPath) { state = 'opening'; return opening.promise; }
+    return defaultResponse(path);
   });
-  expect(app.api.fetchApi).not.toHaveBeenCalled();
   const container = openSidebar();
-  await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path)).toEqual([statusPath, openPath]);
-  expect(app.api.fetchApi).toHaveBeenCalledWith(openPath, expect.objectContaining({ method: 'POST', body: '{}' }));
+  await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp')).toEqual([lifecyclePath, openPath]);
   expect(container.querySelector('#ap-panel-assets')).toBeNull();
-  opening.resolve(Response.json({ ...status.storage, request_id: 'open-1' }));
+  state = 'ready';
+  opening.resolve(Response.json(lifecycle('opening'), { status: 202 }));
   await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
   await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.startsWith('/astrophoto/v1/library/'))).toBe(true);
 });
 
-test('the open failure is shown and retry checks the host before opening again', async () => {
-  let attempt = 0;
+test('a failed open remains visible until the background check succeeds', async () => {
+  let state: 'not_open' | 'waiting_retry' | 'ready' = 'not_open';
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path === statusPath) return unopenedStatus(attempt ? 'failed' : 'not_open');
-    if (path !== openPath) return assetList();
-    if (++attempt === 1) return Response.json({ error: { code: 'RECOVERY_REQUIRED' }, request_id: 'open-1' }, { status: 503 });
-    return Response.json({ ...status.storage, request_id: 'open-2' });
+    if (path === lifecyclePath) return Response.json({ ...lifecycle(state),
+      error: state === 'waiting_retry' ? { code: 'RECOVERY_REQUIRED', message: 'Restore the database.' } : null });
+    if (path === openPath) { state = 'waiting_retry'; return Response.json(lifecycle('opening'), { status: 202 }); }
+    return defaultResponse(path);
   });
   const container = openSidebar();
   await expect.element(page.getByText('RECOVERY_REQUIRED', { exact: true })).toBeVisible();
   expect(container.querySelector('#ap-panel-assets')).toBeNull();
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  state = 'ready';
   await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
-  expect(app.api.fetchApi.mock.calls.slice(0, 4).map(([path]) => path)).toEqual([statusPath, openPath, statusPath, openPath]);
+  expect(app.api.fetchApi.mock.calls.filter(([path]) => path === openPath)).toHaveLength(1);
 });
 
-test.each([
-  { status: 'failed' },
-  { lifecycle_status: 'opening' },
-  { storage_instance_id: null },
-])('does not load the library if a successful HTTP response has an invalid open receipt: %j', async override => {
+test.each(['status', 'open'])('retries opening after the first %s request fails', async failedRequest => {
+  let requests = 0;
+  let attempts = 0;
+  let state: 'not_open' | 'ready' = 'not_open';
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path === statusPath) return unopenedStatus('not_open');
-    if (path === openPath) return Response.json({ ...status.storage, request_id: 'open-1', ...override });
-    return assetList();
+    if (path === lifecyclePath) {
+      if (++requests === 1 && failedRequest === 'status') throw new Error('offline');
+      return Response.json(lifecycle(state));
+    }
+    if (path === openPath) {
+      if (++attempts === 1 && failedRequest === 'open') throw new Error('offline');
+      state = 'ready'; return Response.json(lifecycle('opening'), { status: 202 });
+    }
+    return defaultResponse(path);
   });
   const container = openSidebar();
-  await expect.element(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
-  expect(container.querySelector('#ap-panel-assets')).toBeNull();
-  expect(app.api.fetchApi.mock.calls.map(([path]) => path)).toEqual([statusPath, openPath]);
+  try {
+    await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
+    expect(attempts).toBe(failedRequest === 'open' ? 2 : 1);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
 });
 
 test('returning to settings refreshes the persisted storage status', async () => {
   let pending = 0;
-  const snapshot = () => ({ status: 'ready', data_root: { path: 'C:/fixture', source: 'default' },
+  const snapshot = () => ({ ...lifecycle('ready'), data_root: { path: 'C:/fixture', source: 'default' },
     database: { assets: 'ready' }, settings_revision: 0,
     default_workspace_id: 'workspace', pending_deletion_cleanup: pending,
     workspaces: [{ id: 'workspace', name: 'Local', root_path: 'C:/fixture/workspace', status: 'online',
@@ -101,6 +107,7 @@ test('returning to settings refreshes the persisted storage status', async () =>
     cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },
     capabilities: { write: true, import: true }, operations: [] });
   app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json(lifecycle('ready'));
     if (path === '/astrophoto/v1/storage') return Response.json(snapshot());
     if (path === '/astrophoto/v1/status') return Response.json(status);
     if (path === '/astrophoto/v1/storage/operations') return Response.json({ operations: [] });
@@ -134,6 +141,7 @@ test('shows canvas state in the header with accessible full details', async () =
   expect(indicator.querySelector('.ap-canvas-summary')?.textContent).toBe('');
   const summary = indicator.querySelector<HTMLButtonElement>('.ap-canvas-details')!;
   expect(summary.getAttribute('aria-label')).toBe('Canvas connection details');
+  summary.focus();
   summary.click();
   await nextTick();
   const details = document.querySelector<HTMLElement>('.ap-canvas-details-panel')!;
@@ -173,7 +181,7 @@ test('one Vue sidebar starts on Assets, loads its library, follows host locale a
   await expect.poll(() => a.querySelector('#ap-asset-tab-projects')?.textContent).toBe('Projects');
   expect(app.api.fetchApi).toHaveBeenCalled();
   expect(app.api.fetchApi.mock.calls.every(([path]) => path.startsWith('/astrophoto/v1/library/') ||
-    path === statusPath || path === '/astrophoto/v1/storage/operations' || path === '/astrophoto/v1/storage')).toBe(true);
+    path === statusPath || path === lifecyclePath || path === '/astrophoto/v1/mcp' || path === '/astrophoto/v1/storage/operations' || path === '/astrophoto/v1/storage')).toBe(true);
   expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(false);
 
   tab(a, 'assets').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
@@ -199,7 +207,7 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   app.api.fetchApi.mockImplementation(async (path: string) => path.startsWith('/astrophoto/v1/library/') ? assetList() : Response.json(path === '/object_info' ? {
     'Frame-A': { ...definition, name: 'Frame-A', display_name: 'Frame Alpha', category: 'AstroPhoto/Science', search_aliases: ['Infrared'] },
     'Frame-B': { ...definition, name: 'Frame-B', display_name: 'Frame Beta', category: 'AstroPhoto/Calibration', search_aliases: [] },
-  } : status));
+  } : path === lifecyclePath ? lifecycle('ready') : status));
   const container = openSidebar();
   tab(container, 'nodes').click();
   await expect.poll(() => container.querySelector<HTMLInputElement>('#ap-panel-nodes .ap-search-field input')?.getAttribute('role')).toBe('combobox');
@@ -223,7 +231,7 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   expect(input.value).toBe('Infrared');
   expect(container.querySelectorAll('.ap-node-drag')).toHaveLength(1);
   expect(app.api.fetchApi.mock.calls.filter(([path]) => !path.startsWith('/astrophoto/v1/library/') &&
-    path !== statusPath && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info']);
+    path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info']);
 });
 
 test('IME defers debounced search, clear focuses the input and unmount cancels pending updates', async () => {
@@ -284,4 +292,26 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   await expect.poll(() => requests.length).toBe(4);
   requests[3].resolve(catalog('Current'));
   await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Current');
+});
+
+test('canvas details preview on hover and stay open after a click until outside click', async () => {
+  app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
+  canvasBridgeStatus.value = { connected: false };
+  const container = openSidebar();
+  const outside = document.createElement('button'); outside.textContent = 'Outside canvas details'; outside.style.cssText = 'position:fixed;right:0;bottom:0'; document.body.append(outside);
+  try {
+    const trigger = page.getByRole('button', { name: 'Canvas connection details' });
+    await userEvent.hover(trigger);
+    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
+    await userEvent.hover(page.getByRole('dialog').getByText('Canvas disconnected'));
+    expect(document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
+    await userEvent.hover(page.getByRole('button', { name: 'Outside canvas details' }));
+    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).toBeNull();
+    await trigger.click();
+    await userEvent.hover(page.getByRole('button', { name: 'Outside canvas details' }));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    expect(document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
+    await page.getByRole('button', { name: 'Outside canvas details' }).click();
+    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).toBeNull();
+  } finally { tabs[0].destroy?.(); container.remove(); outside.remove(); }
 });

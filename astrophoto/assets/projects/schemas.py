@@ -46,6 +46,9 @@ class ProjectViewQuery(NameFilters):
     sort: SkipValidation[SortOrder | None] = None
     after: SkipValidation[Cursor] = None
     limit: SkipValidation[PageLimit] = 100
+    expected_project_id: CanonicalId | None = None
+    expected_node_id: CanonicalId | None = None
+    expected_node_revision: int | None = None
 
     def folder_page(self):
         supplied = self.model_fields_set.intersection(ProjectListQuery.model_fields)
@@ -120,9 +123,18 @@ class UpdateNode(NodeFields):
 
 
 class AssetReference(InputModel):
-    kind: AssetKind
-    resource_id: CanonicalId
+    kind: AssetKind | None = None
+    resource_id: CanonicalId | None = None
+    resource_name: Name | None = None
     name: NodeName | MISSING = MISSING
+
+    @model_validator(mode="after")
+    def resource_selector(self):
+        if (self.resource_id is None) == (self.resource_name is None):
+            raise ValueError("Choose one resource selector")
+        if self.resource_id is not None and self.kind is None:
+            raise ValueError("A resource ID requires its kind")
+        return self
 
 
 class AddReferences(InputModel):
@@ -195,6 +207,7 @@ class Nodes(ProjectResult):
 class Impact(ProjectResult):
     affected_folders: int
     affected_references: int
+    impact_token: str
 
 
 class Tree(Summary, Nodes, Impact):
@@ -202,11 +215,13 @@ class Tree(Summary, Nodes, Impact):
 
 
 class NodePage(Summary, Nodes):
+    target: FolderRecord | None
     total: int
     next: CanonicalId | None
 
 
 class DescendantPage(Summary):
+    target: FolderRecord | None
     items: list[Descendant]
     total: int
     next: CanonicalId | None
@@ -216,7 +231,7 @@ class NodeDetails(ProjectResult):
     node: ProjectNode
 
 
-class ReferenceDetails(ProjectResult):
+class ReferenceDetails(Summary):
     node: ReferenceRecord
     resource: CatalogResource
 
@@ -227,3 +242,7 @@ class Removal(Impact):
 
 
 ProjectView = Summary | Tree | NodePage | DescendantPage | Impact | NodeDetails | ReferenceDetails
+
+
+class DeleteRequest(InputModel):
+    expected_impact: str | None = None

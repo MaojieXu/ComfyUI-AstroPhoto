@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from fastmcp.exceptions import ToolError
 from pydantic import Field, MISSING, StrictInt, ValidationError, model_validator
 
+from ..runtime.import_origins import prepare_operation
 from ..runtime.continuation import page_with_cursor, prepare_query
 from ..runtime.runlog import record_operation
 from .contracts import CanonicalID, HTTPModel, Nonempty, OpaquePage
@@ -126,6 +127,7 @@ def view(row):
                        if item["equipment_type"] == "camera"), None) if equipment is not None else None
     result = compact(name=row["name"], reference=row["id"], notes=row.get("notes"),
                      frame_type=row.get("frame_type"), calibration_state=row.get("calibration_state"),
+                     bias_calibration_state=row.get("bias_calibration_state"),
                      subframe_count=row.get("count"), master_type=row.get("master_type"),
                      created_at_utc=row.get("created_at_utc"), updated_at_utc=row.get("updated_at_utc"),
                      equipment_group=equipment["name"] if equipment is not None else None,
@@ -157,7 +159,9 @@ class CatalogClient:
 
     async def call(self, method, route, *, params=None, body=None, expected_instance=None, import_receipt=False):
         if import_receipt:
-            body = {**body, "operation_id": str(uuid4())}
+            operation_id = str(uuid4())
+            await prepare_operation(operation_id, expected_instance)
+            body = {**body, "operation_id": operation_id}
         return await self.api.catalog_request(method, route, params=params, body=body,
                                               **({'import_receipt': True} if import_receipt else {}),
                                               **({'expected_instance': expected_instance} if expected_instance else {}))
@@ -175,9 +179,11 @@ class CatalogClient:
             raise ToolError("INVALID_ARGUMENT: provide at least one field to update")
         return await self.call("PATCH", route, body={"revision": row["revision"], **changes}, expected_instance=expected_instance)
 
-    async def submit(self, sources, config, *, expected_instance=None):
+    async def submit(self, sources, config, *, project=None, expected_instance=None):
+        operation_id = str(uuid4())
+        await prepare_operation(operation_id, expected_instance)
         result = await self.api.request("POST", "catalog-import", body={"sources": sources, "catalog": config,
-                                                                      "operation_id": str(uuid4())},
+                                                                      "operation_id": operation_id, **({"project": project} if project else {})},
                                         result="operation", expected_instance=expected_instance)
         return {"task": result["task"], "status": "queued"}
 
@@ -267,6 +273,8 @@ class ImportReceipt(HTTPModel):
     failed: Count | MISSING = MISSING
     errors: Annotated[list[ImportErrorEntry], Field(max_length=100)] | MISSING = MISSING
     binding_error: ErrorCode | None = None
+    project_reference: CanonicalID | MISSING = MISSING
+    project_error: ErrorCode | MISSING = MISSING
     catalog_id: CanonicalID | MISSING = MISSING
     catalog_name: Nonempty | MISSING = MISSING
     asset_type: ImportAsset | MISSING = MISSING

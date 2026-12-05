@@ -12,9 +12,14 @@
 
 | 操作 | 入参 | 结果、失败与副作用 |
 | --- | --- | --- |
-| `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities`。存储不可用时仍可诊断。 |
-| `GET /storage` | 无 | 返回数据目录生命周期状态；开库后另返回存储能力、工作区和近期任务。远程或不受信调用得到受限状态。 |
-| `POST /storage/open` | 空对象 | 由本地前端请求打开数据目录；成功返回 `ready` 与库身份，失败返回具体错误，用户处理原因后可重试。并发请求共享同一次开库。 |
+| `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities` 和简要 `storage` 状态。通知及其读取错误通过授权的存储接口查询。 |
+| `GET /mcp` | 无 | 可信本机调用返回 MCP 服务状态、地址、已知连接及错误；连接状态无法确认时为未知。 |
+| `POST /mcp/retry` | 空对象 | 可信同源前端重新尝试启动 MCP；正在启动或运行时复用现有服务。 |
+| `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库；前端按秒查询。 |
+| `GET /storage` | 无 | 返回数据目录生命周期状态、步骤、最近错误、下次重试时间及未确认通知；通知读取异常单独报告 `notice_error`。开库后另返回存储能力、工作区和近期任务。远程或不受信调用得到受限状态。 |
+| `POST /storage/open` | 空对象 | 可信本机前端发起或复用后台开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage` 查询。 |
+| `POST /storage/recovery/database` | `source_path` | 可信本机前端提交宿主数据库路径；受理返回 202，后台验证并复制，源文件保留。状态通过 `GET /storage` 查询。 |
+| `POST /storage/notices/acknowledge` | `notice_ids` | 确认指定且已发布的通知，忽略未知或待发布 ID。重复确认安全，未指定的新通知保留。 |
 | `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空。 |
 | `POST /storage/init` | 空对象 | 返回 `status`、`data_root`、`created` 和 `checks`。成功时 `checks` 下的 `config`、`database`、`storage` 和 `runtime` 均为 `ready`。只核验活动实例并在确认归属后补齐空子目录。旧开发库返回 `DEV_SCHEMA_RESET_REQUIRED`。 |
 | `PATCH /storage/settings` | `expected_revision`，至少一项 `workspace.default_workspace_id` 或 `cache.max_size_gb` | 返回更新后的设置和 `revision`。配置过期为 `REVISION_CONFLICT`。 |
@@ -44,22 +49,26 @@
 
 ## 设备与设备组合
 
-设备详情的 `usage_summary` 列出引用设备的组合 ID 和名称，空列表表示没有引用。组合的单选成员用显式空值清除，多选成员用空数组清除。设备与组合的归档、恢复、删除接受空请求体或空对象。[设备与组合字段模型](routes.md#设备和设备组合)
+设备详情的 `usage_summary` 列出引用设备的组合 ID 和名称，空列表表示没有引用。组合的单选成员用显式空值清除，多选成员用空数组清除。设备与组合的归档和恢复接受空请求体或空对象；删除先查询影响，再提交确认令牌。[设备与组合字段模型](routes.md#设备和设备组合)
 
 | 操作 | 结果、失败与副作用 |
 | --- | --- |
 | `GET /equipment` | 分页读取，默认列出活跃设备。 |
 | `GET /equipment/{id}` | 返回设备详情或 `EQUIPMENT_NOT_FOUND`。 |
+| `GET /equipment/{id}/presets` | 列出相机拍摄预设。 |
+| `POST /equipment/{id}/presets` | 创建或返回匹配预设，`created` 表示是否新增。 |
+| `GET /equipment/{id}/presets/{preset_id}/deletion-impact` | 查询删除预设的影响及确认令牌。 |
+| `DELETE /equipment/{id}/presets/{preset_id}` | 携带确认令牌删除预设，不改变素材参数。 |
 | `POST /equipment` | 创建设备并返回详情。同库重名返回字段校验错误。 |
 | `PATCH /equipment/{id}` | 至少提交一项可修改字段，未提交字段保留，显式 `notes: null` 清空备注。 |
-| `DELETE /equipment/{id}` | 解除现行关联，保留素材快照。重复删除返回不存在。 |
+| `DELETE /equipment/{id}` | 提交影响令牌，解除现行关联并保留素材快照。重复删除返回不存在。 |
 | `POST /equipment/{id}/archive` | 返回已归档的设备详情，名称与已有快照保留。 |
 | `POST /equipment/{id}/restore` | 返回恢复后的设备详情。 |
 | `GET /optical-trains` | 分页读取，可按归档与配置状态筛选。 |
 | `GET /optical-trains/{id}` | 返回组合详情，已删除组合可按 ID 读取历史记录。 |
 | `POST /optical-trains` | 返回新组合详情。允许不完整组合，校验成员类型及名称唯一性。 |
 | `PATCH /optical-trains/{id}` | 返回更新后的组合。已归档或已删除记录分别返回 `TRAIN_ARCHIVED` 或 `TRAIN_NOT_FOUND`。 |
-| `DELETE /optical-trains/{id}` | 释放名称并从新绑定选择中移除，已有素材快照保留。 |
+| `DELETE /optical-trains/{id}` | 提交影响令牌，释放名称并从新绑定选择中移除，已有素材快照保留。 |
 | `POST /optical-trains/{id}/archive` | 返回归档后详情。 |
 | `POST /optical-trains/{id}/restore` | 返回恢复后详情，已删除对象返回 `TRAIN_NOT_FOUND`。 |
 
@@ -105,9 +114,39 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 ## 素材目录、校准与项目
 
-目录资源、项目和节点写入支持可选 `revision`。提供时必须等于当前版本，否则返回 `REVISION_CONFLICT`。项目和节点删除使用空对象。
+| 操作 | 使用条件、结果与副作用 |
+| --- | --- |
+| `POST /catalog/calibration-candidates` | 按拟导入组的参数只读查询校准候选。 |
+| `POST /catalog/calibration-bindings/named` | 按名称预检或确认绑定，返回比较结果。 |
+| `POST /catalog/calibration-bindings/batch` | 逐组预检或确认绑定或解除，返回逐项结果。 |
+| `POST /equipment/resolve` | 按名称查询设备。 |
+| `POST /equipment/by-name/update` | 按名称更新设备。 |
+| `POST /equipment/by-name/archive` | 按名称归档或恢复设备。 |
+| `GET /equipment/{id}/deletion-impact` | 查询设备删除影响和确认令牌。 |
+| `POST /optical-trains/resolve` | 按名称查询设备组合。 |
+| `POST /optical-trains/by-name/update` | 按名称更新组合。 |
+| `POST /optical-trains/by-name/archive` | 按名称归档或恢复组合。 |
+| `GET /optical-trains/{id}/deletion-impact` | 查询组合删除影响和确认令牌。 |
+| `POST /library/named/subframes` | 按组名称查询子帧。 |
+| `POST /library/named/append` | 按组名称追加子帧。 |
+| `POST /library/named/update` | 按名称更新素材。 |
+| `POST /library/named/deletion-impact` | 按名称查询素材或子帧删除影响。 |
+| `POST /library/named/delete` | 按名称确认删除素材或子帧。 |
+| `POST /library/resolve` | 按名称解析素材及可选组内文件。 |
+| `POST /library/batch-apply-preset` | 对目标应用预设，逐项报告。 |
+| `POST /library/batch-edit` | 对目标编辑选定字段，逐项报告。 |
+| `POST /library/batch-deletion-impact` | 逐项查询删除影响。 |
+| `POST /library/batch-delete` | 提交各项影响版本，逐项删除并报告。 |
+
+`POST /library/resolve` 按名称解析素材及可选组内文件。`POST /library/batch-edit`、`/library/batch-deletion-impact` 和 `/library/batch-delete` 接收 1–100 个目标，逐项返回结果或业务错误；删除须携带各项影响版本。`POST /catalog/calibration-bindings/batch` 对一组子帧组预检或提交单个主帧的绑定或解除；提交使用各组预检令牌，逐项报告结果。
+
+`POST /library/batch-apply-preset` 对目标应用指定相机预设中已知的拍摄参数，逐项报告结果。`POST /catalog/calibration-candidates` 使用拟导入组的参数查询候选，不创建素材。
+
+目录资源、项目和节点写入支持可选 `revision`。提供时必须等于当前版本，否则返回 `REVISION_CONFLICT`。项目和节点删除提交影响令牌，并在事务中重新核对。
 
 目录资源 `{resource}` 可取 `subframe_collection,video,image_result,calibration_master`，其中 `assets` 仅用于跨类型列表。列表支持 `q,exact_name,sort,limit,after`。素材类型、序号、版本、光学快照、拍摄字段和文件位置随资源而异。项目路径从 `/` 开始，各段是逻辑名称，项目节点使用独立 ID。项目节点删除只移除项目引用。素材删除回执包含 `removed_asset_ids,deleted_files,removed_associations,cleanup_pending`；`cleanup_pending` 表示删除已提交但标记或空目录清理失败。整组部分完成时，错误详情包含 `removed_asset_ids,remaining_asset_ids,cleanup_pending`。
+
+`GET /catalog/assets` 的 `camera_id` 按素材绑定时的相机身份筛选；`camera` 先按当前设备名称解析相机，再按该身份匹配历史快照。相机改名不改变素材绑定身份，旧名称不再单独匹配。
 
 目录与项目列表的 `sort` 可省略，提供时只接受 `name_asc`、`name_desc`、`created_desc` 或 `updated_desc`；其他值返回 `INVALID_REQUEST`。
 分类资源的创建与更新时间由领域记录提供；日期记录缺失或损坏时返回 `RECOVERY_REQUIRED`，不会以空时间参与排序。
@@ -176,13 +215,15 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `GET /software/siril/commands` | 返回命令目录；实际本机能力取决于已安装软件。 |
 | `POST /siril/crop-preview` | 读取 FITS 裁剪预览。传入 `kind`（`file` 或 `folder`）和 `source`（输入路径，单张也接受素材标识）。文件夹可传 `frame`，按成员文件名选择参考帧，省略时使用第一帧。返回原图 `width`、`height`、`cfa_period`、当前 `frame`、实际文件 `path`、候选 `frames` 及 Base64 `png`。 |
 | `POST /siril/result-preview` | 提供 `owner` 和结果文件绝对 `image_path`，异步生成仅供显示的自动拉伸预览，返回 HTTP 202 与作业标识；通过现有预览作业接口查询、读取或取消。不会发布或覆盖正式节点结果。 |
+| `GET /previews/nodes` | 返回显式注册并提供安全候选函数的公共单图预览节点，包括节点 ID、触发方式、输入名和参数名；无需先打开数据目录。 |
+| `POST /previews/nodes/{node_type}` | 已开库时，为已声明的单个 `IMAGE_PATH` 节点提供 `image_path`、完整 `parameters`、`display_factor`（1、2、4、8）与 `display_linked`（布尔值）；受控候选函数在临时目录中产生图像，返回 `before_png` 和 `after_png` 的 base64 数据。前后图共用源图显示统计，输入变化或任务取消时不交付结果；不调用正式节点后端。 |
 | `GET /siril/spcc-references` | 读取已配置的 Siril 光谱数据库，返回传感器、滤镜及白参考分类列表；不可读取时返回错误，不改变用户的 Siril 配置。 |
-| `POST /siril/single-image-preview/{kind}` | 提供节点结果作用域 `owner`、`image_path` 和对应节点参数；线性匹配、引导滤波、图像算术及反卷积可按模式提供 `reference_path`。也可提供 `input_factor`。支持的处理种类由 Siril 路由定义。异步生成经默认 AutoStretch 显示的处理前后 PNG，仅更新节点作用域中的 `previews/`；输入或参考文件版本变化后作业失效。使用预览作业接口查询、读取与取消。 |
+| `POST /siril/single-image-preview/{kind}` | 提供节点结果作用域 `owner`、`image_path` 和对应节点参数；线性匹配、引导滤波、图像算术及反卷积可按模式提供 `reference_path`。支持的处理种类由 Siril 路由定义。`asinh` 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），处理前后使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他种类可提供 `input_factor`，显示方式沿用原有行为。异步生成处理前后 PNG，仅更新节点作用域中的 `previews/`；输入或参考文件版本变化后作业失效。使用预览作业接口查询、读取与取消。 |
 | `GET /fits/assets` | 可选 `after` 游标，分页列出已登记 FITS 名称和资产 ID；像素有效性在读取时检查。 |
 | `GET /previews/settings` | 返回画布预览尺寸与范围及设置修订号。 |
 | `PUT /previews/settings` | 接收 `expected_revision` 和 `canvas`，校验并保存画布预览尺寸。 |
-| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。可提供 `input_factor`，取值为 1、2、4，默认 2；结果和单图预览使用相同规则。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
-| `GET /previews/jobs/{id}` | 返回作业状态、图像、尺寸、输入 revision、参数和错误。就绪结果返回实际 `input_factor` 及显示尺寸。`?wait=1&display=1` 可等到显示图就绪，内存路径通过 `display_ready` 提示 PNG 可读。只有可供正式执行的 FITS 发布后才提供 `image_path`。最终响应若含 `replace_display`，应重新获取结果 PNG。 |
+| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。AutoStretch 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），前后 PNG 使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他命令的 `input_factor` 可为 1、2、4，默认 2。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
+| `GET /previews/jobs/{id}` | 返回作业状态、图像、尺寸、输入 revision、参数和错误。就绪结果返回实际 `input_factor` 及显示尺寸；上述两个试点还返回 `display_factor` 和 `display_linked`。`?wait=1&display=1` 可等到显示图就绪，内存路径通过 `display_ready` 提示 PNG 可读。只有可供正式执行的 FITS 发布后才提供 `image_path`。最终响应若含 `replace_display`，应重新获取结果 PNG。 |
 | `DELETE /node-results/{owner}` | 撤销节点结果作用域，停止对应 AutoStretch 预览并清理当前结果；正在准备的结果不能再发布。 |
 | `POST /previews/jobs/{id}/cancel` | 请求取消候选；不能仅据请求发出认定任务已停止。 |
 | `GET /previews/jobs/{id}/validate` | 重新检查缓存、素材 revision 和依赖。 |

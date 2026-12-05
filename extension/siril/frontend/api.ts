@@ -1,4 +1,5 @@
 import type { PreviewFactor } from './previewFactor';
+import type { DisplayFactor } from '../../../frontend/src/features/nodes/preview/sessionSettings';
 import { app } from '../../../frontend/src/host/comfy';
 import { ApiError, getJson, httpError, isRecord, requestJson } from '../../../frontend/src/api/client';
 
@@ -90,17 +91,19 @@ async function image(root: string, side: string, signal: AbortSignal) {
   return URL.createObjectURL(blob);
 }
 
-export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, inputFactor: PreviewFactor, referencePath?: string) {
+type DisplayOptions = { display_factor: DisplayFactor; display_linked: boolean };
+
+export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, inputFactor: PreviewFactor, referencePath?: string, display?: DisplayOptions) {
   return renderPreview('/astrophoto/v1/siril/single-image-preview/' + encodeURIComponent(operation),
-    { owner, image_path: path, parameters, input_factor: inputFactor, ...(referencePath ? { reference_path: referencePath } : {}) }, signal, true);
+    { owner, image_path: path, parameters, input_factor: inputFactor, ...(referencePath ? { reference_path: referencePath } : {}), ...display }, signal, true);
 }
 
 type ReuseReadyPreview = (jobId: string) => Preview | undefined;
 
 export function renderCandidate(command: string, asset: string, owner: string, parameters: Parameters, signal: AbortSignal,
-  inputFactor: PreviewFactor, formal?: string, displayOnly = false, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void) {
+  inputFactor: PreviewFactor, formal?: string, displayOnly = false, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void, display?: DisplayOptions) {
   return renderPreview(displayOnly ? '/astrophoto/v1/siril/result-preview' : PREVIEW + '/siril/' + encodeURIComponent(command),
-    displayOnly ? { image_path: asset, owner, input_factor: inputFactor } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, input_factor: inputFactor, ...(formal ? { formal_id: formal } : {}) },
+    displayOnly ? { image_path: asset, owner, input_factor: inputFactor } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, input_factor: inputFactor, ...(formal ? { formal_id: formal } : {}), ...display },
     signal, command !== 'autostretch' || displayOnly, reuseReady, onDisplay);
 }
 
@@ -156,7 +159,8 @@ async function renderPreview(endpoint: string, body: Record<string, unknown>, si
         width: typeof value.width === 'number' ? value.width : undefined,
         imagePath: typeof value.image_path === 'string' ? value.image_path : undefined,
         height: typeof value.height === 'number' ? value.height : undefined,
-        inputFactor: typeof value.input_factor === 'number' && [1, 2, 4].includes(value.input_factor) ? value.input_factor : undefined,
+        inputFactor: typeof value.display_factor === 'number' && [1, 2, 4, 8].includes(value.display_factor)
+          ? value.display_factor : typeof value.input_factor === 'number' && [1, 2, 4].includes(value.input_factor) ? value.input_factor : undefined,
         channels: typeof value.channels === 'number' ? value.channels : undefined,
         version: typeof value.version === 'string' ? value.version : undefined,
         error: typeof value.error === 'string' ? value.error : undefined,

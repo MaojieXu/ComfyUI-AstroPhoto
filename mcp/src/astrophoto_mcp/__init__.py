@@ -1,5 +1,7 @@
-"""Standalone MCP package. Never imports ComfyUI or the extension."""
+"""MCP component bundled with the AstroPhoto extension."""
 
-from importlib.metadata import version
+from pathlib import Path
+import tomllib
 
-__version__ = version("astrophoto-mcp")
+with (Path(__file__).resolve().parents[3] / 'pyproject.toml').open('rb') as stream:
+    __version__ = tomllib.load(stream)['project']['version']

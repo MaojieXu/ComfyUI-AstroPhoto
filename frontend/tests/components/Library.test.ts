@@ -49,6 +49,8 @@ function serve(override?: Handler) {
     const response = override?.(path, options);
     if (response) return response;
     if (path === `${base}/status`) return json(status);
+    if (path === `${base}/storage/lifecycle`) return json({ status: 'ready', lifecycle_status: 'ready',
+      step: null, error: null, data_root: { path: 'C:/test' }, notices: [] });
     if (path === '/object_info') return json({});
     if (path.startsWith(`${base}/equipment?`) || path.startsWith(`${base}/optical-trains?`)) return list();
     return json({ error: { code: 'UNAUTHORIZED_STORAGE_OPERATION' } }, 403);
@@ -191,10 +193,13 @@ test('04-B: navigation cancellation retains the form, host remount restores it, 
   expect(session.current).toBeUndefined();
 });
 
-test.each([true, false])('04-C: equipment deletion proceeds without confirmation (referenced: %s)', async referenced => {
+test.each([true, false])('04-C: equipment deletion confirms its impact (referenced: %s)', async referenced => {
   const device = { ...camera, usage_summary: referenced ? [{ train_id: trainId, name: train.name }] : [] };
   const deletions: unknown[] = [];
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
   serve((path, options) => {
+    if (path === `${base}/equipment/${cameraId}/presets`) return list();
+    if (path === `${base}/equipment/${cameraId}/deletion-impact`) return json({ token: 'token', references: { trains: device.usage_summary, assets: [], attributes: [], presets: [] } });
     if (path.startsWith(`${base}/equipment?`)) return list(deletions.length ? [] : [device]);
     if (path === `${base}/equipment/${cameraId}`) {
       if (options.method !== 'DELETE') return json(device);
@@ -208,15 +213,17 @@ test.each([true, false])('04-C: equipment deletion proceeds without confirmation
   await expect.element(heading(camera.name)).toBeVisible();
   await button('Delete permanently').click();
   await expect.element(exactText('Equipment deleted.')).toBeVisible();
-  expect(app.extensionManager.dialog.confirm).not.toHaveBeenCalled();
-  expect(deletions).toEqual([{}]);
+  expect(app.extensionManager.dialog.confirm).toHaveBeenCalledOnce();
+  expect(deletions).toEqual([{ token: 'token' }]);
 });
 
-test('04-B/C: train deletion proceeds without a confirmation', async () => {
+test('04-B/C: train deletion confirms its impact', async () => {
   const current = { ...train };
   const deleteBodies: unknown[] = [];
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
   serve((path, options) => {
     if (path.startsWith(`${base}/optical-trains?`)) return list(deleteBodies.length ? [] : [current]);
+    if (path === `${base}/optical-trains/${trainId}/deletion-impact`) return json({ token: 'token', references: { trains: [], assets: [], attributes: [], presets: [] } });
     if (path !== `${base}/optical-trains/${trainId}`) return;
     if (options.method !== 'DELETE') return json(current);
     deleteBodies.push(JSON.parse(String(options.body)));
@@ -233,8 +240,8 @@ test('04-B/C: train deletion proceeds without a confirmation', async () => {
   await remove.click();
   await expect.element(button('Create equipment group')).toBeVisible();
   await expect.element(button(/^Wide field/)).not.toBeInTheDocument();
-  expect(deleteBodies).toEqual([{}]);
-  expect(app.extensionManager.dialog.confirm).not.toHaveBeenCalled();
+  expect(deleteBodies).toEqual([{ token: 'token' }]);
+  expect(app.extensionManager.dialog.confirm).toHaveBeenCalledOnce();
 });
 
 test('04-A: device and train filters remain independent and the tabs support manual keyboard activation', async () => {

@@ -5,12 +5,13 @@
 ```mermaid
 flowchart TB
     user[用户] --> browser[浏览器<br/>ComfyUI 画布与 AstroPhoto 界面]
-    agent[外部 Agent] -->|stdio / MCP| mcp[独立 AstroPhoto MCP 服务]
+    agent[外部 Agent] -->|本机 HTTP / MCP| mcp
 
     subgraph host[ComfyUI 宿主]
         hostapi[宿主公开 API<br/>画布、工作流与队列]
         runtime[扩展 V3 入口<br/>on_load 装配与注册]
         extapi[共用 AstroPhoto HTTP API]
+        mcp[内置 AstroPhoto MCP HTTP 服务<br/>固定本机端口]
         lifecycle[存储生命周期<br/>查询、打开及关闭数据目录]
         services[业务服务<br/>素材、设备、项目与存储]
         subgraph nodes[AstroPhoto 节点]
@@ -19,6 +20,7 @@ flowchart TB
         end
         bundle[处理 Bundle]
 
+        runtime -->|启动及关闭| mcp
         runtime -->|注册路由| extapi
         runtime -->|装配| lifecycle
         runtime -->|注册节点| commonnodes
@@ -44,7 +46,7 @@ flowchart TB
     bundle -->|读取输入、写入结果| files
 ```
 
-浏览器中的画布由 ComfyUI 管理。AstroPhoto 包含通用节点和处理 Bundle 提供的软件处理节点。MCP 是独立进程，通过宿主及扩展的公开接口访问能力。科学节点通过文件路径传递输入和输出；数据根及处理结果的具体所有权见[存储](../domains/storage.md)和[工作流](../domains/workflow.md)。
+浏览器中的画布由 ComfyUI 管理。AstroPhoto 包含通用节点和处理 Bundle 提供的软件处理节点。MCP 是 Extension 内置服务，与宿主共用 Python，通过本机 HTTP 接收 Agent 请求，并通过所属宿主及扩展的公开接口访问能力；生命周期与验证边界见[MCP 集成](../integrations/mcp.md)。科学节点通过文件路径传递输入和输出；数据根及处理结果的具体所有权见[存储](../domains/storage.md)和[工作流](../domains/workflow.md)。
 
 ## 规划中的图像数据适配层
 

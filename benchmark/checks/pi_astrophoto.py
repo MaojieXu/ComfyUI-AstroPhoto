@@ -1,115 +1,233 @@
-"""Exercise Pi's natural-language, read-only AstroPhoto integration."""
+"""Pi import integration check against an explicitly isolated local AstroPhoto host.
 
+The host must already be running with its data root beneath
+``.artifact/pi-test-data`` and a ``.pi-test-root`` marker in that root.
+This script never starts the host or resets its data root.
+"""
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.request import ProxyHandler, build_opener
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import httpx
+import numpy as np
+from astropy.io import fits
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
-
 
 ROOT = Path(__file__).resolve().parents[2]
-MCP = ROOT / ".venv" / "Scripts" / "astrophoto-mcp.exe"
-PROMPT = "请查看 AstroPhoto 里目前的设备、素材和项目，分别列出查询结果。只进行只读操作，不要修改数据。"
-EXPECTED = {"equipment_list", "library_list", "project_list"}
+TEST_ROOT = ROOT / '.artifact' / 'pi-test-data'
+MCP_URL = 'http://127.0.0.1:8765/mcp'
+HOST_URL = 'http://127.0.0.1:8188'
+PREFIX = '/astrophoto/v1/'
+TERMINAL = {'completed', 'failed', 'cancelled', 'partial'}
+TOKEN = re.compile(r'(?<![A-Za-z0-9])(?:IMP-[A-F0-9]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![A-Za-z0-9])')
 
 
-async def baseline() -> dict:
-    transport = StdioTransport(command=str(MCP), args=[])
-    async with Client(transport, mode="legacy") as client:
+def request(client, method, path, **kwargs):
+    response = client.request(method, PREFIX + path, **kwargs)
+    response.raise_for_status()
+    value = response.json()
+    if not isinstance(value, dict):
+        raise RuntimeError('Unexpected AstroPhoto response')
+    return value
+
+
+def isolated_host(client, expected_root):
+    expected = expected_root.resolve(strict=True)
+    if not expected.is_relative_to(TEST_ROOT.resolve()) or not (expected / '.pi-test-root').is_file():
+        raise RuntimeError('Data root must be under .artifact/pi-test-data and contain .pi-test-root')
+    status = request(client, 'GET', 'status')
+    actual = status.get('data_home')
+    if (not actual or Path(actual).resolve() != expected or status.get('storage', {}).get('status') != 'ready'
+            or status.get('extension', {}).get('id') != 'ComfyUI_AstroPhoto'):
+        raise RuntimeError('Host is not using the specified ready isolated data root')
+    storage = request(client, 'GET', 'storage', headers={'X-AstroPhoto-Agent': '0', 'X-AstroPhoto-Local': '1'})
+    workspaces = storage.get('workspaces')
+    cache = storage.get('cache', {}).get('path')
+    if (storage.get('status') != 'ready' or not isinstance(workspaces, list) or not workspaces or not cache
+            or any(not Path(row.get('root_path', '')).resolve().is_relative_to(TEST_ROOT.resolve()) for row in workspaces)
+            or not Path(cache).resolve().is_relative_to(TEST_ROOT.resolve())):
+        raise RuntimeError('All host workspaces and cache must be inside .artifact/pi-test-data')
+    identity = status.get('storage_instance_id')
+    if not identity or storage.get('storage_instance_id') != identity:
+        raise RuntimeError('Cannot confirm the isolated storage identity')
+    client.headers['X-AstroPhoto-Instance-ID'] = identity
+    return status
+
+
+def find_asset(client, name):
+    page = request(client, 'GET', 'catalog/image_result', params={'exact_name': name, 'limit': 10})
+    rows = [row for row in page.get('items', []) if row.get('name') == name]
+    if len(rows) > 1 or page.get('next'):
+        raise RuntimeError('Ambiguous test asset; automatic cleanup is unsafe')
+    return rows[0] if rows else None
+
+
+def pi_import_requested(path):
+    if not path.exists():
+        return False
+    for line in path.read_text(encoding='utf-8-sig').splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get('type') != 'tool_execution_start':
+            continue
+        tool = event.get('toolName', '')
+        arguments = event.get('args') or {}
+        if tool.endswith('__library_import') or (tool.endswith('__call_tool') and arguments.get('name') == 'library_import'):
+            return True
+    return False
+
+
+def event_tokens(path):
+    if not path.exists():
+        return set()
+    tokens = set()
+    for line in path.read_text(encoding='utf-8-sig').splitlines():
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if item.get('type') in {'tool_execution_start', 'tool_execution_end'}:
+            tokens.update(TOKEN.findall(json.dumps(item, ensure_ascii=False)))
+    return tokens
+
+
+def wait_for_receipt(client, tokens, name, timeout=90):
+    deadline = time.monotonic() + timeout
+    observed = {}
+    while time.monotonic() < deadline:
+        for token in tokens:
+            try:
+                receipt = request(client, 'GET', 'library/catalog-import/' + token)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 404:
+                    continue
+                raise
+            observed[token] = receipt
+            data = receipt.get('receipt') or {}
+            if data.get('catalog_name') == name and receipt.get('phase') in TERMINAL:
+                return receipt
+        time.sleep(1)
+    return None
+
+
+def clean_asset(client, name, receipt):
+    row = find_asset(client, name)
+    if row is None:
+        return True
+    data = receipt.get('receipt', {}) if receipt else {}
+    if data.get('catalog_id') != row.get('id') or data.get('catalog_name') != name:
+        raise RuntimeError('Cannot prove asset belongs to this test; cleanup is unconfirmed')
+    asset_id = str(UUID(row['id']))
+    route = 'catalog/image_result/' + asset_id
+    impact = request(client, 'GET', route + '/deletion-impact')
+    if impact.get('has_associations'):
+        raise RuntimeError('Test asset has associations; automatic cleanup is unsafe')
+    request(client, 'DELETE', route, json={'revision': row['revision'], 'impact_revision': impact['impact_revision']})
+    return find_asset(client, name) is None
+
+
+async def baseline():
+    async with Client(MCP_URL, mode='legacy') as client:
         tools = [tool.name for tool in await client.list_tools()]
-        calls = {}
-        for name in ("connection_status", "equipment_list", "library_list", "project_list"):
-            result = await client.call_tool("call_tool", {"name": name, "arguments": {}}, raise_on_error=False)
-            calls[name] = {"is_error": result.is_error, "data": result.data}
-        return {"tools": tools, "calls": calls}
+        result = await client.call_tool('call_tool', {'name': 'connection_status', 'arguments': {}}, raise_on_error=False)
+        return tools, result
 
 
-def main() -> int:
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
-    run = ROOT / ".artifact" / "pi-astrophoto-smoke" / run_id
-    sessions = run / "sessions"
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--data-root', required=True, type=Path, help='Existing isolated test data root')
+    args = parser.parse_args()
+    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid4().hex
+    run = ROOT / '.artifact' / 'pi-astrophoto-smoke' / run_id
+    sessions = run / 'sessions'
     sessions.mkdir(parents=True)
-    config_dir = run / ".pi"
+    config_dir = run / '.pi'
     config_dir.mkdir()
-    (config_dir / "mcp.json").write_text(json.dumps({"mcpServers": {"astrophoto": {
-        "command": str(MCP), "args": [], "exposure": "direct"}}}, indent=2), encoding="utf-8")
-    report = {"run_id": run_id, "status": "failed", "run_dir": str(run), "checks": {}}
-    checks = report["checks"]
-    try:
-        pi = shutil.which("pi.cmd" if os.name == "nt" else "pi")
-        if not pi or not MCP.is_file():
-            raise RuntimeError("Pi or AstroPhoto MCP executable was not found")
-        version = subprocess.run([pi, "--version"], capture_output=True, text=True, timeout=20, check=True)
-        checks["pi_version"] = version.stdout.strip()
-        opener = build_opener(ProxyHandler({}))
-        with opener.open("http://127.0.0.1:8188/astrophoto/v1/status", timeout=5) as response:
-            host = json.load(response)
-        checks["comfyui"] = {"status": host.get("status"), "data_home": host.get("data_home"),
-                             "extension": host.get("extension"), "runtime": host.get("runtime")}
-        if host.get("status") != "ok" or not host.get("runtime", {}).get("routes_registered"):
-            raise RuntimeError("ComfyUI AstroPhoto extension is not ready")
-        reference = asyncio.run(baseline())
-        (run / "baseline.json").write_text(json.dumps(reference, ensure_ascii=False, indent=2), encoding="utf-8")
-        checks["mcp_tools"] = reference["tools"]
-        if set(reference["tools"]) != {"list_tool_categories", "list_category_tools", "call_tool"}:
-            raise RuntimeError("Unexpected AstroPhoto MCP tool list")
-        status = reference["calls"]["connection_status"]
-        if status["is_error"] or status["data"].get("connection_state") != "ready":
-            raise RuntimeError("MCP did not discover a ready ComfyUI instance")
-        if status["data"].get("address", "").rstrip("/") != "http://127.0.0.1:8188":
-            raise RuntimeError("MCP discovered a different host than the one checked")
-        if any(reference["calls"][name]["is_error"] for name in EXPECTED):
-            raise RuntimeError("Independent MCP baseline query failed")
-        args = [pi, "--mode", "json", "--session-dir", str(sessions), "--approve", "--no-extensions",
-                "--extension", "builtin:mcp", "--no-builtin-tools", "--no-skills", "--no-context-files", PROMPT]
-        with (run / "events.jsonl").open("w", encoding="utf-8") as events, (run / "stderr.log").open("w", encoding="utf-8") as errors:
-            process = subprocess.run(args, cwd=run, stdout=events, stderr=errors, timeout=240, check=False)
-        checks["pi_exit_code"] = process.returncode
-        event_rows = [json.loads(line) for line in (run / "events.jsonl").read_text(encoding="utf-8-sig").splitlines()]
-        session_files = list(sessions.rglob("*.jsonl"))
-        report["session_files"] = [str(p) for p in session_files]
-        entries, calls, answers = [], [], []
-        for event in event_rows:
-            if event.get("type") in {"tool_execution_start", "tool_execution_end"}:
-                calls.append(event)
-            msg = event.get("message", {})
-            if event.get("type") == "message_end" and msg.get("role") in {"user", "assistant"}:
-                text = "".join(p.get("text", "") for p in msg.get("content", []) if p.get("type") == "text")
-                if text:
-                    entries.append(f"{msg['role'].capitalize()}:\n{text}")
-                    if msg["role"] == "assistant":
-                        answers.append(text)
-        (run / "chat.txt").write_text("\n\n".join(entries) + "\n", encoding="utf-8")
-        (run / "tool-calls.jsonl").write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in calls), encoding="utf-8")
-        checks["agent_answer"] = answers[-1] if answers else None
-        checks["agent_call_events"] = len(calls)
-        starts = [event for event in calls if event.get("type") == "tool_execution_start"]
-        business = {event.get("args", {}).get("name") for event in starts
-                    if event.get("toolName") == "mcp__astrophoto__call_tool"}
-        checks["business_calls"] = sorted(name for name in business if name)
-        checks["tool_errors"] = [event.get("toolName") for event in calls
-                                 if event.get("type") == "tool_execution_end" and event.get("isError")]
-        # Final evaluation of the business result and the invocation trace requires review.
-        if process.returncode == 0 and session_files and answers and EXPECTED <= business:
-            report["status"] = "review_required"
-        else:
-            report["error"] = "Pi did not produce a complete session, response and tool trace."
-    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
-        report["error"] = f"{type(exc).__name__}: {exc}"
-    (run / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (config_dir / 'mcp.json').write_text(json.dumps({'mcpServers': {'astrophoto': {
+        'url': MCP_URL, 'exposure': 'direct'}}}, indent=2), encoding='utf-8')
+    source = run / 'synthetic-stars.fits'
+    name = 'pi-test-' + uuid4().hex
+    report = {'run_id': run_id, 'status': 'failed', 'checks': {}, 'cleanup': 'not_started'}
+    checks = report['checks']
+    receipt = None
+    attempted = False
+    with httpx.Client(base_url=HOST_URL, headers={'X-AstroPhoto-Agent': '1'}, trust_env=False, timeout=10) as host:
+        try:
+            status = isolated_host(host, args.data_root)
+            checks['data_home'] = status['data_home']
+            if find_asset(host, name) is not None:
+                raise RuntimeError('Generated test name already exists')
+            pi = shutil.which('pi.cmd' if os.name == 'nt' else 'pi')
+            if not pi:
+                raise RuntimeError('Pi executable was not found')
+            checks['pi_version'] = subprocess.run([pi, '--version'], capture_output=True, text=True,
+                                                   timeout=20, check=True).stdout.strip()
+            tools, connection = asyncio.run(baseline())
+            if connection.is_error or connection.data.get('storage_status') != 'ready' or connection.data.get('address', '').rstrip('/') != HOST_URL:
+                raise RuntimeError('MCP is not bound to the isolated ready host')
+            checks['mcp_tools'] = tools
+            image = np.zeros((32, 32), dtype=np.uint16)
+            image[8, 11], image[18, 20], image[25, 4] = 50000, 35000, 20000
+            fits.writeto(source, image, overwrite=False)
+            prompt = (f'请把天文照片 {source} 导入 AstroPhoto 素材库，类型为 image_result，'
+                      f'名称严格使用 {name}。请使用 library_import 并查询任务结果；不要修改其他素材。')
+            command = [pi, '--mode', 'json', '--session-dir', str(sessions), '--approve', '--no-extensions',
+                       '--extension', 'builtin:mcp', '--no-builtin-tools', '--no-skills', '--no-context-files', prompt]
+            attempted = True
+            with (run / 'events.jsonl').open('w', encoding='utf-8') as events, (run / 'stderr.log').open('w', encoding='utf-8') as errors:
+                process = subprocess.run(command, cwd=run, stdout=events, stderr=errors, timeout=240, check=False)
+            checks['pi_exit_code'] = process.returncode
+            tokens = event_tokens(run / 'events.jsonl')
+            checks['observed_task_ids'] = sorted(tokens)
+            checks['pi_called_import'] = pi_import_requested(run / 'events.jsonl')
+            receipt = wait_for_receipt(host, tokens, name) if tokens else None
+            row = find_asset(host, name)
+            checks['import_receipt'] = receipt
+            checks['asset_id'] = row.get('id') if row else None
+            if (process.returncode != 0 or not checks['pi_called_import'] or receipt is None
+                    or receipt.get('phase') != 'completed' or receipt.get('status') != 'completed'
+                    or receipt.get('receipt', {}).get('copied') != 1
+                    or receipt.get('receipt', {}).get('catalog_id') != (row or {}).get('id')):
+                raise RuntimeError('Pi import was not independently confirmed by the public API')
+            report['status'] = 'passed'
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError, httpx.HTTPError) as exc:
+            report['error'] = f'{type(exc).__name__}: {exc}'
+        finally:
+            if attempted:
+                try:
+                    if receipt is None:
+                        tokens = event_tokens(run / 'events.jsonl')
+                        receipt = wait_for_receipt(host, tokens, name) if tokens else None
+                    if receipt is None:
+                        report['cleanup'] = 'unconfirmed'
+                        report['status'] = 'failed'
+                    else:
+                        report['cleanup'] = 'complete' if clean_asset(host, name, receipt) else 'unconfirmed'
+                        if report['cleanup'] != 'complete':
+                            report['status'] = 'failed'
+                except (OSError, ValueError, RuntimeError, httpx.HTTPError) as exc:
+                    report['cleanup'] = 'unconfirmed'
+                    report['cleanup_error'] = f'{type(exc).__name__}: {exc}'
+                    report['status'] = 'failed'
+            if report['cleanup'] in {'complete', 'not_started'}:
+                source.unlink(missing_ok=True)
+    (run / 'result.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report["status"] == "review_required" else 1
+    return 0 if report['status'] == 'passed' else 1
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())

@@ -1,0 +1,166 @@
+"""Lifecycle of the local MCP listener owned by one ComfyUI runtime."""
+
+import asyncio
+import logging
+import os
+import socket
+import sys
+from pathlib import Path
+from ipaddress import ip_address
+from contextlib import nullcontext
+
+from aiohttp import web
+
+from ..api.security import direct_local_request
+
+logger = logging.getLogger(__name__)
+MCP_PORT = 8765
+MCP_URL = f"http://127.0.0.1:{MCP_PORT}/mcp"
+
+
+def _powershell_repair_command(executable, requirements):
+    def quote(value):
+        value = str(value)
+        if not value or any(char in value for char in "\0\r\n"):
+            raise ValueError("Invalid path for PowerShell command")
+        return "'" + value.replace("'", "''") + "'"
+
+    return f"& {quote(executable)} -m pip install -r {quote(requirements)}"
+
+
+class LocalOnly:
+    """Reject DNS rebinding, browser origins and forwarded requests at the listener."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = scope.get("headers", [])
+            hosts = [v for k, v in headers if k.lower() == b"host"]
+            forbidden = any(k.lower() in {b"origin", b"forwarded"} or k.lower().startswith(b"x-forwarded-")
+                            or k.lower() == b"sec-fetch-site" for k, _ in headers)
+            peer = scope.get("client")
+            try:
+                valid_peer = peer is not None and ip_address(peer[0]).is_loopback
+            except ValueError:
+                valid_peer = False
+            if hosts != [f"127.0.0.1:{MCP_PORT}".encode()] or forbidden or not valid_peer:
+                await send({"type": "http.response.start", "status": 403, "headers": []})
+                await send({"type": "http.response.body", "body": b"Forbidden"})
+                return
+        await self.app(scope, receive, send)
+
+
+class McpRuntime:
+    def __init__(self, host_url, host_instance_id, *, allowed=True, root_provider=None, route_prefix=None):
+        self.host_url = host_url
+        self.host_instance_id = host_instance_id
+        self.allowed = allowed
+        self.root_provider = root_provider
+        self.route_prefix = route_prefix
+        self.phase = "stopped"
+        self.error = None
+        self.connections = None
+        self._task = None
+        self._server = None
+        self._lock = asyncio.Lock()
+
+    def snapshot(self):
+        return {"status": self.phase, "url": MCP_URL, "error": self.error,
+                "connections": self.connections.snapshot() if self.connections else []}
+
+    async def start(self):
+        async with self._lock:
+            if self._task and not self._task.done():
+                return self.snapshot()
+            if not self.allowed or not self.host_url:
+                self.phase, self.error = "failed", {"code": "HOST_NOT_LOCAL", "message": "Use a local, single-user ComfyUI host without TLS or CORS."}
+                return self.snapshot()
+            self.phase, self.error = "starting", None
+            sock = None
+            try:
+                import uvicorn
+                package_root = str(Path(__file__).resolve().parents[2] / "mcp" / "src")
+                if package_root not in sys.path:
+                    sys.path.insert(0, package_root)
+                from astrophoto_mcp.server import create_http_app
+                from astrophoto_mcp.runtime.connections import ConnectionRegistry
+
+                self.connections = ConnectionRegistry()
+                app = create_http_app(self.host_url, self.host_instance_id, self.connections,
+                                      root_provider=self.root_provider, route_prefix=self.route_prefix)
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                sock.bind(("127.0.0.1", MCP_PORT))
+                sock.listen(socket.SOMAXCONN)
+                sock.setblocking(False)
+                config = uvicorn.Config(LocalOnly(app), log_config=None, lifespan="on", access_log=False)
+                server = uvicorn.Server(config)
+                server.capture_signals = nullcontext
+                self._server = server
+                self._task = asyncio.create_task(self._serve(server, sock))
+            except Exception as exc:
+                if sock is not None:
+                    sock.close()
+                code = "PORT_IN_USE" if isinstance(exc, OSError) and exc.errno in {98, 48, 10048} else "START_FAILED"
+                if isinstance(exc, (ImportError, ModuleNotFoundError)):
+                    code = "DEPENDENCY_MISSING"
+                    if isinstance(exc, ModuleNotFoundError) and (exc.name or "").startswith("astrophoto_mcp"):
+                        code = "CODE_MISSING"
+                self.phase, self.error = "failed", {"code": code, "message": str(exc)}
+                requirements = Path(__file__).resolve().parents[2] / "requirements.txt"
+                if code == "DEPENDENCY_MISSING" and os.name == "nt" and requirements.is_file() and sys.executable:
+                    try:
+                        self.error["repair_command"] = _powershell_repair_command(sys.executable, requirements)
+                    except ValueError:
+                        logger.warning("Cannot construct the MCP dependency repair command")
+                logger.exception("Could not start AstroPhoto MCP listener")
+            return self.snapshot()
+
+    async def _serve(self, server, sock):
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            while not server.started and not task.done():
+                await asyncio.sleep(0.01)
+            if server.started and self.phase == "starting":
+                self.phase = "running"
+            await task
+            if self.phase != "stopping":
+                self.phase, self.error = "failed", {"code": "SERVER_STOPPED", "message": "MCP listener stopped unexpectedly."}
+        except Exception as exc:
+            self.phase, self.error = "failed", {"code": "START_FAILED", "message": str(exc)}
+            logger.exception("AstroPhoto MCP listener failed")
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            sock.close()
+            if self.phase == "stopping":
+                self.phase = "stopped"
+
+    async def close(self):
+        async with self._lock:
+            task = self._task
+            if task and not task.done():
+                self.phase = "stopping"
+                self._server.should_exit = True
+                await task
+            self._task = self._server = None
+
+
+def routes(runtime):
+    async def status(request):
+        if not direct_local_request(request, runtime):
+            return web.json_response({"error": "UNAUTHORIZED"}, status=403)
+        return web.json_response(runtime.mcp.snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def retry(request):
+        if (not direct_local_request(request, runtime) or request.headers.get("X-AstroPhoto-Agent") == "1"
+                or request.headers.get("Sec-Fetch-Site") != "same-origin"):
+            return web.json_response({"error": "UNAUTHORIZED"}, status=403)
+        return web.json_response(await runtime.mcp.start(), headers={"Cache-Control": "no-store"})
+
+    return [("GET", "/mcp", status, 200), ("POST", "/mcp/retry", retry, 200)]
+

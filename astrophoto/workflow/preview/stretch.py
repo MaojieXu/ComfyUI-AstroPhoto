@@ -1,0 +1,161 @@
+"""Generate comparable, read-only display previews from mono and RGB FITS images."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+
+from ...assets import fits as frame_io
+from ...core.errors import StorageError
+from ...storage.manager import fingerprint, source_stat
+
+
+@dataclass(frozen=True)
+class ChannelStretch:
+    black: float
+    white: float
+    midtone: float
+
+
+@dataclass(frozen=True)
+class DisplayStretch:
+    channels: int
+    curves: tuple[ChannelStretch, ...]
+
+
+def _physical(pixels, scale, zero, blank):
+    import numpy as np
+
+    values = pixels.astype(np.float64)
+    with np.errstate(invalid="ignore", over="ignore"):
+        values *= scale
+        values += zero
+    if blank is not None:
+        values[pixels == blank] = np.nan
+    return values
+
+
+def _curve(values):
+    import numpy as np
+
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        raise StorageError("FITS_INVALID", "No finite FITS samples for display stretch")
+    if finite.min() == finite.max():
+        # A constant sample provides no contrast estimate. Preserve its nominal linear brightness.
+        return ChannelStretch(0.0, 1.0, 0.5)
+    median, highlight = np.quantile(finite, (0.5, 0.999))
+    deviation = np.median(np.abs(finite - median))
+    # Keep nominal full scale available for brighter pixels produced by processing.
+    white = max(1.0, highlight, median + deviation)
+    # A quantized background can have zero MAD despite non-uniform samples. Use one display code.
+    black = median - (2.8 * deviation if deviation else 1 / 255)
+    background = np.clip((median - black) / (white - black), 0.0, 1.0)
+    target = 0.25
+    midtone = background * (1 - target) / (target + background * (1 - 2 * target))
+    epsilon = np.finfo(np.float64).eps
+    return ChannelStretch(float(black), float(white), float(np.clip(midtone, epsilon, 1 - epsilon)))
+
+
+def _statistics(planes, scale, zero, blank, linked):
+    # Use an odd stride so the sample includes all phases of a 2x2 CFA when downsampling.
+    height, width = planes.shape[-2:]
+    row_step = ((height - 1) // 256) | 1
+    column_step = ((width - 1) // 256) | 1
+    sample = _physical(planes[:, ::row_step, ::column_step], scale, zero, blank)
+    del planes
+    curves = (_curve(sample),) if linked else tuple(_curve(plane) for plane in sample)
+    return DisplayStretch(len(sample), curves)
+
+
+def _render_plane(plane, curve, size, top_down, scale, zero, blank, checkpoint):
+    import numpy as np
+    from PIL import Image
+
+    height, width = plane.shape
+    display = np.empty((height, width), dtype=np.uint8)
+    for start in range(0, height, 64):
+        if checkpoint is not None:
+            try:
+                checkpoint()
+            except Exception:
+                # A cancellation traceback retained by the caller must not lock the FITS on Windows.
+                del plane
+                raise
+        end = min(height, start + 64)
+        values = _physical(plane[start:end], scale, zero, blank)
+        values[~np.isfinite(values)] = curve.black
+        with np.errstate(over="ignore"):
+            values -= curve.black
+            values /= curve.white - curve.black
+        np.clip(values, 0, 1, out=values)
+        midtone = curve.midtone
+        values = (255 * (1 - midtone)) * values / (midtone + (1 - 2 * midtone) * values)
+        np.rint(values, out=values)
+        if top_down:
+            display[start:end] = values
+        else:
+            display[height - end:height - start] = values[::-1]
+    image = Image.fromarray(display)
+    return image if image.size == size else image.resize(size, Image.Resampling.BILINEAR)
+
+
+def render_preview_png(
+    path: Path,
+    *,
+    resize_factor: int = 1,
+    linked: bool = True,
+    stretch: DisplayStretch | None = None,
+    checkpoint: Callable[[], None] | None = None,
+) -> tuple[bytes, DisplayStretch]:
+    """Compute display parameters for the before image and reuse them for the after image."""
+    try:
+        from astropy.io import fits
+        from PIL import Image
+    except ImportError as exc:
+        raise StorageError("FITS_DEPENDENCY_UNAVAILABLE") from exc
+
+    if resize_factor not in (1, 2, 4, 8):
+        raise ValueError("Preview resize factor must be 1, 2, 4, or 8")
+    if path.suffix.lower() not in frame_io.SUFFIXES:
+        raise StorageError("FITS_INVALID")
+    initial = fingerprint(source_stat(path))
+    if checkpoint is not None:
+        checkpoint()
+    try:
+        with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
+            _, hdu = frame_io.image_hdu(hdus)
+            hdu.verify("exception")
+            header = hdu.header
+            height, width = hdu.shape[-2:]
+            size = frame_io.preview_dimensions(width, height, 0, resize_factor=resize_factor)
+            top_down = str(header.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
+            bitpix = header["BITPIX"]
+            divisor = (1 << bitpix) - 1 if bitpix > 0 else 1
+            scale = frame_io.scaling_value(header, "BSCALE", 1) / divisor
+            zero = frame_io.scaling_value(header, "BZERO", 0) / divisor
+            blank = header.get("BLANK") if bitpix > 0 else None
+            planes = hdu.data if len(hdu.shape) == 3 else hdu.data[None, ...]
+            images = []
+            try:
+                if stretch is None:
+                    stretch = _statistics(planes, scale, zero, blank, linked)
+                if stretch.channels != len(planes):
+                    raise StorageError("FITS_INVALID", "Preview image channel count changed")
+                for index in range(len(planes)):
+                    curve = stretch.curves[min(index, len(stretch.curves) - 1)]
+                    images.append(_render_plane(planes[index], curve, size, top_down, scale, zero, blank, checkpoint))
+            finally:
+                del planes
+    except (fits.VerifyError, OSError, ValueError, TypeError, IndexError, KeyError, Warning) as exc:
+        raise StorageError("FITS_INVALID") from exc
+    if fingerprint(source_stat(path)) != initial:
+        raise StorageError("SOURCE_CHANGED")
+    if checkpoint is not None:
+        checkpoint()
+    image = Image.merge("RGB", images) if len(images) == 3 else images[0]
+    stream = BytesIO()
+    image.save(stream, "PNG", compress_level=1)
+    if checkpoint is not None:
+        checkpoint()
+    return stream.getvalue(), stretch

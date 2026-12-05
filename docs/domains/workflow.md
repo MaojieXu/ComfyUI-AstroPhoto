@@ -7,6 +7,7 @@
 - 文件夹来源和集合聚合通过 `FOLDER_PATH` 传递目录。聚合结果由节点结果存储管理。
 - Siril 业务节点通过 `IMAGE_PATH` 和 `FOLDER_PATH` 连接。AutoStretch 的候选显示与队列执行使用节点固定路径上的当前结果。其他 Siril 节点的运行与收录语义见[Siril](siril.md)。
 - 文件结果节点的执行回执以 `astrophoto_paths` 按 V3 输出顺序提供路径。未发布的输出用 `null` 占位。输入预览或单节点运行读取连线所指的输出槽，结果不可用时要求重新运行对应上游。
+- 自动拉伸和反双曲正弦拉伸节点的公共显示预览使用源图统计计算拉伸；前后图共用该参数。预览的展开、显示分辨率（1、1/2、1/4、1/8）及 RGB 联动按节点会话生效，不写入工作流。显示拉伸只影响 PNG，节点处理和正式结果由各节点原有处理路径负责。
 - 绘图节点保存画布像素；执行前把图像上传至宿主临时目录并将带标注的路径交给宿主 LoadImage。上传失败阻止提交，保留画布并允许重试。宿主生命周期、Widget 挂载与释放见[前端架构](../architecture/frontend.md)。
 
 绘图节点标识为 `vue-basic`，自定义类型 `CUSTOM_VUE_COMPONENT_BASIC`，输入 `custom_vue_component_basic`、输出 `image`，分类 `examples`。Widget 的 `getValue`/`setValue` 保存和恢复 PNG Data URL，`serializeValue` 上传后提供 `{image}` 执行参数；上传失败提示属于节点临时状态，不写入工作流，成功或节点移除时清除。文件来源节点根据文件或集合成员生成执行指纹。

@@ -29,7 +29,8 @@ const { resource, refresh } = useResource(computed(() => {
     const masterIndex = new Map(masters.map(master => [master.id, master]));
     if (masterIds.some(id => !masterIndex.has(id))) throw new ApiError('REVISION_CONFLICT');
     const allowed = collection.frame_type === 'light' ? ['dark', 'bias', 'flat'] :
-      collection.frame_type === 'flat' ? ['bias', 'dark_flat'] : [];
+      collection.frame_type === 'flat' ? ['bias', 'dark_flat'] :
+      ['dark', 'dark_flat'].includes(collection.frame_type) ? ['bias'] : [];
     const candidates = masters.filter(row => allowed.includes(row.master_type) && !masterIds.includes(row.id));
     const comparisons: CalibrationComparison[] = [];
     for (let start = 0; start < candidates.length; start += 1000) {
@@ -78,7 +79,9 @@ async function unlink(master: string) {
           <span>{{ row.name }}</span>
           <p class="ap-catalog-meta">{{ Object.values(row.comparison.fields).some(field => field.status === 'difference') ? t('assetLibrary.comparison.difference') : Object.values(row.comparison.fields).some(field => field.status === 'unknown') ? t('assetLibrary.comparison.unknown') : t('assetLibrary.comparison.match') }}</p>
           <div v-for="(field, key) in row.comparison.fields" :key="key" class="ap-catalog-meta"><template v-if="field.status !== 'match'">{{ t('assetLibrary.catalogFields.' + key, key) }}: {{ t('assetLibrary.comparison.' + field.status) }}</template></div>
-          <RetryCalibrationBinding :collection-id="id" :master-ids="[row.id]" new-binding @changed="reload" />
+          <p v-for="warning in row.comparison.warnings || []" :key="warning" class="ap-catalog-meta">{{ t('assetLibrary.calibrationWarnings.' + warning) }}</p>
+          <p v-if="row.comparison.bias_exposure_seconds != null" class="ap-catalog-meta">{{ t('assetLibrary.catalogFields.exposure_seconds') }}: {{ row.comparison.bias_exposure_seconds }}</p>
+          <RetryCalibrationBinding :collection-id="id" :master-ids="[row.id]" :previous-master="row.comparison.previous_master_name" new-binding @changed="reload" />
         </div>
         </template>
     </div>

@@ -21,6 +21,7 @@
 }
 
 .ap-node-preview-toolbar button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ap-node-preview-toolbar button[aria-pressed="true"] { outline: 2px solid var(--primary-color, Highlight); outline-offset: -2px; }
 .ap-canvas-preview { position: relative; border-radius: 7px; overflow: hidden; }
 .ap-node-preview-badge {
   position: absolute;

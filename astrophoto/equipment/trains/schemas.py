@@ -88,3 +88,15 @@ class TrainPage(OutputModel):
     items: list[TrainRecord]
     total: int
     next: str | None
+
+
+class UpdateTrainByName(InputModel):
+    name: Name
+    changes: PatchTrain
+
+
+class TrainUpdateResult(OutputModel):
+    before: TrainDetail
+    after: TrainDetail
+    changed: list[str]
+    cleared: list[str]

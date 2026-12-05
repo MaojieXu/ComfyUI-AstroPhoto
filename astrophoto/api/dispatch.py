@@ -17,9 +17,10 @@ from ..core.errors import StorageError
 from ..system.runlog import context, new_trace_id, record
 from .contract import RouteSpec
 from .errors import storage_error_response
-from .security import REQUEST_POLICIES, is_agent
+from .security import REQUEST_POLICIES, direct_local_request, is_agent
 
 logger = logging.getLogger(__name__)
+_RUNTIME_VERIFIED = web.RequestKey("astrophoto_runtime_verified", bool)
 
 
 @dataclass
@@ -59,8 +60,16 @@ def observe(runtime, spec, dispatch):
 
 
 def native_handler(runtime, spec):
-    async def dispatch(request, _receipt):
-        return await spec.action(request)
+    async def dispatch(request, receipt):
+        runtime_headers = request.headers.getall("X-AstroPhoto-Runtime-ID", [])
+        if runtime_headers and (len(runtime_headers) != 1 or runtime_headers[0] != runtime.runtime_instance_id):
+            receipt.error = "TARGET_INSTANCE_MISMATCH"
+            return storage_error_response(StorageError(receipt.error), receipt.request_id)
+        response = await spec.action(request)
+        if (runtime_headers and direct_local_request(request, runtime) and response.status != 403
+                and not response.prepared):
+            response.headers["X-AstroPhoto-Runtime-ID"] = runtime.runtime_instance_id
+        return response
 
     return observe(runtime, spec, dispatch)
 
@@ -76,6 +85,17 @@ async def _read_json_bytes(request, limit):
             raise StorageError("INVALID_REQUEST")
         data.extend(chunk)
     return data
+
+
+def _json_payload(data, *, required):
+    if data is None:
+        if required:
+            raise StorageError("INVALID_REQUEST")
+        return {}
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise StorageError("INVALID_REQUEST") from exc
 
 
 def handler(runtime, spec: RouteSpec):
@@ -99,19 +119,11 @@ def handler(runtime, spec: RouteSpec):
             return web.Response(status=204, headers={"Cache-Control": "no-store"})
         if "operation_id" in result:
             receipt.operation_id = result["operation_id"]
-        return web.json_response({**result, "request_id": receipt.request_id}, status=spec.status,
+        return web.json_response({**result, "request_id": receipt.request_id}, status=spec.status_from_result(result) if spec.status_from_result else spec.status,
                                  headers={"Cache-Control": "no-store"})
 
     def dispatch_json(service, request, data, receipt, agent):
-        if data is None:
-            if spec.body_required:
-                raise StorageError("INVALID_REQUEST")
-            payload = {}
-        else:
-            try:
-                payload = json.loads(data)
-            except (ValueError, RecursionError) as exc:
-                raise StorageError("INVALID_REQUEST") from exc
+        payload = _json_payload(data, required=spec.body_required)
         if spec.typed:
             call = spec.parse(request.match_info, request.query, payload, agent=agent)
             target = service if spec.requires_storage else runtime.lifecycle
@@ -130,6 +142,12 @@ def handler(runtime, spec: RouteSpec):
                     return spec.unauthorized_response(receipt.request_id)
                 raise StorageError(unauthorized_code)
             agent = caller(request)
+            runtime_headers = request.headers.getall("X-AstroPhoto-Runtime-ID", [])
+            if runtime_headers:
+                if len(runtime_headers) != 1 or runtime_headers[0] != runtime.runtime_instance_id:
+                    raise StorageError("TARGET_INSTANCE_MISMATCH")
+                if direct_local_request(request, runtime):
+                    request[_RUNTIME_VERIFIED] = True
             service = runtime.storage
             if service is None and spec.requires_storage:
                 raise StorageError(runtime.storage_error or "STORAGE_NOT_OPEN")
@@ -137,7 +155,9 @@ def handler(runtime, spec: RouteSpec):
             if expected_instance is not None and (service is None or expected_instance != service.workspaces.instance_id):
                 raise StorageError("TARGET_INSTANCE_MISMATCH")
             if spec.raw:
-                call = spec.parse(request.match_info, request.query, {}, agent=agent)
+                data = await _read_json_bytes(request, spec.json_limit) if spec.body_model is not None else None
+                payload = _json_payload(data, required=spec.body_required)
+                call = spec.parse(request.match_info, request.query, payload, agent=agent)
                 result = spec.serialize(await spec.action(service, call, request))
                 return success(result, receipt)
             data = await _read_json_bytes(request, spec.json_limit)
@@ -162,4 +182,10 @@ def handler(runtime, spec: RouteSpec):
         except Exception:
             logger.exception("AstroPhoto API request %s failed", receipt.request_id)
             return respond(StorageError("INTERNAL_STORAGE_ERROR"), receipt)
-    return observe(runtime, spec, dispatch)
+    async def confirm_runtime(request, receipt):
+        response = await dispatch(request, receipt)
+        if request.get(_RUNTIME_VERIFIED) and not response.prepared:
+            response.headers["X-AstroPhoto-Runtime-ID"] = runtime.runtime_instance_id
+        return response
+
+    return observe(runtime, spec, confirm_runtime)

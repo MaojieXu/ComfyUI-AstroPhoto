@@ -1,5 +1,4 @@
 import asyncio
-import json
 from uuid import uuid4
 
 import httpx
@@ -11,7 +10,7 @@ from astrophoto_mcp.server import create_server
 
 
 @pytest.mark.parametrize('mode', ['auto', 'legacy'])
-@pytest.mark.parametrize('address', [None, 'http://127.0.0.1:8188', 'http://example.test'])
+@pytest.mark.parametrize('address', ['http://127.0.0.1:8188', 'http://example.test'])
 def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
     monkeypatch.delenv('COMFYUI_URL', raising=False)
 
@@ -36,7 +35,7 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
                     assert category_for(tool['name']) == category
                     assert tool['description'] and tool['inputSchema']['type'] == 'object'
                     names.add(tool['name'])
-            assert ('connection_select' in names) == (address is None)
+            assert 'connection_select' not in names
             assert names == {tool.name for tool in underlying} - ENTRY_POINTS
             if address == 'http://example.test':
                 assert names == {'version', 'connection_status'}
@@ -53,50 +52,6 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('lost_receipt', [False, True])
-def test_auto_proxy_import_and_poll_retains_origin(monkeypatch, tmp_path, lost_receipt):
-    monkeypatch.delenv('COMFYUI_URL', raising=False)
-    monkeypatch.setenv('ASTROPHOTO_MCP_STATE_DIR', str(tmp_path))
-    monkeypatch.setattr('astrophoto_mcp.runtime.target.desktop_ports', lambda: set())
-    live = {8000: 'original'}
-    task = operation = None
-
-    def respond(request):
-        nonlocal task, operation
-        port = request.url.port
-        if port not in live:
-            raise httpx.ConnectError('offline', request=request)
-        if request.url.path == '/astrophoto/v1/status':
-            return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-                'runtime': {'routes_registered': True}, 'data_home': 'root', "capabilities": {"assets": {"available": True}, "equipment": {"available": True}}, 'storage_instance_id': live[port]})
-        if request.url.path == '/astrophoto/v1/library/catalog-import':
-            operation = json.loads(request.content)['operation_id']
-            task = 'IMP-' + operation[:8].upper()
-            if lost_receipt:
-                raise httpx.ReadTimeout('response lost after submission', request=request)
-            return httpx.Response(202, json={'operation_id': operation, 'task': task})
-        if request.url.path.rsplit('/', 1)[-1] in (task, operation):
-            return httpx.Response(200, json={'operation_id': operation, 'phase': 'completed', 'status': 'completed', 'receipt': {'total': 1, 'processed': 1, 'copied': 1, 'skipped': 0, 'failed': 0, 'errors': []}})
-        return httpx.Response(404, json={})
-
-    async def run():
-        async with Client(create_server(transport=httpx.MockTransport(respond))) as client:
-            arguments = {'name': 'library_import', 'arguments': {
-                'asset_type': 'video', 'name': 'Video', 'source_paths': ['C:/frame.avi']}}
-            if lost_receipt:
-                with pytest.raises(Exception, match='IMPORT_OUTCOME_UNKNOWN') as error:
-                    await client.call_tool('call_tool', arguments)
-                assert f'task={operation}' in str(error.value)
-            else:
-                result = await client.call_tool('call_tool', arguments)
-                assert result.data['task'] == task
-        live.clear()
-        live.update({8000: 'replacement', 8188: 'original'})
-        async with Client(create_server(transport=httpx.MockTransport(respond))) as client:
-            result = await client.call_tool('call_tool', {'name': 'library_import_status',
-                                        'arguments': {'task': operation if lost_receipt else task}})
-            assert result.data['imported'] == 1
-    asyncio.run(run())
 
 
 def test_proxy_preserves_structured_status_and_validation_error():
@@ -109,7 +64,7 @@ def test_proxy_preserves_structured_status_and_validation_error():
         async with Client(create_server('http://example.test', transport=httpx.MockTransport(respond))) as client:
             direct = await client.call_tool('connection_status', {})
             proxy = await client.call_tool('call_tool', {'name': 'connection_status'})
-            assert direct.structured_content["source"] == "manual"
+            assert direct.structured_content["source"] == "bound"
             assert proxy.structured_content == direct.structured_content
             assert proxy.content == direct.content
             error = await client.call_tool('call_tool', {'name': 'version', 'arguments': {'extra': 1}},

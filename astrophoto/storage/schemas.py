@@ -6,7 +6,7 @@ from pydantic import MISSING, Field, model_validator
 
 from ..api.contract import CanonicalId, ExpectedRevision, HostPath, InputModel, OutputModel, QueryModel
 from ..assets.imports.receipts import ImportStatusValue
-from .lifecycle import StoragePhase
+from .lifecycle import StoragePhase, StorageStep
 
 
 class DataRoot(OutputModel):
@@ -23,22 +23,40 @@ class StorageFailure(OutputModel):
     code: str
     message: str
     details: dict | None = None
+    diagnostic_id: str | None = None
+
+
+class Notice(OutputModel):
+    id: str
+    type: str
+    created_at: str
+    details: dict
+
+
+class DatabaseRecovery(InputModel):
+    source_path: HostPath
+
+
+class NoticeAcknowledgement(InputModel):
+    notice_ids: list[str]
+
+
+class NoticeAcknowledged(OutputModel):
+    acknowledged: list[str]
 
 
 class StorageStatus(OutputModel):
     status: StoragePhase | Literal["degraded"]
     lifecycle_status: StoragePhase
+    step: StorageStep | None
+    next_retry_at: str | None
+    notices: list[Notice]
+    notice_error: StorageFailure | None
     data_root: DataRoot
     storage_instance_id: CanonicalId | None
     capabilities: StorageCapabilities
     reason: str | None = None
     error: StorageFailure | None = None
-
-
-class StorageOpenReceipt(StorageStatus):
-    status: Literal["ready"]
-    lifecycle_status: Literal["ready"]
-    storage_instance_id: CanonicalId
 
 
 class StorageLayoutReceipt(OutputModel):

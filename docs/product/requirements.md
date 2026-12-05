@@ -43,7 +43,7 @@ L1 按可独立验收的行为维护「序号」「需求与适用条件」「�
 
 ## 安装、升级与兼容性
 
-扩展和独立 MCP 从同一仓库构建，采用统一版本。正式 Comfy Registry 包依赖公共 PyPI 上的对应版本 MCP。独立环境中的 MCP 由该环境升级及重启。ComfyUI、前端、外部软件和模型各自管理版本。现行状态接口用 `api_version`，运行时版本协商见[系统状态](system/overview.md)。Git 安装、Manager 更新和客户端兼容性分别验证。
+目标是将 MCP 作为 Extension 的内置组件一起交付，共用版本和 ComfyUI Python 环境；MCP 代码随 Extension 安装、更新和卸载，MCP 服务随 AstroPhoto 启动和停止，Agent 客户端通过独立本机端口上的 HTTP 地址连接。现有双包发行与目标的差异及实现方案待本 Feature 完成。ComfyUI、前端、外部软件和模型各自管理版本。现行状态接口用 `api_version`，运行时版本协商见[系统状态](system/overview.md)。Git 安装、Manager 更新和客户端兼容性分别验证。
 
 当前环境和发行步骤见[开发与验证](../development/setup-and-testing.md)及[双包发布](../development/publishing.md)。宿主参考：[Registry 发布](https://docs.comfy.org/registry/publishing) · [Registry 元数据](https://docs.comfy.org/registry/specifications)
 
@@ -57,7 +57,7 @@ L1 按可独立验收的行为维护「序号」「需求与适用条件」「�
 ## 跨模块验收
 
 1. 从单张 FITS 导入开始，搭建工作流、调整预览、正式处理并收录成果。核对源文件保持不变，成果和执行记录可追溯。各环节验收由对应模块负责，完整流程仍需在真实宿主上验收。
-2. 发布时验证 Comfy Registry 归档排除 `mcp/` 源码，MCP Wheel 排除 Extension 源码。先验证同版本 MCP 在公共 PyPI 可安装，再发布 Extension。[双包发布](../development/publishing.md)
+2. 目标是验证 Extension 发行包包含可启动的 MCP 及所需依赖声明。现有[双包发布](../development/publishing.md)流程尚待按此目标调整。
 
 单项和集成测试的责任、命令及证据要求由[测试分层](../development/testing.md)维护。
 

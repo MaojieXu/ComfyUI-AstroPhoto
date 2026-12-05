@@ -1,18 +1,15 @@
 """Configuration shared by the CLI and Python callers."""
 
-import os
 from ipaddress import ip_address
 
 import httpx
 
-DEFAULT_COMFY_URL = "http://127.0.0.1:8188"
 HTTP_TIMEOUT = 10.0
 
 
-def resolve_comfy_url(cli_url: str | None = None) -> str:
-    """Select CLI > environment > default; validate and retain a proxy path."""
-    raw = cli_url if cli_url is not None else os.environ.get("COMFYUI_URL", DEFAULT_COMFY_URL)
-    raw = raw.strip()
+def resolve_comfy_url(base_url: str) -> str:
+    """Validate the host-provided base URL and retain its path."""
+    raw = base_url.strip()
     # Query/fragment/auth are not base-path configuration. Reject them instead
     # of silently sending requests to a different target than the user intended.
     if not raw or any(char.isspace() for char in raw) or any(char in raw for char in "\\?#"):

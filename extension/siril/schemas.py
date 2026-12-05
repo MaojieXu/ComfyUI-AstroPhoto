@@ -2,14 +2,32 @@
 
 from typing import Annotated, Any
 
-from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import BeforeValidator, Field, StrictBool, TypeAdapter, ValidationError, model_validator
 
 from ._dependencies import config, contract, errors
 
 
 NonEmptyPath = Annotated[str, Field(min_length=1)]
 PreviewFactor = Annotated[int, BeforeValidator(config.validate_preview_input_factor)]
+
+
+def _display_factor(value):
+    if type(value) is not int or value not in (1, 2, 4, 8):
+        raise errors.StorageError("INVALID_PREVIEW_RESOLUTION")
+    return value
+
+
+DisplayFactor = Annotated[int, BeforeValidator(_display_factor)]
 _id = TypeAdapter(contract.CanonicalId)
+
+
+def _pilot_input_factor(value):
+    if config.validate_preview_input_factor(value) != 1:
+        raise errors.StorageError("INVALID_PREVIEW_RESOLUTION")
+    return 1
+
+
+PilotInputFactor = Annotated[int, BeforeValidator(_pilot_input_factor)]
 
 
 def _executable_path(value):
@@ -115,6 +133,18 @@ class CommandPreview(contract.InputModel):
 class SingleImagePreview(ResultPreview):
     parameters: dict[str, Any]
     reference_path: Any = None
+
+
+class AutoStretchPreview(CommandPreview):
+    input_factor: PilotInputFactor = 1
+    display_factor: DisplayFactor = 2
+    display_linked: StrictBool = True
+
+
+class AsinhPreview(SingleImagePreview):
+    input_factor: PilotInputFactor = 1
+    display_factor: DisplayFactor = 2
+    display_linked: StrictBool = True
 
 
 def parse_request(model, value):

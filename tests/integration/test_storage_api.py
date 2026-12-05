@@ -88,6 +88,31 @@ def test_storage_init_validates_request_before_writing(coordinated_storage_app):
     asyncio.run(exercise())
 
 
+def test_lifecycle_status_avoids_full_storage_scan(coordinated_storage_app, monkeypatch):
+    app, storage = coordinated_storage_app
+
+    def fail_snapshot(_source):
+        pytest.fail("Lifecycle polling must not take a full snapshot")
+
+    monkeypatch.setattr(storage, "snapshot", fail_snapshot)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            url = BASE + "/storage/lifecycle"
+            response = await client.get(url)
+            assert (await response.json())["status"] == "unavailable"
+            response = await client.get(url, headers=LOCAL)
+            result = await response.json()
+            assert response.status == 200
+            assert result["status"] == "ready"
+            assert result["storage_instance_id"] == storage.workspaces.instance_id
+            assert result["data_root"]["path"] == str(storage.root)
+            assert result["notices"][0]["type"] == "storage_created"
+            assert "operations" not in result
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("status_write_fails", [False, True])
 def test_migration_scheduling_failure_returns_durable_operation_id(coordinated_storage_app, monkeypatch, caplog, tmp_path, status_write_fails):
     app, storage = coordinated_storage_app
@@ -752,8 +777,11 @@ def test_invalid_storage_config_preserves_status_route(extension, tmp_path, monk
             failed = await client.post(BASE + "/storage/open", json={}, headers={
                 **LOCAL, "Sec-Fetch-Site": "same-origin",
             })
-            assert failed.status == 409
-            assert (await failed.json())["error"]["code"] == "TARGET_NOT_EMPTY"
+            assert failed.status == 202
+            await asyncio.to_thread(plugin.runtime.lifecycle.wait)
+            lifecycle = await (await client.get(BASE + "/storage", headers=LOCAL)).json()
+            assert lifecycle["status"] == "waiting_user"
+            assert lifecycle["error"]["code"] == "TARGET_NOT_EMPTY"
             response = await client.get(BASE + "/status")
             status = await response.json()
             assert response.status == 200 and status["status"] == "degraded"

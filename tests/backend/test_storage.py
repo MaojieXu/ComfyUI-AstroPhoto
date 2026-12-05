@@ -166,13 +166,13 @@ def test_bootstrap_interrupted_after_database_commit(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(("change", "code"), [
-    ("manifest", "RECOVERY_REQUIRED"), ("settings", "RECOVERY_REQUIRED"), ("missing_db", "RECOVERY_REQUIRED"),
+    ("manifest", "RECOVERY_REQUIRED"), ("missing_db", "RECOVERY_REQUIRED"),
     ("corrupt", "DATABASE_INVALID"), ("revision", "DEV_SCHEMA_RESET_REQUIRED"),
 ])
 def test_never_replaces_an_existing_asset_database(service, change, code):
     file = service.db.path
-    if change in {"manifest", "settings"}:
-        (service.root / f"config/{change}.json").unlink()
+    if change == "manifest":
+        (service.root / "config/manifest.json").unlink()
     if change == "missing_db":
         file.rename(file.with_suffix(".saved"))
     if change == "corrupt":

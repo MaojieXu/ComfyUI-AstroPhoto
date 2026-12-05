@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from ...api.contract import Empty, IdPath, RouteSpec
+from ...api.contract import IdPath, RouteSpec
 from . import schemas, service
 
 
@@ -23,7 +23,7 @@ def update_project(runtime, call):
 
 
 def delete_project(runtime, call):
-    return service.remove(runtime, call.path.id)
+    return service.remove(runtime, call.path.id, expected_impact=call.body.expected_impact)
 
 
 def create_folders(runtime, call):
@@ -43,7 +43,7 @@ def update_node(runtime, call):
 
 
 def delete_node(runtime, call):
-    return service.remove(runtime, call.path.id, call.path.node_id)
+    return service.remove(runtime, call.path.id, call.path.node_id, call.body.expected_impact)
 
 
 def routes():
@@ -62,7 +62,7 @@ def routes():
         route("PATCH", project, update_project, path_model=IdPath,
               body_model=schemas.UpdateProject, response_model=schemas.ProjectRecord),
         route("DELETE", project, delete_project, path_model=IdPath,
-              body_model=Empty, response_model=schemas.Removal),
+              body_model=schemas.DeleteRequest, response_model=schemas.Removal),
         route("POST", project + "/folders", create_folders, 201, path_model=IdPath,
               body_model=schemas.CreateFolders, response_model=schemas.Nodes),
         route("POST", nodes, create_node, 201, path_model=IdPath,
@@ -72,5 +72,5 @@ def routes():
         route("PATCH", node, update_node, path_model=schemas.NodePath,
               body_model=schemas.UpdateNode, response_model=schemas.ProjectNode),
         route("DELETE", node, delete_node, path_model=schemas.NodePath,
-              body_model=Empty, response_model=schemas.Removal),
+              body_model=schemas.DeleteRequest, response_model=schemas.Removal),
     ]

@@ -403,7 +403,10 @@ def test_mcp_local_equipment_and_catalog_without_tokens(tmp_path, monkeypatch):
                 assert created["name"] == "Camera"
                 assert (await agent.call_tool("equipment_get", {"name": "Camera"})).data["name"] == "Camera"
                 assert (await agent.call_tool("project_create", {"name": "Project"})).data["name"] == "Project"
-                assert (await agent.call_tool("equipment_delete", {"name": "Camera"})).data["deleted"]
+                impact = (await agent.call_tool("equipment_deletion_impact", {"name": "Camera"})).data
+                assert (await agent.call_tool("equipment_delete", {
+                    "name": "Camera", "confirmation": impact["confirmation"], "confirmed": True,
+                })).data["deleted"]
 
     asyncio.run(exercise())
 
@@ -527,7 +530,7 @@ def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_pat
             detail = await request(client, "GET", "/catalog/subframe_collection/" + group_id, 200)
             member_id = detail["subframes"][0]["id"]
             with storage.db.session(transaction="read") as session:
-                assert assign_masters(session, group_id, [], preview=True) == {"items": []}
+                assert assign_masters(session, group_id, [], preview=True)["items"] == []
                 assert session.scalar(select(CalibrationBinding).where(CalibrationBinding.collection_id == group_id)) is not None
             with storage.db.session(transaction="read") as session:
                 with pytest.raises(StorageError, match="INVALID_REQUEST"):
@@ -642,7 +645,8 @@ def test_direct_calibration_camera_unlinked_on_equipment_deletion(tmp_path):
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
             assert master["camera_id"] == camera["id"] and master["equipment_train_id"] is None
             equipment_path = "/equipment/" + camera["id"]
-            deletion = {}
+            impact = await request(client, "GET", equipment_path + "/deletion-impact", 200)
+            deletion = {"token": impact["token"]}
             master_path = "/catalog/calibration_master/" + master["id"]
             reply = await client.delete(BASE + equipment_path, headers=BROWSER, json=deletion)
             assert reply.status == 204
@@ -666,16 +670,22 @@ def test_mcp_master_explicit_unknown_camera_does_not_inherit_train_camera(tmp_pa
                                    {"equipment_type": "camera", "name": "Camera", "product_name": "Camera"})
             train = await request(client, "POST", "/optical-trains", 201,
                                   {"name": "Train", "camera_id": camera["id"]})
+            settings = await request(client, "GET", "/storage", 200)
+            invalid = await request(client, "POST", "/assets/import/preview", 422, {
+                "sources": [str(source)], "settings_revision": settings["settings_revision"],
+                "catalog": {"kind": "calibration_master", "master_type": "dark",
+                "name": "Unknown camera", "equipment_train_id": train["id"], "camera_id": None},
+            })
+            assert invalid["error"]["code"] == "INVALID_LIBRARY_REFERENCE"
             await import_items(client, sources=[str(source)], catalog={
-                "kind": "calibration_master", "master_type": "dark", "name": "Unknown camera",
-                "equipment_train_id": train["id"], "camera_id": None,
+                "kind": "calibration_master", "master_type": "dark", "name": "Unknown camera", "camera_id": None,
             })
             row, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
-            assert row["camera_snapshot"] is None and row["equipment_snapshot"]["components"]
+            assert row["camera_snapshot"] is None and row["equipment_snapshot"] is None
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}")) as agent:
                 result = (await agent.call_tool("library_get", {"name": "Unknown camera"})).data
                 assert "camera" not in result
-                assert result["equipment_group"] == "Train"
+                assert "equipment_group" not in result
     asyncio.run(exercise())
 
 
@@ -736,7 +746,8 @@ def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
             })
 
             for device_id in (camera_id, filter_id):
-                response = await client.delete(BASE + "/equipment/" + device_id, headers=BROWSER, json={})
+                impact = await request(client, "GET", "/equipment/" + device_id + "/deletion-impact", 200)
+                response = await client.delete(BASE + "/equipment/" + device_id, headers=BROWSER, json={"token": impact["token"]})
                 assert response.status == 204
             assert await comparisons() == expected
 
@@ -882,7 +893,7 @@ def test_project_concurrent_updates_and_removal_use_current_tree(tmp_path, monke
             counts = {"affected_folders": 1, "affected_references": 0}
             preview = await request(client, "GET", path + "?path=/&view=impact", 200, headers=AGENT)
             assert all(preview[key] == value for key, value in counts.items())
-            assert set(preview) == {*counts, "request_id"}
+            assert set(preview) == {*counts, "impact_token", "request_id"}
             await request(client, "DELETE", path + "/nodes/" + original["id"], 200, {})
             replacement = await request(client, "POST", path + "/nodes", 201, {"kind": "folder", "name": "New"})
             conflict = await request(client, "PATCH", path + "/nodes/" + replacement["id"], 409,
@@ -890,6 +901,8 @@ def test_project_concurrent_updates_and_removal_use_current_tree(tmp_path, monke
             assert conflict["error"]["code"] == "REVISION_CONFLICT"
             tree = await request(client, "GET", path, 200)
             assert [item["id"] for item in tree["items"]] == [replacement["id"]]
+            stale = await request(client, "DELETE", path, 409, {"expected_impact": preview["impact_token"]})
+            assert stale["error"]["code"] == "REVISION_CONFLICT"
             child = await request(client, "POST", path + "/nodes", 201, {
                 "kind": "folder", "name": "Added", "parent_id": replacement["id"],
             })
@@ -900,9 +913,11 @@ def test_project_concurrent_updates_and_removal_use_current_tree(tmp_path, monke
                 assert invalid["error"]["code"] == "INVALID_LIBRARY_REFERENCE"
             nonempty = await request(client, "GET", path + "?path=/New&view=impact", 200)
             assert nonempty["affected_folders"] == 1
-            for key in ("revision", "confirmed", "impact_token"):
+            for key in ("revision", "confirmed", "impact_token", "expected_impact"):
                 await request(client, "DELETE", path, 422, {key: True})
-            response = await request(client, "DELETE", path + "/nodes/" + replacement["id"], 200, {})
+            await request(client, "DELETE", path + "/nodes/" + replacement["id"], 409, {})
+            response = await request(client, "DELETE", path + "/nodes/" + replacement["id"], 200,
+                                     {"expected_impact": nonempty["impact_token"]})
             assert response["deleted"] and response["affected_folders"] == 1
             await request(client, "DELETE", path, 200, {})
 
@@ -1068,6 +1083,72 @@ def test_path_and_browser_upload_share_binding_and_capture_defaults(tmp_path):
     asyncio.run(exercise())
 
 
+def test_path_import_project_failure_preserves_source_and_managed_files(tmp_path):
+    async def exercise():
+        first = tmp_path / "first.fit"
+        second = tmp_path / "second.fit"
+        first.write_bytes(b"same")
+        second.write_bytes(b"same")
+        async with library_client(tmp_path) as (client, storage):
+            start = await request(client, "POST", "/library/catalog-import", 202, {
+                "sources": [str(first), str(second)],
+                "catalog": {"kind": "subframe_collection", "name": "Frames"},
+                "project": {"project_id": str(uuid4())},
+            }, AGENT)
+            receipt = await wait_import(client, start["operation_id"])
+            assert receipt["copied"] == 2
+            assert receipt["project_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+            assert first.read_bytes() == second.read_bytes() == b"same"
+            status = await request(client, "GET", f"/library/catalog-import/{start['task']}", 200, headers=AGENT)
+            assert status["status"] == "partial"
+            collection = await request(client, "GET", f"/catalog/subframe_collection/{receipt['catalog_id']}/files", 200)
+            assert len(collection["items"]) == 2
+            assert all(storage.assets.resolve_asset(item["id"]).read_bytes() == b"same" for item in collection["items"])
+    asyncio.run(exercise())
+
+
+def test_batch_library_routes_return_per_item_results(tmp_path):
+    async def exercise():
+        source = tmp_path / "frame.fit"
+        source.write_bytes(b"data")
+        async with library_client(tmp_path) as (client, storage):
+            start = await request(client, "POST", "/library/catalog-import", 202, {
+                "sources": [str(source)], "catalog": {"kind": "subframe_collection", "name": "Frames"},
+            }, AGENT)
+            receipt = await wait_import(client, start["operation_id"])
+            resolved = await request(client, "POST", "/library/resolve", 200,
+                                     {"name": "Frames", "file_name": "frame.fit"})
+            assert resolved["member"]["id"]
+            assert resolved["calibration_masters"]["items"] == []
+            named_page = await request(client, "POST", "/library/named/subframes", 200, {"name": "Frames"})
+            assert named_page["collection_id"] == receipt["catalog_id"]
+            named_impact = await request(client, "POST", "/library/named/deletion-impact", 200,
+                                         {"name": "Frames", "file_name": "frame.fit"})
+            assert named_impact["member_id"] == resolved["member"]["id"]
+            named_update = await request(client, "POST", "/library/named/update", 200,
+                                         {"name": "Frames", "patch": {"notes": "known"}})
+            assert named_update["resource"]["notes"] == "known"
+            filtered = await request(client, "GET", "/catalog/assets?asset_type=subframe_collection&unknown=gain", 200)
+            assert [item["name"] for item in filtered["items"]] == ["Frames"]
+            invalid = await request(client, "GET", "/catalog/assets?camera_id=not-a-uuid", 422)
+            assert invalid["error"]["code"] == "INVALID_REQUEST"
+            edited = await request(client, "POST", "/library/batch-edit", 200, {
+                "items": [{"name": "Frames"}, {"name": "Missing"}], "patch": {"gain": 42},
+            })
+            assert [item["status"] for item in edited["items"]] == ["succeeded", "failed"]
+            assert (await request(client, "GET", "/catalog/assets?unknown=gain", 200))["items"] == []
+            impacts = await request(client, "POST", "/library/batch-deletion-impact", 200,
+                                    {"items": [{"name": "Frames"}]})
+            token = impacts["items"][0]["result"]["impact_revision"]
+            deleted = await request(client, "POST", "/library/batch-delete", 200, {
+                "items": [{"name": "Frames", "impact_revision": token}],
+            })
+            assert deleted["items"][0]["status"] == "succeeded"
+            assert deleted["items"][0]["id"] == receipt["catalog_id"]
+            assert source.read_bytes() == b"data"
+    asyncio.run(exercise())
+
+
 def test_retired_library_routes_and_import_fields_cannot_write(tmp_path):
     async def exercise():
         source = tmp_path / "source.fit"
@@ -1122,7 +1203,7 @@ def test_typed_catalog_import_calibration_and_project_tree(tmp_path):
                                    "temperature_c": 20, "master_ids": [master["id"]]}}
             checked = await request(client, "POST", "/assets/import/preview", 200, payload)
             comparison = checked["calibration"][0]["fields"]
-            assert "temperature_c" not in comparison
+            assert comparison["temperature_c"]["status"] == "difference"
             assert comparison["camera_id"]["status"] == "unknown"
             operation = await request(client, "POST", "/assets/import", 202, {
                 **payload, "preview_id": checked["preview_id"], "idempotency_key": str(uuid4()),
@@ -1143,15 +1224,16 @@ def test_typed_catalog_import_calibration_and_project_tree(tmp_path):
             node = await request(client, "POST", project_path + "/nodes", 201, {
                 "kind": "subframe_collection", "resource_id": group["id"], "parent_path": "/raw/l", "name": "Lights",
             })
-            await request(client, "POST", project_path + "/nodes", 409, {
+            await request(client, "POST", project_path + "/nodes", 201, {
                 "kind": "subframe_collection", "resource_id": group["id"],
             })
             await request(client, "POST", project_path + "/folders", 409, {"paths": ["/Will Roll Back", "/Raw/L/Lights/X"]})
             tree = await request(client, "GET", "/catalog/projects?name=m31", 200)
-            assert {item["name"] for item in tree["items"]} == {"Raw", "L", "Processed", "Lights"}
+            assert {item["name"] for item in tree["items"]} == {"Raw", "L", "Processed", "Lights", "M31"}
             resolved = await request(client, "GET", project_path + "?path=/Raw/L/Lights", 200)
             assert resolved["resource"]["id"] == group["id"] and resolved["node"]["id"] == node["id"]
-            await request(client, "DELETE", project_path, 200, {})
+            impact = await request(client, "GET", project_path + "?path=/&view=impact", 200)
+            await request(client, "DELETE", project_path, 200, {"expected_impact": impact["impact_token"]})
             assert (source / "first.fit").read_bytes() == b"frame"
             await request(client, "GET", "/catalog/subframe_collection/" + group["id"], 200)
     asyncio.run(exercise())
@@ -1699,7 +1781,7 @@ def test_copy_binding_failure_preserves_published_collection(tmp_path):
             for field in ("confirmed", "comparison", "requires_confirmation"):
                 await request(client, "POST", group_path + "/bindings", 422, {**link, field: True})
             assert "requires_confirmation" not in preview
-            await request(client, "POST", group_path + "/bindings", 200, link)
+            await request(client, "POST", group_path + "/bindings", 200, {**link, "confirmation_token": preview["confirmation_token"]})
             result = await request(client, "GET", group_path, 200)
             assert result["master_ids"] == [second["id"]] and len(result["subframes"]) == 1
             operations = await request(client, "GET", "/storage/operations", 200)

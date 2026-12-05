@@ -41,6 +41,22 @@ class FakeAPI:
 
     async def request(self, method, path, kind, *, body=None, **kwargs):
         self.last_body = body
+        if path.endswith('/resolve'):
+            return self.train if kind == 'train' else self.item
+        if kind in ('equipment_update', 'train_update'):
+            changes = body['changes']
+            self.last_body = changes
+            if kind == 'equipment_update':
+                before = dict(self.item)
+                self.item = {**self.item, **changes}
+                return {'before': before, 'after': self.item,
+                        'changed': [k for k in changes if before.get(k) != self.item.get(k)],
+                        'cleared': [k for k in changes if before.get(k) != self.item.get(k) and self.item.get(k) is None]}
+            before = dict(self.train)
+            self.train = {**self.train, **changes}
+            return {'before': before, 'after': self.train,
+                    'changed': [k for k in changes if before.get(k) != self.train.get(k)],
+                    'cleared': [k for k in changes if before.get(k) != self.train.get(k) and self.train.get(k) in (None, [])]}
         if kind == 'train':
             if self.last_body.get('filter_names') == ['Camera']:
                 raise ToolError('EQUIPMENT_TYPE_MISMATCH: backend rejected a camera in the filter role')
@@ -50,33 +66,20 @@ class FakeAPI:
         return self.item
 
 
-def test_equipment_resolution_pins_list_and_detail_to_instance():
+def test_equipment_resolution_uses_one_pinned_backend_request():
     class TrackingAPI(FakeAPI):
-        def __init__(self):
-            super().__init__()
-            self.seen = []
-        async def get(self, path, kind, **kwargs):
-            self.seen.append((path, kwargs.get('expected_instance'), kwargs.get('params')))
-            return await super().get(path, kind, **kwargs)
-
-    async def exercise():
-        api = TrackingAPI()
-        assert (await resolve(api, 'equipment', 'Camera', expected_instance='instance-1'))['id'] == api.item['id']
-        assert api.seen == [('equipment', 'instance-1', {'q': '', 'archived': 'false', 'sort': 'name_asc',
-                                                     'limit': '2', 'exact_name': 'Camera'}),
-                            ('equipment/' + api.item['id'], 'instance-1', None)]
-    asyncio.run(exercise())
+        async def request(self, method, path, kind, *, body=None, **kwargs):
+            assert (method, path, kind, body, kwargs['expected_instance']) == (
+                'POST', 'equipment/resolve', 'equipment', {'name': 'Camera', 'include_archived': False}, 'instance-1')
+            return self.item
+    assert asyncio.run(resolve(TrackingAPI(), 'equipment', 'Camera', expected_instance='instance-1'))['name'] == 'Camera'
 
 
-def test_equipment_update_stops_if_instance_changes_before_detail():
+def test_equipment_update_pins_backend_write():
     class SwitchedAPI(FakeAPI):
-        async def get(self, path, kind, **kwargs):
-            assert kwargs['expected_instance'] == 'instance-1'
-            if path.startswith('equipment/'):
-                raise ToolError('TARGET_INSTANCE_MISMATCH: changed')
-            return await super().get(path, kind, **kwargs)
-        async def request(self, *_args, **_kwargs):
-            pytest.fail('must not write after target change')
+        async def request(self, method, path, kind, **kwargs):
+            assert path == 'equipment/by-name/update' and kwargs['expected_instance'] == 'instance-1'
+            raise ToolError('TARGET_INSTANCE_MISMATCH: changed')
     async def exercise():
         server = FastMCP('test')
         register_equipment_write_tools(server, SwitchedAPI())
@@ -108,28 +111,12 @@ def test_train_creation_submits_member_names_to_the_pinned_host():
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize(('change', 'expected'), [
-    ({'id': '22222222-2222-4222-8222-222222222222'}, 'INVALID_RESPONSE'),
-    ({'equipment_type': 'filter'}, 'INVALID_RESPONSE'),
-    ({'name': 'Renamed'}, 'VERSION_CONFLICT'),
-])
-def test_equipment_resolution_rejects_changed_detail(change, expected):
+def test_equipment_resolution_rejects_wrong_name():
     class ChangedAPI(FakeAPI):
-        async def get(self, path, kind, **kwargs):
-            result = await super().get(path, kind, **kwargs)
-            return {**result, **change} if path.startswith('equipment/') else result
-    with pytest.raises(ToolError, match=expected):
+        async def request(self, *_args, **_kwargs):
+            return {**self.item, 'name': 'Renamed'}
+    with pytest.raises(ToolError, match='INVALID_RESPONSE'):
         asyncio.run(resolve(ChangedAPI(), 'equipment', 'Camera'))
-
-
-def test_equipment_resolution_rejects_paginated_exact_match():
-    class PaginatedAPI(FakeAPI):
-        async def get(self, _path, _kind, **kwargs):
-            assert kwargs["params"]["exact_name"] == "Camera"
-            return {"items": [self.item], "next": "backend-cursor", "total": 2}
-
-    with pytest.raises(ToolError, match="INVALID_RESPONSE: equipment exact-name search is not unique"):
-        asyncio.run(resolve(PaginatedAPI(), "equipment", "Camera"))
 
 
 def test_schema_and_optional_update():
@@ -189,4 +176,109 @@ def test_schema_and_optional_update():
                 result = await client.call_tool('optical_train_create', {'name': 'Bad', 'filters': ['Camera']},
                                                 raise_on_error=False)
                 assert result.is_error and 'EQUIPMENT_TYPE_MISMATCH' in result.content[0].text
+    asyncio.run(exercise())
+
+
+def test_technical_fields_and_presets_use_pinned_camera():
+    class PresetAPI(FakeAPI):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+        async def request(self, method, path, kind, *, body=None, **kwargs):
+            self.calls.append((method, path, kind, body, kwargs.get('expected_instance')))
+            if kind == 'presets':
+                return {'items': []}
+            if kind == 'preset_result':
+                return {'preset': {'id': '22222222-2222-4222-8222-222222222222'}, 'created': False}
+            if kind == 'preset':
+                return {'deleted': True}
+            return await super().request(method, path, kind, body=body, **kwargs)
+    async def exercise():
+        api = PresetAPI()
+        server = FastMCP('test')
+        register_equipment_tools(server, api)
+        register_equipment_write_tools(server, api)
+        async with Client(server) as client:
+            updated = await client.call_tool('equipment_update', {'name': 'Camera',
+                'technical_fields': {'pixel_size_um': 3.76, 'sensor_model': None}})
+            assert updated.data['pixel_size_um'] == 3.76
+            assert api.last_body == {'pixel_size_um': 3.76, 'sensor_model': None}
+            await client.call_tool('equipment_preset_list', {'camera': 'Camera'})
+            created = await client.call_tool('equipment_preset_create', {'camera': 'Camera',
+                'parameters': {'temperature_c': -10, 'gain': 100}})
+            assert created.data['created'] is False
+            deleted = await client.call_tool('equipment_preset_delete', {'camera': 'Camera',
+                'preset_id': '22222222-2222-4222-8222-222222222222'}, raise_on_error=False)
+            assert deleted.is_error and 'CONFIRMATION_REQUIRED' in deleted.content[0].text
+        preset_calls = [call for call in api.calls if call[2] in ('presets', 'preset_result', 'preset')]
+        assert [call[0] for call in preset_calls] == ['GET', 'POST']
+        assert all(call[4] == 'instance-1' for call in preset_calls)
+        assert preset_calls[1][3] == {'gain': 100.0, 'temperature_c': -10.0}
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(('kind', 'impact_tool', 'delete_tool', 'args'), [
+    ('equipment', 'equipment_deletion_impact', 'equipment_delete', {'name': 'Camera'}),
+    ('train', 'optical_train_deletion_impact', 'optical_train_delete', {'name': 'Group'}),
+    ('preset', 'equipment_preset_deletion_impact', 'equipment_preset_delete',
+     {'camera': 'Camera', 'preset_id': '22222222-2222-4222-8222-222222222222'}),
+])
+def test_deletion_requires_impact_and_explicit_confirmation(kind, impact_tool, delete_tool, args):
+    class ImpactAPI(FakeAPI):
+        def __init__(self):
+            super().__init__()
+            self.deletions = []
+        async def request(self, method, path, resource, *, body=None, **kwargs):
+            assert kwargs.get('expected_instance') == 'instance-1'
+            if resource.endswith('_impact'):
+                return {'target': {'id': 'target'}, 'references': {}, 'token': 'a' * 64}
+            if method == 'DELETE':
+                self.deletions.append((path, body))
+                return {'deleted': True}
+            return await super().request(method, path, resource, body=body, **kwargs)
+    async def exercise():
+        api = ImpactAPI()
+        server = FastMCP('test')
+        register_equipment_tools(server, api)
+        register_equipment_write_tools(server, api)
+        async with Client(server) as client:
+            preview = (await client.call_tool(impact_tool, args)).data
+            code = preview['confirmation']
+            denied = await client.call_tool(delete_tool, {**args, 'confirmation': code}, raise_on_error=False)
+            assert denied.is_error and 'USER_CONFIRMATION_REQUIRED' in denied.content[0].text
+            altered = dict(args)
+            altered['camera' if kind == 'preset' else 'name'] = 'Different'
+            denied = await client.call_tool(delete_tool, {**altered, 'confirmation': code, 'confirmed': True},
+                                            raise_on_error=False)
+            assert denied.is_error and 'CONFIRMATION_EXPIRED' in denied.content[0].text
+            assert not api.deletions
+            result = await client.call_tool(delete_tool, {**args, 'confirmation': code, 'confirmed': True})
+            assert result.data['deleted'] is True
+            assert api.deletions[0][1] == {'token': 'a' * 64}
+    asyncio.run(exercise())
+
+
+def test_unconfirmed_delete_checks_original_identity_before_reporting():
+    class UncertainAPI(FakeAPI):
+        def __init__(self):
+            super().__init__()
+            self.impact_paths = []
+        async def request(self, method, path, kind, *, body=None, **kwargs):
+            if kind == 'equipment_impact':
+                self.impact_paths.append(path)
+                return {'target': {'id': self.item['id']}, 'references': {}, 'token': 'a' * 64}
+            if method == 'DELETE':
+                raise ToolError('TIMEOUT: receipt unavailable')
+            return await super().request(method, path, kind, body=body, **kwargs)
+    async def exercise():
+        api = UncertainAPI()
+        server = FastMCP('test')
+        register_equipment_tools(server, api)
+        register_equipment_write_tools(server, api)
+        async with Client(server) as client:
+            preview = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
+            result = await client.call_tool('equipment_delete', {'name': 'Camera',
+                'confirmation': preview['confirmation'], 'confirmed': True}, raise_on_error=False)
+            assert result.is_error and 'original target still exists' in result.content[0].text
+            assert api.impact_paths == [f'equipment/{api.item["id"]}/deletion-impact'] * 2
     asyncio.run(exercise())

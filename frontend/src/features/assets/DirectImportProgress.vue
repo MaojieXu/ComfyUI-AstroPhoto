@@ -2,7 +2,7 @@
 import Button from '@comfyorg/design-system/button/Button';
 import { DetailAccordion } from '../library/components/DetailAccordion';
 import RetryCalibrationBinding from './RetryCalibrationBinding.vue';
-import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef } from 'vue';
+import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError, displayError } from '../../api/client';
 import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from './imports/api';
@@ -16,6 +16,14 @@ const props = defineProps<{ ticket: ImportTicket; files: File[]; workspaces: Wor
 const emit = defineEmits<{ changed: []; close: [] }>();
 const { t } = useI18n();
 const job = ref<DirectJob>();
+let notifiedProjectError = '';
+watch(job, value => {
+  if (!value?.project_error) return;
+  const key = `${value.id}:${value.project_error.code}`;
+  if (key === notifiedProjectError) return;
+  notifiedProjectError = key;
+  notifyHost('warning', `${t('assetLibrary.importProjectFailed')} · ${value.project_error.code}`);
+});
 const sources = shallowReactive(new Map<number, File>(props.files.map((file, index) => [index, file])));
 const recoveryPicker = ref<HTMLInputElement>();
 const folderPicker = ref<HTMLInputElement>();
@@ -169,6 +177,7 @@ onMounted(() => void synchronize(!!props.files.length));
         <li v-for="row in locations" :key="row.id">{{ row.name }} · {{ row.copied }} / {{ row.count }}</li>
       </ul>
       <p v-if="job.phase === 'cancelled'">{{ t('storage.phases.cancelled') }}</p>
+      <p v-if="job.project_error" role="alert">{{ t('assetLibrary.importProjectFailed') }} · {{ job.project_error.code }}</p>
       <RetryCalibrationBinding v-if="job.group_id && job.binding_error" :collection-id="job.group_id"
         :master-ids="job.binding_error.master_ids" @changed="emit('changed')" />
       <template v-if="!terminal && missing.length && !busy">

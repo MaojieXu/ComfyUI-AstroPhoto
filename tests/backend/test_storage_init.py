@@ -677,6 +677,36 @@ def test_init_after_offline_root_move_preserves_location_identity(tmp_path, exte
         service.close()
 
 
+@pytest.mark.parametrize("operation", ["plan", "move", "rollback"])
+def test_offline_root_operations_respect_database_recovery_guard(tmp_path, monkeypatch, operation):
+    from astrophoto.storage import data_root
+    from astrophoto.storage.initializer import DATABASE_RECOVERY_GUARD
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    roots = DataRoots(old)
+    roots.open(old, lambda path: StorageRuntime.initialize(path, {})).close()
+    if operation == "rollback":
+        roots.move(old, new)
+    guard = old / DATABASE_RECOVERY_GUARD
+    guard.write_text("{}", encoding="utf-8")
+    catalog = roots.catalog.read_bytes()
+
+    def unexpected_database(*args, **kwargs):
+        pytest.fail("Offline operations must check the recovery guard before opening SQLite")
+
+    monkeypatch.setattr(data_root, "DatabaseManager", unexpected_database)
+    with pytest.raises(StorageError) as caught:
+        if operation == "rollback":
+            roots.rollback(new)
+        else:
+            getattr(roots, operation)(old, new)
+    assert caught.value.code == "RECOVERY_REQUIRED"
+    assert caught.value.details == {"path": str(guard)}
+    assert roots.catalog.read_bytes() == catalog
+    assert guard.read_text(encoding="utf-8") == "{}"
+    assert new.exists() == (operation == "rollback")
+
+
 @pytest.mark.parametrize("phase", ["acquire", "inspect", "committed"])
 def test_offline_move_preserves_outcome_and_releases_both_locks_on_cleanup_failure(tmp_path, monkeypatch, caplog, phase):
     old, new = tmp_path / "old", tmp_path / "new"

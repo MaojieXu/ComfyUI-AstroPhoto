@@ -1,8 +1,5 @@
 """Reads used while planning, publishing and recovering host-path imports."""
 
-from hashlib import sha256
-import os
-
 from sqlalchemy import func, select
 
 from ...core.errors import StorageError
@@ -22,20 +19,12 @@ def group_owns_directory(session, workspace, group, relative):
     return True
 
 
-def source_key(group_id, source):
-    return "catalog_source_" + sha256((group_id + "\0" + os.path.normcase(source)).encode()).hexdigest()
-
-
 def collection(session, group_id):
     return session.get(SubframeCollection, group_id)
 
 
 def require_collection(session, group_id):
     return require(session, SubframeCollection, group_id)
-
-
-def source_exists(session, group_id, source):
-    return session.get(LibraryRecord, source_key(group_id, source)) is not None
 
 
 def collection_directories(session, group_id):

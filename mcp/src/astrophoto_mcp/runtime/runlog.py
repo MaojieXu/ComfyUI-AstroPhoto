@@ -165,7 +165,8 @@ class LogFiles:
 
 
 class RunLog:
-    def __init__(self, root):
+    def __init__(self, root, *, root_provider=None):
+        self.root_provider = root_provider
         self.files = LogFiles(root)
         self.queue = Queue(maxsize=1024)
         self.stopping = Event()
@@ -223,6 +224,15 @@ class RunLog:
                                                  outcome="partial", dropped=losses))
                 data = "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records).encode("utf-8")
                 try:
+                    if self.root_provider is not None:
+                        root = self.root_provider()
+                        if root is None:
+                            print(data.decode('utf-8'), end='', file=sys.stderr)
+                            continue
+                        root = Path(root)
+                        if self.files.root != root:
+                            self.files.close()
+                            self.files = LogFiles(root)
                     self.files.append(data)
                 except (OSError, Timeout):
                     with self.diagnostic_lock:

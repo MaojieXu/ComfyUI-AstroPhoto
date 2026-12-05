@@ -1311,6 +1311,74 @@ def test_preview_worker_start_failure_does_not_leave_unjoinable_worker(storage, 
     bundle.previews.shutdown()
 
 
+@pytest.mark.parametrize("pilot", ["autostretch", "asinh"])
+def test_pilot_preview_uses_shared_display_statistics_without_resampling_processing(
+    storage, bundle, sample, monkeypatch, pilot,
+):
+    from astrophoto.workflow.preview.stretch import render_preview_png
+    from extension.siril import previews
+
+    source = sample.parent / "rgb-float.fit"
+    rng = np.random.default_rng(17)
+    pixels = rng.uniform(.01, .1, (3, 24, 32)).astype("f4")
+    pixels *= np.array([1, 2, 4], dtype="f4")[:, None, None]
+    fits.writeto(source, pixels)
+    processed = []
+
+    def process(path, work):
+        data = fits.getdata(path)
+        processed.append(data.shape)
+        output = work / "result.fit"
+        fits.writeto(output, data * 1.25)
+        return output
+
+    def stretch(path, _config, _values, work, _checkpoint, **_kwargs):
+        assert pilot == "autostretch"
+        return process(path, work), None
+
+    def run_script(_cli, _base, work, commands, _checkpoint, **_kwargs):
+        assert commands == (f'load "{source.as_posix()}"', "asinh 10 0 -clipmode=rgbblend", "save result")
+        process(source, work)
+
+    monkeypatch.setattr(previews, "stretch", stretch)
+    monkeypatch.setattr(previews, "run_script", run_script)
+    monkeypatch.setattr(previews, "MAX_REUSABLE_DISPLAY_BYTES", 0)
+    monkeypatch.setattr(previews, "script_target", lambda runtime, software, checkpoint: ("siril-cli", checkpoint))
+    monkeypatch.setattr(bundle.software, "current", lambda: {"version": "test", "fingerprint": [1]})
+    service = bundle.previews
+    owner = str(uuid4())
+    expected = source.parent / "expected.fit"
+    fits.writeto(expected, pixels * 1.25)
+    reference_output = []
+
+    for factor, linked in [(1, False), (8, False), (8, True)]:
+        options = {"display_factor": factor, "display_linked": linked}
+        params = PARAMS if pilot == "autostretch" else {}
+        if pilot == "asinh":
+            options.update(display_only=True, operation="asinh 10 0 -clipmode=rgbblend")
+        started = service.start(owner, str(source), params, **options)
+        job_id = started["job_id"]
+        status = service.wait_status(job_id)
+        assert status["state"] == "ready", status
+        assert (status["width"], status["height"]) == (32 // factor, 24 // factor)
+        assert status["display_factor"] == factor
+        assert status["display_linked"] is linked
+        assert status["input_factor"] == 1
+        before, display = render_preview_png(source, resize_factor=factor, linked=linked)
+        after, _ = render_preview_png(expected, resize_factor=factor, stretch=display)
+        assert service.read(job_id, "before") == before
+        assert service.read(job_id, "after") == after
+        if pilot == "autostretch":
+            assert service.start(owner, str(source), params, **options)["job_id"] == job_id
+            reference_output.append(fits.getdata(status["image_path"]))
+    assert processed == [(3, 24, 32)] * 3
+    for output in reference_output:
+        np.testing.assert_array_equal(output, pixels * 1.25)
+    fits.writeto(source, np.zeros_like(pixels), overwrite=True)
+    with pytest.raises(StorageError, match="PREVIEW_STALE"):
+        service.read(job_id, "after")
+
+
 def test_current_result_reused_by_queue_without_replacing_its_output(storage, bundle, sample, monkeypatch):
     from extension.siril import previews
 

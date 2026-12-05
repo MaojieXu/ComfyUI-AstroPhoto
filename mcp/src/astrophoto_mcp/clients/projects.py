@@ -115,7 +115,7 @@ async def impact(client, project, path, expected_instance):
     return {"project_name": project["name"], "path": path, **result}
 
 
-async def remove(client, project, path, expected_instance):
+async def remove(client, project, path, expected_instance, expected_impact):
     route = f"projects/{project['id']}"
     removed_id = project['id']
     if path != "/":
@@ -123,7 +123,7 @@ async def remove(client, project, path, expected_instance):
         route += f"/nodes/{row['id']}"
         removed_id = row['id']
     try:
-        result = await client.call("DELETE", route, expected_instance=expected_instance)
+        result = await client.call("DELETE", route, body={"expected_impact": expected_impact}, expected_instance=expected_instance)
     except ToolError as exc:
         if not write_result_unconfirmed(exc):
             raise

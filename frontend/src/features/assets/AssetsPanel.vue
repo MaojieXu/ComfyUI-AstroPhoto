@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
+import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Menu from '@comfyorg/design-system/menu/Menu';
 import { allCatalogRows, allDocuments, listCollectionAssets, listDocuments, type Asset } from './api';
 import { ApiError, displayError } from '../../api/client';
@@ -24,6 +25,9 @@ import ImportAssets from './ImportAssets.vue';
 import CatalogDetails from './CatalogDetails.vue';
 import CatalogProjects from './CatalogProjects.vue';
 import AssetFilterPopover from './AssetFilterPopover.vue';
+import BatchActions from './BatchActions.vue';
+import AdvancedFilters from './AdvancedFilters.vue';
+import { advancedAssetIds } from './advancedQuery';
 import { facetGroups, matchesFacet, validFacetRecord, type FacetRecord } from './assetFacets';
 import './assets.css';
 
@@ -40,6 +44,12 @@ const query = ref('');
 const selectedImportGroup = ref('');
 const groupFramesExpanded = ref(false);
 const filters = ref<Record<string, string[]>>({});
+const advancedIds = ref<string[] | null>(null);
+const advancedQuery = ref<Record<string, string> | null>(null);
+const advancedRefreshError = shallowRef<unknown>();
+let advancedRefreshController: AbortController | undefined;
+const advancedFilters = ref<InstanceType<typeof AdvancedFilters>>();
+const advancedState = reactive<{ project: string; camera: string; values: Record<string, string | number>; unknown: string[] }>({ project: '', camera: '', values: {}, unknown: [] });
 const { resource: importStorage, refresh: refreshImportStorage } = useResource(fetchStorage);
 const form = shallowRef<Form>();
 const heading = ref<HTMLElement>();
@@ -64,6 +74,16 @@ const menu = ref('');
 let trigger: HTMLElement | null = null;
 let drag: { resource: Resource } | undefined;
 const draggedId = ref('');
+const batchSelected = ref<{ kind: string; id: string; name: string; member_id?: string }[]>([]);
+const batchMode = ref(false);
+function toggleBatch(target: { kind: string; id: string; name: string; member_id?: string }, selected: boolean | 'indeterminate') {
+  const same = (item: typeof target) => item.id === target.id && item.member_id === target.member_id;
+  batchSelected.value = selected === true ? [...batchSelected.value.filter(item => !same(item)), target]
+    : batchSelected.value.filter(item => !same(item));
+}
+function batchKind(asset: Asset) {
+  return ['video', 'image_result', 'calibration_master'].includes(asset.catalog_resource || '') ? asset.catalog_resource! : '';
+}
 
 const { resource: importGroups, refresh: refreshImportGroups } = useResource(
   (signal: AbortSignal) => allDocuments('import-groups', {}, signal), true);
@@ -79,7 +99,7 @@ watch([importGroups, () => groupDetails.value?.editing, selectedImportGroup], ([
   if (current) previousGroup.value = current;
   else if (!editing) { selectedImportGroup.value = ''; showNotice(t('assetLibrary.groupRemoved')); }
 });
-watch(selectedImportGroup, () => { groupFramesExpanded.value = false; });
+watch(selectedImportGroup, () => { groupFramesExpanded.value = false; batchSelected.value = []; });
 const options = computed(() => ({
   q: query.value.trim(),
   import_group_id: selectedImportGroup.value || (browseGroups.value ? 'ungrouped' : undefined),
@@ -127,6 +147,12 @@ function loadMore() {
 
 function clearFilters() {
   filters.value = {};
+  advancedIds.value = null;
+  advancedQuery.value = null;
+  advancedRefreshController?.abort();
+  advancedRefreshError.value = undefined;
+  Object.assign(advancedState, { project: '', camera: '', values: {}, unknown: [] });
+  advancedFilters.value?.clear();
   selectedImportGroup.value = '';
 }
 function changeFilter(key: string, value: string) {
@@ -144,10 +170,19 @@ watch(() => props.active, active => {
 function reload() {
   refreshAssets();
   refreshImportGroups();
+  if (advancedQuery.value) {
+    const filters = advancedQuery.value;
+    advancedRefreshController?.abort();
+    const controller = advancedRefreshController = new AbortController();
+    void advancedAssetIds(filters, controller.signal).then(ids => {
+      if (!controller.signal.aborted && advancedQuery.value === filters) { advancedIds.value = ids; advancedRefreshError.value = undefined; }
+    }).catch(cause => { if (!controller.signal.aborted) advancedRefreshError.value = cause; });
+  }
   if (Object.values(filters.value).some(values => values.length)) openFilters(true);
 }
 const stopLibraryChanges = subscribeLibraryChanges(reload);
 onScopeDispose(stopLibraryChanges);
+onScopeDispose(() => advancedRefreshController?.abort());
 function detailChanged(name: string) {
   if (form.value?.kind === 'detail') form.value = { ...form.value, asset: { ...form.value.asset, name } };
   reload();
@@ -255,6 +290,7 @@ function cancelDrag() {
 }
 const facetWorkspaces = computed(() => importStorage.value.state === 'ready' ? importStorage.value.data.workspaces : []);
 function matchesFilters(id: string) {
+  if (advancedIds.value !== null && !advancedIds.value.includes(id)) return false;
   if (!Object.values(filters.value).some(values => values.length)) return true;
   const row = facetRows.value.find(item => item.id === id);
   return !!row && matchesFacet(row, query.value, filters.value, t, facetWorkspaces.value);
@@ -306,9 +342,14 @@ function assetType(asset: Asset) {
         <SearchField :label="t('assetLibrary.searchAssets')" :clear-label="t('browse.clear')" :value="queryText"
           @value-change="queryText = $event" @search="query = $event" />
         <!-- Adapted from ComfyUI Frontend v1.59.6 MediaAssetFilterBar. -->
-        <AssetFilterPopover :filters="filters" :groups="availableFilters" :pending="filterPending" :error="filterError" @open="openFilters" @change="changeFilter" @clear="clearFilters" />
+        <AssetFilterPopover :filters="filters" :groups="availableFilters" :pending="filterPending" :error="filterError" :advanced-active="advancedIds !== null" @open="openFilters" @change="changeFilter" @clear="clearFilters">
+          <AdvancedFilters ref="advancedFilters" :state="advancedState" @result="(ids, query) => { advancedIds = ids; advancedQuery = query; }" />
+        </AssetFilterPopover>
+        <Button type="button" class="ap-native-button" variant="secondary" size="md" :aria-pressed="batchMode" @click="batchMode = !batchMode; if (!batchMode) batchSelected = []">{{ t(batchMode ? 'assetLibrary.batchDone' : 'assetLibrary.batchSelectMode') }}</Button>
         <Button class="ap-native-button" variant="primary" size="md" type="button" :aria-label="t('assetLibrary.importAssets')" :disabled="importStorage.state === 'loading'" @click="openImport()">{{ t('assetLibrary.importNow') }}</Button>
       </div>
+      <BatchActions :items="batchSelected" @clear="batchSelected = []" @changed="reload()" />
+      <LibraryError v-if="advancedRefreshError" :error="advancedRefreshError" :retry="reload" />
       <div v-if="selectedImportGroup" class="ap-assets-toolbar">
         <BackButton @back="closeGroup" />
       </div>
@@ -320,6 +361,7 @@ function assetType(asset: Asset) {
       <LibraryError v-if="importGroups.state === 'error'" :error="importGroups.error" :retry="refreshImportGroups" />
       <ul v-if="browseGroups && matchingGroups.length" class="ap-assets-list" :aria-label="t('assetLibrary.importGroups')">
         <li v-for="row in matchingGroups" :key="row.id" class="ap-assets-row">
+          <Checkbox v-if="batchMode" :model-value="batchSelected.some(item => item.id === row.id)" :disabled="batchSelected.length >= 100 && !batchSelected.some(item => item.id === row.id)" :aria-label="t('assetLibrary.batch.select', { name: row.name })" @update:model-value="toggleBatch({ kind: 'subframe_collection', id: row.id, name: row.name }, $event)" />
           <button class="ap-assets-truncate ap-asset-main ap-asset-typed" type="button" :title="row.name" draggable="true" @dragstart="startDrag($event, { collectionId: row.id })" @dragend="cancelDrag" @click="selectedImportGroup = row.id">
             <strong>{{ row.name }}</strong><span class="ap-asset-type">{{ t('assetLibrary.importTypes.subframe_collection') }}</span>
           </button>
@@ -337,6 +379,7 @@ function assetType(asset: Asset) {
         <div>
           <ul class="ap-assets-list">
             <li v-for="asset in filteredAssets" :key="asset.id" class="ap-assets-row" :data-dragging="draggedId === asset.id">
+              <Checkbox v-if="batchMode && (selectedImportGroup || batchKind(asset))" :model-value="batchSelected.some(item => selectedImportGroup ? item.member_id === asset.id : item.id === asset.id)" :disabled="batchSelected.length >= 100 && !batchSelected.some(item => selectedImportGroup ? item.member_id === asset.id : item.id === asset.id)" :aria-label="t('assetLibrary.batch.select', { name: asset.name })" @update:model-value="toggleBatch(selectedImportGroup ? { kind: 'subframe_collection', id: selectedImportGroup, member_id: asset.id, name: asset.name } : { kind: batchKind(asset), id: asset.id, name: asset.name }, $event)" />
               <button type="button" class="ap-assets-truncate ap-asset-main" :class="{ 'ap-asset-typed': !selectedImportGroup }" :title="asset.name" :draggable="true"
                 @dragstart="startDrag($event, { asset })" @dragend="cancelDrag" @contextmenu="selectedImportGroup && ($event.preventDefault(), menu = asset.id)" @click="open({ kind: asset.import_group_id || asset.catalog_resource ? 'detail' : 'asset', asset })">
                 <strong>{{ asset.name }}</strong><small v-if="selectedImportGroup">{{ t('assetLibrary.values.' + (asset.available ? 'online' : 'offline')) }}</small><span v-else class="ap-asset-type">{{ assetType(asset) }}</span>

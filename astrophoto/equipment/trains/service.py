@@ -1,7 +1,7 @@
 """Transactional optical train operations."""
 
 from ...core.errors import StorageError
-from ..rules import invalid
+from ..rules import invalid, update_result
 from ..snapshots import ROLES, train_members, validate_train_components
 from . import queries, selections, writes
 from .schemas import CreateTrain, PatchTrain
@@ -46,11 +46,13 @@ class OpticalTrainService:
             writes.patch(session, train, changes)
             return queries.describe(session, train, detail=True)
 
-    def delete_train(self, train_id):
+    def delete_train(self, train_id, token):
         with self.db.session(transaction="write") as session:
             train = queries.require(session, train_id)
             if train.deleted_at_utc:
                 raise StorageError("TRAIN_NOT_FOUND")
+            from .. import impact
+            impact.verify(impact.train(session, train), token)
             writes.remove(session, train)
 
     def set_archived(self, train_id, archived):
@@ -58,5 +60,47 @@ class OpticalTrainService:
             train = queries.require(session, train_id)
             if train.deleted_at_utc:
                 raise StorageError("TRAIN_NOT_FOUND")
+            writes.set_archived(session, train, archived)
+            return queries.describe(session, train, detail=True)
+
+    def deletion_impact(self, train_id):
+        with self.db.session(transaction="read") as session:
+            from .. import impact
+            return impact.train(session, queries.require(session, train_id))
+
+    @staticmethod
+    def _by_name(session, name, include_archived):
+        train = queries.by_name(session, name)
+        if train is None or (train.archived_at_utc and not include_archived):
+            raise StorageError("TRAIN_NOT_FOUND")
+        return train
+
+    def resolve_name(self, name, include_archived=False):
+        with self.db.session(transaction="read") as session:
+            return queries.describe(session, self._by_name(session, name, include_archived), detail=True)
+
+    def update_by_name(self, name, body):
+        with self.db.session(transaction="write") as session:
+            train = self._by_name(session, name, False)
+            before = queries.describe(session, train, detail=True)
+            changes = selections.resolve(session, body.model_dump(exclude_unset=True))
+            previous = {role: getattr(train, role) for role in ROLES}
+            validate_train_components(session, {**previous, **changes}, previous)
+            if "name" in changes and queries.name_taken(session, body.name, excluding=train.id):
+                invalid("name", "duplicate")
+            writes.patch(session, train, changes)
+            after = queries.describe(session, train, detail=True)
+            def visible(item):
+                summary = item["summary"]
+                return {"name": item["name"], "notes": item["notes"], "camera": summary["camera"],
+                        "primary_optics": summary["primary_optics"],
+                        "accessory": next(iter(summary["accessories"]), None),
+                        "filters": summary["filters"], "other": summary["others"]}
+            old, new = visible(before), visible(after)
+            return update_result(before, after, [(key, old[key], new[key]) for key in old])
+
+    def archive_by_name(self, name, archived):
+        with self.db.session(transaction="write") as session:
+            train = self._by_name(session, name, True)
             writes.set_archived(session, train, archived)
             return queries.describe(session, train, detail=True)

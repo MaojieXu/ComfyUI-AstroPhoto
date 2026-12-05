@@ -16,6 +16,7 @@ WORKSPACE_MARKER = ".astrophoto-workspace.json"
 CACHE_MARKER = ".astrophoto-cache.json"
 TRANSFER_MARKER = "runtime/root-transfer.json"
 DATABASE_FILE = Path("database/assets.db")
+DATABASE_RECOVERY_GUARD = Path("database/.assets-recovery.json")
 DEFAULT_CACHE = Path("runtime/cache")
 INITIAL_MARKERS = {WORKSPACE_MARKER, CACHE_MARKER}
 _MCP_LOG_ARTIFACT = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active(?:\.lock)?)?")
@@ -26,25 +27,23 @@ def require_initialized_database(root: Path) -> Path:
     try:
         path.stat()
     except FileNotFoundError as exc:
+        require_no_database_recovery_guard(root)
         raise StorageError(
             "RECOVERY_REQUIRED", "Asset database is missing. Restore the original database and try again.",
             details={"path": str(path)},
         ) from exc
+    require_no_database_recovery_guard(root)
     return path
 
 
-def discard_bootstrap_scratch(path: Path) -> None:
-    prefix = "." + path.name + "."
-    if checked_path(path.parent).is_dir():
-        for temp in path.parent.iterdir():
-            if not temp.name.startswith(prefix) or not re.fullmatch(r"[a-z0-9_]{8}\.tmp", temp.name[len(prefix):]):
-                continue
-            try:
-                info = checked_path(temp).lstat()
-                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    temp.unlink()
-            except FileNotFoundError:
-                continue
+def require_no_database_recovery_guard(root: Path) -> None:
+    guard = checked_path(root / DATABASE_RECOVERY_GUARD)
+    try:
+        guard.lstat()
+    except FileNotFoundError:
+        return
+    raise StorageError("RECOVERY_REQUIRED", "Database restore publication requires offline inspection",
+                       details={"path": str(guard)})
 
 
 def acquire_bootstrap_lock(root: Path) -> FileLock:
@@ -136,7 +135,6 @@ def new_manifest() -> dict:
 
 def load_or_create_manifest(root: Path) -> dict:
     path = checked_path(root / "config/manifest.json")
-    discard_bootstrap_scratch(path)
     if not path.exists():
         if (any((root / name).is_dir() and any((root / name).iterdir()) for name in ("database", "config", "storage"))
                 or any(child.name != "locks" and (child.name != "logs" or not is_initial_mcp_logs(child))
@@ -171,8 +169,7 @@ def load_manifest(root: Path) -> dict:
 
 def load_or_create_settings(root: Path, manifest: dict) -> dict:
     path = checked_path(root / "config/settings.json")
-    discard_bootstrap_scratch(path)
-    if checked_path(path).exists():
+    if path.exists():
         return load_storage_settings(root)
     if manifest["initialized"] or (root / DATABASE_FILE).exists():
         raise StorageError("RECOVERY_REQUIRED", "Storage settings are missing")

@@ -2,6 +2,7 @@
 
 import asyncio
 from io import BytesIO
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
@@ -78,6 +79,316 @@ def test_direct_master_import_persists_unknown_purpose(host, purpose):
         dates = session.get(LibraryRecord, "catalog_dates_" + entry["id"])
         assert dates.kind == "catalog_dates"
         assert set(dates.data) == {"created_at_utc", "updated_at_utc"}
+
+
+@pytest.mark.parametrize("missing_project", [False, True])
+def test_direct_import_reports_project_association_without_losing_files(host, missing_project):
+    from astrophoto.assets.library.batch import resolve
+    from astrophoto.assets.projects.schemas import CreateProject, ProjectViewQuery
+    from astrophoto.assets.projects.service import read_project, save_project
+
+    storage = host.storage
+    project = save_project(storage, CreateProject(name="Project"))
+    project_id = str(uuid4()) if missing_project else project["id"]
+    body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+            "files": [{"name": "a.fit", "size_bytes": 3}, {"name": "b.fit", "size_bytes": 3}],
+            "catalog": {"kind": "subframe_collection", "name": "Frames"},
+            "project": {"project_id": project_id} if missing_project else {"project_name": "Project"}}
+    service = storage.direct_imports
+    preview = service.preview(PreviewRequest.model_validate(body))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    for entry in job["entries"]:
+        service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    result = service.status(job["id"])
+    assert result["copied"] == 2
+    assert all(storage.assets.resolve_asset(entry["id"]).read_bytes() == b"fit" for entry in result["entries"])
+    resolved = resolve(storage, "Frames", "subframe_collection", file_name="a.fit")
+    assert resolved["member"]["id"] == job["entries"][0]["id"]
+    assert resolved["calibration_masters"] == {"items": []}
+    if missing_project:
+        assert result["project_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+    else:
+        tree = read_project(storage, project_id, ProjectViewQuery())
+        assert len(tree["items"]) == 1
+        assert tree["items"][0]["id"] == result["project_reference"]
+        assert tree["items"][0]["resource_id"] == job["group_id"]
+
+
+def test_host_path_import_keeps_files_when_project_association_fails(host, tmp_path):
+    from astrophoto.assets.imports.schemas import AgentCatalogImport
+
+    sources = [tmp_path / "first.fit", tmp_path / "second.fit"]
+    for source in sources:
+        source.write_bytes(b"same")
+    request = AgentCatalogImport.model_validate({
+        "sources": [str(source) for source in sources],
+        "catalog": {"kind": "subframe_collection", "name": "Frames"},
+        "project": {"project_id": str(uuid4())},
+    })
+    service = host.storage.imports
+    operation = service.import_catalog(request.sources, request.catalog,
+                                       project=request.model_dump(exclude_unset=True)["project"])
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        result = service.catalog_status(operation["task"])
+        if result["phase"] in {"completed", "failed", "cancelled"}:
+            break
+        sleep(0.01)
+    assert result["status"] == "partial", result
+    assert result["receipt"]["copied"] == 2
+    assert result["receipt"]["project_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+    assert all(source.read_bytes() == b"same" for source in sources)
+    with host.storage.db.session() as session:
+        frames = list(session.scalars(select(AssetImportFrame)))
+    assert len(frames) == 2
+    assert all(host.storage.assets.resolve_asset(frame.asset_id).read_bytes() == b"same" for frame in frames)
+
+
+def test_append_folder_reports_existing_target_and_imports_other_files(host, tmp_path):
+    from astrophoto.assets.imports.schemas import AgentCatalogImport
+
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    first = folder / "first.fit"
+    first.write_bytes(b"first")
+    request = AgentCatalogImport.model_validate({"sources": [str(folder)],
+                                                  "catalog": {"kind": "subframe_collection", "name": "Frames"}})
+    service = host.storage.imports
+
+    def wait(task):
+        deadline = monotonic() + 10
+        while monotonic() < deadline:
+            status = service.catalog_status(task)
+            if status["phase"] in {"completed", "failed", "cancelled"}:
+                return status
+            sleep(0.01)
+        raise AssertionError("Import did not finish")
+
+    original = wait(service.import_catalog(request.sources, request.catalog)["task"])
+    collection_id = original["receipt"]["collection_id"]
+    second = folder / "second.fit"
+    second.write_bytes(b"second")
+    appended = wait(service.append_subframes(collection_id, [str(folder)])["task"])
+    assert appended["status"] == "partial", appended
+    assert appended["receipt"]["copied"] == appended["receipt"]["failed"] == 1
+    assert appended["receipt"]["errors"][0]["code"] == "OBJECT_CONFLICT"
+    assert first.read_bytes() == b"first" and second.read_bytes() == b"second"
+    with host.storage.db.session() as session:
+        members = list(session.scalars(select(AssetImportFrame)))
+    assert len(members) == 2
+    assert {host.storage.assets.resolve_asset(member.asset_id).read_bytes() for member in members} == {b"first", b"second"}
+
+
+def test_batch_edit_and_delete_preserve_partial_results(host):
+    from astrophoto.assets.library import batch
+
+    storage = host.storage
+    service = storage.direct_imports
+    ids = []
+    for name, notes in (("One", "first"), ("Two", "second")):
+        body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+                "files": [{"name": name + ".fit", "size_bytes": 3}],
+                "catalog": {"kind": "image_result", "name": name, "notes": notes}}
+        preview = service.preview(PreviewRequest.model_validate(body))
+        job = service.start(preview["preview_id"], str(uuid4()))
+        entry = job["entries"][0]
+        service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+        ids.append(entry["id"])
+
+    items = [{"name": "One"}, {"name": "Missing"}, {"kind": "image_result", "id": ids[1]}]
+    response = batch.edit(storage, batch.EditRequest.model_validate({"items": items, "patch": {"gain": 7}}))
+    batch.BatchResult.model_validate(response)
+    assert [item["status"] for item in response["items"]] == ["succeeded", "failed", "succeeded"]
+    assert response["items"][1]["error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+    assert [batch.resolve(storage, name)["resource"]["notes"] for name in ("One", "Two")] == ["first", "second"]
+    assert [batch.resolve(storage, name)["resource"]["gain"] for name in ("One", "Two")] == [7, 7]
+
+    impacts = batch.impacts(storage, batch.ImpactRequest.model_validate({"items": items}))
+    batch.BatchResult.model_validate(impacts)
+    token1 = impacts["items"][0]["result"]["impact_revision"]
+    token2 = impacts["items"][2]["result"]["impact_revision"]
+    deletion = batch.delete(storage, batch.DeleteBatch.model_validate({"items": [
+        {"name": "One", "impact_revision": token1},
+        {"name": "Missing", "impact_revision": token1},
+        {"kind": "image_result", "id": ids[1], "impact_revision": "stale"},
+    ]}))
+    batch.BatchResult.model_validate(deletion)
+    assert [item["status"] for item in deletion["items"]] == ["succeeded", "failed", "failed"]
+    assert deletion["items"][2]["error"]["code"] == "REVISION_CONFLICT"
+    assert storage.assets.resolve_asset(ids[1]).read_bytes() == b"fit"
+    assert batch.delete(storage, batch.DeleteBatch.model_validate({"items": [
+        {"kind": "image_result", "id": ids[1], "impact_revision": token2},
+    ]}))["items"][0]["status"] == "succeeded"
+
+
+def test_batch_delete_collection_members_uses_independent_confirmations(host):
+    from astrophoto.assets.library import batch
+
+    storage = host.storage
+    service = storage.direct_imports
+    body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+            "files": [{"name": "a.fit", "size_bytes": 3}, {"name": "b.fit", "size_bytes": 3},
+                      {"name": "c.fit", "size_bytes": 3}],
+            "catalog": {"kind": "subframe_collection", "name": "Frames"}}
+    preview = service.preview(PreviewRequest.model_validate(body))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    for entry in job["entries"]:
+        service.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)
+    paths = [storage.assets.resolve_asset(entry["id"]) for entry in job["entries"]]
+    items = [{"kind": "subframe_collection", "id": job["group_id"], "member_id": entry["id"]}
+             for entry in job["entries"]]
+    resolved = batch.impacts(storage, batch.ImpactRequest.model_validate({"items": [
+        {"name": "Frames", "file_name": "a.fit"}, {"name": "Frames", "file_name": "missing.fit"},
+    ]}))["items"]
+    assert resolved[0]["member_id"] == job["entries"][0]["id"]
+    assert resolved[1]["error"]["code"] == "FILE_NOT_FOUND"
+    impacts = batch.impacts(storage, batch.ImpactRequest.model_validate({"items": items}))["items"]
+    delete_items = [{**item, "impact_revision": impact["result"]["impact_revision"]}
+                    for item, impact in zip(items, impacts, strict=True)]
+    paths[2].write_bytes(b"changed")
+    result = batch.delete(storage, batch.DeleteBatch.model_validate({"items": delete_items}))["items"]
+    assert [item["status"] for item in result] == ["succeeded", "succeeded", "failed"]
+    assert result[2]["error"]["code"] == "REVISION_CONFLICT"
+    assert all(not path.exists() for path in paths[:2])
+    assert paths[2].read_bytes() == b"changed"
+    assert batch.resolve(storage, "Frames")["resource"]["count"] == 1
+
+
+def test_batch_apply_preset_updates_only_matching_camera_and_known_fields(host):
+    from astrophoto.assets.library import batch
+    from astrophoto.equipment.devices.schemas import CaptureFields, CreateDevice
+    from astrophoto.equipment.trains.schemas import CreateTrain
+
+    storage = host.storage
+    cameras = [storage.equipment.create_equipment(CreateDevice(
+        equipment_type="camera", name=name, product_name="Camera")) for name in ("Camera 1", "Camera 2")]
+    preset = storage.equipment.create_preset(cameras[0]["id"], CaptureFields(gain=42))["preset"]
+    service = storage.direct_imports
+    for index, camera in enumerate(cameras):
+        body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+                "files": [{"name": f"image{index}.fit", "size_bytes": 3}],
+                "catalog": {"kind": "image_result", "name": f"Image {index}",
+                            "camera_id": camera["id"], "iso": 800, "gain": 2}}
+        preview = service.preview(PreviewRequest.model_validate(body))
+        job = service.start(preview["preview_id"], str(uuid4()))
+        service.put(job["id"], job["entries"][0]["id"], 3, BytesIO(b"fit").read)
+    train = storage.optical_trains.create_train(CreateTrain(name="Train", camera_id=cameras[0]["id"]))
+    body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+            "files": [{"name": "frame.fit", "size_bytes": 3}],
+            "catalog": {"kind": "subframe_collection", "name": "Group", "equipment_train_id": train["id"],
+                        "iso": 400}}
+    preview = service.preview(PreviewRequest.model_validate(body))
+    group_job = service.start(preview["preview_id"], str(uuid4()))
+    service.put(group_job["id"], group_job["entries"][0]["id"], 3, BytesIO(b"fit").read)
+    result = batch.apply_preset(storage, batch.ApplyPreset.model_validate({
+        "preset_id": preset["id"], "items": [{"name": "Image 0"}, {"name": "Image 1"},
+                                               {"name": "Missing"}, {"name": "Group"}],
+    }))
+    batch.BatchResult.model_validate(result)
+    assert [item["status"] for item in result["items"]] == ["succeeded", "failed", "failed", "succeeded"]
+    assert result["items"][1]["error"]["code"] == "CAMERA_MISMATCH"
+    first, second = (batch.resolve(storage, name)["resource"] for name in ("Image 0", "Image 1"))
+    assert (first["gain"], first["iso"]) == (42, 800)
+    assert (second["gain"], second["iso"]) == (2, 800)
+    group = batch.resolve(storage, "Group")["resource"]
+    assert (group["gain"], group["iso"]) == (42, 400)
+
+
+def test_catalog_filters_combine_project_type_camera_and_unknown(host):
+    from astrophoto.assets.catalog import service as catalog_service
+    from astrophoto.assets.catalog.schemas import CatalogQuery
+    from astrophoto.assets.projects.schemas import CreateProject
+    from astrophoto.assets.projects.service import save_project
+    from pydantic import ValidationError
+    from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
+    from astrophoto.equipment.trains.schemas import CreateTrain
+
+    storage = host.storage
+    camera = storage.equipment.create_equipment(CreateDevice(
+        equipment_type="camera", name="Camera", product_name="Camera"))
+    project = save_project(storage, CreateProject(name="Project"))
+    for name, gain, link in (("Known", 5, True), ("Unknown", None, True), ("Outside", None, False)):
+        catalog = {"kind": "image_result", "name": name, "camera_id": camera["id"]}
+        if gain is not None:
+            catalog["gain"] = gain
+        body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+                "files": [{"name": name + ".fit", "size_bytes": 3}], "catalog": catalog}
+        if link:
+            body["project"] = {"project_id": project["id"]}
+        preview = storage.direct_imports.preview(PreviewRequest.model_validate(body))
+        job = storage.direct_imports.start(preview["preview_id"], str(uuid4()))
+        storage.direct_imports.put(job["id"], job["entries"][0]["id"], 3, BytesIO(b"fit").read)
+    query = CatalogQuery.model_validate({"project_name": "project", "asset_type": "image_result",
+                                         "camera": "camera", "unknown": "gain"})
+    result = catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))
+    assert [item["name"] for item in result["items"]] == ["Unknown"]
+    query = CatalogQuery.model_validate({"project_id": project["id"], "gain": "5"})
+    result = catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))
+    assert [item["name"] for item in result["items"]] == ["Known"]
+    train = storage.optical_trains.create_train(CreateTrain(name="Group", camera_id=camera["id"]))
+    body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+            "files": [{"name": "group.fit", "size_bytes": 3}],
+            "catalog": {"kind": "subframe_collection", "name": "Collection", "equipment_train_id": train["id"]}}
+    preview = storage.direct_imports.preview(PreviewRequest.model_validate(body))
+    job = storage.direct_imports.start(preview["preview_id"], str(uuid4()))
+    storage.direct_imports.put(job["id"], job["entries"][0]["id"], 3, BytesIO(b"fit").read)
+    storage.equipment.update_equipment(camera["id"], PatchDevice(name="Renamed"))
+    query = CatalogQuery.model_validate({"camera_id": camera["id"]})
+    result = catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))
+    assert {item["name"] for item in result["items"]} == {"Known", "Unknown", "Outside", "Collection"}
+    query = CatalogQuery.model_validate({"camera": "renamed"})
+    result = catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))
+    assert {item["name"] for item in result["items"]} == {"Known", "Unknown", "Outside", "Collection"}
+    query = CatalogQuery.model_validate({"camera": "Camera"})
+    assert catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))["items"] == []
+    query = CatalogQuery.model_validate({"camera_id": camera["id"], "unknown": "camera"})
+    assert catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))["items"] == []
+    query = CatalogQuery.model_validate({"camera_id": str(uuid4())})
+    assert catalog_service.list_resources(storage, "assets", query.model_dump(exclude_unset=True))["items"] == []
+    with pytest.raises(ValidationError):
+        CatalogQuery.model_validate({"camera_id": "not-a-uuid"})
+
+
+def test_named_use_cases_preserve_identity_and_delete_confirmation(host, tmp_path):
+    from astrophoto.assets.library import named
+
+    storage = host.storage
+    service = storage.direct_imports
+    body = {"settings_revision": storage.snapshot("test")["settings_revision"],
+            "files": [{"name": "first.fit", "size_bytes": 3}],
+            "catalog": {"kind": "subframe_collection", "name": "Frames", "notes": "original"}}
+    preview = service.preview(PreviewRequest.model_validate(body))
+    job = service.start(preview["preview_id"], str(uuid4()))
+    service.put(job["id"], job["entries"][0]["id"], 3, BytesIO(b"fit").read)
+    first = named.subframes(storage, named.SubframesInput(name="Frames", limit=1))
+    assert first["collection_id"] == job["group_id"]
+    with pytest.raises(StorageError, match="REVISION_CONFLICT"):
+        named.subframes(storage, named.SubframesInput(name="Frames", expected_collection_id=str(uuid4())))
+    updated = named.update(storage, named.UpdateInput(name="Frames", patch={"gain": 10}, expected_id=job["group_id"]))
+    assert updated["resource"]["notes"] == "original" and updated["resource"]["gain"] == 10
+
+    source = tmp_path / "second.fit"
+    source.write_bytes(b"second")
+    task = named.append(storage, named.AppendInput(name="Frames", sources=[str(source)]))
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        status = storage.imports.catalog_status(task["task"])
+        if status["phase"] in {"completed", "failed", "cancelled"}:
+            break
+        sleep(0.01)
+    assert status["receipt"]["copied"] == 1, status
+    page = named.subframes(storage, named.SubframesInput(name="Frames", limit=1,
+                            after=first["items"][0]["id"], expected_collection_id=job["group_id"]))
+    assert page["items"][0]["file_name"] == "second.fit"
+    selection = named.Selection(name="Frames", file_name="second.fit")
+    impact = named.impact(storage, selection)
+    with pytest.raises(StorageError, match="REVISION_CONFLICT"):
+        named.delete(storage, named.DeleteInput(name="Frames", file_name="second.fit",
+                     expected_id=str(uuid4()), impact_revision=impact["impact_revision"]))
+    deleted = named.delete(storage, named.DeleteInput(name="Frames", file_name="second.fit",
+                           expected_id=job["group_id"], expected_member_id=impact["member_id"],
+                           impact_revision=impact["impact_revision"]))
+    assert deleted["id"] == impact["member_id"] and source.read_bytes() == b"second"
 
 
 def test_stage_cleanup_failure_preserves_original_error_and_recoverable_marker(host, monkeypatch, caplog):

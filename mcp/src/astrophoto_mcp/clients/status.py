@@ -21,9 +21,18 @@ class Capability(BaseModel):
     reason: StrictStr | None = None
 
 
+class StorageFailure(BaseModel):
+    code: Annotated[StrictStr, Field(pattern=r"^[A-Z][A-Z0-9_]{0,79}$")]
+
+
 class StorageStatus(BaseModel):
-    status: Literal["not_open", "opening", "ready", "failed", "closing", "closed"]
+    status: Literal["not_open", "opening", "waiting_retry", "waiting_user", "ready", "degraded", "closing", "closed"]
     reason: Annotated[StrictStr, Field(pattern=r"^[A-Z][A-Z0-9_]{0,79}$")] | None = None
+    error: StorageFailure | None = None
+
+    @property
+    def error_code(self):
+        return self.error.code if self.error is not None else self.reason
 
 
 class HostStatus(BaseModel):
@@ -64,6 +73,8 @@ async def inspect_host(url, transport=None, *, session=None):
                 return True, HostStatus.model_validate_json(response.content)
             except ValidationError:
                 return True, None
+        if session is not None and session.host_instance_id is not None:
+            return True, None
         return (await http.get("system_stats", timeout=1.0)).status_code == 200, None
     except httpx.HTTPError:
         return False, None

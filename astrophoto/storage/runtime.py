@@ -8,7 +8,7 @@ import atexit
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Event, Lock
-from uuid import UUID
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 from filelock import Timeout
 from sqlalchemy import or_, select
@@ -33,14 +33,43 @@ from .capacity import VolumeCapacity
 from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import (
     CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, acquire_bootstrap_lock, check_data_root,
-    discard_bootstrap_scratch, ensure_data_root, load_manifest, load_or_create_manifest, load_or_create_settings,
+    ensure_data_root, load_manifest, load_or_create_manifest, load_or_create_settings,
     marker_matches, require_initialized_database,
 )
 from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_workspace_writes
 from .paths import canonicalize_root, checked_path
 from .node_results import NodeResultStore
+from .notices import record_notice
+from .recovery import bootstrap_database
 
 logger = logging.getLogger(__name__)
+
+
+def _event_id(manifest, event):
+    return str(uuid5(NAMESPACE_URL, f"astrophoto:{manifest['instance_id']}:{event}"))
+
+
+def _restore_settings(root, manifest, database_path):
+    path = checked_path(root / "config/settings.json")
+    database = DatabaseManager(database_path, read_only=True)
+    try:
+        database.health(instance_id=manifest["instance_id"])
+        registry = WorkspaceRegistry(root, manifest["instance_id"], database)
+        workspace = registry.get(manifest["initial_workspace_id"])
+        workspace_path = checked_path(Path(workspace.root_path))
+        if (not workspace.enabled or not marker_matches(workspace_path, WORKSPACE_MARKER,
+                                                       registry.identity(workspace.id))):
+            raise StorageError("RECOVERY_REQUIRED", "Default workspace identity cannot be verified")
+        registry.verify_location(workspace.id, workspace_path)
+        settings = {"schema_version": 1, "revision": 0,
+                    "workspace": {"default_workspace_id": workspace.id, "write_policy": "default"},
+                    "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": 20},
+                    "settings_restore_event_id": str(uuid4())}
+        # Commit the event ID with the replacement so startup can record it after an interruption.
+        write_json_atomically(path, settings, replace=False)
+        return settings
+    finally:
+        database.engine.dispose()
 
 
 class StorageRuntime:
@@ -77,14 +106,16 @@ class StorageRuntime:
 
     @classmethod
     def initialize(cls, root, environ, *, processing_bundle=None,
-                   recover_cache=False, host_temp=None, validate_default=False):
+                   recover_cache=False, host_temp=None, validate_default=False, progress=None):
+        if progress:
+            progress("checking_directory")
         root = canonicalize_root(root)
         check_data_root(root)
         if checked_path(root / TRANSFER_MARKER).exists():
             raise StorageError("RECOVERY_REQUIRED", "This Data Root is a previous snapshot")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            return cls._initialize(root, environ, processing_bundle, recover_cache, host_temp, validate_default)
+            return cls._initialize(root, environ, processing_bundle, recover_cache, host_temp, validate_default, progress)
         except Timeout as exc:
             error = StorageError("STORAGE_BUSY")
             if hasattr(exc, "_astrophoto_unclosed_runtime"):
@@ -92,31 +123,51 @@ class StorageRuntime:
             raise error from exc
 
     @classmethod
-    def _initialize(cls, root, environ, processing_bundle, recover_cache, host_temp, validate_default):
+    def _initialize(cls, root, environ, processing_bundle, recover_cache, host_temp, validate_default, progress):
         service = None
         database = None
         try:
             with acquire_bootstrap_lock(root):
+                if progress:
+                    progress("preparing_config")
                 manifest = load_or_create_manifest(root)
-                if not manifest["initialized"]:
-                    ensure_data_root(root)
-                settings = load_or_create_settings(root, manifest)
                 creating = not manifest["initialized"]
+                if creating:
+                    ensure_data_root(root)
+                settings = None
+                if creating or checked_path(root / "config/settings.json").exists():
+                    settings = load_or_create_settings(root, manifest)
+                if progress:
+                    progress("preparing_database")
                 database_path = root / DATABASE_FILE if creating else require_initialized_database(root)
+                if settings is None:
+                    settings = _restore_settings(root, manifest, database_path)
+                if event_id := settings.get("settings_restore_event_id"):
+                    defaults = ["workspace", "cache", "preview", "volume_quotas", "location_quotas", "workspace_order"]
+                    record_notice(root, "settings_restored", {"path": str(root), "defaults": defaults},
+                                  event_id=event_id, pending=True)
                 database = DatabaseManager(database_path)
                 if creating:
-                    discard_bootstrap_scratch(root / "storage" / "Local" / WORKSPACE_MARKER)
-                database.initialize(manifest["instance_id"], creating=creating)
+                    bootstrap_database(root, database, manifest)
+                else:
+                    database.initialize(manifest["instance_id"], creating=False)
+                if progress:
+                    progress("preparing_storage")
                 service = cls(root, manifest, database, environ, processing_bundle)
                 service.workspaces.ensure_default(manifest, settings)
                 service.workspaces.capture_existing_identities(creating=creating)
                 if validate_default:
-                    service._validate_default_workspace(settings)
+                    service.workspaces.require_default_workspace(settings["workspace"]["default_workspace_id"])
                 if host_temp is not None:
                     service.cache.use_host_temp(host_temp)
-                service.cache.initialize_node_cache()
+                service.cache.initialize_node_cache(creating=creating)
+                if progress:
+                    progress("finalizing")
                 if creating:
-                    write_json_atomically(root / "config/manifest.json", {**manifest, "initialized": True})
+                    record_notice(root, "storage_created", {"path": str(root)},
+                                  event_id=_event_id(manifest, "created"), pending=True)
+                    completed_manifest = {key: value for key, value in manifest.items() if key != "bootstrap_database"}
+                    write_json_atomically(root / "config/manifest.json", {**completed_manifest, "initialized": True})
             if recover_cache and not creating:
                 service.cache.clear_after_session()
             service.node_results.recover()
@@ -140,16 +191,6 @@ class StorageRuntime:
                     service.retain_for_cleanup()
                     exc._astrophoto_unclosed_runtime = service
             raise
-
-    def _validate_default_workspace(self, settings):
-        workspace_id = settings["workspace"]["default_workspace_id"]
-        location = self.workspaces.get(workspace_id)
-        status = self.workspaces.check_status(location, probe_migration=False, inspect_contents=False)["status"]
-        if status not in {"online", "read_only"}:
-            raise StorageError(
-                f"WORKSPACE_{status.upper()}", "Default Workspace location cannot be verified",
-                details={"path": location.root_path, "workspace_id": workspace_id},
-            )
 
     def retain_for_cleanup(self):
         """Keep a failed startup's resources alive and retry cleanup at process exit."""
@@ -276,7 +317,9 @@ class StorageRuntime:
                 settings["cache"]["max_size_gb"] = validate_limit(cache)
             if preview_canvas is not None:
                 settings.setdefault("preview", {})["canvas"] = validate_canvas_preview(preview_canvas)
-            return write_storage_settings(self.root, settings, revision)
+            write_storage_settings(self.root, settings, revision)
+            settings.pop("settings_restore_event_id", None)
+            return settings
 
     def snapshot(self, source):
         database = self.db.health()

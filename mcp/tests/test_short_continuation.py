@@ -40,8 +40,8 @@ def test_handles_bind_to_tool_instance_and_object():
                 await load_page(ctx, handle, tool, target, identity)
         with pytest.raises(ToolError, match='CONTINUATION_MISMATCH'):
             await load_page(ctx, handle, 'library_list', ['host', 'instance'], {}, {'limit': (2, 50)})
-        with pytest.raises(ToolError, match='SESSION_SCOPE_UNAVAILABLE'):
-            await load_page(Context(ctx.fastmcp, transport='streamable-http'), handle, 'library_list', ['host', 'instance'], {})
+        args2, cursor2 = await load_page(Context(ctx.fastmcp, transport='streamable-http'), handle, 'library_list', ['host', 'instance'], {})
+        assert args2 == args and cursor2 == cursor
     asyncio.run(run())
 
 
@@ -72,9 +72,8 @@ def test_all_eight_tool_schemas_use_short_continuation():
 ])
 def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
     import astrophoto_mcp.tools.equipment as equipment
-    import astrophoto_mcp.tools.catalog as catalog
     import astrophoto_mcp.tools.projects as projects
-    from astrophoto_mcp.clients.catalog import CatalogClient
+    from astrophoto_mcp.clients.catalog import CatalogClient, CatalogHTTP
     from astrophoto_mcp.clients.projects import ProjectClient
 
     async def listing(api, kind, query='', archive='active', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None):
@@ -107,24 +106,56 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
             result['project'] = {'id': project_id[0], 'name': 'M31', 'revision': 1}
         return result
 
+    async def project_call(self, method, route, *, params=None, body=None, expected_instance=None):
+        assert method == 'GET' and route == 'projects' and expected_instance == 'instance-1'
+        if 'expected_project_id' in params and params['expected_project_id'] != project_id[0]:
+            raise ToolError('REVISION_CONFLICT: replaced project')
+        after = params.get('after')
+        return {'project': {'id': project_id[0], 'name': 'M31', 'revision': 1},
+                'target': None, 'items': [{'name': 'second' if after else 'first', 'kind': 'folder'}],
+                'next': None if after else '87654321-1234-4123-8123-123456789abc'}
+
     async def find_name(client, name, kind=None, **kwargs):
         return {'id': 'abcdef01-1234-4123-8123-123456789abc', 'name': name, 'revision': 1, 'asset_type': 'subframe_collection', 'frame_type': 'light', 'calibration_state': 'unknown', 'count': 0, 'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None}
 
+    async def catalog_request(self, method, route, *, params=None, **kwargs):
+        assert route == 'calibration_master'
+        after = params.get('after')
+        name = 'second' if after else 'first'
+        ident = '87654321-1234-4123-8123-123456789abc' if after else '12345678-1234-4123-8123-123456789abc'
+        return {'items': [{'name': name, 'id': ident, 'revision': 1, 'asset_type': 'master_frame',
+                           'master_type': 'dark', 'filter_state': 'unknown', 'filter_id': None,
+                           'equipment_train_id': None, 'status': 'unknown', 'warnings': [],
+                           'comparison': {'iso': {'status': 'unknown', 'actual': None, 'expected': None}}}],
+                'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
+                'next': None if after else '87654321-1234-4123-8123-123456789abc'}
+
+    async def request_object(self, method, route, *, body=None, **kwargs):
+        assert route == 'library/named/subframes'
+        after = body.get('after')
+        name = 'second' if after else 'first'
+        ident = '87654321-1234-4123-8123-123456789abc' if after else '12345678-1234-4123-8123-123456789abc'
+        return {'items': [{'id': ident, 'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
+                           'file_name': name, 'file_path': '/data/' + name, 'size_bytes': 1}],
+                'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
+                'next': None if after else '87654321-1234-4123-8123-123456789abc'}
+
+    monkeypatch.setattr(CatalogHTTP, 'catalog_request', catalog_request)
+    monkeypatch.setattr(CatalogHTTP, 'request_object', request_object)
     project_id = ['abcdef01-1234-4123-8123-123456789abc']
     async def project_record(client, name, expected_instance=None):
         assert expected_instance == 'instance-1'
         return {'id': project_id[0], 'name': name, 'revision': 1}
 
-    async def probe(self, url, **kwargs):
-        self.identities[url] = 'instance-1'
-        return True
+    async def probe(url, transport=None, *, session=None):
+        return True, SimpleNamespace(has_library=True, storage_instance_id='instance-1')
 
     monkeypatch.setattr(equipment, 'listing', listing)
     monkeypatch.setattr(CatalogClient, 'page', page)
     monkeypatch.setattr(ProjectClient, 'page', page)
-    monkeypatch.setattr(catalog, 'find_name', find_name)
+    monkeypatch.setattr(ProjectClient, 'call', project_call)
     monkeypatch.setattr(projects, 'project_record', project_record)
-    monkeypatch.setattr('astrophoto_mcp.runtime.continuation.LocalTarget.probe', probe)
+    monkeypatch.setattr('astrophoto_mcp.runtime.continuation.inspect_host', probe)
 
     async def run():
         def unexpected_request(request):

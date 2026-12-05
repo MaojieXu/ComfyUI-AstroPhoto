@@ -21,7 +21,7 @@ def capabilities(*, node_registered: bool, routes_registered: bool, trusted_loca
 
 
 def storage_capabilities(runtime, snapshot, storage) -> dict:
-    reason = snapshot.get("reason")
+    reason = (snapshot.get("error") or {}).get("code")
     if storage is None:
         reason = reason or ("STORAGE_NOT_OPEN" if snapshot["status"] in {"not_open", "opening"} else
                             "STORAGE_UNAVAILABLE")
@@ -61,9 +61,11 @@ def status_payload(runtime) -> dict:
     snapshot, storage = runtime.lifecycle.view()
     active.update(storage_capabilities(runtime, snapshot, storage))
     healthy = snapshot["status"] in {"not_open", "opening"} or active["database"]["available"]
-    if "error" in snapshot:
-        # The public endpoint reports availability. Authorized callers can obtain recovery detail from /storage.
-        snapshot["error"] = {"code": snapshot["reason"], "message": snapshot["reason"]}
+    # The public endpoint reports availability. Authorized callers can obtain detail from /storage.
+    snapshot = {**snapshot, "notices": [], "notice_error": None}
+    if snapshot.get("error") is not None:
+        code = snapshot["error"]["code"]
+        snapshot["error"] = {"code": code, "message": code}
     return {
         "extension": {"id": runtime.config.extension_id, "version": runtime.config.version},
         "api_version": "v1",

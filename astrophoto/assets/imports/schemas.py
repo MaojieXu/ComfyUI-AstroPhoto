@@ -11,6 +11,7 @@ from ...api.contract import CanonicalId, ExpectedRevision, InputModel, OutputMod
 from ...core.errors import StorageError
 from ..catalog.schemas import CalibrationState, CaptureFields, ComparisonItem, FrameType, MasterIds, Name, Notes, OpticalSelection
 from ..library.schemas import AssetProperties
+from ..projects.schemas import LogicalPath
 from . import MAX_FILES
 from .receipts import ImportStatusValue
 
@@ -36,10 +37,11 @@ class VideoImport(NamedImport):
     kind: Literal["video"]
 
 
-class ImageImport(NamedImport):
+class ImageImport(NamedImport, CaptureFields):
     kind: Literal["image_result"]
     asset_type: Literal["image_result"] | MISSING = MISSING
     master_type: None | MISSING = MISSING
+    camera_id: CanonicalId | None | MISSING = MISSING
 
 
 class MasterFields(NamedImport, CaptureFields):
@@ -51,9 +53,11 @@ class OrdinaryMasterImport(MasterFields):
     kind: Literal["image_result"]
     asset_type: Literal["master_frame"]
     master_type: Literal["light", "unknown"] | None | MISSING = MISSING
+    camera_id: CanonicalId | None | MISSING = MISSING
 
 
 class CalibrationFields(MasterFields):
+    bias_calibration_state: CalibrationState | MISSING = MISSING
     master_type: CalibrationType
     camera_id: CanonicalId | None | MISSING = MISSING
 
@@ -108,6 +112,18 @@ class SourceSelection(InputModel):
             raise
 
 
+class ProjectTarget(InputModel):
+    project_id: CanonicalId | None = None
+    project_name: Name | None = None
+    parent_path: LogicalPath = "/"
+
+    @model_validator(mode="after")
+    def selector(self):
+        if (self.project_id is None) == (self.project_name is None):
+            raise ValueError("Choose project_id or project_name")
+        return self
+
+
 class ImportPreview(SourceSelection):
     missing_sources_error: ClassVar[str] = "INVALID_SOURCES"
     workspace_id: CanonicalId | MISSING = MISSING
@@ -115,6 +131,7 @@ class ImportPreview(SourceSelection):
     attributes: AssetProperties | MISSING = MISSING
     allow_duplicate: bool | MISSING = MISSING
     catalog: ImportCatalog | MISSING = MISSING
+    project: ProjectTarget | MISSING = MISSING
 
 
 class ImportSubmission(ImportPreview):
@@ -128,6 +145,7 @@ class CatalogImportSources(SourceSelection):
 
 class AgentCatalogImport(CatalogImportSources):
     catalog: AgentImportCatalog
+    project: ProjectTarget | MISSING = MISSING
 
 
 class TaskPath(InputModel):
@@ -183,6 +201,8 @@ class ImportReceipt(OutputModel):
     catalog_id: CanonicalId | MISSING = MISSING
     catalog_name: str | MISSING = MISSING
     asset_type: Literal["subframe_collection", "master_frame", "image_result", "video"] | MISSING = MISSING
+    project_reference: CanonicalId | MISSING = MISSING
+    project_error: ErrorCode | MISSING = MISSING
 
 
 class ImportStatus(OperationId):

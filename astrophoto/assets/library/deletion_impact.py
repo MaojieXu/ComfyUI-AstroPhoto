@@ -34,5 +34,8 @@ def inspect_deletion(session, kind, ident, member_id=None, *, files):
                   revision=getattr(group, "revision", None), asset_ids=sorted(ids), projects=projects,
                   calibration_bindings=bindings, sources=sources, files=registered_files)
     result["has_associations"] = bool(projects or bindings or sources)
-    result["impact_revision"] = hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    # Deleting another member increments the collection revision but does not change
+    # this member's file or associations. Keep independent confirmations valid.
+    token_data = {key: value for key, value in result.items() if key != "revision"} if member_id else result
+    result["impact_revision"] = hashlib.sha256(json.dumps(token_data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return result

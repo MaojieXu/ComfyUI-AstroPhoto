@@ -8,7 +8,7 @@ ImportStatusValue = Literal["queued", "running", "completed", "partial", "failed
 def classify_status(result):
     phase = result["phase"]
     receipt = result["receipt"]
-    if phase == "completed" and any(receipt.get(key) for key in ("failed", "skipped", "binding_error")):
+    if phase == "completed" and any(receipt.get(key) for key in ("failed", "skipped", "binding_error", "project_error")):
         status = "partial"
     else:
         status = "running" if phase in {"preparing", "importing", "publishing"} else phase

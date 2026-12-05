@@ -56,7 +56,7 @@ def test_single_record_configuration_and_references(runtime):
     assert updated["name"] == "Changed" and updated["other_ids"] == [devices[4]["id"]]
     latest = runtime.optical_trains.update_train(train["id"], PatchTrain(name="Stale"))
     assert latest["other_ids"] == [devices[4]["id"]]
-    runtime.equipment.delete_equipment(devices[4]["id"])
+    runtime.equipment.delete_equipment(devices[4]["id"], runtime.equipment.deletion_impact(devices[4]["id"])["token"])
     assert runtime.optical_trains.get_train(train["id"])["other_ids"] == []
     with pytest.raises(StorageError):
         runtime.optical_trains.create_train(CreateTrain(name="Bad", accessory_id=devices[0]["id"]))
@@ -66,9 +66,10 @@ def test_single_record_configuration_and_references(runtime):
         session.flush()
         session.add(AssetLocation(id=asset_id, asset_id=asset_id,                                   workspace_id=runtime.initial_workspace_id, relative_key="objects/test.fit"))
         runtime.library.finish_import(session, asset_id, {"optical_train_id": train["id"]})
-    runtime.optical_trains.delete_train(train["id"])
+    impact_token = runtime.optical_trains.deletion_impact(train["id"])["token"]
+    runtime.optical_trains.delete_train(train["id"], impact_token)
     with pytest.raises(StorageError, match="TRAIN_NOT_FOUND"):
-        runtime.optical_trains.delete_train(train["id"])
+        runtime.optical_trains.delete_train(train["id"], impact_token)
     assert runtime.optical_trains.list_trains()["items"] == []
     assert runtime.optical_trains.get_train(train["id"])["status"] == "deleted"
     assert runtime.library.get_asset(asset_id)["attributes"]["optical_train_id"] == train["id"]
@@ -117,7 +118,7 @@ def test_persisted_train_member_roles_and_uniqueness_require_recovery(runtime, d
             optical(session, {'equipment_train_id': train['id']})
         assert error.value.code == 'RECOVERY_REQUIRED'
     with pytest.raises(StorageError) as error:
-        runtime.equipment.delete_equipment(camera['id'])
+        runtime.equipment.delete_equipment(camera['id'], runtime.equipment.deletion_impact(camera['id'])["token"])
     assert error.value.code == 'RECOVERY_REQUIRED'
     with runtime.db.session(transaction='read') as session:
         from astrophoto.database.equipment_models import Equipment
@@ -144,7 +145,7 @@ def test_names_are_unique_across_create_rename_and_archive(runtime):
     assert error.value.details == {"fields": {"name": "duplicate"}}
     with pytest.raises(StorageError):
         trains.create_train(CreateTrain(name="GROUP"))
-    trains.delete_train(first_train["id"])
+    trains.delete_train(first_train["id"], trains.deletion_impact(first_train["id"])["token"])
     assert trains.create_train(CreateTrain(name="Group"))["name"] == "Group"
 
 

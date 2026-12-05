@@ -1,7 +1,14 @@
 """Catalog use cases and the transactions that bind their database operations."""
 
+import hashlib
+import json
+
+from sqlalchemy import select
+
 from ...core.errors import StorageError
-from ...database.catalog_models import CATALOG_MODELS, SubframeCollection
+from ...database.catalog_models import CATALOG_MODELS, CalibrationBinding, CalibrationMaster, SubframeCollection
+from ...database.models import StorageIdentity
+from ...equipment.devices import presets
 from ..library.managed_rename import catalog_edit
 from . import planning, queries, selections, writes
 from .rules import (
@@ -12,6 +19,16 @@ from .rules import (
 def list_resources(runtime, kind, filters):
     with runtime.db.session(transaction="read") as session:
         return queries.list_resources(session, kind, filters)
+
+
+def import_calibration_candidates(runtime, request, query):
+    with runtime.db.session(transaction="read") as session:
+        names = request.pop("selected_master_names", None)
+        selected = request.pop("selected_master_ids", [])
+        if names is not None:
+            selected = [queries.master_by_name(session, name).id for name in names]
+        plan = planning.prepare(session, {**request, "kind": "subframe_collection", "name": "candidate"})
+        return queries.calibration_candidates(session, plan["fields"], selected, query)
 
 
 def get_resource(runtime, kind, resource_id, *, detail, bindings):
@@ -31,6 +48,8 @@ def _capture_changes(patch):
 
 def update_collection_capture(session, group, patch):
     changes = _capture_changes(patch)
+    if "binning" in patch:
+        changes["binning_confirmed"] = True
     if "calibration_state" in patch:
         changes["calibration_state"] = patch["calibration_state"]
     if "frame_type" in patch:
@@ -60,12 +79,20 @@ def _master_fields(session, image, previous, purpose, patch):
     source_fields = (*CAPTURE_PROPERTY_NAMES, "source_collection_id")
     config = {"kind": "calibration_master", "name": image.name, "notes": image.notes, "master_type": purpose}
     config.update({field: previous[field] if previous else getattr(image, field) for field in source_fields})
-    config.update({field: patch[field] for field in (*source_fields, "camera_id") if field in patch})
+    config.update({field: patch[field] for field in (*source_fields, "camera_id", "bias_calibration_state") if field in patch})
+    if previous and "bias_calibration_state" not in config:
+        config["bias_calibration_state"] = previous["bias_calibration_state"]
     fields = planning.prepare(session, config)["fields"]
+    fields["binning_confirmed"] = (True if "binning" in patch else
+                                   previous["binning_confirmed"] if previous else image.binning_confirmed)
     if set(patch).intersection(OPTICAL_FIELDS) or not patch.get("source_collection_id"):
         fields.update({key: getattr(image, key) for key in (*OPTICAL_FIELDS, "equipment_snapshot", "filter_snapshot")})
         if previous is None and "camera_id" not in patch:
-            fields["camera_id"], fields["camera_snapshot"] = queries.inherited_camera_binding(session, image.equipment_snapshot)
+            if image.equipment_snapshot is None:
+                fields["camera_id"] = queries.current_camera_id(session, image.camera_id)
+                fields["camera_snapshot"] = image.camera_snapshot
+            else:
+                fields["camera_id"], fields["camera_snapshot"] = queries.inherited_camera_binding(session, image.equipment_snapshot)
     if previous is not None and "camera_id" not in patch:
         fields.update(camera_id=queries.current_camera_id(session, previous["camera_id"]), camera_snapshot=previous["camera_snapshot"])
     return fields
@@ -94,9 +121,11 @@ def _image_capture_changes(session, image, master, patch):
             changes["camera_id"], changes["camera_snapshot"] = queries.camera_binding(session, patch["camera_id"])
     else:
         metadata = queries.image_metadata(session, image.id)
-        if result_type_from_attributes(metadata) != "master_frame" or "camera_id" in patch:
-            raise StorageError("INVALID_REQUEST")
-        purpose = metadata["master_type"]
+        purpose = metadata.get("master_type", "unknown") if metadata else "unknown"
+        if "camera_id" in patch:
+            changes["camera_id"], changes["camera_snapshot"] = queries.camera_binding(session, patch["camera_id"])
+    if "binning" in patch:
+        changes["binning_confirmed"] = True
     if "source_collection_id" in patch:
         changes["source_collection_id"] = _source_id(session, patch["source_collection_id"], purpose)
     return changes
@@ -110,7 +139,7 @@ def _optical_changes(session, row, patch, calibration_master):
     changes = queries.optical(session, values)
     if not train_changed:
         changes.pop("equipment_snapshot")
-    elif calibration_master and "camera_id" not in patch:
+    elif hasattr(row, "camera_id") and "camera_id" not in patch:
         changes["camera_id"], changes["camera_snapshot"] = queries.inherited_camera_binding(session, changes["equipment_snapshot"])
     return changes
 
@@ -136,12 +165,20 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
         update_collection_capture(session, target, patch)
     if set(patch).intersection(OPTICAL_FIELDS):
         changes.update(_optical_changes(session, target, patch, master is not None))
+    if "bias_calibration_state" in patch:
+        if master is None:
+            raise StorageError("INVALID_REQUEST")
+        changes["bias_calibration_state"] = patch["bias_calibration_state"]
     if "notes" in patch:
         changes["notes"] = patch["notes"]
     if new_name is not None and new_name != target.name:
         rename_directories(session, target_kind, target.id, new_name)
         changes["name"] = new_name
     writes.revise_record(target, changes)
+    if hasattr(target, "camera_id") and target.equipment_snapshot is not None:
+        if target.camera_id != queries.current_camera_id(session, target.equipment_snapshot.get("camera_id")):
+            raise StorageError("INVALID_LIBRARY_REFERENCE")
+    collect_capture_preset(session, target)
     if master is not None:
         writes.sync_master_image(image, master)
     if kind == "image_result" or kind == "calibration_master" and "master_type" in patch:
@@ -168,24 +205,100 @@ def list_masters(runtime, group_id):
         return queries.linked_masters(session, group_id)
 
 
-def assign_masters(session, collection_id, master_ids, *, preview=False):
+def binding_token(session, collection, master_ids, action):
+    """Bind confirmation to the visible target, comparison revisions and all current bindings."""
+    selected = [queries.require(session, CalibrationMaster, key) for key in sorted(master_ids)]
+    bound = session.execute(select(CalibrationBinding, CalibrationMaster).join(
+        CalibrationMaster, CalibrationMaster.id == CalibrationBinding.master_id
+    ).where(CalibrationBinding.collection_id == collection.id).order_by(CalibrationMaster.id)).all()
+    state = {"instance_id": session.get(StorageIdentity, 1).instance_id,
+             "collection_id": collection.id, "revision": collection.revision, "action": action,
+             "selected": [(row.id, row.revision, row.type) for row in selected],
+             "bound": [(link.master_id, link.created_at_utc, master.revision, master.type)
+                       for link, master in bound]}
+    return hashlib.sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def verify_binding_token(expected, supplied):
+    if not supplied:
+        raise StorageError("INVALID_REQUEST", details={"field": "confirmation_token", "reason": "required"})
+    if supplied != expected:
+        raise StorageError("REVISION_CONFLICT")
+
+
+def assign_masters(session, collection_id, master_ids, *, preview=False, confirmation_token=None):
     if type(preview) is not bool:
         raise StorageError("INVALID_REQUEST")
     collection = queries.require(session, SubframeCollection, collection_id)
+    token = binding_token(session, collection, master_ids, "bind")
+    if not preview:
+        verify_binding_token(token, confirmation_token)
     rows = queries.comparisons(session, {"fields": data(collection), "master_ids": master_ids})
     if not preview:
         writes.add_bindings(session, collection.id, queries.unbound_ids(session, collection.id, master_ids))
-    return {"items": rows}
+    return {"items": rows, "confirmation_token": token}
 
 
-def assign(runtime, collection_id, master_ids, *, preview):
+def assign(runtime, collection_id, master_ids, *, preview, confirmation_token=None):
     with runtime.db.session(transaction="read" if preview else "write") as session:
-        return assign_masters(session, collection_id, master_ids, preview=preview)
+        return assign_masters(session, collection_id, master_ids, preview=preview, confirmation_token=confirmation_token)
+
+
+def named_binding(runtime, collection_name, master_names, *, preview, confirmation_token=None):
+    with runtime.db.session(transaction="read" if preview else "write") as session:
+        collection = queries.collection_by_name(session, collection_name)
+        master_ids = [queries.master_by_name(session, name).id for name in master_names]
+        result = assign_masters(session, collection.id, master_ids, preview=preview, confirmation_token=confirmation_token)
+        return {**result, "collection_id": collection.id}
+
+
+def batch_bindings(runtime, collection_ids, master_id, action, *, preview, confirmation_tokens=None,
+                   collection_names=None, master_name=None):
+    items = []
+    confirmation_tokens = confirmation_tokens or {}
+    by_name = collection_names is not None
+    for selector in collection_names if by_name else collection_ids:
+        collection_id = None if by_name else selector
+        identity = {"collection_name": selector} if by_name else {}
+        try:
+            with runtime.db.session(transaction="read" if preview else "write") as session:
+                collection = (queries.collection_by_name(session, selector) if by_name
+                              else queries.require(session, SubframeCollection, selector))
+                collection_id = collection.id
+                selected_master_id = queries.master_by_name(session, master_name).id if master_name is not None else master_id
+                if action == "bind":
+                    value = assign_masters(session, collection.id, [selected_master_id], preview=preview,
+                                           confirmation_token=confirmation_tokens.get(selector))
+                    result = {"collection_id": collection.id, **identity, "comparison": value["items"][0],
+                              "confirmation_token": value["confirmation_token"]}
+                else:
+                    token = binding_token(session, collection, [selected_master_id], "unbind")
+                    bound = session.get(CalibrationBinding, (collection.id, selected_master_id)) is not None
+                    if not preview:
+                        verify_binding_token(token, confirmation_tokens.get(selector))
+                        writes.unlink_master(session, collection.id, selected_master_id)
+                    result = {"collection_id": collection.id, **identity, "bound": bound, "confirmation_token": token}
+            items.append(result)
+        except StorageError as exc:
+            items.append({"collection_id": collection_id, **identity, "error": exc.code})
+    return {"items": items}
 
 
 def unbind(runtime, collection_id, master_id):
     with runtime.db.session(transaction="write") as session:
         return writes.unlink_master(session, collection_id, master_id)
+
+
+def collect_capture_preset(session, row):
+    if not hasattr(row, "binning_confirmed"):
+        return
+    camera_id = getattr(row, "camera_id", None)
+    if not hasattr(row, "camera_id"):
+        snapshot = row.equipment_snapshot
+        camera_id = snapshot.get("camera_id") if snapshot else None
+    camera_id = queries.current_camera_id(session, camera_id)
+    if camera_id is not None:
+        presets.collect(session, camera_id, data(row), automatic=True, binning_confirmed=row.binning_confirmed)
 
 
 def publish(session, asset_id, plan, collection_id=None, index=0):
@@ -195,11 +308,12 @@ def publish(session, asset_id, plan, collection_id=None, index=0):
     row = queries.find_resource(session, kind, key)
     if row is None:
         fields = plan["fields"]
-        if kind == "calibration_master":
+        if kind in {"calibration_master", "image_result"}:
             fields = {**fields, "camera_id": queries.current_camera_id(session, fields.get("camera_id"))}
         if (filter_id := fields.get("filter_id")) and not queries.device_exists(session, filter_id):
             fields = {**fields, "filter_id": None, "filter_state": "unknown"}
         row = writes.create_resource(session, kind, key, fields)
+        collect_capture_preset(session, row)
     writes.attach_file(session, asset_id, kind, row, index)
     return row
 
@@ -226,7 +340,9 @@ def finish_bindings(session, row, plan):
     try:
         with session.begin_nested():
             new_ids = queries.unbound_ids(session, row.id, plan["master_ids"])
-            queries.comparisons(session, {"fields": data(row), "master_ids": new_ids})
+            comparisons = queries.comparisons(session, {"fields": data(row), "master_ids": new_ids})
+            if any(item["previous_master_id"] for item in comparisons):
+                raise StorageError("REVISION_CONFLICT")
             writes.add_bindings(session, row.id, new_ids)
     except StorageError as exc:
         return {"code": exc.code, "master_ids": plan["master_ids"], "details": exc.details}

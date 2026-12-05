@@ -1,6 +1,6 @@
 # 开发与验证
 
-本文负责开发环境、工程命令和隔离宿主操作；验证责任由[测试分层](testing.md)定义，发行由[双包发布](publishing.md)定义。环境、脚本或测试入口变化时更新本文。
+本文负责开发环境、工程命令和隔离宿主操作；验证责任由[测试分层](testing.md)定义，发行由[Extension 发行](publishing.md)定义。环境、脚本或测试入口变化时更新本文。
 
 ## 仓库布局
 
@@ -18,9 +18,9 @@
 | `frontend/src/`                                                            | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
 | `frontend/tests/`、`frontend/scripts/`                                     | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查                                                                                 |
 | `js/`、`locales/`                                                          | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译                                                                                             |
-| `mcp/src/astrophoto_mcp/`、`mcp/tests/`                                    | 独立 CLI 与服务工厂，`clients/` HTTP 客户端、`runtime/` 会话和目标、`tools/` 工具及协议测试 |
+| `mcp/src/astrophoto_mcp/`、`mcp/tests/`                                    | 内置 HTTP 服务工厂，`clients/` HTTP 客户端、`runtime/` 会话和目标、`tools/` 工具及协议测试 |
 | `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界                                                                                               |
-| `pyproject.toml`、`scripts/`、`.github/workflows/`                         | 版本源与 uv workspace，发行、安装验证和 Siril 翻译脚本，CI 与发布流程                                                                          |
+| `pyproject.toml`、`scripts/`、`.github/workflows/`                         | 版本源与 uv 项目，发行、安装验证和 Siril 翻译脚本，CI 与发布流程                                                                          |
 | `docs/`、`.agents/`                                                        | 长期文档与开发 Agent 工作资料。Feature、Skill 及历史资料的入口见[仓库指引](../../AGENTS.md)。                                                  |
 
 ## 开发环境与宿主
@@ -33,7 +33,7 @@
 | ComfyUI 宿主 | 隔离 .venv：Python 3.12.16、Torch 2.15.0+cpu、Backend 0.46.0、Frontend 1.59.6 | 真实节点加载、执行、UI 与状态路由   |
 | CI           | Python 3.12，Node 26.13.1                                                     | 支持范围与独立自动验证              |
 
-`.python-version` 指定 3.12，两个发行包的 `requires-python` 均为 `>=3.12,<3.13`。根项目和 MCP workspace member 共用一个 `uv.lock`。在仓库独立 `.venv` 内运行 `uv sync`，禁止向 ComfyUI 的 Python 环境同步工作区依赖。节点单元测试使用 V3 替身，宿主依赖及其原生扩展接口由隔离的 ComfyUI 提供。集成时优先复用目标版本的原生机制。
+`.python-version` 指定 3.12，Extension 的 `requires-python` 为 `>=3.12,<3.13`，根项目使用一个 `uv.lock`。在仓库独立 `.venv` 内运行 `uv sync`，禁止向 ComfyUI 的 Python 环境同步工作区依赖。节点单元测试使用 V3 替身，宿主依赖及其原生扩展接口由隔离的 ComfyUI 提供。集成时优先复用目标版本的原生机制。
 
 ### 开发宿主初始化与启动
 
@@ -53,7 +53,7 @@ uv pip install --python ..\..\.venv -r requirements.txt
 
 在 AstroPhoto 仓库根目录按[安装与日常命令](#安装与日常命令)同步 Python 开发工作区、安装前端依赖并执行 `build`。持续开发前端时，可以在另一个终端从仓库根目录运行 `watch`，等待首次构建完成。
 
-从 AstroPhoto 仓库根目录返回 ComfyUI 宿主根目录，指定独立的数据根并启动。先核对端口与当前运行实例，`8188` 已被占用且无法复用时，改用空闲端口。
+从 AstroPhoto 仓库根目录返回 ComfyUI 宿主根目录，指定独立的数据根并启动。默认使用 `8188`；先核对端口与当前运行实例，端口占用可能是并行开发，按 [AGENTS.md](../../AGENTS.md#验证与交付) 复用或重启目标宿主。只有开发者明确指定其他端口时才切换。
 
 ```powershell
 Set-Location ..\..
@@ -87,25 +87,18 @@ pnpm -C frontend check:proxy  # 用 Chromium 和模拟宿主检查代理前缀�
 
 `test` 先构建再运行 Vitest Chromium。只需执行单项组件测试时，可用 `pnpm -C frontend exec vitest run tests/components/SourceSync.test.ts`，将路径替换为相关测试，避免重复构建。发布或任务要求验证独立构建产物时执行 `build`。Python 节点或后端变更按实际情况重启宿主，重启前核对目标实例。产物就绪后，`check:build` 检查宿主相对路径，`check:proxy` 用 Chromium 检查代理前缀下的资源加载。
 
-开发时 uv 从本地 workspace 解析 MCP，源码 `requirements.txt` 中的 `./mcp` 也从仓库根解析。可在已启动的 ComfyUI 之外单独启动 stdio 服务。修改 MCP 源码后，重启客户端管理的 MCP 进程以加载变更。本机连接和自动发现见 [MCP](../integrations/mcp.md)。
-
-```sh
-uv run astrophoto-mcp --version  # 输出独立 MCP 服务版本
-uv run astrophoto-mcp --comfy-url http://127.0.0.1:8188  # 通过 stdio 启动 MCP，并连接指定 ComfyUI 实例
-```
-
-## 四类验证
+MCP 随 Extension 在宿主中启动，修改 MCP 或宿主代码后按项目规则重启目标宿主。服务地址、连接与验证边界见 [MCP](../integrations/mcp.md)。
 
 ### Unit Tests
 
 ```sh
 uv run pytest tests/nodes tests/backend  # 运行节点与后端单元测试
-uv run --project mcp pytest mcp/tests  # 使用 MCP 项目环境运行 MCP 测试
+uv run pytest -c mcp/pyproject.toml mcp/tests  # 使用根环境运行 MCP 测试（需将 mcp/src 加入 PYTHONPATH）
 ```
 
 节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 LoadImage 委托/NodeOutput，
 使用按 0.45.0 源码签名编写的窄 test double。Core 测试验证路径/配置和导入无写入副作用。
-MCP 测试使用 FastMCP 内存 Client、HTTPX MockTransport 和可选真实 stdio 子进程，覆盖基础诊断、本机业务工具和自动发现。真实 stdio 按本轮授权范围单独执行或排除。
+MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP，覆盖范围以实际测试结果为准；不代表目标客户端已验证。
 
 ### Integration Tests
 
@@ -126,7 +119,7 @@ aiohttp TestServer/TestClient 测试真实 HTTP、原生 RouteTableDef、重复�
 
 日常宿主的准备、启动和数据根设置见[开发宿主初始化与启动](#开发宿主初始化与启动)。以下流程用于需要独立工作区的隔离预览和宿主测试，执行前确认目标实例与数据根。隔离预览使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。当前 ComfyUI 0.46.0 源码和 Python 环境位于系统临时目录下的 `astrophoto-http-host-v046-src/` 与 `astrophoto-http-host-v046-env/`；预览工作区的 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端开发启动时按上述流程启动或复用监听构建，等待构建成功后使用宿主。
 
-验收时分别记录 ComfyUI CLI 和 Desktop 实机结果。CLI 用隔离 Data Root 和回环地址，可验证扩展路由、stdio 连通性和常用端口回退。Desktop 还需启动一个已加载 AstroPhoto 的本机安装实例，核对 Desktop 端口锁记录的 PID、实际监听端口和 MCP 候选地址，并在宿主重启后检查重新发现。只有 Comfy Cloud 配置时，保留 Desktop 本机项的未覆盖状态。
+验收时分别记录目标 ComfyUI 宿主、固定 MCP 端口及客户端结果；检查连接、端口冲突、关闭和恢复。真实宿主与客户端未覆盖的项保留未验证状态。
 
 当前预览将 `ASTROPHOTO_HOME` 指向同一工作区内的 `astrophoto-managed-import/`。新数据根的默认工作区位于 `storage/Local/`，旧测试数据根由开发环境按需重建。
 
@@ -203,16 +196,14 @@ pnpm -C frontend test:host --nodes-2  # 在 nodes 2.0 画布模式运行宿主�
 ```sh
 uv run pytest tests/packaging  # 运行打包与发行边界测试
 uv run python scripts/release.py check  # 检查版本及发布配置一致性
-uv build mcp --no-sources --out-dir dist/mcp  # 构建 MCP wheel 和源码包
 uv run python scripts/release.py registry  # 构建 Comfy Registry 扩展 ZIP
-uv run python scripts/release.py artifacts --registry dist/registry.zip --wheel dist/mcp/astrophoto_mcp-0.0.1-py3-none-any.whl --sdist dist/mcp/astrophoto_mcp-0.0.1.tar.gz  # 校验双包构件及清单
-uv run python scripts/check_install.py dist/mcp/astrophoto_mcp-0.0.1-py3-none-any.whl --version 0.0.1  # 隔离安装 MCP wheel 并验证握手和工具调用
+uv run python scripts/release.py artifacts --registry dist/registry.zip  # 校验 Extension 构件及清单
 ```
 
-先构建前端再生成 Registry ZIP。上述 wheel/sdist 文件名以仓库版本 0.0.1 为例。发版检查和双包清单见[双包发布](publishing.md)。
+先构建前端再生成 Registry ZIP。发版检查见[Extension 发行](publishing.md)。
 
 根 pytest 默认收集 nodes/backend/integration/packaging，真实 host 测试默认 skip；不扫描
-reference 或 MCP 的测试。MCP 有自己的 pytest 配置和 dev 依赖，保留独立入口。
+reference 或 MCP 的测试。MCP 使用自己的 pytest 配置，在根项目环境运行。
 
 ## 现行前端边界
 

@@ -26,7 +26,7 @@ from ..catalog import planning, rules
 from ..catalog import service as catalog_service
 from ..catalog import writes as catalog_writes
 from ..groups.writes import create_group
-from ..imports.intake import PublishedFile, register_file
+from ..imports.intake import PublishedFile, associate_project, register_file
 from ..imports.queries import group_owns_directory
 from ..imports.schemas import ImportCatalog
 from ..library.managed_paths import managed_relative_key
@@ -193,6 +193,7 @@ class DirectImportService:
                 "entries": entries, "group_id": group, "workspaces": workspaces, "attributes": attrs,
                 "settings_revision": manifest.settings_revision, "parallel": manifest.parallel,
                 "expires": now + 1800, "catalog": typed, "catalog_request": catalog_request,
+                "project": manifest.project.model_dump() if "project" in manifest.model_fields_set else None,
             }, now)
         return {"preview_id": preview_id, "file_count": len(files), "failed": 0,
                 "size_bytes": sum(item["size_bytes"] for item in files), "workspaces": workspaces,
@@ -235,7 +236,8 @@ class DirectImportService:
         return {"id": job_id, "group_id": job["group_id"], "phase": phase, "total": job["total"],
                 "copied": counts["copied"], "failed": counts["failed"], "pending": counts["pending"],
                 "entries": sorted(entries, key=lambda entry: entry["index"]),
-                "binding_error": job.get("binding_error")}
+                "binding_error": job.get("binding_error"),
+                **{key: job[key] for key in ("project_reference", "project_error") if key in job}}
 
     def _file(self, job_id, entry_id):
         with self.db.session(transaction="read") as session:
@@ -466,7 +468,10 @@ class DirectImportService:
                 binding_error = None
                 if completed and typed and job.data["group_id"]:
                     binding_error = catalog_service.finish_bindings(session, resource, typed)
-                writes.record_copy(session, job_id, entry_id, copied, completed, binding_error)
+                project_result = None
+                if job.data.get("project") and not ({"project_reference", "project_error"} & job.data.keys()):
+                    project_result = associate_project(session, job.data["project"], typed, group_id or entry_id)
+                writes.record_copy(session, job_id, entry_id, copied, completed, binding_error, project_result)
             self.runtime.capacity.committed(reservation, expected[0])
 
     def _failure(self, job_id, entry_id, code):

@@ -31,5 +31,3 @@ def advance_collection(session, group):
     catalog_writes.touch_dates(session, group.id)
 
 
-def record_source(session, source_id, asset_id):
-    session.add(LibraryRecord(id=source_id, kind="catalog_source", data={"asset_id": asset_id}))

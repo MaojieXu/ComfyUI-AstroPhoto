@@ -47,8 +47,23 @@ def pending_cleanup_count(runtime):
     return len(candidates - existing)
 
 
-def deletion_impact(runtime, kind, ident, member_id=None):
+def named_target(session, selector):
+    from .batch import resolve_in_session
+
+    found = resolve_in_session(session, selector.name, file_name=selector.file_name, file_path=selector.file_path)
+    kind, ident = found["kind"], found["resource"]["id"]
+    member_id = found.get("member", {}).get("id")
+    if selector.expected_id is not None and selector.expected_id != ident:
+        raise StorageError("REVISION_CONFLICT")
+    if selector.expected_member_id is not None and selector.expected_member_id != member_id:
+        raise StorageError("REVISION_CONFLICT")
+    return kind, ident, member_id
+
+
+def deletion_impact(runtime, kind, ident, member_id=None, *, selector=None):
     with runtime.db.session(transaction="read") as session:
+        if selector is not None:
+            kind, ident, member_id = named_target(session, selector)
         target = managed_queries.deletion_target(session, kind, ident, member_id)
         return inspect_deletion(session, *target, files=ManagedDeletion(runtime, None))
 
@@ -59,9 +74,11 @@ def deletion_receipt(ident, impact, files):
             "removed_associations": {key: len(impact[key]) for key in ("projects", "calibration_bindings", "sources")}}
 
 
-def remove_collection(runtime, ident, body):
+def remove_collection(runtime, ident, body, *, selector=None):
     failure = None
     with deletion_session(runtime) as (session, files):
+        if selector is not None and named_target(session, selector) != ("subframe_collection", ident, None):
+            raise StorageError("REVISION_CONFLICT")
         row = catalog_queries.require(session, SubframeCollection, ident)
         if "revision" in body:
             catalog_rules.revision(row, body["revision"])
@@ -90,8 +107,10 @@ def remove_collection(runtime, ident, body):
     return deletion_receipt(row.id, impact, files)
 
 
-def remove_file(runtime, kind, ident, member_id, body):
+def remove_file(runtime, kind, ident, member_id, body, *, selector=None):
     with deletion_session(runtime) as (session, files):
+        if selector is not None and named_target(session, selector) != (kind, ident, member_id):
+            raise StorageError("REVISION_CONFLICT")
         kind, target, member = managed_queries.deletion_target(session, kind, ident, member_id)
         if kind == "subframe_collection" and member is None:
             raise StorageError("INVALID_REQUEST")

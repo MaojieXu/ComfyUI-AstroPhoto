@@ -74,6 +74,7 @@ class RouteSpec:
     path: str
     action: Callable
     status: int = 200
+    status_from_result: Callable | None = None
     _: KW_ONLY
     group: str
     auth: str

@@ -2,28 +2,26 @@
 
 本文负责 MCP 跨边界工具行为、返回、错误及副作用；输入和已声明输出结构见[生成 Schema](README.md)，业务不变量见[领域文档](../../README.md#领域)。工具行为变化时同步实现、消费者、示例、清单及测试。
 
-字段名、类型、默认值和枚举以各分类页的运行时 Schema 为准。以下 HTTP 路径相对于 `/astrophoto/v1`。各分类的自动、显式本机与显式非本机可用条件见[工具参考](README.md)。调用错误使用 MCP 工具错误，常带 AstroPhoto 的业务错误码。显式配置远程地址时只能使用诊断工具。分类披露之后，客户端也可以用已知工具名直接调用。
+字段名、类型、默认值和枚举以运行时 Schema 为准。以下 HTTP 路径相对于 `/astrophoto/v1`。客户端也可以直接调用已知工具；分类披露不是权限控制。
 
 ## 发现与连接
 
-| 工具 | 输入和结果 | 请求链及失败 |
-| --- | --- | --- |
-| `list_tool_categories` | 空参数，返回 `categories`，每项为该服务实际提供的一类工具 | 读取当前工具注册，宿主离线时仍可发现。 |
-| `list_category_tools` | `category`，返回 `category,tools`，工具条目含 Schema、说明及注解 | 类别必须由服务定义；可用集合由当前模式确定。 |
-| `call_tool` | `name,arguments`，返回被调用业务工具的结果 | 使用该工具正常校验与连接规则，未知工具或无效参数以工具错误返回。 |
-| `version` | 空参数，返回 `name,version` | 读取本地 MCP 包版本。 |
-| `connection_status` | 空参数。自动模式返回结构化地址、候选、实例及连接状态。手动模式返回结构化诊断。 | 探测 ComfyUI 和 `GET /status`。没有候选、多个候选、已选实例失联是可读状态。 |
-| `connection_select` | `selection`，返回 `address` | 只在自动模式注册。使用 `connection_status` 返回的短编号选择已发现的实例，编号过期或失效后需重新查询。缺少会话作用域时不提供短编号。 |
+| 工具 | 行为 |
+| --- | --- |
+| `connect(role?)` | 为可可靠关联的连接设置可选名称，返回 `associated,role`；名称不用于认证，未调用不阻止普通操作。 |
+| `list_tool_categories` | 返回当前注册的工具分类。 |
+| `list_category_tools(category)` | 返回分类下的工具、说明和输入 Schema。 |
+| `call_tool(name,arguments)` | 按该业务工具的正常规则执行；未知名称或无效参数返回工具错误。 |
+| `version` | 返回 Extension 单一版本。 |
+| `connection_status` | 诊断启动本服务的宿主与存储状态；目录未就绪时提示打开 AstroPhoto 面板。 |
 
-自动模式向候选地址请求 `GET /astrophoto/v1/status`，响应非 200 时探测 `GET /system_stats` 区分宿主可达与扩展可用；每次请求超时 1 秒。至少一个候选通过扩展验证时 `extension_registered` 为 true，仅目标就绪时 `address` 有值。`connection_state` 为 `ready`、`selection_required`、`selected_instance_unavailable` 或 `no_candidates`；仅宿主可达时以 `reachable` 和空候选识别。
+服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。已关联会话的 role 与活跃操作互相隔离，仅确认 DELETE 成功后移除连接；不可靠断开显示未知。对无法关联的协议请求 `connect` 返回 `associated=false`；普通业务调用可继续；对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../integrations/mcp.md)。
 
-手动模式请求 `GET /system_stats` 和 `GET /object_info/vue-basic`，每次超时 10 秒。节点查询返回 HTTP 200 `{}` 时 `extension_registered` 为 false；HTTP 404/500、连接失败、超时、非法 JSON 或非对象响应返回 MCP 工具错误。手动 HTTP 回环地址还探测扩展状态并以 `astrophoto_loaded` 报告。
-
-[模式与目标测试](../../../mcp/tests/test_target_discovery.py) · [披露测试](../../../mcp/tests/test_disclosure.py)
+[披露测试](../../../mcp/tests/test_disclosure.py)
 
 ## 设备与设备组合
 
-设备摘要含名称、设备类型、产品名、备注、归档状态和时间。组合摘要含名称、备注、状态及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；编号绑定会话、实例和原查询，过期时重新查询。不支持可靠会话作用域时拒绝生成或使用短编号。通常错误包括名称查找不到、名称重名、成员类型无效、已归档对象不能编辑和目标实例变化。
+设备摘要含名称、设备类型、产品名、备注、归档状态和时间。组合摘要含名称、备注、状态及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效、已归档对象不能编辑和目标实例变化。
 名称解析时，详情 ID 和设备类型必须与列表命中项一致；名称在读取期间变化返回 `VERSION_CONFLICT`，不继续操作其他对象。
 设备名称解析自动遍历分页时拒绝重复游标，包括跨多个页面的循环，返回 `INVALID_RESPONSE`。
 设备或组合按名称读取、更新、归档和删除，以及组合成员解析与创建使用同一宿主实例；实例变化时停止后续请求。
@@ -43,19 +41,25 @@ MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的�
 | `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | `POST /equipment`。创建新条目，重名返回校验错误。 |
 | `equipment_update` | `name`、新名称或修改字段，返回更新摘要 | 名称解析后 `PATCH /equipment/{id}`。省略的字段保留，`notes:null` 清除备注。 |
 | `equipment_set_archived` | `name,archived`，返回设备摘要 | 解析后调用设备 `/archive` 或 `/restore`。 |
-| `equipment_delete` | `name`，返回 `name,deleted` | 解析后 `DELETE /equipment/{id}`。现行关系解除，素材中的历史快照保留。 |
+| `equipment_preset_list` | 相机名称 | 查询相机预设。 |
+| `equipment_preset_create` | 相机名称及拍摄参数 | 创建预设；已有匹配时返回 `created:false`。 |
+| `equipment_preset_deletion_impact` | 相机名称及预设 ID | 查询删除影响。 |
+| `equipment_preset_delete` | 相机名称及预设 ID | 查询影响并取得用户确认后删除；素材参数保留。 |
+| `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
+| `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |
 | `optical_train_list` | 查询、归档条件、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
 | `optical_train_get` | `name,include_archived?`，返回组合摘要 | 查找指定名称的现行或归档组合。 |
 | `optical_train_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用 `POST /optical-trains`，允许不完整组合。 |
 | `optical_train_update` | `name`、可选新名称、备注和成员，返回组合摘要 | 解析组合和成员后 `PATCH /optical-trains/{id}`。null 清空单选，空数组清空多选。 |
 | `optical_train_set_archived` | `name,archived`，返回组合摘要 | 解析后调用组合 `/archive` 或 `/restore`。 |
-| `optical_train_delete` | `name`，返回 `name,deleted` | 解析后 `DELETE /optical-trains/{id}`，释放名称，保留历史设备信息。 |
+| `optical_train_deletion_impact` | 名称 | 查询组合删除影响。 |
+| `optical_train_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；释放名称，保留历史设备信息。 |
 
 [名称与成员测试](../../../mcp/tests/test_equipment_names.py) · [HTTP 联调](../../../tests/integration/test_equipment_api.py)
 
 ## 素材、导入和校准
 
-素材摘要含名称、类型、备注及适用的文件、拍摄、设备和滤镜字段。引用子帧组使用一个宿主文件夹路径，复制子帧组可提交多个来源并写入同一目录。分页响应使用 `items,returned,has_more,continue_with`，部分列表带 `total`；短编号绑定原查询上下文，过期时重新查询。不支持可靠会话作用域时拒绝生成或使用短编号。拍摄值由调用者提供。主帧指定来源组时，省略 `capture.binning` 会继承组值，传 null 保存为未知。子帧组和无来源主帧省略时默认 `1`。名称冲突、搜索无匹配、组路径歧义、非法设备关系、当前目标改变会失败。需要重试时先查询素材与作业状态。
+素材摘要含名称、类型、备注及适用的文件、拍摄、设备和滤镜字段。引用子帧组使用一个宿主文件夹路径，复制子帧组可提交多个来源并写入同一目录。分页响应使用 `items,returned,has_more,continue_with`，部分列表带 `total`；续页句柄绑定原查询上下文和目标，过期时重新查询；未协商协议时不提供句柄。拍摄值由调用者提供。主帧指定来源组时，省略 `capture.binning` 会继承组值，传 null 保存为未知。子帧组和无来源主帧省略时默认 `1`。名称冲突、搜索无匹配、组路径歧义、非法设备关系、当前目标改变会失败。需要重试时先查询素材与作业状态。
 
 MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数修订号以及已支持的素材类型；必需字段缺失或类型不符时返回 `INVALID_RESPONSE`。
 子帧组摘要还须包含非负帧数、有效帧类型和校准状态；主帧摘要须包含有效用途，未知用途以 `unknown` 表示。
@@ -66,6 +70,8 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 素材更新在解析素材、来源组和设备名称之前绑定宿主实例；设备分页、详情读取与最终写入都使用同一实例身份。
 素材导入在解析来源组和设备前绑定宿主实例，并在提交时携带同一身份；已受理任务的来源登记与未知结果处理仍按导入回执契约执行。
 素材详情、校准候选、绑定和解除操作在名称解析前绑定实例，关联读取及写入沿用该身份；目标变化时不混合不同实例的数据。
+
+`library_list` 的相机名称由后端解析为当前设备身份，再匹配素材历史快照；设备改名后使用当前名称筛选，旧历史名称不再单独匹配。
 摘要中的拍摄数值必须为有限数字，分箱和读出模式必须为字符串；明确的 null 保留为未知，字段未提供时不虚构数值。
 设备组合和滤镜 ID 为 null 或规范 UUID；滤镜状态为 `selected` 当且仅当当前滤镜 ID 非空。历史滤镜快照可在当前绑定解除后保留。
 按名称查询的列表与后续详情若身份不一致，返回 `INVALID_RESPONSE`；若同一素材的名称或类型在两次请求之间变化，返回 `REVISION_CONFLICT`，不以旧列表值覆盖详情。
@@ -75,12 +81,12 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 素材文件的 `file_path` 由后端按宿主文件系统解析；后端无法给出该路径时，MCP 不以工作区相对路径或其他字段猜测绝对路径。非空 `file_path` 必须是宿主绝对路径，格式错误返回 `INVALID_RESPONSE`；MCP 可以运行在与宿主不同的操作系统，按 Windows 或 POSIX 绝对路径格式识别。文件夹检查返回的 `relative_path` 则始终相对所检查的文件夹，两者不能互换。
 
-导入返回 `IMPORT_SCHEDULING_FAILED` 时，错误中的 `task` 与 `operation_id` 标识已经持久登记的任务，不应直接重复提交。自动发现模式会为该任务保存原宿主身份，以便后续查询；若本地来源登记也失败，错误同时包含 `TASK_ORIGIN_STORAGE_ERROR`，应显式指定原宿主后查询。任务状态与恢复行为见 [HTTP 契约](../http/contracts.md#导入素材记录和文件)。
+导入返回 `IMPORT_SCHEDULING_FAILED` 时，错误中的 `task` 与 `operation_id` 标识已经持久登记的任务，不应直接重复提交。应使用任务号在所属宿主查询。任务状态与恢复行为见 [HTTP 契约](../http/contracts.md#导入素材记录和文件)。
 
 导入已受理但 MCP 本地来源登记失败时，`TASK_ORIGIN_STORAGE_ERROR` 包含已受理任务号；应指定原宿主查询状态后再决定是否重试。
 来源登记发生未预期的内部异常时，MCP 记录诊断并返回 `INTERNAL_ERROR` 与任务号；调度本身已失败时同时保留 `IMPORT_SCHEDULING_FAILED`。
 
-导入或追加的回包中断、受理回执不完整或与请求不符时，MCP 返回 `IMPORT_OUTCOME_UNKNOWN`，附上提交前生成的操作 UUID。自动发现模式保存该 UUID 的原宿主，调用 `library_import_status` 可按 UUID 回查。短任务号与操作 UUID 的前八位必须一致，状态响应必须对应所查询的任务。
+导入或追加的回包中断、受理回执不完整或与请求不符时，MCP 返回 `IMPORT_OUTCOME_UNKNOWN`，附上提交前生成的操作 UUID。调用 `library_import_status` 可按 UUID 回查。短任务号与操作 UUID 的前八位必须一致，状态响应必须对应所查询的任务。
 
 导入状态响应的阶段必须为 `queued`、`preparing`、`importing`、`publishing`、`completed`、`failed` 或 `cancelled`；缺失或其他值返回 `INVALID_RESPONSE`，不会作为任务状态转发。
 已完成导入的回执必须包含非负整数计数 `total`、`processed`、`copied`、`skipped`、`failed`；处理数须等于总数和三种结果计数之和。不完整或矛盾的回执返回 `INVALID_RESPONSE`。
@@ -92,20 +98,26 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
-| `library_list` | 名称、类型、设备、滤镜、校准等筛选及分页，返回素材页 | `GET /catalog/assets` 或对应类型列表。 |
+| `library_list` | 名称、类型、项目、相机、拍摄参数、设备、滤镜、校准和未知字段等筛选及分页，返回素材页 | `GET /catalog/assets` 或对应类型列表。 |
 | `library_get` | 唯一素材 `name`，返回详情，组附校准主帧 | 查询名称、类型详情和适用绑定。 |
 | `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | 解析组后 `GET /catalog/subframe_collection/{id}/files`。 |
 | `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `POST /catalog/source-folder`。只列授权文件名，使用短续读编号翻页。 |
-| `library_import` | 类型、名称、来源路径和可选登记信息，返回 `task,status` | 对应的设备、来源组按名称解析，调用 `POST /library/catalog-import`。复制到受管存储并保留来源文件。非组只接收一个文件。 |
+| `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,status` | 调用 `POST /library/catalog-import`，可指定主帧 Bias 校准状态。复制到受管存储并保留来源文件。非组只接收一个文件。 |
 | `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{task}`。作业已归属某实例时回到该实例查询。 |
 | `library_add_subframes` | `collection_name,source_paths`，返回 `task,status,collection_name` | 解析组后 `POST /catalog/subframe_collection/{id}/files`。保留现有拍摄数据和成员顺序。 |
 | `library_update` | 名称和本次编辑的字段，返回更新摘要 | 解析素材、设备或来源组后 `PATCH /catalog/{resource}/{id}`。受管改名会同步磁盘目录。 |
 | `library_remove` | `name,confirmation?,confirmed?` | 删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |
 | `library_remove_subframe` | `collection_name,file_path?/file_name?,confirmation?,confirmed?` | 指定路径或组内精确唯一文件名；有歧义时需完整路径。删除受管副本并保留外部原件；有关联时须先获得用户明确同意。 |
 | `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及逐字段比较 | 查组并列出相关候选。未知组帧类型返回 `FRAME_TYPE_REQUIRED`。 |
-| `library_bind_calibration` | 组名称和 1–100 个主帧名称，返回组名、主帧比较和绑定结果 | 解析名称后 POST 绑定路径。显示差异及未知值，显式指定的绑定按业务规则提交。 |
-| `library_unbind_calibration` | 组名称和主帧名称，返回组名、主帧名及移除结果 | 查找绑定并 DELETE。主帧及文件继续保留。 |
-| `library_deletion_impact` | `name,file_path?/file_name?` | 查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。不支持可靠会话作用域时拒绝生成或使用短编号。 |
+| `library_bind_calibration` | 组名称和 1–100 个主帧名称 | 先预检比较与替换影响，用户确认后提交绑定。 |
+| `library_unbind_calibration` | 组名称和主帧名称 | 先预检并确认后解除绑定；主帧及文件保留。 |
+| `library_batch_calibration` | 1–100 个组名称、主帧名称及绑定或解除操作 | 先逐项预检，用户确认后提交，返回逐项结果。 |
+| `library_batch_update` | 1–100 个素材名称和更新字段 | 逐项更新并报告成功或失败。 |
+| `library_batch_remove` | 1–100 个素材名称 | 先查询逐项删除影响，用户确认后提交并返回逐项结果。 |
+| `library_batch_remove_subframes` | 组名称和 1–100 个文件名或路径 | 先预检，用户确认后逐项删除并报告结果。 |
+| `library_apply_preset` | 1–100 个素材名称和预设 ID | 对相机匹配的素材应用预设中的已知值，逐项报告结果。 |
+| `library_find_import_calibration` | 拟导入组的帧类型、设备和拍摄参数 | 在创建素材前查询校准候选，支持分页。 |
+| `library_deletion_impact` | `name,file_path?/file_name?` | 查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。新协议确认句柄为随机能力凭据，绑定目标、对象和期限，不代表调用者身份。 |
 
 导入受理后的 `queued` 表示已取得有效任务回执，不表示导入完成。短任务号由持久任务服务解析；任务号不存在返回 `OPERATION_NOT_FOUND`，别名记录损坏、与操作身份不符或对应操作缺失返回 `RECOVERY_REQUIRED`。状态查询中的计数如已出现，必须是非负整数；逐项错误只返回条目序号和错误码，任务错误只返回错误码。完成状态的计数与错误条目须相互一致，畸形回执返回 `INVALID_RESPONSE`。素材摘要一旦出现，其身份、名称和类型须完整有效；尚未产生摘要时可以省略。
 
@@ -135,15 +147,15 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
 | `project_list` | 查询文本、排序、分页，返回项目页 | `GET /catalog/projects`。 |
-| `project_get` | 项目名、可选路径、递归和分页，返回项目、节点、分页或单项素材 | 先按名称定位项目，再按路径查询节点、直接子项或后代。 |
+| `project_get` | 项目名、可选路径、递归和分页，返回项目、节点、分页或单项素材 | 通过项目查询用例按名称与路径读取，并核对分页目标身份。 |
 | `project_create` | `name,notes?`，返回创建的项目摘要 | `POST /catalog/projects`，重名失败。 |
 | `project_update` | 项目名与本次编辑的字段，返回更新摘要 | 名称解析后 PATCH 项目。 |
-| `project_delete` | `project_name`，返回 `status,project_name,path,affected_folders,affected_references` | 名称解析后 DELETE 项目，目录登记和文件保留。 |
+| `project_delete` | 项目名称及确认句柄 | 先查询影响并取得用户确认，再删除项目；目录登记和文件保留。 |
 | `project_create_folders` | 项目名和逻辑路径数组，返回 `project_name,paths,created` | POST 项目文件夹批处理，遇冲突事务回滚。 |
 | `project_add_assets` | 项目名、目标文件夹、素材名称/别名数组，返回逻辑引用 | 解析名称后 POST 项目引用。任一无效时整体回滚。 |
 | `project_update_node` | 项目名、节点路径、新名称或目标父路径，返回更新节点 | 查项目和节点后 PATCH。只更新逻辑树。 |
-| `project_remove_node` | 项目名和非根节点路径，返回删除状态和受影响数量 | 按路径定位后 DELETE 该节点，文件夹的后代引用一起移除。 |
-| `project_impact` | 项目名和可选路径，返回项目、路径、后代文件夹及引用数量 | GET 项目详情的 `view=impact`，只读当前数量。 |
+| `project_remove_node` | 项目名、非根节点路径及确认句柄 | 先查询影响并取得用户确认，再删除节点及其后代引用，素材保留。 |
+| `project_impact` | 项目名和可选路径，返回影响及确认句柄 | GET 项目详情的 `view=impact`，只读当前数量。 |
 
 [项目工具](../../../mcp/src/astrophoto_mcp/tools/projects.py) · [项目链路测试](../../../tests/integration/test_library_mcp.py)
 ## 在线画布

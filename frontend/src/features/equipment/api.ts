@@ -2,7 +2,18 @@ import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
 
 export const kinds = ['camera', 'primary_optics', 'optical_accessory', 'filter', 'other'] as const;
 export type Kind = typeof kinds[number];
-export type DeviceInput = { name: string; product_name: string; notes: string | null };
+export const specificationFields = ['sensor_model', 'pixel_size_um', 'sensor_width_mm', 'sensor_height_mm',
+  'resolution_width_px', 'resolution_height_px', 'sensor_color', 'aperture_mm', 'focal_length_mm',
+  'accessory_type', 'magnification', 'back_focus_mm', 'filter_type', 'center_wavelength_nm', 'bandwidth_nm', 'filter_size'] as const;
+export type DeviceSpecifications = {
+  sensor_model?: string | null; pixel_size_um?: number | null; sensor_width_mm?: number | null;
+  sensor_height_mm?: number | null; resolution_width_px?: number | null; resolution_height_px?: number | null;
+  sensor_color?: 'color' | 'mono' | null; aperture_mm?: number | null; focal_length_mm?: number | null;
+  accessory_type?: string | null; magnification?: number | null; back_focus_mm?: number | null;
+  filter_type?: string | null; center_wavelength_nm?: number | null; bandwidth_nm?: number | null;
+  filter_size?: string | null;
+};
+export type DeviceInput = { name: string; product_name: string; notes: string | null } & DeviceSpecifications;
 export type Device = DeviceInput & {
   id: string; equipment_type: Kind; row_version: number; archived_at_utc: string | null;
   usage_summary?: { train_id: string; name: string }[];
@@ -89,15 +100,22 @@ export async function setEquipmentArchived(device: Device, signal: AbortSignal) 
   return assertDevice(await requestJson(devicePath(device.id) + (device.archived_at_utc ? '/restore' : '/archive'),
     'POST', {}, signal));
 }
-export async function deleteEquipment(device: Device, signal: AbortSignal) {
-  await requestJson(devicePath(device.id), 'DELETE', {}, signal);
+export type DeletionImpact = { token: string; references: Record<string, { name?: string }[]> };
+export async function equipmentDeletionImpact(path: string, signal?: AbortSignal): Promise<DeletionImpact> {
+  const value = await getJson(path + '/deletion-impact', signal);
+  if (!isRecord(value) || typeof value.token !== 'string' || !isRecord(value.references) ||
+    !Object.values(value.references).every(Array.isArray)) throw new ApiError('schema');
+  return value as DeletionImpact;
+}
+export async function deleteEquipment(device: Device, signal: AbortSignal, token: string) {
+  await requestJson(devicePath(device.id), 'DELETE', { token }, signal);
 }
 export async function fetchOpticalTrains(options: Options, signal: AbortSignal) {
   return page(await getJson(`${base}/optical-trains?${query(options)}`, signal), train);
 }
 export async function fetchTrain(key: string, signal: AbortSignal) { return train(await getJson(trainPath(key), signal)); }
-export async function deleteTrain(current: Train, signal: AbortSignal) {
-  await requestJson(trainPath(current.id), 'DELETE', {}, signal);
+export async function deleteTrain(current: Train, signal: AbortSignal, token: string) {
+  await requestJson(trainPath(current.id), 'DELETE', { token }, signal);
 }
 export async function createTrain(draft: Draft, signal: AbortSignal) {
   return train(await requestJson(`${base}/optical-trains`, 'POST', draft, signal));

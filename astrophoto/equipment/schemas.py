@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator
 from pydantic_core import PydanticCustomError
 
-from ..api.contract import CanonicalId, QueryModel
+from ..api.contract import CanonicalId, InputModel, OutputModel, QueryModel
 
 
 EquipmentKind = Literal["camera", "primary_optics", "optical_accessory", "filter", "other"]
@@ -60,3 +60,23 @@ class ListQuery(QueryModel):
             elif not 1 <= len(value) <= 4096:
                 raise ValueError("Invalid sorted page cursor")
         return value
+
+
+class NameLookup(InputModel):
+    name: Name
+    include_archived: bool = False
+
+
+class ArchiveByName(InputModel):
+    name: Name
+    archived: bool
+
+
+class DeleteConfirmation(InputModel):
+    token: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class DeletionImpact(OutputModel):
+    target: dict
+    references: dict
+    token: str

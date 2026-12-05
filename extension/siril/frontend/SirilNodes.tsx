@@ -28,6 +28,7 @@ import {
 } from './api';
 import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
 import { usePreviewFactor } from './previewFactor';
+import { useDisplaySettings } from '../../../frontend/src/features/nodes/preview/sessionSettings';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
 import { Button, Input, Switch } from '../../../frontend/src/shared/designSystem';
 
@@ -165,6 +166,7 @@ const SirilPreview = defineComponent(
         const owner = currentScopes.get(node) ?? previewOwner();
         const expanded = ref(command.id !== 'autostretch');
         const resolutionSetting = usePreviewFactor(node, canvas);
+        const displaySettings = useDisplaySettings(node);
         const inspector = ref(false);
         const refresh = ref(0);
         const manualPreview = command.id === 'autostretch';
@@ -241,7 +243,8 @@ const SirilPreview = defineComponent(
 
         const requestKey = computed(() => {
             const { asset, key, formal } = data.value;
-            return JSON.stringify([asset, key, formal, refresh.value, resolutionSetting.factor.value]);
+            return JSON.stringify([asset, key, formal, refresh.value, resolutionSetting.factor.value,
+                ...(manualPreview ? [displaySettings.factor.value, displaySettings.linked.value] : [])]);
         });
         const runPreview = () => {
             scan();
@@ -284,7 +287,7 @@ const SirilPreview = defineComponent(
                         owner,
                         JSON.parse(key) as SirilParameters,
                         controller.signal,
-                        resolutionSetting.factor.value,
+                        manualPreview ? 1 : resolutionSetting.factor.value,
                         formal || undefined,
                         false,
                         manualPreview ? id => [retained.value, recent].find(entry =>
@@ -297,6 +300,7 @@ const SirilPreview = defineComponent(
                             previewKey.value = nextKey;
                             pending.value = false;
                         } : undefined,
+                        manualPreview ? { display_factor: displaySettings.factor.value, display_linked: displaySettings.linked.value } : undefined,
                     ).then(
                         (result) => {
                             if (controller.signal.aborted) {
@@ -442,9 +446,13 @@ const SirilPreview = defineComponent(
                 <>
                     <NodePreview
                         expanded={expanded.value}
-                        factor={resolutionSetting.factor.value}
+                        factor={manualPreview ? undefined : resolutionSetting.factor.value}
                         factorDisabled={!!(canvas()?.read_only || canvas()?.selectOnly)}
-                        onFactorChange={resolutionSetting.change}
+                        onFactorChange={manualPreview ? undefined : resolutionSetting.change}
+                        displayFactor={manualPreview ? displaySettings.factor.value : undefined}
+                        onDisplayFactorChange={manualPreview ? value => { displaySettings.factor.value = value; } : undefined}
+                        displayLinked={manualPreview ? displaySettings.linked.value : undefined}
+                        onDisplayLinkedChange={manualPreview ? value => { displaySettings.linked.value = value; } : undefined}
                         images={display ?? result}
                         status={status}
                         imageClassName="ap-siril-main"

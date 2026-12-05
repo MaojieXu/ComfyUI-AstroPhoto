@@ -1,12 +1,9 @@
 import asyncio
 import json
-import os
-import sys
 
 import httpx
 import pytest
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 
 from astrophoto_mcp.clients.equipment import EquipmentHTTP
@@ -174,17 +171,6 @@ def test_invalid_or_denied_backend_is_mcp_error(monkeypatch, failure):
     asyncio.run(exercise())
 
 
-def test_opted_in_stdio_lists_read_only_tools():
-    async def exercise():
-        transport = StdioTransport(command=sys.executable, args=["-m", "astrophoto_mcp"], env={
-            **os.environ, "COMFYUI_URL": URL,
-        })
-        async with Client(transport, mode="legacy") as client:
-            assert EXPECTED | {"version", "connection_status"} <= {tool.name for tool in await business_tools(client)}
-            result = await client.call_tool("version", {})
-            assert not result.is_error
-
-    asyncio.run(exercise())
 
 
 def test_validation_reasons_filter_untrusted_fields(monkeypatch):
@@ -209,3 +195,12 @@ def test_validation_reasons_filter_untrusted_fields(monkeypatch):
             assert unsafe_detail not in text
 
     asyncio.run(exercise())
+
+
+def test_preset_response_rejects_wrong_camera_identity():
+    preset = {'id': FILTER_ID, 'camera_id': FILTER_ID, 'exposure_seconds': 30.0, 'iso': None,
+              'gain': None, 'offset': None, 'binning': None, 'readout_mode': None,
+              'temperature_c': None, 'created_at_utc': '2026-01-01T00:00:00Z'}
+    api = EquipmentHTTP(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json={'items': [preset]})))
+    with pytest.raises(ToolError, match='INVALID_RESPONSE'):
+        asyncio.run(api.request('GET', f'equipment/{ID}/presets', 'presets'))

@@ -10,7 +10,11 @@ license = {text = "GNU General Public License v3"}
 requires-python = ">=3.12,<3.13"
 classifiers = []
 dependencies = [
-    "astrophoto-mcp==0.0.1",
+    "fastmcp==4.2.0",
+    "httpx>=0.28,<1",
+    "mcp-types>=2.3,<3",
+    "psutil>=7,<8",
+    "uvicorn>=0.54,<1",
     "pydantic>=2.14,<3",
     "SQLAlchemy>=2,<3",
     "filelock>=3.16,<5",
@@ -32,12 +36,6 @@ dev = [
 
 [tool.uv]
 package = false
-
-[tool.uv.workspace]
-members = ["mcp"]
-
-[tool.uv.sources]
-astrophoto-mcp = { workspace = true }
 
 [project.urls]
 Repository = "https://github.com/MaojieXu/ComfyUI-AstroPhoto"
@@ -63,7 +61,7 @@ testpaths = [
 ]
 markers = ["host: requires a real running ComfyUI host; opt in with COMFYUI_TEST_URL"]
 addopts = "--import-mode=importlib --confcutdir=tests"
-pythonpath = ["."]
+pythonpath = [".", "mcp/src"]
 norecursedirs = ["reference", "frontend", "mcp", ".venv", "dist"]
 
 [tool.mypy]

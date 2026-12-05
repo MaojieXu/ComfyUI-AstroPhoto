@@ -234,7 +234,8 @@ def test_deleting_equipment_unlinks_group_and_preserves_other_members(tmp_path):
         camera = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
         optics = runtime.equipment.create_equipment(CreateDevice(equipment_type="primary_optics", name="Lens", product_name="P"))
         group = runtime.optical_trains.create_train(CreateTrain(name="Group", camera_id=camera["id"], primary_optics_id=optics["id"]))
-        runtime.equipment.delete_equipment(camera["id"])
+        impact = runtime.equipment.deletion_impact(camera["id"])
+        runtime.equipment.delete_equipment(camera["id"], impact["token"])
         result = runtime.optical_trains.get_train(group["id"])
         assert result["camera_id"] is None
         assert result["primary_optics_id"] == optics["id"]

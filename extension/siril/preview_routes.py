@@ -8,7 +8,7 @@ from aiohttp import web
 from ._dependencies import config, errors, fits, locations
 from .commands import command_for
 from .nodes.cropping import crop_frames
-from .schemas import (CommandPreview, CropPreview, ResultPreview, SingleImagePreview,
+from .schemas import (AsinhPreview, AutoStretchPreview, CommandPreview, CropPreview, ResultPreview, SingleImagePreview,
                       command_parameters, parse_request, preview_id)
 
 
@@ -36,10 +36,14 @@ def start_preview(bundle, _service, _runtime, request, body):
     command = command_for(request.match_info["command_id"])
     if not command.fits_preview:
         raise errors.StorageError("PREVIEW_NOT_FOUND")
-    preview = parse_request(CommandPreview, body)
-    if command.name == "autostretch" and preview.formal_id is not None:
+    pilot = command.name == "autostretch"
+    preview = parse_request(AutoStretchPreview if pilot else CommandPreview, body)
+    if pilot and preview.formal_id is not None:
         raise errors.StorageError("INVALID_REQUEST")
     values = command_parameters(preview.parameters, (parameter.name for parameter in command.parameters))
+    if pilot:
+        return bundle.previews.start(preview.owner, preview.asset_id or preview.image_path, values, command=command,
+                                     display_factor=preview.display_factor, display_linked=preview.display_linked)
     return bundle.previews.start(preview.owner, preview.asset_id or preview.image_path, values, preview.formal_id,
                                  command=command, input_factor=preview.input_factor)
 
@@ -78,13 +82,17 @@ def start_single_image_preview(bundle, _service, _runtime, request, body):
     from .nodes.unsharp import unsharp_command
     from .nodes.pixel_limits import limit_command
 
-    preview = parse_request(SingleImagePreview, body)
+    kind = request.match_info["kind"]
+    preview = parse_request(AsinhPreview if kind == "asinh" else SingleImagePreview, body)
 
     def start(values, operation):
+        if kind == "asinh":
+            return bundle.previews.start(preview.owner, preview.image_path, values, display_only=True,
+                                         operation=operation, display_factor=preview.display_factor,
+                                         display_linked=preview.display_linked)
         return bundle.previews.start(preview.owner, preview.image_path, values, display_only=True,
                                      operation=operation, input_factor=preview.input_factor)
 
-    kind = request.match_info["kind"]
     if kind == "linear_match":
         reference = preview.reference_path
         if not isinstance(reference, str) or not reference:

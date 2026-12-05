@@ -2,9 +2,13 @@
 
 from dataclasses import dataclass
 
+from ...core.errors import StorageError
 from ..catalog import rules, service as catalog_service
 from ..groups.writes import link_frame
 from ..library import writes as library_writes
+from ..projects.schemas import AddReferences
+from ..projects import service as project_service
+from ..projects import queries as project_queries
 from .writes import register_collection_directory
 
 
@@ -36,3 +40,25 @@ def register_file(session, library, file: PublishedFile, attributes, *, catalog,
         register_collection_directory(session, file.workspace_id, file.relative_key, resource.id)
     library.finish_import(session, file.id, attributes)
     return resource
+
+
+def associate_project(session, target, catalog, resource_id):
+    """Attempt a project reference without rolling back the imported resource."""
+    kind = catalog["kind"]
+    if kind == "calibration_master":
+        kind = "image_result"
+    body = AddReferences.model_validate({"parent_path": target.get("parent_path", "/"), "assets": [
+        {"kind": kind, "resource_id": resource_id},
+    ]})
+    try:
+        with session.begin_nested():
+            project_id = target.get("project_id")
+            if project_id is None:
+                project = project_queries.by_name(session, rules.name_key(target["project_name"]))
+                if project is None:
+                    raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": target["project_name"]})
+                project_id = project.id
+            result = project_service.add_references_in_session(session, project_id, body)
+        return {"project_reference": result["items"][0]["id"]}
+    except StorageError as exc:
+        return {"project_error": {"code": exc.code}}

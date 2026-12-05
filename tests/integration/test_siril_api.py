@@ -72,6 +72,12 @@ def test_scientific_api_access_source_and_cache(tmp_path):
             invalid = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL,
                                         json={**body, "input_factor": "2"})
             assert (await invalid.json())["error"]["code"] == "INVALID_PREVIEW_RESOLUTION"
+            invalid = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL,
+                                        json={**body, "display_factor": 3})
+            assert (await invalid.json())["error"]["code"] == "INVALID_PREVIEW_RESOLUTION"
+            invalid = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL,
+                                        json={**body, "display_linked": "false"})
+            assert (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
             assert (await client.post(BASE + "/previews/autostretch", headers=LOCAL, json=body)).status == 404
             result = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL, json=body)
             assert result.status == 202
@@ -87,7 +93,8 @@ def test_scientific_api_access_source_and_cache(tmp_path):
             assert image.content_type == "image/png" and (await image.read()).startswith(b"\x89PNG")
             assert (await client.get(path + "/after", headers=LOCAL)).status == 404
             direct_body = {"image_path": str(direct), "owner": str(uuid4()), "parameters": body["parameters"]}
-            direct_response = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL, json=direct_body)
+            direct_response = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL,
+                                                json={**direct_body, "display_factor": 8, "display_linked": False})
             assert direct_response.status == 202
             direct_job = BASE + "/previews/jobs/" + (await direct_response.json())["job_id"]
             for _ in range(100):
@@ -96,6 +103,8 @@ def test_scientific_api_access_source_and_cache(tmp_path):
                     break
                 await asyncio.sleep(.025)
             assert direct_row["before"] and direct_row["error"] == "SIRIL_NOT_CONFIGURED"
+            assert (direct_row["display_factor"], direct_row["display_linked"]) == (8, False)
+            assert (direct_row["width"], direct_row["height"]) == (1, 1)
             assert (await client.get(direct_job + "/before", headers=LOCAL)).status == 200
             sample.unlink()
             lost = await client.get(path + "/before", headers=LOCAL)
@@ -116,6 +125,7 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatc
         plugin = extension.module.AstroPhotoExtension()
         await plugin.on_load()
         plugin.runtime.lifecycle.open()
+        await asyncio.to_thread(plugin.runtime.lifecycle.wait)
         plugin.runtime.trusted_local = True
         drawing, source, folder, collection, extract, collect_result = await plugin.get_node_list()
         extension.registry["vue-basic"] = drawing
@@ -263,6 +273,7 @@ def test_autostretch_v3_shares_full_size_result_with_collection_and_export(exten
         await plugin.on_load()
         plugin.runtime.trusted_local = True
         plugin.runtime.lifecycle.open()
+        await asyncio.to_thread(plugin.runtime.lifecycle.wait)
         plugin.processing_bundle.software.save(cli)
         nodes = {node.define_schema().node_id: node for node in await plugin.get_node_list()}
         stretch = nodes["AstroPhotoSirilAutoStretch"]

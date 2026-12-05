@@ -25,6 +25,10 @@
 .astrophoto-ui .ap-assets-toolbar > :is(button, .ap-comfy-select) { max-width: 100%; }
 .astrophoto-ui .ap-assets-toolbar > .ap-comfy-select { flex: 1 1 125px; }
 .astrophoto-ui .ap-assets-toolbar + .ap-search-field { margin: 5px 0; }
+.astrophoto-ui .ap-batch-panel { display: grid; gap: 8px; padding: 8px; border: 1px solid var(--ap-border); border-radius: 6px; background: var(--ap-surface); }
+.astrophoto-ui .ap-batch-toolbar { align-items: center; }
+.astrophoto-ui .ap-batch-toolbar strong { flex: 1 1 100%; }
+.astrophoto-ui .ap-batch-panel > ul { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-assets-search-row { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 5px 0; background: var(--ap-bg); }
 .astrophoto-ui .ap-assets-search-row .ap-search-field { flex: 1 1 110px; min-width: min(110px, 100%); }
 .astrophoto-ui .ap-assets-search-row .ap-assets-calibration-button { flex: 0 0 auto; white-space: nowrap; }

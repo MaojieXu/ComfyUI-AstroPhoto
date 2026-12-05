@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Wire formats for catalog resources, subframes and calibration bindings."""
 
 from typing import Annotated, Literal
@@ -10,6 +12,7 @@ from pydantic import (
 from ...api.contract import CanonicalId, ExpectedRevision, HostPath, IdPath, InputModel, OutputModel, QueryModel
 from ..library.schemas import AssetRecord, NonNegative, Notes, Number, Text
 from ..pagination import PageLimit, SortOrder
+from .rules import name_key
 
 
 Resource = Literal["subframe_collection", "video", "image_result", "calibration_master"]
@@ -49,8 +52,13 @@ class CatalogQuery(QueryModel):
     q: str | None = None
     exact_name: str | None = None
     sort: SortOrder | None = None
-    asset_type: Literal["master_frame", "image_result", ""] | None = None
+    asset_type: Literal["subframe_collection", "video", "master_frame", "image_result", ""] | None = None
     collection: CursorFilter = None
+    collection_name: str | None = None
+    expected_collection_id: CursorFilter = None
+    project_id: CursorFilter = None
+    project_name: str | None = None
+    unknown: str | None = None
     frame_type: str | None = None
     master_type: str | None = None
     calibration_state: str | None = None
@@ -64,12 +72,19 @@ class CatalogQuery(QueryModel):
     equipment: str | None = None
     filter: str | None = None
     camera: str | None = None
+    camera_id: CursorFilter = None
 
     @model_validator(mode="before")
     @classmethod
     def reject_obsolete_filters(cls, values):
         if "type" in values or "result_type" in values:
             raise ValueError("Select catalog records with asset_type")
+        if values.get("project_id") and values.get("project_name"):
+            raise ValueError("Choose project_id or project_name")
+        allowed = {"frame_type", "master_type", "calibration_state", "exposure_seconds", "iso", "gain", "offset",
+                   "temperature_c", "binning", "readout_mode", "equipment", "filter", "camera"}
+        if values.get("unknown") and any(part not in allowed for part in values["unknown"].split(",")):
+            raise ValueError("Unknown filter field")
         return values
 
 
@@ -85,6 +100,11 @@ class DirectoryQuery(QueryModel):
 
 class DirectoryRequest(InputModel):
     path: HostPath
+
+
+class CandidateQuery(QueryModel):
+    after: CursorFilter = None
+    limit: PageLimit = 100
 
 
 class MembersQuery(QueryModel):
@@ -130,6 +150,7 @@ class ImagePatch(VideoPatch, CaptureFields):
     """Fields accepted for an image result or calibration master."""
 
     master_type: FrameType | None = None
+    bias_calibration_state: CalibrationState | MISSING = MISSING
     camera_id: CanonicalId | None = None
     source_collection_id: CanonicalId | None = None
     source_collection_name: Name | None | MISSING = MISSING
@@ -164,9 +185,69 @@ MasterIds = Annotated[
 ]
 
 
+def _unique_names(values):
+    if len({name_key(value) for value in values}) != len(values):
+        raise ValueError("Names must be unique")
+    return values
+
+
+Names = Annotated[list[Name], Field(min_length=1, max_length=1000), AfterValidator(_unique_names)]
+
+
+class CalibrationCandidates(OpticalSelection, CaptureFields):
+    frame_type: FrameType = "unknown"
+    selected_master_ids: MasterIds = Field(default_factory=list)
+    selected_master_names: Names | None = None
+
+    @model_validator(mode="after")
+    def one_master_selector(self):
+        if self.selected_master_names is not None and "selected_master_ids" in self.model_fields_set:
+            raise ValueError("Provide only one selected master selector")
+        return self
+
+
 class BindMasters(InputModel):
     master_ids: MasterIds
     preview: StrictBool = False
+    confirmation_token: str | None = None
+
+
+class NamedBinding(InputModel):
+    collection_name: Name
+    master_names: Names
+    preview: StrictBool = False
+    confirmation_token: str | None = None
+
+
+class BatchBinding(InputModel):
+    collection_ids: MasterIds | None = None
+    collection_names: Names | None = None
+    master_id: CanonicalId | None = None
+    master_name: Name | None = None
+    action: Literal["bind", "unbind"]
+    preview: StrictBool = False
+    confirmation_tokens: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def one_selector(self):
+        if (self.collection_ids is None) == (self.collection_names is None) or self.collection_ids == []:
+            raise ValueError("Provide exactly one nonempty collection selector")
+        if (self.master_id is None) == (self.master_name is None):
+            raise ValueError("Provide exactly one master selector")
+        return self
+
+
+class BatchBindingItem(OutputModel):
+    collection_id: CanonicalId | None = None
+    collection_name: Name | None = None
+    comparison: ComparisonItem | None = None
+    bound: bool | None = None
+    error: str | None = None
+    confirmation_token: str | None = None
+
+
+class BatchBindingResult(OutputModel):
+    items: list[BatchBindingItem]
 
 
 class ComparisonField(OutputModel):
@@ -179,10 +260,16 @@ class ComparisonItem(OutputModel):
     id: CanonicalId
     name: str
     fields: dict[str, ComparisonField]
+    previous_master_id: str | None = None
+    previous_master_name: str | None = None
+    bias_exposure_seconds: float | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class Comparisons(OutputModel):
     items: list[ComparisonItem]
+    confirmation_token: str
+    collection_id: CanonicalId | None = None
 
 
 class NamedFiles(OutputModel):
@@ -222,6 +309,22 @@ class DeviceSnapshot(OutputModel):
     product_name: str
     notes: str | None = None
     archived_at_utc: str | None = None
+    sensor_model: str | None = None
+    pixel_size_um: float | None = None
+    sensor_width_mm: float | None = None
+    sensor_height_mm: float | None = None
+    resolution_width_px: int | None = None
+    resolution_height_px: int | None = None
+    sensor_color: str | None = None
+    aperture_mm: float | None = None
+    focal_length_mm: float | None = None
+    accessory_type: str | None = None
+    magnification: float | None = None
+    back_focus_mm: float | None = None
+    filter_type: str | None = None
+    center_wavelength_nm: float | None = None
+    bandwidth_nm: float | None = None
+    filter_size: str | None = None
     row_version: int
     created_at_utc: str
     updated_at_utc: str
@@ -287,9 +390,11 @@ class VideoRecord(FileRecord):
     asset_type: Literal["video"]
 
 
-class ImageRecord(FileRecord):
+class ImageRecord(FileRecord, RecordedCapture):
     asset_type: Literal["image_result"]
     master_type: None
+    camera_id: str | None = None
+    camera_snapshot: DeviceSnapshot | None = None
 
 
 class MasterRecord(FileRecord, RecordedCapture):
@@ -299,6 +404,8 @@ class MasterRecord(FileRecord, RecordedCapture):
     source_collection_name: str | None = None
     camera_id: str | None = None
     camera_snapshot: DeviceSnapshot | None = None
+    bias_calibration_state: CalibrationState = "unknown"
+    warnings: list[str] = Field(default_factory=list)
     comparison: dict[str, ComparisonField] | None = None
     status: Literal["match", "difference", "unknown"] | None = None
 
@@ -307,6 +414,7 @@ CatalogResource = Annotated[CollectionRecord | VideoRecord | ImageRecord | Maste
 
 
 class CatalogPage(OutputModel):
+    collection_id: CanonicalId | None = None
     items: list[CatalogResource]
     next: str | None
     total: int

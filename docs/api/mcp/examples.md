@@ -1,5 +1,69 @@
 # MCP 隔离调用示例
 
+## 设备、素材和校准补充示例
+
+以下删除操作先预检，确认后使用返回的确认句柄与 `confirmed: true` 再次调用。预设 ID 使用隔离实例的实际 ID。
+
+### equipment-preset-list
+```json
+{"camera":"Demo Camera"}
+```
+
+### equipment-deletion-impact
+```json
+{"name":"Demo Camera"}
+```
+
+### equipment-preset-deletion-impact
+```json
+{"camera":"Demo Camera","preset_id":"12345678-1234-1234-1234-123456789abc"}
+```
+
+### equipment-preset-create
+```json
+{"camera":"Demo Camera","parameters":{"gain":100}}
+```
+
+### equipment-preset-delete
+```json
+{"camera":"Demo Camera","preset_id":"12345678-1234-1234-1234-123456789abc"}
+```
+
+### optical-train-deletion-impact
+```json
+{"name":"Demo Train"}
+```
+
+### library-batch-update
+```json
+{"names":["Demo Light"],"notes":"Test"}
+```
+
+### library-apply-preset
+```json
+{"names":["Demo Light"],"preset_id":"12345678-1234-1234-1234-123456789abc"}
+```
+
+### library-batch-remove-subframes
+```json
+{"collection_name":"Demo Light","files":["frame.fit"]}
+```
+
+### library-batch-remove
+```json
+{"names":["Demo Light"]}
+```
+
+### library-find-import-calibration
+```json
+{"frame_type":"light"}
+```
+
+### library-batch-calibration
+```json
+{"collection_names":["Demo Light"],"master_name":"Demo Dark","action":"bind"}
+```
+
 本文仅提供调用示例，不定义工具行为；参数或结果语义变化时与[工具契约](contracts.md)一起更新。
 
 每个小节只演示一个工具。示例均为示意，自动检查入参符合运行时 Schema。使用新的临时 Data Root 和专门生成的测试文件，将 `C:/astrophoto-demo/inputs` 替换为宿主上的隔离来源目录，实例地址和任务 ID 也使用本次运行实际取得的值。写入和删除只针对该隔离实例。
@@ -42,18 +106,18 @@
 
 ### connection-status
 
-使用隔离 MCP 服务。查看当前连接状态，自动模式下也检查候选。
+使用隔离 MCP 服务。查看所属宿主和数据目录状态。
 
 ```json
 {}
 ```
 
-### connection-select
+### connect
 
-只在自动模式下使用。将编号替换为同一会话 `connection_status` 返回的实例编号，再核对已选实例。
+可选地为当前 Agent 连接设置显示名称；无法可靠关联时返回未关联。
 
 ```json
-{"selection":"A1B2C3D4"}
+{"role":"Demo Agent"}
 ```
 
 ## 设备和设备组合

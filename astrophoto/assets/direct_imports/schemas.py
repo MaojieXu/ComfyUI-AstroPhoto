@@ -12,7 +12,7 @@ from ...core.errors import StorageError
 from ...storage.import_planner import validate_import_filename
 from ..catalog.schemas import ComparisonItem
 from ..imports import MAX_FILES
-from ..imports.schemas import IdempotencyKey, ImportCatalog
+from ..imports.schemas import IdempotencyKey, ImportCatalog, ProjectTarget
 from ..library.schemas import AssetProperties
 
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -34,6 +34,7 @@ class PreviewRequest(InputModel):
     parallel: StrictBool = False
     workspace_ids: Annotated[list[CanonicalId], Field(min_length=1, json_schema_extra={"uniqueItems": True})] | None = None
     catalog: ImportCatalog | MISSING = MISSING
+    project: ProjectTarget | MISSING = MISSING
 
     @model_validator(mode="wrap")
     @classmethod
@@ -55,6 +56,8 @@ class PreviewRequest(InputModel):
         if {"catalog", "attributes"} <= self.model_fields_set:
             raise StorageError("INVALID_REQUEST")
         if self.workspace_ids is not None and not self.parallel:
+            raise StorageError("INVALID_REQUEST")
+        if "project" in self.model_fields_set and "catalog" not in self.model_fields_set:
             raise StorageError("INVALID_REQUEST")
         return self
 
@@ -116,6 +119,8 @@ class JobResponse(OutputModel):
     pending: int
     entries: list[JobEntry]
     binding_error: BindingError | None
+    project_reference: CanonicalId | MISSING = MISSING
+    project_error: dict[str, str] | MISSING = MISSING
 
 
 class FileReceipt(OutputModel):

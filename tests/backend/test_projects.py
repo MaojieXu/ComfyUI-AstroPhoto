@@ -4,9 +4,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from astrophoto.assets.projects import schemas, service, tree
+from astrophoto.assets.projects import routes, schemas, service, tree
 from astrophoto.core.errors import StorageError
-from astrophoto.database.catalog_models import Project, ProjectNode, SubframeCollection
+from astrophoto.database.catalog_models import AssetName, Project, ProjectNode, SubframeCollection
 from astrophoto.database.manager import DatabaseManager
 from astrophoto.database.models import Asset
 
@@ -44,7 +44,8 @@ def test_project_delete_removes_tree_without_deleting_asset(runtime):
         session.add(Asset(id=asset_id, name="original.fit", size_bytes=8, mtime_ns=0))
         session.add(ProjectNode(id=str(uuid4()), project_id=project_id, name="original", name_key="original",
                                 kind="image_result", resource_id=asset_id))
-    result = service.remove(runtime, project_id)
+    impact = service.read_project(runtime, project_id, schemas.ProjectViewQuery(path="/", view="impact"))
+    result = service.remove(runtime, project_id, expected_impact=impact["impact_token"])
     assert result["deleted"] and result["affected_references"] == 1
     with runtime.db.session(transaction="read") as session:
         assert session.get(Project, project_id) is None
@@ -61,7 +62,8 @@ def test_project_can_delete_tree_deeper_than_sqlite_cascade_limit(runtime):
             session.add(ProjectNode(id=node_id, parent_id=parent_id, project_id=project_id,
                                     name="x", name_key="x", kind="folder"))
             parent_id = node_id
-    assert service.remove(runtime, project_id)["deleted"]
+    impact = service.read_project(runtime, project_id, schemas.ProjectViewQuery(path="/", view="impact"))
+    assert service.remove(runtime, project_id, expected_impact=impact["impact_token"])["deleted"]
     with runtime.db.session(transaction="read") as session:
         assert session.get(Project, project_id) is None
         assert session.get(ProjectNode, parent_id) is None
@@ -78,6 +80,44 @@ def test_project_batch_reference_domain_operation_rolls_back_on_missing_resource
         service.add_references(runtime, project_id, batch)
     with runtime.db.session(transaction="read") as session:
         assert not session.scalars(select(ProjectNode).where(ProjectNode.project_id == project_id)).all()
+
+
+def test_references_are_unique_per_folder_and_names_resolve_in_transaction(runtime):
+    project_id = create_project(runtime)["id"]
+    asset_id = create_collection(runtime)
+    with runtime.db.session(transaction="write") as session:
+        session.add(AssetName(name_key="lights", resource_id=asset_id))
+    folder(runtime, project_id, "A")
+    folder(runtime, project_id, "B")
+    for path in ("/", "/A", "/B"):
+        service.add_references(runtime, project_id, schemas.AddReferences(
+            parent_path=path, assets=[{"resource_name": "Lights"}]))
+    with pytest.raises(StorageError, match="REVISION_CONFLICT"):
+        service.add_references(runtime, project_id, schemas.AddReferences(
+            parent_path="/A", assets=[{"resource_name": "Lights", "name": "Other"}]))
+
+
+def test_impact_and_pagination_bind_target_identity(runtime):
+    project = create_project(runtime)
+    node = folder(runtime, project["id"], "A")
+    query = schemas.ProjectViewQuery(path="/A", view="children", expected_project_id=project["id"])
+    assert service.read_project(runtime, project["id"], query)["target"]["id"] == node["id"]
+    impact = service.read_project(runtime, project["id"], schemas.ProjectViewQuery(path="/A", view="impact"))
+    folder(runtime, project["id"], "B", parent_id=node["id"])
+    with pytest.raises(StorageError, match="REVISION_CONFLICT"):
+        service.remove(runtime, project["id"], node["id"], impact["impact_token"])
+    with pytest.raises(StorageError, match="REVISION_CONFLICT"):
+        service.read_project(runtime, project["id"], schemas.ProjectViewQuery(
+            path="/A", view="children", expected_node_id=str(uuid4())))
+
+
+def test_project_read_views_serialize_on_public_route(runtime):
+    project_id = create_project(runtime)["id"]
+    folder(runtime, project_id, "A")
+    route = next(item for item in routes.routes() if item.method == "GET" and item.path.endswith("/{id}"))
+    for view in ("children", "descendants", "impact"):
+        result = service.read_project(runtime, project_id, schemas.ProjectViewQuery(path="/A", view=view))
+        assert route.serialize(result) == result
 
 
 def test_project_domain_checks_node_ownership_before_revision_or_delete(runtime):

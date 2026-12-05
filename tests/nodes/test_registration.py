@@ -153,6 +153,10 @@ def test_v3_registration_and_definition(extension):
     assert len(rows) == len(generated)
     assert {row["node_id"] for row in rows} == generated
     definitions = {node_id: by_id[node_id].define_schema() for node_id in generated}
+    for node_id in ("AstroPhotoSirilAutoStretch", "AstroPhotoSiril_asinh"):
+        assert by_id[node_id].astrophoto_preview.trigger == "parameter_change"
+        assert definitions[node_id].hidden == ["UNIQUE_ID"]
+        assert definitions[node_id].is_output_node
     expected = json.loads((extension.root / "tests/nodes/siril_schema.json").read_text(encoding="utf-8"))
     for node_id, schema in definitions.items():
         actual = {

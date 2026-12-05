@@ -69,6 +69,10 @@ def unlink_master(session, collection_id, master_id):
 
 def add_bindings(session, collection_id, new_masters):
     for key in new_masters:
+        master = session.get(CalibrationMaster, key)
+        same_type = select(CalibrationMaster.id).where(CalibrationMaster.type == master.type, CalibrationMaster.id != key)
+        session.execute(delete(CalibrationBinding).where(
+            CalibrationBinding.collection_id == collection_id, CalibrationBinding.master_id.in_(same_type)))
         session.add(CalibrationBinding(collection_id=collection_id, master_id=key, created_at_utc=now()))
     if new_masters:
         touch_dates(session, collection_id)
@@ -109,7 +113,7 @@ def revise_record(row, values):
 def remove_master_role(session, image, master):
     remove_master_bindings(session, [master.id])
     image.revision = master.revision
-    for key in (*CAPTURE_PROPERTY_NAMES, "source_collection_id"):
+    for key in (*CAPTURE_PROPERTY_NAMES, "binning_confirmed", "camera_id", "camera_snapshot", "source_collection_id"):
         setattr(image, key, getattr(master, key))
     session.delete(master)
     session.flush()
@@ -122,6 +126,7 @@ def add_master_role(session, image, fields):
     session.flush()
     for key in (*CAPTURE_PROPERTY_NAMES, "source_collection_id"):
         setattr(image, key, None)
+    image.binning_confirmed = False
     return master
 
 
@@ -133,7 +138,7 @@ def record_master_type(session, image_id, master_type):
 
 
 def sync_master_image(image, master):
-    for field in ("name", "notes", *OPTICAL_FIELDS, "equipment_snapshot", "filter_snapshot"):
+    for field in ("name", "notes", *OPTICAL_FIELDS, "equipment_snapshot", "filter_snapshot", "camera_id", "camera_snapshot"):
         setattr(image, field, getattr(master, field))
     image.revision += 1
 
@@ -154,7 +159,8 @@ def attach_file(session, asset_id, kind, row, index):
     if kind == "calibration_master" and session.get(ImageResult, row.id) is None:
         session.add(ImageResult(id=row.id, name=row.name, notes=row.notes, equipment_train_id=row.equipment_train_id,
                                 equipment_snapshot=row.equipment_snapshot, filter_state=row.filter_state,
-                                filter_id=row.filter_id, filter_snapshot=row.filter_snapshot))
+                                filter_id=row.filter_id, filter_snapshot=row.filter_snapshot,
+                                camera_id=row.camera_id, camera_snapshot=row.camera_snapshot))
         session.flush()
     elif kind == "subframe_collection":
         session.add(Subframe(id=asset_id, collection_id=row.id, frame_index=index))
@@ -168,6 +174,7 @@ def touch_collection(session, row):
 
 def detach_equipment(session, equipment_id):
     """Clear live references when a device is deleted, retaining the capture-time snapshots."""
-    session.execute(update(CalibrationMaster).where(CalibrationMaster.camera_id == equipment_id).values(camera_id=None))
+    for model in (CalibrationMaster, ImageResult):
+        session.execute(update(model).where(model.camera_id == equipment_id).values(camera_id=None))
     for model in (CalibrationMaster, ImageResult, SubframeCollection, Video):
         session.execute(update(model).where(model.filter_id == equipment_id).values(filter_id=None, filter_state="unknown"))

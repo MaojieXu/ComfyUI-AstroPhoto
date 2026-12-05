@@ -21,4 +21,4 @@ AstroPhoto 的浏览器前端使用宿主提供的 HTTP 接口，外部 Agent �
 .\.venv\Scripts\python.exe -m pytest tests/packaging/test_api_inventory.py tests/packaging/test_document_navigation.py -q
 ```
 
-提取器在进程内注册标准 Siril Bundle 的路由并读取各 MCP 连接模式的工具目录。提取过程仅需要项目环境。漂移测试分别核对基础及挂载 Siril 后的实际注册表、运行时模型产生的 JSON Schema、生成页和 MCP 声明。路由匹配顺序、授权、请求错误及数据库与文件副作用由真实 HTTP 请求用例验证。
+提取器在进程内注册标准 Siril Bundle 的路由并读取本机 MCP 服务的工具目录。提取过程仅需要项目环境。漂移测试分别核对基础及挂载 Siril 后的实际注册表、运行时模型产生的 JSON Schema、生成页和 MCP 声明。路由匹配顺序、授权、请求错误及数据库与文件副作用由真实 HTTP 请求用例验证。

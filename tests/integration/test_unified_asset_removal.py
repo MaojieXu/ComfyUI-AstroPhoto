@@ -1,12 +1,12 @@
 """Regression contract for asset removal through the public MCP surface."""
 
 import asyncio
-import sys
+import socket
 from uuid import uuid4
 
 import pytest
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
+import uvicorn
 
 from astrophoto.assets.library import writes as library_writes
 from astrophoto_mcp.server import create_server
@@ -69,8 +69,8 @@ def test_domain_deletion_enforces_impact_confirmation_without_http(tmp_path):
     asyncio.run(exercise())
 
 
-def test_confirmation_across_modern_stdio_calls(tmp_path):
-    source = tmp_path / "stdio.fit"
+def test_confirmation_across_modern_http_calls(tmp_path):
+    source = tmp_path / "http.fit"
     source.write_bytes(b"original")
 
     async def exercise():
@@ -83,19 +83,33 @@ def test_confirmation_across_modern_stdio_calls(tmp_path):
             await request(client, "POST", "/catalog/projects/" + project["id"] + "/references", 201, {
                 "parent_path": "/", "assets": [{"kind": "image_result", "resource_id": row["id"]}],
             })
-            transport = StdioTransport(command=sys.executable, args=[
-                "-m", "astrophoto_mcp", "--comfy-url", f"http://127.0.0.1:{client.server.port}",
-            ])
-            async with Client(transport) as agent:
-                impact = (await agent.call_tool("call_tool", {
-                    "name": "library_deletion_impact", "arguments": {"name": "Target"},
-                })).data
-                result = (await agent.call_tool("call_tool", {
-                    "name": "library_remove", "arguments": {
-                        "name": "Target", "confirmation": impact["confirmation"], "confirmed": True,
-                    },
-                })).data
-                assert result["removed"]
+            mcp = create_server(f"http://127.0.0.1:{client.server.port}")
+            sock = socket.socket()
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            port = sock.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(mcp.http_app(path="/mcp"), log_level="error"))
+            task = asyncio.create_task(server.serve(sockets=[sock]))
+            try:
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise AssertionError("MCP HTTP server failed to start")
+                    await asyncio.sleep(.01)
+                async with Client(f"http://127.0.0.1:{port}/mcp") as agent:
+                    impact = (await agent.call_tool("call_tool", {
+                        "name": "library_deletion_impact", "arguments": {"name": "Target"},
+                    })).data
+                    result = (await agent.call_tool("call_tool", {
+                        "name": "library_remove", "arguments": {
+                            "name": "Target", "confirmation": impact["confirmation"], "confirmed": True,
+                        },
+                    })).data
+                    assert result["removed"]
+            finally:
+                server.should_exit = True
+                await task
+                sock.close()
             assert source.read_bytes() == b"original"
 
     asyncio.run(exercise())

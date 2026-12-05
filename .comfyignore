@@ -19,7 +19,10 @@ extension/siril/*
 !extension/siril/*.py
 !extension/siril/nodes/
 !extension/siril/nodes/*.py
-mcp/
+mcp/*
+!mcp/src/
+mcp/src/*
+!mcp/src/astrophoto_mcp/
 reference/
 tests/
 benchmark/

@@ -23,6 +23,10 @@ def snapshot(lifecycle, _call):
     return result
 
 
+def lifecycle_status(lifecycle, _call):
+    return lifecycle.status()
+
+
 def unauthorized_snapshot(request_id):
     return web.json_response({"status": "unavailable",
                               "reason": "UNAUTHORIZED_STORAGE_OPERATION",
@@ -32,6 +36,14 @@ def unauthorized_snapshot(request_id):
 
 def open_storage(lifecycle, _call):
     return lifecycle.open()
+
+
+def recover_database(lifecycle, call):
+    return lifecycle.recover_database(call.body.source_path)
+
+
+def acknowledge_notices(lifecycle, call):
+    return lifecycle.acknowledge_notices(call.body.notice_ids)
 
 
 def list_operations(service, _call):
@@ -135,7 +147,16 @@ def storage_routes():
     return [
         RouteSpec("GET", "/storage", snapshot, response_model=schemas.StorageStatus,
                   requires_storage=False, unauthorized_response=unauthorized_snapshot, **storage),
-        RouteSpec("POST", "/storage/open", open_storage, body_model=Empty, response_model=schemas.StorageOpenReceipt,
+        RouteSpec("GET", "/storage/lifecycle", lifecycle_status, response_model=schemas.StorageStatus,
+                  requires_storage=False, unauthorized_response=unauthorized_snapshot, **storage),
+        RouteSpec("POST", "/storage/open", open_storage, body_model=Empty, response_model=schemas.StorageStatus,
+                  requires_storage=False, caller="browser", group="storage", auth="storage_open",
+                  status_from_result=lambda result: 200 if result["status"] == "ready" else 202),
+        RouteSpec("POST", "/storage/recovery/database", recover_database, 202,
+                  body_model=schemas.DatabaseRecovery, response_model=schemas.StorageStatus,
+                  requires_storage=False, caller="browser", group="storage", auth="storage_open"),
+        RouteSpec("POST", "/storage/notices/acknowledge", acknowledge_notices,
+                  body_model=schemas.NoticeAcknowledgement, response_model=schemas.NoticeAcknowledged,
                   requires_storage=False, caller="browser", group="storage", auth="storage_open"),
         RouteSpec("GET", "/storage/operations", list_operations, response_model=schemas.OperationList, **storage),
         RouteSpec("POST", "/storage/init", init_storage, body_model=Empty, body_required=True,
@@ -151,7 +172,8 @@ def storage_routes():
         RouteSpec("GET", "/storage/collection-folder/{id}", collection_folder, path_model=IdPath,
                   response_model=schemas.PathReceipt, **storage),
         RouteSpec("POST", "/storage/native-picker", native_picker, body_model=schemas.NativePickerRequest,
-                  response_model=schemas.NativePickerPath | schemas.NativePickerPaths, **storage),
+                  response_model=schemas.NativePickerPath | schemas.NativePickerPaths, requires_storage=False,
+                  caller="browser", **storage),
         RouteSpec("PATCH", "/storage/locations/{id}", update_location, path_model=IdPath, body_model=schemas.UpdateLocation,
                   response_model=schemas.LocationReceipt, **storage),
         RouteSpec("DELETE", "/storage/locations/{id}", remove_location, path_model=IdPath, body_model=schemas.RemoveLocation,

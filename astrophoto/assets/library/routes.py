@@ -1,7 +1,8 @@
 """HTTP registrations for files, import groups and formal result intake."""
 
 from ...api.contract import IdPath, RouteSpec
-from . import managed_delete
+from ..imports.schemas import CatalogTask
+from . import batch, managed_delete, named
 from .managed_schemas import DeleteRequest, DeletionImpact, DeletionReceipt
 from .schemas import AssetListQuery, AssetPage, AssetRecord, CollectOutput, EditFile, GroupQuery, ImportGroupPage
 
@@ -35,11 +36,71 @@ def remove_file(service, call):
                                       call.body.model_dump(exclude_unset=True))
 
 
+def batch_edit(service, call):
+    return batch.edit(service, call.body)
+
+
+def batch_impacts(service, call):
+    return batch.impacts(service, call.body)
+
+
+def batch_delete(service, call):
+    return batch.delete(service, call.body)
+
+
+def resolve(service, call):
+    return batch.resolve(service, **call.body.model_dump())
+
+
+def apply_preset(service, call):
+    return batch.apply_preset(service, call.body)
+
+
+def named_subframes(service, call):
+    return named.subframes(service, call.body)
+
+
+def named_append(service, call):
+    return named.append(service, call.body)
+
+
+def named_update(service, call):
+    return named.update(service, call.body)
+
+
+def named_impact(service, call):
+    return named.impact(service, call.body)
+
+
+def named_delete(service, call):
+    return named.delete(service, call.body)
+
+
 def routes():
     base = "/library/assets"
     detail = base + "/{id}"
     policy = {"group": "library", "auth": "library"}
     return [
+        RouteSpec("POST", "/library/named/subframes", named_subframes, body_model=named.SubframesInput,
+                  response_model=named.SubframesResult, **policy),
+        RouteSpec("POST", "/library/named/append", named_append, 202, body_model=named.AppendInput,
+                  response_model=CatalogTask, **policy),
+        RouteSpec("POST", "/library/named/update", named_update, body_model=named.UpdateInput,
+                  response_model=named.UpdateResult, **policy),
+        RouteSpec("POST", "/library/named/deletion-impact", named_impact, body_model=named.Selection,
+                  response_model=DeletionImpact, **policy),
+        RouteSpec("POST", "/library/named/delete", named_delete, body_model=named.DeleteInput,
+                  response_model=DeletionReceipt, **policy),
+        RouteSpec("POST", "/library/resolve", resolve, body_model=batch.ResolveRequest,
+                  response_model=batch.ResolveResult, **policy),
+        RouteSpec("POST", "/library/batch-apply-preset", apply_preset, body_model=batch.ApplyPreset,
+                  response_model=batch.BatchResult, **policy),
+        RouteSpec("POST", "/library/batch-edit", batch_edit, body_model=batch.EditRequest,
+                  response_model=batch.BatchResult, **policy),
+        RouteSpec("POST", "/library/batch-deletion-impact", batch_impacts, body_model=batch.ImpactRequest,
+                  response_model=batch.BatchResult, **policy),
+        RouteSpec("POST", "/library/batch-delete", batch_delete, body_model=batch.DeleteBatch,
+                  response_model=batch.BatchResult, **policy),
         RouteSpec("GET", base, list_assets, query_model=AssetListQuery, response_model=AssetPage, **policy),
         RouteSpec("GET", detail, asset_detail, path_model=IdPath, response_model=AssetRecord, **policy),
         RouteSpec("GET", "/library/import-groups", list_groups, query_model=GroupQuery,

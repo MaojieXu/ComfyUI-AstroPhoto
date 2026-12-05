@@ -68,59 +68,27 @@ def test_node_record_rejects_invalid_reference(node):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('change,code', [
-    ({'id': NODE_ID}, 'INVALID_RESPONSE'),
-    ({'name': 'Renamed'}, 'REVISION_CONFLICT'),
-    ({'asset_type': 'master_frame', 'master_type': 'unknown'}, 'REVISION_CONFLICT'),
-])
-def test_project_asset_detail_rejects_changed_identity_or_type(monkeypatch, change, code):
+def test_project_get_reads_reference_with_one_public_request(monkeypatch):
     async def target(_api):
         return ['http://127.0.0.1:8188', 'instance']
     monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
     class Catalog:
         api = object()
         async def call(self, method, route, *, params=None, expected_instance=None):
-            assert method == 'GET' and expected_instance == 'instance'
-            if route == 'projects':
-                return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1}}
-            if route == 'projects/' + PROJECT_ID:
-                return {'node': {'id': NODE_ID, 'name': 'Alias', 'revision': 1, 'kind': 'image_result',
-                                 'resource_id': ASSET_ID, 'resource_name': 'Asset', 'asset_type': 'image_result'}}
-            assert route == 'image_result/' + ASSET_ID
-            return {'id': ASSET_ID, 'name': 'Asset', 'revision': 1, 'asset_type': 'image_result',
-                    'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None, **change}
+            assert method == 'GET' and route == 'projects' and expected_instance == 'instance'
+            assert params['name'] == 'M31' and params['path'] == '/Alias'
+            return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1},
+                    'node': {'id': NODE_ID, 'name': 'Alias', 'revision': 1, 'kind': 'image_result',
+                             'resource_id': ASSET_ID, 'resource_name': 'Asset', 'asset_type': 'image_result'},
+                    'resource': {'id': ASSET_ID, 'name': 'Asset', 'revision': 1, 'asset_type': 'image_result',
+                                 'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None}}
     async def exercise():
         server = FastMCP('test')
         catalog = Catalog()
         register_projects(server, catalog, catalog)
         async with Client(server) as client:
-            result = await client.call_tool('project_get', {'project_name': 'M31', 'path': '/Alias'}, raise_on_error=False)
-            assert result.is_error and code in result.content[0].text
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize('change,code', [
-    ({'id': NODE_ID}, 'INVALID_RESPONSE'),
-    ({'name': 'Renamed'}, 'REVISION_CONFLICT'),
-])
-def test_project_page_rejects_changed_identity_or_name(monkeypatch, change, code):
-    async def target(_api):
-        return ['http://127.0.0.1:8188', 'instance']
-    monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
-    class Catalog:
-        api = object()
-        async def call(self, _method, _route, **_kwargs):
-            return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1}}
-        async def page(self, _route, _params, _cursor, _limit, **_kwargs):
-            return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1, **change},
-                    'items': [], 'next_cursor': None}
-    async def exercise():
-        server = FastMCP('test')
-        catalog = Catalog()
-        register_projects(server, catalog, catalog)
-        async with Client(server) as client:
-            result = await client.call_tool('project_get', {'project_name': 'M31'}, raise_on_error=False)
-            assert result.is_error and code in result.content[0].text
+            result = await client.call_tool('project_get', {'project_name': 'M31', 'path': '/Alias'})
+            assert result.data['asset']['name'] == 'Asset' and result.data['node']['path'] == '/Alias'
     asyncio.run(exercise())
 
 
@@ -130,18 +98,18 @@ def test_project_page_rejects_changed_identity_or_name(monkeypatch, change, code
 ])
 def test_project_remove_does_not_claim_success_for_invalid_receipt(changes):
     class Catalog:
-        async def call(self, method, route, *, expected_instance=None):
+        async def call(self, method, route, *, body=None, expected_instance=None):
             assert method == 'DELETE' and expected_instance == 'instance'
             return {'id': PROJECT_ID, 'deleted': True, 'affected_folders': 0, 'affected_references': 0, **changes}
     async def exercise():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance')
+            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance', 'token')
     asyncio.run(exercise())
 
 
 def test_project_node_remove_checks_deleted_node_identity():
     class Catalog:
-        async def call(self, method, route, *, params=None, expected_instance=None):
+        async def call(self, method, route, *, params=None, body=None, expected_instance=None):
             assert expected_instance == 'instance'
             if method == 'GET':
                 return {'node': {'id': NODE_ID, 'name': 'Folder', 'revision': 1,
@@ -150,7 +118,7 @@ def test_project_node_remove_checks_deleted_node_identity():
             return {'id': PROJECT_ID, 'deleted': True, 'affected_folders': 0, 'affected_references': 0}
     async def exercise():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/Folder', 'instance')
+            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/Folder', 'instance', 'token')
     asyncio.run(exercise())
 
 
@@ -160,7 +128,7 @@ def test_project_remove_invalid_json_is_unconfirmed():
             raise ToolError('INVALID_RESPONSE: invalid JSON')
     async def exercise():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance')
+            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance', 'token')
     asyncio.run(exercise())
 
 
@@ -174,7 +142,7 @@ def test_project_remove_transport_or_server_failure_is_unconfirmed(failure):
             raise ToolError(failure + ': injected')
     async def exercise():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance')
+            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance', 'token')
     asyncio.run(exercise())
 
 
@@ -184,7 +152,7 @@ def test_project_remove_preserves_target_mismatch():
             raise ToolError('TARGET_INSTANCE_MISMATCH: changed')
     async def exercise():
         with pytest.raises(ToolError, match='TARGET_INSTANCE_MISMATCH'):
-            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance')
+            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance', 'token')
     asyncio.run(exercise())
 
 
@@ -195,7 +163,7 @@ def test_project_remove_preserves_http_rejection_even_when_error_code_matches_tr
             raise HostResponseError('TIMEOUT: explicit rejection', 409)
     async def exercise():
         with pytest.raises(HostResponseError, match='explicit rejection'):
-            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance')
+            await remove(Catalog(), {'id': PROJECT_ID, 'name': 'M31'}, '/', 'instance', 'token')
     asyncio.run(exercise())
 
 
@@ -289,7 +257,7 @@ def test_project_create_folders_counts_created_parents_and_preserves_rejection(m
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'HTTP_500', 'empty', 'wrong_id', 'wrong_alias', 'wrong_type', 'wrong_name', 'rejected'])
+@pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'HTTP_500', 'empty', 'wrong_id', 'wrong_alias', 'wrong_name', 'rejected'])
 def test_project_add_assets_checks_write_receipt(monkeypatch, failure):
     from astrophoto_mcp.clients.errors import HostResponseError
     async def target(_api):
@@ -308,7 +276,7 @@ def test_project_add_assets_checks_write_receipt(monkeypatch, failure):
                 raise HostResponseError('INTERNAL_STORAGE_ERROR: HTTP 500', 500)
             if failure == 'rejected':
                 raise ToolError('REVISION_CONFLICT: rejected')
-            row = {'kind': 'image_result', 'resource_id': NODE_ID if failure == 'wrong_id' else ASSET_ID,
+            row = {'kind': 'image_result', 'resource_id': 'bad' if failure == 'wrong_id' else ASSET_ID,
                    'name': 'Other' if failure == 'wrong_alias' else 'Alias',
                    'resource_name': 'Other' if failure == 'wrong_name' else 'Asset',
                    'asset_type': 'master_frame' if failure == 'wrong_type' else 'image_result'}
@@ -323,29 +291,6 @@ def test_project_add_assets_checks_write_receipt(monkeypatch, failure):
             }, raise_on_error=False)
             assert result.is_error
             assert ('REVISION_CONFLICT' if failure == 'rejected' else 'PROJECT_REFERENCES_UNCONFIRMED') in result.content[0].text
-    asyncio.run(exercise())
-
-
-def test_project_add_assets_rejects_mismatched_search_before_write(monkeypatch):
-    async def target(_api):
-        return ['http://127.0.0.1:8188', 'instance']
-    monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
-    class Catalog:
-        api = object()
-        async def page(self, *_args, **_kwargs):
-            return {'items': [{'id': ASSET_ID, 'name': 'Other', 'revision': 1, 'asset_type': 'image_result'}], 'next_cursor': None}
-        async def call(self, method, _route, **_kwargs):
-            assert method == 'GET', 'must not submit a mismatched asset'
-            return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1}}
-    async def exercise():
-        server = FastMCP('test')
-        catalog = Catalog()
-        register_projects(server, catalog, catalog)
-        async with Client(server) as client:
-            result = await client.call_tool('project_add_assets', {
-                'project_name': 'M31', 'folder_path': '/', 'assets': [{'name': 'Asset'}],
-            }, raise_on_error=False)
-            assert result.is_error and 'INVALID_RESPONSE' in result.content[0].text
     asyncio.run(exercise())
 
 
@@ -449,3 +394,109 @@ def test_project_node_update_checks_receipt(monkeypatch, failure):
             assert result.is_error
             assert ('REVISION_CONFLICT' if failure == 'rejected' else 'PROJECT_NODE_UPDATE_UNCONFIRMED') in result.content[0].text
     asyncio.run(exercise())
+
+
+def test_project_read_continuation_binds_folder_and_project(monkeypatch):
+    from types import SimpleNamespace
+    class Server:
+        def __init__(self): self.tools = {}
+        def tool(self, **_kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        def __init__(self): self.calls = []
+        async def call(self, method, route, *, params=None, expected_instance=None, **_kwargs):
+            self.calls.append(params)
+            return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1},
+                    'target': {'id': NODE_ID, 'name': 'Folder', 'kind': 'folder', 'revision': 2},
+                    'items': [{'name': 'One' if len(self.calls) == 1 else 'Two', 'kind': 'folder'}],
+                    'next': ASSET_ID if len(self.calls) == 1 else None}
+    class Ctx:
+        request_context = SimpleNamespace(protocol_version='2026-07-28')
+        fastmcp = SimpleNamespace()
+    async def target(_api): return ['host', 'instance']
+    monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
+    async def run():
+        api, server, ctx = API(), Server(), Ctx()
+        register_projects(server, api, api)
+        first = await server.tools['project_get']('M31', path='/Folder', limit=1, ctx=ctx)
+        second = await server.tools['project_get']('M31', continue_with=first['continue_with'], ctx=ctx)
+        assert second['items'][0]['name'] == 'Two'
+        assert api.calls[1]['expected_project_id'] == PROJECT_ID
+        assert api.calls[1]['expected_node_id'] == NODE_ID and api.calls[1]['expected_node_revision'] == 2
+        with pytest.raises(ToolError, match='CONTINUATION_EXPIRED'):
+            await server.tools['project_get']('Other', continue_with=first['continue_with'], ctx=ctx)
+    asyncio.run(run())
+
+
+def test_project_deletion_requires_matching_confirmation(monkeypatch):
+    from types import SimpleNamespace
+    class Server:
+        def __init__(self): self.tools = {}
+        def tool(self, **_kwargs):
+            def register(fn):
+                self.tools[fn.__name__] = fn
+                return fn
+            return register
+    class API:
+        async def call(self, method, route, *, params=None, body=None, expected_instance=None):
+            if route == 'projects':
+                return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1}}
+            if method == 'GET':
+                return {'affected_folders': 1, 'affected_references': 0, 'impact_token': 'fingerprint'}
+            assert body == {'expected_impact': 'fingerprint'}
+            return {'id': PROJECT_ID, 'deleted': True, 'affected_folders': 1, 'affected_references': 0}
+    class Ctx:
+        request_context = SimpleNamespace(protocol_version='2026-07-28')
+        fastmcp = SimpleNamespace()
+    async def target(_api): return ['host', 'instance']
+    monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
+    async def run():
+        api, server, ctx = API(), Server(), Ctx()
+        register_projects(server, api, api)
+        preview = await server.tools['project_impact']('M31', ctx=ctx)
+        with pytest.raises(ToolError, match='USER_CONFIRMATION_REQUIRED'):
+            await server.tools['project_delete']('M31', preview['confirmation'], ctx=ctx)
+        with pytest.raises(ToolError, match='CONFIRMATION_EXPIRED'):
+            await server.tools['project_remove_node']('M31', '/Other', preview['confirmation'], True, ctx=ctx)
+        result = await server.tools['project_delete']('M31', preview['confirmation'], True, ctx=ctx)
+        assert result['status'] == 'removed'
+    asyncio.run(run())
+
+
+def test_project_read_projection_binds_folder_and_rejects_changed_identity():
+    from astrophoto_mcp.runtime.project_read import prepare_project_read, project_read_result
+    args = {'path': '/Folder', 'limit': 1, 'recursive': False}
+    query, scope = prepare_project_read('M31', args, None)
+    assert query['name'] == 'M31' and query['path'] == '/Folder'
+    response = {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1},
+                'target': {'id': NODE_ID, 'name': 'Folder', 'kind': 'folder', 'revision': 2},
+                'items': [{'name': 'One', 'kind': 'folder'}], 'next': ASSET_ID}
+    page = project_read_result(response, 'M31', args, None, scope)
+    assert page['items'][0]['path'] == '/Folder/One'
+    query, scope = prepare_project_read('M31', args, page['next_cursor'])
+    assert query['expected_project_id'] == PROJECT_ID and query['expected_node_id'] == NODE_ID
+    assert query['expected_node_revision'] == 2
+    with pytest.raises(ToolError, match='folder changed'):
+        project_read_result({**response, 'target': {**response['target'], 'revision': 3}},
+                            'M31', args, page['next_cursor'], scope)
+    with pytest.raises(ToolError, match='different project'):
+        project_read_result({**response, 'project': {**response['project'], 'id': NODE_ID}},
+                            'M31', args, page['next_cursor'], scope)
+
+
+def test_project_read_reference_validates_external_identity():
+    from astrophoto_mcp.runtime.project_read import prepare_project_read, project_read_result
+    args = {'path': '/Alias', 'limit': 100, 'recursive': False}
+    _, scope = prepare_project_read('M31', args, None)
+    response = {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1},
+                'node': {'name': 'Alias', 'kind': 'image_result', 'resource_id': ASSET_ID,
+                         'resource_name': 'Asset', 'asset_type': 'image_result'},
+                'resource': {'id': ASSET_ID, 'name': 'Asset', 'revision': 1, 'asset_type': 'image_result',
+                             'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None}}
+    assert project_read_result(response, 'M31', args, None, scope)['asset']['name'] == 'Asset'
+    with pytest.raises(ToolError, match='does not identify'):
+        project_read_result({**response, 'node': {**response['node'], 'resource_id': NODE_ID}},
+                            'M31', args, None, scope)

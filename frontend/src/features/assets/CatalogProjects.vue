@@ -14,6 +14,7 @@ import { SearchField } from '../../shared/SearchField';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { BackButton } from '../../shared/BackButton';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
+import { confirmAction } from '../library/components/useMutation';
 import { fetchStorage } from '../../api/storage';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';
 import AssetFilterPopover from './AssetFilterPopover.vue';
@@ -22,7 +23,7 @@ import CatalogDetails from './CatalogDetails.vue';
 import ProjectSubframes from './ProjectSubframes.vue';
 import LibraryError from './LibraryError.vue';
 import { listCatalogAssets, readDocument, type Asset } from './api';
-import { addProjectAssets, createProject, createProjectFolder, deleteProjectItem, listProjects, readProject, updateProject,
+import { addProjectAssets, createProject, createProjectFolder, deleteProjectItem, listProjects, projectRemovalImpact, readProject, updateProject,
   updateProjectNode, type Project as RecordInfo, type ProjectData, type ProjectNode as Node } from './projects/api';
 
 const { t } = useI18n();
@@ -79,7 +80,8 @@ const projectId = computed(() => selected.value?.projectId || '');
 const current = computed(() => projectData.value[projectId.value]);
 const selectedNode = computed(() => current.value?.items.find(row => row.id === selected.value?.nodeId));
 const destination = computed(() => selectedNode.value?.kind === 'folder' ? selectedNode.value.id : selectedNode.value?.parent_id ?? null);
-const alreadyAdded = computed(() => new Set((projectData.value[pickerTarget.value?.projectId || '']?.items || []).filter(row => row.kind !== 'folder').map(row => row.resource_id)));
+const alreadyAdded = computed(() => new Set((projectData.value[pickerTarget.value?.projectId || '']?.items || [])
+  .filter(row => row.kind !== 'folder' && row.parent_id === (pickerTarget.value?.parentId ?? null)).map(row => row.resource_id)));
 function setPickerChecked(id: string, selected: boolean | 'indeterminate') {
   checked.value = selected === true ? [...checked.value, id] : checked.value.filter(value => value !== id);
 }
@@ -353,8 +355,14 @@ function saveMove() { void run(async () => {
   await updateProjectNode(projectId.value, target.value.id, { parent_id: moveParent.value || null, revision: target.value.revision });
   mode.value = ''; await loadProject(projectId.value);
 }); }
-function remove(id: string, row?: Node, _path?: string) { void run(async () => {
-  await deleteProjectItem(id, row?.id);
+function remove(id: string, row?: Node) { void run(async () => {
+  const path = row ? tree(id).find(item => item.row.id === row.id)?.path : '/';
+  if (!path) throw new ApiError('REVISION_CONFLICT');
+  const impact = await projectRemovalImpact(id, path);
+  if (!await confirmAction(t('assetLibrary.projectRemovalTitle'), t('assetLibrary.projectRemovalImpact', {
+    folders: impact.affected_folders, references: impact.affected_references,
+  }), t('assetLibrary.projectRemovalKeepsAssets'), 'delete')) return;
+  await deleteProjectItem(id, row?.id, impact.impact_token);
   menu.value = ''; mode.value = ''; selected.value = null;
   if (row) await loadProject(id); else {
     projectLoads.get(id)?.abort();

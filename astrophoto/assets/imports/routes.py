@@ -30,6 +30,7 @@ def asset_path(storage, call):
 
 def catalog_import(storage, call):
     return storage.imports.import_catalog(call.body.sources, call.body.catalog,
+                                          project=call.body.model_dump(exclude_unset=True).get("project"),
                                           operation_id=call.body.model_dump(exclude_unset=True).get("operation_id"))
 
 

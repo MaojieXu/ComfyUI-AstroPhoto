@@ -7,7 +7,7 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'docs/api/inventory.json'
 GROUPS = {
-    'status': '状态', 'storage': '存储', 'equipment': '设备和设备组合',
+    'status': '状态', 'storage': '存储', 'equipment': '设备和设备组合', 'mcp': 'MCP',
     'catalog': '素材目录、校准与项目', 'direct-import': '浏览器直传', 'canvas': '在线画布',
     'library': '素材记录、导入与受管文件', 'assets': '宿主路径导入与引用重定位',
     'scientific': '科学接口', 'workflow': '工作流执行', 'workflow_preview': '工作流预览', 'siril': 'Siril Bundle',
@@ -102,8 +102,8 @@ def main():
     render_http(data)
     out = ROOT / 'docs/api/mcp'
     out.mkdir(parents=True, exist_ok=True)
-    for category, tools in data['mcp']['auto'].items():
-        lines = [f'# MCP：{category}', '', '本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；'
+    for category, tools in data['mcp']['local'].items():
+        lines = [f'# MCP：{category}', '', '本页由接口清单生成，记录本机服务导出的输入和已声明输出 Schema 快照；'
                  '注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。', '']
         for tool in tools:
             name = tool['name']

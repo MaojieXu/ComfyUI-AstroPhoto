@@ -155,16 +155,14 @@ def test_direct_upload_checks_caller_before_binding_or_consuming_raw_body():
     asyncio.run(exercise())
 
 
-def test_storage_status_and_open_are_available_before_storage_resolves():
-    from pathlib import Path
-
+def test_storage_status_and_open_are_available_before_storage_resolves(tmp_path):
     from astrophoto.core.errors import StorageError
     from astrophoto.storage.lifecycle import StorageLifecycle
 
     desired = {"/storage", "/storage/init", "/storage/open"}
     specs = [spec for spec in storage_routes() if spec.path in desired]
     failure = StorageError("DEV_SCHEMA_RESET_REQUIRED", "Diagnostic from initialization")
-    lifecycle = StorageLifecycle(Path("data"), lambda: None, config_error=failure)
+    lifecycle = StorageLifecycle(tmp_path / "data", lambda: None, config_error=failure)
     runtime = SimpleNamespace(trusted_local=False, storage=None, storage_error=failure.code, lifecycle=lifecycle)
 
     async def exercise():
@@ -176,16 +174,21 @@ def test_storage_status_and_open_are_available_before_storage_resolves():
             assert receipt["capabilities"] == {"write": False, "import": False}
             assert limited.headers["Cache-Control"] == "no-store" and UUID(receipt["request_id"])
             runtime.trusted_local = True
+            initial = await client.get("/storage", headers=BROWSER)
+            receipt = await initial.json()
+            assert initial.status == 200 and receipt["status"] == "not_open"
+            diagnosed = await client.post("/storage/open", json={}, headers=BROWSER)
+            assert diagnosed.status == 202
+            assert (await diagnosed.json())["status"] == "opening"
+            await asyncio.to_thread(lifecycle.wait)
             failed = await client.get("/storage", headers=BROWSER)
             receipt = await failed.json()
-            assert failed.status == 200 and receipt["status"] == "failed"
-            assert receipt["reason"] == "DEV_SCHEMA_RESET_REQUIRED"
-            assert receipt["error"]["message"] == str(failure)
-            diagnosed = await client.post("/storage/open", json={}, headers=BROWSER)
-            assert diagnosed.status == 503
-            assert (await diagnosed.json())["error"]["message"] == str(failure)
+            assert failed.status == 200 and receipt["status"] == "waiting_user"
+            assert receipt["error"]["code"] == failure.code
+            assert receipt["next_retry_at"] is not None
             maintenance = await client.post("/storage/init", json={}, headers=BROWSER)
             assert maintenance.status == 503
             assert (await maintenance.json())["error"]["code"] == failure.code
 
     asyncio.run(exercise())
+    lifecycle.close()

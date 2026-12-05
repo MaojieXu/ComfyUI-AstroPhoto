@@ -1,19 +1,13 @@
 import asyncio
 import json
-import os
 import re
-import sys
-import subprocess
 from pathlib import Path
 
-import anyio
 import httpx
 import pytest
 from fastmcp import Client
-from fastmcp.client.transports import StdioTransport
 from fastmcp.skills import SkillsClientExtension
 
-from astrophoto_mcp import __version__
 from astrophoto_mcp.server import create_server
 from astrophoto_mcp.tools.status import register_status
 from mcp.types import Tool
@@ -48,7 +42,7 @@ def test_packaged_management_skill_is_discoverable_and_matches_tools(monkeypatch
     monkeypatch.delenv("COMFYUI_URL", raising=False)
 
     async def exercise():
-        async with Client(create_server(), extensions=[SkillsClientExtension()]) as client:
+        async with Client(create_server("http://127.0.0.1:8188"), extensions=[SkillsClientExtension()]) as client:
             entry, = await client.list_skills()
             skill = await client.read_skill(entry.uri)
             assert skill.name == "astrophoto-management"
@@ -91,7 +85,7 @@ def test_in_memory_status_contract(host):
             assert not result.is_error
             expected = {
                 "reachable": True, "extension_registered": True, "system": {"os": "test"},
-                "source": "manual", "address": f"http://{host}/proxy/",
+                "source": "bound", "address": f"http://{host}/proxy/",
             }
             expected_paths = ["/proxy/system_stats", "/proxy/object_info/vue-basic"]
             if host == "127.0.0.1":
@@ -131,68 +125,3 @@ def test_invalid_packaged_skill_fails_startup(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "SKILLS_DIRECTORY", tmp_path)
     with pytest.raises(ValueError):
         module.create_server("http://comfy.test")
-
-
-def test_stdio_initialize_list_and_call():
-    async def exercise():
-        with anyio.fail_after(30):
-            transport = StdioTransport(command=sys.executable, args=["-m", "astrophoto_mcp"], env=dict(os.environ))
-            async with Client(transport, mode="legacy", auto_initialize=False) as client:
-                initialized = await client.initialize()
-                assert initialized.server_info.name == "ComfyUI AstroPhoto"
-                assert "list_tool_categories" in initialized.instructions
-                assert "list_category_tools" in initialized.instructions
-                tools = await client.list_tools()
-                assert {tool.name for tool in tools} == {"list_tool_categories", "list_category_tools", "call_tool"}
-                result = await client.call_tool("version", {})
-                assert not result.is_error
-                assert json.loads(result.content[0].text)["version"] == __version__
-    asyncio.run(exercise())
-
-
-def test_stdio_stdout_contains_only_protocol_json():
-    """Unlike SDK clients which may tolerate stray lines, reject stdout noise."""
-    async def exercise():
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "astrophoto_mcp",
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        )
-
-        async def send(message):
-            process.stdin.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
-            await process.stdin.drain()
-
-        async def response(request_id):
-            while True:
-                line = await process.stdout.readline()
-                assert line, "stdio server closed before responding"
-                message = json.loads(line)  # banners/log lines must fail here
-                assert message["jsonrpc"] == "2.0"
-                if message.get("id") == request_id:
-                    assert "error" not in message
-                    return message["result"]
-
-        try:
-            with anyio.fail_after(30):
-                await send({"id": 1, "method": "initialize", "params": {
-                    "protocolVersion": "2025-11-25", "capabilities": {},
-                    "clientInfo": {"name": "stdout-contract-test", "version": "1"},
-                }})
-                initialized = await response(1)
-                assert initialized["serverInfo"]["name"] == "ComfyUI AstroPhoto"
-                assert "list_tool_categories" in initialized["instructions"]
-                await send({"method": "notifications/initialized"})
-                await send({"id": 2, "method": "tools/list", "params": {}})
-                assert {tool["name"] for tool in (await response(2))["tools"]} == {"list_tool_categories", "list_category_tools", "call_tool"}
-                await send({"id": 3, "method": "tools/call", "params": {"name": "version", "arguments": {}}})
-                assert (await response(3))["structuredContent"] == {"name": "astrophoto-mcp", "version": __version__}
-                process.stdin.close()
-                await process.wait()
-                for line in (await process.stdout.read()).splitlines():
-                    assert json.loads(line)["jsonrpc"] == "2.0"
-                assert process.returncode == 0
-        finally:
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
-    asyncio.run(exercise())

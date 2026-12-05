@@ -8,6 +8,8 @@ import CatalogDetails from '../../src/features/assets/CatalogDetails.vue';
 import CatalogCalibration from '../../src/features/assets/CatalogCalibration.vue';
 import CatalogEditor from '../../src/features/assets/CatalogEditor.vue';
 import CaptureFields from '../../src/features/assets/CaptureFields.vue';
+import BatchActions from '../../src/features/assets/BatchActions.vue';
+import { applyCapturePreset } from '../../src/features/equipment/presets';
 import CatalogOpticalBinding from '../../src/features/assets/CatalogOpticalBinding.vue';
 import CatalogProjects from '../../src/features/assets/CatalogProjects.vue';
 import { Sidebar } from '../../src/features/sidebar/Sidebar';
@@ -51,6 +53,8 @@ function serve(override?: Handler) {
     const response = override?.(path, request);
     if (response) return response;
     if (path === prefix + '/status') return Response.json(status);
+    if (path === prefix + '/storage/lifecycle') return Response.json({ status: 'ready', lifecycle_status: 'ready',
+      step: null, error: null, data_root: { path: 'C:/test' }, notices: [] });
     if (path === prefix + '/storage/native-picker') {
       const kind = JSON.parse(String(request.body)).kind;
       return Response.json(kind === 'files' ? { status: 'cancelled', paths: [] } : { status: 'cancelled', path: null });
@@ -122,6 +126,70 @@ test('asset attribute inputs preserve numeric and empty values', async () => {
   await wrapper.setProps({ modelValue: { exposure: 12.5 } });
   await input.setValue('');
   expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ exposure: null });
+});
+
+test('applying a preset keeps values missing from the preset', () => {
+  const capture: Record<string, string | number> = { gain: 100, offset: 20 };
+  applyCapturePreset(capture, { id: 'preset', camera_id: 'camera', gain: 200, offset: null });
+  expect(capture).toEqual({ gain: 200, offset: 20 });
+});
+
+test('batch deletion confirms each preview and reports partial failures', async () => {
+  const deleted = vi.fn();
+  const toast = { warning: vi.fn() };
+  Object.assign(app.extensionManager, { toast });
+  cleanups.push(() => { Reflect.deleteProperty(app.extensionManager, 'toast'); });
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
+  serve((path, request) => {
+    if (path === prefix + '/library/batch-deletion-impact') return Response.json({ items: [
+      { kind: 'subframe_collection', id: 'a', status: 'succeeded', result: { impact_revision: 'rev', projects: [], calibration_bindings: [] } },
+      { kind: 'subframe_collection', id: 'b', status: 'failed', error: { code: 'NOT_FOUND' } },
+    ] });
+    if (path === prefix + '/library/batch-delete') {
+      deleted(JSON.parse(String(request.body)));
+      return Response.json({ items: [{ kind: 'subframe_collection', id: 'a', status: 'succeeded' }] });
+    }
+  });
+  const element = document.createElement('div'); document.body.append(element);
+  const wrapper = mount(BatchActions, { attachTo: element, props: { items: [
+    { kind: 'subframe_collection', id: 'a', name: 'A' }, { kind: 'subframe_collection', id: 'b', name: 'B' },
+  ] }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); element.remove(); });
+  await page.getByRole('button', { name: 'Batch delete' }).click();
+  await vi.waitFor(() => expect(deleted).toHaveBeenCalledWith({ items: [{ kind: 'subframe_collection', id: 'a', impact_revision: 'rev' }] }));
+  await expect.element(page.getByText(/B · Failed · NOT_FOUND/)).toBeVisible();
+  await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledOnce());
+});
+
+test('batch calibration unbind only submits collections with an existing binding', async () => {
+  const submitted = vi.fn();
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
+  serve((path, request) => {
+    if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [
+      { id: 'master', name: 'Dark', master_type: 'dark' },
+    ], next: null });
+    if (path === prefix + '/catalog/calibration-bindings/batch') {
+      const body = JSON.parse(String(request.body));
+      if (body.preview) return Response.json({ items: [
+        { collection_id: 'a', bound: true, confirmation_token: 'token-a' },
+        { collection_id: 'b', bound: false, confirmation_token: 'token-b' },
+      ] });
+      submitted(body);
+      return Response.json({ items: [{ collection_id: 'a', bound: true }] });
+    }
+  });
+  const element = document.createElement('div'); document.body.append(element);
+  const wrapper = mount(BatchActions, { attachTo: element, props: { items: [
+    { kind: 'subframe_collection', id: 'a', name: 'A' }, { kind: 'subframe_collection', id: 'b', name: 'B' },
+  ] }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); element.remove(); });
+  await page.getByRole('button', { name: 'Batch calibration' }).click();
+  await page.getByRole('combobox', { name: 'Calibration master' }).click();
+  await page.getByRole('option', { name: /Dark/ }).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await vi.waitFor(() => expect(submitted).toHaveBeenCalledWith({ collection_ids: ['a'], master_id: 'master',
+    action: 'unbind', preview: false, confirmation_tokens: { a: 'token-a' } }));
+  await expect.element(page.getByText(/B · This master is not bound/)).toBeVisible();
 });
 
 test('asset type filter offers only types found in the catalog', async () => {
@@ -437,6 +505,17 @@ test('outer asset rows show name and type without batch selection or actions', a
   expect(page.getByRole('checkbox', { name: /Select / }).elements()).toHaveLength(0);
 });
 
+test('catalog assets can be selected for batch operations', async () => {
+  serve(path => path.startsWith(prefix + '/library/assets?')
+    ? Response.json({ items: [{ ...asset, catalog_resource: 'image_result' }], next: null }) : undefined);
+  openSidebar();
+  await allAssets();
+  await page.getByRole('button', { name: 'Select multiple' }).click();
+  await page.getByRole('checkbox', { name: 'Select Andromeda.fit' }).click();
+  await expect.element(page.getByText('1 selected')).toBeVisible();
+  await expect.element(page.getByRole('button', { name: 'Batch edit' })).toBeVisible();
+});
+
 test('asset rows identify videos, masters, results and unknown types', async () => {
   const rows = [
     { ...asset, name: 'video.mp4', catalog_resource: 'video', attributes: {} },
@@ -730,15 +809,13 @@ test('filter options reject missing required group metadata rather than reportin
   expect(page.getByRole('button', { name: 'Unknown 1', exact: true }).elements()).toHaveLength(0);
 });
 
-test('import calibration rejects malformed master capture data instead of comparing it', async () => {
+test('import calibration rejects malformed candidate responses', async () => {
   serve(path => {
     if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/M31' });
     if (path === prefix + '/catalog/source-folder') return Response.json({ names: ['a.fit'] });
-    if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [{
-      id: 'master', name: 'Dark', master_type: 'dark', camera_id: null, equipment_train_id: null,
-      filter_state: 'unknown', filter_id: null, exposure_seconds: null, iso: '100', gain: null, offset: null,
-      binning: null, readout_mode: null,
+    if (path.startsWith(prefix + '/catalog/calibration-candidates?')) return Response.json({ items: [{
+      id: 'master', name: 'Dark', master_type: 'dark', status: 'invalid',
     }], next: null });
     return undefined;
   });
@@ -977,8 +1054,8 @@ test.each(['Master Frame', 'Image Result'])('%s saves the same image result mode
   await vi.waitFor(() => expect(checked).toHaveBeenCalledWith({
     files: [{ name: 'stack.fit', size_bytes: 8, last_modified_ms: 1234 }], settings_revision: 3, catalog: { kind: 'image_result', name: 'Stack', notes: null,
       asset_type: kind === 'Master Frame' ? 'master_frame' : 'image_result',
-      ...(kind === 'Master Frame' ? { master_type: 'unknown', exposure_seconds: null, iso: null, gain: null,
-        offset: null, temperature_c: null, binning: '1', readout_mode: null } : {}),
+      ...(kind === 'Master Frame' ? { master_type: 'unknown' } : {}),
+      exposure_seconds: null, iso: null, gain: null, offset: null, temperature_c: null, readout_mode: null,
       equipment_train_id: kind === 'Image Result' ? trainId : null,
       filter_state: kind === 'Image Result' ? 'selected' : 'unknown',
       filter_id: kind === 'Image Result' ? filterId : null },
@@ -1346,9 +1423,11 @@ test('deleting a project cancels its pending tree refresh', async () => {
   let deleted = false;
   let reads = 0;
   let pending: { resolve: (value: Response) => void; signal: AbortSignal } | undefined;
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
   serve((path, request) => {
     if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: deleted ? [] : [project], next: null });
     if (path === target && request.method === 'DELETE') { deleted = true; return Response.json({ deleted: true }); }
+    if (path === target + '?path=%2F&view=impact') return Response.json({ affected_folders: 0, affected_references: 0, impact_token: 'token' });
     return undefined;
   });
   const fallback = app.api.fetchApi.getMockImplementation()!;
@@ -1400,7 +1479,7 @@ test('project picker retains selections across asset filters and submits mixed a
   closePicker.click();
   await expect.element(button('Raw')).toHaveFocus();
   await projectAction('Raw', 'Add existing assets');
-  await expect.element(page.getByRole('checkbox', { name: /Final result/ })).toBeDisabled();
+  await expect.element(page.getByRole('checkbox', { name: /Final result/ })).toBeEnabled();
   await page.getByRole('checkbox', { name: /Light frames/ }).click();
   await button('Filters').click();
   await button(/Video\s+1/).click();
@@ -1412,13 +1491,14 @@ test('project picker retains selections across asset filters and submits mixed a
   ] }));
 });
 
-test('project removal submits directly without confirmation or impact preview', async () => {
+test('project removal previews impact and confirms before submitting the token', async () => {
   const target = prefix + '/catalog/projects/' + project.id;
   const deleted = vi.fn();
   const preview = vi.fn();
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
   serve((path, request) => {
     if (path.startsWith(prefix + '/catalog/projects?')) return Response.json({ items: [project], next: null });
-    if (path === target + '?path=%2F&view=impact') { preview(); return Response.json({}); }
+    if (path === target + '?path=%2F&view=impact') { preview(); return Response.json({ affected_folders: 1, affected_references: 2, impact_token: 'token' }); }
     if (path === target && request.method === 'DELETE') {
       deleted(JSON.parse(String(request.body)));
       return Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 });
@@ -1428,9 +1508,9 @@ test('project removal submits directly without confirmation or impact preview', 
   await tab('Projects').click();
   await projectAction(project.name, 'Remove Project');
   await expect.element(page.getByRole('alert').getByText(/REVISION_CONFLICT/)).toBeVisible();
-  expect(deleted).toHaveBeenCalledExactlyOnceWith({});
-  expect(preview).not.toHaveBeenCalled();
-  expect(app.extensionManager.dialog.confirm).not.toHaveBeenCalled();
+  expect(deleted).toHaveBeenCalledExactlyOnceWith({ expected_impact: 'token' });
+  expect(preview).toHaveBeenCalledOnce();
+  expect(app.extensionManager.dialog.confirm).toHaveBeenCalledOnce();
   await expect.element(button(project.name)).toBeVisible();
 });
 

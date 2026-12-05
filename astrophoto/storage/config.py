@@ -53,6 +53,7 @@ class _StorageSettings(BaseModel):
     revision: Annotated[int, Field(ge=0)]
     workspace: _WorkspaceSettings
     cache: _CacheSettings
+    settings_restore_event_id: Annotated[UUID, Field(strict=False)] | None = None
 
 
 def load_storage_settings(root: Path) -> dict:

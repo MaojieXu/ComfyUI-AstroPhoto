@@ -1,0 +1,25 @@
+{
+  "mcp": {
+    "title": "MCP 服务",
+    "details": "MCP 服务详情",
+    "ready": "MCP 可用",
+    "unavailable": "MCP 不可用",
+    "unknown": "状态未知或正在查询",
+    "storageNotReady": "数据目录尚未就绪，请打开 AstroPhoto 面板完成初始化。",
+    "connections": "Agent 连接",
+    "noConnections": "暂无可确认的连接",
+    "unknownAgent": "未知 Agent",
+    "connected": "已连接",
+    "configuration": "客户端配置",
+    "copy": "复制配置",
+    "copied": "已复制",
+    "storageOpening": "数据目录正在初始化。",
+    "storageNeedsAttention": "数据目录需要处理，请查看面板中的状态和提示。",
+    "configHint": "配置格式可能随客户端版本变化；请核对对应客户端的配置入口。",
+    "copyFailed": "复制失败，请手动选择并复制上方配置。",
+    "portInUse": "固定端口已被占用。关闭占用它的程序后点击重试。",
+    "repairHint": "依赖缺失。请在安装了 pip 的 ComfyUI Python 环境中运行以下命令，或复制给 Agent 协助修复。",
+    "copyRepair": "复制修复命令",
+    "uninstallHint": "卸载 AstroPhoto 后，请在客户端中删除这项 MCP 配置。"
+  }
+}

@@ -8,7 +8,7 @@ import { DetailAccordion } from '../library/components/DetailAccordion';
 import LibraryError from './LibraryError.vue';
 import type { FacetFilters, FacetGroup } from './assetFacets';
 
-defineProps<{ filters: FacetFilters; groups: FacetGroup[]; pending?: boolean; error?: unknown }>();
+defineProps<{ filters: FacetFilters; groups: FacetGroup[]; pending?: boolean; error?: unknown; advancedActive?: boolean }>();
 const emit = defineEmits<{ open: [value: boolean]; change: [key: string, value: string]; clear: [] }>();
 const { t } = useI18n();
 const open = ref(false);
@@ -17,7 +17,7 @@ const open = ref(false);
 <template>
   <PopoverRoot v-model:open="open" :modal="true" @update:open="emit('open', $event)">
     <PopoverTrigger as-child><Button type="button" class="ap-native-button" variant="secondary" size="icon"
-      icon="icon-[lucide--list-filter]" :indicator="Object.values(filters).some(values => values.length)"
+      icon="icon-[lucide--list-filter]" :indicator="advancedActive || Object.values(filters).some(values => values.length)"
       :aria-label="t('assetLibrary.filters')" :title="t('assetLibrary.filters')" /></PopoverTrigger>
     <PopoverPortal><div v-if="open" class="ap-assets-filter-dismiss" aria-hidden="true" @pointerdown.stop @click.stop="open = false"></div></PopoverPortal>
       <PopoverContent class="ap-assets-settings-popover ap-assets-filter-popover" side="bottom" align="end" :side-offset="5" :collision-padding="10" @pointer-down-outside.prevent>
@@ -29,7 +29,8 @@ const open = ref(false);
             <div class="ap-facet-options"><Button v-for="option in item.options" :key="option.value" type="button" class="ap-native-button" :variant="filters[item.key]?.includes(option.value) ? 'primary' : 'secondary'" size="sm" :aria-pressed="!!filters[item.key]?.includes(option.value)" @click="emit('change', item.key, option.value)">{{ option.label }} <small>{{ option.count }}</small></Button></div>
           </DetailAccordion>
         </template>
-        <Button v-if="Object.values(filters).some(values => values.length)" type="button" class="ap-native-button" variant="textonly" size="md" @click="emit('clear')">{{ t('assetLibrary.clearFilters') }}</Button>
+        <slot />
+        <Button v-if="advancedActive || Object.values(filters).some(values => values.length)" type="button" class="ap-native-button" variant="textonly" size="md" @click="emit('clear')">{{ t('assetLibrary.clearFilters') }}</Button>
       </PopoverContent>
   </PopoverRoot>
 </template>

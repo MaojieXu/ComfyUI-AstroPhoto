@@ -1,6 +1,8 @@
 """Shared HTTPX transport for independently packaged public API consumers."""
 
 from contextlib import asynccontextmanager
+import logging
+import re
 from time import monotonic
 
 import httpx
@@ -12,11 +14,28 @@ from .errors import HostTransportError, http_error
 
 PREFIX = "astrophoto/v1/"
 INSTANCE_HEADER = "X-AstroPhoto-Instance-ID"
+RUNTIME_HEADER = "X-AstroPhoto-Runtime-ID"
+
+
+class _PrivateRouteFilter(logging.Filter):
+    def filter(self, record):
+        message = record.getMessage()
+        redacted = re.sub(r'(/astrophoto-instance/)[^/\s]+/', r'\1[redacted]/', message)
+        if redacted != message:
+            record.msg, record.args = redacted, ()
+        return True
+
+
+_httpx_logger = logging.getLogger('httpx')
+if not any(isinstance(item, _PrivateRouteFilter) for item in _httpx_logger.filters):
+    _httpx_logger.addFilter(_PrivateRouteFilter())
 
 
 class HTTPSession:
-    def __init__(self, transport=None):
+    def __init__(self, transport=None, *, host_instance_id=None, route_prefix=None):
         self.transport = transport
+        self.host_instance_id = host_instance_id
+        self.route_prefix = route_prefix
         self.client = None
 
     @asynccontextmanager
@@ -75,12 +94,29 @@ class PublicHTTP:
                        request_id=response.headers.get("X-Request-ID"))
         return response
 
+    def route(self, path):
+        return self.session.route_prefix.lstrip("/") + path if self.session.route_prefix else path
+
+    def verify_runtime(self, response):
+        identity = self.session.host_instance_id
+        if identity is not None and response.headers.get(RUNTIME_HEADER) != identity:
+            raise HostTransportError("TARGET_INSTANCE_MISMATCH: host identity not confirmed; "
+                                     "a write may be unconfirmed, query the original host before retrying")
+
     async def get(self, path, *, timeout=HTTP_TIMEOUT):
+        identity = self.session.host_instance_id
+        if identity is not None and not path.startswith(PREFIX):
+            raise HostTransportError("TARGET_INSTANCE_MISMATCH: native host endpoint cannot confirm identity")
         async with self.session.session() as client:
-            return await self.send(client, "GET", self.base_url, path, timeout=timeout)
+            headers = {RUNTIME_HEADER: identity, "X-AstroPhoto-Agent": "1"} if identity is not None else None
+            response = await self.send(client, "GET", self.base_url, self.route(path), headers=headers, timeout=timeout)
+            self.verify_runtime(response)
+            return response
 
     async def _response(self, method, path, *, params=None, body=None, expected_instance=None):
-        headers = {"X-AstroPhoto-Agent": "1"}
+        headers = {"X-Astrophoto-Agent": "1"}
+        if self.session.host_instance_id is not None:
+            headers[RUNTIME_HEADER] = self.session.host_instance_id
         binding = self.instance_key()
         if isinstance(binding, tuple):
             base_url, identity = binding
@@ -93,7 +129,12 @@ class PublicHTTP:
                 headers[INSTANCE_HEADER] = expected_instance
         try:
             async with self.session.session() as client:
-                response = await self.send(client, method, base_url, path, params=params, body=body, headers=headers)
+                if self.session.host_instance_id is not None and method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                    probe = await self.send(client, "GET", base_url, self.route(PREFIX + "status"), headers=headers, timeout=1.0)
+                    self.verify_runtime(probe)
+                    probe.raise_for_status()
+                response = await self.send(client, method, base_url, self.route(path), params=params, body=body, headers=headers)
+                self.verify_runtime(response)
                 response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise self._http_error(exc.response) from None

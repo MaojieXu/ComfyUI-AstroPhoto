@@ -68,8 +68,9 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             assert denied.status == 403
             assert not root.exists()
             opened = await client.post(endpoint, json={}, headers={"Sec-Fetch-Site": "same-origin"})
-            assert opened.status == 200
-            receipt = await opened.json()
+            assert opened.status in {200, 202}
+            await asyncio.to_thread(plugin.runtime.lifecycle.wait)
+            receipt = plugin.runtime.lifecycle.status()
             assert receipt["status"] == "ready"
             assert (root / "database/assets.db").is_file()
 
@@ -79,6 +80,12 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             assert response.headers["X-Request-ID"] == after["request_id"]
             assert after["storage_instance_id"] == receipt["storage_instance_id"]
             assert after["capabilities"]["database"] == {"available": True, "reason": None}
+            assert after["storage"]["notices"] == []
+            assert after["storage"]["notice_error"] is None
+            storage_status = await client.get("/astrophoto/v1/storage/lifecycle", headers={"X-AstroPhoto-Local": "1"})
+            assert storage_status.status == 200
+            assert (await storage_status.json())["notices"] == receipt["notices"]
+            assert [notice["type"] for notice in receipt["notices"]] == ["storage_created"]
             plugin.runtime.storage.db.on_library_changed()
             assert events == [("astrophoto.library_changed", {})]
         plugin.runtime.lifecycle.close()

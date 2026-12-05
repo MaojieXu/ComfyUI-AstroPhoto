@@ -2,10 +2,11 @@
 import { ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { requestJson } from '../../api/client';
+import { ApiError, isRecord, requestJson } from '../../api/client';
 import LibraryError from './LibraryError.vue';
+import { confirmAction } from '../library/components/useMutation';
 
-const props = defineProps<{ collectionId: string; masterIds: string[]; newBinding?: boolean }>();
+const props = defineProps<{ collectionId: string; masterIds: string[]; newBinding?: boolean; previousMaster?: string | null }>();
 const emit = defineEmits<{ changed: [] }>();
 const { t } = useI18n();
 const busy = ref(false);
@@ -16,8 +17,13 @@ async function retry() {
   error.value = undefined;
   const path = '/astrophoto/v1/catalog/subframe_collection/' + encodeURIComponent(props.collectionId) + '/bindings';
   try {
-    const body = { master_ids: props.masterIds };
-    await requestJson(path, 'POST', body);
+    const preview = await requestJson(path, 'POST', { master_ids: props.masterIds, preview: true });
+    if (!isRecord(preview) || typeof preview.confirmation_token !== 'string' || !Array.isArray(preview.items)) throw new ApiError('schema');
+    const replacements = preview.items.filter(item => isRecord(item) && typeof item.previous_master_name === 'string')
+      .map(item => item.previous_master_name as string);
+    if (replacements.length && !await confirmAction(t('assetLibrary.replaceCalibrationTitle'),
+      t('assetLibrary.replaceCalibrationMessage', { name: replacements.join(', ') }))) return;
+    await requestJson(path, 'POST', { master_ids: props.masterIds, preview: false, confirmation_token: preview.confirmation_token });
     done.value = true;
     emit('changed');
   } catch (cause) {

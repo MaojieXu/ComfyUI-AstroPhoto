@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import type { ComparisonImages } from './Inspector';
 import { ComfySingleSelect } from '../../../shared/ComfySingleSelect';
+import type { DisplayFactor } from './sessionSettings';
 import './nodePreview.css';
 
 type Props = {
@@ -13,6 +14,10 @@ type Props = {
     factor?: 1 | 2 | 4;
     factorDisabled?: boolean;
     onFactorChange?: (factor: 1 | 2 | 4) => void;
+    displayFactor?: DisplayFactor;
+    onDisplayFactorChange?: (factor: DisplayFactor) => void;
+    displayLinked?: boolean;
+    onDisplayLinkedChange?: (linked: boolean) => void;
     imageClassName?: string;
     imageAlt?: string;
     content?: VNodeChild;
@@ -67,7 +72,15 @@ export const NodePreview = defineComponent(
                                 <path d="M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 5" />
                             </svg>
                         </Button>
-                        {props.factor && props.onFactorChange && (
+                        {(props.displayFactor && props.onDisplayFactorChange) ? (
+                            <ComfySingleSelect id={panelId + '-factor'} label={t('environment.previewResolution')}
+                                value={String(props.displayFactor)} compact
+                                options={[1, 2, 4, 8].map(value => ({ value: String(value), label: value === 1 ? t('environment.fullResolution') : `1/${value}` }))}
+                                onChange={value => {
+                                    if (value === '1' || value === '2' || value === '4' || value === '8')
+                                        props.onDisplayFactorChange?.(Number(value) as DisplayFactor);
+                                }} />
+                        ) : props.factor && props.onFactorChange && (
                             <ComfySingleSelect id={panelId + '-factor'} label={t('environment.previewResolution')}
                                 value={String(props.factor)} disabled={props.factorDisabled} compact
                                 options={[
@@ -81,6 +94,11 @@ export const NodePreview = defineComponent(
                                     }
                                 }} />
                         )}
+                        {props.onDisplayLinkedChange && <Button class="ap-native-button" variant="secondary" size="sm"
+                            aria-pressed={props.displayLinked} aria-label={t('nodePreview.linkChannels')}
+                            {...{ type: 'button', onClick: () => props.onDisplayLinkedChange?.(!props.displayLinked) }}>
+                            {t('nodePreview.linkChannels')}
+                        </Button>}
                         {onRefresh && (
                             <Button class="ap-native-button" variant="secondary" size={props.refreshLabel ? 'sm' : 'icon'} disabled={props.refreshDisabled}
                                 aria-label={refresh} {...{ type: 'button', title: refresh, onClick: onRefresh }}>
@@ -127,6 +145,10 @@ export const NodePreview = defineComponent(
             'factor',
             'factorDisabled',
             'onFactorChange',
+            'displayFactor',
+            'onDisplayFactorChange',
+            'displayLinked',
+            'onDisplayLinkedChange',
             'imageClassName',
             'imageAlt',
             'content',

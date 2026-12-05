@@ -1,6 +1,6 @@
 # MCP：equipment_groups
 
-本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
+本页由接口清单生成，记录本机服务导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
 
 ## `optical_train_list`
 
@@ -8,7 +8,7 @@ Search equipment groups by group or member name, with archive filter, sorting an
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 93 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 159 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-list)
 
@@ -79,7 +79,7 @@ Get an equipment group and its members by unique name.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 111 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 177 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-get)
 
@@ -116,6 +116,45 @@ Get an equipment group and its members by unique name.
 }
 ```
 
+## `optical_train_deletion_impact`
+
+Inspect equipment group deletion effects before requesting user approval.
+
+注解：openWorldHint=False, readOnlyHint=True。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 197 行）。
+
+[隔离调用与结果核对](examples.md#optical-train-deletion-impact)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "description": "Unique equipment or equipment group name.",
+      "maxLength": 120,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
 ## `optical_train_create`
 
 Create a group using exact existing equipment instance names.
@@ -125,7 +164,7 @@ e.g. filters=[Ha filter, OIII filter]. Each member must have the appropriate typ
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 155 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 262 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-create)
 
@@ -226,7 +265,7 @@ Returns changed and cleared visible fields.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 170 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 277 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-update)
 
@@ -325,7 +364,7 @@ Archive or restore an equipment group by exact name; archived=true archives, fal
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 195 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 301 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-set-archived)
 
@@ -364,11 +403,11 @@ Archive or restore an equipment group by exact name; archived=true archives, fal
 
 ## `optical_train_delete`
 
-Delete an equipment group while preserving historical snapshots.
+Delete a group after impact inspection and explicit user approval.
 
 注解：destructiveHint=True, idempotentHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 215 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 314 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-delete)
 
@@ -378,6 +417,21 @@ Delete an equipment group while preserving historical snapshots.
 {
   "additionalProperties": false,
   "properties": {
+    "confirmation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "confirmed": {
+      "default": false,
+      "type": "boolean"
+    },
     "name": {
       "description": "Unique equipment or equipment group name.",
       "maxLength": 120,

@@ -1,13 +1,20 @@
 """Name-based equipment and equipment group tools over the public API."""
 
+import secrets
+import time
 from typing import Annotated, Literal
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field, MISSING
+from pydantic import BaseModel, ConfigDict, Field, MISSING
 
-from ..clients.equipment import EquipmentHTTP, listing, resolve
+from ..clients.contracts import CanonicalID
+from .catalog_models import CaptureParameters
+
+from ..clients.equipment import EquipmentHTTP, key, listing, resolve
+from ..clients.projects import write_result_unconfirmed
 from ..runtime.continuation import load_page, save_page, target_binding
+from ..runtime.session import get_state, set_state
 
 EquipmentType = Literal['camera', 'primary_optics', 'optical_accessory', 'filter', 'other']
 ArchiveFilter = Literal['active', 'archived', 'all']
@@ -26,8 +33,32 @@ DELETE = {'destructiveHint': True, 'idempotentHint': False, 'openWorldHint': Fal
 UNSET = MISSING
 
 
+class TechnicalFields(BaseModel):
+    """Optional equipment specifications; null clears a field on update."""
+    model_config = ConfigDict(extra='forbid')
+    sensor_model: str | None = None
+    pixel_size_um: float | None = None
+    sensor_width_mm: float | None = None
+    sensor_height_mm: float | None = None
+    resolution_width_px: int | None = None
+    resolution_height_px: int | None = None
+    sensor_color: Literal['color', 'mono'] | None = None
+    aperture_mm: float | None = None
+    focal_length_mm: float | None = None
+    accessory_type: str | None = None
+    magnification: float | None = None
+    back_focus_mm: float | None = None
+    filter_type: str | None = None
+    center_wavelength_nm: float | None = None
+    bandwidth_nm: float | None = None
+    filter_size: str | None = None
+
+
+TECHNICAL_FIELDS = tuple(TechnicalFields.model_fields)
+
+
 def device_view(item):
-    result = {k: item.get(k) for k in ('equipment_type', 'name', 'product_name', 'notes', 'created_at_utc', 'updated_at_utc')}
+    result = {k: item.get(k) for k in ('equipment_type', 'name', 'product_name', 'notes', 'created_at_utc', 'updated_at_utc', *TECHNICAL_FIELDS)}
     result['archived'] = item.get('archived_at_utc') is not None
     if 'usage_summary' in item:
         result['equipment_groups'] = [x['name'] for x in item['usage_summary']]
@@ -44,13 +75,6 @@ def train_view(item):
             'created_at_utc': item.get('created_at_utc'), 'updated_at_utc': item.get('updated_at_utc')}
 
 
-def update_summary(before, after, fields):
-    """Report fields whose visible values actually changed, not merely submitted fields."""
-    changed = [field for field in fields if before.get(field) != after.get(field)]
-    return {**after, 'changed': changed,
-            'cleared': [field for field in changed if after.get(field) is None or after.get(field) == []]}
-
-
 def page_view(page, kind):
     view = device_view if kind == 'equipment' else train_view
     return {'items': [view(item) for item in page['items']], 'total': page['total'], 'next_cursor': page['next']}
@@ -60,6 +84,48 @@ def member_fields(values):
     wire_fields = {"camera": "camera_name", "primary_optics": "primary_optics_name",
                    "accessory": "accessory_name", "filters": "filter_names", "other": "other_names"}
     return {wire_fields[name]: value for name, value in values.items()}
+
+
+async def deletion_impact(api, ctx, kind, name, preset_id=None):
+    target = await target_binding(api)
+    resource_kind = 'train' if kind == 'train' else 'equipment'
+    item = await resolve(api, resource_kind, name, archived=True, expected_instance=target[1])
+    base = 'optical-trains' if kind == 'train' else 'equipment'
+    path = f'{base}/{item["id"]}'
+    if kind == 'preset':
+        path += f'/presets/{preset_id}'
+    impact = await api.request('GET', path + '/deletion-impact', kind + '_impact', expected_instance=target[1])
+    token = impact.pop('token')
+    code = secrets.token_hex(16).upper()
+    await set_state(ctx, 'equipment-deletion:' + code,
+                    {'target': target, 'kind': kind, 'name': key(name), 'path': path,
+                     'preset_id': preset_id, 'token': token, 'expires': time.time() + 600})
+    return {**impact, 'confirmation': code}
+
+
+async def delete_confirmed(api, ctx, kind, name, confirmation, confirmed, preset_id=None):
+    if not confirmation:
+        raise ToolError('CONFIRMATION_REQUIRED: inspect deletion impact first')
+    if not confirmed:
+        raise ToolError('USER_CONFIRMATION_REQUIRED: request explicit user approval')
+    target = await target_binding(api)
+    record = await get_state(ctx, 'equipment-deletion:' + confirmation)
+    if (not isinstance(record, dict) or record.get('expires', 0) <= time.time()
+            or record.get('target') != target or record.get('kind') != kind
+            or record.get('name') != key(name) or record.get('preset_id') != preset_id):
+        raise ToolError('CONFIRMATION_EXPIRED: inspect impact and obtain approval again')
+    try:
+        await api.request('DELETE', record['path'], kind, body={'token': record['token']}, expected_instance=target[1])
+    except ToolError as exc:
+        if not write_result_unconfirmed(exc) and not str(exc).startswith('TARGET_INSTANCE_MISMATCH:'):
+            raise
+        try:
+            await api.request('GET', record['path'] + '/deletion-impact', kind + '_impact', expected_instance=target[1])
+            observation = 'the original target still exists'
+        except ToolError:
+            observation = 'the original target could not be verified'
+        raise ToolError(f'DELETION_UNCONFIRMED: {observation}; inspect the original target before retrying') from exc
+    return {'name': name, 'deleted': True, **({'preset_id': preset_id} if preset_id else {})}
 
 
 def register_equipment_tools(server: FastMCP, api: EquipmentHTTP):
@@ -114,19 +180,59 @@ def register_equipment_tools(server: FastMCP, api: EquipmentHTTP):
         return train_view(await resolve(api, 'train', name, archived=include_archived, expected_instance=target[1]))
 
 
+    @server.tool(annotations=READ)
+    async def equipment_preset_list(camera: Name) -> dict:
+        """List saved capture presets for the named camera."""
+        target = await target_binding(api)
+        item = await resolve(api, 'equipment', camera, expected_instance=target[1])
+        return await api.request('GET', f'equipment/{item["id"]}/presets', 'presets', expected_instance=target[1])
+
+
+    @server.tool(annotations=READ)
+    async def equipment_deletion_impact(name: Name, *, ctx: Context) -> dict:
+        """Inspect device deletion effects; obtain explicit user approval before using its confirmation."""
+        return await deletion_impact(api, ctx, 'equipment', name)
+
+    @server.tool(annotations=READ)
+    async def optical_train_deletion_impact(name: Name, *, ctx: Context) -> dict:
+        """Inspect equipment group deletion effects before requesting user approval."""
+        return await deletion_impact(api, ctx, 'train', name)
+
+    @server.tool(annotations=READ)
+    async def equipment_preset_deletion_impact(camera: Name, preset_id: CanonicalID, *, ctx: Context) -> dict:
+        """Inspect preset deletion effects before requesting user approval."""
+        return await deletion_impact(api, ctx, 'preset', camera, preset_id)
+
+
 def register_equipment_write_tools(server: FastMCP, api: EquipmentHTTP):
     @server.tool(annotations=WRITE)
-    async def equipment_create(equipment_type: Kind, name: Name, product_name: ProductName, notes: Notes = None) -> dict:
+    async def equipment_preset_create(camera: Name, parameters: CaptureParameters) -> dict:
+        """Save capture parameters for a camera; created=false means the backend found a matching preset."""
+        target = await target_binding(api)
+        item = await resolve(api, 'equipment', camera, expected_instance=target[1])
+        return await api.request('POST', f'equipment/{item["id"]}/presets', 'preset_result',
+                                 body=parameters.model_dump(exclude_unset=True), expected_instance=target[1])
+
+    @server.tool(annotations=DELETE)
+    async def equipment_preset_delete(camera: Name, preset_id: CanonicalID, confirmation: str | None = None,
+                                      confirmed: bool = False, *, ctx: Context) -> dict:
+        """Delete a preset after inspecting its impact and obtaining explicit user approval."""
+        return await delete_confirmed(api, ctx, 'preset', camera, confirmation, confirmed, preset_id)
+
+    @server.tool(annotations=WRITE)
+    async def equipment_create(equipment_type: Kind, name: Name, product_name: ProductName, notes: Notes = None,
+                               technical_fields: TechnicalFields | None = None) -> dict:
         """Register equipment. name identifies this instance; product_name is the model and can be shared.
 
         Example: equipment_type=camera, name=Main camera, product_name=ASI2600MM.
         """
         return device_view(await api.request('POST', 'equipment', 'equipment', body={
-            'equipment_type': equipment_type, 'name': name, 'product_name': product_name, 'notes': notes}))
+            'equipment_type': equipment_type, 'name': name, 'product_name': product_name, 'notes': notes,
+            **(technical_fields.model_dump(exclude_unset=True) if technical_fields else {})}))
 
     @server.tool(annotations=WRITE)
     async def equipment_update(name: Name, new_name: Name | MISSING = UNSET, product_name: ProductName | MISSING = UNSET,
-                               notes: Notes | MISSING = UNSET) -> dict:
+                               notes: Notes | MISSING = UNSET, technical_fields: TechnicalFields | MISSING = UNSET) -> dict:
         """Update an equipment instance by its exact current name.
 
         new_name is its new instance name, not the product model. Omit fields to keep them;
@@ -134,22 +240,23 @@ def register_equipment_write_tools(server: FastMCP, api: EquipmentHTTP):
         Returns changed and cleared visible fields.
         """
         target = await target_binding(api)
-        item = await resolve(api, 'equipment', name, expected_instance=target[1])
         changes = {k: v for k, v in [('name', new_name), ('product_name', product_name)] if v is not UNSET}
         if notes is not UNSET:
             changes['notes'] = notes
+        if technical_fields is not UNSET:
+            changes.update(technical_fields.model_dump(exclude_unset=True))
         if not changes:
             raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
-        updated = device_view(await api.request('PATCH', 'equipment/' + item['id'], 'equipment', body=changes, expected_instance=target[1]))
-        return update_summary(device_view(item), updated, changes)
+        result = await api.request('POST', 'equipment/by-name/update', 'equipment_update',
+                                   body={'name': name, 'changes': changes}, expected_instance=target[1])
+        return {**device_view(result['after']), 'changed': result['changed'], 'cleared': result['cleared']}
 
     @server.tool(annotations=WRITE)
     async def equipment_set_archived(name: Name, archived: bool) -> dict:
         """Archive or restore an equipment item by exact name; archived=true archives, false restores."""
         target = await target_binding(api)
-        item = await resolve(api, 'equipment', name, archived=True, expected_instance=target[1])
-        return device_view(await api.request('POST', f'equipment/{item["id"]}/' + ('archive' if archived else 'restore'),
-                                             'equipment', expected_instance=target[1]))
+        return device_view(await api.request('POST', 'equipment/by-name/archive', 'equipment',
+                                             body={'name': name, 'archived': archived}, expected_instance=target[1]))
 
     @server.tool(annotations=WRITE)
     async def optical_train_create(name: Name, notes: Notes = None, camera: str | None = None,
@@ -176,7 +283,6 @@ def register_equipment_write_tools(server: FastMCP, api: EquipmentHTTP):
         Returns changed and cleared visible fields.
         """
         target = await target_binding(api)
-        item = await resolve(api, 'train', name, expected_instance=target[1])
         changes = {k: v for k, v in [('camera', camera), ('primary_optics', primary_optics), ('accessory', accessory),
                                      ('filters', filters), ('other', other)] if v is not UNSET}
         if new_name is UNSET and notes is UNSET and not changes:
@@ -187,31 +293,25 @@ def register_equipment_write_tools(server: FastMCP, api: EquipmentHTTP):
         if notes is not UNSET:
             body['notes'] = notes
         body.update(member_fields(changes))
-        updated = train_view(await api.request('PATCH', 'optical-trains/' + item['id'], 'train', body=body, expected_instance=target[1]))
-        fields = [*changes, *(['name'] if new_name is not UNSET else []), *(['notes'] if notes is not UNSET else [])]
-        return update_summary(train_view(item), updated, fields)
+        result = await api.request('POST', 'optical-trains/by-name/update', 'train_update',
+                                   body={'name': name, 'changes': body}, expected_instance=target[1])
+        return {**train_view(result['after']), 'changed': result['changed'], 'cleared': result['cleared']}
 
     @server.tool(annotations=WRITE)
     async def optical_train_set_archived(name: Name, archived: bool) -> dict:
         """Archive or restore an equipment group by exact name; archived=true archives, false restores."""
         target = await target_binding(api)
-        item = await resolve(api, 'train', name, archived=True, expected_instance=target[1])
-        return train_view(await api.request('POST', f'optical-trains/{item["id"]}/' + ('archive' if archived else 'restore'),
-                                            'train', expected_instance=target[1]))
-
-    async def delete(kind, name):
-        target = await target_binding(api)
-        item = await resolve(api, kind, name, archived=True, expected_instance=target[1])
-        path = 'equipment' if kind == 'equipment' else 'optical-trains'
-        await api.request('DELETE', f'{path}/{item["id"]}', kind, expected_instance=target[1])
-        return {'name': item['name'], 'deleted': True}
+        return train_view(await api.request('POST', 'optical-trains/by-name/archive', 'train',
+                                            body={'name': name, 'archived': archived}, expected_instance=target[1]))
 
     @server.tool(annotations=DELETE)
-    async def equipment_delete(name: Name) -> dict:
-        """Delete exactly the named equipment item and unlink current references; historical snapshots remain."""
-        return await delete('equipment', name)
+    async def equipment_delete(name: Name, confirmation: str | None = None,
+                               confirmed: bool = False, *, ctx: Context) -> dict:
+        """Delete equipment after impact inspection and explicit user approval."""
+        return await delete_confirmed(api, ctx, 'equipment', name, confirmation, confirmed)
 
     @server.tool(annotations=DELETE)
-    async def optical_train_delete(name: Name) -> dict:
-        """Delete an equipment group while preserving historical snapshots."""
-        return await delete('train', name)
+    async def optical_train_delete(name: Name, confirmation: str | None = None,
+                                   confirmed: bool = False, *, ctx: Context) -> dict:
+        """Delete a group after impact inspection and explicit user approval."""
+        return await delete_confirmed(api, ctx, 'train', name, confirmation, confirmed)

@@ -9,7 +9,7 @@ import time
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
 
-from .target import LocalTarget
+from ..clients.status import inspect_host
 from .session import get_state, set_state
 
 _LIFETIME_SECONDS = 600
@@ -17,13 +17,11 @@ _LIFETIME_SECONDS = 600
 
 async def target_binding(api):
     """Bind handles to the actual selected instance, not merely its URL."""
-    base = api.base_url
-    if isinstance(base, LocalTarget):
-        return list(base.binding())
-    probe = LocalTarget(api.transport)
-    if not await probe.probe(str(base)):
-        raise ToolError('INSTANCE_UNAVAILABLE: cannot verify the AstroPhoto instance')
-    return [str(base), probe.identities[str(base)]]
+    base = str(api.base_url)
+    _, status = await inspect_host(base, api.transport, session=getattr(api, "session", None))
+    if status is None or not status.has_library:
+        raise ToolError('INSTANCE_UNAVAILABLE: open the AstroPhoto panel to check the library')
+    return [base, status.storage_instance_id]
 
 
 async def load_page(ctx: Context, handle: str, tool: str, target: list, identity: dict, overrides: dict | None = None):
@@ -46,12 +44,18 @@ async def save_page(ctx: Context, tool: str, target: list, identity: dict, argum
     result['has_more'] = cursor is not None
     result['continue_with'] = None
     if cursor:
-        handle = secrets.token_hex(5).upper()
-        await set_state(ctx, 'pagination:' + handle, {
-            'expires': time.time() + _LIFETIME_SECONDS, 'tool': tool, 'target': target,
-            'identity': identity, 'arguments': arguments, 'cursor': cursor,
-        })
-        result['continue_with'] = handle
+        handle = secrets.token_hex(16).upper()
+        try:
+            await set_state(ctx, 'pagination:' + handle, {
+                'expires': time.time() + _LIFETIME_SECONDS, 'tool': tool, 'target': target,
+                'identity': identity, 'arguments': arguments, 'cursor': cursor,
+            })
+        except ToolError as exc:
+            if not str(exc).startswith('SESSION_SCOPE_UNAVAILABLE:'):
+                raise
+            result['continuation_unavailable'] = True
+        else:
+            result['continue_with'] = handle
     return result
 
 

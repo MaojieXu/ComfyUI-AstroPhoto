@@ -24,6 +24,7 @@ def start_job(session, preview, key, created_ns):
         "key": key, "phase": "importing", "group_id": plan["group_id"], "attributes": plan["attributes"],
         "parallel": plan["parallel"], "total": len(entries), "copied": 0, "created_ns": created_ns,
         "catalog": plan.get("catalog"),
+        "project": plan.get("project"),
         "lanes": {target["workspace_id"]: target["lane"] for target in plan["workspaces"]},
     }
     for index, item in enumerate(entries):
@@ -62,11 +63,11 @@ def clear_intent(session, job_id, entry_id, *, unfinished_only=False):
         row.data = {key: value for key, value in row.data.items() if key not in INTENT_FIELDS}
 
 
-def record_copy(session, job_id, entry_id, copied, completed, binding_error):
+def record_copy(session, job_id, entry_id, copied, completed, binding_error, project_result=None):
     job = queries.record(session, job_id, queries.JOB)
     row = queries.entry(session, job_id, entry_id)
     job.data = {**job.data, "copied": copied, "phase": "completed" if completed else "importing",
-                "binding_error": binding_error}
+                "binding_error": binding_error, **(project_result or {})}
     row.data = {**{key: value for key, value in row.data.items() if key not in INTENT_FIELDS},
                 "status": "copied", "error": None}
 

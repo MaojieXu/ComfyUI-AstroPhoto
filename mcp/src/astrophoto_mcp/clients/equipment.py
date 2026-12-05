@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from unicodedata import normalize
 
 from fastmcp.exceptions import ToolError
-from pydantic import Field, StrictInt, StrictStr, ValidationError, model_validator
+from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError, model_validator
 
 from .contracts import CanonicalID, HTTPModel, Nonempty
 from .errors import HostResponseError
@@ -30,6 +30,31 @@ class EquipmentUsage(HTTPModel):
 
 class EquipmentDetail(EquipmentRecord):
     usage_summary: list[EquipmentUsage]
+
+
+class Preset(HTTPModel):
+    id: CanonicalID
+    camera_id: CanonicalID
+    exposure_seconds: float | None
+    iso: float | None
+    gain: float | None
+    offset: float | None
+    binning: StrictStr | None
+    readout_mode: StrictStr | None
+    temperature_c: float | None
+    created_at_utc: StrictStr
+
+
+class PresetResult(HTTPModel):
+    preset: Preset
+    created: StrictBool
+
+
+class EquipmentUpdateResult(HTTPModel):
+    before: EquipmentDetail
+    after: EquipmentDetail
+    changed: list[StrictStr]
+    cleared: list[StrictStr]
 
 
 class TrainSummary(HTTPModel):
@@ -63,6 +88,44 @@ class TrainRecord(HTTPModel):
                 or len(summary.others) != len(self.other_ids)):
             raise ValueError("train summary does not match member identifiers")
         return self
+
+
+class TrainUpdateResult(HTTPModel):
+    before: TrainRecord
+    after: TrainRecord
+    changed: list[StrictStr]
+    cleared: list[StrictStr]
+
+
+class ImpactTrain(HTTPModel):
+    id: CanonicalID
+    name: StrictStr
+    row_version: Version
+
+
+class ImpactAsset(HTTPModel):
+    id: CanonicalID
+    kind: StrictStr
+    name: StrictStr
+    revision: Version
+
+
+class ImpactAttribute(HTTPModel):
+    asset_id: CanonicalID
+    revision: Version
+
+
+class ImpactReferences(HTTPModel):
+    trains: list[ImpactTrain]
+    assets: list[ImpactAsset]
+    attributes: list[ImpactAttribute]
+    presets: list[Preset]
+
+
+class Impact[T: HTTPModel](HTTPModel):
+    target: T
+    references: ImpactReferences
+    token: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class Records[T: HTTPModel](HTTPModel):
@@ -114,14 +177,39 @@ class EquipmentHTTP(PublicHTTP):
                 raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected deletion response")
             return {"id": path.rsplit("/", 1)[-1], "deleted": True}
         result = self.json_object(response)
-        if kind == "equipment":
-            item_type = EquipmentRecord if collection else EquipmentDetail
+        if kind == "presets":
+            model = Records[Preset]
+        elif kind == "preset_result":
+            model = PresetResult
+        elif kind == "equipment_update":
+            model = EquipmentUpdateResult
+        elif kind == "train_update":
+            model = TrainUpdateResult
+        elif kind in ("equipment_impact", "train_impact", "preset_impact"):
+            model = Impact[{"equipment_impact": EquipmentDetail, "train_impact": TrainRecord,
+                            "preset_impact": Preset}[kind]]
         else:
-            item_type = TrainRecord
-        model = (Page[item_type] if paged else Records[item_type]) if collection else item_type
+            item_type = (EquipmentRecord if collection else EquipmentDetail) if kind == "equipment" else TrainRecord
+            model = (Page[item_type] if paged else Records[item_type]) if collection else item_type
         try:
-            model.model_validate(result)
-        except ValidationError:
+            validated = model.model_validate(result)
+            if kind in ("equipment_impact", "train_impact", "preset_impact"):
+                parts = path.split("/")
+                target_id = parts[-2]
+                if validated.target.id != target_id or (kind == "preset_impact" and validated.target.camera_id != parts[1]):
+                    raise ValueError("impact target does not match request")
+            if kind in ("equipment_update", "train_update"):
+                if (validated.before.id != validated.after.id or key(validated.before.name) != key(body["name"])
+                        or len(validated.changed) != len(set(validated.changed))
+                        or len(validated.cleared) != len(set(validated.cleared))
+                        or not set(validated.cleared) <= set(validated.changed)):
+                    raise ValueError("invalid updated resource receipt")
+            if kind in ("presets", "preset_result"):
+                camera_id = path.split("/")[1]
+                presets = validated.items if kind == "presets" else [validated.preset]
+                if any(preset.camera_id != camera_id for preset in presets):
+                    raise ValueError("preset camera does not match request")
+        except (ValidationError, ValueError):
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected equipment DTO") from None
         return result
 
@@ -145,18 +233,9 @@ async def listing(api, kind, query='', archive='active', sort='name_asc', cursor
 
 
 async def resolve(api, kind, name, *, archived=False, expected_instance=None):
-    options = {"expected_instance": expected_instance} if expected_instance is not None else {}
-    result = await listing(api, kind, archive="all" if archived else "active", limit=2, exact_name=name, **options)
-    rows = result["items"]
-    if result["next"] is not None or result["total"] != len(rows) or len(rows) > 1:
-        raise ToolError("INVALID_RESPONSE: equipment exact-name search is not unique")
-    if not rows:
-        raise ToolError(f"NAME_NOT_FOUND: {name}")
-    item = rows[0]
-    path = ("equipment/" if kind == "equipment" else "optical-trains/") + item["id"]
-    detail = await api.get(path, kind, **options)
-    if detail["id"] != item["id"] or (kind == "equipment" and detail["equipment_type"] != item["equipment_type"]):
-        raise ToolError("INVALID_RESPONSE: equipment detail does not match the listed identity")
-    if key(detail["name"]) != key(item["name"]):
-        raise ToolError("VERSION_CONFLICT: equipment changed while resolving; query again")
-    return detail
+    path = "equipment/resolve" if kind == "equipment" else "optical-trains/resolve"
+    item = await api.request("POST", path, kind, body={"name": name, "include_archived": archived},
+                             expected_instance=expected_instance)
+    if key(item["name"]) != key(name):
+        raise ToolError("INVALID_RESPONSE: equipment resolve returned a different name")
+    return item

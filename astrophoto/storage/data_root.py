@@ -6,6 +6,7 @@ import logging
 import os
 import shutil
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -19,13 +20,14 @@ from ..database.manager import DatabaseManager
 from ..database.models import StorageLocation, StorageOperation
 from .config import load_storage_settings
 from .initializer import (
-    DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, check_data_root, discard_bootstrap_scratch,
+    DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, check_data_root,
     ensure_data_root, ensure_top_level_directories, is_initial_mcp_logs, load_manifest, marker_matches, new_manifest,
     require_initialized_database, storage_directory_exists,
 )
 from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_workspace_writes, rebind_workspace
 from .manager import choose_space, file_hash
 from .migration import managed_groups
+from .notices import notice_file
 from .paths import canonicalize_root, checked_path, overlaps, rename_noreplace
 
 ROOT_LINK = Path("config/root-link.json")
@@ -35,6 +37,7 @@ logger = logging.getLogger(__name__)
 class DataRoots:
     def __init__(self, root):
         root = canonicalize_root(root)
+        self.requested = root
         storage_directory_exists(root / "config")
         link = self._read_record(root / ROOT_LINK)
         self.anchor = root
@@ -108,12 +111,68 @@ class DataRoots:
 
     def _registered_entry(self, catalog, path):
         instance, entry = self._entry(catalog, path)
-        if entry is not None and path != self.anchor:
+        if entry is not None:
+            self._verify_link(path, instance)
+        return instance, entry
+
+    def _verify_link(self, path, instance):
+        if path != self.anchor:
             link = path / ROOT_LINK
             if self._read_record(link) != {"anchor": str(self.anchor), "instance_id": instance}:
                 raise StorageError("RECOVERY_REQUIRED", "Data Root link does not match its active instance",
                                    details={"path": str(link)})
-        return instance, entry
+
+    def _active_entry(self, catalog, requested):
+        instance, entry = self._registered_entry(catalog, requested)
+        if entry is None:
+            raise StorageError("RECOVERY_REQUIRED", "Data Root does not match its active instance",
+                               details={"path": str(requested)})
+        path = canonicalize_root(entry["active"])
+        return instance, entry, path
+
+    def _active_identity(self, instance, entry, path):
+        identity = self._require_manifest(path)
+        self._verify_link(path, instance)
+        seed = entry.get("initial_manifest")
+        if (identity["instance_id"] != instance
+                or (seed is not None and identity["initial_workspace_id"] != seed["initial_workspace_id"])):
+            raise StorageError("RECOVERY_REQUIRED", "Data Root does not match its active instance",
+                               details={"path": str(path / "config/manifest.json")})
+        if seed is None and not identity["initialized"]:
+            raise StorageError("RECOVERY_REQUIRED", "Registered Data Root has an incomplete manifest",
+                               details={"path": str(path / "config/manifest.json")})
+        return identity
+
+    def active_root(self):
+        """Resolve the registered root without creating files or waiting for open."""
+        catalog = self._read() if self.requested == self.anchor else self._require_catalog()
+        if catalog is None:
+            return self.requested
+        instance, entry, path = self._active_entry(catalog, self.requested)
+        if entry.get("initial_manifest") is None:
+            self._active_identity(instance, entry, path)
+        return path
+
+    @contextmanager
+    def lock_active_root(self):
+        """Protect writes to a registered root while its runtime is offline."""
+        self._require_catalog()
+        lease = None
+        try:
+            with self._catalog_lock():
+                instance, entry, path = self._active_entry(self._require_catalog(), self.requested)
+                self._active_identity(instance, entry, path)
+                lease = self._instance_lock(instance)
+            yield path
+        finally:
+            if lease is not None:
+                original_error = sys.exc_info()[1]
+                try:
+                    lease.release()
+                except Exception:
+                    if original_error is None:
+                        raise
+                    logger.exception("Could not release the active Data Root instance lock")
 
     @staticmethod
     def _require_manifest(path):
@@ -208,34 +267,24 @@ class DataRoots:
                 catalog = self._read()
                 if catalog is None and requested == self.anchor:
                     catalog = self._provision()
-                instance, entry = self._registered_entry(catalog or {}, requested)
-                if entry is None:
-                    raise StorageError("RECOVERY_REQUIRED", "Data Root does not match its active instance",
-                                       details={"path": str(requested)})
-                path = canonicalize_root(entry["active"])
+                instance, entry, path = self._active_entry(catalog or {}, requested)
                 manifest = path / "config/manifest.json"
                 seed = entry.get("initial_manifest")
                 if seed is not None and not checked_path(manifest).exists():
-                    discard_bootstrap_scratch(manifest)
                     self._check_initial_contents(provisioning=True)
                     write_json_atomically(manifest, seed, replace=False)
-                identity = self._require_manifest(path)
-                active_instance, _ = self._registered_entry(catalog, path)
-                if (active_instance != instance or identity["instance_id"] != instance
-                        or (seed is not None and identity["initial_workspace_id"] != seed["initial_workspace_id"])):
-                    raise StorageError("RECOVERY_REQUIRED", "Data Root does not match its active instance",
-                                       details={"path": str(manifest)})
-                if seed is None and not identity["initialized"]:
-                    raise StorageError("RECOVERY_REQUIRED", "Registered Data Root has an incomplete manifest",
-                                       details={"path": str(manifest)})
+                identity = self._active_identity(instance, entry, path)
                 instance_lock = self._instance_lock(instance)
                 if identity["initialized"]:
-                    load_storage_settings(path)
+                    settings_present = checked_path(path / "config/settings.json").exists()
+                    if settings_present:
+                        load_storage_settings(path)
                     ensure_top_level_directories(path)
                     if load_manifest(path) != identity:
                         raise StorageError("RECOVERY_REQUIRED", "Storage manifest changed during startup",
                                            details={"path": str(manifest)})
-                    load_storage_settings(path)
+                    if settings_present:
+                        load_storage_settings(path)
                 else:
                     for name in ("database", "storage", "runtime"):
                         storage_directory_exists(path / name)
@@ -312,7 +361,7 @@ class DataRoots:
             raise StorageError("RECOVERY_REQUIRED", "The source Data Root manifest cannot be read") from exc
         if manifest.get("initialized") is not True or manifest.get("instance_id") != instance:
             raise StorageError("RECOVERY_REQUIRED", "The source Data Root does not match its active instance")
-        database = DatabaseManager(source / DATABASE_FILE, read_only=True)
+        database = DatabaseManager(require_initialized_database(source), read_only=True)
         database.health(instance_id=instance)
         with database.session() as session:
             check_idle_workspace_writes(session)
@@ -509,7 +558,7 @@ class DataRoots:
                 manifest = self._require_manifest(previous)
                 if previous_instance != instance or not manifest["initialized"] or manifest["instance_id"] != instance:
                     raise StorageError("RECOVERY_REQUIRED")
-                DatabaseManager(previous / DATABASE_FILE, read_only=True).health(instance_id=instance)
+                DatabaseManager(require_initialized_database(previous), read_only=True).health(instance_id=instance)
                 if active.is_dir():
                     try:
                         write_json_atomically(checked_path(active / TRANSFER_MARKER), {"active": str(previous)})
@@ -554,6 +603,9 @@ def _inventory(root, internal_workspaces):
     check_data_root(root)
     files = [checked_path(root / "config/manifest.json"), checked_path(root / "config/settings.json"),
              checked_path(root / DATABASE_FILE)]
+    notices = notice_file(root)
+    if notices is not None:
+        files.append(notices)
     pending = list(internal_workspaces)
     while pending:
         folder = checked_path(pending.pop())

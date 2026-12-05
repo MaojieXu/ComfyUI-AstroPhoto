@@ -1,6 +1,6 @@
 # MCP：library
 
-本页由接口清单生成，记录自动模式导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
+本页由接口清单生成，记录本机服务导出的输入和已声明输出 Schema 快照；注册或 Schema 变化时重新提取清单并生成本页。逐工具返回、调用链和错误见 [MCP 契约](contracts.md)。
 
 ## `library_list`
 
@@ -8,7 +8,7 @@ Search library assets by name and recorded properties. Returns paginated results
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 152 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 112 行）。
 
 [隔离调用与结果核对](examples.md#library-list)
 
@@ -50,6 +50,118 @@ Search library assets by name and recorded properties. Returns paginated results
         }
       ],
       "description": "Restrict collections by calibration state."
+    },
+    "camera": {
+      "anyOf": [
+        {
+          "description": "Display name, in the original language.",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Exact recorded camera name."
+    },
+    "capture": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binning": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "exposure_seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "gain": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "iso": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "offset": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "readout_mode": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "temperature_c": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Recorded temperature in degrees Celsius."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Capture parameters to match; only explicitly supplied known fields are used."
     },
     "continue_with": {
       "anyOf": [
@@ -135,6 +247,20 @@ Search library assets by name and recorded properties. Returns paginated results
       ],
       "description": "Restrict master frames to a master type."
     },
+    "project_name": {
+      "anyOf": [
+        {
+          "description": "Display name, in the original language.",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Restrict results to assets referenced by this project."
+    },
     "query": {
       "description": "Search text for the asset name.",
       "type": "string"
@@ -148,6 +274,29 @@ Search library assets by name and recorded properties. Returns paginated results
         "updated_desc"
       ],
       "type": "string"
+    },
+    "unknown": {
+      "description": "Fields that must have unknown values; all listed fields must be unknown.",
+      "items": {
+        "enum": [
+          "frame_type",
+          "master_type",
+          "calibration_state",
+          "exposure_seconds",
+          "iso",
+          "gain",
+          "offset",
+          "temperature_c",
+          "binning",
+          "readout_mode",
+          "equipment",
+          "filter",
+          "camera"
+        ],
+        "type": "string"
+      },
+      "maxItems": 13,
+      "type": "array"
     }
   },
   "type": "object"
@@ -169,7 +318,7 @@ Get a library asset by its unique name, including recorded metadata and relation
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 201 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 170 行）。
 
 [隔离调用与结果核对](examples.md#library-get)
 
@@ -208,7 +357,7 @@ List registered files in a subframe collection. Capture parameters belong to the
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 215 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 197 行）。
 
 [隔离调用与结果核对](examples.md#library-list-subframes)
 
@@ -265,7 +414,7 @@ List files in a server folder without reading image or video metadata.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 242 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 236 行）。
 
 [隔离调用与结果核对](examples.md#library-inspect-folder)
 
@@ -326,7 +475,7 @@ For a collection or master without a source collection, omitted binning defaults
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 264 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 258 行）。
 
 [隔离调用与结果核对](examples.md#library-import)
 
@@ -345,6 +494,23 @@ For a collection or master without a source collection, omitted binning defaults
         "image_result"
       ],
       "type": "string"
+    },
+    "bias_calibration_state": {
+      "anyOf": [
+        {
+          "enum": [
+            "calibrated",
+            "uncalibrated",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Whether a master has already been Bias calibrated."
     },
     "calibration_state": {
       "anyOf": [
@@ -573,6 +739,27 @@ For a collection or master without a source collection, omitted binning defaults
       "default": null,
       "description": "Optional user notes."
     },
+    "project_folder": {
+      "default": "/",
+      "description": "Logical project path; / is the project root.",
+      "pattern": "^/",
+      "type": "string"
+    },
+    "project_name": {
+      "anyOf": [
+        {
+          "description": "Display name, in the original language.",
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional project receiving a reference to the imported asset."
+    },
     "source_collection_name": {
       "anyOf": [
         {
@@ -624,7 +811,7 @@ Get the progress and result of an import or subframe append.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 299 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 302 行）。
 
 [隔离调用与结果核对](examples.md#library-import-status)
 
@@ -661,7 +848,7 @@ Add files from one folder to an existing collection without changing its capture
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 327 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 334 行）。
 
 [隔离调用与结果核对](examples.md#library-add-subframes)
 
@@ -716,7 +903,7 @@ use capture={'gain': null} to clear only gain.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 341 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 350 行）。
 
 [隔离调用与结果核对](examples.md#library-update)
 
@@ -726,6 +913,14 @@ use capture={'gain': null} to clear only gain.
 {
   "additionalProperties": false,
   "properties": {
+    "bias_calibration_state": {
+      "enum": [
+        "calibrated",
+        "uncalibrated",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "calibration_state": {
       "description": "Calibration state for a subframe collection.",
       "enum": [
@@ -964,6 +1159,427 @@ use capture={'gain': null} to clear only gain.
 }
 ```
 
+## `library_batch_update`
+
+Update supplied fields on each named asset, retaining all other values and reporting individual failures.
+
+注解：destructiveHint=False, openWorldHint=False。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 455 行）。
+
+[隔离调用与结果核对](examples.md#library-batch-update)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bias_calibration_state": {
+      "enum": [
+        "calibrated",
+        "uncalibrated",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "calibration_state": {
+      "enum": [
+        "calibrated",
+        "uncalibrated",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "capture": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binning": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "exposure_seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "gain": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "iso": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "offset": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "readout_mode": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "temperature_c": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Recorded temperature in degrees Celsius."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "equipment": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "equipment_group": {
+              "anyOf": [
+                {
+                  "description": "Display name, in the original language.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "filter_name": {
+              "anyOf": [
+                {
+                  "description": "Display name, in the original language.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "filter_state": {
+              "enum": [
+                "selected",
+                "none",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frame_type": {
+      "enum": [
+        "light",
+        "dark",
+        "flat",
+        "bias",
+        "dark_flat",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "master_type": {
+      "enum": [
+        "light",
+        "dark",
+        "flat",
+        "bias",
+        "dark_flat",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "names": {
+      "items": {
+        "description": "Display name, in the original language.",
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "maxLength": 4000,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "names"
+  ],
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
+## `library_apply_preset`
+
+Apply a camera preset's known values to each compatible asset and report individual failures.
+
+注解：destructiveHint=False, openWorldHint=False。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 476 行）。
+
+[隔离调用与结果核对](examples.md#library-apply-preset)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "names": {
+      "items": {
+        "description": "Display name, in the original language.",
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    },
+    "preset_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "names",
+    "preset_id"
+  ],
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
+## `library_batch_remove_subframes`
+
+Preview, then confirm deletion of selected registered subframes, reporting each result.
+
+注解：destructiveHint=True, openWorldHint=False。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 487 行）。
+
+[隔离调用与结果核对](examples.md#library-batch-remove-subframes)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "collection_name": {
+      "description": "Display name, in the original language.",
+      "maxLength": 120,
+      "minLength": 1,
+      "type": "string"
+    },
+    "confirmation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "confirmed": {
+      "default": false,
+      "type": "boolean"
+    },
+    "files": {
+      "items": {
+        "description": "Path on the ComfyUI host.",
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    },
+    "selector": {
+      "default": "file_name",
+      "enum": [
+        "file_name",
+        "file_path"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "collection_name",
+    "files"
+  ],
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
+## `library_batch_remove`
+
+Preview individual deletion effects; submit the confirmation only after explicit user approval.
+
+注解：destructiveHint=True, openWorldHint=False。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 516 行）。
+
+[隔离调用与结果核对](examples.md#library-batch-remove)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "confirmation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "confirmed": {
+      "default": false,
+      "type": "boolean"
+    },
+    "names": {
+      "items": {
+        "description": "Display name, in the original language.",
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "names"
+  ],
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
 ## `library_deletion_impact`
 
 Inspect deletion effects; ask the user to approve associated changes before deleting.
@@ -973,7 +1589,7 @@ Supply the returned confirmation only after the user approves the effects.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 379 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 540 行）。
 
 [隔离调用与结果核对](examples.md#library-deletion-impact)
 
@@ -1034,11 +1650,11 @@ Supply the returned confirmation only after the user approves the effects.
 
 ## `library_remove`
 
-Delete a library asset and its associations. Delete managed copies and preserve external originals.
+Delete an asset, preserving its external originals, after inspecting relevant effects.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 404 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 571 行）。
 
 [隔离调用与结果核对](examples.md#library-remove)
 
@@ -1057,12 +1673,10 @@ Delete a library asset and its associations. Delete managed copies and preserve 
           "type": "null"
         }
       ],
-      "default": null,
-      "description": "Short code from library_deletion_impact."
+      "default": null
     },
     "confirmed": {
       "default": false,
-      "description": "True only after explicit user approval of the inspected effects.",
       "type": "boolean"
     },
     "name": {
@@ -1090,11 +1704,11 @@ Delete a library asset and its associations. Delete managed copies and preserve 
 
 ## `library_remove_subframe`
 
-Remove one subframe and delete its managed copy. Preserve external originals.
+Delete one managed subframe, preserving its external original.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 422 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 577 行）。
 
 [隔离调用与结果核对](examples.md#library-remove-subframe)
 
@@ -1119,12 +1733,10 @@ Remove one subframe and delete its managed copy. Preserve external originals.
           "type": "null"
         }
       ],
-      "default": null,
-      "description": "Short code from library_deletion_impact."
+      "default": null
     },
     "confirmed": {
       "default": false,
-      "description": "True only after explicit user approval of the inspected effects.",
       "type": "boolean"
     },
     "file_name": {
@@ -1138,8 +1750,7 @@ Remove one subframe and delete its managed copy. Preserve external originals.
           "type": "null"
         }
       ],
-      "default": null,
-      "description": "Exact unique filename within the collection, instead of file_path."
+      "default": null
     },
     "file_path": {
       "anyOf": [
@@ -1152,8 +1763,7 @@ Remove one subframe and delete its managed copy. Preserve external originals.
           "type": "null"
         }
       ],
-      "default": null,
-      "description": "Registered host file path returned by library_list_subframes."
+      "default": null
     }
   },
   "required": [
@@ -1178,7 +1788,7 @@ Find calibration masters and report recorded differences and unknown values with
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 446 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 587 行）。
 
 [隔离调用与结果核对](examples.md#library-find-calibration)
 
@@ -1260,13 +1870,227 @@ Find calibration masters and report recorded differences and unknown values with
 }
 ```
 
+## `library_find_import_calibration`
+
+Find calibration candidates for a collection before importing it, without creating an asset.
+
+注解：openWorldHint=False, readOnlyHint=True。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 715 行）。
+
+[隔离调用与结果核对](examples.md#library-find-import-calibration)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "capture": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "binning": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "exposure_seconds": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "gain": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "iso": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "offset": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "readout_mode": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "temperature_c": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Recorded temperature in degrees Celsius."
+            }
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "continue_with": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "equipment": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "equipment_group": {
+              "anyOf": [
+                {
+                  "description": "Display name, in the original language.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "filter_name": {
+              "anyOf": [
+                {
+                  "description": "Display name, in the original language.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "filter_state": {
+              "enum": [
+                "selected",
+                "none",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frame_type": {
+      "enum": [
+        "light",
+        "dark",
+        "flat",
+        "bias",
+        "dark_flat",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "limit": {
+      "description": "Maximum number of results per page.",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "selected_master_names": {
+      "items": {
+        "description": "Display name, in the original language.",
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "type": "array"
+    }
+  },
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
 ## `library_bind_calibration`
 
-Bind calibration masters by name. Differences do not block binding; multiple masters of one type are allowed and existing bindings are retained.
+Preview and confirm binding or replacing calibration masters for a collection.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 481 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 794 行）。
 
 [隔离调用与结果核对](examples.md#library-bind-calibration)
 
@@ -1282,8 +2106,22 @@ Bind calibration masters by name. Differences do not block binding; multiple mas
       "minLength": 1,
       "type": "string"
     },
+    "confirmation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "confirmed": {
+      "default": false,
+      "type": "boolean"
+    },
     "master_names": {
-      "description": "Unique names of calibration master frames to bind.",
       "items": {
         "description": "Display name, in the original language.",
         "maxLength": 120,
@@ -1314,11 +2152,11 @@ Bind calibration masters by name. Differences do not block binding; multiple mas
 
 ## `library_unbind_calibration`
 
-Remove a calibration binding while keeping both assets and their physical files.
+Preview, then confirm removal of a calibration binding.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 502 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 800 行）。
 
 [隔离调用与结果核对](examples.md#library-unbind-calibration)
 
@@ -1334,6 +2172,21 @@ Remove a calibration binding while keeping both assets and their physical files.
       "minLength": 1,
       "type": "string"
     },
+    "confirmation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "confirmed": {
+      "default": false,
+      "type": "boolean"
+    },
     "master_name": {
       "description": "Display name, in the original language.",
       "maxLength": 120,
@@ -1344,6 +2197,80 @@ Remove a calibration binding while keeping both assets and their physical files.
   "required": [
     "collection_name",
     "master_name"
+  ],
+  "type": "object"
+}
+```
+
+输出 Schema（仅包含已声明部分）：
+
+```json
+{
+  "additionalProperties": true,
+  "type": "object"
+}
+```
+
+## `library_batch_calibration`
+
+Preview, then confirm batch binding or removal. Results report per-target errors; bound is the prior state.
+
+注解：destructiveHint=False, openWorldHint=False。
+
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 806 行）。
+
+[隔离调用与结果核对](examples.md#library-batch-calibration)
+
+输入 Schema：
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "bind",
+        "unbind"
+      ],
+      "type": "string"
+    },
+    "collection_names": {
+      "items": {
+        "description": "Display name, in the original language.",
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    },
+    "confirmation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "confirmed": {
+      "default": false,
+      "type": "boolean"
+    },
+    "master_name": {
+      "description": "Display name, in the original language.",
+      "maxLength": 120,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "collection_names",
+    "master_name",
+    "action"
   ],
   "type": "object"
 }

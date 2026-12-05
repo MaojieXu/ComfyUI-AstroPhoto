@@ -2,12 +2,15 @@
 
 from typing import TYPE_CHECKING
 
+from aiohttp import web
+
 from ..storage.routes import storage_routes
 from ..system.routes import routes as status_routes
 from ..workflow.canvas.routes import canvas_routes
 from ..workflow.preview.routes import routes as preview_routes
 from .contract import RouteSpec
 from .dispatch import handler, native_handler
+from .security import direct_local_request
 
 if TYPE_CHECKING:
     from ..host.bootstrap import Runtime
@@ -39,11 +42,14 @@ def route_specs(runtime):
     from ..equipment.devices.routes import routes as device_routes
     from ..equipment.trains.routes import routes as train_routes
 
+    from ..host.mcp_runtime import routes as mcp_routes
+
     specs = status_routes(runtime)
+    specs.extend(contributed_routes(mcp_routes(runtime), "mcp", auth="public", native=True))
     specs.extend(storage_routes())
     specs.extend(import_routes())
     specs.extend(fits_routes())
-    specs.extend(preview_routes())
+    specs.extend(preview_routes(runtime))
     if runtime.processing_bundle is not None:
         specs.extend(contributed_routes(runtime.processing_bundle.routes(), "siril"))
     specs.extend(device_routes())
@@ -75,14 +81,30 @@ def register_routes(routes, runtime: "Runtime") -> "Runtime":
         return previous
     specs = route_specs(runtime)
     owned = {(route.method, route.path) for route in routes if hasattr(route, "method")}
-    for spec in specs:
-        key = (spec.method, BASE + spec.path)
-        if key in owned:
-            raise RuntimeError(f"Another handler already owns {key[1]}")
-        owned.add(key)
+    private_prefix = runtime.mcp_route_prefix if getattr(runtime, "mcp", None) is not None else None
+    registrations = []
     for spec in specs:
         path = BASE + spec.path
+        registrations.append((spec, path, False))
+        if private_prefix and spec.group != "mcp" and spec.path != "/canvas/socket":
+            registrations.append((spec, private_prefix + path, True))
+    for spec, path, _private in registrations:
+        key = (spec.method, path)
+        if key in owned:
+            raise RuntimeError(f"Another handler already owns {path}")
+        owned.add(key)
+    for spec, path, private in registrations:
         action = native_handler(runtime, spec) if spec.native else handler(runtime, spec)
+        if private:
+            original = action
+
+            async def private_action(request, dispatch=original):
+                if (not direct_local_request(request, runtime) or request.headers.get("X-AstroPhoto-Agent") != "1"
+                        or request.headers.getall("X-AstroPhoto-Runtime-ID", []) != [runtime.runtime_instance_id]):
+                    return web.json_response({"error": "UNAUTHORIZED"}, status=403)
+                return await dispatch(request)
+
+            action = private_action
         if path == STATUS_PATH:
             action.astrophoto_runtime = runtime
         action.astrophoto_route = spec

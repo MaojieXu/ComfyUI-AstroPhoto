@@ -2,12 +2,6 @@ version = 1
 revision = 5
 requires-python = "==3.12.*"
 
-[manifest]
-members = [
-    "astrophoto-mcp",
-    "comfyui-astrophoto",
-]
-
 [[package]]
 name = "aiofile"
 version = "3.12.3"
@@ -122,37 +116,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/b9/33/032cdc44182491aa7
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ed/c9/d7977eaacb9df673210491da99e6a247e93df98c715fc43fd136ce1d3d33/arrow-1.4.0-py3-none-any.whl", hash = "sha256:749f0769958ebdc79c173ff0b0670d59051a535fa26e8eba02953dc19eb43205", size = 68797, upload-time = "2025-10-18T17:46:45.663Z" },
 ]
-
-[[package]]
-name = "astrophoto-mcp"
-version = "0.0.1"
-source = { editable = "mcp" }
-dependencies = [
-    { name = "fastmcp" },
-    { name = "filelock" },
-    { name = "httpx" },
-    { name = "mcp-types" },
-    { name = "psutil" },
-    { name = "pydantic" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastmcp", specifier = "==4.2.0" },
-    { name = "filelock", specifier = ">=3.16,<5" },
-    { name = "httpx", specifier = ">=0.28,<1" },
-    { name = "mcp-types", specifier = ">=2.3,<3" },
-    { name = "psutil", specifier = ">=7,<8" },
-    { name = "pydantic", specifier = ">=2.14,<3" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8,<9" }]
 
 [[package]]
 name = "astropy"
@@ -410,7 +373,11 @@ name = "comfyui-astrophoto"
 version = "0.0.1"
 source = { virtual = "." }
 dependencies = [
-    { name = "astrophoto-mcp" },
+    { name = "fastmcp" },
+    { name = "httpx" },
+    { name = "mcp-types" },
+    { name = "psutil" },
+    { name = "uvicorn" },
     { name = "astropy" },
     { name = "filelock" },
     { name = "pillow" },
@@ -430,7 +397,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "astrophoto-mcp", editable = "mcp" },
+    { name = "fastmcp", specifier = "==4.2.0" },
+    { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "mcp-types", specifier = ">=2.3,<3" },
+    { name = "psutil", specifier = ">=7,<8" },
+    { name = "uvicorn", specifier = ">=0.54,<1" },
     { name = "astropy", specifier = ">=6.1,<8" },
     { name = "filelock", specifier = ">=3.16,<5" },
     { name = "pillow", specifier = ">=10,<14" },

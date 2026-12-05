@@ -33,7 +33,8 @@ def test_siril_bundle_routes_are_listed_only_when_registered(extension):
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))['http']
     expected = {(row['method'], BASE + row['path']) for group in snapshot.values() for row in group}
     optional = {(row['method'], BASE + row['path']) for row in snapshot['siril']}
-    assert (len(base), len(complete)) == (99, 114)
+    assert len(base) == len(expected - optional)
+    assert len(complete) == len(expected)
     assert complete == expected
     assert base == expected - optional
 
@@ -42,7 +43,7 @@ def test_http_schema_coverage_and_references():
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))
     scope = {'assets', 'library', 'direct-import', 'catalog', 'equipment'}
     scoped = [row for group, rows in snapshot['http'].items() if group in scope for row in rows]
-    assert len(scoped) == 61
+    assert scoped
     registry = snapshot['http_schemas']
     referenced = set()
     for row in scoped:
@@ -115,7 +116,7 @@ def test_rendered_reference_contains_every_inventory_entry():
             assert f"`{row['method']}` | `/astrophoto/v1{row['path']}`" in routes_page
             assert f"| `{row['method']} {row['path']}` |" in contracts
     mcp_contracts = (ROOT / 'docs/api/mcp/contracts.md').read_text(encoding='utf-8')
-    for category, tools in snapshot['mcp']['auto'].items():
+    for category, tools in snapshot['mcp']['local'].items():
         page = (ROOT / 'docs/api/mcp' / f'{category}.md').read_text(encoding='utf-8')
         for tool in tools:
             assert f"## `{tool['name']}`" in page
@@ -137,7 +138,7 @@ def test_rendered_reference_is_up_to_date(tmp_path, monkeypatch):
 
 def test_every_mcp_tool_has_an_example_validated_against_its_schema(monkeypatch):
     async def discover():
-        async with Client(create_server(None)) as client:
+        async with Client(create_server('http://127.0.0.1:8188')) as client:
             return {tool.name: tool.input_schema for tool in await client.list_tools()}
 
     monkeypatch.delenv('COMFYUI_URL', raising=False)

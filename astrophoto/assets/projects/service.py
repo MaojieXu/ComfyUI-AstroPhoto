@@ -1,9 +1,13 @@
 """Project use cases own the transaction for each complete tree operation."""
 
+import hashlib
+import json
+
 from pydantic import MISSING
 
 from ...core.errors import StorageError
 from ..catalog.queries import view as catalog_view
+from ...database.catalog_models import AssetName, CATALOG_MODELS
 from ..catalog.rules import data, name_key, now, revision
 from ..pagination import filtered_page, page
 from . import queries, tree, writes
@@ -29,40 +33,56 @@ def read_project(runtime, project_id, query: ProjectViewQuery):
 
 
 def _project_view(session, project, query):
+    if query.expected_project_id is not None and query.expected_project_id != project.id:
+        raise StorageError("REVISION_CONFLICT")
     summary = {"project": data(project, ("name_key",))}
     if query.view == "summary":
         return summary
     rows = queries.project_nodes(session, project.id)
     whole_tree = tree.subtree(rows, None)
     if query.path is None:
-        return {**summary, "items": [queries.describe(session, row) for row in rows], **tree.impact(rows)}
+        return {**summary, "items": [queries.describe(session, row) for row in rows], **_impact(project, None, rows)}
 
     node = tree.by_path(rows, query.path)
+    if (query.expected_node_id is not None and (node is None or node.id != query.expected_node_id)) or (
+        query.expected_node_revision is not None and (node is None or node.revision != query.expected_node_revision)
+    ):
+        raise StorageError("REVISION_CONFLICT")
     if query.view == "node" and node is not None:
         return {"node": queries.describe(session, node)}
     parent_id = node.id if node else None
     if node is not None and node.kind != "folder" and query.view != "impact":
         resource = queries.resource(session, node.kind, node.resource_id)
-        return {"node": queries.describe(session, node),
+        return {**summary, "node": queries.describe(session, node),
                 "resource": catalog_view(session, node.kind, resource, detail=True)}
 
     descendants = tree.subtree(rows, parent_id) if node else whole_tree
     if query.view == "impact":
-        return tree.impact(descendants)
+        return _impact(project, node, descendants)
     if query.view == "children":
         filters = query.folder_page()
         if filters.sort not in (None, "name_asc", "name_desc"):
             raise StorageError("INVALID_REQUEST")
         children = [queries.describe(session, child) for child in rows if child.parent_id == parent_id]
-        return {**summary, **filtered_page(children, filters.model_dump(exclude_unset=True))}
+        return {**summary, "target": queries.describe(session, node) if node else None,
+                **filtered_page(children, filters.model_dump(exclude_unset=True))}
     if query.view == "descendants":
         filters = query.folder_page()
         if filters.sort not in (None, "name_asc"):
             raise StorageError("INVALID_REQUEST")
         entries = [{**queries.describe(session, child), "parent_path": path}
                    for child, path in tree.descendants_with_paths(descendants, parent_id, query.path)]
-        return {**summary, **page(entries, filters.model_dump(exclude_unset=True)), "total": len(entries)}
-    return {**summary, "items": [queries.describe(session, row) for row in descendants], **tree.impact(descendants)}
+        return {**summary, "target": queries.describe(session, node) if node else None,
+                **page(entries, filters.model_dump(exclude_unset=True)), "total": len(entries)}
+    return {**summary, "items": [queries.describe(session, row) for row in descendants], **_impact(project, node, descendants)}
+
+
+def _impact(project, node, descendants):
+    target = node or project
+    members = sorted((row.id, row.revision, row.parent_id, row.kind, row.resource_id) for row in descendants)
+    payload = [project.id, target.id, target.revision, members]
+    token = hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    return {**tree.impact(descendants), "impact_token": token}
 
 
 def save_project(runtime, body: CreateProject | UpdateProject, project_id=None):
@@ -89,7 +109,7 @@ def _store_node(session, rows, project_id, *, row, parent_id, kind, resource_id,
             continue
         if (item.parent_id, item.name_key) == (parent_id, normalized):
             raise StorageError("REVISION_CONFLICT", details={"name": name})
-        if resource_id is not None and (item.kind, item.resource_id) == (kind, resource_id):
+        if resource_id is not None and (item.parent_id, item.kind, item.resource_id) == (parent_id, kind, resource_id):
             raise StorageError("REVISION_CONFLICT", details={"existing_path": tree.existing_path(index, item)})
     return writes.save_node(session, row, project_id, parent_id, kind, resource_id, name, normalized)
 
@@ -98,6 +118,7 @@ def save_node(runtime, project_id, body: CreateNode | UpdateNode, node_id=None):
     with runtime.db.session(transaction="write") as session:
         queries.project(session, project_id)
         rows = queries.project_nodes(session, project_id)
+        tree.subtree(rows, None)
         if node_id is None:
             node = None
             kind, resource_id = body.kind, body.resource_id
@@ -143,28 +164,49 @@ def add_folders(runtime, project_id, body: CreateFolders):
 
 def add_references(runtime, project_id, body: AddReferences):
     with runtime.db.session(transaction="write") as session:
-        queries.project(session, project_id)
-        rows = queries.project_nodes(session, project_id)
-        parent = tree.by_path(rows, body.parent_path)
-        parent_id = parent.id if parent else None
-        added = []
-        for ref in body.assets:
-            target = queries.resource(session, ref.kind, ref.resource_id)
-            name = ref.name if ref.name is not MISSING else tree.node_name(target.name)
-            row = _store_node(session, rows, project_id, row=None, parent_id=parent_id,
-                              kind=ref.kind, resource_id=ref.resource_id, name=name)
-            rows.append(row)
-            added.append(queries.describe(session, row))
-        return {"items": added}
+        return add_references_in_session(session, project_id, body)
 
 
-def remove(runtime, project_id, node_id=None):
+def add_references_in_session(session, project_id, body: AddReferences):
+    queries.project(session, project_id)
+    rows = queries.project_nodes(session, project_id)
+    tree.subtree(rows, None)
+    parent = tree.by_path(rows, body.parent_path)
+    parent_id = parent.id if parent else None
+    added = []
+    for ref in body.assets:
+        resource_id = ref.resource_id
+        kind = ref.kind
+        if ref.resource_name is not None:
+            entry = session.get(AssetName, name_key(ref.resource_name))
+            if entry is None:
+                raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name})
+            resource_id = entry.resource_id
+            if kind is None:
+                kind = next((key for key in ("subframe_collection", "video", "image_result")
+                             if session.get(CATALOG_MODELS[key], resource_id) is not None), None)
+                if kind is None:
+                    raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name})
+        target = queries.resource(session, kind, resource_id)
+        name = ref.name if ref.name is not MISSING else tree.node_name(target.name)
+        row = _store_node(session, rows, project_id, row=None, parent_id=parent_id,
+                          kind=kind, resource_id=resource_id, name=name)
+        rows.append(row)
+        added.append(queries.describe(session, row))
+    return {"items": added}
+
+
+def remove(runtime, project_id, node_id=None, expected_impact=None):
     with runtime.db.session(transaction="write") as session:
         project = queries.project(session, project_id)
         row = queries.node(session, node_id) if node_id else project
         if node_id is not None and row.project_id != project.id:
             raise StorageError("INVALID_LIBRARY_REFERENCE")
         descendants = tree.subtree(queries.project_nodes(session, project.id), node_id)
-        counts = tree.impact(descendants)
+        counts = _impact(project, row if node_id else None, descendants)
+        if descendants and expected_impact is None:
+            raise StorageError("REVISION_CONFLICT", details={"reason": "impact_confirmation_required"})
+        if expected_impact is not None and expected_impact != counts["impact_token"]:
+            raise StorageError("REVISION_CONFLICT")
         writes.remove(session, row, descendants)
         return {"id": row.id, "deleted": True, **counts}

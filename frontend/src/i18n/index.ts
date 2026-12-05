@@ -5,6 +5,8 @@ import enSidebar from './locales/en/sidebar.json';
 import zhSidebar from './locales/zh/sidebar.json';
 import enAssets from './locales/en/assets.json';
 import zhAssets from './locales/zh/assets.json';
+import enMcp from './locales/en/mcp.json';
+import zhMcp from './locales/zh/mcp.json';
 import type { FrontendBundle } from '../bundles/types';
 
 export function normalizeLocale(value: unknown): 'en' | 'zh' {
@@ -17,8 +19,8 @@ export function createFrontendI18n(bundles: readonly FrontendBundle[] = []) {
     locale: 'en',
     fallbackLocale: 'en',
     messages: {
-      en: Object.assign({}, enWidget, enSidebar, enAssets, ...bundles.map(bundle => bundle.messages.en)),
-      zh: Object.assign({}, zhWidget, zhSidebar, zhAssets, ...bundles.map(bundle => bundle.messages.zh)),
+      en: Object.assign({}, enWidget, enSidebar, enAssets, enMcp, ...bundles.map(bundle => bundle.messages.en)),
+      zh: Object.assign({}, zhWidget, zhSidebar, zhAssets, zhMcp, ...bundles.map(bundle => bundle.messages.zh)),
     },
   });
 }

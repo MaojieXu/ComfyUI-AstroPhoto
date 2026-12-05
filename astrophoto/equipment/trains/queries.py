@@ -26,8 +26,11 @@ def by_name(session, name):
     return named_record(session, OpticalTrain, name, conditions=(NOT_DELETED,))
 
 
-def using_device(session, equipment_id):
-    for train in session.scalars(select(OpticalTrain)):
+def using_device(session, equipment_id, *, include_deleted=False):
+    statement = select(OpticalTrain)
+    if not include_deleted:
+        statement = statement.where(NOT_DELETED)
+    for train in session.scalars(statement):
         members = train_members(session, train)
         if any(member.id == equipment_id for member in members):
             yield train

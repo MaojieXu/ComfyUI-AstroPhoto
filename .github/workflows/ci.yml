@@ -51,25 +51,18 @@ jobs:
           if-no-files-found: ignore
       - name: Distribution boundaries
         run: uv run pytest tests/packaging
-      - name: Independent MCP server and client
-        run: uv run --project mcp pytest mcp/tests
+      - name: MCP server and client
+        run: uv run pytest -c mcp/pyproject.toml mcp/tests
+        env:
+          PYTHONPATH: mcp/src
       - run: uv run python scripts/release.py check
       - if: startsWith(github.ref, 'refs/tags/')
         run: uv run python scripts/release.py check --tag "$GITHUB_REF_NAME"
-      - name: Build isolated MCP distributions after tests
-        run: uv build mcp --no-sources --out-dir dist/mcp
       - name: Stage and verify Registry package
         run: |
           uv run python scripts/release.py registry
-          uv run python scripts/release.py artifacts --registry dist/registry.zip --wheel dist/mcp/*.whl --sdist dist/mcp/*.tar.gz
-      - name: Verify independent installation and stdio
-        run: |
-          VERSION=$(uv run python scripts/release.py check)
-          uv run python scripts/check_install.py dist/mcp/*.whl --version "$VERSION"
+          uv run python scripts/release.py artifacts --registry dist/registry.zip
       - uses: actions/upload-artifact@v4
         with:
           name: distributions
-          path: |
-            dist/mcp/*
-            dist/registry.zip
-
+          path: dist/registry.zip

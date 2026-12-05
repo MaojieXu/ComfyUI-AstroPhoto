@@ -1,25 +1,28 @@
 """Name-based tools for the four catalog asset types."""
 import re
-import json
 import secrets
 import time
 from typing import Annotated, Literal
+from uuid import uuid4
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field, MISSING
+from pydantic import Field, MISSING, ValidationError
 
-from ..clients.catalog import DELETE, READ, UNSET, WRITE, CatalogClient, capture_fields, compact, patch, path_of, resource, subframe_path, validate_summary, view
+from ..clients.catalog import DELETE, READ, UNSET, WRITE, CatalogClient, capture_fields, compact, patch, resource, subframe_path, validate_summary, view
 from .catalog_models import (AssetType, CalibrationState, CaptureParameters, DatedSort, EquipmentBinding,
-                             FrameType, Limit, Name, Notes, Path, equipment_fields)
+                             FrameType, Limit, LogicalPath, Name, Notes, Path, equipment_fields)
 from ..clients.equipment import key as name_key
 from ..runtime.session import get_state, set_state
-from ..runtime.continuation import load_page, save_page, target_binding as pagination_target_binding
-from ..runtime.target import LocalTarget
+from ..runtime.import_origins import resolved_operation, prepare_operation
+from ..runtime.continuation import load_page, save_page, prepare_query, page_with_cursor, target_binding as pagination_target_binding
 from ..clients.errors import canonical_id
+from ..clients.contracts import OpaquePage
 
 Sources = Annotated[list[Path], Field(min_length=1, max_length=1000)]
 CalibrationType = Literal['dark', 'flat', 'bias', 'dark_flat']
+UnknownField = Literal['frame_type', 'master_type', 'calibration_state', 'exposure_seconds', 'iso', 'gain', 'offset',
+                       'temperature_c', 'binning', 'readout_mode', 'equipment', 'filter', 'camera']
 FileName = Annotated[str, Field(min_length=1, description='Exact filename; it must be unique in the collection.')]
 
 
@@ -44,11 +47,11 @@ def comparison_view(fields, collection=None, master=None):
                 or item['status'] not in ('match', 'difference', 'unknown')):
             raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
         result[key] = {'status': item['status']}
-        if key == 'camera_id':
+        if key == 'camera_id' and collection is not None and master is not None:
             result[key].update(collection=group_info.get('camera'), master=master_info.get('camera'))
-        elif key == 'equipment_train_id':
+        elif key == 'equipment_train_id' and collection is not None and master is not None:
             result[key].update(collection=group_info.get('equipment_group'), master=master_info.get('equipment_group'))
-        elif key == 'filter':
+        elif key == 'filter' and collection is not None and master is not None:
             result[key].update(collection=group_info.get('filter_name') or group_info.get('filter_state'),
                                master=master_info.get('filter_name') or master_info.get('filter_state'))
         else:
@@ -60,98 +63,58 @@ def named_resource(row):
     return f"{resource(row['asset_type'])}/{row['id']}"
 
 
-async def find_name(client, name, kind=None, *, detail=False, expected_instance=None):
-    options = {'expected_instance': expected_instance} if expected_instance is not None else {}
-    result = await client.page('assets', {'exact_name': name}, None, 20, **options)
-    rows = result['items']
-    for row in rows:
-        validate_summary(row)
-    if not rows:
-        raise ToolError('NAME_NOT_FOUND: no exact library asset named ' + name + '; use library_list to search')
-    if len(rows) != 1 or result['next_cursor']:
-        candidates = [{'name': item['name'], 'asset_type': item.get('asset_type')} for item in rows[:20]]
-        raise ToolError('AMBIGUOUS_NAME: cannot select a unique asset: ' + json.dumps(candidates, ensure_ascii=False))
-    row = rows[0]
-    actual = row.get('asset_type')
-    if kind and actual != kind:
-        raise ToolError('INVALID_ASSET_TYPE: the named asset has a different type')
-    if detail:
-        listed = row
-        row = await client.call('GET', named_resource(listed), **options)
-        validate_summary(row)
-        if row['id'] != listed['id']:
-            raise ToolError('INVALID_RESPONSE: catalog detail identifies a different asset')
-        if row['asset_type'] != actual or name_key(row['name']) != name_key(listed['name']):
-            raise ToolError('REVISION_CONFLICT: asset changed while loading; query again')
-    return row
-
-
-async def linked_masters(client, collection_id, expected_instance):
-    result = await client.call('GET', f'subframe_collection/{collection_id}/bindings', expected_instance=expected_instance)
-    return [public(row) for row in result['items']]
+async def resolve_name(client, name, kind=None, *, expected_instance=None, file_path=None, file_name=None):
+    body = compact(name=name, asset_type=kind, file_path=file_path, file_name=file_name)
+    result = await client.api.request_object('POST', 'library/resolve', body=body,
+                                             expected_instance=expected_instance)
+    row = result.get('resource') if isinstance(result, dict) else None
+    validate_summary(row)
+    if name_key(row['name']) != name_key(name) or (kind is not None and row['asset_type'] != kind):
+        raise ToolError('INVALID_RESPONSE: catalog resolution identifies a different asset')
+    if result.get('kind') != resource(row['asset_type']):
+        raise ToolError('INVALID_RESPONSE: invalid catalog resource kind')
+    return result
 
 
 def register_catalog_tools(server: FastMCP, client: CatalogClient):
     api = client.api
 
     def target_binding():
-        return list(api.base_url.binding()) if isinstance(api.base_url, LocalTarget) else [str(api.base_url)]
+        return [str(api.base_url)]
 
     async def deletion_binding():
-        if isinstance(api.base_url, LocalTarget):
-            return list(api.base_url.binding())
         _, status = await api._send('GET', 'status')
         identity = status.get('storage_instance_id')
         if not isinstance(identity, str) or not identity:
             raise ToolError('INSTANCE_IDENTITY_UNAVAILABLE: cannot bind deletion confirmation to the host')
         return [str(api.base_url), identity]
 
-    async def subframe(row, file_path, file_name, expected_instance):
-        if bool(file_path) == bool(file_name):
-            raise ToolError('INVALID_ARGUMENT: provide exactly one of file_path or file_name')
-        route = named_resource(row) + '/files'
-        cursor, matches, cursors, ids = None, [], set(), set()
-        while True:
-            page = await client.page(route, {}, cursor, 100, expected_instance=expected_instance)
-            for item in page['items']:
-                path = subframe_path(item, row['id'])
-                if item['id'] in ids:
-                    raise ToolError('INVALID_RESPONSE: duplicate subframe in paginated response')
-                ids.add(item['id'])
-                if (path == file_path if file_path else item['file_name'] == file_name):
-                    matches.append((item, path))
-            cursor = page['next_cursor']
-            if cursor is None:
-                break
-            if cursor in cursors:
-                raise ToolError('INVALID_RESPONSE: repeated subframe cursor')
-            cursors.add(cursor)
-        if len(matches) != 1:
-            if matches:
-                paths = [path for _, path in matches[:20]]
-                raise ToolError('AMBIGUOUS_PATH: specify one full file_path: ' + json.dumps(paths, ensure_ascii=False))
-            raise ToolError('FILE_NOT_FOUND: use library_list_subframes to inspect registered files')
-        return matches[0][0]
-
-    async def confirmation_revision(ctx, confirmation, confirmed, row, member_id=None):
-        if not confirmation:
-            if confirmed:
-                raise ToolError('CONFIRMATION_REQUIRED: inspect the deletion impact first')
-            return None
-        if not confirmed:
-            raise ToolError('USER_CONFIRMATION_REQUIRED: request explicit user approval')
-        key = 'deletion:' + confirmation
-        record = await get_state(ctx, key)
-        if (not isinstance(record, dict) or record.get('expires', 0) < time.time()
-                or record.get('target') != await deletion_binding() or record.get('asset') != row['id']
-                or record.get('member') != member_id):
-            raise ToolError('CONFIRMATION_EXPIRED: inspect impact and obtain user approval again')
-        return record['revision']
+    async def named_delete(ctx, name, file_path, file_name, confirmation, confirmed):
+        if file_path is not None and file_name is not None:
+            raise ToolError('INVALID_ARGUMENT: provide at most one file selector')
+        target = await deletion_binding()
+        selection = compact(name=name, file_path=file_path, file_name=file_name)
+        body = dict(selection)
+        if confirmation:
+            if not confirmed:
+                raise ToolError('USER_CONFIRMATION_REQUIRED: request explicit user approval')
+            record = await get_state(ctx, 'deletion:' + confirmation)
+            if (not isinstance(record, dict) or record.get('expires', 0) < time.time()
+                    or record.get('target') != target or record.get('selection') != selection):
+                raise ToolError('CONFIRMATION_EXPIRED: inspect impact again')
+            body.update(expected_id=record['asset'], expected_member_id=record['member'],
+                        impact_revision=record['revision'])
+        elif confirmed:
+            raise ToolError('CONFIRMATION_REQUIRED: inspect deletion impact first')
+        return await api.request_object('POST', 'library/named/delete', body=body, expected_instance=target[-1])
 
     @server.tool(annotations=READ)
     async def library_list(query: str | MISSING = UNSET, asset_type: AssetType | None | MISSING = UNSET, frame_type: FrameType | None | MISSING = UNSET,
                            master_type: FrameType | None | MISSING = UNSET, calibration_state: CalibrationState | None | MISSING = UNSET,
                            equipment_group: Name | None | MISSING = UNSET, filter_name: Name | None | MISSING = UNSET,
+                           camera: Name | None | MISSING = UNSET, capture: CaptureParameters | None | MISSING = UNSET,
+                           project_name: Name | None | MISSING = UNSET,
+                           unknown: Annotated[list[UnknownField], Field(max_length=13)] | MISSING = UNSET,
                            sort_by: DatedSort | MISSING = UNSET, limit: Limit | MISSING = UNSET, continue_with: str | None = None, *, ctx: Context) -> dict:
         """Search library assets by name and recorded properties. Returns paginated results.
 
@@ -163,11 +126,15 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
             calibration_state: Restrict collections by calibration state.
             equipment_group: Exact recorded equipment group name.
             filter_name: Exact recorded filter name.
+            camera: Exact recorded camera name.
+            capture: Capture parameters to match; only explicitly supplied known fields are used.
+            project_name: Restrict results to assets referenced by this project.
+            unknown: Fields that must have unknown values; all listed fields must be unknown.
             sort_by: Sort order for the results.
             limit: Maximum results per page.
             continue_with: Short continuation returned by this tool.
         """
-        if continue_with and any(v is not UNSET for v in (query, asset_type, frame_type, master_type, calibration_state, equipment_group, filter_name, sort_by, limit)):
+        if continue_with and any(v is not UNSET for v in (query, asset_type, frame_type, master_type, calibration_state, equipment_group, filter_name, camera, capture, project_name, unknown, sort_by, limit)):
             raise ToolError('CONTINUATION_MISMATCH: do not provide filters with continue_with')
         query = '' if query is UNSET else query
         asset_type = None if asset_type is UNSET else asset_type
@@ -176,23 +143,25 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
         calibration_state = None if calibration_state is UNSET else calibration_state
         equipment_group = None if equipment_group is UNSET else equipment_group
         filter_name = None if filter_name is UNSET else filter_name
+        camera = None if camera is UNSET else camera
+        capture = None if capture is UNSET else capture
+        project_name = None if project_name is UNSET else project_name
+        unknown = [] if unknown is UNSET else unknown
+        if len(set(unknown)) != len(unknown):
+            raise ToolError('INVALID_ARGUMENT: repeated unknown field')
         sort_by = 'name_asc' if sort_by is UNSET else sort_by
         limit = 50 if limit is UNSET else limit
-        route = resource(asset_type) if asset_type else 'assets'
+        route = 'assets'
         params = compact(q=query, frame_type=frame_type, master_type=master_type, calibration_state=calibration_state,
-                         equipment=equipment_group, filter=filter_name, sort=sort_by,
-                         asset_type=asset_type if asset_type in ('master_frame', 'image_result') else None)
+                         equipment=equipment_group, filter=filter_name, camera=camera, sort=sort_by,
+                         asset_type=asset_type, project_name=project_name, unknown=','.join(unknown) or None)
+        if capture is not None:
+            params.update({key: value for key, value in capture.model_dump(exclude_unset=True).items() if value is not None})
         args = dict(route=route, params=params, limit=limit)
         cursor = None
         target = await pagination_target_binding(api)
         if continue_with:
-            original = args
             args, cursor = await load_page(ctx, continue_with, 'library_list', target, {})
-            if ((asset_type is not None and original['route'] != args['route']) or
-                    any(value not in (None, '', 'name_asc') and args['params'].get(key) != value
-                        for key, value in params.items()) or
-                    (limit != 50 and limit != args['limit'])):
-                raise ToolError('CONTINUATION_MISMATCH: use the original search parameters')
         result = await client.page(args['route'], args['params'], cursor, args['limit'], expected_instance=target[1])
         result['items'] = [public(row) for row in result['items']]
         return await save_page(ctx, 'library_list', target, {}, args, result)
@@ -205,10 +174,23 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
             name: Unique library asset name.
         """
         target = await pagination_target_binding(api)
-        row = await find_name(client, name, detail=True, expected_instance=target[1])
+        resolved = await resolve_name(client, name, expected_instance=target[1])
+        row = resolved['resource']
         result = public(row)
         if row['asset_type'] == 'subframe_collection':
-            result['calibration_masters'] = await linked_masters(client, row['id'], target[1])
+            masters = resolved.get('calibration_masters')
+            if not isinstance(masters, dict) or not isinstance(masters.get('items'), list):
+                raise ToolError('INVALID_RESPONSE: missing calibration masters')
+            for master in masters['items']:
+                if (not isinstance(master, dict) or master.get('status') not in ('match', 'difference', 'unknown')
+                        or not isinstance(master.get('warnings'), list)
+                        or any(not isinstance(w, str) for w in master['warnings'])):
+                    raise ToolError('INVALID_RESPONSE: invalid calibration master')
+            result['calibration_masters'] = [
+                {**public(master), 'status': master['status'], 'warnings': master.get('warnings', []),
+                 'comparison': comparison_view(master['comparison'], row, master)}
+                for master in masters['items']
+            ]
         return result
 
     @server.tool(annotations=READ)
@@ -224,16 +206,28 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
             raise ToolError('CONTINUATION_MISMATCH: do not provide limit with continue_with')
         limit = 50 if limit is UNSET else limit
         target = await pagination_target_binding(api)
-        row = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
-        identity = {'collection_id': row['id']}
+        identity = {'collection_name': name_key(collection_name)}
         args, cursor = {'limit': limit}, None
         if continue_with:
-            args, cursor = await load_page(ctx, continue_with, 'library_list_subframes', target, identity, {'limit': (limit, 50)})
-        limit = args['limit']
-        result = await client.page(f"subframe_collection/{row['id']}/files", {}, cursor, limit, expected_instance=target[1])
+            args, cursor = await load_page(ctx, continue_with, 'library_list_subframes', target, identity)
+        scope = ['named/subframes', {'name': collection_name}]
+        page = prepare_query({}, args['limit'], cursor, scope)
+        body = {'name': collection_name, **page}
+        if cursor is not None:
+            body['expected_collection_id'] = args['collection_id']
+        raw = await api.request_object('POST', 'library/named/subframes', body=body, expected_instance=target[1])
+        try:
+            OpaquePage.model_validate(raw)
+            canonical_id(raw.get('collection_id'))
+        except (ToolError, ValidationError):
+            raise ToolError('INVALID_RESPONSE: invalid collection identity or page') from None
+        if cursor is not None and raw['collection_id'] != args['collection_id']:
+            raise ToolError('INVALID_RESPONSE: subframe page identifies a different collection')
+        args['collection_id'] = raw['collection_id']
+        result = page_with_cursor(raw, scope)
         items = []
         for item in result['items']:
-            path = subframe_path(item, row['id'])
+            path = subframe_path(item, raw['collection_id'])
             items.append(compact(file_name=item['file_name'], file_path=path, size_bytes=item['size_bytes']))
         result['items'] = items
         return await save_page(ctx, 'library_list_subframes', target, identity, args, result)
@@ -264,7 +258,9 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
     async def library_import(asset_type: AssetType, name: Name, source_paths: Sources, notes: Notes | None = None,
                              equipment: EquipmentBinding | None = None, frame_type: FrameType | None = None,
                              calibration_state: CalibrationState | None = None, master_type: FrameType | None = None,
-                             source_collection_name: Name | None = None, capture: CaptureParameters | None = None) -> dict:
+                             source_collection_name: Name | None = None, capture: CaptureParameters | None = None,
+                             project_name: Name | None = None, project_folder: LogicalPath = '/',
+                             bias_calibration_state: CalibrationState | None = None) -> dict:
         """Copy files or folders into managed storage and import one asset.
 
         Example: asset_type='subframe_collection', name='M31 Light',
@@ -283,17 +279,24 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
             master_type: Purpose of a master frame, including calibration types.
             source_collection_name: Optional name of the source subframe collection for a master.
             capture: Recorded capture parameters for a collection or master frame.
+            project_name: Optional project receiving a reference to the imported asset.
+            project_folder: Logical folder within that project, defaulting to its root.
+            bias_calibration_state: Whether a master has already been Bias calibrated.
         """
         target = await pagination_target_binding(api)
         config = {'kind': resource(asset_type), 'name': name,
                   **compact(notes=notes, frame_type=frame_type, calibration_state=calibration_state,
-                            master_type=master_type, source_collection_name=source_collection_name),
+                            master_type=master_type, source_collection_name=source_collection_name,
+                            bias_calibration_state=bias_calibration_state),
                   **capture_fields(capture)}
         if asset_type in ('master_frame', 'image_result'):
             config['asset_type'] = asset_type
         if equipment is not None:
             config.update(equipment_fields(equipment))
-        return await client.submit(source_paths, config, expected_instance=target[1])
+        if project_name is None and project_folder != '/':
+            raise ToolError('INVALID_ARGUMENT: project_folder requires project_name')
+        project = {'project_name': project_name, 'parent_path': project_folder} if project_name is not None else None
+        return await client.submit(source_paths, config, project=project, expected_instance=target[1])
 
     @server.tool(annotations=READ)
     async def library_import_status(task: str) -> dict:
@@ -307,7 +310,7 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
                 canonical_id(task)
             except ToolError:
                 raise ToolError('INVALID_TASK: use the task number or operation UUID returned by the import') from None
-        result = await api.request('GET', 'catalog-import/' + task, result='operation_status')
+        result = await api.request('GET', 'catalog-import/' + resolved_operation(task), result='operation_status')
         receipt = result['receipt']
         binding_error = receipt.get('binding_error')
         output = {'task': task, 'status': result['status'], 'phase': result['phase'],
@@ -317,6 +320,10 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
         output['imported'] = receipt.get('copied', 0)
         if binding_error is not None:
             output['binding_error'] = {'code': binding_error['code']}
+        if receipt.get('project_reference'):
+            output['project_reference'] = receipt['project_reference']
+        if receipt.get('project_error'):
+            output['project_error'] = {'code': receipt['project_error']['code']}
         if result.get('error'):
             output['error'] = {'code': result['error']['code']}
         if receipt.get('catalog_name'):
@@ -332,16 +339,19 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
             source_paths: One host folder containing the subframes to add.
         """
         target = await pagination_target_binding(api)
-        row = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
-        result = await client.call('POST', f"subframe_collection/{row['id']}/files", body={'sources': source_paths},
-                                   expected_instance=target[1], import_receipt=True)
-        return {'task': result['task'], 'status': 'queued', 'collection_name': row['name']}
+        operation_id = str(uuid4())
+        await prepare_operation(operation_id, target[1])
+        result = await api.request('POST', 'named/append', body={'name': collection_name, 'sources': source_paths,
+                                                                  'operation_id': operation_id},
+                                   result='operation', expected_instance=target[1])
+        return {'task': result['task'], 'status': 'queued', 'collection_name': collection_name}
 
     @server.tool(annotations=WRITE)
     async def library_update(name: Name, new_name: Name | MISSING = UNSET, notes: Notes | None | MISSING = UNSET,
                              equipment: EquipmentBinding | None | MISSING = UNSET, frame_type: FrameType | MISSING = UNSET,
                              calibration_state: CalibrationState | MISSING = UNSET, master_type: FrameType | MISSING = UNSET,
-                             source_collection_name: Name | None | MISSING = UNSET, capture: CaptureParameters | None = None) -> dict:
+                             source_collection_name: Name | None | MISSING = UNSET, capture: CaptureParameters | None = None,
+                             bias_calibration_state: CalibrationState | MISSING = UNSET) -> dict:
         """Update explicitly supplied fields by unique asset name; omit unchanged fields.
 
         Example: name='M31 Light', notes=null clears notes; omitting notes keeps it.
@@ -360,20 +370,171 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
             capture: Capture fields to update; null clears each individual field.
         """
         target = await pagination_target_binding(api)
-        row = await find_name(client, name, expected_instance=target[1])
         changes = {**patch(name=new_name, notes=notes, frame_type=frame_type, calibration_state=calibration_state,
-                           master_type=master_type, source_collection_name=source_collection_name),
+                           master_type=master_type, source_collection_name=source_collection_name,
+                           bias_calibration_state=bias_calibration_state),
                    **capture_fields(capture), **equipment_fields(equipment)}
-        updated = public(await client.update(named_resource(row), row, changes, expected_instance=target[1]))
-        supplied = {'name': new_name, 'notes': notes, 'equipment': equipment, 'frame_type': frame_type,
-                    'calibration_state': calibration_state, 'master_type': master_type,
-                    'source_collection_name': source_collection_name}
-        fields = {key: value for key, value in supplied.items() if value is not UNSET}
-        if capture is not None:
-            fields.update({f'capture.{key}': value for key, value in capture.model_dump(exclude_unset=True).items()})
-        updated['updated_fields'] = list(fields)
-        updated['cleared_fields'] = [key for key, value in fields.items() if value is None]
+        if not changes:
+            raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
+        result = await api.request_object('POST', 'library/named/update', body={'name': name, 'patch': changes},
+                                          expected_instance=target[1])
+        if not isinstance(result.get('updated_fields'), list) or not isinstance(result.get('cleared_fields'), list):
+            raise ToolError('INVALID_RESPONSE: invalid update receipt')
+        updated = public(result.get('resource'))
+        updated['updated_fields'] = result['updated_fields']
+        updated['cleared_fields'] = result['cleared_fields']
         return updated
+
+    async def batch_request(route, items, target, **fields):
+        response = await api.request_object('POST', 'library/' + route, body={'items': items, **fields},
+                                            expected_instance=target[-1])
+        rows = response.get('items') if isinstance(response, dict) else None
+        if not isinstance(rows, list) or len(rows) != len(items):
+            raise ToolError('INVALID_RESPONSE: batch outcome may be unknown; inspect original assets')
+        for item, row in zip(items, rows, strict=True):
+            if not isinstance(row, dict) or row.get('status') not in ('succeeded', 'failed'):
+                raise ToolError('INVALID_RESPONSE: invalid batch result')
+            if item.get('name') is not None and (not isinstance(row.get('name'), str)
+                                                or name_key(row['name']) != name_key(item['name'])):
+                raise ToolError('INVALID_RESPONSE: batch result identifies a different asset')
+            if item.get('id') is not None and (row.get('id') != item['id'] or row.get('kind') != item['kind']
+                    or (item.get('member_id') is not None and row.get('member_id') != item['member_id'])):
+                raise ToolError('INVALID_RESPONSE: batch result identifies a different asset')
+            if row['status'] == 'failed':
+                error = row.get('error')
+                if not isinstance(error, dict) or not isinstance(error.get('code'), str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}', error['code']):
+                    raise ToolError('INVALID_RESPONSE: invalid batch error')
+                row['error'] = {'code': error['code']}
+            elif not isinstance(row.get('result'), dict):
+                raise ToolError('INVALID_RESPONSE: invalid batch result')
+        return rows
+
+    async def save_confirmation(ctx, prefix, target, identity, **payload):
+        code = secrets.token_hex(16).upper()
+        await set_state(ctx, prefix + code, {'target': target, **identity, **payload, 'expires': time.time() + 600})
+        return code
+
+    async def read_confirmation(ctx, prefix, confirmation, confirmed, target, identity, *, preview_message, expired_message):
+        if not confirmation:
+            if confirmed:
+                raise ToolError('CONFIRMATION_REQUIRED: ' + preview_message)
+            return None
+        if not confirmed:
+            raise ToolError('USER_CONFIRMATION_REQUIRED: request explicit user approval')
+        record = await get_state(ctx, prefix + confirmation)
+        if (not isinstance(record, dict) or record.get('expires', 0) < time.time()
+                or record.get('target') != target or any(record.get(key) != value for key, value in identity.items())):
+            raise ToolError('CONFIRMATION_EXPIRED: ' + expired_message)
+        return record
+
+    def batch_deletion_targets(rows, *, subframes):
+        items = []
+        for row in rows:
+            if row['status'] != 'succeeded':
+                continue
+            revision = row['result'].get('impact_revision')
+            kind = row.get('kind')
+            if (not isinstance(revision, str) or not revision
+                    or (kind != 'subframe_collection' if subframes else kind not in ('subframe_collection', 'video', 'image_result'))):
+                raise ToolError('INVALID_RESPONSE: invalid ' + ('subframe deletion impact' if subframes else 'deletion impact'))
+            try:
+                canonical_id(row.get('id'))
+                if subframes:
+                    canonical_id(row.get('member_id'))
+            except ToolError:
+                raise ToolError('INVALID_RESPONSE: invalid ' + ('subframe deletion target' if subframes else 'deletion target')) from None
+            item = {'kind': kind, 'id': row['id'], 'impact_revision': revision}
+            if subframes:
+                item['member_id'] = row['member_id']
+            items.append(item)
+        if subframes and len({item['member_id'] for item in items}) != len(items):
+            raise ToolError('INVALID_ARGUMENT: multiple selections identify the same subframe')
+        return items
+
+    @server.tool(annotations=WRITE)
+    async def library_batch_update(names: Annotated[list[Name], Field(min_length=1, max_length=100)],
+                                   notes: Notes | None | MISSING = UNSET,
+                                   equipment: EquipmentBinding | None | MISSING = UNSET,
+                                   frame_type: FrameType | MISSING = UNSET,
+                                   calibration_state: CalibrationState | MISSING = UNSET,
+                                   master_type: FrameType | MISSING = UNSET,
+                                   bias_calibration_state: CalibrationState | MISSING = UNSET,
+                                   capture: CaptureParameters | None = None) -> dict:
+        """Update supplied fields on each named asset, retaining all other values and reporting individual failures."""
+        if len({name_key(name) for name in names}) != len(names):
+            raise ToolError('INVALID_ARGUMENT: repeated asset name')
+        changes = {**patch(notes=notes, frame_type=frame_type, calibration_state=calibration_state,
+                           master_type=master_type, bias_calibration_state=bias_calibration_state),
+                   **equipment_fields(equipment), **capture_fields(capture)}
+        if not changes:
+            raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
+        target = await deletion_binding()
+        rows = await batch_request('batch-edit', [{'name': name} for name in names], target, patch=changes)
+        return {'items': rows}
+
+    @server.tool(annotations=WRITE)
+    async def library_apply_preset(names: Annotated[list[Name], Field(min_length=1, max_length=100)],
+                                   preset_id: str) -> dict:
+        """Apply a camera preset's known values to each compatible asset and report individual failures."""
+        if len({name_key(name) for name in names}) != len(names):
+            raise ToolError('INVALID_ARGUMENT: repeated asset name')
+        target = await deletion_binding()
+        rows = await batch_request('batch-apply-preset', [{'name': name} for name in names], target,
+                                   preset_id=canonical_id(preset_id))
+        return {'items': rows}
+
+    @server.tool(annotations=DELETE)
+    async def library_batch_remove_subframes(collection_name: Name,
+                                             files: Annotated[list[Path], Field(min_length=1, max_length=100)],
+                                             selector: Literal['file_name', 'file_path'] = 'file_name',
+                                             confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
+        """Preview, then confirm deletion of selected registered subframes, reporting each result."""
+        if len(set(files)) != len(files):
+            raise ToolError('INVALID_ARGUMENT: repeated file selection')
+        target = await deletion_binding()
+        selection = {'collection_name': collection_name, 'files': files, 'selector': selector}
+        record = await read_confirmation(ctx, 'batch-subframes:', confirmation, confirmed, target,
+                                         {'selection': selection}, preview_message='preview deletion effects first',
+                                         expired_message='preview deletion again')
+        if record is None:
+            rows = await batch_request('batch-deletion-impact',
+                [{'name': collection_name, selector: value} for value in files], target)
+            items = batch_deletion_targets(rows, subframes=True)
+            code = await save_confirmation(ctx, 'batch-subframes:', target, {'selection': selection},
+                                           items=items, preview=rows)
+            return {'status': 'preview', 'items': [{**row, selector: value} for row, value in zip(rows, files, strict=True)],
+                    'confirmation': code}
+        results = await batch_request('batch-delete', record['items'], target) if record['items'] else []
+        by_member = {row['member_id']: row for row in results}
+        rows = []
+        for preview, value in zip(record['preview'], files, strict=True):
+            row = by_member[preview['member_id']] if preview['status'] == 'succeeded' else preview
+            rows.append({**row, 'name': collection_name, selector: value})
+        return {'status': 'submitted', 'items': rows}
+
+    @server.tool(annotations=DELETE)
+    async def library_batch_remove(names: Annotated[list[Name], Field(min_length=1, max_length=100)],
+                                   confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
+        """Preview individual deletion effects; submit the confirmation only after explicit user approval."""
+        if len({name_key(name) for name in names}) != len(names):
+            raise ToolError('INVALID_ARGUMENT: repeated asset name')
+        target = await deletion_binding()
+        record = await read_confirmation(ctx, 'batch-deletion:', confirmation, confirmed, target,
+                                         {'names': names}, preview_message='preview deletion effects first',
+                                         expired_message='preview deletion again')
+        if record is None:
+            rows = await batch_request('batch-deletion-impact', [{'name': name} for name in names], target)
+            items = batch_deletion_targets(rows, subframes=False)
+            code = await save_confirmation(ctx, 'batch-deletion:', target, {'names': names}, items=items,
+                resolved_names={row['id']: row['name'] for row in rows if row['status'] == 'succeeded'},
+                failed=[row for row in rows if row['status'] == 'failed'])
+            return {'status': 'preview', 'items': rows, 'confirmation': code}
+        if not record['items']:
+            return {'status': 'submitted', 'items': record['failed']}
+        rows = await batch_request('batch-delete', record['items'], target)
+        for row in rows:
+            row['name'] = record['resolved_names'][row['id']]
+        return {'status': 'submitted', 'items': rows + record['failed']}
 
     @server.tool(annotations=READ)
     async def library_deletion_impact(ctx: Context, name: Name, file_path: Path | None = None, file_name: FileName | None = None) -> dict:
@@ -382,65 +543,45 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
         For a single subframe specify its registered path or its unique exact filename.
         Supply the returned confirmation only after the user approves the effects.
         """
+        if file_path is not None and file_name is not None:
+            raise ToolError('INVALID_ARGUMENT: provide at most one file selector')
         target = await deletion_binding()
-        row = await find_name(client, name, expected_instance=target[-1])
-        route = named_resource(row)
-        member_id = None
-        if file_path is not None or file_name is not None:
-            if row['asset_type'] != 'subframe_collection':
-                raise ToolError('INVALID_ARGUMENT: file selection requires a subframe collection')
-            member_id = (await subframe(row, file_path, file_name, target[-1]))['id']
-            route += '/files/' + member_id
-        impact = await client.call('GET', route + '/deletion-impact', expected_instance=target[-1])
+        selection = compact(name=name, file_path=file_path, file_name=file_name)
+        impact = await api.request_object('POST', 'library/named/deletion-impact', body=selection,
+                                          expected_instance=target[-1])
+        revision = impact.get('impact_revision')
+        if not isinstance(revision, str) or not revision:
+            raise ToolError('INVALID_RESPONSE: invalid deletion impact')
+        try:
+            canonical_id(impact.get('id'))
+            if impact.get('member_id') is not None:
+                canonical_id(impact['member_id'])
+        except ToolError:
+            raise ToolError('INVALID_RESPONSE: invalid deletion target') from None
+        if (file_path is not None or file_name is not None) != (impact.get('member_id') is not None):
+            raise ToolError('INVALID_RESPONSE: deletion impact identifies a different target')
         if target != await deletion_binding():
-            raise ToolError('INSTANCE_CHANGED: inspect the deletion impact again')
-        revision = impact.pop('impact_revision')
-        code = secrets.token_hex(5).upper()
-        await set_state(ctx, 'deletion:' + code, {'target': target, 'asset': row['id'], 'member': member_id,
-                                                  'revision': revision, 'expires': time.time() + 600})
+            raise ToolError('INSTANCE_CHANGED: inspect deletion impact again')
+        code = secrets.token_hex(16).upper()
+        await set_state(ctx, 'deletion:' + code, {'target': target, 'selection': selection, 'asset': impact['id'],
+            'member': impact.get('member_id'), 'revision': revision, 'expires': time.time() + 600})
         return {**impact, 'confirmation': code}
 
     @server.tool(annotations=DELETE)
     async def library_remove(ctx: Context, name: Name, confirmation: str | None = None, confirmed: bool = False) -> dict:
-        """Delete a library asset and its associations. Delete managed copies and preserve external originals.
-
-        Args:
-            name: Unique name of the asset to delete.
-            confirmation: Short code from library_deletion_impact.
-            confirmed: True only after explicit user approval of the inspected effects.
-        """
-        binding = await deletion_binding()
-        row = await find_name(client, name, expected_instance=binding[-1])
-        impact_revision = await confirmation_revision(ctx, confirmation, confirmed, row)
-        if binding != await deletion_binding():
-            raise ToolError('INSTANCE_CHANGED: inspect the deletion impact again')
-        result = await client.call('DELETE', named_resource(row), body=compact(revision=row['revision'], impact_revision=impact_revision),
-                                   expected_instance=binding[-1])
-        return {**result, 'name': row['name'], 'asset_type': row['asset_type'], 'removed': result['deleted']}
+        """Delete an asset, preserving its external originals, after inspecting relevant effects."""
+        result = await named_delete(ctx, name, None, None, confirmation, confirmed)
+        return {**result, 'name': name, 'removed': result['deleted']}
 
     @server.tool(annotations=DELETE)
     async def library_remove_subframe(ctx: Context, collection_name: Name, file_path: Path | None = None,
                                      file_name: FileName | None = None, confirmation: str | None = None,
                                      confirmed: bool = False) -> dict:
-        """Remove one subframe and delete its managed copy. Preserve external originals.
-
-        Args:
-            collection_name: Unique subframe collection name.
-            file_path: Registered host file path returned by library_list_subframes.
-            file_name: Exact unique filename within the collection, instead of file_path.
-            confirmation: Short code from library_deletion_impact.
-            confirmed: True only after explicit user approval of the inspected effects.
-        """
-        binding = await deletion_binding()
-        row = await find_name(client, collection_name, 'subframe_collection', expected_instance=binding[-1])
-        route = f"subframe_collection/{row['id']}/files"
-        member = await subframe(row, file_path, file_name, binding[-1])
-        impact_revision = await confirmation_revision(ctx, confirmation, confirmed, row, member['id'])
-        if binding != await deletion_binding():
-            raise ToolError('INSTANCE_CHANGED: inspect the deletion impact again')
-        result = await client.call('DELETE', route + '/' + member['id'], body=compact(revision=row['revision'], impact_revision=impact_revision),
-                                   expected_instance=binding[-1])
-        return {**result, 'collection_name': row['name'], 'file_path': path_of(member), 'removed': result['deleted']}
+        """Delete one managed subframe, preserving its external original."""
+        if bool(file_path) == bool(file_name):
+            raise ToolError('INVALID_ARGUMENT: provide exactly one file selector')
+        result = await named_delete(ctx, collection_name, file_path, file_name, confirmation, confirmed)
+        return {**result, 'collection_name': collection_name, 'removed': result['deleted']}
 
     @server.tool(annotations=READ)
     async def library_find_calibration(collection_name: Name, master_type: CalibrationType | None | MISSING = UNSET,
@@ -463,51 +604,207 @@ def register_catalog_tools(server: FastMCP, client: CatalogClient):
         sort_by = 'name_asc' if sort_by is UNSET else sort_by
         limit = 50 if limit is UNSET else limit
         target = await pagination_target_binding(api)
-        group = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
-        identity = {'collection_id': group['id']}
+        identity = {'collection_name': name_key(collection_name)}
         args = dict(master_type=master_type, query=query, sort_by=sort_by, limit=limit)
         cursor = None
         if continue_with:
-            args, cursor = await load_page(ctx, continue_with, 'library_find_calibration', target, identity, {'master_type': (master_type, None), 'query': (query, ''), 'sort_by': (sort_by, 'name_asc'), 'limit': (limit, 50)})
-        master_type, query, sort_by, limit = args['master_type'], args['query'], args['sort_by'], args['limit']
-        if group['frame_type'] == 'unknown':
-            raise ToolError('FRAME_TYPE_REQUIRED: determine the collection frame type first')
-        result = await client.page('calibration_master', compact(collection=group['id'], master_type=master_type, q=query, sort=sort_by), cursor, limit, expected_instance=target[1])
-        result['collection_name'] = group['name']
-        result['items'] = [{**public(item), 'status': item['status'], 'comparison': comparison_view(item['comparison'], group, item)} for item in result['items']]
+            args, cursor = await load_page(ctx, continue_with, 'library_find_calibration', target, identity)
+        params = compact(collection_name=collection_name, master_type=args['master_type'], q=args['query'], sort=args['sort_by'])
+        scope = ['calibration_master', params]
+        query_params = prepare_query(params, args['limit'], cursor, scope)
+        if cursor is not None:
+            query_params['expected_collection_id'] = args['collection_id']
+        raw = await api.catalog_request('GET', 'calibration_master', params=query_params, page=True, expected_instance=target[1])
+        collection_id = raw.get('collection_id')
+        try:
+            canonical_id(collection_id)
+        except ToolError:
+            raise ToolError('INVALID_RESPONSE: invalid collection identity') from None
+        if cursor is not None and collection_id != args['collection_id']:
+            raise ToolError('INVALID_RESPONSE: calibration page identifies a different collection')
+        args['collection_id'] = collection_id
+        result = page_with_cursor(raw, scope)
+        result['collection_name'] = collection_name
+        result['items'] = [{**public(item), 'status': item['status'], 'warnings': item.get('warnings', []),
+                            'comparison': comparison_view(item['comparison'])} for item in result['items']]
         return await save_page(ctx, 'library_find_calibration', target, identity, args, result)
 
-    @server.tool(annotations=WRITE)
-    async def library_bind_calibration(collection_name: Name, master_names: Annotated[list[Name], Field(min_length=1, max_length=100)]) -> dict:
-        """Bind calibration masters by name. Differences do not block binding; multiple masters of one type are allowed and existing bindings are retained.
+    async def calibration_action(ctx, collection_names, master_name, action, confirmation, confirmed):
+        target = await deletion_binding()
+        collection_names = [name.strip() for name in collection_names]
+        if any(not name for name in collection_names):
+            raise ToolError('INVALID_ARGUMENT: collection name must not be blank')
+        if len({name_key(name) for name in collection_names}) != len(collection_names):
+            raise ToolError('INVALID_ARGUMENT: repeated collection')
+        body = {'collection_names': collection_names, 'master_name': master_name, 'action': action}
 
-        Args:
-            collection_name: Unique subframe collection name.
-            master_names: Unique names of calibration master frames to bind.
-        """
+        async def request(preview, tokens=None):
+            result = await client.call('POST', 'calibration-bindings/batch',
+                                       body={**body, 'preview': preview,
+                                             **({'confirmation_tokens': tokens} if tokens is not None else {})},
+                                       expected_instance=target[-1])
+            items = result.get('items') if isinstance(result, dict) else None
+            if (not isinstance(items, list) or len(items) != len(collection_names)
+                    or any(not isinstance(item, dict) for item in items)
+                    or [item.get('collection_name') for item in items] != collection_names):
+                raise ToolError('INVALID_RESPONSE: calibration outcome may be unknown; inspect the collections')
+            for item in items:
+                if item.get('error') is not None:
+                    if not isinstance(item['error'], str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}', item['error']):
+                        raise ToolError('INVALID_RESPONSE: invalid calibration error')
+                    continue
+                try:
+                    canonical_id(item.get('collection_id'))
+                except ToolError:
+                    raise ToolError('INVALID_RESPONSE: invalid calibration collection identity') from None
+                if preview and (not isinstance(item.get('confirmation_token'), str) or not item['confirmation_token']):
+                    raise ToolError('INVALID_RESPONSE: missing calibration confirmation token')
+                if action == 'bind':
+                    comparison = item.get('comparison')
+                    if (not isinstance(comparison, dict) or not isinstance(comparison.get('id'), str)
+                            or not isinstance(comparison.get('name'), str)
+                            or name_key(comparison['name']) != name_key(master_name)
+                            or not isinstance(comparison.get('warnings'), list)
+                            or any(not isinstance(w, str) for w in comparison['warnings'])):
+                        raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
+                    try:
+                        canonical_id(comparison['id'])
+                    except ToolError:
+                        raise ToolError('INVALID_RESPONSE: invalid calibration master identity') from None
+                    if comparison.get('previous_master_name') is not None and not isinstance(comparison['previous_master_name'], str):
+                        raise ToolError('INVALID_RESPONSE: invalid previous calibration master')
+                    if comparison.get('previous_master_id') is not None:
+                        try:
+                            canonical_id(comparison['previous_master_id'])
+                        except ToolError:
+                            raise ToolError('INVALID_RESPONSE: invalid previous calibration master') from None
+                    comparison_view(comparison.get('fields'))
+                elif type(item.get('bound')) is not bool:
+                    raise ToolError('INVALID_RESPONSE: invalid calibration binding state')
+            return items
+
+        record = await read_confirmation(ctx, 'calibration:', confirmation, confirmed, target, {'body': body},
+                                         preview_message='preview calibration first', expired_message='preview calibration again')
+        if record is None:
+            items = await request(True)
+            code = await save_confirmation(ctx, 'calibration:', target, {'body': body}, items=items)
+            status = 'preview'
+        else:
+            if target != await deletion_binding():
+                raise ToolError('INSTANCE_CHANGED: preview calibration again')
+            tokens = {item['collection_name']: item['confirmation_token'] for item in record['items']
+                      if item.get('error') is None}
+            items = await request(False, tokens)
+            status = 'submitted'
+        output = []
+        for item in items:
+            result = {'collection_name': item['collection_name'], 'error': item.get('error')}
+            if item.get('comparison') is not None:
+                comp = item['comparison']
+                result['comparison'] = {'name': comp['name'], 'fields': comparison_view(comp['fields']),
+                                        'previous_master_name': comp.get('previous_master_name'),
+                                        'bias_exposure_seconds': comp.get('bias_exposure_seconds'),
+                                        'warnings': comp['warnings']}
+            if item.get('bound') is not None:
+                result['bound'] = item['bound']
+            output.append(result)
+        return {'status': status, 'action': action, 'master_name': master_name, 'items': output,
+                **({'confirmation': code} if status == 'preview' else {})}
+
+    @server.tool(annotations=READ)
+    async def library_find_import_calibration(frame_type: FrameType | MISSING = UNSET,
+                                              equipment: EquipmentBinding | None | MISSING = UNSET,
+                                              capture: CaptureParameters | None | MISSING = UNSET,
+                                              selected_master_names: Annotated[list[Name], Field(max_length=100)] | MISSING = UNSET,
+                                              limit: Limit | MISSING = UNSET, continue_with: str | None = None,
+                                              *, ctx: Context) -> dict:
+        """Find calibration candidates for a collection before importing it, without creating an asset."""
+        if continue_with and any(value is not UNSET for value in (frame_type, equipment, capture, selected_master_names, limit)):
+            raise ToolError('CONTINUATION_MISMATCH: do not provide filters with continue_with')
         target = await pagination_target_binding(api)
-        group = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
-        masters = [await find_name(client, name, 'master_frame', expected_instance=target[1]) for name in master_names]
-        if len({row['id'] for row in masters}) != len(masters):
-            raise ToolError('INVALID_ARGUMENT: repeated master name')
-        result = await client.call('POST', f"subframe_collection/{group['id']}/bindings", body={'master_ids': [row['id'] for row in masters]}, expected_instance=target[1])
-        by_id = {row['id']: row for row in masters}
-        items = result['items']
-        if {item['id'] for item in items} != by_id.keys() or len(items) != len(by_id):
-            raise ToolError('INVALID_RESPONSE: calibration binding was submitted; read the collection to confirm its state')
-        return {'collection_name': group['name'], 'masters': master_names,
-                'comparison': [{'name': item['name'], 'fields': comparison_view(item['fields'], group, by_id[item['id']])} for item in items], 'status': 'bound'}
+        cursor = None
+        if continue_with:
+            args, cursor = await load_page(ctx, continue_with, 'library_find_import_calibration', target, {})
+        else:
+            names = [] if selected_master_names is UNSET else selected_master_names
+            if len({name_key(name) for name in names}) != len(names):
+                raise ToolError('INVALID_ARGUMENT: repeated master name')
+            body = {'frame_type': 'unknown' if frame_type is UNSET else frame_type}
+            if names:
+                body['selected_master_names'] = names
+            if equipment is not UNSET and equipment is not None:
+                body.update(equipment_fields(equipment))
+            if capture is not UNSET and capture is not None:
+                body.update(capture_fields(capture))
+            args = {'body': body, 'limit': 50 if limit is UNSET else limit}
+        result = await client.page('calibration-candidates', {}, cursor, args['limit'], body=args['body'],
+                                   expected_instance=target[1])
+        result['items'] = [{**public(item), 'status': item['status'], 'warnings': item.get('warnings', []),
+                            'comparison': comparison_view(item['comparison'])} for item in result['items']]
+        return await save_page(ctx, 'library_find_import_calibration', target, {}, args, result)
+
+    async def single_calibration_action(ctx, collection_name, master_names, confirmation, confirmed):
+        target = await deletion_binding()
+        if len({name_key(name) for name in master_names}) != len(master_names):
+            raise ToolError('INVALID_ARGUMENT: repeated master')
+        body = {'collection_name': collection_name, 'master_names': master_names}
+        async def request(preview, token=None):
+            response = await client.call('POST', 'calibration-bindings/named',
+                                         body={**body, 'preview': preview,
+                                               **({'confirmation_token': token} if token else {})},
+                                         expected_instance=target[-1])
+            items = response.get('items') if isinstance(response, dict) else None
+            if (not isinstance(items, list) or len(items) != len(master_names)
+                    or any(not isinstance(item, dict) or not isinstance(item.get('name'), str) for item in items)
+                    or {name_key(item['name']) for item in items} != {name_key(name) for name in master_names}):
+                raise ToolError('INVALID_RESPONSE: calibration outcome may be unknown; inspect the collection')
+            try:
+                canonical_id(response.get('collection_id'))
+                for item in items:
+                    canonical_id(item.get('id'))
+            except ToolError:
+                raise ToolError('INVALID_RESPONSE: invalid calibration identity') from None
+            if preview and (not isinstance(response.get('confirmation_token'), str) or not response['confirmation_token']):
+                raise ToolError('INVALID_RESPONSE: missing calibration confirmation token')
+            for item in items:
+                if (not isinstance(item.get('warnings'), list) or any(not isinstance(w, str) for w in item['warnings'])
+                        or (item.get('previous_master_name') is not None and not isinstance(item['previous_master_name'], str))):
+                    raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
+                comparison_view(item.get('fields'))
+            return response
+        record = await read_confirmation(ctx, 'calibration-single:', confirmation, confirmed, target, {'body': body},
+                                         preview_message='preview calibration first', expired_message='preview calibration again')
+        if record is None:
+            result = await request(True)
+            code = await save_confirmation(ctx, 'calibration-single:', target, {'body': body}, preview=result)
+            status = 'preview'
+        else:
+            result = await request(False, record['preview']['confirmation_token'])
+            if result['collection_id'] != record['preview']['collection_id']:
+                raise ToolError('INVALID_RESPONSE: calibration result identifies a different collection')
+            status = 'submitted'
+        return {'status': status, 'collection_name': collection_name, 'items': [
+            {'name': item['name'], 'fields': comparison_view(item['fields']),
+             'previous_master_name': item.get('previous_master_name'),
+             'bias_exposure_seconds': item.get('bias_exposure_seconds'), 'warnings': item['warnings']}
+            for item in result['items']], **({'confirmation': code} if status == 'preview' else {})}
+
+
+    @server.tool(annotations=WRITE)
+    async def library_bind_calibration(collection_name: Name, master_names: Annotated[list[Name], Field(min_length=1, max_length=100)],
+                                       confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
+        """Preview and confirm binding or replacing calibration masters for a collection."""
+        return await single_calibration_action(ctx, collection_name, master_names, confirmation, confirmed)
 
     @server.tool(annotations=DELETE)
-    async def library_unbind_calibration(collection_name: Name, master_name: Name) -> dict:
-        """Remove a calibration binding while keeping both assets and their physical files.
+    async def library_unbind_calibration(collection_name: Name, master_name: Name,
+                                         confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
+        """Preview, then confirm removal of a calibration binding."""
+        return await calibration_action(ctx, [collection_name], master_name, 'unbind', confirmation, confirmed)
 
-        Args:
-            collection_name: Unique subframe collection name.
-            master_name: Unique calibration master frame name.
-        """
-        target = await pagination_target_binding(api)
-        group = await find_name(client, collection_name, 'subframe_collection', expected_instance=target[1])
-        master = await find_name(client, master_name, 'master_frame', expected_instance=target[1])
-        await client.call('DELETE', f"subframe_collection/{group['id']}/bindings/{master['id']}", expected_instance=target[1])
-        return {'collection_name': group['name'], 'master_name': master['name'], 'removed': True}
+    @server.tool(annotations=WRITE)
+    async def library_batch_calibration(collection_names: Annotated[list[Name], Field(min_length=1, max_length=100)],
+                                        master_name: Name, action: Literal['bind', 'unbind'],
+                                        confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
+        """Preview, then confirm batch binding or removal. Results report per-target errors; bound is the prior state."""
+        return await calibration_action(ctx, collection_names, master_name, action, confirmation, confirmed)
