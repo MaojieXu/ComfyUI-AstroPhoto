@@ -9,7 +9,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 
-from astrophoto_mcp.api.equipment import EquipmentHTTP
+from astrophoto_mcp.clients.equipment import EquipmentHTTP
 from astrophoto_mcp.server import create_server
 from mcp.types import Tool
 

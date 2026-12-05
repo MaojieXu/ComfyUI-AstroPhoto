@@ -7,6 +7,8 @@ description: Manage the local AstroPhoto library, equipment and optical trains, 
 
 Use the AstroPhoto MCP tools for operations on the selected ComfyUI instance. Call `list_tool_categories`, then `list_category_tools` for the relevant category. Invoke a discovered business tool using `call_tool` with its name and arguments; references below name those business tools. When the target is unclear or a connection fails, use `connection_status`. If several instances are available, show the candidates and use `connection_select` after the user identifies the intended library.
 
+If the host is online with the library unopened, ask the user to open the AstroPhoto panel in ComfyUI and check connection status again. The panel opens the library.
+
 Resolve records using the names returned by search tools. Use the exact returned name for subsequent operations. When a list has more results, continue with its `continue_with` identifier and required target only; omit filters and limit because the saved query is restored. Expired identifiers require a new search. Continuation requires a supported scoped session; on `SESSION_SCOPE_UNAVAILABLE`, report the limitation. Ask which record or action the user means when the request is ambiguous. For updates, send only the fields the user intends to change. Use null only for fields the tool schema allows clearing.
 
 ## Library and calibration

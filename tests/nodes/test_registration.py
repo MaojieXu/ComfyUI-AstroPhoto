@@ -128,7 +128,8 @@ def test_v3_registration_and_definition(extension):
     by_id = {node.define_schema().node_id: node for node in classes}
     assert len(by_id) == len(classes)
     native = {node_id for node_id in by_id if not node_id.startswith("AstroPhotoSiril")}
-    assert native == {"vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles"}
+    assert native == {"vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
+                      "AstroPhotoExtractFiles", "AstroPhotoCollectResult"}
     from extension.siril.command_presentation import PRESENTATION, SEQUENCE_VARIANTS
     from extension.siril.commands import COMMANDS, catalogue
 
@@ -219,7 +220,10 @@ def test_v3_registration_and_definition(extension):
     assert [item.io_type for item in definitions["AstroPhotoSirilCalibration"].outputs] == ["IMAGE_PATH", "FOLDER_PATH"]
     assert [item.options["display_name"] for item in definitions["AstroPhotoSirilCalibration"].inputs[:2]] == ["To calibrate · File path", "To calibrate · Folder path"]
     assert [item.display_name for item in definitions["AstroPhotoSirilCalibration"].outputs] == ["Calibrated · File path", "Calibrated · Folder path"]
-    assert by_id["AstroPhotoFileSource"].define_schema().category == "AstroPhoto/Data Input"
+    assert all(by_id[node_id].define_schema().category == "AstroPhoto/Common Nodes" for node_id in (
+        "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
+        "AstroPhotoCollectResult",
+    ))
     file = by_id["AstroPhotoFileSource"].define_schema()
     folder = by_id["AstroPhotoFolderSource"].define_schema()
     aggregate = by_id["AstroPhotoAggregate"].define_schema()

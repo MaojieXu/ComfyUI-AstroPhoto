@@ -8,7 +8,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import region_fill
+from extension.siril.nodes import region_fill
 
 
 def test_fill_modes_ignore_inactive_region_and_enforce_bitdepth():
@@ -25,7 +25,7 @@ def test_real_siril_fill_respects_row_order_and_keeps_source(tmp_path, monkeypat
     if not cli.is_file():
         pytest.skip("Siril 1.4.5 CLI not installed")
     runtime = SimpleNamespace(root=tmp_path, node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(region_fill.fits, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(region_fill.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(region_fill, "script_target", lambda *_: (cli, lambda: None))
     image = np.arange(20, dtype=np.float32).reshape(4, 5) / 20
     for order in ("TOP-DOWN", "BOTTOM-UP", "MISSING"):

@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from astrophoto.assets import managed_rename
+from astrophoto.assets.library import managed_rename
 from astrophoto.core.errors import StorageError
 from astrophoto.database.catalog_models import CollectionDirectory, Subframe, SubframeCollection
 from astrophoto.database.models import Asset, AssetLocation

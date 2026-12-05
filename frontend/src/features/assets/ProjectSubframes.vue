@@ -3,7 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, getJson } from '../../api/client';
-import { readDocument } from '../../api/assets';
+import { readDocument } from './api';
 import { useResource } from '../../shared/useResource';
 import LibraryError from './LibraryError.vue';
 

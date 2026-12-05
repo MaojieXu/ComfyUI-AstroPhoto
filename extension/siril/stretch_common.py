@@ -3,7 +3,7 @@
 import math
 from pathlib import Path
 
-from ._dependencies import errors, fits, paths
+from ._dependencies import errors, fits, paths, locations
 from .processing import check_output, prepare_result, publish_frame, run_script, script_target
 from .session import quote
 
@@ -59,7 +59,7 @@ def check_finite(path):
 
 
 def stretch_image(runtime, software, image_path, scope_id, interrupted, command, color):
-    _, source = fits.resolve_input(runtime, image_path)
+    _, source = locations.resolve_input(runtime, image_path)
     original, _ = fits.inspect_fits(source)
     check_input(original, color)
     cli, checkpoint = script_target(runtime, software, interrupted)
@@ -78,7 +78,7 @@ def stretch_image(runtime, software, image_path, scope_id, interrupted, command,
 
 def stretch_batch(runtime, software, folder_path, scope_id, interrupted, command, color):
     from .batch import process_batch
-    from .cropping import crop_frames
+    from .nodes.cropping import crop_frames
     from .frame_identity import read_manifest
 
     source = paths.canonicalize_root(folder_path)

@@ -16,6 +16,10 @@ export const app = {
   ui: { settings: new EventTarget() },
   registerExtension: vi.fn(),
   extensionManager: {
+    workflow: {
+      nodeToNodeLocatorId: (node: { id: string | number; graph?: { id?: string; isSubgraph?: boolean } }) => node.graph?.isSubgraph ? `${node.graph.id}:${node.id}` : String(node.id),
+      executionIdToCurrentId: (id: string) => id,
+    },
     dialog: { confirm: vi.fn(), prompt: vi.fn() },
     setting: {
       get: vi.fn((id: string) => settings.get(id)),

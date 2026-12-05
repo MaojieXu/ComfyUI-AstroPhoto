@@ -16,7 +16,8 @@ from pydantic import ValidationError
 
 from astrophoto_mcp.server import create_server
 from astrophoto_mcp.tools.catalog_models import EquipmentBinding
-from astrophoto_mcp.tools.catalog_client import cursor_position, cursor_token, path_of, subframe_path, view
+from astrophoto_mcp.runtime.continuation import cursor_position, cursor_token
+from astrophoto_mcp.clients.catalog import path_of, subframe_path, view
 from mcp.types import Tool
 
 
@@ -195,7 +196,7 @@ def test_catalog_summary_rejects_invalid_equipment_snapshots(field, snapshot):
 
 def test_catalog_cursor_rejects_deep_json_and_preserves_internal_errors(monkeypatch):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.tools import catalog_client
+    from astrophoto_mcp.runtime import continuation
 
     cursor = base64.urlsafe_b64encode(("[" * 1500 + "]" * 1500).encode()).decode()
     with pytest.raises(ToolError, match="INVALID_CURSOR"):
@@ -204,7 +205,7 @@ def test_catalog_cursor_rejects_deep_json_and_preserves_internal_errors(monkeypa
     valid = cursor_token("position", [])
     def fail(_scope):
         raise ValueError("internal error")
-    monkeypatch.setattr(catalog_client, "fingerprint", fail)
+    monkeypatch.setattr(continuation, "fingerprint", fail)
     with pytest.raises(ValueError, match="internal error"):
         cursor_position(valid, [])
 
@@ -330,59 +331,59 @@ def test_catalog_errors_exclude_untrusted_message(monkeypatch):
 
 
 def test_deletion_error_preserves_unconfirmed_state_and_safe_identifiers():
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import catalog_error
 
     ident = "12345678-1234-4123-8123-123456789abc"
     response = httpx.Response(500, json={"error": {"code": "INTERNAL_STORAGE_ERROR", "details": {
         "catalog_state": "unconfirmed", "deleted_files": [ident, "private path", 12], "secret": "private detail",
     }}})
-    error = str(HostHTTP("http://127.0.0.1:8188")._http_error(response))
+    error = str(catalog_error(response))
     assert "catalog_state=unconfirmed" in error and ident in error
     assert "query the original host before retrying" in error
     assert "private path" not in error and "private detail" not in error
 
 
 def test_partial_deletion_error_preserves_cleanup_state():
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import catalog_error
 
     ident = "12345678-1234-4123-8123-123456789abc"
     response = httpx.Response(409, json={"error": {"code": "MANAGED_FILE_DELETE_FAILED", "details": {
         "removed_asset_ids": [ident], "remaining_asset_ids": [], "deleted_files": [ident], "cleanup_pending": True,
     }}})
-    error = str(HostHTTP("http://127.0.0.1:8188")._http_error(response))
+    error = str(catalog_error(response))
     assert "cleanup_pending=true" in error and ident in error
 
 
 def test_scheduling_failure_preserves_safe_task_and_operation_references():
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import catalog_error
 
     operation = "12345678-1234-4123-8123-123456789abc"
     response = httpx.Response(503, json={"error": {"code": "IMPORT_SCHEDULING_FAILED", "details": {
         "operation_id": operation, "task": "IMP-12345678", "other": "private detail",
     }}})
-    error = str(HostHTTP("http://127.0.0.1:8188")._http_error(response))
+    error = str(catalog_error(response))
     assert operation in error and "IMP-12345678" in error
     assert "private detail" not in error
 
 
 def test_scheduling_failure_does_not_trust_mismatched_identifiers():
-    from astrophoto_mcp.api.host import HostHTTP
-    from astrophoto_mcp.target import ImportSchedulingError
+    from astrophoto_mcp.clients.catalog import catalog_error
+    from astrophoto_mcp.clients.errors import ImportSchedulingError
 
     response = httpx.Response(503, json={"error": {"code": "IMPORT_SCHEDULING_FAILED", "details": {
         "operation_id": "12345678-1234-4123-8123-123456789abc", "task": "IMP-DEADBEEF",
     }}})
-    assert not isinstance(HostHTTP("http://127.0.0.1:8188")._http_error(response), ImportSchedulingError)
+    assert not isinstance(catalog_error(response), ImportSchedulingError)
 
 
 @pytest.mark.parametrize("task", [None, "IMP-DEADBEEF", 123, "IMP-1234567"])
 def test_accepted_import_with_invalid_task_is_not_reported_as_unsubmitted(task):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(
             lambda _request: httpx.Response(202, json={"operation_id": operation, "task": task})))
         with pytest.raises(ToolError, match="IMPORT_RECEIPT_INVALID") as error:
             await api.request("POST", "catalog-import", body={}, result="operation")
@@ -395,10 +396,10 @@ def test_accepted_import_with_invalid_task_is_not_reported_as_unsubmitted(task):
 @pytest.mark.parametrize("body", [b"not json", b"[]"])
 def test_accepted_import_with_unreadable_receipt_requires_checking_host(body):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(
             lambda _request: httpx.Response(202, content=body)))
         with pytest.raises(ToolError, match="IMPORT_RECEIPT_INVALID.*query the original host"):
             await api.request("POST", "catalog-import", body={}, result="operation")
@@ -409,11 +410,11 @@ def test_accepted_import_with_unreadable_receipt_requires_checking_host(body):
 
 def test_import_status_rejects_operation_for_a_different_task():
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": "12345678-1234-4123-8123-123456789abc", "phase": "completed", "receipt": {},
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": "12345678-1234-4123-8123-123456789abc", "phase": "completed", "status": "completed", "receipt": {},
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/IMP-DEADBEEF", result="operation_status")
@@ -424,12 +425,12 @@ def test_import_status_rejects_operation_for_a_different_task():
                                           ("failed", -1), ("skipped", True)])
 def test_in_progress_import_rejects_invalid_counts(field, value):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "importing", "receipt": {field: value},
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": "importing", "status": "running", "receipt": {field: value},
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")
@@ -439,12 +440,12 @@ def test_in_progress_import_rejects_invalid_counts(field, value):
 @pytest.mark.parametrize("error", ["failed", {}, {"code": ""}, {"code": 1}])
 def test_import_status_rejects_invalid_error(error):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "failed", "receipt": {}, "error": error,
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": "failed", "status": "failed", "receipt": {}, "error": error,
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")
@@ -454,7 +455,7 @@ def test_import_status_rejects_invalid_error(error):
 def test_import_status_exposes_error_code_without_untrusted_details():
     operation = "12345678-1234-4123-8123-123456789abc"
     def handler(_request):
-        return httpx.Response(200, json={"operation_id": operation, "phase": "failed", "receipt": {
+        return httpx.Response(200, json={"operation_id": operation, "phase": "failed", "status": "failed", "receipt": {
             "total": 1, "errors": [{"entry": 1, "code": "SOURCE_UNREADABLE", "details": "private"}]},
                                          "error": {"code": "SOURCE_UNREADABLE", "details": "private"}})
     async def run():
@@ -469,12 +470,12 @@ def test_import_status_exposes_error_code_without_untrusted_details():
                                      [{"entry": 1, "code": ""}], [{"entry": 2, "code": "X"}]])
 def test_in_progress_import_rejects_invalid_error_entries(errors):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "importing", "receipt": {"total": 1, "errors": errors},
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": "importing", "status": "running", "receipt": {"total": 1, "errors": errors},
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")
@@ -489,12 +490,12 @@ def test_in_progress_import_rejects_invalid_error_entries(errors):
 ])
 def test_import_status_rejects_incomplete_asset_summary(summary):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "importing", "receipt": summary,
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": "importing", "status": "running", "receipt": summary,
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")
@@ -503,13 +504,13 @@ def test_import_status_rejects_incomplete_asset_summary(summary):
 
 def test_host_client_distinguishes_invalid_json_from_transport_defect():
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     def fail(_request):
         raise TypeError("transport defect")
 
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(fail))
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(fail))
         with pytest.raises(ToolError, match="INVALID_REQUEST"):
             await api.catalog_request("POST", "video", body={"invalid": object()})
         with pytest.raises(TypeError, match="transport defect"):
@@ -520,22 +521,22 @@ def test_host_client_distinguishes_invalid_json_from_transport_defect():
 @pytest.mark.parametrize("phase", [None, "unknown", [], {}])
 def test_import_status_rejects_unsupported_phase(phase):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": phase, "receipt": {},
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": phase, "status": "queued", "receipt": {},
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")
     asyncio.run(run())
 
 
-def test_import_status_reports_binding_failure_as_partial():
+def test_import_status_preserves_reported_partial_and_redacts_binding_error():
     operation = "12345678-1234-4123-8123-123456789abc"
     def handler(_request):
-        return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "receipt": {
+        return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "status": "partial", "receipt": {
             "total": 1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": [],
             "binding_error": {"code": "MASTER_NOT_FOUND", "details": {"private": "secret"}},
         }})
@@ -557,12 +558,12 @@ def test_import_status_reports_binding_failure_as_partial():
 ])
 def test_import_status_rejects_incomplete_completed_counts(receipt):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "completed", "receipt": receipt,
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": "completed", "status": "completed", "receipt": receipt,
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")
@@ -572,13 +573,13 @@ def test_import_status_rejects_incomplete_completed_counts(receipt):
 @pytest.mark.parametrize("errors", [None, [], [{"entry": 2, "code": "SOURCE_CHANGED"}], [{"entry": 1, "code": ""}]])
 def test_import_status_rejects_inconsistent_completed_errors(errors):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     operation = "12345678-1234-4123-8123-123456789abc"
     receipt = {"total": 1, "processed": 1, "copied": 0, "skipped": 0, "failed": 1, "errors": errors}
     async def run():
-        api = HostHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "completed", "receipt": receipt,
+        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+            "operation_id": operation, "phase": "completed", "status": "completed", "receipt": receipt,
         })))
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
             await api.request("GET", "catalog-import/" + operation, result="operation_status")

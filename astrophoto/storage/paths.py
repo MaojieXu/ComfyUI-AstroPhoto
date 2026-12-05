@@ -7,6 +7,7 @@ import sys
 import stat
 import time
 from pathlib import Path, PureWindowsPath
+from string import ascii_uppercase
 
 from ..core.errors import StorageError
 
@@ -143,3 +144,45 @@ def safe_join_workspace(root: Path, key: str) -> Path:
         raise StorageError("INVALID_RELATIVE_KEY")
     return candidate
 
+
+def list_local_directory(raw: str | None, *, include_files: bool = False) -> dict:
+    """List direct entries in a validated local directory or enumerate its roots."""
+    if raw is None:
+        if os.name == "nt":
+            import ctypes
+            roots = [str(Path(f"{letter}:/")) for letter in ascii_uppercase
+                     if ctypes.windll.kernel32.GetDriveTypeW(f"{letter}:\\") in (2, 3, 6)]
+        else:
+            roots = [str(Path.home())]
+        return {"path": None, "parent": None, "directories": [{"name": root, "path": root} for root in roots]}
+    path = Path(raw)
+    if path != Path(path.anchor) or not path.is_absolute():
+        path = checked_path(path)
+    elif os.name == "nt":
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(str(path)) == 4:
+            raise StorageError("INVALID_STORAGE_PATH")
+    ensure_local_volume(path)
+    if not path.is_dir():
+        raise StorageError("INVALID_STORAGE_PATH")
+    directories = []
+    files = []
+    with os.scandir(path) as entries:
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False) and not entry.is_symlink():
+                    checked_path(Path(entry.path))
+                    directories.append({"name": entry.name, "path": entry.path})
+                elif include_files and entry.is_file(follow_symlinks=False):
+                    checked_path(Path(entry.path))
+                    files.append({"name": entry.name, "path": entry.path})
+            except StorageError as exc:
+                if exc.code != "INVALID_STORAGE_PATH":
+                    raise
+                continue
+            except OSError:
+                continue
+    directories.sort(key=lambda item: item["name"].casefold())
+    files.sort(key=lambda item: item["name"].casefold())
+    return {"path": str(path), "parent": str(path.parent) if path.parent != path else None,
+            "directories": directories, "files": files}

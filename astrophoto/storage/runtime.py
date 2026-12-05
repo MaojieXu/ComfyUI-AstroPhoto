@@ -17,15 +17,12 @@ from ..assets.direct_imports.service import DirectImportService
 from ..assets.imports.service import AssetImportService
 from ..assets.library.locations import AssetService
 from ..assets.library.service import PhotographyLibrary
-from ..assets.managed_rename import recover_managed_renames
-from ..assets.managed_delete import pending_cleanup_count
+from ..assets.library.managed_rename import recover_managed_renames
+from ..assets.library.managed_delete import pending_cleanup_count
 from .migration import WorkspaceMigrationService
 from .operations import Operations
 
-from ..core.config import (
-    load_storage_settings, validate_canvas_preview, validate_limit, validate_preview_longest_edge,
-    write_json_atomically, write_storage_settings,
-)
+from ..core.config import validate_canvas_preview, write_json_atomically
 from ..core.errors import StorageError
 from ..database.manager import DatabaseManager
 from ..database.models import StorageOperation
@@ -33,12 +30,13 @@ from ..equipment.devices.service import EquipmentService
 from ..equipment.trains.service import OpticalTrainService
 from .cache import CacheManager
 from .capacity import VolumeCapacity
+from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import (
     CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, acquire_bootstrap_lock, check_data_root,
     discard_bootstrap_scratch, ensure_data_root, load_manifest, load_or_create_manifest, load_or_create_settings,
-    marker_matches,
+    marker_matches, require_initialized_database,
 )
-from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry
+from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_workspace_writes
 from .paths import canonicalize_root, checked_path
 from .node_results import NodeResultStore
 
@@ -79,14 +77,14 @@ class StorageRuntime:
 
     @classmethod
     def initialize(cls, root, environ, *, processing_bundle=None,
-                   recover_cache=False, host_temp=None):
+                   recover_cache=False, host_temp=None, validate_default=False):
         root = canonicalize_root(root)
         check_data_root(root)
         if checked_path(root / TRANSFER_MARKER).exists():
             raise StorageError("RECOVERY_REQUIRED", "This Data Root is a previous snapshot")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            return cls._initialize(root, environ, processing_bundle, recover_cache, host_temp)
+            return cls._initialize(root, environ, processing_bundle, recover_cache, host_temp, validate_default)
         except Timeout as exc:
             error = StorageError("STORAGE_BUSY")
             if hasattr(exc, "_astrophoto_unclosed_runtime"):
@@ -94,7 +92,7 @@ class StorageRuntime:
             raise error from exc
 
     @classmethod
-    def _initialize(cls, root, environ, processing_bundle, recover_cache, host_temp):
+    def _initialize(cls, root, environ, processing_bundle, recover_cache, host_temp, validate_default):
         service = None
         database = None
         try:
@@ -103,14 +101,17 @@ class StorageRuntime:
                 if not manifest["initialized"]:
                     ensure_data_root(root)
                 settings = load_or_create_settings(root, manifest)
-                database = DatabaseManager(root / DATABASE_FILE)
                 creating = not manifest["initialized"]
+                database_path = root / DATABASE_FILE if creating else require_initialized_database(root)
+                database = DatabaseManager(database_path)
                 if creating:
                     discard_bootstrap_scratch(root / "storage" / "Local" / WORKSPACE_MARKER)
                 database.initialize(manifest["instance_id"], creating=creating)
                 service = cls(root, manifest, database, environ, processing_bundle)
                 service.workspaces.ensure_default(manifest, settings)
                 service.workspaces.capture_existing_identities(creating=creating)
+                if validate_default:
+                    service._validate_default_workspace(settings)
                 if host_temp is not None:
                     service.cache.use_host_temp(host_temp)
                 service.cache.initialize_node_cache()
@@ -123,6 +124,7 @@ class StorageRuntime:
                 processing_bundle.initialize_storage(service)
             with service.workspaces.lock():
                 recover_managed_renames(service)
+            service.library.recover_node_results()
             service.direct_imports.recover()
             service.operations.recover()
             return service
@@ -138,6 +140,16 @@ class StorageRuntime:
                     service.retain_for_cleanup()
                     exc._astrophoto_unclosed_runtime = service
             raise
+
+    def _validate_default_workspace(self, settings):
+        workspace_id = settings["workspace"]["default_workspace_id"]
+        location = self.workspaces.get(workspace_id)
+        status = self.workspaces.check_status(location, probe_migration=False, inspect_contents=False)["status"]
+        if status not in {"online", "read_only"}:
+            raise StorageError(
+                f"WORKSPACE_{status.upper()}", "Default Workspace location cannot be verified",
+                details={"path": location.root_path, "workspace_id": workspace_id},
+            )
 
     def retain_for_cleanup(self):
         """Keep a failed startup's resources alive and retry cleanup at process exit."""
@@ -215,6 +227,7 @@ class StorageRuntime:
                     StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True),
                 )))
                 affected = {key.split("/")[1] for key in directories}
+                check_idle_workspace_writes(session, affected)
                 for operation in pending:
                     if affected.intersection((operation.plan.get("workspace_id"), operation.plan.get("target_workspace_id"))):
                         raise StorageError("STORAGE_BUSY")
@@ -251,7 +264,7 @@ class StorageRuntime:
             return {"status": "ready", "data_root": str(self.root), "created": list(directories),
                     "checks": dict.fromkeys(("config", "database", "storage", "runtime"), "ready")}
 
-    def update_settings(self, revision, workspace=None, cache=None, *, preview_edge=None, preview_canvas=None):
+    def update_settings(self, revision, workspace=None, cache=None, *, preview_canvas=None):
         with self.workspaces.lock():
             settings = load_storage_settings(self.root)
             if type(revision) is not int or settings["revision"] != revision:
@@ -261,8 +274,6 @@ class StorageRuntime:
                 settings["workspace"]["default_workspace_id"] = workspace
             if cache is not None:
                 settings["cache"]["max_size_gb"] = validate_limit(cache)
-            if preview_edge is not None:
-                settings.setdefault("preview", {})["longest_edge"] = validate_preview_longest_edge(preview_edge)
             if preview_canvas is not None:
                 settings.setdefault("preview", {})["canvas"] = validate_canvas_preview(preview_canvas)
             return write_storage_settings(self.root, settings, revision)
@@ -320,8 +331,8 @@ class StorageRuntime:
                 # A failed stop cannot prove that the associated files are idle.
                 raise first_error
             with self.formal_processing:
+                self.node_results.close()
                 self.cache.clear_after_session()
-                self.node_results.recover()
             self.db.engine.dispose()
             if self.root_lock is not None:
                 self.root_lock.release()

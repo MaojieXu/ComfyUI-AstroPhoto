@@ -1,6 +1,6 @@
 import { computed, defineComponent, onScopeDispose, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { fetchNodes } from '../../api/nodes';
+import { fetchNodes } from './api';
 import { displayError, type ApiError } from '../../api/client';
 import type { FrontendBundle } from '../../bundles/types';
 import { useResource } from '../../shared/useResource';

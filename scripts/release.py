@@ -85,23 +85,27 @@ def check_registry(path: Path, version: str) -> list[str]:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         required = {"__init__.py", "nodes/__init__.py", "nodes/ComfyUIFEExampleVueBasic.py",
-                    "astrophoto/bootstrap.py", "astrophoto/api/routes.py", "astrophoto/api/status.py",
-                     "astrophoto/core/config.py", "astrophoto/core/paths.py", "astrophoto/core/capabilities.py", "astrophoto/core/errors.py",
+                    "astrophoto/host/bootstrap.py", "astrophoto/api/routes.py", "astrophoto/system/status.py",
+                     "astrophoto/core/config.py", "astrophoto/core/paths.py", "astrophoto/core/errors.py",
                     "astrophoto/database/manager.py", "astrophoto/database/models.py",
                     "astrophoto/api/contract.py", "astrophoto/assets/library/locations.py",
-                    "astrophoto/assets/managed_delete.py", "astrophoto/assets/managed_rename.py",
+                    "astrophoto/assets/library/managed_delete.py", "astrophoto/assets/library/managed_rename.py",
                     "astrophoto/assets/groups/queries.py", "astrophoto/assets/groups/writes.py",
                     "astrophoto/storage/import_planner.py", "astrophoto/database/catalog_models.py",
                     "astrophoto/database/library_models.py", "astrophoto/database/equipment_models.py",
                     "astrophoto/equipment/snapshots.py",
                     "astrophoto/storage/runtime.py",
                     "astrophoto/storage/migration.py",
-                    "astrophoto/assets/fits.py", "astrophoto/api/scientific.py", "astrophoto/bundles.py",
+                    "astrophoto/assets/fits.py", "astrophoto/assets/library/fits_routes.py",
+                    "astrophoto/workflow/preview/routes.py", "astrophoto/host/bundles.py",
                     "nodes/scientific.py", "extension/__init__.py", "extension/siril/__init__.py",
                     "extension/siril/_dependencies.py", "extension/siril/bundle.py", "extension/siril/node.py",
                     "extension/siril/routes.py", "extension/siril/processing.py", "extension/siril/previews.py",
+                    "extension/siril/resident_preview.py", "extension/siril/memory_preview.py", "extension/siril/preview_worker.py",
                     "extension/siril/software.py", "extension/siril/commands.py", "extension/siril/command_table.py",
                     "extension/siril/session.py", "extension/siril/command_presentation.py",
+                    "extension/siril/cli.py", "extension/siril/schemas.py", "extension/siril/preview_routes.py",
+                    "extension/siril/nodes/__init__.py",
                     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
                     "locales/zh/nodeDefs.json",
                     "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
@@ -123,7 +127,8 @@ def check_registry(path: Path, version: str) -> list[str]:
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
                     or (parts[0] in {"astrophoto", "nodes"} and suffix != ".py")
                     or (parts[0] == "extension" and name != "extension/__init__.py"
-                        and (len(parts) != 3 or parts[1] != "siril" or suffix != ".py"))
+                        and not (parts[1:2] == ("siril",) and suffix == ".py" and
+                                 (len(parts) == 3 or len(parts) == 4 and parts[2] == "nodes")))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
@@ -169,9 +174,9 @@ def check_wheel(path: Path, version: str) -> list[str]:
             top = name.split("/")[0]
             if top not in {"astrophoto_mcp", f"astrophoto_mcp-{version}.dist-info"}:
                 raise ValueError(f"Unexpected MCP wheel content: {name}")
-        for module in ("__init__", "__main__", "server", "client", "config", "api/__init__", "api/comfy",
-                       "api/equipment", "api/host", "tools/__init__", "tools/status", "tools/equipment",
-                       "tools/catalog", "tools/catalog_client", "tools/catalog_models", "tools/projects", "target"):
+        for module in ("__init__", "__main__", "server", "config", "clients/__init__", "clients/comfy",
+                       "clients/equipment", "clients/catalog", "clients/transport", "tools/__init__", "tools/status",
+                       "tools/equipment", "tools/catalog", "tools/catalog_models", "tools/projects", "runtime/target"):
             if f"astrophoto_mcp/{module}.py" not in names:
                 raise ValueError(f"Missing MCP module: {module}")
         if "astrophoto_mcp/skills/astrophoto-management/SKILL.md" not in names:

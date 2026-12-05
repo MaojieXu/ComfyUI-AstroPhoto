@@ -9,7 +9,8 @@ from astropy.io import fits
 
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import background, bad_pixels, batch, merge_cfa, split_cfa
+from extension.siril import batch
+from extension.siril.nodes import background, bad_pixels, merge_cfa, split_cfa
 from extension.siril.frame_identity import MANIFEST, group_planes, read_manifest, write_manifest
 
 

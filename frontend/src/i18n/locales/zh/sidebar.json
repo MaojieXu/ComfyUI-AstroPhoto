@@ -562,14 +562,14 @@
     "status": "状态"
   },
   "environment": {
-    "fullResolution": "全分辨率",
+    "fullResolution": "原图",
+    "halfResolution": "1/2",
+    "quarterResolution": "1/4",
     "canvasPreview": "画布节点预览",
     "canvasWidth": "预览宽度（像素）",
     "canvasMaxHeight": "最大高度（像素）",
     "canvasHelp": "应用于 AstroPhoto 的画布预览。节点较窄时，图片会等比缩小并完整显示。",
     "previewResolution": "预览分辨率",
-    "previewResolutionHelp": "设置节点预览和检查器中图像的最长边上限。小于上限的图像保持原尺寸。",
-    "pixels": "{value} 像素",
     "saving": "保存中…",
     "saved": "已保存预览设置。",
     "conflict": "设置已变更。请刷新当前值后再保存。"

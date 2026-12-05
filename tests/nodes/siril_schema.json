@@ -52,6 +52,10 @@
       [
         "output_path",
         "IMAGE_PATH"
+      ],
+      [
+        "formal_result",
+        "ASTROPHOTO_FORMAL_RESULT"
       ]
     ]
   },

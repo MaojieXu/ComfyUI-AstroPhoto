@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import wavelet_extract
+from extension.siril.nodes import wavelet_extract
 from extension.siril._dependencies import errors
 
 
@@ -22,7 +22,7 @@ def test_extract_publishes_complete_signed_layers_and_preserves_previous_result_
     source = tmp_path / "input.fit"
     fits.writeto(source, np.ones((64, 64), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(wavelet_extract.fits, "resolve_input", lambda *_: (None, source))
+    monkeypatch.setattr(wavelet_extract.locations, "resolve_input", lambda *_: (None, source))
     monkeypatch.setattr(wavelet_extract, "script_target", lambda *_: ("siril", lambda: None))
     scope = str(uuid4())
 
@@ -48,6 +48,6 @@ def test_extract_publishes_complete_signed_layers_and_preserves_previous_result_
 def test_extract_rejects_integer_input(tmp_path, monkeypatch):
     source = tmp_path / "integer.fit"
     fits.writeto(source, np.ones((64, 64), dtype=np.uint16))
-    monkeypatch.setattr(wavelet_extract.fits, "resolve_input", lambda *_: (None, source))
+    monkeypatch.setattr(wavelet_extract.locations, "resolve_input", lambda *_: (None, source))
     with pytest.raises(errors.StorageError):
         wavelet_extract.extract_layers(None, None, str(source), str(uuid4()), 2, lambda: None)

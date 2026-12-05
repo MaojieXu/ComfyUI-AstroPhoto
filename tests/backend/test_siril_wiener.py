@@ -7,7 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, wiener
+from extension.siril import batch
+from extension.siril.nodes import wiener
 from extension.siril._dependencies import errors
 
 
@@ -39,7 +40,7 @@ def test_single_loads_image_then_psf_without_inline_option(tmp_path, monkeypatch
     fits.writeto(source, np.ones((16, 16), dtype=np.float32))
     fits.writeto(kernel, np.ones((5, 5), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(wiener.fits, "resolve_input", lambda _runtime, value: (None, type(source)(value)))
+    monkeypatch.setattr(wiener.locations, "resolve_input", lambda _runtime, value: (None, type(source)(value)))
     monkeypatch.setattr(wiener, "script_target", lambda *_: ("siril", lambda: None))
     calls = []
 
@@ -65,7 +66,7 @@ def test_sequence_retries_use_unchanged_psf_snapshot(tmp_path, monkeypatch):
     kernel = tmp_path / "psf.fit"
     fits.writeto(kernel, np.ones((3, 3), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(wiener.fits, "resolve_input", lambda _runtime, _path: (None, kernel))
+    monkeypatch.setattr(wiener.locations, "resolve_input", lambda _runtime, _path: (None, kernel))
     monkeypatch.setattr(wiener, "script_target", lambda *_: ("siril", lambda: None))
     monkeypatch.setattr(batch, "script_target", lambda *_: ("siril", lambda: None))
     snapshots = []

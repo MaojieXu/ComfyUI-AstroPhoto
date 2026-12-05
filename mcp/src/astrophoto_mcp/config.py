@@ -1,6 +1,7 @@
 """Configuration shared by the CLI and Python callers."""
 
 import os
+from ipaddress import ip_address
 
 import httpx
 
@@ -25,3 +26,17 @@ def resolve_comfy_url(cli_url: str | None = None) -> str:
     if url.userinfo or (url.port is not None and not 1 <= url.port <= 65535):
         raise ValueError("ComfyUI URL must not contain credentials and must use a valid port")
     return str(url).rstrip("/") + "/"
+
+
+def direct_url(base_url):
+    return httpx.URL(base_url).path == "/" and loopback_url(base_url)
+
+
+def loopback_url(base_url):
+    url = httpx.URL(base_url)
+    if url.host == "localhost":
+        return True
+    try:
+        return ip_address(url.host).is_loopback
+    except ValueError:
+        return False

@@ -1,8 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import { getJson, requestJson } from '../../src/api/client';
-import { writeDirectFile } from '../../src/api/directImport';
+import { writeDirectFile } from '../../src/features/assets/imports/api';
 import { parseStatus } from '../../src/api/status';
-import { nodeCatalog } from '../../src/api/nodes';
+import { nodeCatalog } from '../../src/features/nodes/api';
 import { status, definitions } from './fixtures';
 import { app } from '../host';
 test.each([401, 403, 404, 500])('preserves HTTP %s', async code => {

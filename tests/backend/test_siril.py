@@ -4,29 +4,61 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import numpy as np
 import pytest
 from astropy.io import fits
+from PIL import Image
 
-from astrophoto.assets.fits import inspect_fits, resolve_input
-from astrophoto.core.config import load_storage_settings, read_json, write_json_atomically
+from astrophoto.assets.fits import inspect_fits
+from astrophoto.assets.library.locations import resolve_input
+from astrophoto.core.config import read_json, write_json_atomically
+from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.runtime import StorageRuntime
-from extension.siril import bad_pixels, calibration, processing, software, xtrans
+from extension.siril import cli as siril_cli
+from extension.siril import processing, software
+from extension.siril.nodes import bad_pixels, calibration, xtrans
 from extension.siril.bundle import SirilBundle
 from extension.siril.processing import formal_run, parameters, recover_runs
 
 PARAMS = {"shadowsclip": -2.8, "targetbg": 0.25, "linked": True}
 
 
+@pytest.mark.parametrize("row_order", ["TOP-DOWN", "BOTTOM-UP"])
+@pytest.mark.parametrize("repair", [False, True])
+def test_parallel_preview_png_matches_interleaved_and_releases_fits(tmp_path, row_order, repair):
+    pixels = np.random.default_rng(19).uniform(-.1, 1.1, (3, 85, 103)).astype("f4")
+    if repair:
+        pixels[0, 39, 43] = np.inf
+        pixels[1, 31, 44] = np.nan
+    header = fits.Header({"ROWORDER": row_order, "BSCALE": 1.2, "BZERO": 0.1})
+    original = tmp_path / "original.fit"
+    candidate = tmp_path / "candidate.fit"
+    fits.writeto(original, pixels, header)
+    candidate.write_bytes(original.read_bytes())
+    expected = processing.prepare_fits(original, lambda: None, preview_edge=47)
+    with ThreadPoolExecutor(max_workers=3) as channels:
+        actual = processing.prepare_fits(candidate, lambda: None, preview_edge=47, channel_executor=channels)
+    assert actual == expected
+    assert candidate.read_bytes() == original.read_bytes()
+    _, compressed = inspect_fits(original, thumbnail=True, longest_edge=47)
+    with Image.open(BytesIO(compressed)) as reference, Image.open(BytesIO(actual)) as result:
+        assert (result.mode, result.size, result.tobytes()) == (
+            reference.mode, reference.size, reference.tobytes()
+        )
+    candidate.unlink()
+
+
 @pytest.mark.parametrize("floating", [False, True])
 def test_satu_real_adjustment_and_preview(storage, bundle, tmp_path, floating):
     from extension.siril.previews import PreviewJob
-    from extension.siril.saturation import adjust_saturation, saturation_command
+    from extension.siril.nodes.saturation import adjust_saturation, saturation_command
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -106,7 +138,7 @@ def test_satu_real_adjustment_and_preview(storage, bundle, tmp_path, floating):
 def test_merge_cfa_real_round_trip(storage, bundle, tmp_path, order, pattern, floating):
     import shutil
 
-    from extension.siril.merge_cfa import CHOOSE_PATTERN, reconstruct
+    from extension.siril.nodes.merge_cfa import CHOOSE_PATTERN, reconstruct
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -165,7 +197,7 @@ def test_merge_cfa_real_round_trip(storage, bundle, tmp_path, order, pattern, fl
 def test_icc_real_fits_round_trip(storage, bundle, tmp_path, monkeypatch):
     from PIL import ImageCms
 
-    from extension.siril import icc
+    from extension.siril.nodes import icc
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -229,8 +261,8 @@ def test_icc_real_fits_round_trip(storage, bundle, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("mode", "reference"), [("Drizzle", "Default"), ("Interpolation", "Manual")])
 def test_real_cli_registered_frames_stack_without_rebuilding_sequence(storage, bundle, tmp_path, mode, reference):
-    from extension.siril.registration import RegistrationOptions, register_folder
-    from extension.siril.stacking import StackOptions, stack_folder
+    from extension.siril.nodes.registration import RegistrationOptions, register_folder
+    from extension.siril.nodes.stacking import StackOptions, stack_folder
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -266,7 +298,7 @@ def test_real_cli_registered_frames_stack_without_rebuilding_sequence(storage, b
 @pytest.mark.parametrize("normalization", ["addscale", "default", "none"])
 def test_stacking_publishes_requested_maps(storage, tmp_path, monkeypatch, maps, normalization):
     from types import SimpleNamespace
-    from extension.siril import stacking
+    from extension.siril.nodes import stacking
 
     source = tmp_path / "frames"
     source.mkdir()
@@ -306,7 +338,7 @@ def test_stacking_publishes_requested_maps(storage, tmp_path, monkeypatch, maps,
 
 def test_real_cli_stacking_publishes_readable_separate_rejection_maps(storage, bundle, tmp_path):
     from extension.siril.previews import PreviewJob
-    from extension.siril.stacking import StackOptions, stack_folder
+    from extension.siril.nodes.stacking import StackOptions, stack_folder
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -345,7 +377,7 @@ def test_calibration_options_map_to_siril(storage, tmp_path, monkeypatch):
     dark = tmp_path / "dark.fit"
     source.write_bytes(b"source")
     dark.write_bytes(b"dark")
-    monkeypatch.setattr(processing.frame_io, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(processing.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(processing, "executable", lambda _path: (None, [1]))
     calls = []
 
@@ -390,7 +422,7 @@ def test_bad_pixel_results_use_current_node_scope(storage, tmp_path, monkeypatch
     source = tmp_path / "input.fit"
     fits.writeto(source, np.ones((16, 16), dtype=np.float32))
     owner = str(uuid4())
-    monkeypatch.setattr(processing.frame_io, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(processing.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(processing, "executable", lambda _path: (None, [1]))
     software_stub = SimpleNamespace(current=lambda: {"path": "siril-cli", "fingerprint": [1]})
 
@@ -439,7 +471,7 @@ def test_bad_pixel_results_use_current_node_scope(storage, tmp_path, monkeypatch
 def test_registration_partial_result_publishes_only_verified_frames(storage, tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
     from uuid import uuid4
-    from extension.siril import registration
+    from extension.siril.nodes import registration
 
     source = tmp_path / "images"
     source.mkdir()
@@ -476,7 +508,7 @@ def test_registration_partial_result_publishes_only_verified_frames(storage, tmp
 def test_registration_rejects_missing_drizzle_weights(storage, tmp_path, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
-    from extension.siril import registration
+    from extension.siril.nodes import registration
 
     source = tmp_path / "images"
     source.mkdir()
@@ -502,7 +534,7 @@ def test_registration_rejects_missing_drizzle_weights(storage, tmp_path, monkeyp
 @pytest.mark.parametrize("reference_mode", ["Manual", "Automatic"])
 def test_registration_reference_modes(storage, tmp_path, monkeypatch, reference_mode):
     from types import SimpleNamespace
-    from extension.siril import registration
+    from extension.siril.nodes import registration
 
     source = tmp_path / "images"
     source.mkdir()
@@ -547,7 +579,7 @@ def test_binxy_maps_options_and_publishes(storage, tmp_path, monkeypatch, summed
     source = tmp_path / "input.fit"
     source.write_bytes(b"source")
     owner = str(uuid4())
-    monkeypatch.setattr(processing.frame_io, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(processing.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(processing, "executable", lambda _path: (None, [1]))
     software = SimpleNamespace(current=lambda: {"path": "siril-cli", "fingerprint": [1]})
 
@@ -565,12 +597,12 @@ def test_binxy_maps_options_and_publishes(storage, tmp_path, monkeypatch, summed
 @pytest.mark.parametrize(("direction", "command"), [("vertical", "mirrorx"), ("horizontal", "mirrory")])
 def test_flip_image_maps_direction_and_preserves_source(storage, tmp_path, monkeypatch, direction, command):
     from types import SimpleNamespace
-    from extension.siril.flip import flip_image
+    from extension.siril.nodes.flip import flip_image
 
     source = tmp_path / "input.fit"
     source.write_bytes(b"source")
     owner = str(uuid4())
-    monkeypatch.setattr(processing.frame_io, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(processing.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(processing, "executable", lambda _path: (None, [1]))
     software = SimpleNamespace(current=lambda: {"path": "siril-cli", "fingerprint": [1]})
 
@@ -595,11 +627,11 @@ def test_flip_image_maps_direction_and_preserves_source(storage, tmp_path, monke
 ])
 def test_rotate_image_maps_parameters_and_preserves_source(storage, tmp_path, monkeypatch, angle, expand, interpolation, clamp, expected):
     from types import SimpleNamespace
-    from extension.siril.rotate import rotate_image
+    from extension.siril.nodes.rotate import rotate_image
 
     source = tmp_path / "input.fit"
     source.write_bytes(b"source")
-    monkeypatch.setattr(processing.frame_io, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(processing.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(processing, "executable", lambda _path: (None, [1]))
     software = SimpleNamespace(current=lambda: {"path": "siril-cli", "fingerprint": [1]})
 
@@ -620,7 +652,7 @@ def test_grey_flat_uses_current_node_scope(storage, tmp_path, monkeypatch):
     source = tmp_path / "flat.fit"
     source.write_bytes(b"source")
     owner = str(uuid4())
-    monkeypatch.setattr(processing.frame_io, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(processing.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(processing, "executable", lambda _path: (None, [1]))
     software_stub = SimpleNamespace(current=lambda: {"path": "siril-cli", "fingerprint": [1]})
 
@@ -740,7 +772,7 @@ def test_discover_windows_program_files_case(storage, bundle, tmp_path, monkeypa
 
 
 def test_siril_temporary_directory_retries_only_windows_sharing_violations(tmp_path, monkeypatch):
-    cleanup = software.tempfile.TemporaryDirectory.cleanup
+    cleanup = siril_cli.tempfile.TemporaryDirectory.cleanup
     attempts = []
 
     def sharing_violation_once(directory):
@@ -751,8 +783,8 @@ def test_siril_temporary_directory_retries_only_windows_sharing_violations(tmp_p
             raise error
         cleanup(directory)
 
-    monkeypatch.setattr(software.tempfile.TemporaryDirectory, "cleanup", sharing_violation_once)
-    with software.SirilTemporaryDirectory(dir=tmp_path) as directory:
+    monkeypatch.setattr(siril_cli.tempfile.TemporaryDirectory, "cleanup", sharing_violation_once)
+    with siril_cli.SirilTemporaryDirectory(dir=tmp_path) as directory:
         assert Path(directory).is_dir()
     assert attempts == [directory, directory]
     assert not Path(directory).exists()
@@ -760,10 +792,10 @@ def test_siril_temporary_directory_retries_only_windows_sharing_violations(tmp_p
     def denied(_directory):
         raise PermissionError("permission denied")
 
-    denied_directory = software.SirilTemporaryDirectory(dir=tmp_path)
+    denied_directory = siril_cli.SirilTemporaryDirectory(dir=tmp_path)
     with pytest.raises(PermissionError, match="permission denied"):
         with monkeypatch.context() as patch, denied_directory:
-            patch.setattr(software.tempfile.TemporaryDirectory, "cleanup", denied)
+            patch.setattr(siril_cli.tempfile.TemporaryDirectory, "cleanup", denied)
     assert Path(denied_directory.name).is_dir()
     denied_directory.cleanup()
 
@@ -808,8 +840,86 @@ def storage(tmp_path, sample, bundle):
     runtime.close()
 
 
+def test_reduced_preview_reuses_float_input_but_queue_stretches_original(storage, bundle, sample, monkeypatch):
+    from contextlib import ExitStack
+    from io import BytesIO
+    from extension.siril import previews
+
+    prepared_factors = []
+    processed_inputs = []
+
+    def prepare(path, _frame, factor, working, _config, _check):
+        prepared_factors.append(factor)
+        output = working / "preview.fit"
+        data = fits.getdata(path)
+        fits.writeto(output, data[..., ::factor, ::factor].astype(np.float32))
+        return output
+
+    def stretch(path, _config, _params, working, _check, **_kwargs):
+        data = fits.getdata(path)
+        processed_inputs.append(data.shape)
+        output = working / "result.fit"
+        fits.writeto(output, data)
+        return output, None
+
+    monkeypatch.setattr(previews, "prepare_preview_input", prepare)
+    monkeypatch.setattr(previews, "stretch", stretch)
+    monkeypatch.setattr(bundle.software, "current", lambda: {
+        "path": str(sample.parent / "siril-cli.exe"), "version": "test", "fingerprint": [1],
+    })
+    monkeypatch.setenv("XDG_DATA_HOME", str(sample.parent))
+    owner = str(uuid4())
+    service = bundle.previews
+
+    def preview(params, factor, size):
+        started = service.start(owner, str(sample), params, input_factor=factor)
+        assert service.jobs[started["job_id"]].ready.wait(5)
+        status = service.status(started["job_id"])
+        assert status["state"] == "ready" and status["input_factor"] == factor
+        assert "image_path" not in status
+        assert (status["width"], status["height"]) == size
+        for side in ("before", "after"):
+            with Image.open(BytesIO(service.read(started["job_id"], side))) as png:
+                assert png.size == size
+        return started["job_id"]
+
+    preview(PARAMS, 2, (40, 30))
+    adjusted = {**PARAMS, "targetbg": .4}
+    latest = preview(adjusted, 2, (40, 30))
+    with ExitStack() as leases:
+        def publish(scope, version, relative_key):
+            return leases.enter_context(storage.node_results.lease_version(scope, version, relative_key)).path
+
+        full, full_id, leased = service.execute_current(owner, str(sample), adjusted, lambda: None,
+                                                       publish_formal=publish)
+        assert full_id != latest and leased == full and fits.getdata(leased).shape == (3, 60, 80)
+        with pytest.raises(StorageError, match="OUTPUT_NOT_FOUND"):
+            publish(owner, latest, "outputs/image/result.fit")
+    assert service.current_job(owner, str(sample), adjusted).id == latest
+    assert prepared_factors == [2]
+    preview(adjusted, 4, (20, 15))
+    assert prepared_factors == [2, 4]
+    assert processed_inputs == [(3, 30, 40), (3, 30, 40), (3, 60, 80), (3, 15, 20)]
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_preview_preserves_a_single_pixel_axis(tmp_path, axis):
+    data = np.arange(12, dtype=np.float32).reshape(1, 12)
+    if axis == 1:
+        data = data.T
+    source = tmp_path / "source.fit"
+    fits.writeto(source, data, fits.Header({"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN",
+                                            "CRPIX1": 1.0, "CRPIX2": 1.0}))
+    frame, _ = inspect_fits(source)
+    output = processing.prepare_preview_input(source, frame, 4, tmp_path, {}, lambda: None)
+    result = fits.getdata(output)
+    assert fits.getheader(output)["BITPIX"] == -32
+    assert result.shape == ((1, 3) if axis == 0 else (3, 1))
+    np.testing.assert_array_equal(result.ravel(), [1.5, 5.5, 9.5])
+
+
 def test_linear_match_preview_checks_reference_revision(storage, bundle, sample, tmp_path):
-    from extension.siril.linear_matching import linear_match_command
+    from extension.siril.nodes.linear_matching import linear_match_command
     from extension.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
@@ -832,7 +942,7 @@ def test_linear_match_preview_checks_reference_revision(storage, bundle, sample,
 
 
 def test_guided_preview_rejects_incompatible_reference(storage, bundle, sample, tmp_path):
-    from extension.siril.edge_preserving import epf_command
+    from extension.siril.nodes.edge_preserving import epf_command
     from extension.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
@@ -854,7 +964,7 @@ def test_guided_preview_rejects_incompatible_reference(storage, bundle, sample, 
 def test_preview_cleans_processing_workspace_before_publication(storage, bundle, sample, monkeypatch):
     from contextlib import contextmanager
     from extension.siril import previews
-    from extension.siril.flip import flip_command
+    from extension.siril.nodes.flip import flip_command
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1008,9 +1118,9 @@ def test_display_only_preview_does_not_publish_or_modify_result(storage, bundle,
     ],
 )
 def test_real_cli_geometry_preserves_source_and_preview_scope(storage, bundle, tmp_path, operation, expected):
-    from extension.siril.flip import flip_command, flip_image
+    from extension.siril.nodes.flip import flip_command, flip_image
     from extension.siril.previews import PreviewJob
-    from extension.siril.rotate import rotate_command, rotate_image
+    from extension.siril.nodes.rotate import rotate_command, rotate_image
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1044,6 +1154,7 @@ def test_real_cli_geometry_preserves_source_and_preview_scope(storage, bundle, t
 @pytest.mark.parametrize("operation", ["mirrorx", "rotate 90 -nocrop"])
 def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sample, monkeypatch, operation):
     import shutil
+    from io import BytesIO
 
     from extension.siril.previews import PreviewJob
 
@@ -1063,13 +1174,13 @@ def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sam
         return source, None
 
     def run(_cli, _work, script_dir, commands, _checkpoint, timeout=None):
-        assert commands[1] == operation
+        assert sample.as_posix() in commands[0] and commands[1] == operation
         shutil.copyfile(sample, script_dir / "result.fit")
         return ""
 
     monkeypatch.setattr("extension.siril.previews.run_script", run)
     monkeypatch.setattr("extension.siril.previews.stretch", render)
-    job = PreviewJob(str(uuid4()), owner, str(sample), {}, display_only=True, operation=operation)
+    job = PreviewJob(str(uuid4()), owner, str(sample), {}, display_only=True, operation=operation, input_factor=4)
     bundle.previews.jobs[job.id] = job
     bundle.previews._run(job)
     assert job.state == "ready" and set(job.images) == {"before", "after"}
@@ -1077,7 +1188,9 @@ def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sam
     assert len(stretched) == 2 and stretched[0] == sample and stretched[1].name == "result.fit"
     assert formal.read_bytes() == b"formal result"
     assert job.images["after"] == scope.preview(scope.root, "image.png")
-    assert bundle.previews.read(job.id, "after").startswith(b"\x89PNG")
+    assert (job.result["input_factor"], job.result["width"], job.result["height"]) == (4, 20, 15)
+    with Image.open(BytesIO(bundle.previews.read(job.id, "after"))) as image:
+        assert image.size == (20, 15)
 
 
 def test_preview_worker_reports_internal_error_and_logs_diagnostic(storage, bundle, sample, monkeypatch, caplog):
@@ -1086,7 +1199,7 @@ def test_preview_worker_reports_internal_error_and_logs_diagnostic(storage, bund
     def fail(_root):
         raise RuntimeError("private failure detail")
 
-    monkeypatch.setattr("extension.siril.previews.core_config.load_storage_settings", fail)
+    monkeypatch.setattr("extension.siril.previews.storage_config.load_storage_settings", fail)
     job = PreviewJob(str(uuid4()), str(uuid4()), str(sample), PARAMS)
     bundle.previews._run(job)
     assert job.state == "failed"
@@ -1101,7 +1214,7 @@ def test_preview_worker_preserves_expected_storage_error(storage, bundle, sample
     def fail(_root):
         raise StorageError("RECOVERY_REQUIRED")
 
-    monkeypatch.setattr("extension.siril.previews.core_config.load_storage_settings", fail)
+    monkeypatch.setattr("extension.siril.previews.storage_config.load_storage_settings", fail)
     job = PreviewJob(str(uuid4()), str(uuid4()), str(sample), PARAMS)
     bundle.previews._run(job)
     assert job.state == "failed"
@@ -1112,7 +1225,7 @@ def test_preview_worker_preserves_expected_storage_error(storage, bundle, sample
 def test_preview_capability_is_explicitly_optional():
     from types import SimpleNamespace
 
-    from astrophoto.api.node_tuning import NodeTuning
+    from astrophoto.workflow.preview.inspection import NodeTuning
 
     for bundle in (None, SimpleNamespace(previews=None)):
         with pytest.raises(StorageError, match="PREVIEW_UNAVAILABLE"):
@@ -1211,7 +1324,9 @@ def test_current_result_reused_by_queue_without_replacing_its_output(storage, bu
         return output, None
 
     monkeypatch.setattr(previews, "stretch", stretch)
-    monkeypatch.setattr(bundle.software, "current", lambda: {"version": "test", "fingerprint": [1]})
+    monkeypatch.setenv("XDG_DATA_HOME", str(sample.parent))
+    monkeypatch.setattr(bundle.software, "current", lambda: {"version": "test", "fingerprint": [1],
+                                                            "path": str(sample.parent / "siril-cli.exe")})
     owner = str(uuid4())
     service = bundle.previews
     first_job = service.start(owner, str(sample), PARAMS)
@@ -1232,6 +1347,51 @@ def test_current_result_reused_by_queue_without_replacing_its_output(storage, bu
     np.testing.assert_allclose(fits.getdata(downstream), fits.getdata(sample) * PARAMS["targetbg"] * .4)
 
 
+def test_autostretch_reuses_one_recent_result_until_the_source_or_result_changes(storage, bundle, sample, monkeypatch):
+    from extension.siril import previews
+
+    calls = []
+
+    def render(path, _config, values, working, _checkpoint, **_kwargs):
+        calls.append(values)
+        output = working / "result.fit"
+        fits.writeto(output, fits.getdata(path) * values["targetbg"], fits.getheader(path))
+        return output, None
+
+    monkeypatch.setattr(previews, "stretch", render)
+    monkeypatch.setenv("XDG_DATA_HOME", str(sample.parent))
+    monkeypatch.setattr(bundle.software, "current", lambda: {"version": "test", "fingerprint": [1],
+                                                            "path": str(sample.parent / "siril-cli.exe")})
+    service = bundle.previews
+    owner = str(uuid4())
+
+    def candidate(values):
+        response = service.start(owner, str(sample), values)
+        job = service.jobs[response["job_id"]]
+        assert job.ready.wait(5)
+        assert job.state == "ready"
+        return job
+
+    second_params = {**PARAMS, "targetbg": .4}
+    first = candidate(PARAMS)
+    second = candidate(second_params)
+    assert candidate(PARAMS) is first
+    assert candidate(second_params) is second
+    assert len(calls) == 2
+
+    fits.writeto(first.output, np.ones_like(fits.getdata(sample)), overwrite=True)
+    updated = candidate(PARAMS)
+    assert updated.id != first.id
+    assert not first.output.exists()
+    assert len(calls) == 3
+
+    fits.writeto(sample, np.ones_like(fits.getdata(sample)), overwrite=True)
+    after_change = candidate(second_params)
+    assert after_change.id != second.id
+    assert len(calls) == 4
+    np.testing.assert_allclose(fits.getdata(after_change.output), .4)
+
+
 @pytest.mark.parametrize("queue_waiting", [False, True])
 def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, bundle, sample, monkeypatch, queue_waiting):
     from concurrent.futures import ThreadPoolExecutor
@@ -1249,7 +1409,9 @@ def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, 
         return output, None
 
     monkeypatch.setattr(previews, "stretch", stretch)
-    monkeypatch.setattr(bundle.software, "current", lambda: {"version": "test", "fingerprint": [1]})
+    monkeypatch.setenv("XDG_DATA_HOME", str(sample.parent))
+    monkeypatch.setattr(bundle.software, "current", lambda: {"version": "test", "fingerprint": [1],
+                                                            "path": str(sample.parent / "siril-cli.exe")})
     service = bundle.previews
     owner = str(uuid4())
     service.start(owner, str(sample), PARAMS)
@@ -1282,7 +1444,7 @@ def test_cli_provenance_rejects_changed_or_replaced_input(storage, bundle, sampl
     import asyncio
     from types import SimpleNamespace
 
-    from astrophoto.api.node_tuning import NodeTuning
+    from astrophoto.workflow.preview.inspection import NodeTuning
     from astrophoto.storage.manager import fingerprint, source_stat
     from extension.siril.commands import COMMANDS
     from extension.siril.session import _stage, make_step
@@ -1358,7 +1520,7 @@ def test_invalid_and_gui_paths_rejected(storage, bundle, tmp_path):
 
 @pytest.mark.parametrize("original", [StorageError("SIRIL_RUN_TIMEOUT"), KeyboardInterrupt()])
 def test_temporary_directory_cleanup_does_not_mask_original_failure(tmp_path, monkeypatch, caplog, original):
-    temporary = software.SirilTemporaryDirectory(dir=tmp_path)
+    temporary = siril_cli.SirilTemporaryDirectory(dir=tmp_path)
 
     def fail_cleanup():
         raise PermissionError("injected cleanup failure")
@@ -1376,7 +1538,7 @@ def test_temporary_directory_cleanup_does_not_mask_original_failure(tmp_path, mo
 
 
 def test_temporary_directory_cleanup_failure_without_prior_error_propagates(tmp_path, monkeypatch):
-    temporary = software.SirilTemporaryDirectory(dir=tmp_path)
+    temporary = siril_cli.SirilTemporaryDirectory(dir=tmp_path)
 
     def fail_cleanup():
         raise PermissionError("cleanup failed")
@@ -1394,7 +1556,7 @@ def test_temporary_directory_cleanup_failure_without_prior_error_propagates(tmp_
 def test_runner_timeout_and_mid_process_cancellation(tmp_path):
     command = ["-c", "import time; time.sleep(8)"]
     with pytest.raises(StorageError, match="SIRIL_RUN_TIMEOUT"):
-        software.run_cli(Path(sys.executable), command, tmp_path, lambda: None, timeout=.2)
+        siril_cli.run_cli(Path(sys.executable), command, tmp_path, lambda: None, timeout=.2)
     deadline = time.monotonic() + .2
 
     def cancel():
@@ -1402,8 +1564,8 @@ def test_runner_timeout_and_mid_process_cancellation(tmp_path):
             raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        software.run_cli(Path(sys.executable), command, tmp_path, cancel, timeout=8)
-    assert software.run_cli(Path(sys.executable), ["-c", "print('reaped')"], tmp_path, lambda: None, timeout=8).strip() == "reaped"
+        siril_cli.run_cli(Path(sys.executable), command, tmp_path, cancel, timeout=8)
+    assert siril_cli.run_cli(Path(sys.executable), ["-c", "print('reaped')"], tmp_path, lambda: None, timeout=8).strip() == "reaped"
 
 
 @pytest.mark.parametrize("kill_error", [ProcessLookupError("already exited"), PermissionError("cannot terminate")])
@@ -1422,7 +1584,7 @@ def test_runner_preserves_original_failure_when_cleanup_races_or_fails(tmp_path,
             self.waited = True
 
     process = Process()
-    monkeypatch.setattr(software.subprocess, "Popen", lambda *_args, **_kwargs: process)
+    monkeypatch.setattr(siril_cli.subprocess, "Popen", lambda *_args, **_kwargs: process)
     checkpoints = 0
 
     def fail():
@@ -1432,7 +1594,7 @@ def test_runner_preserves_original_failure_when_cleanup_races_or_fails(tmp_path,
             raise StorageError("SOURCE_CHANGED")
 
     with pytest.raises(StorageError, match="SOURCE_CHANGED"):
-        software.run_cli(Path(sys.executable), [], tmp_path, fail, timeout=1)
+        siril_cli.run_cli(Path(sys.executable), [], tmp_path, fail, timeout=1)
     assert process.waited == isinstance(kill_error, ProcessLookupError)
     if isinstance(kill_error, PermissionError):
         assert "cannot terminate" in caplog.text
@@ -1445,7 +1607,7 @@ def test_windows_runner_isolates_siril_from_msys_environment(tmp_path, monkeypat
         monkeypatch.setenv(name, value)
     command = ["-c", "import json, os; print(json.dumps([os.getenv(key) for key in "
                "('MSYSTEM', 'MSYS', 'ASTROPHOTO_TEST_ENV', 'LC_ALL', 'LANG')]))"]
-    output = software.run_cli(Path(sys.executable), command, tmp_path, lambda: None, timeout=8)
+    output = siril_cli.run_cli(Path(sys.executable), command, tmp_path, lambda: None, timeout=8)
     assert json.loads(output) == [None, None, "preserved", "C", "C"]
     assert {name: os.environ[name] for name in expected_parent} == expected_parent
 
@@ -1491,6 +1653,12 @@ def test_real_cli_immutable_source_and_formal_output(storage, bundle, sample, tm
     assert any(item["version"] == "1.4.5" for item in candidates if item["state"] == "ready")
     assert bundle.software.status()["state"] == "SIRIL_NOT_CONFIGURED"
     assert bundle.software.save(cli)["version"] == "1.4.5"
+    assert bundle.software.set_enabled(False)["enabled"] is False
+    assert bundle.processing_state() == "SIRIL_DISABLED"
+    with pytest.raises(StorageError, match="SIRIL_DISABLED"):
+        bundle.previews.start(str(uuid4()), str(sample), PARAMS)
+    assert bundle.software.set_enabled(True)["enabled"] is True
+    assert bundle.processing_state() == "ready"
     workspace = storage.workspaces.register(str(tmp_path / "secondary workspace"), "Secondary")
     revision = load_storage_settings(storage.root)["revision"]
     storage.update_settings(revision, workspace=workspace["id"])

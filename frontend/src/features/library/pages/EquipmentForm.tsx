@@ -1,7 +1,7 @@
 import { defineComponent, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { saveEquipment, type Device, type DeviceInput, type Kind } from '../../../api/equipment';
+import { saveEquipment, type Device, type DeviceInput, type Kind } from '../../equipment/api';
 import { EquipmentError, Field } from '../components/equipmentFields';
 import { useMutation } from '../components/useMutation';
 

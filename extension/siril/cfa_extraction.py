@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ._dependencies import errors, fits as frame_io, paths
+from ._dependencies import errors, paths, locations
 from .processing import prepare_result, run_script, script_target
 from .session import quote
 
@@ -47,7 +47,7 @@ def extract_channels(runtime, software, source_path, scope_id, batch, interrupte
     scope = runtime.node_results.for_scope(scope_id)
     with prepare_result(scope) as directory:
         work = Path(directory)
-        _, source = frame_io.resolve_input(runtime, source_path)
+        _, source = locations.resolve_input(runtime, source_path)
         run_script(cli, work, work, ("setext fit", f"load {quote(source.as_posix())}", f"{command}{argument}"),
                    checkpoint, timeout=3600)
         produced = [work / f"{prefix}{source.stem}.fit" for prefix in prefixes]

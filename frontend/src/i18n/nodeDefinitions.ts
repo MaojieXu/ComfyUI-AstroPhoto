@@ -1,6 +1,6 @@
 import zhNodeDefs from '../../../locales/zh/nodeDefs.json';
 import zhMain from '../../../locales/zh/main.json';
-import type { NodeCard } from '../api/nodes';
+import type { NodeCard } from '../features/nodes/api';
 
 type Labels = {
     display_name?: string;

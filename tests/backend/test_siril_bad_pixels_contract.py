@@ -7,7 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import bad_pixels, batch, processing
+from extension.siril import batch, processing
+from extension.siril.nodes import bad_pixels
 from extension.siril._dependencies import errors
 
 
@@ -59,7 +60,7 @@ def test_single_invalid_result_preserves_previous_output(tmp_path, monkeypatch):
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((16, 16), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(bad_pixels.fits, "resolve_input", lambda *_: (None, source))
+    monkeypatch.setattr(bad_pixels.locations, "resolve_input", lambda *_: (None, source))
     monkeypatch.setattr(processing, "script_target", lambda *_: ("siril", lambda: None))
     scope = str(uuid4())
 

@@ -6,7 +6,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from astrophoto.api.routes import BASE, register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 
 BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
@@ -111,6 +111,58 @@ def test_equipment_sort_cursor_rejects_deep_json(tmp_path):
                 error = (await response.json())["error"]
                 assert error["code"] == "EQUIPMENT_VALIDATION_FAILED"
                 assert error["details"]["fields"]["after"] == "invalid_cursor"
+    asyncio.run(exercise())
+
+
+def test_named_train_members_use_the_same_role_and_name_checks_as_ids(tmp_path):
+    async def exercise():
+        async with equipment_client(tmp_path) as (client, runtime):
+            runtime.trusted_local = True
+            agent = {"X-AstroPhoto-Agent": "1"}
+            camera = await client.post(EQUIPMENT, headers=BROWSER, json={
+                "equipment_type": "camera", "name": "Café", "product_name": "Camera",
+            })
+            assert camera.status == 201, await camera.text()
+            camera_id = (await camera.json())["id"]
+            duplicate = await client.post(EQUIPMENT, headers=BROWSER, json={
+                "equipment_type": "camera", "name": "CAFÉ", "product_name": "Other",
+            })
+            assert duplicate.status == 422
+            assert (await duplicate.json())["error"]["details"]["fields"] == {"name": "duplicate"}
+            listing = await client.get(EQUIPMENT, headers=agent,
+                                       params={"exact_name": "CAFÉ", "sort": "name_asc"})
+            assert listing.status == 200, await listing.text()
+            assert [item["id"] for item in (await listing.json())["items"]] == [camera_id]
+            missing = await client.get(EQUIPMENT, headers=agent, params={"exact_name": "Caf"})
+            assert missing.status == 200 and (await missing.json())["items"] == []
+
+            wrong_role = await client.post(TRAINS, headers=agent, json={
+                "name": "Camera is not a filter", "filter_names": ["Café"],
+            })
+            assert wrong_role.status == 422
+            assert (await wrong_role.json())["error"]["code"] == "EQUIPMENT_TYPE_MISMATCH"
+            duplicate_members = await client.post(TRAINS, headers=agent, json={
+                "name": "Duplicate", "filter_names": ["Café", "CAFÉ"],
+            })
+            assert duplicate_members.status == 422
+            assert (await duplicate_members.json())["error"]["details"]["fields"] == {"filter_names": "duplicate"}
+            made = await client.post(TRAINS, headers=agent, json={
+                "name": "Main train", "camera_name": "CAFÉ",
+            })
+            assert made.status == 201, await made.text()
+            train = await made.json()
+            assert train["camera_id"] == camera_id
+            listing = await client.get(TRAINS, headers=BROWSER, params={"exact_name": " MAIN TRAIN "})
+            assert listing.status == 200, await listing.text()
+            assert [item["id"] for item in (await listing.json())["items"]] == [train["id"]]
+            ambiguous = await client.patch(f"{TRAINS}/{train['id']}", headers=agent, json={
+                "camera_name": "Café", "camera_id": camera_id,
+            })
+            assert ambiguous.status == 422
+            assert (await ambiguous.json())["error"]["details"]["fields"] == {"camera_name": "duplicate_selector"}
+            released = await client.patch(f"{TRAINS}/{train['id']}", headers=agent, json={"camera_name": None})
+            assert released.status == 200 and (await released.json())["camera_id"] is None
+
     asyncio.run(exercise())
 
 

@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import denoise
+from extension.siril.nodes import denoise
 from extension.siril._dependencies import errors
 
 
@@ -26,7 +26,7 @@ def test_denoise_preserves_previous_result_on_nonfinite_output(tmp_path, monkeyp
     pixels = np.full((4, 4), .25, dtype=np.float32)
     fits.writeto(source, pixels)
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(denoise.fits, 'resolve_input', lambda *_: (None, source))
+    monkeypatch.setattr(denoise.locations, 'resolve_input', lambda *_: (None, source))
     monkeypatch.setattr(denoise, 'script_target', lambda *_: ('siril', lambda: None))
 
     def run(_cli, work, _directory, commands, _checkpoint, **options):

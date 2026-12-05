@@ -111,49 +111,49 @@
         "handler": "socket",
         "method": "GET",
         "path": "/canvas/socket",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 101
       },
       {
         "handler": "agent",
         "method": "GET",
         "path": "/canvas/sessions",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "POST",
         "path": "/canvas/commands",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "GET",
         "path": "/canvas/commands/{id}",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "POST",
         "path": "/canvas/node/{action}",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "create_workflow",
         "method": "POST",
         "path": "/canvas/workflows",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "GET",
         "path": "/canvas/outputs/{id}",
-        "source": "astrophoto/api/canvas.py",
+        "source": "astrophoto/workflow/canvas/routes.py",
         "status": 200
       }
     ],
@@ -429,7 +429,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.assets.catalog.schemas.MemberPath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionImpact"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
         "source": "astrophoto/assets/catalog/routes.py",
@@ -465,13 +465,13 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.managed_schemas.DeleteRequest"
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.managed_schemas.DeleteRequest"
           },
           "path": {
             "$ref": "#/http_schemas/models/validation.astrophoto.assets.catalog.schemas.MemberPath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionReceipt"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
         "source": "astrophoto/assets/catalog/routes.py",
@@ -541,13 +541,13 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.managed_schemas.DeleteRequest"
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.managed_schemas.DeleteRequest"
           },
           "path": {
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionReceipt"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
         "source": "astrophoto/assets/catalog/routes.py",
@@ -564,7 +564,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.assets.catalog.schemas.ResourcePath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionImpact"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
         "source": "astrophoto/assets/catalog/routes.py",
@@ -640,13 +640,13 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.managed_schemas.DeleteRequest"
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.managed_schemas.DeleteRequest"
           },
           "path": {
             "$ref": "#/http_schemas/models/validation.astrophoto.assets.catalog.schemas.ResourcePath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionReceipt"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
         "source": "astrophoto/assets/catalog/routes.py",
@@ -1078,6 +1078,23 @@
         "status": 202
       },
       {
+        "auth": "storage",
+        "handler": "frames",
+        "method": "GET",
+        "path": "/fits/assets",
+        "request_body": "none",
+        "schemas": {
+          "query": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.fits_routes.FitsQuery"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.fits_routes.FitsPage"
+          }
+        },
+        "source": "astrophoto/assets/library/fits_routes.py",
+        "status": 200
+      },
+      {
         "auth": "library",
         "handler": "list_assets",
         "method": "GET",
@@ -1178,7 +1195,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionImpact"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
         "source": "astrophoto/assets/library/routes.py",
@@ -1193,89 +1210,109 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.managed_schemas.DeleteRequest"
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.managed_schemas.DeleteRequest"
           },
           "path": {
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.managed_schemas.DeletionReceipt"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
         "source": "astrophoto/assets/library/routes.py",
         "status": 200
       }
     ],
-    "scientific": [
-      {
-        "handler": "frames",
-        "method": "GET",
-        "path": "/fits/assets",
-        "source": "astrophoto/api/scientific.py",
-        "status": 200
-      },
-      {
-        "handler": "get_preview_settings",
-        "method": "GET",
-        "path": "/previews/settings",
-        "source": "astrophoto/api/scientific.py",
-        "status": 200
-      },
-      {
-        "handler": "set_preview_settings",
-        "method": "PUT",
-        "path": "/previews/settings",
-        "source": "astrophoto/api/scientific.py",
-        "status": 200
-      },
-      {
-        "handler": "retire_node_result",
-        "method": "DELETE",
-        "path": "/node-results/{owner}",
-        "source": "astrophoto/api/scientific.py",
-        "status": 200
-      }
-    ],
     "siril": [
       {
+        "auth": "storage",
         "handler": "status",
         "method": "GET",
         "path": "/software/siril",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+          }
+        },
         "source": "extension/siril/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "discover",
         "method": "POST",
         "path": "/software/siril/discover",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareDiscovery"
+          }
+        },
         "source": "extension/siril/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "save",
+        "json_limit": 65536,
         "method": "PUT",
         "path": "/software/siril",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.extension.siril.schemas.SoftwarePath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+          }
+        },
         "source": "extension/siril/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "clear",
         "method": "DELETE",
         "path": "/software/siril",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+          }
+        },
         "source": "extension/siril/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "set_enabled",
+        "json_limit": 65536,
         "method": "PUT",
         "path": "/software/siril/enabled",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.extension.siril.schemas.SoftwareEnabled"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+          }
+        },
         "source": "extension/siril/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "commands",
         "method": "GET",
         "path": "/software/siril/commands",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.CommandCatalogue"
+          }
+        },
         "source": "extension/siril/routes.py",
         "status": 200
       },
@@ -1290,234 +1327,619 @@
         "handler": "crop_preview",
         "method": "POST",
         "path": "/siril/crop-preview",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "start_result_preview",
         "method": "POST",
         "path": "/siril/result-preview",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 202
       },
       {
         "handler": "start_single_image_preview",
         "method": "POST",
         "path": "/siril/single-image-preview/{kind}",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 202
       },
       {
         "handler": "start_preview",
         "method": "POST",
         "path": "/previews/siril/{command_id}",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 202
       },
       {
         "handler": "preview_status",
         "method": "GET",
         "path": "/previews/jobs/{id}",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "cancel_preview",
         "method": "POST",
         "path": "/previews/jobs/{id}/cancel",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "validate_preview",
         "method": "GET",
         "path": "/previews/jobs/{id}/validate",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "image",
         "method": "GET",
         "path": "/previews/jobs/{id}/{side}",
-        "source": "extension/siril/routes.py",
+        "source": "extension/siril/preview_routes.py",
         "status": 200
       }
     ],
     "status": [
       {
+        "auth": "public",
         "handler": "status_handler",
         "method": "GET",
         "path": "/status",
-        "source": "astrophoto/api/status.py",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.SystemStatus"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
         "status": 200
       }
     ],
     "storage": [
       {
+        "auth": "storage",
         "handler": "snapshot",
         "method": "GET",
         "path": "/storage",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage_open",
+        "caller": "browser",
+        "handler": "open_storage",
+        "json_limit": 65536,
+        "method": "POST",
+        "path": "/storage/open",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageOpenReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
         "handler": "list_operations",
         "method": "GET",
         "path": "/storage/operations",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.OperationList"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "init_storage",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/init",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageLayoutReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "settings",
+        "json_limit": 65536,
         "method": "PATCH",
         "path": "/storage/settings",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.SettingsUpdate"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageSettings"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "update_location_policy",
+        "json_limit": 65536,
         "method": "PUT",
         "path": "/storage/location-policy",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.LocationPolicy"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.Updated"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "add_location",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/locations",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.AddLocation"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 201
       },
       {
+        "auth": "storage",
         "handler": "browse_directories",
         "method": "GET",
         "path": "/storage/directories",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "query": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.DirectoryQuery"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.DirectoryListing"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "collection_folder",
         "method": "GET",
         "path": "/storage/collection-folder/{id}",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.PathReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "native_picker",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/native-picker",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.NativePickerRequest"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.routes.native_picker.response%20POST%20~1storage~1native-picker"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "update_location",
+        "json_limit": 65536,
         "method": "PATCH",
         "path": "/storage/locations/{id}",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.UpdateLocation"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "remove_location",
+        "json_limit": 65536,
         "method": "DELETE",
         "path": "/storage/locations/{id}",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.RemoveLocation"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationRemoval"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "validate_location",
         "method": "POST",
         "path": "/storage/locations/{id}/validate",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "relocate",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/locations/{id}/relocate",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.RelocateLocation"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "update_volume",
+        "json_limit": 65536,
         "method": "PATCH",
         "path": "/storage/locations/{id}/volume",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.VolumeUpdate"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.VolumeStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "configure_cache",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/cache/configure",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.CacheConfigure"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.CacheStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "clear_cache",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/cache/clear",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.CacheClear"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.CacheClearReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "migration_preflight",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/migrations/preflight",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.routes.migration_preflight.body%20POST%20~1storage~1migrations~1preflight"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.MigrationPreflight"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "data_root_preflight",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/data-root/preflight",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.MigrationRootTarget"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.RootPreflight"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
+        "auth": "storage",
         "handler": "start_migration",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/migrations",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.routes.start_migration.body%20POST%20~1storage~1migrations"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.OperationId"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 202
       },
       {
-        "handler": "operation_handler.handle",
+        "auth": "storage",
+        "handler": "migration_status",
         "method": "GET",
         "path": "/storage/migrations/{id}",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.OperationStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
-        "handler": "operation_handler.handle",
+        "auth": "storage",
+        "handler": "cancel_migration",
         "method": "POST",
         "path": "/storage/migrations/{id}/cancel",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.OperationStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 200
       },
       {
-        "handler": "operation_handler.handle",
+        "auth": "storage",
+        "handler": "retry_migration",
         "method": "POST",
         "path": "/storage/migrations/{id}/retry",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.OperationStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
         "status": 202
       },
       {
+        "auth": "storage",
         "handler": "discard_migration_target",
+        "json_limit": 65536,
         "method": "POST",
         "path": "/storage/migrations/{id}/discard-target",
-        "source": "astrophoto/api/storage.py",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.DiscardMigration"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.DiscardReceipt"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
+        "status": 200
+      }
+    ],
+    "workflow": [
+      {
+        "handler": "_handle",
+        "method": "GET",
+        "path": "/workflow/status",
+        "source": "astrophoto/workflow/execution/routes.py",
+        "status": 200
+      },
+      {
+        "handler": "_handle",
+        "method": "POST",
+        "path": "/workflow/jobs/{id}/cancel",
+        "source": "astrophoto/workflow/execution/routes.py",
+        "status": 200
+      },
+      {
+        "handler": "_handle",
+        "method": "GET",
+        "path": "/workflow/artifacts/{id}",
+        "source": "astrophoto/workflow/execution/routes.py",
+        "status": 200
+      }
+    ],
+    "workflow_preview": [
+      {
+        "auth": "storage",
+        "handler": "get_preview_settings",
+        "method": "GET",
+        "path": "/previews/settings",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.schemas.PreviewSettings"
+          }
+        },
+        "source": "astrophoto/workflow/preview/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
+        "handler": "set_preview_settings",
+        "json_limit": 65536,
+        "method": "PUT",
+        "path": "/previews/settings",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.schemas.UpdatePreviewSettings"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.schemas.PreviewSettings"
+          }
+        },
+        "source": "astrophoto/workflow/preview/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
+        "handler": "retire_node_result",
+        "method": "DELETE",
+        "path": "/node-results/{owner}",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.schemas.ResultOwner"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.api.contract.Empty"
+          }
+        },
+        "source": "astrophoto/workflow/preview/routes.py",
         "status": 200
       }
     ]
   },
   "http_schemas": {
     "$defs": {
+      "AddLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "title": "AddLocation",
+        "type": "object"
+      },
       "AddReferences": {
         "additionalProperties": false,
         "properties": {
@@ -3039,6 +3461,120 @@
         "title": "BindingPath",
         "type": "object"
       },
+      "CacheClear": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "CacheClear",
+        "type": "object"
+      },
+      "CacheClearReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "removed_bytes": {
+            "title": "Removed Bytes",
+            "type": "integer"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed",
+          "removed_bytes",
+          "skipped",
+          "failed"
+        ],
+        "title": "CacheClearReceipt",
+        "type": "object"
+      },
+      "CacheConfigure": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "max_size_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Max Size Gb"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_size_gb",
+          "path",
+          "expected_revision"
+        ],
+        "title": "CacheConfigure",
+        "type": "object"
+      },
+      "CacheLimit": {
+        "additionalProperties": false,
+        "properties": {
+          "max_size_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Max Size Gb"
+          }
+        },
+        "required": [
+          "max_size_gb"
+        ],
+        "title": "CacheLimit",
+        "type": "object"
+      },
+      "CacheStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status"
+        ],
+        "title": "CacheStatus",
+        "type": "object"
+      },
       "CalibrationImageImport": {
         "additionalProperties": false,
         "properties": {
@@ -3075,6 +3611,19 @@
               }
             ],
             "title": "Camera Id"
+          },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
           },
           "equipment_train_id": {
             "anyOf": [
@@ -3125,6 +3674,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -3248,6 +3810,19 @@
             ],
             "title": "Source Collection Id"
           },
+          "source_collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Collection Name"
+          },
           "temperature_c": {
             "anyOf": [
               {
@@ -3305,6 +3880,19 @@
             ],
             "title": "Camera Id"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -3354,6 +3942,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -3477,6 +4078,19 @@
             ],
             "title": "Source Collection Id"
           },
+          "source_collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Collection Name"
+          },
           "temperature_c": {
             "anyOf": [
               {
@@ -3542,6 +4156,55 @@
           "master"
         ],
         "title": "CalibrationReference",
+        "type": "object"
+      },
+      "CanvasDimensions": {
+        "additionalProperties": false,
+        "properties": {
+          "max_height": {
+            "maximum": 4096,
+            "minimum": 64,
+            "title": "Max Height",
+            "type": "integer"
+          },
+          "width": {
+            "maximum": 4096,
+            "minimum": 64,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "max_height"
+        ],
+        "title": "CanvasDimensions",
+        "type": "object"
+      },
+      "Capability": {
+        "additionalProperties": true,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "Capability",
         "type": "object"
       },
       "CatalogImportSources": {
@@ -3959,6 +4622,19 @@
             "title": "Calibration State",
             "type": "string"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -3972,7 +4648,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Equipment Train Id"
           },
           "exposure_seconds": {
@@ -4008,8 +4683,20 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -4426,6 +5113,202 @@
         "title": "CollectionSource",
         "type": "object"
       },
+      "CommandCatalogue": {
+        "additionalProperties": true,
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/CommandEntry"
+            },
+            "title": "Commands",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commands"
+        ],
+        "title": "CommandCatalogue",
+        "type": "object"
+      },
+      "CommandEntry": {
+        "additionalProperties": true,
+        "properties": {
+          "build_feature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Feature"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "category_zh": {
+            "title": "Category Zh",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "description_zh": {
+            "title": "Description Zh",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/CommandParameter"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "boolean"
+          },
+          "requires": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Requires",
+            "type": "array"
+          },
+          "scriptable": {
+            "title": "Scriptable",
+            "type": "boolean"
+          },
+          "search_aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Search Aliases",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_zh": {
+            "title": "Title Zh",
+            "type": "string"
+          },
+          "usage": {
+            "title": "Usage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "node_id",
+          "category",
+          "category_zh",
+          "title",
+          "title_zh",
+          "description",
+          "description_zh",
+          "usage",
+          "scriptable",
+          "requires",
+          "build_feature",
+          "search_aliases",
+          "preview",
+          "parameters"
+        ],
+        "title": "CommandEntry",
+        "type": "object"
+      },
+      "CommandParameter": {
+        "additionalProperties": true,
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Default"
+          },
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rgb_only": {
+            "title": "Rgb Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "default",
+          "help",
+          "min",
+          "max",
+          "rgb_only"
+        ],
+        "title": "CommandParameter",
+        "type": "object"
+      },
       "ComparisonField": {
         "additionalProperties": true,
         "properties": {
@@ -4741,6 +5624,19 @@
             "default": null,
             "title": "Accessory Id"
           },
+          "accessory_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessory Name"
+          },
           "camera_id": {
             "anyOf": [
               {
@@ -4757,6 +5653,19 @@
             "default": null,
             "title": "Camera Id"
           },
+          "camera_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Name"
+          },
           "filter_ids": {
             "items": {
               "format": "uuid",
@@ -4769,6 +5678,16 @@
             "title": "Filter Ids",
             "type": "array",
             "uniqueItems": true
+          },
+          "filter_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Filter Names",
+            "type": "array"
           },
           "name": {
             "maxLength": 120,
@@ -4802,6 +5721,16 @@
             "type": "array",
             "uniqueItems": true
           },
+          "other_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Other Names",
+            "type": "array"
+          },
           "primary_optics_id": {
             "anyOf": [
               {
@@ -4817,12 +5746,62 @@
             ],
             "default": null,
             "title": "Primary Optics Id"
+          },
+          "primary_optics_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Optics Name"
           }
         },
         "required": [
           "name"
         ],
         "title": "CreateTrain",
+        "type": "object"
+      },
+      "DataRoot": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "source"
+        ],
+        "title": "DataRoot",
+        "type": "object"
+      },
+      "DefaultWorkspace": {
+        "additionalProperties": false,
+        "properties": {
+          "default_workspace_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Default Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "default_workspace_id"
+        ],
+        "title": "DefaultWorkspace",
         "type": "object"
       },
       "DeleteRequest": {
@@ -5394,6 +6373,20 @@
             "title": "Archived",
             "type": "string"
           },
+          "exact_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exact Name"
+          },
           "limit": {
             "default": 50,
             "maximum": 100,
@@ -5595,9 +6588,43 @@
         "title": "DeviceSnapshot",
         "type": "object"
       },
-      "DirectoryQuery": {
+      "DirectoryEntry": {
+        "additionalProperties": true,
         "properties": {
-          "after": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "title": "DirectoryEntry",
+        "type": "object"
+      },
+      "DirectoryListing": {
+        "additionalProperties": true,
+        "properties": {
+          "directories": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/DirectoryEntry"
+            },
+            "title": "Directories",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/DirectoryEntry"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "parent": {
             "anyOf": [
               {
                 "type": "string"
@@ -5606,25 +6633,26 @@
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "After"
+            "title": "Parent"
           },
-          "limit": {
+          "path": {
             "anyOf": [
               {
-                "maximum": 100,
-                "minimum": 1,
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Limit"
+            "title": "Path"
           }
         },
-        "title": "DirectoryQuery",
+        "required": [
+          "path",
+          "parent",
+          "directories"
+        ],
+        "title": "DirectoryListing",
         "type": "object"
       },
       "DirectoryRequest": {
@@ -5639,6 +6667,40 @@
           "path"
         ],
         "title": "DirectoryRequest",
+        "type": "object"
+      },
+      "DiscardMigration": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "title": "DiscardMigration",
+        "type": "object"
+      },
+      "DiscardReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files",
+          "removed"
+        ],
+        "title": "DiscardReceipt",
         "type": "object"
       },
       "EditFile": {
@@ -5674,6 +6736,25 @@
           "code"
         ],
         "title": "ErrorCode",
+        "type": "object"
+      },
+      "ExtensionIdentity": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "ExtensionIdentity",
         "type": "object"
       },
       "FileNamePage": {
@@ -5782,6 +6863,85 @@
           "revision"
         ],
         "title": "FileSource",
+        "type": "object"
+      },
+      "FitsAsset": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FitsAsset",
+        "type": "object"
+      },
+      "FitsPage": {
+        "additionalProperties": true,
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/FitsAsset"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "assets",
+          "next"
+        ],
+        "title": "FitsPage",
+        "type": "object"
+      },
+      "FitsQuery": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "const": "",
+                "type": "string"
+              }
+            ],
+            "default": "",
+            "title": "After"
+          }
+        },
+        "title": "FitsQuery",
         "type": "object"
       },
       "FolderRecord": {
@@ -5935,6 +7095,19 @@
             "title": "Asset Type",
             "type": "string"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -5964,6 +7137,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -6044,6 +7230,19 @@
             "default": null,
             "title": "Camera Id"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -6057,7 +7256,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Equipment Train Id"
           },
           "exposure_seconds": {
@@ -6093,8 +7291,20 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -6228,6 +7438,19 @@
             ],
             "default": null,
             "title": "Source Collection Id"
+          },
+          "source_collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Collection Name"
           },
           "temperature_c": {
             "anyOf": [
@@ -6752,6 +7975,18 @@
           "receipt": {
             "$ref": "#/http_schemas/$defs/ImportReceipt"
           },
+          "status": {
+            "enum": [
+              "cancelled",
+              "completed",
+              "failed",
+              "partial",
+              "queued",
+              "running"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
           "workspace_id": {
             "anyOf": [
               {
@@ -6772,6 +8007,7 @@
           "operation_id",
           "kind",
           "phase",
+          "status",
           "workspace_id",
           "receipt",
           "cancel_requested",
@@ -7040,6 +8276,93 @@
           "resource"
         ],
         "title": "ListingPath",
+        "type": "object"
+      },
+      "LocationPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "order": {
+            "items": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "title": "Order",
+            "type": "array"
+          },
+          "quotas": {
+            "patternProperties": {
+              "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": {
+                "anyOf": [
+                  {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "propertyNames": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36
+            },
+            "title": "Quotas",
+            "type": "object"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "order",
+          "quotas"
+        ],
+        "title": "LocationPolicy",
+        "type": "object"
+      },
+      "LocationReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "LocationReceipt",
+        "type": "object"
+      },
+      "LocationRemoval": {
+        "additionalProperties": true,
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "LocationRemoval",
         "type": "object"
       },
       "ManifestFile": {
@@ -7538,6 +8861,175 @@
         "title": "MembersQuery",
         "type": "object"
       },
+      "MigrationBetweenWorkspaces": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Amount"
+          },
+          "target_workspace_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Target Workspace Id",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "%",
+              "GB"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "target_workspace_id",
+          "amount",
+          "unit"
+        ],
+        "title": "MigrationBetweenWorkspaces",
+        "type": "object"
+      },
+      "MigrationPreflight": {
+        "additionalProperties": true,
+        "properties": {
+          "plan_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "source",
+          "target"
+        ],
+        "title": "MigrationPreflight",
+        "type": "object"
+      },
+      "MigrationRootTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "target_path": {
+            "title": "Target Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_path"
+        ],
+        "title": "MigrationRootTarget",
+        "type": "object"
+      },
+      "MigrationStartFromPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "option_id": {
+            "title": "Option Id",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "option_id",
+          "idempotency_key"
+        ],
+        "title": "MigrationStartFromPlan",
+        "type": "object"
+      },
+      "MigrationStartToPath": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "target_path": {
+            "title": "Target Path",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "target_path",
+          "idempotency_key"
+        ],
+        "title": "MigrationStartToPath",
+        "type": "object"
+      },
+      "MigrationToPath": {
+        "additionalProperties": false,
+        "properties": {
+          "target_path": {
+            "title": "Target Path",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "target_path"
+        ],
+        "title": "MigrationToPath",
+        "type": "object"
+      },
       "NamedFiles": {
         "additionalProperties": true,
         "properties": {
@@ -7663,6 +9155,101 @@
           "name"
         ],
         "title": "NamedProjectQuery",
+        "type": "object"
+      },
+      "NativePickerPath": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "status": {
+            "enum": [
+              "busy",
+              "cancelled",
+              "selected",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "path"
+        ],
+        "title": "NativePickerPath",
+        "type": "object"
+      },
+      "NativePickerPaths": {
+        "additionalProperties": true,
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "busy",
+              "cancelled",
+              "selected",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "paths"
+        ],
+        "title": "NativePickerPaths",
+        "type": "object"
+      },
+      "NativePickerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "file",
+              "files",
+              "folder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "enum": [
+                  "en",
+                  "zh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Language"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "NativePickerRequest",
         "type": "object"
       },
       "NodeDetails": {
@@ -7831,6 +9418,63 @@
         "title": "OperationId",
         "type": "object"
       },
+      "OperationList": {
+        "additionalProperties": true,
+        "properties": {
+          "operations": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/OperationStatus"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "OperationList",
+        "type": "object"
+      },
+      "OperationStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "cancelled",
+              "completed",
+              "failed",
+              "partial",
+              "queued",
+              "running"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "kind",
+          "phase"
+        ],
+        "title": "OperationStatus",
+        "type": "object"
+      },
       "OpticalSnapshot": {
         "additionalProperties": true,
         "properties": {
@@ -7981,6 +9625,19 @@
             "default": null,
             "title": "Binning"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -8030,6 +9687,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -8158,6 +9828,19 @@
             ],
             "title": "Source Collection Id"
           },
+          "source_collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Collection Name"
+          },
           "temperature_c": {
             "anyOf": [
               {
@@ -8231,6 +9914,19 @@
             ],
             "title": "Accessory Id"
           },
+          "accessory_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessory Name"
+          },
           "camera_id": {
             "anyOf": [
               {
@@ -8246,6 +9942,19 @@
             ],
             "title": "Camera Id"
           },
+          "camera_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Name"
+          },
           "filter_ids": {
             "items": {
               "format": "uuid",
@@ -8258,6 +9967,16 @@
             "title": "Filter Ids",
             "type": "array",
             "uniqueItems": true
+          },
+          "filter_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Filter Names",
+            "type": "array"
           },
           "name": {
             "maxLength": 120,
@@ -8290,6 +10009,16 @@
             "type": "array",
             "uniqueItems": true
           },
+          "other_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Other Names",
+            "type": "array"
+          },
           "primary_optics_id": {
             "anyOf": [
               {
@@ -8304,9 +10033,36 @@
               }
             ],
             "title": "Primary Optics Id"
+          },
+          "primary_optics_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Optics Name"
           }
         },
         "title": "PatchTrain",
+        "type": "object"
+      },
+      "PathReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "PathReceipt",
         "type": "object"
       },
       "PreviewRequest": {
@@ -8500,6 +10256,34 @@
           "originals_retained"
         ],
         "title": "PreviewResult",
+        "type": "object"
+      },
+      "PreviewSettings": {
+        "additionalProperties": true,
+        "properties": {
+          "canvas": {
+            "$ref": "#/http_schemas/$defs/CanvasDimensions"
+          },
+          "canvas_max": {
+            "title": "Canvas Max",
+            "type": "integer"
+          },
+          "canvas_min": {
+            "title": "Canvas Min",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "canvas",
+          "canvas_min",
+          "canvas_max",
+          "revision"
+        ],
+        "title": "PreviewSettings",
         "type": "object"
       },
       "ProjectListQuery": {
@@ -8928,6 +10712,44 @@
         "title": "ReferenceRecord",
         "type": "object"
       },
+      "Registration": {
+        "additionalProperties": true,
+        "properties": {
+          "node_registered": {
+            "title": "Node Registered",
+            "type": "boolean"
+          },
+          "routes_registered": {
+            "title": "Routes Registered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_registered",
+          "routes_registered"
+        ],
+        "title": "Registration",
+        "type": "object"
+      },
+      "RelocateLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_partial": {
+            "default": false,
+            "title": "Allow Partial",
+            "type": "boolean"
+          },
+          "new_path": {
+            "title": "New Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_path"
+        ],
+        "title": "RelocateLocation",
+        "type": "object"
+      },
       "Removal": {
         "additionalProperties": false,
         "properties": {
@@ -8962,6 +10784,28 @@
         "title": "Removal",
         "type": "object"
       },
+      "RemoveLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "target_workspace_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Target Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "RemoveLocation",
+        "type": "object"
+      },
       "ResourcePath": {
         "additionalProperties": false,
         "properties": {
@@ -8991,6 +10835,238 @@
         "title": "ResourcePath",
         "type": "object"
       },
+      "ResultOwner": {
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "ResultOwner",
+        "type": "object"
+      },
+      "RootPreflight": {
+        "additionalProperties": true,
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "title": "RootPreflight",
+        "type": "object"
+      },
+      "SettingsUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "cache": {
+            "$ref": "#/http_schemas/$defs/CacheLimit"
+          },
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "workspace": {
+            "$ref": "#/http_schemas/$defs/DefaultWorkspace"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "SettingsUpdate",
+        "type": "object"
+      },
+      "SoftwareCandidate": {
+        "additionalProperties": true,
+        "properties": {
+          "detected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Detected"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "path",
+          "origin",
+          "state"
+        ],
+        "title": "SoftwareCandidate",
+        "type": "object"
+      },
+      "SoftwareDiscovery": {
+        "additionalProperties": true,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/SoftwareCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "candidates"
+        ],
+        "title": "SoftwareDiscovery",
+        "type": "object"
+      },
+      "SoftwareEnabled": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SoftwareEnabled",
+        "type": "object"
+      },
+      "SoftwarePath": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "SoftwarePath",
+        "type": "object"
+      },
+      "SoftwareStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "os": {
+            "title": "Os",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Path"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "target_version": {
+            "title": "Target Version",
+            "type": "string"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Verified At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "os",
+          "target_version",
+          "state",
+          "enabled"
+        ],
+        "title": "SoftwareStatus",
+        "type": "object"
+      },
       "StartRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9014,6 +11090,259 @@
           "idempotency_key"
         ],
         "title": "StartRequest",
+        "type": "object"
+      },
+      "StorageCapabilities": {
+        "additionalProperties": true,
+        "properties": {
+          "import": {
+            "title": "Import",
+            "type": "boolean"
+          },
+          "write": {
+            "title": "Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "write",
+          "import"
+        ],
+        "title": "StorageCapabilities",
+        "type": "object"
+      },
+      "StorageFailure": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Details"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "StorageFailure",
+        "type": "object"
+      },
+      "StorageLayoutReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "checks": {
+            "additionalProperties": {
+              "const": "ready",
+              "type": "string"
+            },
+            "title": "Checks",
+            "type": "object"
+          },
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "data_root": {
+            "title": "Data Root",
+            "type": "string"
+          },
+          "status": {
+            "const": "ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data_root",
+          "created",
+          "checks"
+        ],
+        "title": "StorageLayoutReceipt",
+        "type": "object"
+      },
+      "StorageOpenReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "capabilities": {
+            "$ref": "#/http_schemas/$defs/StorageCapabilities"
+          },
+          "data_root": {
+            "$ref": "#/http_schemas/$defs/DataRoot"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/StorageFailure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "lifecycle_status": {
+            "const": "ready",
+            "title": "Lifecycle Status",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "status": {
+            "const": "ready",
+            "title": "Status",
+            "type": "string"
+          },
+          "storage_instance_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Storage Instance Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "lifecycle_status",
+          "data_root",
+          "storage_instance_id",
+          "capabilities"
+        ],
+        "title": "StorageOpenReceipt",
+        "type": "object"
+      },
+      "StorageSettings": {
+        "additionalProperties": true,
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "StorageSettings",
+        "type": "object"
+      },
+      "StorageStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "capabilities": {
+            "$ref": "#/http_schemas/$defs/StorageCapabilities"
+          },
+          "data_root": {
+            "$ref": "#/http_schemas/$defs/DataRoot"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/StorageFailure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "lifecycle_status": {
+            "enum": [
+              "closed",
+              "closing",
+              "failed",
+              "not_open",
+              "opening",
+              "ready"
+            ],
+            "title": "Lifecycle Status",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "closed",
+                  "closing",
+                  "failed",
+                  "not_open",
+                  "opening",
+                  "ready"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "degraded",
+                "type": "string"
+              }
+            ],
+            "title": "Status"
+          },
+          "storage_instance_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Instance Id"
+          }
+        },
+        "required": [
+          "status",
+          "lifecycle_status",
+          "data_root",
+          "storage_instance_id",
+          "capabilities"
+        ],
+        "title": "StorageStatus",
         "type": "object"
       },
       "StoredProperties": {
@@ -9666,6 +11995,19 @@
             "title": "Calibration State",
             "type": "string"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -9715,6 +12057,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -9887,6 +12242,19 @@
             "title": "Calibration State",
             "type": "string"
           },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -9936,6 +12304,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -10080,6 +12461,71 @@
           "project"
         ],
         "title": "Summary",
+        "type": "object"
+      },
+      "SystemStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "api_version": {
+            "const": "v1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "capabilities": {
+            "additionalProperties": {
+              "$ref": "#/http_schemas/$defs/Capability"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "data_home": {
+            "title": "Data Home",
+            "type": "string"
+          },
+          "extension": {
+            "$ref": "#/http_schemas/$defs/ExtensionIdentity"
+          },
+          "runtime": {
+            "$ref": "#/http_schemas/$defs/Registration"
+          },
+          "status": {
+            "enum": [
+              "degraded",
+              "ok"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "storage": {
+            "$ref": "#/http_schemas/$defs/StorageStatus"
+          },
+          "storage_instance_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Instance Id"
+          }
+        },
+        "required": [
+          "extension",
+          "api_version",
+          "status",
+          "runtime",
+          "data_home",
+          "storage_instance_id",
+          "storage",
+          "capabilities"
+        ],
+        "title": "SystemStatus",
         "type": "object"
       },
       "TaskPath": {
@@ -10335,6 +12781,20 @@
             ],
             "title": "Archived",
             "type": "string"
+          },
+          "exact_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exact Name"
           },
           "limit": {
             "default": 50,
@@ -10691,6 +13151,32 @@
         "title": "Unlinked",
         "type": "object"
       },
+      "UpdateLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "UpdateLocation",
+        "type": "object"
+      },
       "UpdateNode": {
         "additionalProperties": false,
         "properties": {
@@ -10725,6 +13211,24 @@
         "title": "UpdateNode",
         "type": "object"
       },
+      "UpdatePreviewSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "canvas": {
+            "$ref": "#/http_schemas/$defs/CanvasDimensions"
+          },
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "canvas"
+        ],
+        "title": "UpdatePreviewSettings",
+        "type": "object"
+      },
       "UpdateProject": {
         "additionalProperties": false,
         "properties": {
@@ -10754,6 +13258,20 @@
           }
         },
         "title": "UpdateProject",
+        "type": "object"
+      },
+      "Updated": {
+        "additionalProperties": true,
+        "properties": {
+          "updated": {
+            "title": "Updated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "title": "Updated",
         "type": "object"
       },
       "UploadPath": {
@@ -10805,6 +13323,19 @@
       "VideoImport": {
         "additionalProperties": false,
         "properties": {
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -10834,6 +13365,19 @@
               }
             ],
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -10880,6 +13424,19 @@
         "additionalProperties": false,
         "description": "Fields accepted for a video.",
         "properties": {
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
           "equipment_train_id": {
             "anyOf": [
               {
@@ -10893,7 +13450,6 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Equipment Train Id"
           },
           "filter_id": {
@@ -10909,8 +13465,20 @@
                 "type": "null"
               }
             ],
-            "default": null,
             "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
           },
           "filter_state": {
             "enum": [
@@ -11111,6 +13679,48 @@
         "title": "VideoRecord",
         "type": "object"
       },
+      "VolumeStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "VolumeStatus",
+        "type": "object"
+      },
+      "VolumeUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "quota_bytes": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Bytes"
+          }
+        },
+        "required": [
+          "quota_bytes",
+          "expected_revision"
+        ],
+        "title": "VolumeUpdate",
+        "type": "object"
+      },
       "WorkspaceAllocation": {
         "additionalProperties": true,
         "properties": {
@@ -11142,6 +13752,38 @@
           "size_bytes"
         ],
         "title": "WorkspaceAllocation",
+        "type": "object"
+      },
+      "astrophoto__assets__catalog__schemas__DirectoryQuery": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "DirectoryQuery",
         "type": "object"
       },
       "astrophoto__assets__direct_imports__schemas__BindingError": {
@@ -11211,9 +13853,42 @@
         ],
         "title": "BindingError",
         "type": "object"
+      },
+      "astrophoto__storage__schemas__DirectoryQuery": {
+        "properties": {
+          "files": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Files"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Path"
+          }
+        },
+        "title": "DirectoryQuery",
+        "type": "object"
       }
     },
     "models": {
+      "serialization.astrophoto.api.contract.Empty": {
+        "$ref": "#/http_schemas/$defs/Empty"
+      },
       "serialization.astrophoto.assets.catalog.routes.inspect_folder.response POST /catalog/source-folder": {
         "anyOf": [
           {
@@ -11291,6 +13966,15 @@
       "serialization.astrophoto.assets.imports.schemas.PreviewResult": {
         "$ref": "#/http_schemas/$defs/PreviewResult"
       },
+      "serialization.astrophoto.assets.library.fits_routes.FitsPage": {
+        "$ref": "#/http_schemas/$defs/FitsPage"
+      },
+      "serialization.astrophoto.assets.library.managed_schemas.DeletionImpact": {
+        "$ref": "#/http_schemas/$defs/DeletionImpact"
+      },
+      "serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt": {
+        "$ref": "#/http_schemas/$defs/DeletionReceipt"
+      },
       "serialization.astrophoto.assets.library.schemas.AssetPage": {
         "$ref": "#/http_schemas/$defs/AssetPage"
       },
@@ -11299,12 +13983,6 @@
       },
       "serialization.astrophoto.assets.library.schemas.ImportGroupPage": {
         "$ref": "#/http_schemas/$defs/ImportGroupPage"
-      },
-      "serialization.astrophoto.assets.managed_schemas.DeletionImpact": {
-        "$ref": "#/http_schemas/$defs/DeletionImpact"
-      },
-      "serialization.astrophoto.assets.managed_schemas.DeletionReceipt": {
-        "$ref": "#/http_schemas/$defs/DeletionReceipt"
       },
       "serialization.astrophoto.assets.projects.routes.list_projects.response GET /catalog/projects": {
         "anyOf": [
@@ -11399,6 +14077,85 @@
       "serialization.astrophoto.equipment.trains.schemas.TrainPage": {
         "$ref": "#/http_schemas/$defs/TrainPage"
       },
+      "serialization.astrophoto.storage.routes.native_picker.response POST /storage/native-picker": {
+        "anyOf": [
+          {
+            "$ref": "#/http_schemas/$defs/NativePickerPath"
+          },
+          {
+            "$ref": "#/http_schemas/$defs/NativePickerPaths"
+          }
+        ]
+      },
+      "serialization.astrophoto.storage.schemas.CacheClearReceipt": {
+        "$ref": "#/http_schemas/$defs/CacheClearReceipt"
+      },
+      "serialization.astrophoto.storage.schemas.CacheStatus": {
+        "$ref": "#/http_schemas/$defs/CacheStatus"
+      },
+      "serialization.astrophoto.storage.schemas.DirectoryListing": {
+        "$ref": "#/http_schemas/$defs/DirectoryListing"
+      },
+      "serialization.astrophoto.storage.schemas.DiscardReceipt": {
+        "$ref": "#/http_schemas/$defs/DiscardReceipt"
+      },
+      "serialization.astrophoto.storage.schemas.LocationReceipt": {
+        "$ref": "#/http_schemas/$defs/LocationReceipt"
+      },
+      "serialization.astrophoto.storage.schemas.LocationRemoval": {
+        "$ref": "#/http_schemas/$defs/LocationRemoval"
+      },
+      "serialization.astrophoto.storage.schemas.MigrationPreflight": {
+        "$ref": "#/http_schemas/$defs/MigrationPreflight"
+      },
+      "serialization.astrophoto.storage.schemas.OperationId": {
+        "$ref": "#/http_schemas/$defs/OperationId"
+      },
+      "serialization.astrophoto.storage.schemas.OperationList": {
+        "$ref": "#/http_schemas/$defs/OperationList"
+      },
+      "serialization.astrophoto.storage.schemas.OperationStatus": {
+        "$ref": "#/http_schemas/$defs/OperationStatus"
+      },
+      "serialization.astrophoto.storage.schemas.PathReceipt": {
+        "$ref": "#/http_schemas/$defs/PathReceipt"
+      },
+      "serialization.astrophoto.storage.schemas.RootPreflight": {
+        "$ref": "#/http_schemas/$defs/RootPreflight"
+      },
+      "serialization.astrophoto.storage.schemas.StorageLayoutReceipt": {
+        "$ref": "#/http_schemas/$defs/StorageLayoutReceipt"
+      },
+      "serialization.astrophoto.storage.schemas.StorageOpenReceipt": {
+        "$ref": "#/http_schemas/$defs/StorageOpenReceipt"
+      },
+      "serialization.astrophoto.storage.schemas.StorageSettings": {
+        "$ref": "#/http_schemas/$defs/StorageSettings"
+      },
+      "serialization.astrophoto.storage.schemas.StorageStatus": {
+        "$ref": "#/http_schemas/$defs/StorageStatus"
+      },
+      "serialization.astrophoto.storage.schemas.Updated": {
+        "$ref": "#/http_schemas/$defs/Updated"
+      },
+      "serialization.astrophoto.storage.schemas.VolumeStatus": {
+        "$ref": "#/http_schemas/$defs/VolumeStatus"
+      },
+      "serialization.astrophoto.system.schemas.SystemStatus": {
+        "$ref": "#/http_schemas/$defs/SystemStatus"
+      },
+      "serialization.astrophoto.workflow.preview.schemas.PreviewSettings": {
+        "$ref": "#/http_schemas/$defs/PreviewSettings"
+      },
+      "serialization.extension.siril.schemas.CommandCatalogue": {
+        "$ref": "#/http_schemas/$defs/CommandCatalogue"
+      },
+      "serialization.extension.siril.schemas.SoftwareDiscovery": {
+        "$ref": "#/http_schemas/$defs/SoftwareDiscovery"
+      },
+      "serialization.extension.siril.schemas.SoftwareStatus": {
+        "$ref": "#/http_schemas/$defs/SoftwareStatus"
+      },
       "validation.astrophoto.api.contract.Empty": {
         "$ref": "#/http_schemas/$defs/Empty"
       },
@@ -11418,7 +14175,7 @@
         "$ref": "#/http_schemas/$defs/DetailQuery"
       },
       "validation.astrophoto.assets.catalog.schemas.DirectoryQuery": {
-        "$ref": "#/http_schemas/$defs/DirectoryQuery"
+        "$ref": "#/http_schemas/$defs/astrophoto__assets__catalog__schemas__DirectoryQuery"
       },
       "validation.astrophoto.assets.catalog.schemas.DirectoryRequest": {
         "$ref": "#/http_schemas/$defs/DirectoryRequest"
@@ -11475,6 +14232,12 @@
       "validation.astrophoto.assets.imports.schemas.TaskPath": {
         "$ref": "#/http_schemas/$defs/TaskPath"
       },
+      "validation.astrophoto.assets.library.fits_routes.FitsQuery": {
+        "$ref": "#/http_schemas/$defs/FitsQuery"
+      },
+      "validation.astrophoto.assets.library.managed_schemas.DeleteRequest": {
+        "$ref": "#/http_schemas/$defs/DeleteRequest"
+      },
       "validation.astrophoto.assets.library.schemas.AssetListQuery": {
         "$ref": "#/http_schemas/$defs/AssetListQuery"
       },
@@ -11486,9 +14249,6 @@
       },
       "validation.astrophoto.assets.library.schemas.GroupQuery": {
         "$ref": "#/http_schemas/$defs/GroupQuery"
-      },
-      "validation.astrophoto.assets.managed_schemas.DeleteRequest": {
-        "$ref": "#/http_schemas/$defs/DeleteRequest"
       },
       "validation.astrophoto.assets.projects.schemas.AddReferences": {
         "$ref": "#/http_schemas/$defs/AddReferences"
@@ -11557,6 +14317,77 @@
       },
       "validation.astrophoto.equipment.trains.schemas.TrainQuery": {
         "$ref": "#/http_schemas/$defs/TrainQuery"
+      },
+      "validation.astrophoto.storage.routes.migration_preflight.body POST /storage/migrations/preflight": {
+        "anyOf": [
+          {
+            "$ref": "#/http_schemas/$defs/MigrationToPath"
+          },
+          {
+            "$ref": "#/http_schemas/$defs/MigrationBetweenWorkspaces"
+          }
+        ]
+      },
+      "validation.astrophoto.storage.routes.start_migration.body POST /storage/migrations": {
+        "anyOf": [
+          {
+            "$ref": "#/http_schemas/$defs/MigrationStartToPath"
+          },
+          {
+            "$ref": "#/http_schemas/$defs/MigrationStartFromPlan"
+          }
+        ]
+      },
+      "validation.astrophoto.storage.schemas.AddLocation": {
+        "$ref": "#/http_schemas/$defs/AddLocation"
+      },
+      "validation.astrophoto.storage.schemas.CacheClear": {
+        "$ref": "#/http_schemas/$defs/CacheClear"
+      },
+      "validation.astrophoto.storage.schemas.CacheConfigure": {
+        "$ref": "#/http_schemas/$defs/CacheConfigure"
+      },
+      "validation.astrophoto.storage.schemas.DirectoryQuery": {
+        "$ref": "#/http_schemas/$defs/astrophoto__storage__schemas__DirectoryQuery"
+      },
+      "validation.astrophoto.storage.schemas.DiscardMigration": {
+        "$ref": "#/http_schemas/$defs/DiscardMigration"
+      },
+      "validation.astrophoto.storage.schemas.LocationPolicy": {
+        "$ref": "#/http_schemas/$defs/LocationPolicy"
+      },
+      "validation.astrophoto.storage.schemas.MigrationRootTarget": {
+        "$ref": "#/http_schemas/$defs/MigrationRootTarget"
+      },
+      "validation.astrophoto.storage.schemas.NativePickerRequest": {
+        "$ref": "#/http_schemas/$defs/NativePickerRequest"
+      },
+      "validation.astrophoto.storage.schemas.RelocateLocation": {
+        "$ref": "#/http_schemas/$defs/RelocateLocation"
+      },
+      "validation.astrophoto.storage.schemas.RemoveLocation": {
+        "$ref": "#/http_schemas/$defs/RemoveLocation"
+      },
+      "validation.astrophoto.storage.schemas.SettingsUpdate": {
+        "$ref": "#/http_schemas/$defs/SettingsUpdate"
+      },
+      "validation.astrophoto.storage.schemas.UpdateLocation": {
+        "$ref": "#/http_schemas/$defs/UpdateLocation"
+      },
+      "validation.astrophoto.storage.schemas.VolumeUpdate": {
+        "$ref": "#/http_schemas/$defs/VolumeUpdate"
+      },
+      "validation.astrophoto.workflow.preview.schemas.ResultOwner": {
+        "$ref": "#/http_schemas/$defs/ResultOwner"
+      },
+      "validation.astrophoto.workflow.preview.schemas.UpdatePreviewSettings": {
+        "$ref": "#/http_schemas/$defs/UpdatePreviewSettings"
+      },
+      "validation.extension.siril.schemas.SoftwareEnabled": {
+        "$ref": "#/http_schemas/$defs/SoftwareEnabled"
+      },
+      "validation.extension.siril.schemas.SoftwarePath": {
+        "$ref": "#/http_schemas/$defs/SoftwarePath"
       }
     }
   },
@@ -11585,7 +14416,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 118,
+          "source_line": 67,
           "title": "Canvas List Sessions"
         },
         {
@@ -11635,7 +14466,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 123,
+          "source_line": 72,
           "title": "Canvas Get"
         },
         {
@@ -11702,7 +14533,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 130,
+          "source_line": 79,
           "title": "Canvas Find Nodes"
         },
         {
@@ -11759,7 +14590,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 142,
+          "source_line": 91,
           "title": "Node Search"
         },
         {
@@ -11804,7 +14635,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 148,
+          "source_line": 97,
           "title": "Node Describe"
         },
         {
@@ -12147,7 +14978,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 153,
+          "source_line": 102,
           "title": "Canvas Apply"
         },
         {
@@ -12180,7 +15011,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 163,
+          "source_line": 112,
           "title": "Canvas Command Status"
         },
         {
@@ -12218,7 +15049,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 168,
+          "source_line": 117,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -12262,7 +15093,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 173,
+          "source_line": 122,
           "title": "Canvas Open Subgraph"
         }
       ],
@@ -12288,7 +15119,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 21,
+          "source_line": 24,
           "title": "Version"
         },
         {
@@ -12309,7 +15140,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 26,
+          "source_line": 29,
           "title": "Connection Status"
         },
         {
@@ -12337,7 +15168,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 72,
+          "source_line": 92,
           "title": "Connection Select"
         }
       ],
@@ -12424,7 +15255,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 133,
+          "source_line": 67,
           "title": "Equipment List"
         },
         {
@@ -12463,7 +15294,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 153,
+          "source_line": 87,
           "title": "Equipment Get"
         },
         {
@@ -12530,7 +15361,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 185,
+          "source_line": 119,
           "title": "Equipment Create"
         },
         {
@@ -12589,7 +15420,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 194,
+          "source_line": 128,
           "title": "Equipment Update"
         },
         {
@@ -12628,7 +15459,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 213,
+          "source_line": 147,
           "title": "Equipment Set Archived"
         },
         {
@@ -12664,7 +15495,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 276,
+          "source_line": 210,
           "title": "Equipment Delete"
         }
       ],
@@ -12733,7 +15564,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 159,
+          "source_line": 93,
           "title": "Optical Train List"
         },
         {
@@ -12772,7 +15603,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 177,
+          "source_line": 111,
           "title": "Optical Train Get"
         },
         {
@@ -12867,7 +15698,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 221,
+          "source_line": 155,
           "title": "Optical Train Create"
         },
         {
@@ -12962,7 +15793,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 236,
+          "source_line": 170,
           "title": "Optical Train Update"
         },
         {
@@ -13001,7 +15832,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 261,
+          "source_line": 195,
           "title": "Optical Train Set Archived"
         },
         {
@@ -13037,7 +15868,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 281,
+          "source_line": 215,
           "title": "Optical Train Delete"
         }
       ],
@@ -13663,7 +16494,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 316,
+          "source_line": 299,
           "title": "Library Import Status"
         },
         {
@@ -13710,7 +16541,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 348,
+          "source_line": 327,
           "title": "Library Add Subframes"
         },
         {
@@ -13960,7 +16791,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 362,
+          "source_line": 341,
           "title": "Library Update"
         },
         {
@@ -14021,7 +16852,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 408,
+          "source_line": 379,
           "title": "Library Deletion Impact"
         },
         {
@@ -14073,7 +16904,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 433,
+          "source_line": 404,
           "title": "Library Remove"
         },
         {
@@ -14153,7 +16984,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 451,
+          "source_line": 422,
           "title": "Library Remove Subframe"
         },
         {
@@ -14237,7 +17068,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 475,
+          "source_line": 446,
           "title": "Library Find Calibration"
         },
         {
@@ -14285,7 +17116,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 510,
+          "source_line": 481,
           "title": "Library Bind Calibration"
         },
         {
@@ -14327,7 +17158,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 531,
+          "source_line": 502,
           "title": "Library Unbind Calibration"
         }
       ],
@@ -14372,7 +17203,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/node_tuning.py",
-          "source_line": 23,
+          "source_line": 15,
           "title": "Node Inspect"
         },
         {
@@ -14428,7 +17259,7 @@
           },
           "name": "node_compare",
           "source": "mcp/src/astrophoto_mcp/tools/node_tuning.py",
-          "source_line": 28,
+          "source_line": 20,
           "title": "Node Compare"
         }
       ],
@@ -14485,7 +17316,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 122,
+          "source_line": 19,
           "title": "Project List"
         },
         {
@@ -14545,7 +17376,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 140,
+          "source_line": 37,
           "title": "Project Get"
         },
         {
@@ -14593,7 +17424,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 191,
+          "source_line": 88,
           "title": "Project Create"
         },
         {
@@ -14646,7 +17477,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 205,
+          "source_line": 102,
           "title": "Project Update"
         },
         {
@@ -14681,7 +17512,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 229,
+          "source_line": 126,
           "title": "Project Delete"
         },
         {
@@ -14727,7 +17558,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 235,
+          "source_line": 132,
           "title": "Project Create Folders"
         },
         {
@@ -14803,7 +17634,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 256,
+          "source_line": 153,
           "title": "Project Add Assets"
         },
         {
@@ -14871,7 +17702,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 301,
+          "source_line": 198,
           "title": "Project Update Node"
         },
         {
@@ -14912,7 +17743,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 339,
+          "source_line": 236,
           "title": "Project Remove Node"
         },
         {
@@ -14953,7 +17784,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 347,
+          "source_line": 244,
           "title": "Project Impact"
         }
       ],
@@ -15038,7 +17869,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 90,
+          "source_line": 16,
           "title": "Workflow List"
         },
         {
@@ -15084,7 +17915,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 97,
+          "source_line": 23,
           "title": "Workflow Get"
         },
         {
@@ -15122,7 +17953,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 102,
+          "source_line": 28,
           "title": "Workflow New"
         },
         {
@@ -15166,7 +17997,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 107,
+          "source_line": 33,
           "title": "Workflow Open"
         },
         {
@@ -15225,7 +18056,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 112,
+          "source_line": 38,
           "title": "Workflow Save"
         },
         {
@@ -15288,7 +18119,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 119,
+          "source_line": 45,
           "title": "Workflow Rename"
         },
         {
@@ -15345,7 +18176,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 126,
+          "source_line": 52,
           "title": "Workflow Delete"
         },
         {
@@ -15401,7 +18232,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 133,
+          "source_line": 59,
           "title": "Workflow Import"
         },
         {
@@ -15449,7 +18280,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 139,
+          "source_line": 65,
           "title": "Workflow Run"
         },
         {
@@ -15499,7 +18330,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 147,
+          "source_line": 70,
           "title": "Workflow Status"
         },
         {
@@ -15533,7 +18364,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 180,
+          "source_line": 75,
           "title": "Workflow Cancel"
         },
         {
@@ -15566,7 +18397,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 198,
+          "source_line": 80,
           "title": "Artifact Get"
         }
       ]
@@ -15595,7 +18426,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 118,
+          "source_line": 67,
           "title": "Canvas List Sessions"
         },
         {
@@ -15645,7 +18476,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 123,
+          "source_line": 72,
           "title": "Canvas Get"
         },
         {
@@ -15712,7 +18543,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 130,
+          "source_line": 79,
           "title": "Canvas Find Nodes"
         },
         {
@@ -15769,7 +18600,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 142,
+          "source_line": 91,
           "title": "Node Search"
         },
         {
@@ -15814,7 +18645,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 148,
+          "source_line": 97,
           "title": "Node Describe"
         },
         {
@@ -16157,7 +18988,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 153,
+          "source_line": 102,
           "title": "Canvas Apply"
         },
         {
@@ -16190,7 +19021,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 163,
+          "source_line": 112,
           "title": "Canvas Command Status"
         },
         {
@@ -16228,7 +19059,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 168,
+          "source_line": 117,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -16272,7 +19103,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 173,
+          "source_line": 122,
           "title": "Canvas Open Subgraph"
         }
       ],
@@ -16298,7 +19129,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 21,
+          "source_line": 24,
           "title": "Version"
         },
         {
@@ -16319,7 +19150,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 26,
+          "source_line": 29,
           "title": "Connection Status"
         }
       ],
@@ -16406,7 +19237,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 133,
+          "source_line": 67,
           "title": "Equipment List"
         },
         {
@@ -16445,7 +19276,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 153,
+          "source_line": 87,
           "title": "Equipment Get"
         },
         {
@@ -16512,7 +19343,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 185,
+          "source_line": 119,
           "title": "Equipment Create"
         },
         {
@@ -16571,7 +19402,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 194,
+          "source_line": 128,
           "title": "Equipment Update"
         },
         {
@@ -16610,7 +19441,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 213,
+          "source_line": 147,
           "title": "Equipment Set Archived"
         },
         {
@@ -16646,7 +19477,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 276,
+          "source_line": 210,
           "title": "Equipment Delete"
         }
       ],
@@ -16715,7 +19546,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 159,
+          "source_line": 93,
           "title": "Optical Train List"
         },
         {
@@ -16754,7 +19585,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 177,
+          "source_line": 111,
           "title": "Optical Train Get"
         },
         {
@@ -16849,7 +19680,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 221,
+          "source_line": 155,
           "title": "Optical Train Create"
         },
         {
@@ -16944,7 +19775,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 236,
+          "source_line": 170,
           "title": "Optical Train Update"
         },
         {
@@ -16983,7 +19814,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 261,
+          "source_line": 195,
           "title": "Optical Train Set Archived"
         },
         {
@@ -17019,7 +19850,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 281,
+          "source_line": 215,
           "title": "Optical Train Delete"
         }
       ],
@@ -17645,7 +20476,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 316,
+          "source_line": 299,
           "title": "Library Import Status"
         },
         {
@@ -17692,7 +20523,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 348,
+          "source_line": 327,
           "title": "Library Add Subframes"
         },
         {
@@ -17942,7 +20773,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 362,
+          "source_line": 341,
           "title": "Library Update"
         },
         {
@@ -18003,7 +20834,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 408,
+          "source_line": 379,
           "title": "Library Deletion Impact"
         },
         {
@@ -18055,7 +20886,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 433,
+          "source_line": 404,
           "title": "Library Remove"
         },
         {
@@ -18135,7 +20966,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 451,
+          "source_line": 422,
           "title": "Library Remove Subframe"
         },
         {
@@ -18219,7 +21050,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 475,
+          "source_line": 446,
           "title": "Library Find Calibration"
         },
         {
@@ -18267,7 +21098,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 510,
+          "source_line": 481,
           "title": "Library Bind Calibration"
         },
         {
@@ -18309,7 +21140,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 531,
+          "source_line": 502,
           "title": "Library Unbind Calibration"
         }
       ],
@@ -18354,7 +21185,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/node_tuning.py",
-          "source_line": 23,
+          "source_line": 15,
           "title": "Node Inspect"
         },
         {
@@ -18410,7 +21241,7 @@
           },
           "name": "node_compare",
           "source": "mcp/src/astrophoto_mcp/tools/node_tuning.py",
-          "source_line": 28,
+          "source_line": 20,
           "title": "Node Compare"
         }
       ],
@@ -18467,7 +21298,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 122,
+          "source_line": 19,
           "title": "Project List"
         },
         {
@@ -18527,7 +21358,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 140,
+          "source_line": 37,
           "title": "Project Get"
         },
         {
@@ -18575,7 +21406,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 191,
+          "source_line": 88,
           "title": "Project Create"
         },
         {
@@ -18628,7 +21459,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 205,
+          "source_line": 102,
           "title": "Project Update"
         },
         {
@@ -18663,7 +21494,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 229,
+          "source_line": 126,
           "title": "Project Delete"
         },
         {
@@ -18709,7 +21540,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 235,
+          "source_line": 132,
           "title": "Project Create Folders"
         },
         {
@@ -18785,7 +21616,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 256,
+          "source_line": 153,
           "title": "Project Add Assets"
         },
         {
@@ -18853,7 +21684,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 301,
+          "source_line": 198,
           "title": "Project Update Node"
         },
         {
@@ -18894,7 +21725,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 339,
+          "source_line": 236,
           "title": "Project Remove Node"
         },
         {
@@ -18935,7 +21766,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 347,
+          "source_line": 244,
           "title": "Project Impact"
         }
       ],
@@ -19020,7 +21851,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 90,
+          "source_line": 16,
           "title": "Workflow List"
         },
         {
@@ -19066,7 +21897,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 97,
+          "source_line": 23,
           "title": "Workflow Get"
         },
         {
@@ -19104,7 +21935,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 102,
+          "source_line": 28,
           "title": "Workflow New"
         },
         {
@@ -19148,7 +21979,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 107,
+          "source_line": 33,
           "title": "Workflow Open"
         },
         {
@@ -19207,7 +22038,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 112,
+          "source_line": 38,
           "title": "Workflow Save"
         },
         {
@@ -19270,7 +22101,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 119,
+          "source_line": 45,
           "title": "Workflow Rename"
         },
         {
@@ -19327,7 +22158,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 126,
+          "source_line": 52,
           "title": "Workflow Delete"
         },
         {
@@ -19383,7 +22214,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 133,
+          "source_line": 59,
           "title": "Workflow Import"
         },
         {
@@ -19431,7 +22262,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 139,
+          "source_line": 65,
           "title": "Workflow Run"
         },
         {
@@ -19481,7 +22312,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 147,
+          "source_line": 70,
           "title": "Workflow Status"
         },
         {
@@ -19515,7 +22346,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 180,
+          "source_line": 75,
           "title": "Workflow Cancel"
         },
         {
@@ -19548,7 +22379,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/workflow.py",
-          "source_line": 198,
+          "source_line": 80,
           "title": "Artifact Get"
         }
       ]
@@ -19576,7 +22407,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 21,
+          "source_line": 24,
           "title": "Version"
         },
         {
@@ -19597,7 +22428,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 26,
+          "source_line": 29,
           "title": "Connection Status"
         }
       ]

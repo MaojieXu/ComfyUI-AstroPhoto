@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, onScopeDispose, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { fetchEquipment, kinds, type Device, type DeviceInput, type Kind, type Train } from '../../../api/equipment';
+import { fetchEquipment, kinds, type Device, type DeviceInput, type Kind, type Train } from '../../equipment/api';
 import { SidebarTabs } from '../../../shared/SidebarTabs';
 import { BackButton } from '../../../shared/BackButton';
 import { EquipmentError } from '../components/equipmentFields';

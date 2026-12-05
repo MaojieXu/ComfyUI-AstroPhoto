@@ -562,14 +562,14 @@
     "status": "Status"
   },
   "environment": {
-    "fullResolution": "Full resolution",
+    "fullResolution": "Original",
+    "halfResolution": "1/2",
+    "quarterResolution": "1/4",
     "canvasPreview": "Canvas node preview",
     "canvasWidth": "Preview width (px)",
     "canvasMaxHeight": "Maximum height (px)",
     "canvasHelp": "Applies to AstroPhoto canvas previews. Images scale to fit narrower nodes.",
     "previewResolution": "Preview resolution",
-    "previewResolutionHelp": "Maximum length of the longest edge in the node preview and Inspector. Smaller images keep their original size.",
-    "pixels": "{value} px",
     "saving": "Saving…",
     "saved": "Preview settings saved.",
     "conflict": "Settings changed. Reload the current value before saving."

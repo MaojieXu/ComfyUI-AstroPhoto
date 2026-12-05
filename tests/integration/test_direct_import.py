@@ -13,7 +13,7 @@ from sqlalchemy import select
 from astrophoto.api.routes import BASE, register_routes
 from astrophoto.assets.direct_imports.queries import ENTRY, JOB, PREVIEW
 from astrophoto.assets.direct_imports.schemas import PreviewRequest, UploadPath, UploadQuery
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto.database.library_models import AssetImportFrame, LibraryRecord

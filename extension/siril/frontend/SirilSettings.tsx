@@ -12,7 +12,7 @@ import {
 } from './api';
 import { displayError } from '../../../frontend/src/api/client';
 import { notifyHost } from '../../../frontend/src/host/notify';
-import { nativePicker } from '../../../frontend/src/api/nativePicker';
+import { nativePicker } from '../../../frontend/src/features/storage/nativePicker';
 import { useResource } from '../../../frontend/src/shared/useResource';
 import { DetailAccordion } from '../../../frontend/src/features/library/components/DetailAccordion';
 

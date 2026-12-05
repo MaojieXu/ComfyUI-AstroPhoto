@@ -1,7 +1,7 @@
 import { computed, defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { deleteEquipment, fetchEquipment, setEquipmentArchived, type Device } from '../../../api/equipment';
+import { deleteEquipment, fetchEquipment, setEquipmentArchived, type Device } from '../../equipment/api';
 import { useResource } from '../../../shared/useResource';
 import { DetailAccordion } from '../components/DetailAccordion';
 import { DetailActions } from '../components/DetailActions';

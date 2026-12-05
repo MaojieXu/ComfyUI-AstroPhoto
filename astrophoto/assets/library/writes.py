@@ -2,10 +2,11 @@
 
 from sqlalchemy import delete, select
 
-from ...database.library_models import AssetAttributes, FormalOutput
+from ...database.library_models import AssetAttributes, FormalOutput, LibraryRecord
 from ...database.models import Asset, AssetLocation
 from ..catalog.writes import register_output_image, remove_file_catalog, remove_master_bindings, touch_dates
 from ..projects.writes import unlink_resources
+from .queries import NODE_RESULT_INTAKE
 
 
 def insert_asset(session, asset_id, name, size_bytes, mtime_ns):
@@ -82,7 +83,19 @@ def register_outputs(session, workspace_id, records):
     ])
 
 
-def register_image_result(session, record, attributes):
-    register_output_image(session, record.id, record.name, attributes.get("notes"))
+def register_image_result(session, record, attributes, *, name=None):
+    register_output_image(session, record.id, record.name if name is None else name, attributes.get("notes"))
     add_attributes(session, record.id, attributes)
     session.flush()
+
+
+def begin_node_result_intake(session, result_id, data):
+    session.add(LibraryRecord(id=f"{NODE_RESULT_INTAKE}_{result_id}", kind=NODE_RESULT_INTAKE, data=data))
+
+
+def record_node_result_copy(intent, staged_fingerprint):
+    intent.data = {**intent.data, "fingerprint": staged_fingerprint}
+
+
+def finish_node_result_intake(session, intent):
+    session.delete(intent)

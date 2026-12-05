@@ -9,7 +9,7 @@ from astropy.io import fits
 import numpy as np
 
 from astrophoto.api.routes import register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.models import Asset, AssetLocation
 from extension.siril.bundle import SirilBundle
@@ -63,10 +63,15 @@ def test_scientific_api_access_source_and_cache(tmp_path):
             assert (await unknown.json())["error"]["code"] == "SIRIL_COMMAND_NOT_AVAILABLE"
             invalid = await client.put(siril, headers=LOCAL, json={"path": "./program.exe"})
             assert (await invalid.json())["error"]["code"] == "SIRIL_EXECUTABLE_INVALID"
+            invalid = await client.put(siril + "/enabled", headers=LOCAL, json={"enabled": "false"})
+            assert (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
             listing = await client.get(BASE + "/fits/assets", headers=LOCAL)
             assert (await listing.json())["assets"] == [{"id": asset_id, "name": sample.name}]
             body = {"asset_id": asset_id, "owner": str(uuid4()),
                     "parameters": parameters({"shadowsclip": -2.8, "targetbg": .25, "linked": True}, 3)}
+            invalid = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL,
+                                        json={**body, "input_factor": "2"})
+            assert (await invalid.json())["error"]["code"] == "INVALID_PREVIEW_RESOLUTION"
             assert (await client.post(BASE + "/previews/autostretch", headers=LOCAL, json=body)).status == 404
             result = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL, json=body)
             assert result.status == 202
@@ -110,11 +115,13 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatc
     async def exercise():
         plugin = extension.module.AstroPhotoExtension()
         await plugin.on_load()
+        plugin.runtime.lifecycle.open()
         plugin.runtime.trusted_local = True
-        drawing, source, folder, collection, extract = await plugin.get_node_list()
+        drawing, source, folder, collection, extract, collect_result = await plugin.get_node_list()
         extension.registry["vue-basic"] = drawing
-        assert [node.define_schema().node_id for node in (drawing, source, folder, collection, extract)] == [
+        assert [node.define_schema().node_id for node in (drawing, source, folder, collection, extract, collect_result)] == [
             "vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
+            "AstroPhotoCollectResult",
         ]
         assert source.execute(str(frame)).result == (str(frame),)
         app = web.Application()
@@ -138,17 +145,16 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatc
                 response = await client.get(settings, headers=LOCAL)
                 assert response.status == 200
                 before = await response.json()
-                edge = next(option for option in before["options"] if option != before["longest_edge"])
-                change = {"expected_revision": before["revision"], "longest_edge": edge,
+                assert "input_factor" not in before
+                change = {"expected_revision": before["revision"],
                           "canvas": {"width": 600, "max_height": 400}}
                 assert (await client.put(settings, json=change)).status == 403
                 saved = await client.put(settings, headers=LOCAL, json=change)
                 assert saved.status == 200 and (await saved.json())["revision"] == before["revision"] + 1
                 assert (await client.put(settings, headers=LOCAL, json=change)).status == 409
                 after = await (await client.get(settings, headers=LOCAL)).json()
-                assert after["longest_edge"] == edge
                 assert after["canvas"] == change["canvas"]
-                invalid = {"expected_revision": after["revision"], "longest_edge": edge,
+                invalid = {"expected_revision": after["revision"],
                            "canvas": {"width": 1, "max_height": 400}}
                 assert (await client.put(settings, headers=LOCAL, json=invalid)).status == 422
         finally:
@@ -224,3 +230,67 @@ def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp
         asyncio.run(exercise())
     finally:
         runtime.storage.close()
+
+
+def test_autostretch_v3_shares_full_size_result_with_collection_and_export(extension, tmp_path, monkeypatch):
+    import os
+    import sys
+    from pathlib import Path
+    from types import ModuleType, SimpleNamespace
+
+    import pytest
+
+    cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
+    if not cli:
+        pytest.skip("Set ASTROPHOTO_SIRIL_TEST_CLI to an official Siril 1.4.5 executable")
+    monkeypatch.setenv("ASTROPHOTO_HOME", str(tmp_path / "data"))
+    comfy = ModuleType("comfy")
+    comfy.__path__ = []
+    management = ModuleType("comfy.model_management")
+    management.throw_exception_if_processing_interrupted = lambda: None
+    monkeypatch.setitem(sys.modules, "comfy", comfy)
+    monkeypatch.setitem(sys.modules, "comfy.model_management", management)
+    host_output = tmp_path / "output"
+    host_output.mkdir()
+    monkeypatch.setattr(sys.modules["folder_paths"], "get_output_directory", lambda: str(host_output), raising=False)
+    monkeypatch.setattr(sys.modules["server"].PromptServer.instance, "send_sync", lambda _name, _data: None, raising=False)
+    source = tmp_path / "source.fit"
+    fits.writeto(source, np.linspace(.04, .3, 64 * 40, dtype=np.float32).reshape(40, 64))
+    original = source.read_bytes()
+
+    async def exercise():
+        plugin = await extension.module.comfy_entrypoint()
+        await plugin.on_load()
+        plugin.runtime.trusted_local = True
+        plugin.runtime.lifecycle.open()
+        plugin.processing_bundle.software.save(cli)
+        nodes = {node.define_schema().node_id: node for node in await plugin.get_node_list()}
+        stretch = nodes["AstroPhotoSirilAutoStretch"]
+        collect = nodes["AstroPhotoCollectResult"]
+        export = nodes["AstroPhotoSiril_export"]
+        for index, node in enumerate((stretch, export)):
+            monkeypatch.setattr(node, "hidden", SimpleNamespace(unique_id=str(index), extra_pnginfo=None), raising=False)
+        prompt = str(uuid4())
+        provider = extension.host.cache_provider
+        provider.on_prompt_start(prompt)
+        try:
+            result = stretch.execute(str(source), astrophoto_result_scope=str(uuid4()))
+            path, formal = result.result
+            assert result.ui["astrophoto_paths"] == [path, None]
+            collected = collect.execute(formal)
+            asset_id, = collected.result
+            assert collected.ui["astrophoto_asset_id"] == [asset_id]
+            exported, = export.execute(path, filename="stretch", astrophoto_result_scope=str(uuid4())).result
+            storage = plugin.runtime.storage
+            managed = storage.assets.resolve_asset(asset_id)
+            assert managed != Path(path)
+            assert Path(exported).parent == host_output
+            assert managed.read_bytes() == Path(path).read_bytes() == Path(exported).read_bytes()
+            assert fits.getdata(managed).shape == (40, 64)
+            assert source.read_bytes() == original
+            with storage.db.session() as session:
+                assert session.get(Asset, asset_id) is not None
+        finally:
+            provider.on_prompt_end(prompt)
+
+    asyncio.run(exercise())

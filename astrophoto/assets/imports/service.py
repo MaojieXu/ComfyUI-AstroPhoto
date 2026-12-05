@@ -9,20 +9,22 @@ from time import time
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from ...core.config import load_storage_settings, write_json_atomically
+from ...core.config import write_json_atomically
 from ...core.errors import StorageError
+from ...storage.config import load_storage_settings
 from ...storage.initializer import marker_matches
 from ...storage.import_planner import (
-    check_destination, disk_name_key, managed_destination, managed_relative_key, validate_managed_path_length,
+    check_destination, disk_name_key, managed_destination, validate_managed_path_length,
 )
 from ...storage.manager import fingerprint, publish_object, remove_stage, source_stat, stage_copy
 from ...storage.operations import write_operation
 from ...storage.paths import checked_path, ensure_local_volume, overlaps, safe_join_workspace, system_roots
 from ..catalog import queries as catalog_queries, rules as catalog_rules, service as catalog_service, writes as catalog_writes
 from ..catalog.planning import preflight
-from ..groups.writes import create_group, link_frame
-from ..library import writes as library_writes
+from ..groups.writes import create_group
+from ..library.managed_paths import managed_relative_key
 from . import MAX_FILES, queries, writes
+from .intake import PublishedFile, register_file
 
 if TYPE_CHECKING:
     from .schemas import AgentImportCatalog, ImportPreview, ImportSubmission
@@ -521,33 +523,25 @@ class AssetImportService:
             write_operation(session, operation_id, phase="importing", receipt=next_receipt, error=None)
         return next_receipt
 
-    def _asset(self, session, item, plan, **location):
-        name = Path(item["source"]).name
-        size, mtime, *_ = item.get("published_stat", item["stat"])
-        library_writes.insert_asset(session, item["id"], name, size, mtime)
+    def _asset(self, session, item, plan, *, workspace_id, relative_key, published_stat):
+        group_record = None
+        frame_index = item.get("import_index", 0)
         if group_id := plan.get("group_id"):
             if plan.get("append_collection_id"):
-                item["import_index"] = queries.next_frame_index(session, group_id)
+                frame_index = queries.next_frame_index(session, group_id)
                 group = queries.require_collection(session, group_id)
                 writes.advance_collection(session, group)
             group_record = create_group(session, group_id, plan["group_first_name"],
                                         name=plan["catalog"]["fields"]["name"] if plan.get("catalog") else None)
-            link_frame(session, item["id"], group_id, item["import_index"])
             source_id = queries.source_key(group_id, item["source"])
             if queries.source_exists(session, group_id, item["source"]):
                 raise StorageError("DUPLICATE_ASSET")
-            writes.record_source(session, source_id, item["id"])
-        attrs = plan.get("attributes", {})
-        if typed := plan.get("catalog"):
-            row = catalog_service.publish(session, item["id"], typed, plan.get("group_id"), item.get("import_index", 0))
-            attrs = {**attrs, "notes": row.notes}
-        elif group_id:
-            row = catalog_service.publish_unclassified_subframe(session, item["id"], group_record, item["import_index"])
+        size, mtime, *_ = published_stat
+        file = PublishedFile(item["id"], Path(item["source"]).name, size, mtime, workspace_id, relative_key)
+        register_file(session, self.runtime.library, file, plan.get("attributes", {}),
+                      catalog=plan.get("catalog"), group=group_record, index=frame_index)
         if group_id:
-            attrs = {**attrs, **catalog_rules.subframe_usage(row.frame_type, row.calibration_state)}
-            writes.register_collection_directory(session, location["workspace_id"], location["relative_key"], row.id)
-        library_writes.insert_location(session, item["id"], **location)
-        self.runtime.library.finish_import(session, item["id"], attrs)
+            writes.record_source(session, source_id, item["id"])
 
     def import_copy(self, operation_id, root, staging, item, plan, receipt, current, reservation):
         workspace = plan["workspace_id"]
@@ -618,7 +612,6 @@ class AssetImportService:
             if [verified[0], verified[1], *verified[3:]] != [expected[0], expected[1], *expected[3:]]:
                 raise StorageError("COPY_VERIFY_FAILED")
             receipt = {key: value for key, value in receipt.items() if key != "_staged"}
-            self._asset(session, {**item, "published_stat": verified}, plan,
-                        workspace_id=workspace, relative_key=relative)
+            self._asset(session, item, plan, workspace_id=workspace, relative_key=relative, published_stat=verified)
             return self._record(operation_id, {**receipt, "verification": "size_and_stat"}, "copied", session=session)
 

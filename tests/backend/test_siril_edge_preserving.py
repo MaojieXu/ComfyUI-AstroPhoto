@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril import edge_preserving
+from extension.siril.nodes import edge_preserving
 from extension.siril._dependencies import errors
 
 
@@ -39,7 +39,7 @@ def test_bilateral_ignores_preserved_guide_connection(tmp_path, monkeypatch):
     source = tmp_path / "source.fit"
     fits.writeto(source, np.zeros((16, 16), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(edge_preserving.fits, "resolve_input", lambda _runtime, value: (None, Path(value)))
+    monkeypatch.setattr(edge_preserving.locations, "resolve_input", lambda _runtime, value: (None, Path(value)))
     monkeypatch.setattr(edge_preserving, "script_target", lambda *_args: ("siril", lambda: None))
     commands = []
     def runner(_cli, work, _scripts, lines, _checkpoint, **_kwargs):

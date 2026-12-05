@@ -12,7 +12,7 @@
 - 条件不适用时可禁用控件并保留用户输入，仅提交适用参数。
 - **参数 helper 规范。** 新增或修改参数提示时，必须读取并按 [参数 helper 规范与示例](node-plan.md#参数-helper-规范与示例) 编写中英文说明；复用项目既定悬停提示，核对换行以及禁用控件的说明是否仍可查看。
 
-Siril 普通单图节点参考 [均衡 CFA 平场通道](../../../../extension/siril/flat.py)，带参数的单图节点参考 [像素合并](../../../../extension/siril/binning.py)，单张、批量及专用选区参考 [裁剪](../../../../extension/siril/cropping.py)。执行和节点回执分别复用 [processing.py](../../../../extension/siril/processing.py) 与 [node.py](../../../../extension/siril/node.py)。版本与进程约定见 [Siril 集成](../../../../docs/integrations/siril.md)。
+Siril 普通单图节点参考 [均衡 CFA 平场通道](../../../../extension/siril/nodes/flat.py)，带参数的单图节点参考 [像素合并](../../../../extension/siril/nodes/binning.py)，单张、批量及专用选区参考 [裁剪](../../../../extension/siril/nodes/cropping.py)。执行和节点回执分别复用 [processing.py](../../../../extension/siril/processing.py) 与 [node.py](../../../../extension/siril/node.py)。版本与进程约定见 [Siril 集成](../../../../docs/integrations/siril.md)。
 
 Siril 单图调参预览复用 [SingleImagePreview](../../../../extension/siril/frontend/SingleImagePreview.tsx) 和已有节点作用域。输入选区参考 [裁剪控件](../../../../extension/siril/frontend/CropRegion.tsx)。对照已确认的预览行为选择接入方式。
 
@@ -40,7 +40,7 @@ Siril 单图调参预览复用 [SingleImagePreview](../../../../extension/siril/
 4. 需要展示输入状态时复用现有端口状态机制。隐藏端口前核对宿主能否保留索引和连线；不可靠时保留端口并显示“不可用”或输入冲突。界面文字不阻止连线，不能代替后端校验。
 5. 最小验证覆盖单张、批量、两个输入都未连接、同时连接，以及实际产物与输出槽对应关系；界面交互由用户预览。分别报告替身、真实宿主和外部软件的验证范围。
 
-完整实例：[坏像素修复](../../../../extension/siril/bad_pixels.py) 的 `define_schema()` 声明双输入和双输出，`execute()` 校验输入并选择输出槽，`repair_pixels()` 选择单图／原生序列及普通／CFA 命令；[SirilNodes.tsx](../../../../extension/siril/frontend/SirilNodes.tsx) 的 `updateBadPixelOutputLabels()` 展示不可用和冲突状态；[node.py](../../../../extension/siril/node.py) 的 `path_output()` 处理未使用输出及路径回执。依具体能力调整，不复制该实例的参数或命令组合。
+完整实例：[坏像素修复](../../../../extension/siril/nodes/bad_pixels.py) 的 `define_schema()` 声明双输入和双输出，`execute()` 校验输入并选择输出槽，`repair_pixels()` 选择单图／原生序列及普通／CFA 命令；[SirilNodes.tsx](../../../../extension/siril/frontend/SirilNodes.tsx) 的 `updateBadPixelOutputLabels()` 展示不可用和冲突状态；[node.py](../../../../extension/siril/node.py) 的 `path_output()` 处理未使用输出及路径回执。依具体能力调整，不复制该实例的参数或命令组合。
 
 ### 文件结果发布
 
@@ -82,14 +82,14 @@ python -m scripts.siril_locales
 
 ### 1. 确定改动目标
 
-写出目标分类路径或期望排列。新增节点时在[节点方案](node-plan.md)中确定分类。AstroPhoto 目录从宿主 [`/object_info` 读取节点的 `category`](../../../../frontend/src/api/nodes.ts)，并按 `/` 拆分层级，省略最外层的 `AstroPhoto`。当前公开目录有 `Data Input`（数据输入，包含导入节点）和 `Siril`。分类由已有节点的路径形成，有节点归入新路径时才会出现该分组。
+写出目标分类路径或期望排列。新增节点时在[节点方案](node-plan.md)中确定分类。AstroPhoto 目录从宿主 [`/object_info` 读取节点的 `category`](../../../../frontend/src/features/nodes/api.ts)，并按 `/` 拆分层级，省略最外层的 `AstroPhoto`。当前公开目录有 `Data Input`（数据输入，包含导入节点）和 `Siril`。分类由已有节点的路径形成，有节点归入新路径时才会出现该分组。
 
 ### 2. 按改动选择入口
 
 | 要改什么 | 修改入口 |
 |---|---|
 | 移动数据输入节点 | 在 [nodes/scientific.py](../../../../nodes/scientific.py) 修改对应 V3 Schema 的 `category`。导入文件和导入文件夹共用 `PathSourceNode.define_schema()`，汇集和提取各自定义。 |
-| 移动 Siril 节点或调整其分组层级 | 在 [command_presentation.py](../../../../extension/siril/command_presentation.py) 找到命令归属及 `WORKFLOW_GROUPS` 映射。[commands.py](../../../../extension/siril/commands.py) 的 `Command.category` 生成完整路径。改单个节点时先检查会共用映射的命令。坏像素修复和图像校准在 [bad_pixels.py](../../../../extension/siril/bad_pixels.py) 和 [calibration.py](../../../../extension/siril/calibration.py) 中直接声明分类，这两处也要与相应目录数据对齐。 |
+| 移动 Siril 节点或调整其分组层级 | 在 [command_presentation.py](../../../../extension/siril/command_presentation.py) 找到命令归属及 `WORKFLOW_GROUPS` 映射。[commands.py](../../../../extension/siril/commands.py) 的 `Command.category` 生成完整路径。改单个节点时先检查会共用映射的命令。坏像素修复和图像校准在 [bad_pixels.py](../../../../extension/siril/nodes/bad_pixels.py) 和 [calibration.py](../../../../extension/siril/nodes/calibration.py) 中直接声明分类，这两处也要与相应目录数据对齐。 |
 | 添加后续业务域或子分组 | 在该业务的节点模块填写 `AstroPhoto/<业务域>/<子分组>`。在 [locales/zh/main.json](../../../../locales/zh/main.json) 的 `nodeCategories` 为非 Siril 分类补中文标签，键为路径段，段内的点用下划线表示。Siril 分类在 `WORKFLOW_GROUPS` 或 `EXPORT_GROUP` 维护中英文，再运行 `python -m scripts.siril_locales`。标签查找见 [nodeDefinitions.ts](../../../../frontend/src/i18n/nodeDefinitions.ts)。 |
 | 调整同层编号分组的先后 | 重新分配相关分类路径段的两位数字前缀，避免同层编号重号，并同步对应中文标签。编号分组只在同层原有的编号位置之间重排。[NodeTree.tsx](../../../../frontend/src/features/nodes/NodeTree.tsx) 的 `buildNodeTree()` 负责这一规则。 |
 | 改顶级分组或普通节点的排序方式 | `Data Input` 和 `Siril` 当前没有编号前缀。原始顺序取决于目录输入中各组首次出现的位置及节点顺序，字母排序使用显示标签。改变通用排序策略时，改 [NodesPage.tsx](../../../../frontend/src/features/nodes/NodesPage.tsx) 的排序选项或比较器，以及 [NodeTree.tsx](../../../../frontend/src/features/nodes/NodeTree.tsx) 的 `buildNodeTree()`。需要固定顶级顺序时使用通用规则，供后续业务域复用。 |

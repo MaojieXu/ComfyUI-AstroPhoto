@@ -4,8 +4,10 @@ import warnings
 import pytest
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 from pydantic.json_schema import PydanticJsonSchemaWarning
 
+from astrophoto_mcp.clients.equipment import resolve
 from astrophoto_mcp.tools.equipment import register_equipment_tools, register_equipment_write_tools
 
 
@@ -40,6 +42,8 @@ class FakeAPI:
     async def request(self, method, path, kind, *, body=None, **kwargs):
         self.last_body = body
         if kind == 'train':
+            if self.last_body.get('filter_names') == ['Camera']:
+                raise ToolError('EQUIPMENT_TYPE_MISMATCH: backend rejected a camera in the filter role')
             self.train = {**self.train, **body}
             return self.train
         self.item = {**self.item, **body}
@@ -47,25 +51,24 @@ class FakeAPI:
 
 
 def test_equipment_resolution_pins_list_and_detail_to_instance():
-    from astrophoto_mcp.tools.equipment import resolve
-
     class TrackingAPI(FakeAPI):
         def __init__(self):
             super().__init__()
             self.seen = []
         async def get(self, path, kind, **kwargs):
-            self.seen.append((path, kwargs.get('expected_instance')))
+            self.seen.append((path, kwargs.get('expected_instance'), kwargs.get('params')))
             return await super().get(path, kind, **kwargs)
 
     async def exercise():
         api = TrackingAPI()
         assert (await resolve(api, 'equipment', 'Camera', expected_instance='instance-1'))['id'] == api.item['id']
-        assert api.seen == [('equipment', 'instance-1'), ('equipment/' + api.item['id'], 'instance-1')]
+        assert api.seen == [('equipment', 'instance-1', {'q': '', 'archived': 'false', 'sort': 'name_asc',
+                                                     'limit': '2', 'exact_name': 'Camera'}),
+                            ('equipment/' + api.item['id'], 'instance-1', None)]
     asyncio.run(exercise())
 
 
 def test_equipment_update_stops_if_instance_changes_before_detail():
-    from fastmcp.exceptions import ToolError
     class SwitchedAPI(FakeAPI):
         async def get(self, path, kind, **kwargs):
             assert kwargs['expected_instance'] == 'instance-1'
@@ -83,7 +86,7 @@ def test_equipment_update_stops_if_instance_changes_before_detail():
     asyncio.run(exercise())
 
 
-def test_train_creation_pins_member_resolution_and_write():
+def test_train_creation_submits_member_names_to_the_pinned_host():
     class TrackingAPI(FakeAPI):
         def __init__(self):
             super().__init__()
@@ -100,8 +103,8 @@ def test_train_creation_pins_member_resolution_and_write():
         register_equipment_write_tools(server, api)
         async with Client(server) as client:
             await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
-        assert api.seen == [('equipment', 'instance-1'), ('equipment/' + api.item['id'], 'instance-1'),
-                            ('optical-trains', 'instance-1')]
+        assert api.seen == [('optical-trains', 'instance-1')]
+        assert api.last_body['camera_name'] == 'Camera' and 'camera_id' not in api.last_body
     asyncio.run(exercise())
 
 
@@ -111,9 +114,6 @@ def test_train_creation_pins_member_resolution_and_write():
     ({'name': 'Renamed'}, 'VERSION_CONFLICT'),
 ])
 def test_equipment_resolution_rejects_changed_detail(change, expected):
-    from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.tools.equipment import resolve
-
     class ChangedAPI(FakeAPI):
         async def get(self, path, kind, **kwargs):
             result = await super().get(path, kind, **kwargs)
@@ -122,17 +122,14 @@ def test_equipment_resolution_rejects_changed_detail(change, expected):
         asyncio.run(resolve(ChangedAPI(), 'equipment', 'Camera'))
 
 
-def test_equipment_resolution_rejects_nonconsecutive_cursor_cycle():
-    from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.tools.equipment import resolve
+def test_equipment_resolution_rejects_paginated_exact_match():
+    class PaginatedAPI(FakeAPI):
+        async def get(self, _path, _kind, **kwargs):
+            assert kwargs["params"]["exact_name"] == "Camera"
+            return {"items": [self.item], "next": "backend-cursor", "total": 2}
 
-    class CyclicAPI:
-        def __init__(self):
-            self.pages = iter(['first', 'second', 'first'])
-        async def get(self, _path, _kind, **_kwargs):
-            return {'items': [], 'next': next(self.pages), 'total': 0}
-    with pytest.raises(ToolError, match='INVALID_RESPONSE: repeated pagination cursor'):
-        asyncio.run(resolve(CyclicAPI(), 'equipment', 'Camera'))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE: equipment exact-name search is not unique"):
+        asyncio.run(resolve(PaginatedAPI(), "equipment", "Camera"))
 
 
 def test_schema_and_optional_update():
@@ -176,19 +173,19 @@ def test_schema_and_optional_update():
                 assert invalid.is_error
                 api.train['filter_ids'] = ['33333333-3333-4333-8333-333333333333']
                 await client.call_tool('optical_train_update', {'name': 'Group', 'notes': 'changed'})
-                assert api.last_body['notes'] == 'changed' and 'camera_id' not in api.last_body
-                assert 'filter_ids' not in api.last_body
+                assert api.last_body['notes'] == 'changed' and 'camera_name' not in api.last_body
+                assert 'filter_names' not in api.last_body
                 await client.call_tool('optical_train_update', {'name': 'Group', 'notes': None})
                 assert api.last_body['notes'] is None
                 await client.call_tool('optical_train_update', {'name': 'Group', 'camera': None})
-                assert api.last_body['camera_id'] is None
+                assert api.last_body['camera_name'] is None
                 assert 'notes' not in api.last_body
                 invalid = await client.call_tool('optical_train_update', {'name': 'Group', 'filters': None}, raise_on_error=False)
                 assert invalid.is_error
                 await client.call_tool('optical_train_update', {'name': 'Group', 'filters': []})
-                assert api.last_body['filter_ids'] == []
+                assert api.last_body['filter_names'] == []
                 await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
-                assert api.last_body['camera_id'] == api.item['id']
+                assert api.last_body['camera_name'] == 'Camera'
                 result = await client.call_tool('optical_train_create', {'name': 'Bad', 'filters': ['Camera']},
                                                 raise_on_error=False)
                 assert result.is_error and 'EQUIPMENT_TYPE_MISMATCH' in result.content[0].text

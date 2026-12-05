@@ -2,8 +2,8 @@
 import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
 import { computed } from 'vue';
-import { fetchOpticalTrains, fetchSelectable, fetchTrain } from '../../api/equipment';
-import type { AssetAttribute, Attributes } from '../../api/assets';
+import { fetchOpticalTrains, fetchSelectable, fetchTrain } from '../equipment/api';
+import type { AssetAttribute, Attributes } from './api';
 import { useResource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { ComfyMultiSelect } from '../../shared/ComfyMultiSelect';

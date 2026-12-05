@@ -1,6 +1,8 @@
 """Resolution and identity-preserving relocation of registered files."""
 
 import os
+from pathlib import Path
+from uuid import UUID
 
 from ...core.errors import StorageError
 from ...storage.manager import resolve_managed, source_stat
@@ -48,3 +50,35 @@ class AssetService:
              "workspace_id": placement.workspace_id}
             for record, placement in rows[:limit]
         ], "next": rows[limit - 1][0].id if len(rows) > limit else None}
+
+
+def resolve_input(runtime, value):
+    """Resolve an asset ID or an absolute local FITS path."""
+    if not isinstance(value, str) or not value:
+        raise StorageError("FITS_INVALID")
+    try:
+        asset_id = str(UUID(value))
+    except ValueError:
+        asset_id = None
+    if asset_id == value:
+        return asset_id, runtime.assets.resolve_asset(asset_id)
+    return resolve_fits_path(runtime, value)
+
+
+def resolve_result(runtime, result_id):
+    """Resolve a registered formal output."""
+    return runtime.library.resolve_output(result_id)
+
+
+def resolve_fits_path(runtime, value):
+    """Resolve a local file path and identify it for run and preview receipts."""
+    if not isinstance(value, str) or not value:
+        raise StorageError("FITS_INVALID")
+    try:
+        return runtime.assets.resolve_registered_path(value)
+    except StorageError as exc:
+        if exc.code != "ASSET_NOT_FOUND":
+            raise
+    path = Path(value)
+    source_stat(path)
+    return str(path), path

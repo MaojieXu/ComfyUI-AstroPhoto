@@ -1,6 +1,6 @@
 import { defineComponent, ref, Teleport, watchPostEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { NodeCard } from '../../api/nodes';
+import type { NodeCard } from './api';
 import { app } from '../../host/comfy';
 
 const margin = 16;

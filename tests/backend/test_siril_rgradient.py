@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import rgradient
+from extension.siril.nodes import rgradient
 from extension.siril._dependencies import errors
 
 
@@ -23,7 +23,7 @@ def test_gradient_fits_validation_and_failure_preserves_previous(tmp_path, monke
     data = np.ones((4, 4), dtype=np.float32)
     fits.writeto(source, data)
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(rgradient.fits, 'resolve_input', lambda *_: (None, source))
+    monkeypatch.setattr(rgradient.locations, 'resolve_input', lambda *_: (None, source))
     monkeypatch.setattr(rgradient, 'script_target', lambda *_: ('siril', lambda: None))
     scope = str(uuid4())
 
@@ -44,7 +44,7 @@ def test_real_gradient_preview_matches_formal_for_both_row_orders(tmp_path, orde
     import os
 
     from astrophoto.assets.fits import inspect_fits
-    from astrophoto.core.config import load_storage_settings, preview_longest_edge
+    from astrophoto.core.config import DEFAULT_PREVIEW_LONGEST_EDGE
     from astrophoto.storage.runtime import StorageRuntime
     from extension.siril.bundle import SirilBundle
     from extension.siril.commands import AUTOSTRETCH
@@ -82,7 +82,7 @@ def test_real_gradient_preview_matches_formal_for_both_row_orders(tmp_path, orde
         display_work.mkdir()
         stretched, _ = stretch(formal, bundle.software.current(), params, display_work, lambda: None,
                                revision=formal_info.revision, scratch_bytes=formal_info.scratch_bytes)
-        edge = preview_longest_edge(load_storage_settings(runtime.root))
+        edge = DEFAULT_PREVIEW_LONGEST_EDGE
         _, expected_png = inspect_fits(stretched, thumbnail=True, longest_edge=edge)
         assert bundle.previews.read(job.id, 'after') == expected_png
         assert source.read_bytes() == original

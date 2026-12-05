@@ -7,7 +7,8 @@ import numpy as np
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, modasinh, stretch_common
+from extension.siril import batch, stretch_common
+from extension.siril.nodes import modasinh
 from extension.siril._dependencies import errors
 
 
@@ -51,7 +52,7 @@ def test_single_checks_finite_output_and_retains_old_result(tmp_path, monkeypatc
     data = np.linspace(0, 1, 16, dtype=np.float32).reshape(4, 4)
     fits.writeto(source, data)
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(stretch_common.fits, 'resolve_input', lambda *_: (None, source))
+    monkeypatch.setattr(stretch_common.locations, 'resolve_input', lambda *_: (None, source))
     monkeypatch.setattr(stretch_common, 'script_target', lambda *_: ('siril', lambda: None))
 
     def run(_cli, work, _directory, commands, _checkpoint, **_options):

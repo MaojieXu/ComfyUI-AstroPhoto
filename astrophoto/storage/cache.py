@@ -12,8 +12,9 @@ from uuid import uuid4
 
 from filelock import FileLock, Timeout
 
-from ..core.config import load_storage_settings, validate_limit, write_json_atomically, write_storage_settings
+from ..core.config import write_json_atomically
 from ..core.errors import StorageError
+from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import CACHE_MARKER, DEFAULT_CACHE, claim_directory, marker_matches
 from .manager import choose_space, remove_stage
 from .paths import checked_path, retry_windows_file_operation, validate_no_overlap
@@ -131,11 +132,12 @@ class CacheManager:
             except (FileNotFoundError, Timeout):
                 continue
 
-    def _scratch_lock(self, folder):
-        return FileLock(checked_path(self.root / "runtime/locks" / (folder.name + ".lock")), timeout=0)
+    def _scratch_lock(self, folder, *, shared=False):
+        return FileLock(checked_path(self.root / "runtime/locks" / (folder.name + ".lock")),
+                        timeout=0, thread_local=not shared)
 
     @contextmanager
-    def scratch(self, budget, *, prefix: str, files: tuple[str, ...], tree=None):
+    def scratch(self, budget, *, prefix: str, files: tuple[str, ...], tree=None, shared=False):
         """Lease a processing directory and recover this producer's known files."""
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*-", prefix) or any(
                 name == "owner.json" or not re.fullmatch(r"[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?", name) for name in files):
@@ -153,12 +155,12 @@ class CacheManager:
                 self._check_budget(path, settings, budget)
                 scratch = TemporaryDirectory(dir=bucket, prefix=prefix)
                 folder = Path(scratch.name)
-                lock = self._scratch_lock(folder)
+                lock = self._scratch_lock(folder, shared=shared)
                 cleanup.callback(remove_stage, Path(lock.lock_file))
                 cleanup.enter_context(lock)
                 cleanup.callback(retry_windows_file_operation, scratch.cleanup)
                 write_json_atomically(folder / "owner.json", {"instance_id": self.registry.instance_id, "scratch": folder.name})
-                if tree:
+                if tree or shared:
                     self._scratch_bytes += budget
                     cleanup.callback(self._release_scratch, budget)
             yield folder

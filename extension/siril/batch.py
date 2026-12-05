@@ -6,7 +6,7 @@ from pathlib import Path
 from ._dependencies import errors, fits, manager
 from .processing import prepare_result, run_script, script_target
 from .session import quote
-from .software import SirilTemporaryDirectory
+from .cli import SirilTemporaryDirectory
 
 FRAME_ERRORS = {"FITS_INVALID", "SOURCE_NOT_FOUND", "SOURCE_CHANGED", "SIRIL_FRAME_INVALID"}
 

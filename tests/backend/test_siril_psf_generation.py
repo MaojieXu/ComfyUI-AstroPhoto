@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import psf_generation
+from extension.siril.nodes import psf_generation
 from extension.siril._dependencies import errors
 
 
@@ -27,7 +27,7 @@ def test_psf_publish_validation_and_previous_result(tmp_path, monkeypatch):
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((32, 32), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(psf_generation.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(psf_generation.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(psf_generation, "script_target", lambda *_: ("siril", lambda: None))
     state = {"bad": False}
 

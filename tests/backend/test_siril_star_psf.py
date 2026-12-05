@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import star_psf_measurement as psf
+from extension.siril.nodes import star_psf_measurement as psf
 
 
 def test_parse_reports_actual_unit_and_rejects_missing_or_flat_fit():
@@ -28,7 +28,7 @@ def test_real_siril_row_order_and_flat_region(tmp_path, monkeypatch):
     y, x = np.mgrid[:128, :128]
     image = (0.02 + 0.5 * np.exp(-((x - 40) ** 2 + (y - 30) ** 2) / 10)).astype("float32")
     runtime = SimpleNamespace(root=tmp_path, node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(psf.fits, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(psf.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(psf, "script_target", lambda *_: (cli, lambda: None))
     for roworder, display_y in (("TOP-DOWN", 30), ("BOTTOM-UP", 97)):
         header = fits.Header()

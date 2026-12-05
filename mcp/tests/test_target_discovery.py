@@ -15,9 +15,46 @@ def isolated_task_history(monkeypatch, tmp_path):
     monkeypatch.setenv("ASTROPHOTO_MCP_STATE_DIR", str(tmp_path / "state"))
 
 
+def test_discovery_distinguishes_unopened_library_from_offline_host(monkeypatch):
+    monkeypatch.delenv("COMFYUI_URL", raising=False)
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
+    opened = False
+    seen = []
+
+    def respond(request):
+        if request.url.port != 8188:
+            raise httpx.ConnectError("offline", request=request)
+        seen.append((request.method, request.url.path))
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={
+                "extension": {"id": "ComfyUI_AstroPhoto"}, "runtime": {"routes_registered": True},
+                "data_home": "fixture-data", "storage_instance_id": "fixture-instance" if opened else None,
+                "storage": {"status": "ready" if opened else "not_open"},
+                "capabilities": {"assets": {"available": opened}, "equipment": {"available": opened}},
+            })
+        assert request.headers.get("X-AstroPhoto-Instance-ID") == "fixture-instance"
+        return httpx.Response(200, json={"items": [], "next": None})
+
+    async def exercise():
+        nonlocal opened
+        async with Client(create_server(transport=httpx.MockTransport(respond)), mode="legacy") as client:
+            status = (await client.call_tool("connection_status", {})).data
+            assert status["reachable"] and status["extension_registered"]
+            assert status["connection_state"] == "storage_not_open"
+            assert status["unopened_hosts"] == {"http://127.0.0.1:8188/": "not_open"}
+            with pytest.raises(Exception, match="STORAGE_NOT_OPEN"):
+                await client.call_tool("project_list", {})
+            assert all(method == "GET" and path.endswith("/status") for method, path in seen)
+            opened = True
+            assert (await client.call_tool("connection_status", {})).data["connection_state"] == "ready"
+            assert (await client.call_tool("project_list", {})).data["items"] == []
+
+    asyncio.run(exercise())
+
+
 def test_discovery_multiple_selection_and_reconnect(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
     live = {8000: "A", 8188: "B"}
     requests = []
 
@@ -67,7 +104,7 @@ def test_discovery_multiple_selection_and_reconnect(monkeypatch):
 
 def test_selection_is_scoped_and_never_follows_replaced_instance(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
     live = {8000: "original", 8188: "other"}
 
     def respond(request):
@@ -105,7 +142,7 @@ def test_modern_stdio_selection_through_discovery_tools(monkeypatch, tmp_path):
     script = tmp_path / 'selection_server.py'
     script.write_text('''\
 import httpx
-import astrophoto_mcp.target as target
+import astrophoto_mcp.runtime.target as target
 from astrophoto_mcp.server import create_server
 target.desktop_ports = lambda: set()
 def respond(request):
@@ -134,9 +171,9 @@ create_server(transport=httpx.MockTransport(respond)).run(transport="stdio", sho
 
 @pytest.mark.parametrize("desktop_ready", [True, False])
 def test_discovery_prefers_usable_desktop(monkeypatch, desktop_ready):
-    from astrophoto_mcp.target import LocalTarget
+    from astrophoto_mcp.runtime.target import LocalTarget
 
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: {8190})
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: {8190})
     ports = []
 
     def respond(request):
@@ -160,7 +197,8 @@ def test_discovery_prefers_usable_desktop(monkeypatch, desktop_ready):
 
 
 def test_import_task_never_moves_to_another_instance(monkeypatch):
-    from astrophoto_mcp.target import LocalTarget, TargetMiddleware
+    from astrophoto_mcp.runtime.target import LocalTarget
+    from astrophoto_mcp.runtime.middleware import TargetMiddleware
     from types import SimpleNamespace
 
     target = LocalTarget()
@@ -189,10 +227,10 @@ def test_import_task_never_moves_to_another_instance(monkeypatch):
 
 
 def test_no_instance_then_late_start(monkeypatch):
-    from astrophoto_mcp.target import LocalTarget
+    from astrophoto_mcp.runtime.target import LocalTarget
 
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
     live = set()
     def respond(request):
         if request.url.port not in live:
@@ -214,7 +252,8 @@ def test_no_instance_then_late_start(monkeypatch):
 
 def test_import_result_records_origin_for_future_poll():
     from types import SimpleNamespace
-    from astrophoto_mcp.target import LocalTarget, TargetMiddleware
+    from astrophoto_mcp.runtime.target import LocalTarget
+    from astrophoto_mcp.runtime.middleware import TargetMiddleware
 
     target = LocalTarget()
     async def choose():
@@ -234,7 +273,8 @@ def test_import_result_records_origin_for_future_poll():
 def test_accepted_import_origin_storage_failure_preserves_task_and_guidance(monkeypatch, tool):
     from types import SimpleNamespace
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.target import LocalTarget, TargetMiddleware
+    from astrophoto_mcp.runtime.target import LocalTarget
+    from astrophoto_mcp.runtime.middleware import TargetMiddleware
 
     target = LocalTarget()
     async def choose():
@@ -261,7 +301,9 @@ def test_accepted_import_origin_storage_failure_preserves_task_and_guidance(monk
 def test_unexpected_origin_failure_preserves_task_without_misclassifying(monkeypatch, caplog, scheduling_failed):
     from types import SimpleNamespace
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.target import ImportSchedulingError, LocalTarget, TargetMiddleware
+    from astrophoto_mcp.clients.errors import ImportSchedulingError
+    from astrophoto_mcp.runtime.target import LocalTarget
+    from astrophoto_mcp.runtime.middleware import TargetMiddleware
 
     target = LocalTarget()
     async def choose():
@@ -292,7 +334,7 @@ def test_unexpected_origin_failure_preserves_task_without_misclassifying(monkeyp
 
 def test_import_poll_remains_bound_to_original_host(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
     live = {8000: "original"}
     operation = task = None
 
@@ -308,7 +350,7 @@ def test_import_poll_remains_bound_to_original_host(monkeypatch):
             task = "IMP-" + operation[:8].upper()
             return httpx.Response(202, json={"operation_id": operation, "task": task})
         if request.url.path.rsplit("/", 1)[-1] == task:
-            return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "receipt": {"total": 1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": []}})
+            return httpx.Response(200, json={"operation_id": operation, "phase": "completed", "status": "completed", "receipt": {"total": 1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": []}})
         return httpx.Response(404, json={})
 
     async def run():
@@ -329,7 +371,7 @@ def test_import_poll_remains_bound_to_original_host(monkeypatch):
 
 def test_failed_import_scheduling_records_origin_for_later_poll(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
     operation = "12345678-1234-4123-8123-123456789abc"
     task = "IMP-12345678"
 
@@ -345,7 +387,7 @@ def test_failed_import_scheduling_records_origin_for_later_poll(monkeypatch):
                 "details": {"operation_id": operation, "task": task}}})
         if request.url.path == "/astrophoto/v1/library/catalog-import/" + task:
             assert request.headers["X-AstroPhoto-Instance-ID"] == "original"
-            return httpx.Response(200, json={"operation_id": operation, "phase": "queued", "receipt": {}})
+            return httpx.Response(200, json={"operation_id": operation, "phase": "queued", "status": "queued", "receipt": {}})
         return httpx.Response(404, json={})
 
     async def run():
@@ -362,7 +404,9 @@ def test_failed_import_scheduling_records_origin_for_later_poll(monkeypatch):
 def test_failed_import_origin_write_preserves_scheduling_error_and_task(monkeypatch):
     from types import SimpleNamespace
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.target import ImportSchedulingError, LocalTarget, TargetMiddleware
+    from astrophoto_mcp.clients.errors import ImportSchedulingError
+    from astrophoto_mcp.runtime.target import LocalTarget
+    from astrophoto_mcp.runtime.middleware import TargetMiddleware
 
     target = LocalTarget()
     async def choose():
@@ -398,7 +442,7 @@ def test_explicit_target_is_never_replaced(monkeypatch):
 
 def test_reports_comfyui_without_astrophoto(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
-    monkeypatch.setattr("astrophoto_mcp.target.desktop_ports", lambda: set())
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.desktop_ports", lambda: set())
     def respond(request):
         if request.url.port != 8188:
             raise httpx.ConnectError("offline", request=request)
@@ -417,7 +461,7 @@ def test_reports_comfyui_without_astrophoto(monkeypatch):
 def test_desktop_lock_requires_listener_owner(tmp_path, monkeypatch, owner_matches):
     import sys
 
-    from astrophoto_mcp.target import desktop_ports
+    from astrophoto_mcp.runtime.target import desktop_ports
 
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path))
@@ -425,7 +469,7 @@ def test_desktop_lock_requires_listener_owner(tmp_path, monkeypatch, owner_match
     directory.mkdir(parents=True)
     (directory / "port-8210.json").write_text('{"pid": 321}', encoding="utf-8")
     (directory / "port-8211.json").write_text('{"pid": true}', encoding="utf-8")
-    monkeypatch.setattr("astrophoto_mcp.target.owns_listener",
+    monkeypatch.setattr("astrophoto_mcp.runtime.target.owns_listener",
                         lambda pid, port: owner_matches and (pid, port) == (321, 8210))
     assert desktop_ports() == ({8210} if owner_matches else set())
 
@@ -434,7 +478,7 @@ def test_lock_owner_matches_real_loopback_listener():
     import os
     import socket
 
-    from astrophoto_mcp.target import owns_listener
+    from astrophoto_mcp.runtime.target import owns_listener
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

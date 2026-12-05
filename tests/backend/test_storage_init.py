@@ -3,11 +3,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
-from astrophoto.core.config import load_storage_settings, read_json, write_json_atomically
+from astrophoto.core.config import read_json, write_json_atomically
+from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.data_root import DataRoots
@@ -23,6 +24,58 @@ def storage(tmp_path):
 
 def initial_root(storage):
     return storage.root / "storage" / "Local"
+
+
+def _mcp_logs(root):
+    logs = root / "runtime/logs"
+    (logs / "mcp").mkdir(parents=True)
+    artifacts = {
+        logs / ".retention.lock": b"",
+        logs / "mcp/2026-12-04-1234567890abcdef1234567890abcdef-000001.jsonl": b'{"phase":"finished"}\n',
+        logs / "mcp/2026-12-04-1234567890abcdef1234567890abcdef-000002.jsonl.active": b'{"phase":"started"}\n',
+        logs / "mcp/2026-12-04-1234567890abcdef1234567890abcdef-000002.jsonl.active.lock": b"",
+    }
+    for path, content in artifacts.items():
+        path.write_bytes(content)
+    return artifacts
+
+
+@pytest.mark.parametrize("coordinate", [False, True])
+def test_mcp_log_only_root_can_initialize_a_library(tmp_path, coordinate):
+    root = tmp_path / "data"
+    artifacts = _mcp_logs(root)
+    service = (DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {})) if coordinate
+               else StorageRuntime.initialize(root, {}))
+    try:
+        assert read_json(root / "config/manifest.json")["instance_id"] == service.workspaces.instance_id
+        assert service.db.health()["assets"] == "ready"
+        assert {path: path.read_bytes() for path in artifacts} == artifacts
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("library_evidence", [
+    "runtime/logs/host",
+    "runtime/logs/mcp/unknown.jsonl",
+    "database/assets.db",
+    "storage/Local/objects/preserved.fit",
+])
+def test_mcp_logs_do_not_allow_reinitialization_over_unverified_data(tmp_path, library_evidence):
+    root = tmp_path / "data"
+    artifacts = _mcp_logs(root)
+    evidence = root / library_evidence
+    if library_evidence == "runtime/logs/host":
+        evidence.mkdir()
+    else:
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_bytes(b"preserve")
+        artifacts[evidence] = b"preserve"
+    with pytest.raises(StorageError, match="Active Data Root is unavailable") as failure:
+        DataRoots(root).open(root, lambda _path: pytest.fail("unverified data must not open as a new library"))
+    assert failure.value.code == "RECOVERY_REQUIRED"
+    assert not (root / "config/manifest.json").exists()
+    assert not (root / "config/roots.json").exists()
+    assert {path: path.read_bytes() for path in artifacts} == artifacts
 
 
 @pytest.mark.parametrize("corrupt", [b"invalid json", b"{}", b'{"path":"p","volume":"v","inode":true,"partial":false}'])
@@ -394,7 +447,7 @@ def test_operation_close_stops_workers_when_cancellation_transaction_fails():
         def session(self):
             raise RuntimeError("cancellation transaction failed")
 
-    operations = Operations(SimpleNamespace(db=BrokenDatabase()))
+    operations = Operations(SimpleNamespace(db=BrokenDatabase(), closing=Event()))
     assert operations.pool.submit(lambda: 42).result() == 42
     with pytest.raises(RuntimeError, match="cancellation transaction failed"):
         operations.close()
@@ -410,7 +463,7 @@ def test_operation_close_preserves_cancellation_error_if_worker_shutdown_also_fa
         def session(self):
             raise RuntimeError("cancellation transaction failed")
 
-    operations = Operations(SimpleNamespace(db=BrokenDatabase()))
+    operations = Operations(SimpleNamespace(db=BrokenDatabase(), closing=Event()))
     shutdown = operations.pool.shutdown
 
     def fail_shutdown():

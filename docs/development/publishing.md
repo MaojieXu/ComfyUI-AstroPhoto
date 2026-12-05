@@ -16,7 +16,7 @@ uv run python scripts/release.py check --tag v0.0.1  # 检查版本、发布配�
 
 发布前执行扩展、前端和 MCP 回归及适用的跨组件验证，再构建前端、MCP wheel/sdist 和 Registry ZIP。以 `release.py artifacts` 校验这组产物，用 `check_install.py` 在独立环境安装 wheel 并验证 stdio 握手与工具调用。完整本地命令、构件文件名和真实宿主前置条件见[开发与验证](setup-and-testing.md)。
 
-两个项目的 `requires-python` 均为 `>=3.11`，MCP 依赖固定为 `fastmcp==4.2.0`。发布前在目标宿主 Python 中确认依赖兼容。宿主、前端、外部软件和模型保留各自的版本。
+两个项目的 `requires-python` 均为 `>=3.12,<3.13`，MCP 依赖固定为 `fastmcp==4.2.0`。发布前在目标宿主 Python 中确认依赖兼容。宿主、前端、外部软件和模型保留各自的版本。
 
 ## 安装与打包边界
 

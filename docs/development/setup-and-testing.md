@@ -6,33 +6,63 @@
 
 从仓库根目录按任务定位实际入口。模块之间的依赖和运行生命周期见[系统架构](../architecture/overview.md)。
 
-| 路径 | 开发入口 |
-| --- | --- |
-| `__init__.py`、`nodes/` | V3 扩展入口，绘图板与科学数据节点 |
-| `astrophoto/bootstrap.py`、`astrophoto/bundles.py` | 宿主运行时装配与处理 Bundle 接口 |
-| `astrophoto/core/`、`astrophoto/api/` | 配置、能力、领域错误、宿主原生路由注册及请求处理 |
-| `astrophoto/storage/`、`astrophoto/database/` | 数据根、工作区、缓存和迁移，SQLite 模型、连接及 Schema 版本 |
-| `astrophoto/assets/`、`astrophoto/equipment/` | 素材、设备与组合的 HTTP 声明、Pydantic 模型、业务操作、查询和持久写入，另含 FITS 元数据及设备快照 |
-| `extension/frontend-entry.ts`、`extension/siril/` | Vite 统一入口，Siril 命令、处理会话、节点和路由。Bundle 专用界面位于 `extension/siril/frontend/` |
-| `frontend/src/` | `api/` 请求客户端，`bundles/` 接口，`features/` 业务界面，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
-| `frontend/tests/`、`frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
-| `js/`、`locales/` | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译 |
-| `mcp/src/astrophoto_mcp/`、`mcp/tests/` | 独立 CLI 与服务工厂，`api/` HTTP 客户端、`tools/` 领域工具及协议测试 |
-| `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界 |
-| `pyproject.toml`、`scripts/`、`.github/workflows/` | 版本源与 uv workspace，发行、安装验证和 Siril 翻译脚本，CI 与发布流程 |
-| `docs/`、`.agents/` | 长期文档与开发 Agent 工作资料。Feature、Skill 及历史资料的入口见[仓库指引](../../AGENTS.md)。 |
+| 路径                                                                       | 开发入口                                                                                                                                       |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `__init__.py`、`nodes/`                                                    | V3 扩展入口，绘图板与科学数据节点                                                                                                              |
+| `astrophoto/host/`                                                          | 宿主运行时装配、处理 Bundle 接口、事件和宿主适配 |
+| `astrophoto/core/`、`astrophoto/api/`、`astrophoto/system/`              | 核心配置与错误、公共 HTTP 注册和分发、宿主状态与日志 |
+| `astrophoto/storage/`、`astrophoto/database/`                              | 数据根、工作区、缓存和迁移，SQLite 模型、连接及 Schema 版本                                                                                    |
+| `astrophoto/assets/`、`astrophoto/equipment/`                              | 素材、设备与组合的 HTTP 声明、Pydantic 模型、业务操作、查询和持久写入，另含 FITS 元数据及设备快照                                              |
+| `astrophoto/workflow/`                                                      | 在线画布用例、工作流检查、执行输入和节点预览 |
+| `extension/frontend-entry.ts`、`extension/siril/`                          | Vite 统一入口，Siril 命令、处理会话、节点和路由。Bundle 专用界面位于 `extension/siril/frontend/`                                               |
+| `frontend/src/`                                                            | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
+| `frontend/tests/`、`frontend/scripts/`                                     | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查                                                                                 |
+| `js/`、`locales/`                                                          | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译                                                                                             |
+| `mcp/src/astrophoto_mcp/`、`mcp/tests/`                                    | 独立 CLI 与服务工厂，`clients/` HTTP 客户端、`runtime/` 会话和目标、`tools/` 工具及协议测试 |
+| `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界                                                                                               |
+| `pyproject.toml`、`scripts/`、`.github/workflows/`                         | 版本源与 uv workspace，发行、安装验证和 Siril 翻译脚本，CI 与发布流程                                                                          |
+| `docs/`、`.agents/`                                                        | 长期文档与开发 Agent 工作资料。Feature、Skill 及历史资料的入口见[仓库指引](../../AGENTS.md)。                                                  |
 
 ## 开发环境与宿主
 
 前端布局、宿主组件复用及主题适配见 [AstroPhoto 前端设计规范](../architecture/frontend.md)。用户可见的改动按[仓库设计流程](../../AGENTS.md#用户可见前端改动)确认和复核。仅在用户明确要求时使用 Computer Use 检查界面。
 
-| 环境 | 当前基准 | 用途 |
-| --- | --- | --- |
-| uv workspace | Python 3.12、独立根 `.venv` | 开发、单元/HTTP 集成、MCP、打包测试 |
-| ComfyUI 宿主 | 隔离 .venv：Python 3.12.16、Torch 2.15.0+cpu、Backend 0.46.0、Frontend 1.59.6 | 真实节点加载、执行、UI 与状态路由 |
-| CI | Python 3.11 / 3.12，Node 26.13.1 | 支持范围与独立自动验证 |
+| 环境         | 当前基准                                                                      | 用途                                |
+| ------------ | ----------------------------------------------------------------------------- | ----------------------------------- |
+| uv workspace | Python 3.12、独立根 `.venv`                                                   | 开发、单元/HTTP 集成、MCP、打包测试 |
+| ComfyUI 宿主 | 隔离 .venv：Python 3.12.16、Torch 2.15.0+cpu、Backend 0.46.0、Frontend 1.59.6 | 真实节点加载、执行、UI 与状态路由   |
+| CI           | Python 3.12，Node 26.13.1                                                     | 支持范围与独立自动验证              |
 
-`.python-version` 指定 3.12，两个发行包的 `requires-python` 均为 `>=3.11`。根项目和 MCP workspace member 共用一个 `uv.lock`。在仓库独立 `.venv` 内运行 `uv sync`，禁止向 ComfyUI 的 Python 环境同步工作区依赖。节点单元测试使用 V3 替身，宿主依赖及其原生扩展接口由隔离的 ComfyUI 提供。集成时优先复用目标版本的原生机制。
+`.python-version` 指定 3.12，两个发行包的 `requires-python` 均为 `>=3.12,<3.13`。根项目和 MCP workspace member 共用一个 `uv.lock`。在仓库独立 `.venv` 内运行 `uv sync`，禁止向 ComfyUI 的 Python 环境同步工作区依赖。节点单元测试使用 V3 替身，宿主依赖及其原生扩展接口由隔离的 ComfyUI 提供。集成时优先复用目标版本的原生机制。
+
+### 开发宿主初始化与启动
+
+首次在 Windows 上准备宿主时，从用于存放项目的目录执行以下 PowerShell 命令。使用独立的 ComfyUI `v0.46.0` 目录，其 `.venv` 只安装宿主及扩展的运行依赖。已有该版本的开发宿主时，可核对环境后复用。
+
+```powershell
+git clone --branch v0.46.0 https://github.com/Comfy-Org/ComfyUI.git ComfyUI-0.46.0
+Set-Location ComfyUI-0.46.0
+uv venv --python 3.12
+uv pip install --python .venv -r requirements.txt
+
+Set-Location custom_nodes
+git -c core.longpaths=true clone --branch main https://github.com/MaojieXu/ComfyUI-AstroPhoto.git ComfyUI_AstroPhoto
+Set-Location ComfyUI_AstroPhoto
+uv pip install --python ..\..\.venv -r requirements.txt
+```
+
+在 AstroPhoto 仓库根目录按[安装与日常命令](#安装与日常命令)同步 Python 开发工作区、安装前端依赖并执行 `build`。持续开发前端时，可以在另一个终端从仓库根目录运行 `watch`，等待首次构建完成。
+
+从 AstroPhoto 仓库根目录返回 ComfyUI 宿主根目录，指定独立的数据根并启动。先核对端口与当前运行实例，`8188` 已被占用且无法复用时，改用空闲端口。
+
+```powershell
+Set-Location ..\..
+$env:ASTROPHOTO_HOME = Join-Path $PWD 'custom_nodes\ComfyUI_AstroPhoto\.artifact\.astrophoto'
+New-Item -ItemType Directory -Force -Path $env:ASTROPHOTO_HOME | Out-Null
+uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
+```
+
+宿主启动后打开 [http://127.0.0.1:8188](http://127.0.0.1:8188)，确认侧栏加载 AstroPhoto。需要独立的工作流、用户目录或测试数据时，使用下文的[本机前端预览](#本机前端预览)。
 
 ## 安装与日常命令
 
@@ -53,11 +83,11 @@ pnpm -C frontend check:build  # 检查构建产物、依赖及宿主相对资源
 pnpm -C frontend check:proxy  # 用 Chromium 和模拟宿主检查代理前缀下的资源加载
 ```
 
-`build` 生成 `js/main.js` 和 `js/assets/main.css`。前端开发默认运行 `pnpm -C frontend watch`（`vite build --watch`）监听源码并自动更新这些产物。启动前检查是否已有适用于当前工作树的监听进程：已有则复用，没有则启动一个；确认首次构建和本次变更的构建成功，失败时报告错误。监听构建成功后无需再手动运行 `build`。页面是否自动更新以实际环境为准。
+`build` 生成 `js/main.js` 和 `js/assets/main.css`。前端开发默认运行 `pnpm -C frontend watch`（`vite build --watch`）监听源码并自动更新这些产物。启动前检查是否已有适用于当前工作树的监听进程：已有则复用，没有则启动一个；确认首次构建和本次变更的构建成功，失败时报告错误。监听构建成功后无需再手动运行 `build`。页面未自动更新时，构建完成后刷新浏览器。
 
 `test` 先构建再运行 Vitest Chromium。只需执行单项组件测试时，可用 `pnpm -C frontend exec vitest run tests/components/SourceSync.test.ts`，将路径替换为相关测试，避免重复构建。发布或任务要求验证独立构建产物时执行 `build`。Python 节点或后端变更按实际情况重启宿主，重启前核对目标实例。产物就绪后，`check:build` 检查宿主相对路径，`check:proxy` 用 Chromium 检查代理前缀下的资源加载。
 
-开发时 uv 从本地 workspace 解析 MCP，源码 `requirements.txt` 中的 `./mcp` 也从仓库根解析。可在已启动的 ComfyUI 之外单独启动 stdio 服务，本机连接和自动发现见 [MCP](../integrations/mcp.md)。
+开发时 uv 从本地 workspace 解析 MCP，源码 `requirements.txt` 中的 `./mcp` 也从仓库根解析。可在已启动的 ComfyUI 之外单独启动 stdio 服务。修改 MCP 源码后，重启客户端管理的 MCP 进程以加载变更。本机连接和自动发现见 [MCP](../integrations/mcp.md)。
 
 ```sh
 uv run astrophoto-mcp --version  # 输出独立 MCP 服务版本
@@ -94,7 +124,7 @@ aiohttp TestServer/TestClient 测试真实 HTTP、原生 RouteTableDef、重复�
 
 #### 本机前端预览
 
-本机启动 ComfyUI 前端时，统一使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。当前 ComfyUI 0.46.0 源码和 Python 环境位于系统临时目录下的 `astrophoto-http-host-v046-src/` 与 `astrophoto-http-host-v046-env/`；预览工作区的 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端开发启动时按上述流程启动或复用监听构建，等待构建成功后使用宿主。
+日常宿主的准备、启动和数据根设置见[开发宿主初始化与启动](#开发宿主初始化与启动)。以下流程用于需要独立工作区的隔离预览和宿主测试，执行前确认目标实例与数据根。隔离预览使用仓库下的 `.artifact/frontend-preview/` 工作区。复用其中的 `input/`、`output/`、`temp/`、`user/` 目录和下文指定的数据根。当前 ComfyUI 0.46.0 源码和 Python 环境位于系统临时目录下的 `astrophoto-http-host-v046-src/` 与 `astrophoto-http-host-v046-env/`；预览工作区的 `custom_nodes/ComfyUI_AstroPhoto` 指向本仓库。前端开发启动时按上述流程启动或复用监听构建，等待构建成功后使用宿主。
 
 验收时分别记录 ComfyUI CLI 和 Desktop 实机结果。CLI 用隔离 Data Root 和回环地址，可验证扩展路由、stdio 连通性和常用端口回退。Desktop 还需启动一个已加载 AstroPhoto 的本机安装实例，核对 Desktop 端口锁记录的 PID、实际监听端口和 MCP 候选地址，并在宿主重启后检查重新发现。只有 Comfy Cloud 配置时，保留 Desktop 本机项的未覆盖状态。
 
@@ -141,7 +171,7 @@ curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.
 curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/extensions/ComfyUI_AstroPhoto/main.js  # 检查扩展前端资源 HTTP 状态
 ```
 
-新预览可以用以下命令生成、验证和导入分场景测试数据。导入命令核对当前宿主的数据根，并拒绝已有同名记录。
+首页和扩展前端资源返回 HTTP 200 后，打开 AstroPhoto 侧栏触发开库。通过 `GET /astrophoto/v1/status` 确认 `storage.status` 为 `ready` 并核对返回的数据根，再生成、验证和导入分场景测试数据。导入命令拒绝已有同名记录。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/generate_library_test_assets.py .artifact/test-assets  # 生成测试素材及清单
@@ -149,7 +179,7 @@ curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.
 .\.venv\Scripts\python.exe scripts/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-managed-import --seed-equipment --execute  # 核对数据根并导入测试素材和设备
 ```
 
-首页返回 HTTP 200 即确认预览已启动。第二条请求确认 AstroPhoto 前端资源也返回 HTTP 200。进程 ID 只表明启动命令已创建进程，须等 HTTP 检查通过再报告就绪。
+进程 ID、首页 HTTP、扩展前端资源和数据目录状态分别证明进程已创建、Web 服务可用、构建产物已加载和素材库已就绪。记录本轮实际验证到的层级。
 
 #### 宿主回归验证
 
@@ -192,10 +222,6 @@ Vite 8、Vue 插件与 Tailwind 接法对齐 ComfyUI Frontend `v1.59.6`，保留
 
 开发验证从独立的 V1 Data Root 初始化。遇到开发期数据库，按[存储基线](../domains/storage.md#v1-数据与接口)切换到新的隔离位置。
 
-`ASTROPHOTO_HOME` 可设为绝对目录，默认 `~/.astrophoto/`。宿主在 V3 `on_load` 初始化存储。读取配置和查询状态只读。四目录首建使用隔离的空数据根，宿主启动后核对 `config/`、`database/assets.db`、`storage/Local/` 和 `runtime/locks/`。已存在的旧目录布局由开发者保留，四目录验证可另选空根。维护和迁移操作见[本地存储](../domains/storage.md)。
+`ASTROPHOTO_HOME` 可设为绝对目录，默认 `~/.astrophoto/`。宿主在 V3 `on_load` 注册路由。通过状态接口可观察数据目录未打开。使用隔离的空根打开侧栏，开库成功后核对 `config/`、`database/assets.db`、`storage/Local/` 和 `runtime/locks/`。保留已有目录，另选空根验证首次创建。维护和迁移操作见[本地存储](../domains/storage.md)。
 
 扩展侧的初始化测试入口为 `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` 和 `tests/integration/test_storage_init.py`。集成用例直接调用扩展的 HTTP 接口，MCP 工具清单由 MCP 包的测试独立核对。
-
-## Pi 自然语言只读联调
-
-在配置好 Pi 默认模型与本机 AstroPhoto MCP，并启动 8188 预览宿主后，从仓库根运行 `.venv\Scripts\python.exe benchmark\checks\pi_astrophoto.py`。脚本通过独立 stdio MCP 查询取得对照，再让 Pi 以自然语言查询设备、素材和项目；为本次运行使用独立的 Pi 项目 MCP 配置和直接暴露的三个发现入口。输出位于 `.artifact/pi-astrophoto-smoke/<运行编号>/`，包括可读对话、Pi 会话和事件、工具调用、对照结果及测试摘要。`review_required` 表示需人工核对回答与对照数据，不是验收通过。该脚本禁用 Skill 和普通内置工具；不验证 Skill 激活，也不验证写入操作。日志可能包含数据名称及本地路径，分享前需检查。

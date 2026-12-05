@@ -1,7 +1,7 @@
 import { defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { createTrain, fetchSelectable, fetchTrain, saveTrainDraft, type Device, type Draft, type Kind } from '../../../api/equipment';
+import { createTrain, fetchSelectable, fetchTrain, saveTrainDraft, type Device, type Draft, type Kind } from '../../equipment/api';
 import { ApiError } from '../../../api/client';
 import { useResource } from '../../../shared/useResource';
 import { ComfySingleSelect } from '../../../shared/ComfySingleSelect';

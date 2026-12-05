@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from sqlalchemy import select
 
 from astrophoto.api.routes import BASE, register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.models import AssetLocation
 from astrophoto.storage.manager import resolve_managed
@@ -436,11 +436,9 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
         async with library_client(tmp_path) as (client, storage):
             expected_workspace = storage.initial_workspace_id
             if external_workspace:
-                from astrophoto.api.storage import update_location_policy
-
                 expected_workspace = storage.workspaces.register(str(tmp_path / "external-workspace"), "External")["id"]
                 revision = (await request(client, "GET", "/storage", 200))["settings_revision"]
-                update_location_policy(storage, None, None, {
+                await request(client, "PUT", "/storage/location-policy", 200, {
                     "expected_revision": revision, "order": [expected_workspace, storage.initial_workspace_id],
                     "quotas": {},
                 })
@@ -763,7 +761,7 @@ def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
 def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
     from sqlalchemy import event, func, insert
 
-    from astrophoto.assets.managed_writes import remove_collection
+    from astrophoto.assets.library.managed_writes import remove_collection
     from astrophoto.assets.catalog.writes import touch_dates
     from astrophoto.core.errors import StorageError
     from astrophoto.database.catalog_models import Subframe, SubframeCollection
@@ -1015,6 +1013,59 @@ async def wait_import(client, operation_id):
             return status["receipt"]
         await asyncio.sleep(0.025)
     raise AssertionError(status)
+
+
+def test_path_and_browser_upload_share_binding_and_capture_defaults(tmp_path):
+    async def exercise():
+        path = tmp_path / "frame.fit"
+        path.write_bytes(b"data")
+        async with library_client(tmp_path) as (client, storage):
+            filter_row = await request(client, "POST", "/equipment", 201, {
+                "equipment_type": "filter", "name": "Hα", "product_name": "Ha",
+            })
+            train = await request(client, "POST", "/optical-trains", 201, {
+                "name": "My train", "filter_ids": [filter_row["id"]],
+            })
+            start = await request(client, "POST", "/library/catalog-import", 202, {
+                "sources": [str(path)],
+                "catalog": {"kind": "subframe_collection", "name": "Host path",
+                            "equipment_group": "my TRAIN", "filter_name": "hΑ"},
+            }, AGENT)
+            operation_id = start["operation_id"]
+            receipt = await wait_import(client, operation_id)
+            agent_status = await request(client, "GET", f"/library/catalog-import/{start['task']}", 200, headers=AGENT)
+            browser_status = await request(client, "GET", f"/assets/imports/{operation_id}", 200)
+            assert agent_status["status"] == browser_status["status"] == "completed"
+            assert agent_status["receipt"] == browser_status["receipt"]
+            host_group = await request(client, "GET", f"/catalog/subframe_collection/{receipt['catalog_id']}", 200)
+
+            settings = await request(client, "GET", "/storage", 200)
+            endpoint = "/library/direct-imports"
+            manifest = {
+                "files": [{"name": "frame.fit", "size_bytes": 4}], "settings_revision": settings["settings_revision"],
+                "catalog": {"kind": "subframe_collection", "name": "Browser upload", "equipment_train_id": train["id"],
+                            "filter_id": filter_row["id"], "filter_state": "selected"},
+            }
+            preview = await request(client, "POST", endpoint + "/preview", 200, manifest)
+            upload = await request(client, "POST", endpoint, 201, {
+                "preview_id": preview["preview_id"], "idempotency_key": str(uuid4()),
+            })
+            entry_id = upload["entries"][0]["id"]
+            response = await client.put(BASE + f"{endpoint}/{upload['id']}/files/{entry_id}", headers=BROWSER, data=b"data")
+            assert response.status == 200, await response.text()
+            browser_group = await request(client, "GET", f"/catalog/subframe_collection/{upload['group_id']}", 200)
+            expected = {"binning": "1", "equipment_train_id": train["id"],
+                        "filter_id": filter_row["id"], "filter_state": "selected"}
+            for group in (host_group, browser_group):
+                assert {key: group[key] for key in expected} == expected
+            assert storage.assets.resolve_asset(entry_id).read_bytes() == path.read_bytes()
+
+            cleared = await request(client, "PATCH", f"/catalog/subframe_collection/{host_group['id']}", 200,
+                                    {"filter_name": None, "binning": None})
+            assert cleared["filter_id"] is None and cleared["filter_state"] == "unknown"
+            assert cleared["binning"] is None and cleared["equipment_train_id"] == train["id"]
+
+    asyncio.run(exercise())
 
 
 def test_retired_library_routes_and_import_fields_cannot_write(tmp_path):
@@ -1375,7 +1426,7 @@ def test_calibration_master_can_change_purpose(tmp_path):
 
 def test_catalog_domain_update_converts_master_without_http_request(tmp_path):
     from astrophoto.assets.catalog.service import update_resource
-    from astrophoto.assets.managed_rename import catalog_edit
+    from astrophoto.assets.library.managed_rename import catalog_edit
 
     source = tmp_path / "dark.fit"
     source.write_bytes(b"master")
@@ -1687,6 +1738,8 @@ def test_path_import_binding_failure_is_retained_in_task_receipt(tmp_path, monke
             operations = await request(client, "GET", "/storage/operations", 200)
             task = next(item for item in operations["operations"] if item["receipt"].get("binding_error"))
             assert task["phase"] == "completed" and task["receipt"]["binding_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
+            detail = await request(client, "GET", f"/assets/imports/{task['operation_id']}", 200)
+            assert task["status"] == detail["status"] == "partial"
             group = await request(client, "GET", "/catalog/subframe_collection/" + receipt["collection_id"], 200)
             assert len(group["subframes"]) == 1 and not group["master_ids"]
             assert light.read_bytes() == b"light"

@@ -1,50 +1,14 @@
-"""Resolve and inspect FITS files without rewriting their pixels."""
+"""Inspect FITS files without rewriting their pixels."""
 
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from uuid import UUID
-
-from sqlalchemy import func, select
 
 from ..core.config import DEFAULT_PREVIEW_LONGEST_EDGE
 from ..core.errors import StorageError
-from ..database.models import Asset
 from ..storage.manager import fingerprint, source_stat
 
 SUFFIXES = frozenset({".fit", ".fits", ".fts"})
-
-
-def resolve_input(runtime, value):
-    """Resolve an asset ID or an absolute local FITS path."""
-    if not isinstance(value, str) or not value:
-        raise StorageError("FITS_INVALID")
-    try:
-        asset_id = str(UUID(value))
-    except ValueError:
-        asset_id = None
-    if asset_id == value:
-        return asset_id, runtime.assets.resolve_asset(asset_id)
-    return resolve_fits_path(runtime, value)
-
-
-def resolve_result(runtime, result_id):
-    """Resolve a registered formal output."""
-    return runtime.library.resolve_output(result_id)
-
-
-def resolve_fits_path(runtime, value):
-    """Resolve a local file path and identify it for run and preview receipts."""
-    if not isinstance(value, str) or not value:
-        raise StorageError("FITS_INVALID")
-    try:
-        return runtime.assets.resolve_registered_path(value)
-    except StorageError as exc:
-        if exc.code != "ASSET_NOT_FOUND":
-            raise
-    path = Path(value)
-    source_stat(path)
-    return str(path), path
 
 
 @dataclass(frozen=True)
@@ -63,16 +27,6 @@ class FitsInfo:
     @property
     def scratch_bytes(self) -> int:
         return self.revision[0] + self.width * self.height * self.channels * 8 + 2**20
-
-
-def frame_assets(runtime, after=""):
-    name = func.lower(Asset.name)
-    with runtime.db.session() as session:
-        rows = session.execute(select(Asset.id, Asset.name).where(
-            Asset.id > after, (name.endswith(".fit") | name.endswith(".fits") | name.endswith(".fts"))
-        ).order_by(Asset.id).limit(101)).all()
-    return {"assets": [{"id": row.id, "name": row.name} for row in rows[:100]],
-            "next": rows[99].id if len(rows) > 100 else None}
 
 
 def image_hdu(hdus):
@@ -94,7 +48,8 @@ def scaling_value(header, key, default):
     return value if math.isfinite(value) else 0.0
 
 
-def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LONGEST_EDGE):
+def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LONGEST_EDGE,
+                 compress_level=6, resize_factor=None):
     try:
         from astropy.io import fits
     except ImportError as exc:
@@ -123,7 +78,8 @@ def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LO
             pattern = str(header.get("BAYERPAT", "")).strip().upper()
             period = 2 if pattern in {"RGGB", "BGGR", "GBRG", "GRBG"} else 6 if len(pattern) == 36 else 1
             info = FitsInfo(tuple(initial), width, height, channels, bitpix, metadata, coordinate_keys, period)
-            png = render_png(data, header, longest_edge) if thumbnail else None
+            png = render_png(data, header, longest_edge, compress_level=compress_level,
+                             resize_factor=resize_factor) if thumbnail else None
             del data
     except StorageError:
         raise
@@ -134,14 +90,17 @@ def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LO
     return info, png
 
 
-def preview_dimensions(width: int, height: int, longest_edge: int) -> tuple[int, int]:
+def preview_dimensions(width: int, height: int, longest_edge: int, *, resize_factor=None) -> tuple[int, int]:
+    if resize_factor is not None:
+        return max(1, round(width / resize_factor)), max(1, round(height / resize_factor))
     original_edge = max(width, height)
     if longest_edge == 0 or original_edge <= longest_edge:
         return width, height
     return max(1, round(width * longest_edge / original_edge)), max(1, round(height * longest_edge / original_edge))
 
 
-def render_png(data, header, longest_edge, *, region=None):
+def render_png(data, header, longest_edge, *, region=None, checkpoint=None, on_invalid=None,
+               channel_executor=None, compress_level=6, resize_factor=None):
     """Linear display proxy only. The source and Siril output retain their FITS representation."""
     import numpy as np
     from PIL import Image
@@ -151,29 +110,65 @@ def render_png(data, header, longest_edge, *, region=None):
         x, y, width, height = region
         start = y if ordering == "TOP-DOWN" else data.shape[-2] - y - height
         data = data[..., start:start + height, x:x + width]
-    display = np.empty(data.shape, dtype=np.uint8)
+    height, width = data.shape[-2:]
+    rgb = data.ndim == 3
+    top_down = ordering == "TOP-DOWN"
+    size = preview_dimensions(width, height, longest_edge, resize_factor=resize_factor)
     scale = scaling_value(header, "BSCALE", 1)
     zero = scaling_value(header, "BZERO", 0)
     divisor = (1 << header["BITPIX"]) - 1 if header["BITPIX"] > 0 else 1
-    for row in range(0, data.shape[-2], 64):
-        rows = (..., slice(row, row + 64), slice(None))
-        pixels = data[rows].astype(np.float64)
-        with np.errstate(invalid="ignore", over="ignore"):
-            pixels *= scale
-            pixels += zero
-        np.nan_to_num(pixels, copy=False, nan=0, posinf=0, neginf=0)
-        pixels /= divisor
-        display[rows] = np.rint(np.clip(pixels, 0, 1) * 255)
-    if ordering != "TOP-DOWN":
-        display = display[..., ::-1, :]
-    if display.ndim == 3:
-        display = np.moveaxis(display, 0, -1)
+
+    def render_channels(channels):
+        interleaved = channels.ndim == 3
+        shape = (height, width, channels.shape[0]) if interleaved else (height, width)
+        display = np.empty(shape, dtype=np.uint8)
+        for start in range(0, height, 32):
+            if checkpoint is not None:
+                checkpoint()
+            end = min(start + 32, height)
+            pixels = channels[..., start:end, :].astype(np.float64)
+            with np.errstate(invalid="ignore", over="ignore"):
+                if scale != 1:
+                    pixels *= scale
+                if zero != 0:
+                    pixels += zero
+            invalid = ~np.isfinite(pixels)
+            if invalid.any():
+                if on_invalid is not None:
+                    on_invalid()
+                pixels[invalid] = 0
+            if divisor != 1:
+                pixels /= divisor
+            np.clip(pixels, 0, 1, out=pixels)
+            pixels *= 255
+            np.rint(pixels, out=pixels)
+            if not top_down:
+                pixels = pixels[..., ::-1, :]
+            rows = display[start:end] if top_down else display[height - end:height - start]
+            rows[...] = np.moveaxis(pixels, 0, -1) if interleaved else pixels
+        image = Image.fromarray(display)
+        return image if image.size == size else image.resize(size, Image.Resampling.BILINEAR)
+
+    if channel_executor is not None and rgb and (width, height) != size:
+        from concurrent.futures import wait
+
+        # Resize in Pillow before interleaving RGB. Finish all reads before the caller can
+        # close or repair the mapped FITS, including when a channel detects invalid pixels.
+        tasks = [channel_executor.submit(render_channels, plane) for plane in data]
+        wait(tasks)
+        planes = []
+        try:
+            while tasks:
+                # Retaining a failed future in this frame would form a traceback
+                # cycle that keeps the file mapping open on Windows.
+                planes.append(tasks.pop().result())
+        finally:
+            tasks.clear()
+        image = Image.merge("RGB", planes[::-1])
+    else:
+        image = render_channels(data)
     stream = BytesIO()
-    image = Image.fromarray(display)
-    size = preview_dimensions(*image.size, longest_edge)
-    if image.size != size:
-        image = image.resize(size, Image.Resampling.BILINEAR)
-    image.save(stream, "PNG")
+    image.save(stream, "PNG", compress_level=compress_level)
     return stream.getvalue()
 
 

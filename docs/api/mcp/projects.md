@@ -8,7 +8,7 @@ Search unique project names and paginate the sorted results.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 122 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 19 行）。
 
 [隔离调用与结果核对](examples.md#project-list)
 
@@ -67,7 +67,7 @@ Read a folder's children or paginated descendants, or one asset reference, by lo
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 140 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 37 行）。
 
 [隔离调用与结果核对](examples.md#project-get)
 
@@ -131,7 +131,7 @@ Create an empty project with a unique name.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 191 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 88 行）。
 
 [隔离调用与结果核对](examples.md#project-create)
 
@@ -185,7 +185,7 @@ new_name changes the project name. Returns changed and cleared visible fields.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 205 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 102 行）。
 
 [隔离调用与结果核对](examples.md#project-update)
 
@@ -242,7 +242,7 @@ Remove a project and its references; catalog assets and source files are preserv
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 229 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 126 行）。
 
 [隔离调用与结果核对](examples.md#project-delete)
 
@@ -284,7 +284,7 @@ Existing folders are retained; a conflict rolls back the batch.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 235 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 132 行）。
 
 [隔离调用与结果核对](examples.md#project-create-folders)
 
@@ -337,7 +337,7 @@ alias changes only the project reference, not the library asset or file.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 256 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 153 行）。
 
 [隔离调用与结果核对](examples.md#project-add-assets)
 
@@ -420,7 +420,7 @@ specify its new name or destination logical folder, not a host disk path.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 301 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 198 行）。
 
 [隔离调用与结果核对](examples.md#project-update-node)
 
@@ -492,7 +492,7 @@ Remove a logical folder and descendants, or one asset reference. Library records
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 339 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 236 行）。
 
 [隔离调用与结果核对](examples.md#project-remove-node)
 
@@ -537,7 +537,7 @@ Preview descendant folder and reference counts. Removal requires no confirmation
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 347 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/projects.py)（第 244 行）。
 
 [隔离调用与结果核对](examples.md#project-impact)
 

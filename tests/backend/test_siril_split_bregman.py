@@ -9,7 +9,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import processing, split_bregman as sb
+from extension.siril import processing
+from extension.siril.nodes import split_bregman as sb
 from extension.siril._dependencies import errors
 
 

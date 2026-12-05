@@ -1,6 +1,6 @@
 import pytest
 
-from extension.siril import linear_matching as matching
+from extension.siril.nodes import linear_matching as matching
 
 
 def test_reference_command_uses_quoted_path_and_validates_range():

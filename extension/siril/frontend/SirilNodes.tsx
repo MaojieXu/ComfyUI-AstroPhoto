@@ -1,5 +1,5 @@
 import { notifyHost } from '../../../frontend/src/host/notify';
-import { computed, defineComponent, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineComponent, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ComfyApp } from '../../../frontend/src/host/comfy';
 import type { FrontendBundle } from '../../../frontend/src/bundles/types';
@@ -8,13 +8,14 @@ import { normalizeLocale } from '../../../frontend/src/i18n';
 import { watchLocale } from '../../../frontend/src/host/locale';
 import { attachNodeResultScope } from '../../../frontend/src/host/nodeResultScope';
 import { mountSingleImagePreview } from './SingleImagePreview';
+import { mountCommonNodePreview } from './CommonNodePreview';
 import { sirilOptionLabel } from './optionLabels';
 import { previewFields, updateNodeParameters, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
 import { cropRegionWidget } from './CropRegion';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { displayError, isRecord, requestJson } from '../../../frontend/src/api/client';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
-import { canvasPreviewWidth, previewResolutionEvents } from '../../../frontend/src/api/previewSettings';
+import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
 import { useStorageAction } from '../../../frontend/src/features/storage/useStorageAction';
 import {
     collectFormalOutput,
@@ -26,6 +27,7 @@ import {
     type Preview,
 } from './api';
 import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
+import { usePreviewFactor } from './previewFactor';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
 import { Button, Input, Switch } from '../../../frontend/src/shared/designSystem';
 
@@ -36,6 +38,14 @@ const executionResults = new WeakMap<Node, Formal>();
 const formalOutputs = new WeakMap<Node, string[]>();
 const descriptors = new WeakMap<Node, SirilCommand>();
 const currentScopes = new WeakMap<Node, string>();
+const previewActions = new WeakMap<Node, () => void>();
+const pendingPreviewActions = new WeakSet<Node>();
+export function requestSirilPreview(node: Node) {
+    if (node.comfyClass !== 'AstroPhotoSirilAutoStretch') return;
+    const run = previewActions.get(node);
+    if (run) run();
+    else pendingPreviewActions.add(node);
+}
 export function updateBadPixelOutputLabels(node: Node, locale: 'zh' | 'en') {
     const single = !!node.getInputLink(0);
     const batch = !!node.getInputLink(1);
@@ -140,9 +150,9 @@ export function inspectSirilInput(node: Node) {
         supported: node.comfyClass === 'AstroPhotoSirilAutoStretch' };
 }
 
-function release(preview?: Preview) {
-    if (preview?.before) URL.revokeObjectURL(preview.before);
-    if (preview?.after) URL.revokeObjectURL(preview.after);
+function release(preview?: Preview, keep?: Preview) {
+    if (preview?.before && preview.before !== keep?.before) URL.revokeObjectURL(preview.before);
+    if (preview?.after && preview.after !== keep?.after) URL.revokeObjectURL(preview.after);
 }
 
 type PreviewProps = { node: Node; command: SirilCommand; execution: EventTarget; canvas: () => ComfyApp['canvas'] };
@@ -153,9 +163,11 @@ const SirilPreview = defineComponent(
         const defaults = Object.fromEntries(command.parameters.map(parameter => [parameter.name, parameter.default]));
         const reset = command.parameters.length ? () => updateParameters(defaults) : undefined;
         const owner = currentScopes.get(node) ?? previewOwner();
-        const expanded = ref(true);
+        const expanded = ref(command.id !== 'autostretch');
+        const resolutionSetting = usePreviewFactor(node, canvas);
         const inspector = ref(false);
         const refresh = ref(0);
+        const manualPreview = command.id === 'autostretch';
         const initialParameters = values(node, command);
         const data = shallowRef({
             asset: '',
@@ -165,7 +177,20 @@ const SirilPreview = defineComponent(
         });
         const preview = shallowRef<Preview>();
         const retained = shallowRef<{ asset: string; result: Preview }>();
-        onUnmounted(() => release(retained.value?.result));
+        const provisional = shallowRef<{ asset: string; result: Preview }>();
+        let recent: { asset: string; result: Preview } | undefined;
+        const clearProvisional = (keep?: Preview) => {
+            release(provisional.value?.result, keep);
+            provisional.value = undefined;
+        };
+        const clearImages = () => {
+            clearProvisional();
+            release(retained.value?.result);
+            release(recent?.result);
+            retained.value = undefined;
+            recent = undefined;
+        };
+        onUnmounted(clearImages);
         watch(() => preview.value?.error, code => {
             if (code && code !== 'INVALID_SIRIL_PARAMETERS') notifyHost('error', t('siril.states.' + code, t('errors.unknown')));
         });
@@ -180,41 +205,34 @@ const SirilPreview = defineComponent(
             refresh.value += 1;
         };
 
+        const scan = () => {
+            // nodeCreated can run before LiteGraph attaches a new node to a graph.
+            if (!node.graph) return;
+            const asset = sourceId(node);
+            outputs.value = manualPreview ? undefined : formalOutputs.get(node);
+            const parameters = values(node, command);
+            const key = parameters ? parameterKey(command, parameters) : null;
+            const result = executionResults.get(node);
+            const monoSource = frameInfo.value?.asset === asset && frameInfo.value?.channels === 1;
+            const formalKey = monoSource && parameters ? parameterKey(command, parameters, true) : key;
+            const formal = !manualPreview && asset && key !== null && (result?.key === key || result?.key === formalKey) &&
+                (result.receiptSource === asset || result.observedSource === asset)
+                ? result.asset
+                : '';
+            const connected = node.isInputConnected(0);
+            const previous = data.value;
+            if (previous.asset !== asset || previous.key !== key || previous.formal !== formal || previous.connected !== connected) {
+                data.value = { asset, key, formal, connected };
+            }
+        };
         watch(
             () => props.node,
             (_, __, onCleanup) => {
-                const scan = () => {
-                    // nodeCreated can run before LiteGraph attaches a new node to a graph.
-                    if (!node.graph) return;
-                    const asset = sourceId(node);
-                    outputs.value = command.id === 'autostretch' ? undefined : formalOutputs.get(node);
-                    const parameters = values(node, command);
-                    const key = parameters ? parameterKey(command, parameters) : null;
-                    const result = executionResults.get(node);
-                    const monoSource = frameInfo.value?.asset === asset && frameInfo.value?.channels === 1;
-                    const formalKey = monoSource && parameters ? parameterKey(command, parameters, true) : key;
-                    const formal = command.id !== 'autostretch' && asset && key !== null && (result?.key === key || result?.key === formalKey) &&
-                        (result.receiptSource === asset || result.observedSource === asset)
-                        ? result.asset
-                        : '';
-                    const connected = node.isInputConnected(0);
-                    const previous = data.value;
-                    if (
-                        previous.asset !== asset ||
-                        previous.key !== key ||
-                        previous.formal !== formal ||
-                        previous.connected !== connected
-                    ) {
-                        data.value = { asset, key, formal, connected };
-                    }
-                };
                 const timer = window.setInterval(scan, 200);
-                previewResolutionEvents.addEventListener('change', reload);
                 execution.addEventListener('changed', scan);
                 scan();
                 onCleanup(() => {
                     clearInterval(timer);
-                    previewResolutionEvents.removeEventListener('change', reload);
                     execution.removeEventListener('changed', scan);
                 });
             },
@@ -223,19 +241,31 @@ const SirilPreview = defineComponent(
 
         const requestKey = computed(() => {
             const { asset, key, formal } = data.value;
-            return JSON.stringify([asset, key, formal, refresh.value]);
+            return JSON.stringify([asset, key, formal, refresh.value, resolutionSetting.factor.value]);
         });
+        const runPreview = () => {
+            scan();
+            if (!data.value.asset || data.value.key === null) return;
+            if (manualPreview) expanded.value = true;
+            reload();
+        };
+        if (manualPreview) {
+            previewActions.set(node, runPreview);
+            if (pendingPreviewActions.delete(node)) void nextTick(() => {
+                if (previewActions.get(node) === runPreview) runPreview();
+            });
+            onUnmounted(() => {
+                if (previewActions.get(node) === runPreview) previewActions.delete(node);
+            });
+        }
         const shown = computed(() => (previewKey.value === requestKey.value ? preview.value : undefined));
         watch(
-            requestKey,
-            (nextKey, _, onCleanup) => {
+            [requestKey, () => !manualPreview || expanded.value || inspector.value],
+            ([nextKey, active], _, onCleanup) => {
                 const { asset, key, formal } = data.value;
-                if (retained.value && retained.value.asset !== asset) {
-                    release(retained.value.result);
-                    retained.value = undefined;
-                }
+                if (!manualPreview && retained.value && retained.value.asset !== asset) clearImages();
                 preview.value = undefined;
-                pending.value = Boolean(asset);
+                pending.value = false;
                 if (key === null) {
                     pending.value = false;
                     preview.value = { state: 'failed', error: 'INVALID_SIRIL_PARAMETERS' };
@@ -243,19 +273,36 @@ const SirilPreview = defineComponent(
                     return;
                 }
                 if (!asset) return;
+                if (!active) return;
+                pending.value = true;
                 const controller = new AbortController();
-                const timer = window.setTimeout(() => {
+                let earlyResult: Preview | undefined;
+                const submit = () => {
                     void renderCandidate(
                         command.id,
                         asset,
                         owner,
                         JSON.parse(key) as SirilParameters,
                         controller.signal,
+                        resolutionSetting.factor.value,
                         formal || undefined,
+                        false,
+                        manualPreview ? id => [retained.value, recent].find(entry =>
+                            entry?.asset === asset && entry.result.jobId === id)?.result : undefined,
+                        manualPreview ? result => {
+                            clearProvisional();
+                            earlyResult = result;
+                            provisional.value = { asset, result };
+                            preview.value = result;
+                            previewKey.value = nextKey;
+                            pending.value = false;
+                        } : undefined,
                     ).then(
                         (result) => {
                             if (controller.signal.aborted) {
-                                release(result);
+                                if (result !== retained.value?.result && result !== recent?.result) {
+                                    release(result, provisional.value?.result);
+                                }
                                 return;
                             }
                             const receipt = executionResults.get(node);
@@ -280,11 +327,17 @@ const SirilPreview = defineComponent(
                                 }
                             }
                             if (result.state === 'ready' && result.after) {
-                                const previous = retained.value?.result;
-                                retained.value = { asset, result };
-                                if (previous) release(previous);
+                                clearProvisional(result);
+                                const previous = retained.value;
+                                if (previous?.result !== result) {
+                                    if (recent?.result !== result) release(recent?.result);
+                                    recent = manualPreview ? previous : undefined;
+                                    if (!manualPreview) release(previous?.result);
+                                    retained.value = { asset, result };
+                                }
                             } else {
-                                release(result);
+                                release(result, provisional.value?.result);
+                                if (earlyResult && provisional.value?.result === earlyResult) clearProvisional();
                             }
                             preview.value = result;
                             previewKey.value = nextKey;
@@ -293,6 +346,7 @@ const SirilPreview = defineComponent(
                         },
                         (error) => {
                             if (controller.signal.aborted) return;
+                            if (earlyResult && provisional.value?.result === earlyResult) clearProvisional();
                             preview.value = {
                                 state: 'failed',
                                 error: displayError(error).code,
@@ -301,9 +355,11 @@ const SirilPreview = defineComponent(
                             pending.value = false;
                         },
                     );
-                }, 400);
+                };
+                const timer = manualPreview ? window.setTimeout(submit, 150) : undefined;
+                if (!manualPreview) submit();
                 onCleanup(() => {
-                    clearTimeout(timer);
+                    if (timer !== undefined) clearTimeout(timer);
                     controller.abort();
                 });
             },
@@ -351,6 +407,7 @@ const SirilPreview = defineComponent(
 
         function updateParameters(changes: Partial<SirilParameters>) {
             updateNodeParameters(node, canvas(), changes);
+            if (manualPreview) scan();
         }
 
         function addToAssets(id: string) {
@@ -364,13 +421,19 @@ const SirilPreview = defineComponent(
             const { asset, key, connected } = data.value;
             const receipts = outputs.value ?? [];
             const result = shown.value;
-            const display = retained.value?.asset === asset ? retained.value.result : undefined;
+            const display = result?.after ? result
+                : provisional.value?.result ?? retained.value?.result;
+            const resolution = display?.inputFactor && display.width && display.height
+                ? `${t(previewFactorLabels[display.inputFactor])} · ${display.width} × ${display.height}`
+                : undefined;
             const status = key === null
                 ? t('siril.states.INVALID_SIRIL_PARAMETERS')
                 : !asset
                 ? t(connected ? 'siril.upstream' : 'siril.noInput')
-                : pending.value || !result
+                : pending.value
                   ? t('siril.rendering')
+                  : !result
+                    ? t(manualPreview ? 'siril.previewRequired' : 'siril.rendering')
                   : result.error
                     ? t('siril.states.' + result.error, t('errors.unknown'))
                     : t(command.id === 'autostretch' ? 'siril.current' : result.formal ? 'siril.formal' : 'siril.candidate');
@@ -379,14 +442,20 @@ const SirilPreview = defineComponent(
                 <>
                     <NodePreview
                         expanded={expanded.value}
+                        factor={resolutionSetting.factor.value}
+                        factorDisabled={!!(canvas()?.read_only || canvas()?.selectOnly)}
+                        onFactorChange={resolutionSetting.change}
                         images={display ?? result}
                         status={status}
                         imageClassName="ap-siril-main"
-                        badge={result && !result.error ? status : undefined}
+                        badge={pending.value && resolution ? `${status} · ${resolution}` : resolution ?? (result && !result.error ? status : manualPreview && display && !result && !pending.value
+                            ? t('siril.previewPending') : undefined)}
                         onToggle={() => {
+                            if (!expanded.value) scan();
                             expanded.value = !expanded.value;
                         }}
                         onCompare={() => {
+                            scan();
                             inspector.value = true;
                         }}
                         onReset={reset}
@@ -394,7 +463,8 @@ const SirilPreview = defineComponent(
                     {inspector.value && (
                         <Inspector
                             preview={display ?? result}
-                            status={pending.value || result?.error ? status : undefined}
+                            details={resolution ? [{ label: t('environment.previewResolution'), value: resolution }] : undefined}
+                            status={pending.value || result?.error || (manualPreview && !result) ? status : undefined}
                             title={node.title || command.title}
                             description={locale.value === 'zh' ? command.description_zh ?? command.description : command.description}
                             onReset={reset}
@@ -764,7 +834,7 @@ function mountExtractionControls(host: ComfyApp, node: Node) {
 function mountBackgroundControls(host: ComfyApp, node: Node) {
     let locale: 'zh' | 'en' = 'en';
     const refresh = () => {
-        const single = !!node.getInputLink(0), batch = !!node.getInputLink(1);
+        const single = !!node.graph && !!node.getInputLink(0), batch = !!node.graph && !!node.getInputLink(1);
         const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
         const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
         const inputs = locale === 'zh' ? ['待提取 · 文件路径', '待提取 · 文件夹路径'] : ['To extract · File path', 'To extract · Folder path'];
@@ -1106,12 +1176,15 @@ export function registerSirilNodes(host: ComfyApp, bundles: readonly FrontendBun
     };
     host.registerExtension({
         name: 'AstroPhoto.Siril',
-        getCustomWidgets: () => ({ ASTRO_CROP_RECT: cropRegionWidget(host, node => currentScopes.get(node)) }),
+        getCustomWidgets: () => ({ ASTRO_CROP_RECT: cropRegionWidget(host, previewOwner) }),
         beforeRegisterNodeDef(_type, definition) {
             if (singleImagePreviews[definition.name]) singleImageFields.set(definition.name, previewFields(definition));
         },
         async nodeCreated(node) {
             const id = node.comfyClass;
+            if (['AstroPhotoFileSource', 'AstroPhotoFolderSource', 'AstroPhotoAggregate', 'AstroPhotoExtractFiles', 'AstroPhotoCollectResult'].includes(id ?? '')) {
+                mountCommonNodePreview(host, node);
+            }
             if (!id?.startsWith('AstroPhotoSiril')) return;
             const combos = (node.widgets ?? []).filter(widget => widget.type === 'combo');
             if (combos.length) {

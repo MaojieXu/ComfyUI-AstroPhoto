@@ -9,7 +9,7 @@ vi.mock('../../../extension/siril/frontend/api', () => ({
   getSiril: mocks.get, discoverSiril: mocks.discover, saveSiril: mocks.save, clearSiril: mocks.clear,
   setSirilEnabled: mocks.enable,
 }));
-vi.mock('../../src/api/nativePicker', () => ({ nativePicker: mocks.picker }));
+vi.mock('../../src/features/storage/nativePicker', () => ({ nativePicker: mocks.picker }));
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { siril: en,
   software: { noCandidates: 'No candidates' }, actions: { refresh: 'Refresh' }, states: { loading: 'Loading' } } } });
 const unconfigured = { os: 'Windows', target_version: '1.4.5', state: 'SIRIL_NOT_CONFIGURED', enabled: false };

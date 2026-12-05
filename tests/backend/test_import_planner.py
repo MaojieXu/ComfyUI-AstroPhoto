@@ -4,20 +4,21 @@ from types import SimpleNamespace
 
 import pytest
 
+from astrophoto.assets.library import managed_paths
 from astrophoto.core.errors import StorageError
 from astrophoto.storage import import_planner as planner
 
 
 def test_managed_name_only_converts_expected_validation_error(monkeypatch):
     with pytest.raises(StorageError) as invalid:
-        planner.managed_relative_key('bad/name', {}, 'name')
+        managed_paths.managed_relative_key('bad/name', {}, 'name')
     assert invalid.value.code == 'INVALID_MANAGED_NAME'
 
     def fail(_name):
         raise StorageError('INTERNAL_STORAGE_ERROR')
-    monkeypatch.setattr(planner, 'validate_import_filename', fail)
+    monkeypatch.setattr(managed_paths, 'validate_import_filename', fail)
     with pytest.raises(StorageError) as unexpected:
-        planner.managed_relative_key('file.fit', {}, 'name')
+        managed_paths.managed_relative_key('file.fit', {}, 'name')
     assert unexpected.value.code == 'INTERNAL_STORAGE_ERROR'
 
 
@@ -112,9 +113,9 @@ def test_separate_jobs_share_physical_device_locks(monkeypatch):
     ({"role": "processed"}, "images"),
 ])
 def test_managed_paths_preserve_source_and_catalog_names(attrs, category):
-    assert planner.managed_relative_key("frame.fit", attrs, "M31") == f"objects/{category}/M31/frame.fit"
+    assert managed_paths.managed_relative_key("frame.fit", attrs, "M31") == f"objects/{category}/M31/frame.fit"
     with pytest.raises(StorageError, match="INVALID_MANAGED_NAME"):
-        planner.managed_relative_key("frame.fit", attrs, "NUL")
+        managed_paths.managed_relative_key("frame.fit", attrs, "NUL")
 
 
 def test_path_limit_rejects_overflow_without_rewriting_file(tmp_path, monkeypatch):

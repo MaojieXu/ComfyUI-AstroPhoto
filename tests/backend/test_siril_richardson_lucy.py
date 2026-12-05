@@ -7,7 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, richardson_lucy as rl
+from extension.siril import batch
+from extension.siril.nodes import richardson_lucy as rl
 
 
 def test_command_modes_and_inactive_values():
@@ -40,7 +41,7 @@ def test_batch_retries_load_actual_first_frame_and_keep_psf_snapshot(tmp_path, m
     fits.writeto(source_psf, np.ones((3, 3), dtype=np.float32))
     original_bytes = source_psf.read_bytes()
     runtime = SimpleNamespace(root=tmp_path, node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(rl.fits, "resolve_input", lambda _runtime, path: (None, __import__("pathlib").Path(path)))
+    monkeypatch.setattr(rl.locations, "resolve_input", lambda _runtime, path: (None, __import__("pathlib").Path(path)))
     monkeypatch.setattr(batch, "script_target", lambda *_: ("siril", lambda: None))
     calls = []
     def run(_cli, staged, _work, commands, _checkpoint, **_options):
@@ -86,7 +87,7 @@ def test_real_siril_explicit_psf_sizes_match_same_session_reference(tmp_path, mo
     source = tmp_path / "image.fit"
     fits.writeto(source, data)
     runtime = SimpleNamespace(root=tmp_path, node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(rl.fits, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(rl.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(rl, "script_target", lambda *_: (cli, lambda: None))
     monkeypatch.setattr(batch, "script_target", lambda *_: (cli, lambda: None))
     frames = tmp_path / "frames"
@@ -121,7 +122,7 @@ def test_real_siril_explicit_psf_sizes_match_same_session_reference(tmp_path, mo
 def test_real_siril_managed_timeout_releases_work_directory(tmp_path):
     from pathlib import Path
     from extension.siril.processing import run_script
-    from extension.siril.software import SirilTemporaryDirectory
+    from extension.siril.cli import SirilTemporaryDirectory
 
     cli = Path("C:/Program Files/Siril/bin/siril-cli.exe")
     if not cli.is_file():
@@ -142,7 +143,7 @@ def test_real_siril_managed_cancellation_releases_work_directory(tmp_path):
     import time
     from pathlib import Path
     from extension.siril.processing import run_script
-    from extension.siril.software import SirilTemporaryDirectory
+    from extension.siril.cli import SirilTemporaryDirectory
 
     cli = Path("C:/Program Files/Siril/bin/siril-cli.exe")
     if not cli.is_file():

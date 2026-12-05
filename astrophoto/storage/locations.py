@@ -12,8 +12,9 @@ from filelock import FileLock, Timeout
 from sqlalchemy import literal_column, or_, select
 from sqlalchemy.orm import aliased
 
-from ..core.config import load_storage_settings, read_json, write_json_atomically, write_storage_settings
+from ..core.config import read_json, write_json_atomically
 from ..core.errors import StorageError
+from .config import load_storage_settings, write_storage_settings
 from ..database.library_models import FormalOutput, LibraryRecord
 from ..database.models import Asset, AssetLocation, StorageLocation, StorageOperation
 from .initializer import DEFAULT_CACHE, WORKSPACE_MARKER, acquire_bootstrap_lock, claim_directory, marker_matches
@@ -23,17 +24,19 @@ TERMINAL = ("completed", "failed", "cancelled")
 WORKSPACE_DIRS = ("objects", "outputs", ".staging")
 
 
-def check_idle_direct_imports(session, workspace_ids=None):
-    """Protect only durable direct writes here. Active writers also hold workspace leases."""
+def check_idle_workspace_writes(session, workspace_ids=None):
+    """Keep locations fixed until pending direct writes and result intake can recover."""
     job = aliased(LibraryRecord)
     entry = aliased(LibraryRecord)
     pending = select(entry.id).join(job, job.id == entry.data["job_id"].as_string()).where(
         job.kind == "direct_import", job.data["phase"].as_string() == "importing",
         entry.kind == "direct_import_entry", entry.data["writing"].as_boolean().is_(True),
     )
+    intake = select(LibraryRecord.id).where(LibraryRecord.kind == "node_result_intake")
     if workspace_ids is not None:
         pending = pending.where(entry.data["workspace_id"].as_string().in_(workspace_ids))
-    if session.scalar(pending.limit(1)):
+        intake = intake.where(LibraryRecord.data["workspace_id"].as_string().in_(workspace_ids))
+    if session.scalar(pending.limit(1)) or session.scalar(intake.limit(1)):
         raise StorageError("STORAGE_BUSY")
 
 
@@ -391,6 +394,7 @@ class WorkspaceRegistry:
                     "missing_count": len(missing), "missing": missing[:100],
                 })
             with self.db.session() as session:
+                check_idle_workspace_writes(session, {workspace_id})
                 rebind_workspace(session, workspace_id, target)
             self.record_evidence(workspace_id, target, partial=bool(missing))
             return self.check_status(self.get(workspace_id))
@@ -408,7 +412,7 @@ class WorkspaceRegistry:
         if target is not None and session.get(StorageLocation, target) is None:
             raise StorageError("WORKSPACE_NOT_FOUND")
         involved = {workspace_id, target} - {None}
-        check_idle_direct_imports(session, involved)
+        check_idle_workspace_writes(session, involved)
         active = session.scalars(select(StorageOperation).where(or_(
             StorageOperation.phase.not_in(TERMINAL), StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True))))
         if any(op.id != operation and involved.intersection((op.plan.get("workspace_id"), op.plan.get("target_workspace_id")))

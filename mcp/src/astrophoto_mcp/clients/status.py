@@ -1,0 +1,69 @@
+"""Status probes for the AstroPhoto extension and its ComfyUI host."""
+
+from typing import Annotated, Literal
+
+import httpx
+from pydantic import BaseModel, Field, StrictBool, StrictStr, ValidationError
+
+from .transport import PREFIX, PublicHTTP
+
+
+class Extension(BaseModel):
+    id: StrictStr
+
+
+class RuntimeStatus(BaseModel):
+    routes_registered: StrictBool
+
+
+class Capability(BaseModel):
+    available: StrictBool
+    reason: StrictStr | None = None
+
+
+class StorageStatus(BaseModel):
+    status: Literal["not_open", "opening", "ready", "failed", "closing", "closed"]
+    reason: Annotated[StrictStr, Field(pattern=r"^[A-Z][A-Z0-9_]{0,79}$")] | None = None
+
+
+class HostStatus(BaseModel):
+    extension: Extension
+    runtime: RuntimeStatus
+    data_home: StrictStr | None = None
+    storage_instance_id: StrictStr | None = None
+    capabilities: dict[str, Capability] = Field(default_factory=dict)
+    storage: StorageStatus | None = None
+
+    @property
+    def registered(self):
+        return self.extension.id == "ComfyUI_AstroPhoto" and self.runtime.routes_registered
+
+    @property
+    def has_library(self):
+        return (self.registered and bool(self.storage_instance_id and self.data_home)
+                and (self.storage is None or self.storage.status == "ready"))
+
+    @property
+    def library_status(self):
+        if self.storage is not None:
+            return self.storage.status
+        return "ready" if self.has_library else "unknown"
+
+    @property
+    def management_available(self):
+        return all(domain in self.capabilities and self.capabilities[domain].available
+                   for domain in ("assets", "equipment"))
+
+
+async def inspect_host(url, transport=None, *, session=None):
+    http = PublicHTTP(url, transport, session=session)
+    try:
+        response = await http.get(PREFIX + "status", timeout=1.0)
+        if response.status_code == 200:
+            try:
+                return True, HostStatus.model_validate_json(response.content)
+            except ValidationError:
+                return True, None
+        return (await http.get("system_stats", timeout=1.0)).status_code == 200, None
+    except httpx.HTTPError:
+        return False, None

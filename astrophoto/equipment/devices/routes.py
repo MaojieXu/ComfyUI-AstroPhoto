@@ -1,6 +1,7 @@
 """Equipment routes on the native host HTTP server."""
 
 from ...api.contract import Empty, IdPath, RouteSpec
+from ..http_errors import INPUT_POLICY
 from .schemas import CreateDevice, DeviceDetail, DevicePage, DeviceQuery, PatchDevice
 
 
@@ -33,7 +34,7 @@ def restore(service, call):
 
 
 def routes():
-    policy = {"group": "equipment", "auth": "equipment"}
+    policy = {"group": "equipment", "auth": "equipment", **INPUT_POLICY}
     return [
         RouteSpec("GET", "/equipment", listing, query_model=DeviceQuery, response_model=DevicePage, **policy),
         RouteSpec("GET", "/equipment/{id}", detail, path_model=IdPath, response_model=DeviceDetail, **policy),

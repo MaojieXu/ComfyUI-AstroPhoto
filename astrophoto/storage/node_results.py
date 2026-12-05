@@ -1,18 +1,29 @@
 """Current file and folder outputs owned by one workflow node scope."""
 
 import logging
+import os
+import stat
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from shutil import rmtree
 from tempfile import TemporaryDirectory, mkdtemp
 from uuid import UUID
 
 from ..core.errors import StorageError
+from .manager import fingerprint
 from .paths import checked_path, retry_windows_file_operation, safe_join_workspace
 
 logger = logging.getLogger(__name__)
 RESULT_DIRECTORIES = ("outputs", "previews")
+
+
+@dataclass(frozen=True, slots=True)
+class NodeResultLease:
+    path: Path
+    fingerprint: tuple[int, ...]
 
 
 class NodeResultStore:
@@ -20,6 +31,11 @@ class NodeResultStore:
         self.root = checked_path(data_root / "runtime/cache/nodes")
         self.lock = threading.RLock()
         self.retired = set()
+        self._published = {}
+        self._formal = {}
+        self._readers = {}
+        self._pending_deletion = {}
+        self._closing = False
 
     def for_scope(self, scope):
         try:
@@ -37,27 +53,67 @@ class NodeResultStore:
             results.remove_empty()
 
     def check_active(self, scope):
-        if scope in self.retired:
+        if self._closing or scope in self.retired:
             raise StorageError("OPERATION_CANCELLED")
 
+    @contextmanager
+    def lease_version(self, scope: str, version: str, relative_key: str) -> Iterator[NodeResultLease]:
+        """Hold a verified immutable output until its run owner releases it."""
+        results = self.for_scope(scope)
+        identity = (scope, version)
+        with self.lock:
+            self.check_active(scope)
+            outputs = self._formal.get(identity, {})
+            if relative_key not in outputs:
+                raise StorageError("OUTPUT_NOT_FOUND")
+            path, current = results._output_file(version, relative_key, self._published[identity])
+            verified = tuple(fingerprint(current))
+            if outputs[relative_key] != verified:
+                raise StorageError("SOURCE_CHANGED")
+            self._readers[identity] = self._readers.get(identity, 0) + 1
+        try:
+            yield NodeResultLease(path, verified)
+        finally:
+            with self.lock:
+                remaining = self._readers[identity] - 1
+                if remaining:
+                    self._readers[identity] = remaining
+                else:
+                    del self._readers[identity]
+                    if identity in self._pending_deletion:
+                        try:
+                            results.discard_version(version)
+                            results.remove_empty()
+                        except (OSError, StorageError):
+                            # Cleanup can retry this owned cache at the next shutdown.
+                            logger.warning("Deferred node output cleanup failed for %s/%s",
+                                           scope, version, exc_info=True)
+
+    def close(self):
+        with self.lock:
+            self._closing = True
+            if self._readers:
+                raise StorageError("STORAGE_BUSY", "Formal workflow results are still in use")
+            self.recover()
+
     def recover(self):
-        if not self.root.is_dir():
-            return
-        for entry in self.root.iterdir():
-            try:
-                results = self.for_scope(entry.name)
-            except StorageError:
-                continue
-            try:
-                if results.root.is_dir():
-                    results.clear()
-                    for child in results.root.iterdir():
-                        if child.name.startswith(("working-", "retired-")):
-                            rmtree(checked_path(child))
-                    if not any(results.root.iterdir()):
-                        results.root.rmdir()
-            except (OSError, StorageError):
-                logger.warning("Could not recover node cache %s", entry.name, exc_info=True)
+        with self.lock:
+            if not self.root.is_dir():
+                return
+            for entry in self.root.iterdir():
+                try:
+                    results = self.for_scope(entry.name)
+                except StorageError:
+                    continue
+                try:
+                    if results.root.is_dir():
+                        results.clear()
+                        for child in results.root.iterdir():
+                            if child.name.startswith(("working-", "retired-")):
+                                rmtree(checked_path(child))
+                        results.remove_empty()
+                except (OSError, StorageError):
+                    logger.warning("Could not recover node cache %s", entry.name, exc_info=True)
 
 
 class NodeResults:
@@ -126,13 +182,66 @@ class NodeResults:
                 raise StorageError("OBJECT_CONFLICT")
             prepared = safe_join_workspace(staging, "version")
             retry_windows_file_operation(lambda: prepared.rename(destination))
+            self.store._published[(self.scope, version)] = destination.stat()
             return destination
+
+    def _output_file(self, version: str, relative_key: str, directory_info: os.stat_result):
+        if not relative_key.startswith("outputs/"):
+            raise StorageError("INVALID_RELATIVE_KEY")
+        version_root = safe_join_workspace(self.root, f"versions/{version}")
+        path = safe_join_workspace(version_root, relative_key)
+        try:
+            if not os.path.samestat(directory_info, version_root.stat()):
+                raise StorageError("SOURCE_CHANGED")
+            info = path.stat()
+        except FileNotFoundError as exc:
+            raise StorageError("OUTPUT_NOT_FOUND") from exc
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise StorageError("OUTPUT_NOT_FOUND", "Formal output is not a regular owned file")
+        return path, info
+
+    def mark_formal_version(self, version: str, relative_key: str, *, expected_fingerprint: tuple[int, ...] | list[int]) -> Path:
+        """Promote a file published by this store to an explicitly selected formal result."""
+        try:
+            if str(UUID(version)) != version:
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise StorageError("INVALID_REQUEST", "Invalid node result version") from exc
+        identity = (self.scope, version)
+        with self.store.lock:
+            self.store.check_active(self.scope)
+            directory_info = self.store._published.get(identity)
+            if directory_info is None:
+                raise StorageError("OUTPUT_NOT_FOUND")
+            path, current = self._output_file(version, relative_key, directory_info)
+            verified = tuple(fingerprint(current))
+            if verified != tuple(expected_fingerprint):
+                raise StorageError("SOURCE_CHANGED")
+            outputs = self.store._formal.setdefault(identity, {})
+            if outputs.get(relative_key, verified) != verified:
+                raise StorageError("SOURCE_CHANGED")
+            outputs[relative_key] = verified
+            return path
 
     def discard_version(self, version: str):
         with self.store.lock:
+            identity = (self.scope, version)
+            directory_info = self.store._published.pop(identity, self.store._pending_deletion.get(identity))
+            self.store._formal.pop(identity, None)
+            if directory_info is not None:
+                self.store._pending_deletion[identity] = directory_info
+            if identity in self.store._readers:
+                return
             path = safe_join_workspace(self.root, f"versions/{version}")
             if path.is_dir():
+                if directory_info is not None and not os.path.samestat(directory_info, path.stat()):
+                    raise StorageError("SOURCE_CHANGED", "Published version directory was replaced")
                 rmtree(path)
+            elif path.is_file() and directory_info is None:
+                path.unlink()
+            self.store._pending_deletion.pop(identity, None)
+            if path.parent.is_dir() and not any(path.parent.iterdir()):
+                path.parent.rmdir()
 
     def _publish(self, staging: Path, *, files=(), folders=(), names):
         staging = checked_path(staging)
@@ -174,7 +283,14 @@ class NodeResults:
             logger.warning("Could not clean retired node results %s", retired, exc_info=True)
 
     def clear(self):
-        for name in (*RESULT_DIRECTORIES, "versions"):
-            path = checked_path(self.root / name)
-            if path.is_dir():
-                rmtree(path)
+        with self.store.lock:
+            for name in RESULT_DIRECTORIES:
+                path = checked_path(self.root / name)
+                if path.is_dir():
+                    rmtree(path)
+            versions = checked_path(self.root / "versions")
+            if versions.is_dir():
+                for version in list(versions.iterdir()):
+                    self.discard_version(version.name)
+                if versions.is_dir() and not any(versions.iterdir()):
+                    versions.rmdir()

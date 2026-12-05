@@ -83,13 +83,13 @@ test.each([true, false])('completed import with binding failure is partial (dire
   const warning = vi.fn();
   Object.assign(app.extensionManager, { toast: { success, error: vi.fn(), warning } });
   let operations: Array<Record<string, unknown>> = [{ operation_id: 'binding-test', kind: 'import', phase: 'importing',
-    error: null,
+    error: null, ...(direct ? {} : { status: 'running' }),
     receipt: { processed: 0, total: 1, ...(direct ? { direct_import: true } : {}) } }];
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
   try {
     await expect.poll(() => panel.findAll('.ap-task-item')).toHaveLength(1);
-    operations = [{ ...operations[0], phase: 'completed',
+    operations = [{ ...operations[0], phase: 'completed', ...(direct ? {} : { status: 'partial' }),
       receipt: { processed: 1, total: 1, ...(direct ? { direct_import: true } : {}),
         binding_error: { code: 'LIBRARY_RECORD_NOT_FOUND' } } }];
     await expect.poll(() => warning.mock.calls.length, { timeout: 5000 }).toBe(1);
@@ -113,7 +113,7 @@ test.each([
 ])('invalid failure data does not appear as a successful task: %j', async invalid => {
   sessionStorage.clear();
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [{
-    operation_id: 'invalid-binding', kind: 'import', phase: 'completed', error: null,
+    operation_id: 'invalid-binding', kind: 'import', phase: 'completed', status: 'partial', error: null,
     receipt: { processed: 1, total: 1, ...invalid },
   }] }));
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
@@ -151,7 +151,7 @@ test('first poll failure is visible and clears when the empty list loads', async
 
 test('poll failure retains previous tasks and marks them as potentially stale', async () => {
   sessionStorage.clear();
-  const operation = { operation_id: 'active-test', kind: 'import', phase: 'importing',
+  const operation = { operation_id: 'active-test', kind: 'import', phase: 'importing', status: 'running',
     error: null, receipt: { processed: 1, total: 2 } };
   let available = true;
   app.api.fetchApi.mockImplementation(async () => {
@@ -181,7 +181,7 @@ test('page suspension aborts polling and restores one tracker without stale resp
   let firstSignal: AbortSignal | undefined;
   let releaseFirst!: (response: Response) => void;
   const first = new Promise<Response>(resolve => { releaseFirst = resolve; });
-  const job = { operation_id: 'current', kind: 'import', phase: 'importing',
+  const job = { operation_id: 'current', kind: 'import', phase: 'importing', status: 'running',
     error: null, receipt: { processed: 1, total: 2 } };
   app.api.fetchApi.mockImplementation((_path: string, options: RequestInit) => {
     if (!firstSignal) { firstSignal = options.signal as AbortSignal; return first; }

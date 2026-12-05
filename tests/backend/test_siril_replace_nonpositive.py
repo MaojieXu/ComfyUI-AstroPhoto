@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril import replace_nonpositive as nozero
+from extension.siril.nodes import replace_nonpositive as nozero
 
 
 def test_adu_domain_depends_on_input_bitpix():

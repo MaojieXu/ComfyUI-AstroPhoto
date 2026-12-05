@@ -39,6 +39,7 @@ test('partial execution uses the connected rejection map and rejects an unpublis
   }));
   const host = {
     api: { queuePrompt }, graphToPrompt,
+    extensionManager: { workflow: { nodeToNodeLocatorId: (node: { id: number }) => String(node.id) } },
     nodeOutputs: { '2': { astrophoto_paths: ['C:/stack.fit', null, 'C:/low.fit', 'C:/high.fit'] } },
   } as unknown as ComfyApp;
   const source = { id: 2, comfyClass: 'AstroPhotoSiril_stack' };

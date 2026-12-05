@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from fastmcp import Client
 
 from astrophoto.api.routes import register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
 from astrophoto.database.library_models import LibraryRecord

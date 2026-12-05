@@ -7,7 +7,8 @@ import numpy as np
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, ccm
+from extension.siril import batch
+from extension.siril.nodes import ccm
 from extension.siril._dependencies import errors
 
 
@@ -54,7 +55,7 @@ def test_single_rgb_produces_result(tmp_path, monkeypatch):
     pixels = np.full((3, 4, 4), .25, dtype=np.float32)
     fits.writeto(source, pixels)
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(ccm.fits, 'resolve_input', lambda *_: (None, source))
+    monkeypatch.setattr(ccm.locations, 'resolve_input', lambda *_: (None, source))
     monkeypatch.setattr(ccm, 'script_target', lambda *_: ('siril', lambda: None))
 
     def run(_cli, work, _directory, commands, _checkpoint, **_options):

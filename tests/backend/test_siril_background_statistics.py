@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from extension.siril import background_statistics as stats
+from extension.siril.nodes import background_statistics as stats
 
 
 def test_parse_rgb_and_single_channel_outputs():

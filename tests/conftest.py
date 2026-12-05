@@ -42,8 +42,12 @@ def extension(monkeypatch, tmp_path):
     async def register_provider(provider):
         state.cache_provider = provider
 
+    async def unregister_provider(provider):
+        if state.cache_provider is provider:
+            state.cache_provider = None
+
     latest.ComfyAPI = lambda: SimpleNamespace(caching=SimpleNamespace(
-        CacheProvider=object, register_provider=register_provider))
+        CacheProvider=object, register_provider=register_provider, unregister_provider=unregister_provider))
     latest.io = SimpleNamespace(ComfyNode=type("ComfyNode", (), {}), Schema=SimpleNamespace,
                                 Custom=custom, Image=SimpleNamespace(Output=Output), NodeOutput=NodeOutput,
                                 Float=custom("FLOAT"), Int=custom("INT"), Boolean=custom("BOOLEAN"), String=custom("STRING"), Combo=custom("COMBO"), AnyType=custom("*"),
@@ -91,8 +95,9 @@ def extension(monkeypatch, tmp_path):
     finally:
         for route in routes:
             runtime = getattr(route.handler, "astrophoto_runtime", None)
-            if runtime is not None and runtime.storage is not None:
-                runtime.storage.close()
+            if runtime is not None:
+                runtime.lifecycle.close()
+                runtime.runlog.close()
         # Child modules otherwise retain the previous test's mocked host imports.
         for key in list(sys.modules):
             if key.startswith(name + "."):

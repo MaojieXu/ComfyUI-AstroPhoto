@@ -9,19 +9,17 @@ from pydantic import (
 
 from ...api.contract import CanonicalId, ExpectedRevision, InputModel, OutputModel
 from ...core.errors import StorageError
-from ..catalog.schemas import CalibrationState, CaptureFields, ComparisonItem, FilterState, FrameType, MasterIds, Name, Notes
+from ..catalog.schemas import CalibrationState, CaptureFields, ComparisonItem, FrameType, MasterIds, Name, Notes, OpticalSelection
 from ..library.schemas import AssetProperties
 from . import MAX_FILES
+from .receipts import ImportStatusValue
 
 CalibrationType = Literal["bias", "dark", "dark_flat", "flat"]
 
 
-class NamedImport(InputModel):
+class NamedImport(OpticalSelection):
     name: Name
     notes: Notes | None | MISSING = MISSING
-    equipment_train_id: CanonicalId | None | MISSING = MISSING
-    filter_state: FilterState | MISSING = MISSING
-    filter_id: CanonicalId | None | MISSING = MISSING
 
 
 class SubframeSource(NamedImport, CaptureFields):
@@ -46,6 +44,7 @@ class ImageImport(NamedImport):
 
 class MasterFields(NamedImport, CaptureFields):
     source_collection_id: CanonicalId | None | MISSING = MISSING
+    source_collection_name: Name | None | MISSING = MISSING
 
 
 class OrdinaryMasterImport(MasterFields):
@@ -189,6 +188,7 @@ class ImportReceipt(OutputModel):
 class ImportStatus(OperationId):
     kind: Literal["import"]
     phase: Literal["queued", "preparing", "importing", "publishing", "completed", "failed", "cancelled"]
+    status: ImportStatusValue
     workspace_id: CanonicalId | None
     receipt: ImportReceipt
     cancel_requested: bool

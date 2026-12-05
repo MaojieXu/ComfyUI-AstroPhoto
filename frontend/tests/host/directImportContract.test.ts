@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { readDirectImport, startDirectImport } from '../../src/api/directImport';
+import { readDirectImport, startDirectImport } from '../../src/features/assets/imports/api';
 import { app } from '../host';
 
 const entry = { id: 'entry', index: 0, name: 'frame.fit', size_bytes: 3,

@@ -14,7 +14,7 @@ import DialogPortal from '@comfyorg/design-system/dialog/DialogPortal';
 import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
 import { PopoverRoot, PopoverTrigger, TooltipProvider } from 'reka-ui';
 import { ApiError } from '../../api/client';
-import { nativePicker } from '../../api/nativePicker';
+import { nativePicker } from './nativePicker';
 import { notifyHost } from '../../host/notify';
 import { notifyTask } from '../tasks/taskState';
 import { browseDirectory, mutate, type Storage, type Workspace } from '../../api/storage';

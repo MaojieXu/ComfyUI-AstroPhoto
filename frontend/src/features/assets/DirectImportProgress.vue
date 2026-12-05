@@ -5,7 +5,7 @@ import RetryCalibrationBinding from './RetryCalibrationBinding.vue';
 import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError, displayError } from '../../api/client';
-import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from '../../api/directImport';
+import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from './imports/api';
 import type { Workspace } from '../../api/storage';
 import { notifyHost } from '../../host/notify';
 import LibraryError from './LibraryError.vue';

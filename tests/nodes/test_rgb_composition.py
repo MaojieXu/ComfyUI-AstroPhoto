@@ -36,7 +36,7 @@ def test_rgb_composition_input_combinations(extension, monkeypatch):
 
 
 def test_rgb_composition_rejects_incomplete_and_conflicting_inputs():
-    from extension.siril.rgb_composition import compose_rgb
+    from extension.siril.nodes.rgb_composition import compose_rgb
     from astrophoto.core.errors import StorageError
     for inputs in ({}, {'red': 'r', 'green': 'g'}, {'rgb': 'rgb'},
                    {'rgb': 'rgb', 'luminance': 'l', 'red': 'r'}):

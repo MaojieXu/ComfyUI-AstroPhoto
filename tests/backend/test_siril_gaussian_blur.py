@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from extension.siril import gaussian_blur as gaussian
+from extension.siril.nodes import gaussian_blur as gaussian
 
 
 def test_sigma_domain():
@@ -28,7 +28,7 @@ def test_failure_keeps_existing_result(tmp_path, monkeypatch):
             pass
     class Runtime:
         node_results = Results()
-    monkeypatch.setattr(gaussian.fits, "resolve_input", lambda *_: (None, tmp_path / "source.fit"))
+    monkeypatch.setattr(gaussian.locations, "resolve_input", lambda *_: (None, tmp_path / "source.fit"))
     monkeypatch.setattr(gaussian.fits, "inspect_fits", lambda *_: (object(), None))
     monkeypatch.setattr(gaussian, "script_target", lambda *_: (Path("siril"), lambda: None))
     monkeypatch.setattr(gaussian, "prepare_result", lambda *_: Context())

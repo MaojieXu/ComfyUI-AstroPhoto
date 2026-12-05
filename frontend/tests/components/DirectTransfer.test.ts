@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { transferDirectFiles } from '../../src/features/assets/directTransfer';
-import type { DirectEntry, DirectJob } from '../../src/api/directImport';
+import type { DirectEntry, DirectJob } from '../../src/features/assets/imports/api';
 import { app } from '../host';
 
 afterEach(() => app.api.fetchApi.mockReset());

@@ -13,10 +13,11 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
-from ...core.config import load_storage_settings, sync_directory
+from ...core.config import sync_directory
 from ...core.errors import StorageError
+from ...storage.config import load_storage_settings
 from ...storage.import_planner import (
-    PhysicalWriters, check_destination, disk_name_key, managed_destination, managed_relative_key, plan_import,
+    PhysicalWriters, check_destination, disk_name_key, managed_destination, plan_import,
     validate_managed_path_length,
 )
 from ...storage.manager import publish_object, remove_stage, source_stat
@@ -24,11 +25,11 @@ from ...storage.paths import safe_join_workspace
 from ..catalog import planning, rules
 from ..catalog import service as catalog_service
 from ..catalog import writes as catalog_writes
-from ..groups.writes import create_group, link_frame
+from ..groups.writes import create_group
+from ..imports.intake import PublishedFile, register_file
 from ..imports.queries import group_owns_directory
 from ..imports.schemas import ImportCatalog
-from ..imports.writes import register_collection_directory
-from ..library.writes import insert_asset, insert_location
+from ..library.managed_paths import managed_relative_key
 from . import queries, writes
 
 if TYPE_CHECKING:
@@ -430,8 +431,9 @@ class DirectImportService:
                 row = queries.entry(session, job_id, entry_id)
                 if queries.location_occupied(session, data):
                     raise StorageError("OBJECT_CONFLICT")
-                if typed := job.data.get("catalog"):
-                    group_id = job.data["group_id"]
+                group_id = job.data["group_id"]
+                typed = job.data.get("catalog")
+                if typed:
                     group_name = queries.collection_name(session, group_id) if group_id else None
                     if group_name is not None and group_name != typed["fields"]["name"]:
                         raise StorageError("REVISION_CONFLICT")
@@ -454,24 +456,11 @@ class DirectImportService:
                     raise StorageError("OBJECT_CONFLICT")
                 if stage.exists():
                     raise StorageError("RECOVERY_REQUIRED", "Unexpected file at direct import staging path")
-                insert_asset(session, entry_id, data["name"], expected[0], expected[1])
-                insert_location(session, entry_id,
-                                workspace_id=data["workspace_id"], relative_key=data["relative_key"])
-                if job.data["group_id"]:
-                    link_frame(session, entry_id, job.data["group_id"], data["index"])
-                attrs = job.data["attributes"]
-                typed = job.data.get("catalog")
-                if typed:
-                    resource = catalog_service.publish(session, entry_id, typed, job.data["group_id"], data["index"])
-                    attrs = {**attrs, "notes": resource.notes}
-                elif group_id := job.data["group_id"]:
-                    resource = catalog_service.publish_unclassified_subframe(
-                        session, entry_id, queries.record(session, group_id, "import_group"), data["index"],
-                    )
-                if job.data["group_id"]:
-                    attrs = {**attrs, **rules.subframe_usage(resource.frame_type, resource.calibration_state)}
-                    register_collection_directory(session, data["workspace_id"], data["relative_key"], resource.id)
-                self.runtime.library.finish_import(session, entry_id, attrs)
+                group = queries.record(session, group_id, "import_group") if group_id else None
+                size, mtime, *_ = expected
+                file = PublishedFile(entry_id, data["name"], size, mtime, data["workspace_id"], data["relative_key"])
+                resource = register_file(session, self.runtime.library, file, job.data["attributes"],
+                                         catalog=typed, group=group, index=data["index"])
                 copied = job.data["copied"] + 1
                 completed = copied == job.data["total"]
                 binding_error = None

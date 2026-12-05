@@ -12,12 +12,15 @@ from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
 from astrophoto.api.routes import register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.storage.runtime import StorageRuntime
 
 INIT = "/astrophoto/v1/storage/init"
+STATUS = "/astrophoto/v1/storage"
+OPEN = "/astrophoto/v1/storage/open"
 LOCAL = {"X-AstroPhoto-Local": "1"}
+BROWSER = {**LOCAL, "Sec-Fetch-Site": "same-origin"}
 
 
 @pytest.fixture
@@ -30,9 +33,11 @@ def root(tmp_path, monkeypatch):
 
 
 @contextmanager
-def storage_app(root):
-    runtime = bootstrap(lambda: True, AppConfig("astrophoto", "0.0.1", root))
-    initialize_storage_runtime(runtime, coordinate=True, host_temp=root.parent / "host-temp")
+def storage_app(root, *, opened=True, on_ready=None):
+    runtime = bootstrap(lambda: True, AppConfig("astrophoto", "0.0.1", root),
+                        host_temp=root.parent / "host-temp", on_ready=on_ready)
+    if opened:
+        runtime.lifecycle.open()
     runtime.trusted_local = True
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
@@ -41,8 +46,8 @@ def storage_app(root):
     try:
         yield app, runtime
     finally:
-        if runtime.storage is not None:
-            runtime.storage.close()
+        runtime.lifecycle.close()
+        runtime.runlog.close()
 
 
 @pytest.fixture
@@ -53,14 +58,14 @@ def ready_app(root):
 
 
 def test_startup_closes_storage_if_final_settings_check_fails(root, monkeypatch):
-    import astrophoto.bootstrap as bootstrap_module
+    import astrophoto.storage.lifecycle as lifecycle_module
 
     runtime = bootstrap(lambda: True, AppConfig("astrophoto", "0.0.1", root))
     with monkeypatch.context() as patch:
         def fail(_root):
             raise RuntimeError("injected settings failure")
 
-        patch.setattr(bootstrap_module, "load_storage_settings", fail)
+        patch.setattr(lifecycle_module, "load_storage_settings", fail)
         initialize_storage_runtime(runtime, coordinate=True)
     assert runtime.storage is None
     assert runtime.storage_error == "STORAGE_INITIALIZATION_FAILED"
@@ -72,7 +77,7 @@ def test_startup_closes_storage_if_final_settings_check_fails(root, monkeypatch)
 
 
 def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
-    import astrophoto.bootstrap as bootstrap_module
+    import astrophoto.storage.lifecycle as lifecycle_module
     from astrophoto.core.errors import StorageError
     from astrophoto.storage.data_root import DataRoots
 
@@ -89,7 +94,7 @@ def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
         raise RuntimeError("cleanup failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(bootstrap_module, "load_storage_settings", fail_settings)
+        patch.setattr(lifecycle_module, "load_storage_settings", fail_settings)
         patch.setattr(StorageRuntime, "close", fail_close)
         patch.setattr("astrophoto.storage.runtime.atexit.register", registered.append)
         initialize_storage_runtime(runtime, coordinate=True)
@@ -187,11 +192,7 @@ def test_http_init_repairs_and_rechecks_the_host_root(root, ready_app):
     ("settings.json", "Invalid or missing storage settings"),
     ("manifest.json", "The active Data Root is unavailable or its storage manifest is missing"),
 ])
-def test_http_init_preserves_a_failed_startup_and_recovers(root, filename, reason):
-    async def call(app):
-        async with TestClient(TestServer(app)) as client, client.post(INIT, json={}, headers=LOCAL) as response:
-            return response.status, await response.json()
-
+def test_http_open_preserves_missing_or_invalid_settings_then_retries(root, filename, reason):
     with storage_app(root) as (_, runtime):
         assert runtime.storage is not None, runtime.storage_error
         config = root / "config" / filename
@@ -206,26 +207,109 @@ def test_http_init_preserves_a_failed_startup_and_recovers(root, filename, reaso
     else:
         config.unlink()
 
-    with storage_app(root) as (app, degraded):
-        assert degraded.storage is None and degraded.storage_error == "RECOVERY_REQUIRED"
-        status, payload = asyncio.run(call(app))
-        assert status == 409
-        assert payload["error"]["code"] == "RECOVERY_REQUIRED"
-        assert reason in payload["error"]["message"]
-        assert str(root) not in payload["error"]["message"]
-        assert source.read_bytes() == b"retained" and database.read_bytes() == db_bytes
-        if filename == "settings.json":
-            assert config.read_bytes() == b"{invalid json"
-        else:
-            assert not config.exists()
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(OPEN, json={}, headers=BROWSER)
+            payload = await response.json()
+            assert response.status == 409
+            assert payload["error"]["code"] == "RECOVERY_REQUIRED"
+            assert reason in payload["error"]["message"]
+            assert str(root) not in payload["error"]["message"]
+            assert runtime.storage is None
+            status = await (await client.get(STATUS, headers=LOCAL)).json()
+            assert status["status"] == "failed" and status["error"] == payload["error"]
+            assert source.read_bytes() == b"retained" and database.read_bytes() == db_bytes
+            if filename == "settings.json":
+                assert config.read_bytes() == b"{invalid json"
+            else:
+                assert not config.exists()
 
-    config.write_bytes(original)
-    with storage_app(root) as (app, recovered):
-        assert recovered.storage is not None, recovered.storage_error
-        status, receipt = asyncio.run(call(app))
-        assert status == 200
-        assert receipt["created"] == []
-        assert receipt["status"] == "ready" and source.read_bytes() == b"retained"
+            config.write_bytes(original)
+            recovered = await client.post(OPEN, json={}, headers=BROWSER)
+            assert recovered.status == 200
+            assert (await recovered.json())["status"] == "ready"
+            assert source.read_bytes() == b"retained"
+
+    with storage_app(root, opened=False) as (app, runtime):
+        asyncio.run(exercise(app, runtime))
+
+
+def test_http_open_waits_for_browser_and_shares_an_attempt(root):
+    from threading import Event
+
+    reached_ready = Event()
+    finish_open = Event()
+    ready_instances = []
+
+    def on_ready(storage):
+        ready_instances.append(storage.workspaces.instance_id)
+        reached_ready.set()
+        assert finish_open.wait(10)
+
+    async def exercise(app):
+        async with TestClient(TestServer(app)) as client:
+            before = await client.get(STATUS, headers=LOCAL)
+            assert (await before.json())["status"] == "not_open"
+            assert not root.exists()
+            for headers in (LOCAL, {**BROWSER, "X-AstroPhoto-Agent": "1"}):
+                forbidden = await client.post(OPEN, headers=headers, json={})
+                assert forbidden.status == 403 and not root.exists()
+            invalid = await client.post(OPEN, headers=BROWSER, json={"path": str(root)})
+            assert invalid.status == 422 and not root.exists()
+
+            first = asyncio.create_task(client.post(OPEN, headers=BROWSER, json={}))
+            try:
+                assert await asyncio.to_thread(reached_ready.wait, 10)
+                opening = await client.get(STATUS, headers=LOCAL)
+                assert (await opening.json())["status"] == "opening"
+                second = asyncio.create_task(client.post(OPEN, headers=BROWSER, json={}))
+            finally:
+                finish_open.set()
+            results = await asyncio.gather(first, second)
+            receipts = [await response.json() for response in results]
+            assert all(response.status == 200 for response in results)
+            assert len(ready_instances) == 1
+            assert all(receipt["storage_instance_id"] == ready_instances[0] for receipt in receipts)
+            snapshot = await (await client.get(STATUS, headers=LOCAL)).json()
+            assert snapshot["database"]["assets"] == "ready"
+
+    with storage_app(root, opened=False, on_ready=on_ready) as (app, _runtime):
+        asyncio.run(exercise(app))
+    with storage_app(root) as (_app, reopened):
+        assert reopened.storage.workspaces.instance_id == ready_instances[0]
+
+
+@pytest.mark.parametrize("missing", ["database", "workspace"])
+def test_open_reports_missing_database_or_default_workspace(root, missing):
+    with storage_app(root) as (_app, ready):
+        instance_id = ready.storage.workspaces.instance_id
+    workspace = root / "storage/Local"
+    original_photo = workspace / "objects/kept.fit"
+    original_photo.write_bytes(b"retained")
+    database = root / "database/assets.db"
+    affected = database if missing == "database" else workspace
+    retained = root.parent / "restore-later"
+    affected.rename(retained)
+
+    async def exercise(app):
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(OPEN, headers=BROWSER, json={})
+            assert response.status == 409
+            error = (await response.json())["error"]
+            assert error["details"]["path"] == str(affected)
+            if missing == "database":
+                assert "Restore the original database" in error["message"]
+            else:
+                assert error["code"] == "WORKSPACE_OFFLINE"
+            assert not affected.exists()
+            retained.rename(affected)
+            response = await client.post(OPEN, headers=BROWSER, json={})
+            assert response.status == 200
+            assert (await response.json())["storage_instance_id"] == instance_id
+
+    with storage_app(root, opened=False) as (app, _runtime):
+        asyncio.run(exercise(app))
+        assert original_photo.read_bytes() == b"retained"
 
 
 @pytest.mark.parametrize(("revision", "wal"), [
@@ -260,11 +344,11 @@ def test_development_database_is_rejected(tmp_path, revision, wal):
         assert "new Data Root" in str(rejected.value)
         async def read_public_error(app):
             async with TestClient(TestServer(app)) as client:
-                response = await client.post(INIT, headers=LOCAL, json={})
+                response = await client.post(OPEN, headers=BROWSER, json={})
                 assert response.status == 503
                 return (await response.json())["error"]
-        with storage_app(root) as (app, failed):
-            assert failed.storage is None
+        with storage_app(root, opened=False) as (app, failed):
             error = asyncio.run(read_public_error(app))
+            assert failed.storage is None
             assert error["code"] == "DEV_SCHEMA_RESET_REQUIRED"
-            assert "ASTROPHOTO_HOME" in error["message"]
+            assert "Restore a supported asset database" in error["message"]

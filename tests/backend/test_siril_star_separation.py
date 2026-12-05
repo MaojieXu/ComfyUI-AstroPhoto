@@ -7,7 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, star_separation
+from extension.siril import batch
+from extension.siril.nodes import star_separation
 from extension.siril._dependencies import errors
 
 
@@ -25,7 +26,7 @@ def test_starnet_single_requires_complete_output_pair_and_preserves_old(tmp_path
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((3, 4, 4), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(star_separation.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(star_separation.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(star_separation, "script_target", lambda *_: ("siril", lambda: None))
     monkeypatch.setattr(star_separation, "starnet_settings", lambda *_args, **_kwargs: ())
     state = {"missing": False}

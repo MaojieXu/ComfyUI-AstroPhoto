@@ -3,9 +3,9 @@
 from functools import partial
 
 from ...api.contract import IdPath, RouteSpec
-from .. import managed_delete
+from ..library import managed_delete
 from ..imports.schemas import CatalogImportSources, CatalogTask
-from ..managed_schemas import DeleteRequest, DeletionImpact, DeletionReceipt
+from ..library.managed_schemas import DeleteRequest, DeletionImpact, DeletionReceipt
 from . import schemas, service
 
 

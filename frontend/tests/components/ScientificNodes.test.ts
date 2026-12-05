@@ -1,4 +1,5 @@
 import { nextTick } from 'vue';
+import { page } from 'vitest/browser';
 import { afterEach, expect, test, vi } from 'vitest';
 import { sirilBundle } from '../../../extension/siril/frontend';
 import { inspectSirilInput, updateBadPixelOutputLabels } from '../../../extension/siril/frontend/SirilNodes';
@@ -64,12 +65,13 @@ test('calibration output labels retain their purpose when input changes', () => 
   expect(outputs.map(output => output.label)).toEqual(['校准结果 · 文件路径', '校准结果 · 文件夹路径（不可用）']);
 });
 
-async function mountStretch(channels: number, deferCandidate = false, staleFormal = false, command = stretch, upstream?: object, missingImage = false) {
+async function mountStretch(channels: number, deferCandidate = false, staleFormal = false, command = stretch,
+  upstream?: object, missingImage = false, agentRequestedBeforeMount = false, openInspector = true, properties: Record<string, unknown> = {}) {
   vi.useFakeTimers();
   const requests: unknown[] = [];
   const signals: AbortSignal[] = [];
   let formalRequested = false;
-  const previewState = { defer: deferCandidate, images: false, fail: false };
+  const previewState = { defer: deferCandidate, images: false, fail: false, early: false, factor: 0 };
   app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit) => {
     if (path.endsWith('/commands')) return Response.json({ version: '1.4.5', commands: [stretch, crop] });
     if (path.endsWith('/siril/' + command.id) && request.method === 'POST') {
@@ -78,7 +80,11 @@ async function mountStretch(channels: number, deferCandidate = false, staleForma
       formalRequested = Boolean(body.formal_id);
       return Response.json({ job_id: jobId });
     }
-    if (path.endsWith('/' + jobId) && request.method === 'GET') {
+    if (path.includes('/' + jobId + '?wait=1') && request.method === 'GET') {
+      if (previewState.early && path.endsWith('&display=1')) {
+        return Response.json({ state: 'running', display_ready: true, before: true, after: true, aligned: true,
+          ...(previewState.factor ? { input_factor: previewState.factor, width: 3126, height: 2088 } : {}) });
+      }
       if (!previewState.defer) return Response.json(previewState.fail ? { state: 'failed', error: 'PREVIEW_FAILED' } : staleFormal && formalRequested
         ? { state: 'failed', error: 'PREVIEW_STALE' }
         : { state: 'ready', channels, formal: formalRequested, image_path: currentOutput, ...(missingImage ? { before: true } : {}), ...(previewState.images ? { before: true, after: true, aligned: true } : {}) });
@@ -100,7 +106,7 @@ async function mountStretch(channels: number, deferCandidate = false, staleForma
   const widget = { margin: 0, onRemove: vi.fn() as () => void };
   const previousExecuted = vi.fn();
   const node = {
-    comfyClass: command.node_id, title: command.title, size: [300, 350], graph,
+    comfyClass: command.node_id, title: command.title, size: [300, 350], graph, properties,
     widgets: command.parameters.map(field => ({ name: field.name, value: field.default, disabled: false })),
     onExecuted: previousExecuted, onWidgetChanged: vi.fn(), setSize: vi.fn(), computeSize: () => [300, 395], setDirtyCanvas: vi.fn(),
     isInputConnected: () => true,
@@ -114,13 +120,16 @@ async function mountStretch(channels: number, deferCandidate = false, staleForma
   const registerExtension = vi.fn<(extension: Extension) => void>();
   const host = { ...app, canvas, registerExtension } as unknown as ComfyApp;
   sirilBundle.registerNodes(host, [sirilBundle]);
+  if (agentRequestedBeforeMount) sirilBundle.onNodeParametersApplied?.(node as unknown as HostNode);
   await registerExtension.mock.calls[0][0].nodeCreated?.(node as unknown as HostNode, host);
   const disposePrevious = dispose;
   dispose = () => { widget.onRemove(); container.remove(); disposePrevious?.(); };
   expect(container.querySelector('.ap-siril-description')).toBeNull();
   expect(container.querySelector('.ap-siril-command-usage')).toBeNull();
-  container.querySelector<HTMLButtonElement>('.ap-node-compare')!.click();
-  return { node, canvas, graph, requests, signals, previousExecuted, previewState };
+  const openComparison = () => container.querySelector<HTMLButtonElement>('.ap-node-compare')!.click();
+  if (openInspector) openComparison();
+  const togglePreview = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+  return { node, canvas, graph, requests, signals, previousExecuted, previewState, togglePreview, openComparison, container };
 }
 
 const dialog = () => document.querySelector<HTMLDialogElement>('.ap-inspector')!;
@@ -130,6 +139,63 @@ const input = (field: HTMLInputElement, value: string) => {
   field.dispatchEvent(new InputEvent('input', { bubbles: true }));
 };
 const reset = () => [...dialog().querySelectorAll('button')].find(button => button.getAttribute('aria-label') === 'Reset parameters')!.click();
+
+test('background extraction mounts its preview before the host attaches the node to a graph', async () => {
+  vi.useFakeTimers();
+  const id = 'AstroPhotoSiril_background';
+  const registerExtension = vi.fn<(extension: Extension) => void>();
+  const host = { ...app, registerExtension } as unknown as ComfyApp;
+  sirilBundle.registerNodes(host, [sirilBundle]);
+  const extension = registerExtension.mock.calls[0][0];
+  extension.beforeRegisterNodeDef?.({} as Parameters<NonNullable<Extension['beforeRegisterNodeDef']>>[0], {
+    name: id, input: { required: {
+      model: ['COMBO', { options: ['Polynomial', 'RBF'], default: 'Polynomial' }],
+      degree: ['INT', { default: 1 }], samples: ['INT', { default: 20 }],
+      tolerance: ['FLOAT', { default: 1 }], smooth: ['FLOAT', { default: 0.5 }],
+      dither: ['BOOLEAN', { default: true }],
+    } },
+  } as Parameters<NonNullable<Extension['beforeRegisterNodeDef']>>[1], host);
+  const requests: Record<string, unknown>[] = [];
+  app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit) => {
+    if (path.endsWith('/single-image-preview/background')) {
+      requests.push(JSON.parse(String(request.body)));
+      return Response.json({ job_id: jobId });
+    }
+    if (path.includes('/' + jobId + '?wait=1')) return Response.json({ state: 'ready', before: true, after: true });
+    if (path.endsWith('/before') || path.endsWith('/after')) return new Response(new Blob(['image'], { type: 'image/png' }));
+    if (path.endsWith('/cancel') && request.method === 'POST') return Response.json({});
+    throw new Error(`Unexpected preview request ${path}`);
+  });
+  const container = document.body.appendChild(document.createElement('div'));
+  const widget = { margin: 0, onRemove: vi.fn() as () => void };
+  const node = { comfyClass: id, title: 'Background Extraction', size: [300, 350], properties: {}, inputs: [{}, {}], outputs: [{}, {}],
+    widgets: [{ name: 'model', value: 'Polynomial' }, { name: 'degree', value: 1 }, { name: 'samples', value: 20 },
+      { name: 'tolerance', value: 1 }, { name: 'smooth', value: 0.5 }, { name: 'dither', value: true },
+      { name: 'astrophoto_result_scope', value: '' }],
+    graph: { beforeChange: vi.fn(), afterChange: vi.fn(), change: vi.fn() },
+    setSize: vi.fn(), computeSize: () => [300, 395], setDirtyCanvas: vi.fn(),
+    getInputLink: (index: number) => {
+      if (!node.graph) throw new Error('NullGraphError');
+      return index === 0 ? { origin_slot: 0 } : null;
+    },
+    getInputNode: (index: number) => index === 0 ? { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: source }] } : null,
+    addDOMWidget: (name: string, _type: string, element: HTMLElement) => {
+      container.append(element);
+      return Object.assign(widget, { name, node, element });
+    },
+  };
+  const graph = node.graph;
+  Object.assign(node, { graph: null });
+  await extension.nodeCreated?.(node as unknown as HostNode, host);
+  Object.assign(node, { graph });
+  dispose = () => { widget.onRemove(); container.remove(); };
+  expect(container.querySelector('button[aria-expanded]')).not.toBeNull();
+  container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+  await vi.advanceTimersByTimeAsync(800);
+  expect(requests.at(-1)).toMatchObject({ image_path: source, input_factor: 2,
+    parameters: { model: 'Polynomial', degree: 1, samples: 20, tolerance: 1, smooth: 0.5, dither: true } });
+  await vi.waitFor(() => expect(container.querySelector('.ap-canvas-preview img')).not.toBeNull());
+});
 
 test('single-image preview keeps restored values until either reset uses the registered Schema', async () => {
   vi.useFakeTimers();
@@ -152,8 +218,9 @@ test('single-image preview keeps restored values until either reset uses the reg
       requests.push(JSON.parse(String(request.body)).parameters);
       return Response.json({ job_id: jobId });
     }
-    if (path.endsWith('/' + jobId)) return Response.json({ state: 'ready', before: true, after: true });
+    if (path.includes('/' + jobId + '?wait=1')) return Response.json({ state: 'ready', before: true, after: true });
     if (path.endsWith('/before') || path.endsWith('/after')) return new Response(new Blob(['image'], { type: 'image/png' }));
+    if (path.endsWith('/cancel') && request.method === 'POST') return Response.json({});
     throw new Error(`Unexpected preview request ${path}`);
   });
 
@@ -192,8 +259,67 @@ test('single-image preview keeps restored values until either reset uses the reg
   expect(widgets[0].value).toBe(0);
 });
 
-test('keeps the previous images while parameters update and when the update fails', async () => {
-  const { previewState } = await mountStretch(3);
+test('starts collapsed, coalesces edits, and stops when the preview is closed', async () => {
+  const inputNode = { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: source }] };
+  const { node, requests, togglePreview, openComparison } =
+    await mountStretch(3, false, false, stretch, inputNode, false, false, false);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toHaveLength(0);
+  node.widgets[1].value = 0.29;
+  togglePreview();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ parameters: { targetbg: 0.29 } });
+  node.widgets[1].value = 0.31;
+  await vi.advanceTimersByTimeAsync(60);
+  node.widgets[1].value = 0.32;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({ parameters: { targetbg: 0.32 } });
+  togglePreview();
+  node.widgets[1].value = 0.33;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toHaveLength(2);
+  openComparison();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests[2]).toMatchObject({ parameters: { targetbg: 0.33 } });
+  inputNode.widgets[0].value = 'C:/next.fit';
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests[3]).toMatchObject({ image_path: 'C:/next.fit' });
+});
+
+test('changing resolution affects one node and its choices survive workflow serialization', async () => {
+  const first = await mountStretch(3, false, false, stretch, undefined, false, false, false);
+  const second = await mountStretch(3, false, false, stretch, undefined, false, false, false);
+  first.togglePreview();
+  second.togglePreview();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(second.requests).toHaveLength(2);
+  const firstOwner = (second.requests[0] as { owner: string }).owner;
+  const secondOwner = (second.requests[1] as { owner: string }).owner;
+  expect(secondOwner).not.toBe(firstOwner);
+  expect(second.requests).toEqual([
+    expect.objectContaining({ owner: firstOwner, input_factor: 2 }),
+    expect.objectContaining({ owner: secondOwner, input_factor: 2 }),
+  ]);
+
+  await page.elementLocator(first.container).getByRole('combobox', { name: 'Preview resolution' }).click();
+  await page.getByRole('option', { name: '1/4', exact: true }).click();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(second.requests).toHaveLength(3);
+  expect(second.requests[2]).toMatchObject({ owner: firstOwner, input_factor: 4 });
+  expect(first.graph.change).toHaveBeenCalledOnce();
+  expect(second.graph.change).not.toHaveBeenCalled();
+
+  const saved = JSON.parse(JSON.stringify(first.node.properties));
+  const reopened = await mountStretch(3, false, false, stretch, undefined, false, false, false, saved);
+  reopened.togglePreview();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(reopened.requests[0]).toMatchObject({ input_factor: 4 });
+});
+
+test('keeps the previous images while parameters update and when the requested preview fails', async () => {
+  const { previewState, requests } = await mountStretch(3);
   previewState.images = true;
   await vi.advanceTimersByTimeAsync(1000);
   const before = dialog().querySelector<HTMLImageElement>('img[alt="Before"]')!.src;
@@ -201,6 +327,7 @@ test('keeps the previous images while parameters update and when the update fail
   previewState.defer = true;
   input(values()[0], '-3');
   await vi.advanceTimersByTimeAsync(600);
+  expect(requests).toHaveLength(2);
   expect(dialog().querySelector<HTMLImageElement>('img[alt="Before"]')?.src).toBe(before);
   expect(dialog().querySelector<HTMLImageElement>('img[alt="After"]')?.src).toBe(after);
   expect(dialog().textContent).toContain('Rendering');
@@ -217,20 +344,45 @@ test('keeps the previous images while parameters update and when the update fail
   expect(dialog().textContent).not.toContain('Rendering');
 });
 
+test('a new early image replaces an older saved preview while its FITS is pending', async () => {
+  const { previewState, signals } = await mountStretch(3);
+  previewState.images = true;
+  await vi.advanceTimersByTimeAsync(600);
+  const previous = dialog().querySelector<HTMLImageElement>('img[alt="After"]')!.src;
+  previewState.early = true;
+  previewState.defer = true;
+  previewState.factor = 2;
+  input(values()[0], '-3');
+  await vi.advanceTimersByTimeAsync(600);
+  expect(signals).toHaveLength(1);
+  const early = dialog().querySelector<HTMLImageElement>('img[alt="After"]')!.src;
+  expect(early).not.toBe(previous);
+  expect(dialog().textContent).toContain('1/2 · 3126 × 2088');
+  previewState.early = false;
+  input(values()[0], '-3.1');
+  await vi.advanceTimersByTimeAsync(600);
+  expect(signals).toHaveLength(2);
+  expect(dialog().querySelector<HTMLImageElement>('img[alt="After"]')!.src).toBe(early);
+  expect(dialog().textContent).toContain('1/2 · 3126 × 2088');
+});
+
 test('Inspector preserves host change boundaries and stale candidate cancellation', async () => {
   const { node, graph, canvas, requests, signals, previousExecuted } = await mountStretch(3, true);
   await vi.advanceTimersByTimeAsync(600);
-  expect(requests).toEqual([{ image_path: source, owner: expect.any(String), parameters: defaults }]);
+  expect(requests).toEqual([{ image_path: source, owner: expect.any(String), parameters: defaults, input_factor: 2 }]);
   input(values()[1], '1.1');
   expect(graph.change).not.toHaveBeenCalled();
   input(values()[0], '-2.3');
   input(values()[1], '0.32');
   expect(node.widgets.map(widget => widget.value)).toEqual([-2.3, 0.32, true]);
-  await vi.advanceTimersByTimeAsync(600);
+  await vi.advanceTimersByTimeAsync(400);
   expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({ parameters: { ...defaults, shadowsclip: -2.3, targetbg: 0.32 } });
   expect(signals[0].aborted).toBe(true);
   reset();
   expect(node.widgets.map(widget => widget.value)).toEqual(Object.values(defaults));
+  await vi.advanceTimersByTimeAsync(600);
+  expect(requests).toHaveLength(3);
   for (const change of [graph.beforeChange, graph.afterChange, graph.change, canvas.emitBeforeChange, canvas.emitAfterChange]) {
     expect(change).toHaveBeenCalledTimes(3);
   }
@@ -264,25 +416,25 @@ test('mono candidates disable linking in the Inspector and native Widget', async
 test('a missing preview file is shown as missing rather than an expired input', async () => {
   await mountStretch(3, false, false, stretch, undefined, true);
   await vi.advanceTimersByTimeAsync(600);
-  expect(document.querySelector('.ap-siril-widget')?.textContent)
+  expect(dialog()?.textContent)
     .toContain('The preview file is missing or expired. Refresh the preview.');
 });
 
 test.each([null, '0.5', Number.NaN, Number.POSITIVE_INFINITY, 2])(
   'invalid canvas parameters stop candidates without changing the widget and recover: %s', async invalid => {
     const { node, requests } = await mountStretch(3);
-    await vi.advanceTimersByTimeAsync(600);
+      await vi.advanceTimersByTimeAsync(600);
     node.widgets[1].value = invalid as number;
     await vi.advanceTimersByTimeAsync(1000);
     expect(node.widgets[1].value).toBe(invalid);
     expect(requests).toHaveLength(1);
-    expect(document.querySelector('.ap-siril-widget')?.textContent).toContain('Node parameters are invalid');
+    expect(dialog()?.textContent).toContain('Node parameters are invalid');
     expect(() => inspectSirilInput(node as unknown as HostNode)).toThrow('INVALID_SIRIL_PARAMETERS');
     node.widgets[1].value = 0.4;
     await vi.advanceTimersByTimeAsync(1000);
     expect(requests).toHaveLength(2);
     expect(requests[1]).toMatchObject({ parameters: { ...defaults, targetbg: 0.4 } });
-    expect(document.querySelector('.ap-siril-widget')?.textContent).not.toContain('Node parameters are invalid');
+    expect(dialog()?.textContent).not.toContain('Node parameters are invalid');
   },
 );
 
@@ -291,7 +443,24 @@ test('current AutoStretch result feeds the downstream preview through its versio
   await vi.advanceTimersByTimeAsync(600);
   const { requests } = await mountStretch(3, false, false, stretch, upstream);
   await vi.advanceTimersByTimeAsync(600);
-  expect(requests).toContainEqual({ image_path: currentOutput, owner: expect.any(String), parameters: defaults });
+  expect(requests).toContainEqual({ image_path: currentOutput, owner: expect.any(String), parameters: defaults, input_factor: 2 });
+});
+
+test('an explicit Agent parameter application requests the AutoStretch preview', async () => {
+  const {node, requests} = await mountStretch(3, false, false, stretch, undefined, false, false, false);
+  node.widgets[0].value = -3.2;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toHaveLength(0);
+  sirilBundle.onNodeParametersApplied?.(node as unknown as HostNode);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({parameters: {...defaults, shadowsclip: -3.2}});
+});
+
+test('an explicit Agent preview request also survives widget mounting', async () => {
+  const {requests} = await mountStretch(3, false, false, stretch, undefined, false, true, false);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(requests).toEqual([{image_path: source, owner: expect.any(String), parameters: defaults, input_factor: 2}]);
 });
 
 test('crop result becomes unavailable when its upstream selection changes', async () => {

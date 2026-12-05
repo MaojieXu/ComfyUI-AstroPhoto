@@ -41,7 +41,7 @@
 
 Siril 业务节点加画布原生参数与大图调参。照此路径可检查两处参数文案是否一致。
 
-1. **节点定义与生成。** [rotate.py](../../../../extension/siril/rotate.py) 的 V3 Schema 提供英文标题、描述、输入输出、角度、画布扩展、插值和范围限制及其说明。相同业务模块的 `DEFINITION.locale` 提供中文标题、描述、端口及参数 helper，运行生成脚本同步。
+1. **节点定义与生成。** [rotate.py](../../../../extension/siril/nodes/rotate.py) 的 V3 Schema 提供英文标题、描述、输入输出、角度、画布扩展、插值和范围限制及其说明。相同业务模块的 `DEFINITION.locale` 提供中文标题、描述、端口及参数 helper，运行生成脚本同步。
 2. **选项显示。** [SirilNodes.tsx](../../../../extension/siril/frontend/SirilNodes.tsx) 在原生下拉设置 `getOptionLabel`。[optionLabels.ts](../../../../extension/siril/frontend/optionLabels.ts) 从 Siril 两种语言资源读取选项文案。比如实际值 `nearest` 在英文显示 `Nearest neighbor`，中文显示“最近邻”。
 3. **大图参数和反馈。** [SingleImagePreview.tsx](../../../../extension/siril/frontend/SingleImagePreview.tsx) 复用该选项文案，并通过 `nodeInputLabel()` 和 `nodeInputTooltip()` 读取标签与 helper。检查画布和大图显示是否一致、重置后选项是否仍匹配，以及无输入、生成中和预览失败时的语言。
 4. **验收。** 在两种语言下用同一份工作流核对目录、静态端口和输出 tooltip。分别从画布与大图选择“最近邻”，切换语言和恢复工作流后验证仍提交 `nearest`。核对范围限制的提示及失败通知。

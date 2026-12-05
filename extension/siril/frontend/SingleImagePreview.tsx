@@ -5,12 +5,13 @@ import type { FrontendBundle } from '../../../frontend/src/bundles/types';
 import { mountWidget } from '../../../frontend/src/host/mountWidget';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { sourcePath } from '../../../frontend/src/host/runFileNode';
-import { canvasPreviewWidth } from '../../../frontend/src/api/previewSettings';
+import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
 import { ApiError } from '../../../frontend/src/api/client';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
 import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
 import { updateNodeParameters, type ParameterValue, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
 import { nodeInputLabel, nodeInputTooltip } from '../../../frontend/src/i18n/nodeDefinitions';
+import { usePreviewFactor } from './previewFactor';
 import { sirilOptionLabel } from './optionLabels';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { Input, Switch } from '../../../frontend/src/shared/designSystem';
@@ -38,6 +39,7 @@ export function mountSingleImagePreview(
         const { locale, t } = useI18n();
         const id = useId();
         const expanded = ref(false);
+        const resolution = usePreviewFactor(node, () => host.canvas);
         const inspector = ref(false);
         const preview = shallowRef<Preview>();
         const status = ref<'empty' | 'invalid' | 'loading' | 'failed' | 'ready'>('empty');
@@ -112,6 +114,7 @@ export function mountSingleImagePreview(
             const controller = new AbortController();
             pending = controller;
             const key = currentKey.value;
+            const factor = resolution.factor.value;
             status.value = 'loading';
             try {
                 const path = await sourcePath(host, input, 'IMAGE_PATH', link.origin_slot);
@@ -119,9 +122,9 @@ export function mountSingleImagePreview(
                     (operation !== 'epf' || values.value.mode === 'guided');
                 const referencePath = useReference && reference && referenceLink ? await sourcePath(host, reference, 'IMAGE_PATH', referenceLink.origin_slot) : undefined;
                 if (controller.signal.aborted) return;
-                const result = await renderSingleImagePreview(operation, path, owner, parameters, controller.signal, referencePath);
+                const result = await renderSingleImagePreview(operation, path, owner, parameters, controller.signal, factor, referencePath);
                 scan();
-                if (controller.signal.aborted || key !== currentKey.value || result.state !== 'ready' || !result.after) {
+                if (controller.signal.aborted || key !== currentKey.value || factor !== resolution.factor.value || result.state !== 'ready' || !result.after) {
                     release(result);
                     if (!controller.signal.aborted && key === currentKey.value) status.value = 'failed';
                     return;
@@ -135,7 +138,7 @@ export function mountSingleImagePreview(
             }
         }
 
-        watch([expanded, inspector, currentKey, refreshVersion], ([canvasOpen, inspectorOpen], _, onCleanup) => {
+        watch([expanded, inspector, currentKey, resolution.factor, refreshVersion], ([canvasOpen, inspectorOpen], _, onCleanup) => {
             pending?.abort();
             if ((!canvasOpen && !inspectorOpen) || !currentKey.value) return;
             const timer = window.setTimeout(() => void refresh(), 500);
@@ -150,7 +153,11 @@ export function mountSingleImagePreview(
                     : status.value === 'invalid' ? t('siril.states.INVALID_SIRIL_PARAMETERS')
                     : status.value === 'empty' ? tr('Connect an available upstream image.', '请连接可用的上游图像。')
                         : stale.value ? tr('Updating preview', '正在更新预览') : '';
-            const badge = preview.value && status.value !== 'ready' ? tr('Previous preview', '上次预览') : message;
+            const result = preview.value;
+            const dimensions = result?.inputFactor && result.width && result.height
+                ? `${t(previewFactorLabels[result.inputFactor])} · ${result.width} × ${result.height}` : '';
+            const badge = [preview.value && status.value !== 'ready' ? tr('Previous preview', '上次预览') : message, dimensions]
+                .filter(Boolean).join(' · ');
             const parameters = fields.length ? <div class="ap-inspector-fields">{fields.map(field => {
                 const fieldLocked = locked() || (operation === 'background' && ((field.name === 'degree' && values.value.model !== 'Polynomial') || (field.name === 'smooth' && values.value.model !== 'RBF'))) ||
                     (operation === 'rmgreen' && field.name === 'amount' && !['maximum_mask', 'additive_mask'].includes(String(values.value.method))) ||
@@ -184,6 +191,7 @@ export function mountSingleImagePreview(
             })}</div> : undefined;
             return <>
                 <NodePreview expanded={expanded.value} images={preview.value} status={message} badge={badge || undefined}
+                    factor={resolution.factor.value} factorDisabled={locked()} onFactorChange={resolution.change}
                     imageClassName="ap-siril-main" onToggle={() => {
                         expanded.value = !expanded.value;
                         if (expanded.value) scan();

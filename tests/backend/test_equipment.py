@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
 from astrophoto.core.errors import StorageError
-from astrophoto.equipment.devices.schemas import CreateDevice
+from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
+from astrophoto.equipment.trains import selections
 from astrophoto.equipment.trains.schemas import CreateTrain, PatchTrain
 from astrophoto.storage.runtime import StorageRuntime
 
@@ -54,3 +55,36 @@ def test_archived_component_can_be_retained_but_not_added(runtime):
         runtime.optical_trains.update_train(train["id"], PatchTrain(
             name="Test", camera_id=camera["id"],
         ))
+
+
+def test_named_member_resolution_and_validation_share_the_train_write(runtime, monkeypatch):
+    camera = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Original", product_name="C"))
+    resolved, release, rename_started, renamed = Event(), Event(), Event(), Event()
+    by_names = selections.by_names
+
+    def hold_after_lookup(session, names):
+        rows = by_names(session, names)
+        resolved.set()
+        assert release.wait(timeout=5)
+        return rows
+
+    def rename():
+        rename_started.set()
+        runtime.equipment.update_equipment(camera["id"], PatchDevice(name="New"))
+        renamed.set()
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr(selections, "by_names", hold_after_lookup)
+        creating = pool.submit(runtime.optical_trains.create_train, CreateTrain(name="Train", camera_name="Original"))
+        try:
+            assert resolved.wait(timeout=5)
+            updating = pool.submit(rename)
+            assert rename_started.wait(timeout=5)
+            assert not renamed.wait(timeout=0.1)
+        finally:
+            release.set()
+        assert creating.result(timeout=5)["camera_id"] == camera["id"]
+        updating.result(timeout=5)
+    with pytest.raises(StorageError) as failed:
+        runtime.optical_trains.create_train(CreateTrain(name="Another train", camera_name="Original"))
+    assert failed.value.details["fields"] == {"camera_name": "missing_equipment"}

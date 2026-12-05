@@ -8,7 +8,7 @@ import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Menu from '@comfyorg/design-system/menu/Menu';
 import { usePointMenu } from '@comfyorg/design-system/lib/menu/usePointMenu';
 import type { MenuItem } from '@comfyorg/design-system/lib/menu/types';
-import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
+import { ApiError } from '../../api/client';
 import { useResource } from '../../shared/useResource';
 import { SearchField } from '../../shared/SearchField';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
@@ -21,19 +21,12 @@ import { facetGroups, matchesFacet, validFacetRecord, type FacetFilters, type Fa
 import CatalogDetails from './CatalogDetails.vue';
 import ProjectSubframes from './ProjectSubframes.vue';
 import LibraryError from './LibraryError.vue';
-import { allCatalogRows, readDocument, type Asset } from '../../api/assets';
+import { listCatalogAssets, readDocument, type Asset } from './api';
+import { addProjectAssets, createProject, createProjectFolder, deleteProjectItem, listProjects, readProject, updateProject,
+  updateProjectNode, type Project as RecordInfo, type ProjectData, type ProjectNode as Node } from './projects/api';
 
 const { t } = useI18n();
 const emit = defineEmits<{ source: [value: { asset: Asset } | { collectionId: string }]; sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: []; notice: [message: string] }>();
-const base = '/astrophoto/v1/catalog';
-type RecordInfo = { id: string; name: string; revision: number; notes?: string | null };
-type Node = RecordInfo & { parent_id: string | null } & (
-  { kind: 'folder'; resource_id: null } |
-  { kind: 'subframe_collection'; resource_id: string; resource_name: string; asset_type: 'subframe_collection' } |
-  { kind: 'video'; resource_id: string; resource_name: string; asset_type: 'video' } |
-  { kind: 'image_result'; resource_id: string; resource_name: string; asset_type: 'image_result' | 'master_frame' }
-);
-type ProjectData = { project: RecordInfo; items: Node[] };
 type Selection = { projectId: string; nodeId: string | null };
 type TreeItem = { row: Node; path: string; depth: number };
 const query = ref('');
@@ -68,11 +61,10 @@ const dragging = ref<{ projectId: string; nodeId: string } | null>(null);
 const dropTarget = ref<string | null>(null);
 let expandTimer: ReturnType<typeof setTimeout> | undefined;
 
-const { resource: projects, refresh: refreshProjects } = useResource(signal => allCatalogRows<RecordInfo>(base + '/projects', signal,
-  row => typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1));
+const { resource: projects, refresh: refreshProjects } = useResource(listProjects);
 const { resource: choices, refresh: refreshChoices } = useResource(computed(() => {
   const open = mode.value === 'assets';
-  return (signal: AbortSignal) => open ? allCatalogRows<FacetRecord>(base + '/assets', signal, validFacetRecord) : Promise.resolve([]);
+  return (signal: AbortSignal) => open ? listCatalogAssets<FacetRecord>(signal, validFacetRecord) : Promise.resolve([]);
 }), true);
 const { resource: storage } = useResource(fetchStorage);
 const pickerRows = computed(() => choices.value.state === 'ready' ? choices.value.data : []);
@@ -107,33 +99,12 @@ function addDetailSource() {
   });
 }
 const projectRows = computed(() => projects.value.state === 'ready' ? projects.value.data : []);
-function endpoint(id: string) { return base + '/projects/' + encodeURIComponent(id); }
-function parseProjectData(value: unknown, id: string): ProjectData {
-  if (!isRecord(value) || !isRecord(value.project) || value.project.id !== id ||
-      typeof value.project.name !== 'string' || !value.project.name ||
-      typeof value.project.revision !== 'number' || !Number.isSafeInteger(value.project.revision) || value.project.revision < 1 || !Array.isArray(value.items)) throw new ApiError('schema');
-  const ids = new Set<string>();
-  for (const item of value.items) {
-    if (!isRecord(item) || typeof item.id !== 'string' || !item.id || ids.has(item.id) ||
-        typeof item.name !== 'string' || !item.name || typeof item.revision !== 'number' || !Number.isSafeInteger(item.revision) || item.revision < 1 ||
-        !(item.parent_id === null || typeof item.parent_id === 'string' && !!item.parent_id)) throw new ApiError('schema');
-    ids.add(item.id);
-    if (item.kind === 'folder') {
-      if (item.resource_id !== null) throw new ApiError('schema');
-    } else if (typeof item.kind !== 'string' || !['subframe_collection', 'video', 'image_result'].includes(item.kind) ||
-        typeof item.resource_id !== 'string' || !item.resource_id || typeof item.resource_name !== 'string' || !item.resource_name ||
-        (item.kind === 'image_result' ? typeof item.asset_type !== 'string' || !['image_result', 'master_frame'].includes(item.asset_type) : item.asset_type !== item.kind)) {
-      throw new ApiError('schema');
-    }
-  }
-  return value as ProjectData;
-}
 async function loadProject(id: string) {
   projectLoads.get(id)?.abort();
   const controller = new AbortController();
   projectLoads.set(id, controller);
   try {
-    const data = parseProjectData(await getJson(endpoint(id), controller.signal), id);
+    const data = await readProject(id, controller.signal);
     if (controller.signal.aborted) return false;
     projectData.value = { ...projectData.value, [id]: data };
     return true;
@@ -286,23 +257,22 @@ async function saveInline() {
   busy.value = true; editError.value = undefined;
   try {
     if (editing.type === 'create-project') {
-      const created = await requestJson(base + '/projects', 'POST', { name: value }) as RecordInfo;
+      const created = await createProject(value);
       refreshProjects(); selected.value = { projectId: created.id, nodeId: null };
     } else if (editing.projectId) {
       const id = editing.projectId;
       if (editing.type === 'create-folder') {
         const parent = tree(id).find(item => item.row.id === editing.parentId);
-        const result = await requestJson(endpoint(id) + '/folders', 'POST', { paths: [(parent?.path || '') + '/' + value] }) as { items: Node[] };
-        if (!result.items.length) throw new ApiError('REVISION_CONFLICT');
+        await createProjectFolder(id, (parent?.path || '') + '/' + value);
       } else if (editing.type === 'rename-project') {
         const row = projectData.value[id]?.project || projectRows.value.find(item => item.id === id);
         if (!row) throw new Error('Project unavailable');
-        await requestJson(endpoint(id), 'PATCH', { name: value, revision: row.revision });
+        await updateProject(id, { name: value, revision: row.revision });
         refreshProjects();
       } else {
         const row = projectData.value[id]?.items.find(item => item.id === editing.nodeId);
         if (!row) throw new Error('Node unavailable');
-        await requestJson(endpoint(id) + '/nodes/' + encodeURIComponent(row.id), 'PATCH', { name: value, revision: row.revision });
+        await updateProjectNode(id, row.id, { name: value, revision: row.revision });
       }
       edit.value = null;
       await loadProject(id);
@@ -348,7 +318,7 @@ function addAssets() { void run(async () => {
     if (!item) throw new ApiError('REVISION_CONFLICT');
     return { kind: item.asset_type === 'master_frame' ? 'image_result' : item.asset_type, resource_id: item.id };
   });
-  await requestJson(endpoint(id) + '/references', 'POST', { parent_path: target.parentPath, assets });
+  await addProjectAssets(id, target.parentPath, assets);
   checked.value = [];
   mode.value = '';
   if (!await loadProject(id)) return;
@@ -364,7 +334,7 @@ async function openProjectEdit(row: RecordInfo) {
 function saveProject() { void run(async () => {
   const row = current.value?.project;
   if (!row) return;
-  await requestJson(endpoint(projectId.value), 'PATCH', { name: name.value, notes: notes.value || null, revision: row.revision });
+  await updateProject(projectId.value, { name: name.value, notes: notes.value || null, revision: row.revision });
   mode.value = ''; refreshProjects(); await loadProject(projectId.value);
 }); }
 function openMove(project: string, row: Node) { select(project, row.id); target.value = row; moveParent.value = row.parent_id || ''; mode.value = 'move'; menu.value = ''; }
@@ -380,11 +350,11 @@ function validMoveTarget(item: TreeItem) {
 }
 function saveMove() { void run(async () => {
   if (!target.value) return;
-  await requestJson(endpoint(projectId.value) + '/nodes/' + target.value.id, 'PATCH', { parent_id: moveParent.value || null, revision: target.value.revision });
+  await updateProjectNode(projectId.value, target.value.id, { parent_id: moveParent.value || null, revision: target.value.revision });
   mode.value = ''; await loadProject(projectId.value);
 }); }
 function remove(id: string, row?: Node, _path?: string) { void run(async () => {
-  await requestJson(row ? endpoint(id) + '/nodes/' + row.id : endpoint(id), 'DELETE', {});
+  await deleteProjectItem(id, row?.id);
   menu.value = ''; mode.value = ''; selected.value = null;
   if (row) await loadProject(id); else {
     projectLoads.get(id)?.abort();
@@ -440,7 +410,7 @@ function drop(event: DragEvent, project: string, parent: string | null) {
   endDrag();
   if (!row) return;
   void run(async () => {
-    await requestJson(endpoint(project) + '/nodes/' + row.id, 'PATCH', { parent_id: parent, revision: row.revision });
+    await updateProjectNode(project, row.id, { parent_id: parent, revision: row.revision });
     if (!await loadProject(project)) return;
     select(project, row.id);
     if (!expandedProjects.value.includes(project)) expandedProjects.value.push(project);

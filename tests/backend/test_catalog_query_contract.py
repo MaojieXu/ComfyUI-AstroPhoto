@@ -4,10 +4,10 @@ from pydantic import TypeAdapter, ValidationError
 from astrophoto.assets.catalog.queries import filter_listing
 from astrophoto.assets.catalog.schemas import CatalogQuery, DirectoryRequest, MembersQuery, ResourcePatch, ResourcePath
 from astrophoto.assets.library.queries import matches
+from astrophoto.assets.library.schemas import AssetProperties
 from astrophoto.assets.pagination import PageLimit
 from astrophoto.core.errors import StorageError
-from astrophoto.api.storage import update_location_policy
-from astrophoto.assets.library.schemas import AssetProperties
+from astrophoto.storage.schemas import LocationPolicy
 
 
 @pytest.mark.parametrize("value", ["bad", "0", "101", None])
@@ -72,5 +72,5 @@ def test_oversized_numeric_metadata_is_an_input_error():
 
 @pytest.mark.parametrize("item", [{}, [], None, 123])
 def test_location_policy_rejects_non_string_ids_before_accessing_storage(item):
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        update_location_policy(None, None, None, {"expected_revision": 0, "order": [item], "quotas": {}})
+    with pytest.raises(ValidationError):
+        LocationPolicy.model_validate({"expected_revision": 0, "order": [item], "quotas": {}})

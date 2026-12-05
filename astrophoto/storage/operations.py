@@ -2,17 +2,19 @@
 
 import errno
 import logging
-from time import time_ns
-from threading import Lock
+from time import monotonic, time_ns
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
 from filelock import FileLock, Timeout
 from sqlalchemy import case, func, literal, or_, select, union_all
 
+from ..assets.imports.receipts import classify_status
 from ..core.errors import StorageError
 from ..database.library_models import LibraryRecord
 from ..database.models import StorageOperation
+from ..system import runlog
+from ..system.operations import OperationScheduler
 from .locations import TERMINAL
 from .paths import checked_path
 
@@ -22,6 +24,8 @@ logger = logging.getLogger(__name__)
 def write_operation(session, operation_id, **changes):
     """Persist a job transition in the transaction owned by its caller."""
     row = session.get(StorageOperation, operation_id)
+    if "plan" in changes and (trace_id := row.plan.get("_trace_id")) is not None:
+        changes["plan"] = {**changes["plan"], "_trace_id": trace_id}
     for key, value in changes.items():
         setattr(row, key, value)
 
@@ -30,10 +34,8 @@ class Operations:
     def __init__(self, runtime):
         self.runtime = runtime
         self.db = runtime.db
-        self._scheduled = set()
-        self._retry_after_run = set()
-        self._schedule_lock = Lock()
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="astrophoto-storage")
+        self._scheduler = OperationScheduler(self.pool, lambda operation_id: self.run(operation_id), runtime.closing)
 
     def find(self, kind, key, request):
         if not isinstance(key, str) or not 1 <= len(key) <= 128:
@@ -64,11 +66,15 @@ class Operations:
                         break
                 else:
                     raise StorageError("STORAGE_BUSY")
+            trace_id = runlog.trace_id()
+            if trace_id is not None:
+                plan = {**plan, "_trace_id": trace_id}
             operation = StorageOperation(id=operation_id, kind=kind, key=key, phase="queued",
                                          request=request, plan=plan, receipt={}, created_ns=time_ns())
             session.add(operation)
             if short_task:
                 session.add(LibraryRecord(id=task, kind="catalog_task", data={"operation_id": operation_id}))
+        runlog.record(f"{kind}.queued", "finished", outcome="succeeded", operation_id=operation_id)
         return operation
 
     def get(self, operation_id, kind=None):
@@ -99,13 +105,14 @@ class Operations:
     def status(self, operation_id, kind):
         row = self.get(operation_id, kind)
         receipt = {key: value for key, value in row.receipt.items() if not key.startswith("_")}
-        if kind == "import" and row.phase in TERMINAL:
+        if row.kind == "import" and row.phase in TERMINAL:
             receipt["retryable"] = len(self.runtime.imports.retryable(row))
-        if kind == "migration" and row.phase in {"failed", "cancelled"} and "target_workspace_id" not in row.plan:
+        if row.kind == "migration" and row.phase in {"failed", "cancelled"} and "target_workspace_id" not in row.plan:
             receipt["target_cleanup_available"] = "files" in row.plan
-        return {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
-                "workspace_id": row.plan.get("workspace_id"), "receipt": receipt,
-                "cancel_requested": row.cancel_requested, "error": {"code": row.error} if row.error else None}
+        result = {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
+                  "workspace_id": row.plan.get("workspace_id"), "receipt": receipt,
+                  "cancel_requested": row.cancel_requested, "error": {"code": row.error} if row.error else None}
+        return classify_status(result) if row.kind == "import" else result
 
     def recent(self):
         with self.db.session() as session:
@@ -167,6 +174,8 @@ class Operations:
     def advance(self, operation_id, **changes):
         with self.db.session() as session:
             write_operation(session, operation_id, **changes)
+        if (phase := changes.get("phase")) is not None:
+            runlog.record(f"operation.{phase}", "finished", error_code=changes.get("error"), operation_id=operation_id)
 
     def cancel(self, operation_id, kind):
         row = self.get(operation_id, kind)
@@ -197,26 +206,7 @@ class Operations:
             raise StorageError("OPERATION_CANCELLED")
 
     def submit(self, operation_id, *, retry=False):
-        with self._schedule_lock:
-            if operation_id in self._scheduled:
-                if retry:
-                    self._retry_after_run.add(operation_id)
-                return
-            self._scheduled.add(operation_id)
-            try:
-                future = self.pool.submit(self.run, operation_id)
-            except RuntimeError:
-                self._scheduled.discard(operation_id)
-                raise
-        future.add_done_callback(lambda _future: self._done(operation_id))
-
-    def _done(self, operation_id):
-        with self._schedule_lock:
-            self._scheduled.discard(operation_id)
-            retry = operation_id in self._retry_after_run
-            self._retry_after_run.discard(operation_id)
-        if retry and not self.runtime.closing.is_set():
-            self.submit(operation_id)
+        self._scheduler.submit(operation_id, retry=retry)
 
     def recover(self):
         with self.db.session() as session:
@@ -234,12 +224,13 @@ class Operations:
             self._recover_import(operation)
 
     def _recover_import(self, operation):
-        try:
-            self.runtime.imports.recover_interrupted(operation)
-        except (StorageError, OSError) as exc:
-            self.advance(operation.id, phase="cancelled", error="RECOVERY_REQUIRED",
-                         receipt={**operation.receipt, "cleanup_pending": True})
-            logger.warning("Interrupted import %s requires cleanup: %s", operation.id, exc)
+        with runlog.operation_context(operation.plan.get("_trace_id")):
+            try:
+                self.runtime.imports.recover_interrupted(operation)
+            except (StorageError, OSError) as exc:
+                self.advance(operation.id, phase="cancelled", error="RECOVERY_REQUIRED",
+                             receipt={**operation.receipt, "cleanup_pending": True})
+                logger.warning("Interrupted import %s requires cleanup: %s", operation.id, exc)
 
     def close(self, *, startup_failure=False):
         if startup_failure:
@@ -274,31 +265,53 @@ class Operations:
                 row = self.get(operation_id)
                 if row.phase in TERMINAL:
                     return
-                worker = self.runtime.imports if row.kind == "import" else self.runtime.migrations
-                try:
-                    worker.run(row)
-                except Exception as exc:
-                    code = exc.code if isinstance(exc, StorageError) else "INTERNAL_STORAGE_ERROR"
-                    if isinstance(exc, OSError):
-                        if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
-                            code = "INSUFFICIENT_DISK_SPACE"
-                        elif exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
-                            code = "STORAGE_PATH_UNWRITABLE"
-                    if not isinstance(exc, StorageError):
-                        logger.exception("Storage operation %s failed", operation_id)
-                    current = self.get(operation_id)
-                    # Once a root switch or a file publication may have happened, retain its checkpoint.
-                    # Same-key retry and startup recovery use the durable plan.
-                    if code == "OPERATION_CANCELLED" and current.phase != "committed":
-                        self.advance(operation_id, phase="cancelled", error=code)
-                    elif (current.phase in {"committed", "publishing"}
-                          or code in {"STORAGE_BUSY", "INTERNAL_STORAGE_ERROR", "WORKSPACE_OFFLINE", "WORKSPACE_READ_ONLY"}
-                          or current.phase == "copying" and code in {"FILE_COPY_FAILED", "INSUFFICIENT_DISK_SPACE", "STORAGE_PATH_UNWRITABLE"}):
-                        self.advance(operation_id, error=code)
-                    else:
-                        self.advance(operation_id, phase="failed", error=code)
+                with runlog.operation_context(row.plan.get("_trace_id")):
+                    self._run_worker(row)
         except Timeout:
             return
         except Exception:
             logger.exception("Cannot reconcile AstroPhoto operation %s", operation_id)
+
+    def _run_worker(self, row):
+        operation_id = row.id
+        event = f"{row.kind}.attempt"
+        started = monotonic()
+        runlog.record(event, "started", operation_id=operation_id)
+        outcome, code = "pending", None
+        worker = self.runtime.imports if row.kind == "import" else self.runtime.migrations
+        try:
+            try:
+                worker.run(row)
+            except Exception as exc:
+                self._record_worker_failure(operation_id, exc)
+            current = self.get(operation_id)
+            code = current.error
+            outcome = {"completed": "succeeded", "cancelled": "cancelled", "failed": "failed"}.get(current.phase, "pending")
+        except Exception:
+            outcome = "failed"
+            code = "INTERNAL_STORAGE_ERROR"
+            raise
+        finally:
+            runlog.record(event, "finished", outcome=outcome, error_code=code, operation_id=operation_id,
+                          duration_ms=(monotonic() - started) * 1000)
+
+    def _record_worker_failure(self, operation_id, exc):
+        code = exc.code if isinstance(exc, StorageError) else "INTERNAL_STORAGE_ERROR"
+        if isinstance(exc, OSError):
+            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
+                code = "INSUFFICIENT_DISK_SPACE"
+            elif exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
+                code = "STORAGE_PATH_UNWRITABLE"
+        if not isinstance(exc, StorageError):
+            logger.exception("Storage operation %s failed", operation_id)
+        current = self.get(operation_id)
+        # Retain the last durable checkpoint if publication may already have started.
+        if code == "OPERATION_CANCELLED" and current.phase != "committed":
+            self.advance(operation_id, phase="cancelled", error=code)
+        elif (current.phase in {"committed", "publishing"}
+              or code in {"STORAGE_BUSY", "INTERNAL_STORAGE_ERROR", "WORKSPACE_OFFLINE", "WORKSPACE_READ_ONLY"}
+              or current.phase == "copying" and code in {"FILE_COPY_FAILED", "INSUFFICIENT_DISK_SPACE", "STORAGE_PATH_UNWRITABLE"}):
+            self.advance(operation_id, error=code)
+        else:
+            self.advance(operation_id, phase="failed", error=code)
 

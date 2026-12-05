@@ -176,6 +176,15 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         input.closest('.ap-inspector, .graphdialog'))))
         throw new Error('CANVAS_EDIT_IN_PROGRESS');
       const receipt = applyEdits(host, target.graph, request.commands);
+      const parameterNodes = new Set(receipt.results.filter(result => result.action === 'set_parameters'
+        && isRecord(result.values) && Object.keys(result.values).length > 0).map(result => result.node_id));
+      for (const node of target.graph.nodes) {
+        if (!parameterNodes.has(Number(node.id))) continue;
+        for (const bundle of bundles) {
+          try { bundle.onNodeParametersApplied?.(node); }
+          catch (error) { console.error('Could not request preview after applying node parameters', error); }
+        }
+      }
       return { ...receipt, ...meta, revision: revision(target) };
     }
     const query = request.action === 'find' && typeof request.query === 'string' ? request.query.toLocaleLowerCase() : '';

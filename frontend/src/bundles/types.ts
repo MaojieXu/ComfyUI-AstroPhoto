@@ -18,6 +18,7 @@ export interface FrontendBundle {
   registerNodes(host: ComfyApp, bundles: readonly FrontendBundle[]): void;
   supportsNodePreview?(nodeType: string): boolean;
   inspectNode?(node: HostNode): PreviewInspection | undefined;
+  onNodeParametersApplied?(node: HostNode): void;
   nodeAvailability?: {
     owns(nodeType: string): boolean;
     available(signal: AbortSignal): Promise<boolean>;

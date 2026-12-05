@@ -13,7 +13,8 @@
 | 操作 | 入参 | 结果、失败与副作用 |
 | --- | --- | --- |
 | `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities`。存储不可用时仍可诊断。 |
-| `GET /storage` | 无 | 存储状态、权限能力和近期任务；`status` 为 `ready` 或 `degraded`，`settings_revision` 与位置修订号为非负整数；`pending_deletion_cleanup` 统计已删除登记但仍有恢复标记的数量。远程或不受信调用得到受限状态，启动失败时返回错误状态。 |
+| `GET /storage` | 无 | 返回数据目录生命周期状态；开库后另返回存储能力、工作区和近期任务。远程或不受信调用得到受限状态。 |
+| `POST /storage/open` | 空对象 | 由本地前端请求打开数据目录；成功返回 `ready` 与库身份，失败返回具体错误，用户处理原因后可重试。并发请求共享同一次开库。 |
 | `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空。 |
 | `POST /storage/init` | 空对象 | 返回 `status`、`data_root`、`created` 和 `checks`。成功时 `checks` 下的 `config`、`database`、`storage` 和 `runtime` 均为 `ready`。只核验活动实例并在确认归属后补齐空子目录。旧开发库返回 `DEV_SCHEMA_RESET_REQUIRED`。 |
 | `PATCH /storage/settings` | `expected_revision`，至少一项 `workspace.default_workspace_id` 或 `cache.max_size_gb` | 返回更新后的设置和 `revision`。配置过期为 `REVISION_CONFLICT`。 |
@@ -157,6 +158,9 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /canvas/node/{action}` | `compare`。接收画布目标、节点 ID 和宿主生成的输入引用，比较原图和节点当前结果。比较响应包含 PNG 内容、区域和显示信息。 |
 | `POST /canvas/workflows` | 同源页面提交 `path,content`，在宿主工作流库内原子创建完整文件。路径已存在时返回 `WORKFLOW_EXISTS`；请求 JSON 或文本编码无效返回 `INVALID_CANVAS_REQUEST`，文件发布过程的意外异常记录诊断并返回 500 `INTERNAL_STORAGE_ERROR`。 |
 | `GET /canvas/outputs/{id}` | 本机 Agent 查询已登记正式产物的本地路径、文件名和大小。不存在或不可访问时返回错误。 |
+| `GET /workflow/status` | 根据任务 ID 或画布请求 ID 查询宿主队列状态；无法确认时保留未知状态。 |
+| `POST /workflow/jobs/{id}/cancel` | 仅取消指定任务；根据宿主回执报告结果。 |
+| `GET /workflow/artifacts/{id}` | 按任务及产物引用查询实际可用的输出，校验其所属宿主与文件位置。 |
 
 ## Siril 与科学预览
 
@@ -173,12 +177,12 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /siril/crop-preview` | 读取 FITS 裁剪预览。传入 `kind`（`file` 或 `folder`）和 `source`（输入路径，单张也接受素材标识）。文件夹可传 `frame`，按成员文件名选择参考帧，省略时使用第一帧。返回原图 `width`、`height`、`cfa_period`、当前 `frame`、实际文件 `path`、候选 `frames` 及 Base64 `png`。 |
 | `POST /siril/result-preview` | 提供 `owner` 和结果文件绝对 `image_path`，异步生成仅供显示的自动拉伸预览，返回 HTTP 202 与作业标识；通过现有预览作业接口查询、读取或取消。不会发布或覆盖正式节点结果。 |
 | `GET /siril/spcc-references` | 读取已配置的 Siril 光谱数据库，返回传感器、滤镜及白参考分类列表；不可读取时返回错误，不改变用户的 Siril 配置。 |
-| `POST /siril/single-image-preview/{kind}` | 提供节点结果作用域 `owner`、`image_path` 和对应节点参数；线性匹配、引导滤波、图像算术及反卷积可按模式提供 `reference_path`。支持的处理种类由 Siril 路由定义。异步生成经默认 AutoStretch 显示的处理前后 PNG，仅更新节点作用域中的 `previews/`；输入或参考文件版本变化后作业失效。使用预览作业接口查询、读取与取消。 |
+| `POST /siril/single-image-preview/{kind}` | 提供节点结果作用域 `owner`、`image_path` 和对应节点参数；线性匹配、引导滤波、图像算术及反卷积可按模式提供 `reference_path`。也可提供 `input_factor`。支持的处理种类由 Siril 路由定义。异步生成经默认 AutoStretch 显示的处理前后 PNG，仅更新节点作用域中的 `previews/`；输入或参考文件版本变化后作业失效。使用预览作业接口查询、读取与取消。 |
 | `GET /fits/assets` | 可选 `after` 游标，分页列出已登记 FITS 名称和资产 ID；像素有效性在读取时检查。 |
-| `GET /previews/settings` | 返回预览 PNG 最长边、可选值、画布预览尺寸与范围及设置修订号。 |
-| `PUT /previews/settings` | 接收 `expected_revision`、`longest_edge` 和可选 `canvas`，校验并保存全局预览配置，返回更新后的设置。 |
-| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
-| `GET /previews/jobs/{id}` | 返回 queued/running/ready/failed/cancelled 状态，以及可用图像、软件版本、尺寸、输入 revision、参数和错误。 |
+| `GET /previews/settings` | 返回画布预览尺寸与范围及设置修订号。 |
+| `PUT /previews/settings` | 接收 `expected_revision` 和 `canvas`，校验并保存画布预览尺寸。 |
+| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。可提供 `input_factor`，取值为 1、2、4，默认 2；结果和单图预览使用相同规则。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
+| `GET /previews/jobs/{id}` | 返回作业状态、图像、尺寸、输入 revision、参数和错误。就绪结果返回实际 `input_factor` 及显示尺寸。`?wait=1&display=1` 可等到显示图就绪，内存路径通过 `display_ready` 提示 PNG 可读。只有可供正式执行的 FITS 发布后才提供 `image_path`。最终响应若含 `replace_display`，应重新获取结果 PNG。 |
 | `DELETE /node-results/{owner}` | 撤销节点结果作用域，停止对应 AutoStretch 预览并清理当前结果；正在准备的结果不能再发布。 |
 | `POST /previews/jobs/{id}/cancel` | 请求取消候选；不能仅据请求发出认定任务已停止。 |
 | `GET /previews/jobs/{id}/validate` | 重新检查缓存、素材 revision 和依赖。 |

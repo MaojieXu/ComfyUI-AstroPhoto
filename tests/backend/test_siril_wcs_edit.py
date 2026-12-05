@@ -9,7 +9,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import wcs_edit
+from extension.siril.nodes import wcs_edit
 from extension.siril._dependencies import errors
 
 
@@ -59,7 +59,7 @@ def test_missing_or_wrong_reference_keeps_previous_result(tmp_path, monkeypatch)
     fits.writeto(source, pixels)
     fits.writeto(reference, pixels, _header())
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(wcs_edit.fits, "resolve_input", lambda _runtime, value: (None, Path(value)))
+    monkeypatch.setattr(wcs_edit.locations, "resolve_input", lambda _runtime, value: (None, Path(value)))
     monkeypatch.setattr(wcs_edit, "script_target", lambda *_: ("siril", lambda: None))
 
     def run(_cli, work, _script, commands, _checkpoint, **_kwargs):

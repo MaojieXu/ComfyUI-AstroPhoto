@@ -9,6 +9,7 @@ import { initializeFrontend } from '../../src/main';
 import { Sidebar } from '../../src/features/sidebar/Sidebar';
 import { createFrontendI18n } from '../../src/i18n';
 import { app, tabs } from '../host';
+import { status as readyStatus } from '../host/fixtures';
 
 // Supplement to CASE-08/10: the public entry must assemble bundles instead of
 // owning them. The empty-bundle path and a second (non-Siril) bundle are the
@@ -26,8 +27,7 @@ const storage = {
 };
 function status(software: { available: boolean; reason: string | null }) {
   return {
-    extension: { id: 'ComfyUI_AstroPhoto', version: '0.0.1' }, api_version: 'v1', status: 'ok',
-    runtime: { node_registered: true, routes_registered: true },
+    ...readyStatus,
     capabilities: {
       equipment: { available: false, reason: 'local_storage_disabled' },
       optical_trains: { available: false, reason: 'local_storage_disabled' },
@@ -80,6 +80,7 @@ const requested = () => app.api.fetchApi.mock.calls.map(([path]) => String(path)
 test('08-A: the public entry registers the shared extensions once and delegates bundle nodes', async () => {
   const registerNodes = vi.fn();
   const demo = demoBundle(registerNodes);
+  serve({ available: false, reason: 'not_implemented' });
   initializeFrontend(app as unknown as ComfyApp, [demo]);
 
   const extensions = app.registerExtension.mock.calls.map(([entry]) => entry.name);

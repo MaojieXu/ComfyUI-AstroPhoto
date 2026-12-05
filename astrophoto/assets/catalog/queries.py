@@ -41,6 +41,14 @@ def name_in_use(session, name):
     return session.get(AssetName, name_key(name)) is not None
 
 
+def collection_by_name(session, name):
+    entry = session.get(AssetName, name_key(name))
+    row = session.get(SubframeCollection, entry.resource_id) if entry else None
+    if row is None:
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": name})
+    return row
+
+
 def find_resource(session, kind, key):
     return session.get(CATALOG_MODELS[kind], key)
 

@@ -9,12 +9,11 @@ from dataclasses import asdict
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from ._dependencies import config as core_config, errors, fits as frame_io, manager, paths
+from ._dependencies import config as core_config, errors, fits as frame_io, manager, paths, locations
 from .commands import AUTOSTRETCH, command_for
 from .command_table import VERSION
-from .software import SirilTemporaryDirectory, executable, run_cli
+from .cli import FAILED_LINE, SirilTemporaryDirectory, executable, run_cli
 
-FAILED_LINE = re.compile(r"(?im)(?:^|log:\s*)(?:error\b|script execution failed|command execution failed)")
 SCRATCH_PREFIX = "siril-"
 SCRATCH_FILES = ("input.fit", "result.fit", "input.prepared.fit", "result.prepared.fit",
                  "autostretch.ssf", "command.ssf", "siril.config")
@@ -80,7 +79,7 @@ def prepare_result(scope):
 def edit_single_frame(runtime, software, source_path, scope_id, command, interrupted, *, failure_messages=()):
     from .session import quote
 
-    _, source = frame_io.resolve_input(runtime, source_path)
+    _, source = locations.resolve_input(runtime, source_path)
     cli, checkpoint = script_target(runtime, software, interrupted)
     scope = runtime.node_results.for_scope(scope_id)
     with prepare_result(scope) as directory:
@@ -102,7 +101,8 @@ def edit_sequence(runtime, software, folder_path, scope_id, command, interrupted
     return path, report
 
 
-def process(working, cli, params, checkpoint, timeout=None, *, command=AUTOSTRETCH, source=None):
+def process(working, cli, params, checkpoint, timeout=None, *, command=AUTOSTRETCH, source=None,
+            resident=None, configuration=None):
     from .session import quote
 
     source = source or working / "input.fit"
@@ -112,9 +112,16 @@ def process(working, cli, params, checkpoint, timeout=None, *, command=AUTOSTRET
     arguments = " ".join(format(value, ".17g") if isinstance(value, float) else value
                          for value in command.arguments(params))
     operation = f"{command.name} {arguments}".rstrip()
-    run_script(cli, working, working, ("setcpu 4", "setext fit", f"load {quote(source_arg)}", "set32bits",
-                                      operation, "save result"), checkpoint, timeout)
     output = working / "result.fit"
+    threads = resident.threads if resident is not None else 4
+    commands = (f"setcpu {threads}", "setext fit", f"load {quote(source_arg)}", "set32bits", operation)
+    if resident is None:
+        run_script(cli, working, working, (*commands, "save result"), checkpoint, timeout)
+    else:
+        destination = output.with_suffix("").as_posix()
+        if any(ord(char) < 32 or ord(char) == 127 for char in destination):
+            raise errors.StorageError("INVALID_STORAGE_PATH")
+        resident.run(configuration, (*commands, f"save {quote(destination)}", "close"), checkpoint, timeout=timeout)
     if not output.is_file():
         raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril did not produce a complete {command.name} output")
     return output
@@ -127,11 +134,44 @@ def check_output(input_frame, output_frame):
         raise errors.StorageError("SIRIL_OUTPUT_INVALID")
 
 
-def prepare_fits(path, checkpoint):
+class _NeedsPreparation(Exception):
+    """A FITS result needs editing before its preview can be used."""
+
+
+def _preview_clean_fits(path, checkpoint, longest_edge, channel_executor):
+    from math import isfinite
+    from astropy.io import fits
+
+    def invalid_pixels():
+        raise _NeedsPreparation
+
+    try:
+        with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
+            index, hdu = frame_io.image_hdu(hdus)
+            header = hdu.header
+            if index or any(not isfinite(float(header.get(key, default)))
+                            for key, default in (("BSCALE", 1), ("BZERO", 0))):
+                return None
+            # At the default size, compression costs more than sending the PNG
+            # over loopback. Keep compression for larger and full-size previews.
+            compress_level = (1 if longest_edge == 0 else
+                              0 if longest_edge <= frame_io.DEFAULT_PREVIEW_LONGEST_EDGE else 6)
+            return frame_io.render_png(hdu.data, header, longest_edge, checkpoint=checkpoint,
+                                       on_invalid=invalid_pixels, channel_executor=channel_executor,
+                                       compress_level=compress_level)
+    except _NeedsPreparation:
+        return None
+
+
+def prepare_fits(path, checkpoint, *, preview_edge=None, channel_executor=None):
     """Expose the selected image as a primary HDU and zero non-finite values."""
     import numpy as np
     from astropy.io import fits
 
+    if preview_edge is not None:
+        preview = _preview_clean_fits(path, checkpoint, preview_edge, channel_executor)
+        if preview is not None:
+            return preview
     replacement = path.with_suffix(".prepared.fit")
     with fits.open(path, mode="update", memmap=True, do_not_scale_image_data=True) as hdus:
         index, hdu = frame_io.image_hdu(hdus)
@@ -182,6 +222,9 @@ def prepare_fits(path, checkpoint):
         del hdu, hdus
         os.replace(replacement, path)
         prepare_fits(path, checkpoint)
+    if preview_edge is not None:
+        _, preview = frame_io.inspect_fits(path, thumbnail=True, longest_edge=preview_edge)
+        return preview
 
 
 def verify_cli(path, working, checkpoint):
@@ -207,8 +250,98 @@ def verify_cli(path, working, checkpoint):
         raise
 
 
+def stage_siril_input(path, working, revision, checkpoint):
+    from astropy.io import fits
+
+    with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
+        index, _ = frame_io.image_hdu(hdus)
+    if index == 0:
+        return path
+    # Siril's direct load must receive the image selected by AstroPhoto.
+    source = working / "input.fit"
+    manager.stage_copy(path, source, list(revision), checkpoint)
+    prepare_fits(source, checkpoint)
+    return source
+
+
+def needs_float_preview(source):
+    metadata = dict(source.metadata)
+    return (source.bitpix != -32 or float(metadata.get("BSCALE", 1)) != 1
+            or float(metadata.get("BZERO", 0)) != 0)
+
+
+def _resample_thin_preview(source, output, frame, factor, checkpoint):
+    """Siril's resample command cannot load a single-row or single-column ROI."""
+    import numpy as np
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    from PIL import Image
+
+    width = max(1, (frame.width + factor // 2) // factor)
+    height = max(1, (frame.height + factor // 2) // factor)
+    with fits.open(source, memmap=True, do_not_scale_image_data=True) as hdus:
+        _, hdu = frame_io.image_hdu(hdus)
+        header = hdu.header.copy()
+        planes = hdu.data if hdu.data.ndim == 3 else (hdu.data,)
+        resized = []
+        for plane in planes:
+            checkpoint()
+            image = Image.fromarray(np.asarray(plane, dtype=np.float32))
+            resized.append(np.asarray(image.resize((width, height), Image.Resampling.BOX)))
+        data = np.stack(resized) if frame.channels == 3 else resized[0]
+        if "CTYPE1" in header or "CTYPE2" in header:
+            wcs = WCS(header, naxis=2)
+            rows = slice(None, None, 1 if frame.height == height else factor)
+            columns = slice(None, None, 1 if frame.width == width else factor)
+            for key in ("CD1_1", "CD1_2", "CD2_1", "CD2_2"):
+                header.pop(key, None)
+            header.update(wcs.slice((rows, columns)).to_header(relax=True))
+        for key in ("BSCALE", "BZERO", "CHECKSUM", "DATASUM"):
+            header.pop(key, None)
+        fits.writeto(output, data, header)
+    return output
+
+
+def prepare_preview_input(path, frame, factor, working, configuration, checkpoint):
+    """Produce a float32 input before AutoStretch, using Siril's area resampling."""
+    import numpy as np
+    from astropy.io import fits
+    from .session import quote
+
+    source = stage_siril_input(path, working, frame.revision, checkpoint)
+    if needs_float_preview(frame):
+        converted = working / "float.fit"
+        with fits.open(source, memmap=True, do_not_scale_image_data=True) as hdus:
+            _, hdu = frame_io.image_hdu(hdus)
+            header = hdu.header.copy()
+            scale = frame_io.scaling_value(header, "BSCALE", 1)
+            zero = frame_io.scaling_value(header, "BZERO", 0)
+            divisor = (1 << frame.bitpix) - 1 if frame.bitpix > 0 else 1
+            pixels = np.empty(hdu.shape, dtype=np.float32)
+            for row in range(0, frame.height, 64):
+                checkpoint()
+                rows = (..., slice(row, row + 64), slice(None))
+                pixels[rows] = (hdu.data[rows].astype(np.float64) * scale + zero) / divisor
+            for field in ("BSCALE", "BZERO", "BLANK", "CHECKSUM", "DATASUM"):
+                header.pop(field, None)
+            fits.writeto(converted, pixels, header)
+        source = converted
+    if factor == 1:
+        return source
+    if min(frame.width, frame.height) == 1:
+        return _resample_thin_preview(source, working / "preview.fit", frame, factor, checkpoint)
+    argument = source.as_posix()
+    if any(ord(char) < 32 or ord(char) == 127 for char in argument):
+        raise errors.StorageError("INVALID_STORAGE_PATH")
+    run_script(Path(configuration["path"]), working, working,
+               ("setext fit", f"load {quote(argument)}", "set32bits",
+                f"resample {1 / factor} -interp=area", "save preview"), checkpoint)
+    return working / "preview.fit"
+
+
 def stretch(path, configuration, params, working, checkpoint, *, revision, scratch_bytes, command=AUTOSTRETCH,
-            checksum=False):
+            checksum=False, resident=None, prepare_output=True):
+    """Produce a FITS result; callers deferring preparation own it until publication."""
     expected = list(revision)
     cli = Path(configuration["path"])
 
@@ -222,18 +355,11 @@ def stretch(path, configuration, params, working, checkpoint, *, revision, scrat
     if manager.fingerprint(manager.source_stat(path)) != expected:
         raise errors.StorageError("SOURCE_CHANGED")
     digest = manager.file_hash(path, checkpoint) if checksum else None
-    source = path
-    from astropy.io import fits
-
-    with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
-        index, _ = frame_io.image_hdu(hdus)
-    if index:
-        # Siril's direct load must receive the image selected by AstroPhoto.
-        source = working / "input.fit"
-        manager.stage_copy(path, source, expected, checkpoint)
-        prepare_fits(source, checkpoint)
-    output = process(working, cli, params, check, command=command, source=source)
-    prepare_fits(output, checkpoint)
+    source = stage_siril_input(path, working, expected, checkpoint)
+    options = {"resident": resident, "configuration": configuration} if resident is not None else {}
+    output = process(working, cli, params, check, command=command, source=source, **options)
+    if prepare_output:
+        prepare_fits(output, checkpoint)
     if manager.fingerprint(manager.source_stat(path)) != expected:
         raise errors.StorageError("SOURCE_CHANGED")
     return output, digest
@@ -241,7 +367,7 @@ def stretch(path, configuration, params, working, checkpoint, *, revision, scrat
 
 def formal_run(runtime, software, image_path: str, values, checkpoint, event, *, provenance=None, command=AUTOSTRETCH) -> tuple[Path, str, str]:
     """Publish a formal result without creating a library asset registration."""
-    source_id, input_path = frame_io.resolve_fits_path(runtime, image_path)
+    source_id, input_path = locations.resolve_fits_path(runtime, image_path)
     source, _ = frame_io.inspect_fits(input_path)
     params = command.values(values, source.channels)
     configuration = software.current()

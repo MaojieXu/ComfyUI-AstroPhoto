@@ -5,7 +5,7 @@ import Button from '@comfyorg/design-system/button/Button';
 import Menu from '@comfyorg/design-system/menu/Menu';
 import { ApiError, getJson, isRecord } from '../../api/client';
 import { deleteAsset } from './deleteAsset';
-import type { Asset } from '../../api/assets';
+import type { Asset } from './api';
 import { fetchStorage } from '../../api/storage';
 import { useResource } from '../../shared/useResource';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';

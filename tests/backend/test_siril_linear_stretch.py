@@ -7,7 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, linear_stretch
+from extension.siril import batch
+from extension.siril.nodes import linear_stretch
 from extension.siril._dependencies import errors
 
 

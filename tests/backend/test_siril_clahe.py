@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import clahe
+from extension.siril.nodes import clahe
 from extension.siril._dependencies import errors
 
 
@@ -23,7 +23,7 @@ def test_clahe_publishes_new_file_and_preserves_previous_on_failure(tmp_path, mo
     data = np.arange(16, dtype=np.float32).reshape((4, 4)) / 16
     fits.writeto(source, data)
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(clahe.fits, 'resolve_input', lambda *_: (None, source))
+    monkeypatch.setattr(clahe.locations, 'resolve_input', lambda *_: (None, source))
     monkeypatch.setattr(clahe, 'script_target', lambda *_: ('siril', lambda: None))
 
     def run(_cli, work, _directory, commands, _checkpoint, **_options):

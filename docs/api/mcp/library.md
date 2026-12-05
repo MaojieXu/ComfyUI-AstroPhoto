@@ -624,7 +624,7 @@ Get the progress and result of an import or subframe append.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 316 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 299 行）。
 
 [隔离调用与结果核对](examples.md#library-import-status)
 
@@ -661,7 +661,7 @@ Add files from one folder to an existing collection without changing its capture
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 348 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 327 行）。
 
 [隔离调用与结果核对](examples.md#library-add-subframes)
 
@@ -716,7 +716,7 @@ use capture={'gain': null} to clear only gain.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 362 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 341 行）。
 
 [隔离调用与结果核对](examples.md#library-update)
 
@@ -973,7 +973,7 @@ Supply the returned confirmation only after the user approves the effects.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 408 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 379 行）。
 
 [隔离调用与结果核对](examples.md#library-deletion-impact)
 
@@ -1038,7 +1038,7 @@ Delete a library asset and its associations. Delete managed copies and preserve 
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 433 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 404 行）。
 
 [隔离调用与结果核对](examples.md#library-remove)
 
@@ -1094,7 +1094,7 @@ Remove one subframe and delete its managed copy. Preserve external originals.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 451 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 422 行）。
 
 [隔离调用与结果核对](examples.md#library-remove-subframe)
 
@@ -1178,7 +1178,7 @@ Find calibration masters and report recorded differences and unknown values with
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 475 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 446 行）。
 
 [隔离调用与结果核对](examples.md#library-find-calibration)
 
@@ -1266,7 +1266,7 @@ Bind calibration masters by name. Differences do not block binding; multiple mas
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 510 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 481 行）。
 
 [隔离调用与结果核对](examples.md#library-bind-calibration)
 
@@ -1318,7 +1318,7 @@ Remove a calibration binding while keeping both assets and their physical files.
 
 注解：destructiveHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 531 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/catalog.py)（第 502 行）。
 
 [隔离调用与结果核对](examples.md#library-unbind-calibration)
 

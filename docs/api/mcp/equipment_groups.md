@@ -8,7 +8,7 @@ Search equipment groups by group or member name, with archive filter, sorting an
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 159 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 93 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-list)
 
@@ -79,7 +79,7 @@ Get an equipment group and its members by unique name.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 177 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 111 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-get)
 
@@ -125,7 +125,7 @@ e.g. filters=[Ha filter, OIII filter]. Each member must have the appropriate typ
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 221 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 155 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-create)
 
@@ -226,7 +226,7 @@ Returns changed and cleared visible fields.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 236 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 170 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-update)
 
@@ -325,7 +325,7 @@ Archive or restore an equipment group by exact name; archived=true archives, fal
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 261 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 195 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-set-archived)
 
@@ -368,7 +368,7 @@ Delete an equipment group while preserving historical snapshots.
 
 注解：destructiveHint=True, idempotentHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 281 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 215 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-delete)
 

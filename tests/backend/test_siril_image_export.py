@@ -9,7 +9,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import image_export
+from extension.siril.nodes import image_export
 from extension.siril._dependencies import errors
 
 
@@ -34,7 +34,7 @@ def test_fits_export_preserves_integer_values_extensions_and_metadata(tmp_path, 
     fits.HDUList([primary, fits.ImageHDU(samples + 5, name="EXTRA")]).writeto(source)
     original = source.read_bytes()
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, Path(value)))
+    monkeypatch.setattr(image_export.locations, "resolve_input", lambda _runtime, value: (None, Path(value)))
     monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: None))
 
     output = image_export.export_image(runtime, None, str(source), tmp_path, "export", str(uuid4()), lambda: None,
@@ -57,7 +57,7 @@ def test_export_concurrent_names_and_postcommit_sync_error(tmp_path, monkeypatch
     output = tmp_path / "output"
     output.mkdir()
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(image_export.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: None))
 
     def runner(_cli, work, _directory, _commands, _checkpoint, **_options):
@@ -85,7 +85,7 @@ def test_export_cancel_before_commit_leaves_old_file(tmp_path, monkeypatch):
     output.mkdir()
     (output / "existing.fit").write_bytes(b"old")
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(image_export.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: (_ for _ in ()).throw(RuntimeError("cancelled"))))
 
     def runner(_cli, work, _directory, _commands, _checkpoint, **_options):
@@ -106,7 +106,7 @@ def test_export_never_overwrites_a_colliding_destination(tmp_path, monkeypatch):
     existing = output / "same_collision.fit"
     existing.write_bytes(b"previous export")
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(image_export.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(image_export.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(image_export, "script_target", lambda *_: ("siril", lambda: None))
     monkeypatch.setattr(image_export, "uuid4", lambda: SimpleNamespace(hex="collision"))
 

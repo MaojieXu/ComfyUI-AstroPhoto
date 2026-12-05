@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from ._dependencies import config, errors, manager, paths
-from .software import SirilTemporaryDirectory
+from .cli import SirilTemporaryDirectory
 
 OWNER = ".astrophoto-siril-run.json"
 

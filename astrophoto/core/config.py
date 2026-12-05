@@ -1,21 +1,19 @@
-"""Extension identity and authoritative storage settings."""
+"""Extension identity and common helpers for small JSON files."""
 
 import json
-import math
 import os
 import tempfile
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID
 
 from .errors import ConfigurationError, StorageError
 from .paths import data_home
-from ..storage.paths import checked_path, rename_noreplace, retry_windows_file_operation
+from ..storage.paths import rename_noreplace, retry_windows_file_operation
 
 DEFAULT_PREVIEW_LONGEST_EDGE = 1024
-PREVIEW_LONGEST_EDGE_OPTIONS = (512, 1024, 2048, 4096, 0)
+PREVIEW_INPUT_FACTORS = (1, 2, 4)
 DEFAULT_CANVAS_PREVIEW = {"width": 480, "max_height": 320}
 CANVAS_PREVIEW_MIN = 64
 CANVAS_PREVIEW_MAX = 4096
@@ -74,20 +72,10 @@ def write_json_atomically(path: Path, data: dict, *, replace=True) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
-def validate_limit(value) -> float:
-    if type(value) not in (int, float) or not 0 < value <= 100000 or not math.isfinite(value):
-        raise StorageError("INVALID_CACHE_LIMIT")
-    return value
-
-
-def validate_preview_longest_edge(value) -> int:
-    if type(value) is not int or value not in PREVIEW_LONGEST_EDGE_OPTIONS:
+def validate_preview_input_factor(value) -> int:
+    if type(value) is not int or value not in PREVIEW_INPUT_FACTORS:
         raise StorageError("INVALID_PREVIEW_RESOLUTION")
     return value
-
-
-def preview_longest_edge(settings: dict) -> int:
-    return validate_preview_longest_edge(settings.get("preview", {}).get("longest_edge", DEFAULT_PREVIEW_LONGEST_EDGE))
 
 
 def validate_canvas_preview(value) -> dict:
@@ -100,35 +88,3 @@ def validate_canvas_preview(value) -> dict:
 
 def canvas_preview(settings: dict) -> dict:
     return validate_canvas_preview(settings.get("preview", {}).get("canvas", DEFAULT_CANVAS_PREVIEW)).copy()
-
-
-def load_storage_settings(root: Path) -> dict:
-    try:
-        path = checked_path(root / "config/settings.json")
-        if not path.is_file() or path.stat().st_nlink != 1:
-            raise ValueError("Missing or unsafe storage settings")
-        settings = read_json(path)
-        if (settings["schema_version"] != 1 or type(settings["revision"]) is not int or settings["revision"] < 0
-                or settings["workspace"]["write_policy"] != "default"):
-            raise ValueError("Unsupported settings")
-        default_id = settings["workspace"]["default_workspace_id"]
-        if str(UUID(default_id)) != default_id:
-            raise ValueError("Invalid default workspace ID")
-        validate_limit(settings["cache"]["max_size_gb"])
-        preview_longest_edge(settings)
-        canvas_preview(settings)
-        if not Path(settings["cache"]["path"]).is_absolute():
-            raise ValueError("Cache path must be absolute")
-        return settings
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, StorageError) as exc:
-        raise StorageError("RECOVERY_REQUIRED", "Invalid or missing storage settings",
-                           details={"path": str(root / "config/settings.json")}) from exc
-
-
-def write_storage_settings(root: Path, settings: dict, expected_revision: int) -> dict:
-    """Caller holds the configuration lock across validation and write."""
-    if type(expected_revision) is not int or load_storage_settings(root)["revision"] != expected_revision:
-        raise StorageError("REVISION_CONFLICT")
-    settings["revision"] = expected_revision + 1
-    write_json_atomically(checked_path(root / "config/settings.json"), settings)
-    return settings

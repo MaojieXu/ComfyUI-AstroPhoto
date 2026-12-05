@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from contextlib import nullcontext
 from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
@@ -11,8 +12,8 @@ from astropy.io import fits
 import numpy as np
 from PIL import Image
 
-from astrophoto.api.canvas import canvas_routes
 from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.workflow.canvas.routes import canvas_routes
 from extension.siril import previews
 from extension.siril.bundle import SirilBundle
 
@@ -21,8 +22,8 @@ def test_workflow_concurrent_create_publishes_only_one_complete_file(tmp_path):
     async def run():
         app = web.Application()
         runtime = SimpleNamespace(trusted_local=True, storage=None, workflow_root=tmp_path / "workflows")
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         async with TestClient(TestServer(app)) as client:
             headers = {"X-AstroPhoto-Local": "1"}
             contents = ['{"nodes":[1]}', '{"nodes":[2]}']
@@ -47,7 +48,7 @@ def test_workflow_concurrent_create_publishes_only_one_complete_file(tmp_path):
 
 @pytest.mark.parametrize("failure", [ValueError, TypeError, KeyError])
 def test_workflow_create_separates_bad_input_from_internal_errors(tmp_path, monkeypatch, caplog, failure):
-    from astrophoto.api import canvas
+    from astrophoto.workflow.canvas import routes as canvas
 
     def broken(*_args):
         raise failure("private implementation failure")
@@ -55,8 +56,8 @@ def test_workflow_create_separates_bad_input_from_internal_errors(tmp_path, monk
     async def run():
         runtime = SimpleNamespace(trusted_local=True, storage=None, workflow_root=tmp_path)
         app = web.Application()
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         async with TestClient(TestServer(app)) as client:
             path = "/astrophoto/v1/canvas/workflows"
             headers = {"X-AstroPhoto-Local": "1"}
@@ -89,8 +90,8 @@ def test_formal_output_metadata_requires_local_agent_and_resolves_registered_fil
         app = web.Application()
         runtime = SimpleNamespace(trusted_local=True,
                                   storage=SimpleNamespace(library=SimpleNamespace(resolve_output=resolve)))
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         async with TestClient(TestServer(app)) as client:
             path = "/astrophoto/v1/canvas/outputs/" + output_id
             assert (await client.get(path)).status == 403
@@ -107,8 +108,8 @@ def test_canvas_reply_is_bound_to_the_target_and_edit_id_is_replayable():
     async def run():
         app = web.Application()
         runtime = SimpleNamespace(trusted_local=True, storage=None)
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, '/astrophoto/v1' + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, '/astrophoto/v1' + spec.path, spec.action)
         base = '/astrophoto/v1/canvas'
         agent = {"X-AstroPhoto-Agent": "1"}
         async with TestClient(TestServer(app)) as client:
@@ -144,8 +145,7 @@ def test_canvas_reply_is_bound_to_the_target_and_edit_id_is_replayable():
 
 
 def test_canvas_transport_oserror_keeps_unconfirmed_receipt_without_resending():
-    import json
-    from astrophoto.api.canvas import CanvasBroker
+    from astrophoto.workflow.canvas.service import CanvasBroker
 
     class Page:
         closed = False
@@ -156,13 +156,12 @@ def test_canvas_transport_oserror_keeps_unconfirmed_receipt_without_resending():
             raise OSError("injected transport failure")
 
     async def run():
-        broker = CanvasBroker()
         page = Page()
-        broker.pages["session"] = page
+        broker = CanvasBroker(SimpleNamespace(pages={"session": page}))
         command = str(uuid4())
         payload = {"action": "apply", "commands": []}
-        first = json.loads((await broker.dispatch("session", payload, command)).body)
-        second = json.loads((await broker.dispatch("session", payload, command)).body)
+        first = await broker.dispatch("session", payload, command)
+        second = await broker.dispatch("session", payload, command)
         assert first == second == {"state": "unconfirmed", "session_id": "session", "command_id": command}
         assert page.sends == 1
 
@@ -170,7 +169,7 @@ def test_canvas_transport_oserror_keeps_unconfirmed_receipt_without_resending():
 
 
 def test_node_inspect_internal_failure_returns_rejected_receipt_without_disconnect(monkeypatch, caplog):
-    from astrophoto.api.node_tuning import NodeTuning
+    from astrophoto.workflow.preview.inspection import NodeTuning
 
     async def broken_inspect(*_args):
         raise ValueError("private diagnostic")
@@ -179,8 +178,8 @@ def test_node_inspect_internal_failure_returns_rejected_receipt_without_disconne
 
     async def run():
         app = web.Application()
-        for method, path, handler, _ in canvas_routes(SimpleNamespace(trusted_local=True, storage=None)):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(SimpleNamespace(trusted_local=True, storage=None)):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         base = "/astrophoto/v1/canvas"
         async with TestClient(TestServer(app)) as client:
             origin = {"Origin": str(client.make_url('/').origin())}
@@ -203,13 +202,13 @@ def test_node_inspect_internal_failure_returns_rejected_receipt_without_disconne
 
 
 def test_workflow_list_rejects_invalid_page_without_hiding_entries_or_disconnecting(tmp_path, monkeypatch):
-    from astrophoto.api import canvas
+    from astrophoto.host import workflow_files
 
     runtime = SimpleNamespace(trusted_local=True, storage=None, workflow_root=tmp_path)
     async def run():
         app = web.Application()
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         base = "/astrophoto/v1/canvas"
         async with TestClient(TestServer(app)) as client:
             origin = {"Origin": str(client.make_url('/').origin())}
@@ -244,7 +243,7 @@ def test_workflow_list_rejects_invalid_page_without_hiding_entries_or_disconnect
                 with monkeypatch.context() as patch:
                     def unavailable(_path):
                         raise OSError("private filesystem failure")
-                    patch.setattr(canvas, "checked_path", unavailable)
+                    patch.setattr(workflow_files, "checked_path", unavailable)
                     result = await listing(good)
                     assert result["state"] == "rejected" and result["error"] == "WORKFLOW_LIBRARY_UNAVAILABLE"
                     assert "private filesystem failure" not in str(result)
@@ -262,8 +261,8 @@ def test_workflow_list_rejects_invalid_pagination_before_dispatch(tmp_path, fiel
     async def run():
         runtime = SimpleNamespace(trusted_local=True, storage=None, workflow_root=tmp_path)
         app = web.Application()
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         async with TestClient(TestServer(app)) as client:
             response = await client.post("/astrophoto/v1/canvas/commands", headers={"X-AstroPhoto-Agent": "1"}, json={
                 "session_id": str(uuid4()), "command_id": str(uuid4()),
@@ -283,8 +282,8 @@ def test_workflow_file_receipt_survives_broker(tmp_path, state, details):
     async def run():
         app = web.Application()
         runtime = SimpleNamespace(trusted_local=True, storage=None, workflow_root=tmp_path)
-        for method, path, handler, _ in canvas_routes(runtime):
-            app.router.add_route(method, "/astrophoto/v1" + path, handler)
+        for spec in canvas_routes(runtime):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
         base = "/astrophoto/v1/canvas"
         async with TestClient(TestServer(app)) as client:
             origin = {"Origin": str(client.make_url('/').origin())}
@@ -315,6 +314,8 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
     runtime.storage = StorageRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
     config = {"version": "test", "fingerprint": [1]}
     monkeypatch.setattr(bundle.software, "current", lambda: config)
+    monkeypatch.setattr(bundle.previews._memory, "available", lambda *_: nullcontext(None))
+    monkeypatch.setattr(bundle.previews._memory, "prepare", lambda *_: None)
     calls = []
 
     def stretch(path, _config, values, working, checkpoint, **_kwargs):
@@ -326,8 +327,8 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
 
     monkeypatch.setattr(previews, "stretch", stretch)
     app = web.Application()
-    for method, path, handler, _ in canvas_routes(runtime):
-        app.router.add_route(method, "/astrophoto/v1" + path, handler)
+    for spec in canvas_routes(runtime):
+        app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
 
     async def exercise():
         agent = {"X-AstroPhoto-Agent": "1"}

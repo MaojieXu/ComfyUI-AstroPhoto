@@ -3,7 +3,7 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { displayError } from '../../api/client';
-import { mutate, operationPath, type Receipt } from '../../api/storage';
+import { isPartialReceipt, mutate, operationPath, type Receipt } from '../../api/storage';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import { hasBindingFailure, notifyTask, observeTask, startTaskTracking, taskLocalErrors, taskPollError, taskReceipts } from './taskState';
 import './tasks.css';
@@ -56,7 +56,7 @@ function taskName(job: Receipt) {
   return t(job.kind === 'import' ? 'taskPanel.import' : 'taskPanel.migration');
 }
 function isPartial(job: Receipt) {
-  return job.phase === 'completed' && typeof job.receipt.failed === 'number' && job.receipt.failed > 0;
+  return isPartialReceipt(job);
 }
 onMounted(() => startTaskTracking((key, values) => t(key, values || {})));
 onScopeDispose(() => lifetime.abort());
@@ -121,7 +121,7 @@ function canRetry(job: Receipt) {
         </template>
         <p v-if="job.error" class="ap-task-error">{{ t('storage.errors.' + job.error.code, t('storage.error')) }} · {{ job.error.code }}</p>
         <p v-if="hasBindingFailure(job)" class="ap-task-error">{{ t('assetLibrary.bindingFailed') }}</p>
-        <p v-if="isPartial(job)" class="ap-task-error">{{ t('taskPanel.failedCount', { count: job.receipt.failed }) }}</p>
+        <p v-if="isPartial(job) && typeof job.receipt.failed === 'number' && job.receipt.failed > 0" class="ap-task-error">{{ t('taskPanel.failedCount', { count: job.receipt.failed }) }}</p>
         <ul v-if="Array.isArray(job.receipt.errors) && job.receipt.errors.length" class="ap-task-error">
           <li v-for="item in job.receipt.errors" :key="item.entry">#{{ item.entry }} · {{ t('storage.errors.' + item.code, item.code) }}</li>
         </ul>

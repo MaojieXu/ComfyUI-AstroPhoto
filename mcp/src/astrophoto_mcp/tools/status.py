@@ -9,12 +9,15 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 
 from .. import __version__
-from ..client import diagnose
-from ..target import LocalTarget
-from .session_state import get_state, set_state
+from ..clients.comfy import diagnose
+from ..clients.status import inspect_host
+from ..config import loopback_url
+from ..runtime.target import LocalTarget
+from ..runtime.session import get_state, set_state
 
 
-def register_status(mcp: FastMCP, base_url: str | LocalTarget, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+def register_status(mcp: FastMCP, base_url: str | LocalTarget, *,
+                    transport: httpx.AsyncBaseTransport | None = None, session=None) -> None:
     @mcp.tool(output_schema={
         "additionalProperties": {"type": "string"}, "title": "versionDictOutput", "type": "object",
     })
@@ -27,6 +30,10 @@ def register_status(mcp: FastMCP, base_url: str | LocalTarget, *, transport: htt
         """Report the configured endpoint or discover local AstroPhoto instances and their selection state."""
         if isinstance(base_url, LocalTarget):
             candidates = await base_url.discover()
+            unopened = {url: status.library_status for url, status in base_url.statuses.items()
+                        if status.library_status in {"not_open", "opening", "failed", "closing", "closed"}}
+            failures = {url: status.storage.reason for url, status in base_url.statuses.items()
+                        if status.storage is not None and status.storage.reason is not None}
             target = base_url.selected
             if base_url.selected_identity is None and len(candidates) == 1:
                 target = candidates[0]
@@ -36,6 +43,10 @@ def register_status(mcp: FastMCP, base_url: str | LocalTarget, *, transport: htt
                 state = "selected_instance_unavailable"
             elif candidates:
                 state = "selection_required"
+            elif unopened:
+                state = "storage_unavailable" if all(value == "failed" for value in unopened.values()) else "storage_not_open"
+            elif base_url.statuses:
+                state = "storage_unavailable"
             else:
                 state = "no_candidates"
             selections = {}
@@ -59,12 +70,21 @@ def register_status(mcp: FastMCP, base_url: str | LocalTarget, *, transport: htt
             return ToolResult(structured_content={
                 "source": "auto", "address": target, "candidates": candidates, "connection_state": state,
                 "instances": instances, "selection_available": selection_available,
-                "reachable": any(base_url.health.values()), "extension_registered": bool(candidates),
+                "reachable": any(base_url.health.values()), "extension_registered": bool(base_url.statuses),
+                **({"unopened_hosts": unopened, "next_action": "Open the AstroPhoto panel in ComfyUI."} if unopened else {}),
+                **({"storage_errors": failures} if failures else {}),
             })
-        result = await diagnose(base_url, transport=transport)
+        result = await diagnose(base_url, transport=transport, session=session)
         result.update(source="manual", address=base_url)
-        if base_url.startswith(("http://127.", "http://[::1]", "http://localhost")):
-            result["astrophoto_loaded"] = await LocalTarget(transport).probe(base_url, require_management=False)
+        if loopback_url(base_url):
+            _, status = await inspect_host(base_url, transport, session=session)
+            result["astrophoto_loaded"] = status is not None and status.registered
+            if status is not None and status.registered and status.storage is not None:
+                result["storage_status"] = status.library_status
+                if status.library_status != "ready":
+                    result["next_action"] = "Open the AstroPhoto panel in ComfyUI."
+                if status.storage.reason is not None:
+                    result["storage_error"] = status.storage.reason
         return ToolResult(structured_content=result)
 
     if isinstance(base_url, LocalTarget):

@@ -1,5 +1,5 @@
 import type { FrontendBundle } from '../../../frontend/src/bundles/types';
-import { inspectSirilInput, registerSirilNodes } from './SirilNodes';
+import { inspectSirilInput, registerSirilNodes, requestSirilPreview } from './SirilNodes';
 import { SirilSettings, SirilSummary } from './SirilSettings';
 import { getSiril } from './api';
 import en from './locales/en/siril.json';
@@ -21,4 +21,5 @@ export const sirilBundle: FrontendBundle = {
   },
   supportsNodePreview: nodeType => nodeType === 'AstroPhotoSirilAutoStretch',
   inspectNode: node => node.comfyClass === 'AstroPhotoSirilAutoStretch' ? inspectSirilInput(node) : undefined,
+  onNodeParametersApplied: requestSirilPreview,
 };

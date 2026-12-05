@@ -6,7 +6,7 @@ import httpx
 from fastmcp.exceptions import ToolError
 from fastmcp import Client
 
-from astrophoto_mcp.tools.continuation import load_page, save_page, target_binding
+from astrophoto_mcp.runtime.continuation import load_page, save_page, target_binding
 from astrophoto_mcp.server import create_server
 
 
@@ -74,7 +74,8 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
     import astrophoto_mcp.tools.equipment as equipment
     import astrophoto_mcp.tools.catalog as catalog
     import astrophoto_mcp.tools.projects as projects
-    from astrophoto_mcp.tools.catalog_client import CatalogClient
+    from astrophoto_mcp.clients.catalog import CatalogClient
+    from astrophoto_mcp.clients.projects import ProjectClient
 
     async def listing(api, kind, query='', archive='active', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None):
         assert expected_instance == 'instance-1'
@@ -120,12 +121,17 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
 
     monkeypatch.setattr(equipment, 'listing', listing)
     monkeypatch.setattr(CatalogClient, 'page', page)
+    monkeypatch.setattr(ProjectClient, 'page', page)
     monkeypatch.setattr(catalog, 'find_name', find_name)
     monkeypatch.setattr(projects, 'project_record', project_record)
-    monkeypatch.setattr('astrophoto_mcp.tools.continuation.LocalTarget.probe', probe)
+    monkeypatch.setattr('astrophoto_mcp.runtime.continuation.LocalTarget.probe', probe)
 
     async def run():
-        async with Client(create_server('http://127.0.0.1:8188'), mode='legacy') as client:
+        def unexpected_request(request):
+            pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
+
+        async with Client(create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(unexpected_request)),
+                          mode='legacy') as client:
             first_page = (await client.call_tool(tool, first)).data
             assert first_page['has_more'] and first_page['returned'] == 1
             if tool == 'project_get':
@@ -160,7 +166,7 @@ def test_same_address_new_instance_cannot_resume():
 
 
 def test_instance_identity_is_forwarded_to_paged_requests():
-    from astrophoto_mcp.tools.catalog_client import CatalogClient
+    from astrophoto_mcp.clients.catalog import CatalogClient
     from astrophoto_mcp.tools.equipment import listing
 
     class API:
@@ -174,6 +180,6 @@ def test_instance_identity_is_forwarded_to_paged_requests():
 
     async def run():
         api = API()
-        await CatalogClient(api, None).page('assets', {}, None, 10, expected_instance='instance-1')
+        await CatalogClient(api).page('assets', {}, None, 10, expected_instance='instance-1')
         await listing(api, 'equipment', expected_instance='instance-1')
     asyncio.run(run())

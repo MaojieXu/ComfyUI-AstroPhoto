@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import midtones
+from extension.siril.nodes import midtones
 from extension.siril._dependencies import errors
 
 
@@ -26,7 +26,7 @@ def test_mtf_single_publish_and_reject_invalid_output(tmp_path, monkeypatch):
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((2, 4), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(midtones.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(midtones.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(midtones, "script_target", lambda *_: ("siril", lambda: None))
     state = {"bad": False}
 

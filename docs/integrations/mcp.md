@@ -6,7 +6,7 @@
 
 独立 PyPI 包名 `astrophoto-mcp`，模块 `astrophoto_mcp`，CLI `astrophoto-mcp`。
 采用独立的 `fastmcp==4.2.0`，不再使用 `mcp.server.fastmcp.FastMCP`。
-Python 最低版本为 3.11，HTTP 调用使用 HTTPX >=0.28,<1；依赖通过根 uv workspace 锁定。
+Python 版本为 3.12，HTTP 调用使用 HTTPX >=0.28,<1；依赖通过根 uv workspace 锁定。
 
 ```sh
 uv run astrophoto-mcp --version
@@ -17,7 +17,7 @@ python -m astrophoto_mcp
 
 默认 stdio，由 MCP 客户端启动并管理进程。stdout 为协议通道。
 由用户启动 ComfyUI。业务数据库由扩展管理。MCP 本地 SQLite 仅记录自动模式下的导入任务来源。
-开发默认 Python 已由根 `.python-version` 固定为 3.12；最低发行版本仍为 3.11。
+开发与发行使用 Python 3.12，根 `.python-version` 固定该版本。
 `--comfy-url` 优先于 `COMFYUI_URL`；均未设置时自动发现本机实例。
 可包含反向代理路径前缀，例如 `/proxy/comfy/`。`resolve_comfy_url()` 统一验证
 HTTP(S) 协议、主机和端口，保留路径并补齐尾部斜杠。显式空值、凭证、query、fragment、
@@ -29,7 +29,7 @@ HTTP(S) 协议、主机和端口，保留路径并补齐尾部斜杠。显式空
 
 分类只改变发现列表，不是权限边界；已知名称仍可直接调用业务工具。原业务工具保持参数和返回契约。发现入口不选择目标，代理的内部业务调用仍走正常中间件，按真实工具名固定目标并记录导入任务来源。本机设备、素材和项目工具不要求业务 token；后端仍限定单用户回环直连。Skill 继续通过资源及 Skills 扩展提供。
 
-未指定地址时，MCP 先核对 Desktop 端口锁中的 PID 与对应监听端口，通过 `/astrophoto/v1/status` 验证设备和素材能力。没有可用的 Desktop 候选时才探测 8000 和 8188。多个候选时，`connection_status` 返回候选并使用 `connection_select` 选择；显式选择按存储实例 ID 保留，地址变化时重新匹配，所选实例不可用时可等待恢复或重新选择。自动模式每次工具调用固定目标 URL 和存储实例 ID，并随业务 HTTP 请求发送该 ID。扩展在处理操作前校验，身份不匹配时返回 `TARGET_INSTANCE_MISMATCH`。导入任务的地址和存储实例 ID 写入本地 SQLite。MCP 重启后可继续查询已保存的任务。原地址失效时，只有唯一发现的实例拥有同一个存储实例 ID 才会继续查询。任务来源文件为 `tasks.sqlite3`。可用 `ASTROPHOTO_MCP_STATE_DIR` 指定目录。默认使用 Windows 上 `LOCALAPPDATA` 下的 `astrophoto-mcp` 目录，其他平台使用 `XDG_STATE_HOME/astrophoto-mcp`，未设置时回退到 `~/.local/state/astrophoto-mcp`。端口锁和各平台 Desktop 的真实行为尚未实测。
+未指定地址时，MCP 先核对 Desktop 端口锁中的 PID 与对应监听端口，通过 `/astrophoto/v1/status` 判断宿主注册、库是否打开及设备和素材能力。没有可用的 Desktop 候选时才探测 8000 和 8188。宿主已上线但库未打开时，可诊断为 `STORAGE_NOT_OPEN`。多个候选时，`connection_status` 返回候选，用户可用 `connection_select` 选择。显式选择按存储实例 ID 保留，地址变化时重新匹配，所选实例不可用时可等待恢复或重新选择。自动模式每次工具调用固定目标 URL 和存储实例 ID，并随业务 HTTP 请求发送该 ID。扩展在处理操作前校验，身份不匹配时返回 `TARGET_INSTANCE_MISMATCH`。导入任务的地址和存储实例 ID 写入本地 SQLite。MCP 重启后可继续查询已保存的任务。原地址失效时，只有唯一发现的实例拥有同一个存储实例 ID 才会继续查询。任务来源文件为 `tasks.sqlite3`。可用 `ASTROPHOTO_MCP_STATE_DIR` 指定目录。默认使用 Windows 上 `LOCALAPPDATA` 下的 `astrophoto-mcp` 目录，其他平台使用 `XDG_STATE_HOME/astrophoto-mcp`，未设置时回退到 `~/.local/state/astrophoto-mcp`。端口锁和各平台 Desktop 的真实行为尚未实测。
 
 连接工具的输入、状态及失败语义见[连接工具契约](../api/mcp/contracts.md#发现与连接)。
 
@@ -39,15 +39,17 @@ HTTP(S) 协议、主机和端口，保留路径并补齐尾部斜杠。显式空
 
 保存 `--mode json` 输出与独立的 `--session-dir`。确认 Skill 读取事件，再检查工具调用、结果、后台任务号和公开 HTTP 回读。以 Pi 的工具调用 ID 在会话中追查缺失的完成事件。HTTP 请求 ID、状态与导入任务号有助于核对结果。记录关联方法和缺口，使用合成路径和数据减少记录中的隐私信息。
 
+MCP 在现有数据目录的 `runtime/logs/mcp/` 写入 JSONL 日志。目标目录按 `ASTROPHOTO_MCP_LOG_DATA_ROOT`、`ASTROPHOTO_HOME`、用户目录下的 `.astrophoto` 依次选择。联调时将日志指向宿主使用的测试根，通过 `trace_id` 对照工具、HTTP 请求与 `runtime/logs/host/` 的服务端事件。连接失败也可记录到该目录。目录缺失或写入失败时使用 stderr 诊断，stdout 保留给 MCP 协议。
+
 ## 安装后初始化
 
-ComfyUI 加载 AstroPhoto 扩展时，`on_load()` 自动初始化数据根。MCP 无需参与，也不提供 `init` 工具。目录结构和宿主 HTTP 接口见[本地存储](../domains/storage.md#当前使用方式)。
+ComfyUI 加载 AstroPhoto 后即可查询宿主状态。打开 AstroPhoto 面板时，前端通过共用业务 API 发起开库。MCP 读取开库状态，使用就绪的库执行素材、设备和项目操作。目录结构与维护方式见[本地存储](../domains/storage.md#当前使用方式)。
 
 宿主状态、权限和结果格式见[状态 HTTP 契约](../api/http/contracts.md#状态与存储)。工具的调用与诊断返回见[连接工具契约](../api/mcp/contracts.md#发现与连接)。
 
 ## 模块入口
 
-`server.py` 装配 FastMCP、业务工具和 Skill Provider；`disclosure.py` 提供分类发现，`target.py` 管理自动发现模式的目标与导入任务来源。`api/` 负责公开 HTTP 接口，`tools/equipment.py`、`tools/catalog.py` 和 `tools/projects.py` 提供对应业务工具。具体注册和可用工具以当前服务与测试为准。
+`server.py` 装配 FastMCP、工具和 Skill Provider，`disclosure.py` 提供分类发现。`clients/` 按能力访问公开 HTTP 接口，`runtime/` 处理目标发现、会话、导入任务来源和日志，`tools/` 负责 Agent 输入及工具结果。具体注册和可用工具以当前服务与测试为准。
 
 ## Skills 与业务能力
 

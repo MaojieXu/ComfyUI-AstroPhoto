@@ -8,7 +8,7 @@ import pytest
 
 
 def test_background_command_options():
-    from extension.siril.background import background_command
+    from extension.siril.nodes.background import background_command
 
     single = background_command("Polynomial", 1, 20, 0, 0.5, True)
     batch = background_command("RBF", 2, 20, 1, 0.25, False, batch=True)

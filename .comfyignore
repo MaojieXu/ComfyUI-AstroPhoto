@@ -17,6 +17,8 @@ extension/*
 !extension/siril/
 extension/siril/*
 !extension/siril/*.py
+!extension/siril/nodes/
+!extension/siril/nodes/*.py
 mcp/
 reference/
 tests/

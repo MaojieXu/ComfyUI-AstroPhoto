@@ -103,15 +103,20 @@ class CaptureFields(InputModel):
     readout_mode: Text | None = None
 
 
-class VideoPatch(InputModel):
+class OpticalSelection(InputModel):
+    equipment_train_id: CanonicalId | None | MISSING = MISSING
+    equipment_group: Name | None | MISSING = MISSING
+    filter_state: FilterState | MISSING = MISSING
+    filter_id: CanonicalId | None | MISSING = MISSING
+    filter_name: Name | None | MISSING = MISSING
+
+
+class VideoPatch(OpticalSelection):
     """Fields accepted for a video."""
 
     revision: ExpectedRevision | MISSING = MISSING
     name: Name | MISSING = MISSING
     notes: Notes | None = None
-    equipment_train_id: CanonicalId | None = None
-    filter_state: FilterState | MISSING = MISSING
-    filter_id: CanonicalId | None = None
 
 
 class CollectionPatch(VideoPatch, CaptureFields):
@@ -127,6 +132,7 @@ class ImagePatch(VideoPatch, CaptureFields):
     master_type: FrameType | None = None
     camera_id: CanonicalId | None = None
     source_collection_id: CanonicalId | None = None
+    source_collection_name: Name | None | MISSING = MISSING
 
 
 PATCH_MODELS = {

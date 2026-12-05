@@ -8,7 +8,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import background, bad_pixels, batch, calibration, cfa_extraction, cropping, processing, registration, resampling, stacking
+from extension.siril import batch, cfa_extraction, processing
+from extension.siril.nodes import background, bad_pixels, calibration, cropping, registration, resampling, stacking
 
 
 @pytest.mark.parametrize("operation", ["green", "ha", "haoiii", "repair", "calibration", "crop", "background", "resize", "register", "drizzle"])

@@ -13,16 +13,17 @@ from uuid import UUID
 from filelock import FileLock, Timeout
 from sqlalchemy import select
 
-from ..core.config import load_storage_settings, read_json, sync_directory, write_json_atomically
+from ..core.config import read_json, sync_directory, write_json_atomically
 from ..core.errors import StorageError
 from ..database.manager import DatabaseManager
 from ..database.models import StorageLocation, StorageOperation
+from .config import load_storage_settings
 from .initializer import (
     DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, check_data_root, discard_bootstrap_scratch,
-    ensure_data_root, ensure_top_level_directories, load_manifest, marker_matches, new_manifest,
-    storage_directory_exists,
+    ensure_data_root, ensure_top_level_directories, is_initial_mcp_logs, load_manifest, marker_matches, new_manifest,
+    require_initialized_database, storage_directory_exists,
 )
-from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_direct_imports, rebind_workspace
+from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_workspace_writes, rebind_workspace
 from .manager import choose_space, file_hash
 from .migration import managed_groups
 from .paths import canonicalize_root, checked_path, overlaps, rename_noreplace
@@ -141,6 +142,8 @@ class DataRoots:
             allowed = {self.lock_path} if name == "config" else set()
             if name == "config" and provisioning:
                 allowed.add(self.catalog)
+            if name == "runtime" and is_initial_mcp_logs(directory / "logs"):
+                allowed.add(directory / "logs")
             if any(child not in allowed for child in directory.iterdir()):
                 self._require_manifest(self.anchor)
                 raise StorageError("RECOVERY_REQUIRED", "Existing Data Root has no usable coordination record",
@@ -241,7 +244,7 @@ class DataRoots:
                 self._clear_active_transfer_marker(path)
                 if entry.get("previous") and not entry["opened"]:
                     load_storage_settings(path)
-                    DatabaseManager(path / DATABASE_FILE, read_only=True).health(instance_id=instance)
+                    DatabaseManager(require_initialized_database(path), read_only=True).health(instance_id=instance)
                     # Runtime initialization can write before returning a service.
                     entry = {**entry, "opened": True}
                     catalog[instance] = entry
@@ -264,6 +267,7 @@ class DataRoots:
                 except BaseException:
                     logger.exception("Could not close storage after Data Root startup failed")
                     service.retain_for_cleanup()
+                    exc._astrophoto_unclosed_runtime = service
             else:
                 unclosed = getattr(exc, "_astrophoto_unclosed_runtime", None)
                 if unclosed is not None:
@@ -311,7 +315,7 @@ class DataRoots:
         database = DatabaseManager(source / DATABASE_FILE, read_only=True)
         database.health(instance_id=instance)
         with database.session() as session:
-            check_idle_direct_imports(session)
+            check_idle_workspace_writes(session)
             active = list(session.scalars(select(StorageOperation).where(StorageOperation.phase.not_in(TERMINAL))
                                          .order_by(StorageOperation.id).limit(100)))
             if active:

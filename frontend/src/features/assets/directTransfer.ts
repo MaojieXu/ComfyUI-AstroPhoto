@@ -1,5 +1,5 @@
 import { ApiError, displayError, isRecord } from '../../api/client';
-import { writeDirectFile, type DirectEntry, type DirectJob, type ImportTicket } from '../../api/directImport';
+import { writeDirectFile, type DirectEntry, type DirectJob, type ImportTicket } from './imports/api';
 
 const ticketKey = 'astrophoto.directImport.v1';
 export function savedTicket(): ImportTicket | undefined {

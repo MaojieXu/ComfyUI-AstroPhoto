@@ -1,6 +1,6 @@
 import { computed, defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { deleteTrain, fetchTrain, setTrainArchived, type Train } from '../../../api/equipment';
+import { deleteTrain, fetchTrain, setTrainArchived, type Train } from '../../equipment/api';
 import { useResource } from '../../../shared/useResource';
 import { DetailAccordion } from '../components/DetailAccordion';
 import { DetailActions } from '../components/DetailActions';

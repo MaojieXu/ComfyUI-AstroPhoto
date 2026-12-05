@@ -1,15 +1,16 @@
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { expect, test, vi } from 'vitest';
+import { page } from 'vitest/browser';
 import { registerSidebar } from '../../src/host/sidebar';
 import type { ComfyApp } from '../../src/host/comfy';
 import { SearchField } from '../../src/shared/SearchField';
 import { app, settings, tabs } from '../host';
-import { definitions, status } from '../host/fixtures';
+import { definitions, status, storageStatus } from '../host/fixtures';
 import { canvasBridgeStatus } from '../../src/host/canvasBridge';
 
-vi.mock('../../src/api/nodes', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../src/api/nodes')>();
+vi.mock('../../src/features/nodes/api', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/features/nodes/api')>();
   const { getJson } = await import('../../src/api/client');
   return { ...original, fetchNodes: async (signal?: AbortSignal) =>
     original.nodeCatalog(await getJson('/object_info', signal, 'no-store'), 'custom_nodes.ComfyUI_AstroPhoto') };
@@ -28,6 +29,67 @@ function tab(container: HTMLElement, id: string) {
 }
 
 const assetList = () => Response.json({ items: [], next: null });
+const statusPath = '/astrophoto/v1/status';
+const openPath = '/astrophoto/v1/storage/open';
+const defaultResponse = (path: string) => path === statusPath ? Response.json(status) : assetList();
+
+function unopenedStatus(phase: 'not_open' | 'failed') {
+  return Response.json({
+    ...status,
+    status: phase === 'failed' ? 'degraded' : 'ok',
+    storage_instance_id: null,
+    storage: storageStatus(phase),
+  });
+}
+
+test('first visit waits for the library to open before loading assets', async () => {
+  const opening = Promise.withResolvers<Response>();
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === statusPath) return unopenedStatus('not_open');
+    if (path === openPath) return opening.promise;
+    return assetList();
+  });
+  expect(app.api.fetchApi).not.toHaveBeenCalled();
+  const container = openSidebar();
+  await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path)).toEqual([statusPath, openPath]);
+  expect(app.api.fetchApi).toHaveBeenCalledWith(openPath, expect.objectContaining({ method: 'POST', body: '{}' }));
+  expect(container.querySelector('#ap-panel-assets')).toBeNull();
+  opening.resolve(Response.json({ ...status.storage, request_id: 'open-1' }));
+  await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
+  await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.startsWith('/astrophoto/v1/library/'))).toBe(true);
+});
+
+test('the open failure is shown and retry checks the host before opening again', async () => {
+  let attempt = 0;
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === statusPath) return unopenedStatus(attempt ? 'failed' : 'not_open');
+    if (path !== openPath) return assetList();
+    if (++attempt === 1) return Response.json({ error: { code: 'RECOVERY_REQUIRED' }, request_id: 'open-1' }, { status: 503 });
+    return Response.json({ ...status.storage, request_id: 'open-2' });
+  });
+  const container = openSidebar();
+  await expect.element(page.getByText('RECOVERY_REQUIRED', { exact: true })).toBeVisible();
+  expect(container.querySelector('#ap-panel-assets')).toBeNull();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
+  expect(app.api.fetchApi.mock.calls.slice(0, 4).map(([path]) => path)).toEqual([statusPath, openPath, statusPath, openPath]);
+});
+
+test.each([
+  { status: 'failed' },
+  { lifecycle_status: 'opening' },
+  { storage_instance_id: null },
+])('does not load the library if a successful HTTP response has an invalid open receipt: %j', async override => {
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === statusPath) return unopenedStatus('not_open');
+    if (path === openPath) return Response.json({ ...status.storage, request_id: 'open-1', ...override });
+    return assetList();
+  });
+  const container = openSidebar();
+  await expect.element(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  expect(container.querySelector('#ap-panel-assets')).toBeNull();
+  expect(app.api.fetchApi.mock.calls.map(([path]) => path)).toEqual([statusPath, openPath]);
+});
 
 test('returning to settings refreshes the persisted storage status', async () => {
   let pending = 0;
@@ -65,7 +127,7 @@ test('returning to settings refreshes the persisted storage status', async () =>
 });
 
 test('shows canvas state in the header with accessible full details', async () => {
-  app.api.fetchApi.mockImplementation(async () => assetList());
+  app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
   canvasBridgeStatus.value = { connected: true, scope: 'subgraph', workflow: 'A very long workflow name', modified: true, editable: false };
   const container = openSidebar();
   const indicator = container.querySelector<HTMLElement>('header .ap-agent-canvas-status')!;
@@ -99,8 +161,7 @@ test('shows canvas state in the header with accessible full details', async () =
 });
 
 test('one Vue sidebar starts on Assets, loads its library, follows host locale and cleans up', async () => {
-  vi.useFakeTimers();
-  app.api.fetchApi.mockImplementation(async () => assetList());
+  app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
   const a = openSidebar();
   const b = document.createElement('div');
   document.body.append(b);
@@ -109,10 +170,11 @@ test('one Vue sidebar starts on Assets, loads its library, follows host locale a
   const root = a.firstElementChild;
   expect(tab(a, 'assets').closest('[role="tablist"]')?.children).toHaveLength(3);
   expect(tab(a, 'assets').getAttribute('aria-selected')).toBe('true');
-  expect(a.querySelector('#ap-asset-tab-projects')?.textContent).toBe('Projects');
+  await expect.poll(() => a.querySelector('#ap-asset-tab-projects')?.textContent).toBe('Projects');
   expect(app.api.fetchApi).toHaveBeenCalled();
   expect(app.api.fetchApi.mock.calls.every(([path]) => path.startsWith('/astrophoto/v1/library/') ||
-    path === '/astrophoto/v1/storage/operations' || path === '/astrophoto/v1/storage')).toBe(true);
+    path === statusPath || path === '/astrophoto/v1/storage/operations' || path === '/astrophoto/v1/storage')).toBe(true);
+  expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(false);
 
   tab(a, 'assets').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
   expect(document.activeElement).toBe(tab(a, 'settings'));
@@ -161,7 +223,7 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   expect(input.value).toBe('Infrared');
   expect(container.querySelectorAll('.ap-node-drag')).toHaveLength(1);
   expect(app.api.fetchApi.mock.calls.filter(([path]) => !path.startsWith('/astrophoto/v1/library/') &&
-    path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info']);
+    path !== statusPath && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info']);
 });
 
 test('IME defers debounced search, clear focuses the input and unmount cancels pending updates', async () => {
@@ -191,7 +253,7 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   const requests: { resolve: (response: Response) => void; signal: AbortSignal }[] = [];
   app.api.fetchApi.mockImplementation((path, { signal }: { signal: AbortSignal }) => path === '/object_info'
     ? new Promise(resolve => { requests.push({ resolve, signal }); })
-    : Promise.resolve(assetList()));
+    : Promise.resolve(defaultResponse(path)));
   const container = openSidebar();
   const refresh = () => container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
   const catalog = (id: string) => Response.json({

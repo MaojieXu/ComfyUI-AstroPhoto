@@ -2,11 +2,13 @@
 
 本文负责 AstroPhoto 与 ComfyUI 的能力边界、注册和生命周期；业务规则见[领域](../README.md#领域)，浏览器状态与交互见[前端架构](../architecture/frontend.md)，跨边界数据所有权见[职责](../architecture/ownership.md)。宿主 API、节点注册、运行时装配或清理变化时更新本文及对应测试。
 
-宿主持有工作流、画布、节点注册、队列、执行、模型路径和用户设置。扩展通过 `comfy_entrypoint()` 返回 `AstroPhotoExtension`，宿主调用 `on_load()` 时装配 `StorageRuntime`、服务与 PromptServer aiohttp 路由；`get_node_list()` 返回 V3 `io.ComfyNode` 列表。模块导入、UI 挂载及节点执行不能初始化存储。已有路由运行时可复用；新运行时装配失败时入口负责关闭已持有资源。
+宿主持有工作流、画布、节点注册、队列、执行、模型路径和用户设置。根入口 `comfy_entrypoint()` 返回 `AstroPhotoExtension`。宿主调用 `on_load()` 时装配运行时并在 PromptServer 注册 aiohttp 路由，调用 `get_node_list()` 获取 V3 `io.ComfyNode` 列表。重复加载时复用已注册路由的运行时。
 
-处理 Bundle 可不存在；存在时实现 `ProcessingBundle` 的初始化、节点、路由、状态与关闭契约，并显式提供可选预览能力。无 Bundle、无预览能力或初始化前预览不可用时调参返回 `PREVIEW_UNAVAILABLE`。存储运行时持有已初始化 Bundle 并负责关闭，调用方只关闭运行时。路由复用既有运行时时，入口先关闭多余的新运行时，再绑定实际路由所有者；关闭失败不能覆盖原装配异常。
+宿主启动后，`GET /astrophoto/v1/status` 可报告数据目录尚未打开。用户打开 AstroPhoto 面板时，前端查询状态并按需调用 `POST /astrophoto/v1/storage/open`。存储生命周期处理首次创建、已有目录打开和资源关闭。开库成功后，宿主订阅业务提交事件。宿主关闭时，扩展通过应用清理回调关闭存储并刷新运行日志。参见[宿主入口](../../astrophoto/host/extension.py)与[存储生命周期](../../astrophoto/storage/lifecycle.py)。
 
-聚合工作目录由宿主缓存 provider 的任务结束回调释放。provider 注册失败时保留同一对象，后续 `on_load` 复用路由时重新尝试绑定；在目标宿主中对同一 provider 去重，成功绑定后不重复注册。
+处理 Bundle 可选。Bundle 实现 `ProcessingBundle` 的初始化、节点、路由、状态与关闭契约，并显式提供可选预览能力。调参入口可在预览不可用时返回 `PREVIEW_UNAVAILABLE`，需要存储的路由先检查库就绪状态。存储运行时持有已初始化的 Bundle 并负责关闭。
+
+宿主适配器注册和卸载使用 ComfyUI 提示词生命周期回调的 provider。正式结果的文件租约可在同一次工作流执行中保持，由执行结束回调释放。参见[工作流产物生命周期](../../astrophoto/workflow/results.py)。
 
 `extension/frontend-entry.ts` 装配公共 Vue 前端和 Siril Bundle，宿主以 `WEB_DIRECTORY` 加载构建产物。浏览器使用宿主公开的侧栏注册、Widget 和 API，不修改宿主源码；Widget 移除时释放扩展资源并保留宿主清理。Vite 将 `comfy:app`、`comfy:api` 映射到宿主相对路径，保持反向代理前缀。
 

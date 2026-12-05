@@ -8,7 +8,7 @@ Search equipment by name or product name. Filter by type and archive status, the
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 133 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 67 行）。
 
 [隔离调用与结果核对](examples.md#equipment-list)
 
@@ -97,7 +97,7 @@ Get one equipment item and equipment group references by its unique name.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 153 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 87 行）。
 
 [隔离调用与结果核对](examples.md#equipment-get)
 
@@ -142,7 +142,7 @@ Example: equipment_type=camera, name=Main camera, product_name=ASI2600MM.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 185 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 119 行）。
 
 [隔离调用与结果核对](examples.md#equipment-create)
 
@@ -217,7 +217,7 @@ Returns changed and cleared visible fields.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 194 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 128 行）。
 
 [隔离调用与结果核对](examples.md#equipment-update)
 
@@ -280,7 +280,7 @@ Archive or restore an equipment item by exact name; archived=true archives, fals
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 213 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 147 行）。
 
 [隔离调用与结果核对](examples.md#equipment-set-archived)
 
@@ -323,7 +323,7 @@ Delete exactly the named equipment item and unlink current references; historica
 
 注解：destructiveHint=True, idempotentHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 276 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 210 行）。
 
 [隔离调用与结果核对](examples.md#equipment-delete)
 

@@ -20,6 +20,7 @@ export type Storage = {
   data_root_receipt?: { source: string; target: string; copy_bytes: number } | null;
 };
 export type Receipt = Operation & {
+  status?: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
   error: { code: string } | null;
   receipt: Record<string, unknown>;
 };
@@ -97,9 +98,21 @@ function validReceipt(value: unknown): value is Record<string, unknown> {
       typeof error.code === 'string' && !!error.code);
 }
 
+export function isPartialReceipt(job: Receipt): boolean {
+  if (job.kind === 'import' && job.receipt.direct_import !== true) return job.status === 'partial';
+  return job.phase === 'completed' && typeof job.receipt.failed === 'number' && job.receipt.failed > 0;
+}
+
+function validStatus(value: Record<string, unknown>): boolean {
+  if (value.status === undefined) return value.kind !== 'import' ||
+    isRecord(value.receipt) && value.receipt.direct_import === true;
+  return typeof value.status === 'string' &&
+    ['queued', 'running', 'completed', 'partial', 'failed', 'cancelled'].includes(value.status);
+}
+
 export async function fetchReceipt(job: Operation, signal: AbortSignal): Promise<Receipt> {
   const data = await requestJson(prefix + operationPath(job), 'GET', undefined, signal);
-  if (!isRecord(data) || data.operation_id !== job.operation_id || data.kind !== job.kind ||
+  if (!isRecord(data) || !validStatus(data) || data.operation_id !== job.operation_id || data.kind !== job.kind ||
     !validReceipt(data.receipt) || (data.error !== null && (!isRecord(data.error) || typeof data.error.code !== 'string' || !data.error.code)) ||
     !operation(data)) throw new ApiError('schema');
   return data as Receipt;
@@ -110,7 +123,7 @@ export async function fetchOperations(signal: AbortSignal): Promise<Receipt[]> {
   if (!isRecord(data) || !Array.isArray(data.operations) || !data.operations.every(value => {
     if (!isRecord(value)) return false;
     const { receipt, error } = value;
-    return operation(value) && validReceipt(receipt) &&
+    return operation(value) && validStatus(value) && validReceipt(receipt) &&
       (error === null || isRecord(error) && typeof error.code === 'string' && !!error.code);
   })) throw new ApiError('schema');
   return data.operations as Receipt[];

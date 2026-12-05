@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import center_of_gravity as center
+from extension.siril.nodes import center_of_gravity as center
 from extension.siril._dependencies import errors
 
 
@@ -26,7 +26,7 @@ def test_measure_uses_top_down_work_copy(tmp_path, monkeypatch):
     hdu.header['ROWORDER'] = 'TOP-DOWN'
     hdu.writeto(source)
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(center.fits, 'resolve_input', lambda *_: (None, source))
+    monkeypatch.setattr(center.locations, 'resolve_input', lambda *_: (None, source))
     monkeypatch.setattr(center, 'script_target', lambda *_: ('siril', lambda: None))
 
     def run(_cli, work, _directory, commands, _checkpoint, **_options):

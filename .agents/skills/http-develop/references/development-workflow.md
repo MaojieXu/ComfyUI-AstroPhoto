@@ -30,7 +30,7 @@
 
 ## 设备编辑
 
-用户保存设备资料时，前端向 `PATCH /astrophoto/v1/equipment/{id}` 提交变更字段。设备路由绑定 `IdPath`、`PatchDevice` 和 `DeviceDetail`。`PatchDevice` 保留字段是否提交的信息，写入只使用已提交字段。服务在同一写事务内读取设备、判断名称冲突、保存并构造回执。 [前端设备客户端](../../../../frontend/src/api/equipment.ts) · [设备路由](../../../../astrophoto/equipment/devices/routes.py) · [设备服务](../../../../astrophoto/equipment/devices/service.py)
+用户保存设备资料时，前端向 `PATCH /astrophoto/v1/equipment/{id}` 提交变更字段。设备路由绑定 `IdPath`、`PatchDevice` 和 `DeviceDetail`。`PatchDevice` 保留字段是否提交的信息，写入只使用已提交字段。服务在同一写事务内读取设备、判断名称冲突、保存并构造回执。 [前端设备客户端](../../../../frontend/src/features/equipment/api.ts) · [设备路由](../../../../astrophoto/equipment/devices/routes.py) · [设备服务](../../../../astrophoto/equipment/devices/service.py)
 
 ### 验收步骤
 

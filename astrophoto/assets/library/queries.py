@@ -2,19 +2,33 @@
 
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ...core.errors import StorageError
 from ...database.catalog_models import (
     CATALOG_MODELS, CalibrationMaster, CollectionDirectory, ImageResult, Subframe, SubframeCollection, Video,
 )
 from ...database.equipment_models import Equipment, OpticalTrain
-from ...database.library_models import AssetAttributes, AssetImportFrame, FormalOutput
+from ...database.library_models import AssetAttributes, AssetImportFrame, FormalOutput, LibraryRecord
 from ...database.models import Asset, AssetLocation, StorageLocation
 
 
 def existing_asset(session, asset_id):
     return session.get(Asset, asset_id)
+
+
+NODE_RESULT_INTAKE = "node_result_intake"
+
+
+def node_result_intent(session, result_id):
+    row = session.get(LibraryRecord, f"{NODE_RESULT_INTAKE}_{result_id}")
+    if row is not None and row.kind != NODE_RESULT_INTAKE:
+        raise StorageError("RECOVERY_REQUIRED", "Invalid node result intake record")
+    return row
+
+
+def node_result_intents(session):
+    return list(session.scalars(select(LibraryRecord).where(LibraryRecord.kind == NODE_RESULT_INTAKE)))
 
 
 def asset(session, asset_id):
@@ -62,6 +76,13 @@ def registered_ids(session, path):
 def asset_locations(session, after, limit):
     return session.execute(select(Asset, AssetLocation).join(AssetLocation)
                            .where(Asset.id > after).order_by(Asset.id).limit(limit + 1)).all()
+
+
+def list_fits_assets(session, after="", limit=100):
+    name = func.lower(Asset.name)
+    return session.execute(select(Asset.id, Asset.name).where(
+        Asset.id > after, (name.endswith(".fit") | name.endswith(".fits") | name.endswith(".fts"))
+    ).order_by(Asset.id).limit(limit + 1)).all()
 
 
 def formal_output(session, output_id):

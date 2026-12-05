@@ -9,7 +9,8 @@ from astropy.io import fits
 
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import cropping, processing
+from extension.siril import processing
+from extension.siril.nodes import cropping
 
 
 def write_frame(path, width, height):
@@ -24,7 +25,7 @@ def test_crop_publishes_fits_at_requested_size(tmp_path, monkeypatch, batch):
     write_frame(first, 100, 80)
     if batch:
         write_frame(source / "second.fits", 120, 90)
-    monkeypatch.setattr(cropping.fits, "resolve_input", lambda _, path: (None, path))
+    monkeypatch.setattr(cropping.locations, "resolve_input", lambda _, path: (None, path))
     monkeypatch.setattr(processing, "executable", lambda _: (None, "verified"))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
     software = SimpleNamespace(current=lambda: {"path": "siril-cli", "fingerprint": "verified"})
@@ -64,13 +65,12 @@ def test_crop_preview_returns_original_size_and_selected_frame(tmp_path, monkeyp
 
     from PIL import Image
 
-    from extension.siril import routes
+    from extension.siril import preview_routes
 
     write_frame(tmp_path / "first.fit", 100, 80)
     write_frame(tmp_path / "second.fit", 120, 90)
-    monkeypatch.setattr(routes.config, "load_storage_settings", lambda _: {})
-    monkeypatch.setattr(routes.config, "preview_longest_edge", lambda _: 60)
-    payload = routes.crop_preview(SimpleNamespace(root=tmp_path), None, None,
+    monkeypatch.setattr(preview_routes.config, "DEFAULT_PREVIEW_LONGEST_EDGE", 60)
+    payload = preview_routes.crop_preview(SimpleNamespace(root=tmp_path), None, None,
                                   {"source": str(tmp_path), "kind": "folder", "frame": "second.fit"})
     assert (payload["width"], payload["height"], payload["frame"]) == (120, 90, "second.fit")
     assert payload["frames"] == ["first.fit", "second.fit"]
@@ -89,7 +89,7 @@ def test_real_cli_crop_matches_preview_coordinates(tmp_path, monkeypatch):
     top = source / "top.fit"
     fits.writeto(bottom, pixels, header=fits.Header({"ROWORDER": "BOTTOM-UP"}))
     fits.writeto(top, pixels[::-1], header=fits.Header({"ROWORDER": "TOP-DOWN"}))
-    monkeypatch.setattr(cropping.fits, "resolve_input", lambda _, path: (None, path))
+    monkeypatch.setattr(cropping.locations, "resolve_input", lambda _, path: (None, path))
     software = SimpleNamespace(current=lambda: {
         "path": executable, "fingerprint": processing.executable(executable)[1],
     })

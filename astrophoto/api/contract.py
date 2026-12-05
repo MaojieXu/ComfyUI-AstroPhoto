@@ -68,18 +68,6 @@ def _adapter(annotation):
     return TypeAdapter(annotation)
 
 
-def _equipment_error(exc, location):
-    errors = exc.errors(include_url=False, include_context=False, include_input=False)
-    unknown = next((error for error in errors if error["type"] == "extra_forbidden"), None)
-    if location == "query" and unknown:
-        return StorageError("INVALID_REQUEST")
-    error = unknown or errors[0]
-    field = str(error["loc"][0]) if error["loc"] else "body"
-    reason = {"missing": "required", "required": "required", "extra_forbidden": "unknown_field",
-              "duplicate": "duplicate"}.get(error["type"], "invalid_value")
-    return StorageError("EQUIPMENT_VALIDATION_FAILED", details={"fields": {field: reason}})
-
-
 @dataclass(frozen=True, slots=True)
 class RouteSpec:
     method: str
@@ -94,9 +82,16 @@ class RouteSpec:
     body_model: Any = None
     response_model: Any = None
     raw: bool = False
+    native: bool = False
     json_limit: int = 65536
     caller: str | None = None
     typed: bool = True
+    requires_storage: bool = True
+    body_required: bool = False
+    unauthorized_response: Callable | None = None
+    validation_error: Callable[[ValidationError, str], StorageError] | None = None
+    single_query_values: bool = False
+    invalid_request_status: int = 422
 
     def _input(self, model, value, location, context):
         if model is None:
@@ -104,12 +99,12 @@ class RouteSpec:
         try:
             return _adapter(model).validate_python(value, context=context)
         except ValidationError as exc:
-            if self.auth == "equipment":
-                raise _equipment_error(exc, location) from exc
+            if self.validation_error is not None:
+                raise self.validation_error(exc, location) from exc
             raise StorageError("INVALID_REQUEST") from exc
 
     def parse(self, path: Mapping, query: Mapping, body, *, agent: bool) -> HttpCall:
-        if self.auth == "equipment" and self.query_model and len(query) != len(set(query)):
+        if self.single_query_values and self.query_model and len(query) != len(set(query)):
             raise StorageError("INVALID_REQUEST")
         context = {"agent": agent}
         context["path"] = self._input(self.path_model, dict(path), "path", context)

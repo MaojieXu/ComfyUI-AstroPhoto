@@ -10,12 +10,13 @@ import AssetsPanel from '../assets/AssetsPanel.vue';
 import type { FrontendBundle } from '../../bundles/types';
 import { SettingsPage } from './SettingsPage';
 import { useResource } from '../../shared/useResource';
-import { fetchStatus } from '../../api/status';
+import { fetchStatus, openPanelStorage } from '../../api/status';
 import { fetchStorage } from '../../api/storage';
 import type { EquipmentSession } from '../library/pages/EquipmentPage';
 import type { ModuleId } from './moduleRegistry';
 import TaskPanel from '../tasks/TaskPanel.vue';
 import { canvasBridgeStatus } from '../../host/canvasBridge';
+import LibraryError from '../assets/LibraryError.vue';
 const views = ['nodes', 'assets', 'settings'] as const;
 type View = (typeof views)[number];
 type Props = { equipmentSession: EquipmentSession; bundles: readonly FrontendBundle[] };
@@ -23,6 +24,7 @@ type Props = { equipmentSession: EquipmentSession; bundles: readonly FrontendBun
 export const Sidebar = defineComponent(
     (props: Props) => {
         const { t } = useI18n();
+        const { resource: opening, refresh: retryOpening } = useResource(openPanelStorage);
         const selected = shallowRef<View>(props.equipmentSession.current ? 'settings' : 'assets');
         const canvasDetailsOpen = shallowRef(false);
         const equipmentGuard = shallowRef<(() => Promise<boolean>) | null>(null);
@@ -129,7 +131,7 @@ export const Sidebar = defineComponent(
                             </div>
                             <Button
                                 class="ap-native-button ap-refresh-button"
-                                {...{ type: 'button', title: refreshLabel, onClick: () => { canvasDetailsOpen.value = false; refreshNodes.value?.(); assetsPanel.value?.refresh(); refreshSettings.value?.(); } }}
+                                {...{ type: 'button', title: refreshLabel, onClick: () => { canvasDetailsOpen.value = false; if (opening.value.state !== 'ready') retryOpening(); else { refreshNodes.value?.(); assetsPanel.value?.refresh(); refreshSettings.value?.(); } } }}
                                 variant="muted-textonly"
                                 size="icon"
                                 aria-label={refreshLabel}
@@ -148,7 +150,9 @@ export const Sidebar = defineComponent(
                             ))}
                         </TabList>
                     </div>
-                    {views.map((view) => (
+                    {opening.value.state === 'loading' && <p role="status">{t('states.loading')}</p>}
+                    {opening.value.state === 'error' && <LibraryError error={opening.value.error} retry={retryOpening} />}
+                    {opening.value.state === 'ready' && views.map((view) => (
                         <section
                             key={view}
                             id={`ap-panel-${view}`}
@@ -166,11 +170,11 @@ export const Sidebar = defineComponent(
                             )}
                         </section>
                     ))}
-                    <TaskPanel onResume={async (id: string) => {
+                    {opening.value.state === 'ready' && <TaskPanel onResume={async (id: string) => {
                         await select('assets', null, true);
                         await nextTick();
                         if (!disposed && selected.value === 'assets') await assetsPanel.value?.openTaskImport(id);
-                    }} />
+                    }} />}
                 </>
             );
         };

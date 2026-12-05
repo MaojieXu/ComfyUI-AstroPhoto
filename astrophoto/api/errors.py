@@ -16,7 +16,7 @@ CONFLICTS = {
 }
 
 
-def storage_error_response(exc, request_id, *, equipment=False):
+def storage_error_response(exc, request_id, *, invalid_request_status=422):
     code = exc.code
     if code in {"UNAUTHORIZED_STORAGE_OPERATION", "SOURCE_NOT_AUTHORIZED", "UNAUTHORIZED_EQUIPMENT_OPERATION",
                 "UNAUTHORIZED_LIBRARY_OPERATION"}:
@@ -31,13 +31,13 @@ def storage_error_response(exc, request_id, *, equipment=False):
         status = 423
     elif code in {"INSUFFICIENT_DISK_SPACE", "VOLUME_QUOTA_EXCEEDED", "WORKSPACE_QUOTA_EXCEEDED", "NO_AVAILABLE_WORKSPACE"}:
         status = 507
-    elif code in {"STORAGE_INITIALIZATION_FAILED", "STORAGE_UNAVAILABLE", "DATABASE_INVALID", "WAL_UNAVAILABLE",
+    elif code in {"STORAGE_INITIALIZATION_FAILED", "STORAGE_NOT_OPEN", "STORAGE_UNAVAILABLE", "DATABASE_INVALID", "WAL_UNAVAILABLE",
                   "IMPORT_SCHEDULING_FAILED", "MIGRATION_SCHEDULING_FAILED"}:
         status = 503
     elif code in {"DEV_SCHEMA_RESET_REQUIRED", "EQUIPMENT_UNAVAILABLE"}:
         status = 503
-    elif equipment and code == "INVALID_REQUEST":
-        status = 400
+    elif code == "INVALID_REQUEST":
+        status = invalid_request_status
     else:
         status = 500 if code == "INTERNAL_STORAGE_ERROR" else 422
     error = {"code": code, "message": str(exc)}

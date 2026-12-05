@@ -19,13 +19,22 @@ def _distinct_members(ids: list[str]) -> list[str]:
 MemberIds = Annotated[
     list[CanonicalId], Field(max_length=50, json_schema_extra={"uniqueItems": True}), AfterValidator(_distinct_members)
 ]
+MemberNames = Annotated[list[Name], Field(max_length=50)]
 
 
 class TrainQuery(ListQuery):
     status: Literal["draft", "published", "archived"] | None = None
 
 
-class CreateTrain(InputModel):
+class MemberNamesInput(InputModel):
+    camera_name: Name | None | MISSING = MISSING
+    primary_optics_name: Name | None | MISSING = MISSING
+    accessory_name: Name | None | MISSING = MISSING
+    filter_names: MemberNames | MISSING = MISSING
+    other_names: MemberNames | MISSING = MISSING
+
+
+class CreateTrain(MemberNamesInput):
     name: Name
     notes: Notes | None = None
     camera_id: CanonicalId | None = None
@@ -35,7 +44,7 @@ class CreateTrain(InputModel):
     other_ids: MemberIds = Field(default_factory=list)
 
 
-class PatchTrain(InputModel):
+class PatchTrain(MemberNamesInput):
     name: Name | MISSING = MISSING
     notes: Notes | None | MISSING = MISSING
     camera_id: CanonicalId | None | MISSING = MISSING

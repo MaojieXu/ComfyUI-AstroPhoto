@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import color_split
+from extension.siril.nodes import color_split
 from extension.siril._dependencies import errors
 
 
@@ -15,7 +15,7 @@ def test_color_split_publishes_all_components_and_preserves_previous_set(tmp_pat
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((3, 2, 4), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(color_split.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(color_split.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(color_split, "script_target", lambda *_: ("siril", lambda: None))
     state = {"incomplete": False, "commands": None}
 
@@ -40,6 +40,6 @@ def test_color_split_rejects_invalid_mode_and_monochrome_input(tmp_path, monkeyp
         color_split.split_color(None, None, "", "", lambda: None, model="invalid")
     source = tmp_path / "mono.fit"
     fits.writeto(source, np.ones((2, 4), dtype=np.float32))
-    monkeypatch.setattr(color_split.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(color_split.locations, "resolve_input", lambda _runtime, value: (None, source))
     with pytest.raises(errors.StorageError):
         color_split.split_color(None, None, str(source), "", lambda: None)

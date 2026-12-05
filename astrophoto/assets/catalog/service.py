@@ -2,8 +2,8 @@
 
 from ...core.errors import StorageError
 from ...database.catalog_models import CATALOG_MODELS, SubframeCollection
-from ..managed_rename import catalog_edit
-from . import planning, queries, writes
+from ..library.managed_rename import catalog_edit
+from . import planning, queries, selections, writes
 from .rules import (
     CAPTURE_PROPERTY_NAMES, MASTER_TYPES, OPTICAL_FIELDS, binding_types, data, result_type_from_attributes, revision,
 )
@@ -119,6 +119,7 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
     row, image, master = queries.edit_records(session, kind, resource_id)
     if "revision" in patch:
         revision(master or row, patch["revision"])
+    patch = selections.resolve(session, patch)
     writes.touch_dates(session, row.id)
     new_name = patch.get("name")
     if new_name is not None:

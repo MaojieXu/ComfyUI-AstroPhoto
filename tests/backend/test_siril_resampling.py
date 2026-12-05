@@ -7,8 +7,9 @@ import numpy as np
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, resampling
-from extension.siril.resampling import resample_command
+from extension.siril import batch
+from extension.siril.nodes import resampling
+from extension.siril.nodes.resampling import resample_command
 from extension.siril._dependencies import errors
 
 

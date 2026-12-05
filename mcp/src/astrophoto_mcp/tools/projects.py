@@ -5,119 +5,16 @@ from typing import Annotated
 from fastmcp.exceptions import ToolError
 from pydantic import Field, MISSING
 from fastmcp import Context
-from ..api import canonical_id
-from ..api.host import HostResponseError
-from .continuation import load_page, save_page, target_binding
+from ..clients.projects import (impact, node_record, node_view, project_record, project_view, remove,
+                                valid_node, write_result_unconfirmed)
+from ..runtime.continuation import load_page, save_page, target_binding
 
-from .catalog_client import DELETE, READ, UNSET, WRITE, compact, patch, resource, validate_summary, view
+from ..clients.catalog import DELETE, READ, UNSET, WRITE, compact, patch, resource, validate_summary, view
 from .catalog_models import DatedSort, Limit, LogicalPath, Name, Notes, ProjectAssetInput
-from .equipment import key as name_key
+from ..clients.equipment import key as name_key
 
 
-def write_result_unconfirmed(error):
-    if isinstance(error, HostResponseError):
-        return error.status >= 500
-    return str(error).startswith(("NETWORK_ERROR:", "TIMEOUT:", "INVALID_RESPONSE:"))
-
-
-def project_view(row):
-    validate_project(row)
-    return {key: row[key] for key in ("name", "notes", "created_at_utc", "updated_at_utc") if key in row}
-
-
-def validate_project(project):
-    if (not isinstance(project, dict) or not isinstance(project.get("id"), str) or not project["id"]
-            or not isinstance(project.get("name"), str) or not project["name"]
-            or type(project.get("revision")) is not int or project["revision"] < 1):
-        raise ToolError("INVALID_RESPONSE: invalid project reference")
-    try:
-        canonical_id(project["id"])
-    except ToolError:
-        raise ToolError("INVALID_RESPONSE: invalid project identifier") from None
-
-
-def valid_segment(value):
-    return (isinstance(value, str) and 0 < len(value) <= 120 and value == value.strip()
-            and value not in (".", "..") and not any(char in "/\\" or ord(char) < 32 for char in value))
-
-
-def valid_node(row):
-    if not isinstance(row, dict) or not valid_segment(row.get("name")):
-        return False
-    kind = row.get("kind")
-    if kind == "folder":
-        return True
-    if kind not in ("subframe_collection", "video", "image_result"):
-        return False
-    if not isinstance(row.get("resource_name"), str) or not row["resource_name"]:
-        return False
-    return row.get("asset_type") in ("image_result", "master_frame") if kind == "image_result" else row.get("asset_type") == kind
-
-
-def node_view(row, parent):
-    if (not valid_node(row) or not isinstance(parent, str)
-            or (parent not in ("", "/") and (not parent.startswith("/")
-                or not all(valid_segment(part) for part in parent[1:].split("/"))))):
-        raise ToolError("INVALID_RESPONSE: invalid project node")
-    return compact(name=row["name"], path=parent.rstrip("/") + "/" + row["name"],
-                   node_type=row["kind"], asset_type=row.get("asset_type"), asset_name=row.get("resource_name"))
-
-
-async def project_record(client, name, expected_instance=None):
-    result = await client.call("GET", "projects", params={"name": name, "view": "summary"}, expected_instance=expected_instance)
-    project = result.get("project")
-    validate_project(project)
-    if name_key(project["name"]) != name_key(name):
-        raise ToolError("INVALID_RESPONSE: project name does not match request")
-    return project
-
-
-async def node_record(client, project, path, expected_instance=None):
-    if path == "/":
-        raise ToolError("INVALID_PATH: the project root is not a node")
-    result = await client.call("GET", f"projects/{project['id']}", params={"path": path, "view": "node"}, expected_instance=expected_instance)
-    row = result.get("node")
-    if (not valid_node(row) or not isinstance(row.get("id"), str) or not row["id"]
-            or type(row.get("revision")) is not int or row["revision"] < 1
-            or (row["kind"] != "folder" and (not isinstance(row.get("resource_id"), str) or not row["resource_id"]))
-            or (row["kind"] == "folder" and ("resource_id" not in row or row["resource_id"] is not None))):
-        raise ToolError("INVALID_RESPONSE: invalid project node reference")
-    try:
-        canonical_id(row["id"])
-        if row["kind"] != "folder":
-            canonical_id(row["resource_id"])
-    except ToolError:
-        raise ToolError("INVALID_RESPONSE: invalid project node identifier") from None
-    return row
-
-
-async def impact(client, project, path, expected_instance):
-    result = await client.call("GET", f"projects/{project['id']}", params={"path": path, "view": "impact"}, expected_instance=expected_instance)
-    return {"project_name": project["name"], "path": path, **result}
-
-
-async def remove(client, project, path, expected_instance):
-    route = f"projects/{project['id']}"
-    removed_id = project['id']
-    if path != "/":
-        row = await node_record(client, project, path, expected_instance)
-        route += f"/nodes/{row['id']}"
-        removed_id = row['id']
-    try:
-        result = await client.call("DELETE", route, expected_instance=expected_instance)
-    except ToolError as exc:
-        if not write_result_unconfirmed(exc):
-            raise
-        raise ToolError("PROJECT_REMOVE_UNCONFIRMED: deletion may have completed; inspect the original project before retrying") from exc
-    if (not isinstance(result, dict) or result.get("id") != removed_id or result.get("deleted") is not True
-            or any(type(result.get(key)) is not int or result[key] < 0
-                   for key in ("affected_folders", "affected_references"))):
-        raise ToolError("PROJECT_REMOVE_UNCONFIRMED: deletion may have completed; inspect the original project before retrying")
-    return {"status": "removed", "project_name": project["name"], "path": path,
-            "affected_folders": result["affected_folders"], "affected_references": result["affected_references"]}
-
-
-def register_projects(server, client):
+def register_projects(server, client, catalog):
     @server.tool(annotations=READ)
     async def project_list(query: str | MISSING = UNSET, sort_by: DatedSort | MISSING = UNSET,
                            continue_with: str | None = None, limit: Limit | MISSING = UNSET, *, ctx: Context) -> dict:
@@ -127,7 +24,7 @@ def register_projects(server, client):
         query = '' if query is UNSET else query
         sort_by = 'name_asc' if sort_by is UNSET else sort_by
         limit = 50 if limit is UNSET else limit
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         args = dict(query=query, sort_by=sort_by, limit=limit)
         cursor = None
         if continue_with:
@@ -145,7 +42,7 @@ def register_projects(server, client):
         path = '/' if path is UNSET else path
         limit = 100 if limit is UNSET else limit
         recursive = False if recursive is UNSET else recursive
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         project = await project_record(client, project_name, target[1])
         identity = {'project_id': project['id']}
         args = dict(path=path, limit=limit, recursive=recursive)
@@ -161,7 +58,7 @@ def register_projects(server, client):
                     raise ToolError("INVALID_CURSOR: asset nodes are not paginated")
                 kind = row["asset_type"]
                 route_kind = resource(kind)
-                asset = await client.call("GET", f"{route_kind}/{row['resource_id']}", params={"summary": "1"}, expected_instance=target[1])
+                asset = await catalog.call("GET", f"{route_kind}/{row['resource_id']}", params={"summary": "1"}, expected_instance=target[1])
                 asset_view = view(asset)
                 if asset['id'] != row['resource_id']:
                     raise ToolError("INVALID_RESPONSE: catalog detail identifies a different asset")
@@ -207,7 +104,7 @@ def register_projects(server, client):
 
         new_name changes the project name. Returns changed and cleared visible fields.
         """
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         row = await project_record(client, project_name, target[1])
         changes = patch(name=new_name, notes=notes)
         try:
@@ -228,7 +125,7 @@ def register_projects(server, client):
     @server.tool(annotations=DELETE)
     async def project_delete(project_name: Name) -> dict:
         """Remove a project and its references; catalog assets and source files are preserved."""
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         return await remove(client, await project_record(client, project_name, target[1]), "/", target[1])
 
     @server.tool(annotations=WRITE)
@@ -239,7 +136,7 @@ def register_projects(server, client):
         Each path starts with '/', e.g. paths=['/Raw/Lights']; paths are not host disk folders.
         Existing folders are retained; a conflict rolls back the batch.
         """
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         project = await project_record(client, project_name, target[1])
         try:
             result = await client.call("POST", f"projects/{project['id']}/folders", body={"paths": paths}, expected_instance=target[1])
@@ -260,11 +157,11 @@ def register_projects(server, client):
         assets is a list of objects, e.g. [{name: M31 Light, alias: Lights}]. The optional
         alias changes only the project reference, not the library asset or file.
         """
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         project = await project_record(client, project_name, target[1])
         entries, resolved = [], []
         for item in assets:
-            result = await client.page("assets", {"exact_name": item.name}, None, 20, expected_instance=target[1])
+            result = await catalog.page("assets", {"exact_name": item.name}, None, 20, expected_instance=target[1])
             for row in result["items"]:
                 validate_summary(row)
             if not result["items"]:
@@ -305,7 +202,7 @@ def register_projects(server, client):
         path identifies the current project-internal item; new_name and new_parent_path
         specify its new name or destination logical folder, not a host disk path.
         """
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         project = await project_record(client, project_name, target[1])
         row = await node_record(client, project, path, target[1])
         route = f"projects/{project['id']}/nodes/{row['id']}"
@@ -340,11 +237,11 @@ def register_projects(server, client):
         """Remove a logical folder and descendants, or one asset reference. Library records and files are preserved."""
         if path == "/":
             raise ToolError("INVALID_PATH: use project_delete to remove the project")
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         return await remove(client, await project_record(client, project_name, target[1]), path, target[1])
 
     @server.tool(annotations=READ)
     async def project_impact(project_name: Name, path: LogicalPath = "/") -> dict:
         """Preview descendant folder and reference counts. Removal requires no confirmation or impact token."""
-        target = await target_binding(client.api)
+        target = await target_binding(client)
         return await impact(client, await project_record(client, project_name, target[1]), path, target[1])

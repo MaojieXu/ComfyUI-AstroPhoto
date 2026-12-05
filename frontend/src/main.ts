@@ -6,7 +6,7 @@ import { registerSidebar } from './host/sidebar';
 import { registerDrawing } from './host/drawing';
 import { registerFitsSource } from './host/fitsSource';
 import { restoreDomWidgetMounts } from './host/domWidgetMounts';
-import { getPreviewSettings } from './api/previewSettings';
+import { getPreviewSettings } from './features/nodes/preview/settings';
 import { loadStylesheet } from './styles/load';
 import { invalidateCanvasDrop } from './host/dragDrop';
 import { startCanvasBridge } from './host/canvasBridge';

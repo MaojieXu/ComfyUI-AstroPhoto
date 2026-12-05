@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from astrophoto.api.node_tuning import NodeTuning
+from astrophoto.workflow.preview.inspection import NodeTuning
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.runtime import StorageRuntime
 

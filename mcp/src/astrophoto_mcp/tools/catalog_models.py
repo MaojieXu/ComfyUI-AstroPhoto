@@ -63,6 +63,14 @@ class EquipmentBinding(Input):
     filter_name: Name | None = None
 
 
+def equipment_fields(equipment):
+    if equipment is MISSING:
+        return {}
+    if equipment is None:
+        return {"equipment_group": None, "filter_name": None, "filter_state": "unknown"}
+    return equipment.model_dump(exclude_unset=True)
+
+
 class ProjectAssetInput(Input):
     name: Name
     alias: Name | None = None

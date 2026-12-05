@@ -13,7 +13,8 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
     catalog = importlib.import_module(package + ".database.catalog_models")
     errors = importlib.import_module(package + ".core.errors")
     runtime = runtime_type.initialize(tmp_path / "node-data", {})
-    asset_node, collection_node = extension.module.SOURCE_NODES[:2]
+    sources = importlib.import_module(f"{extension.module.__name__}.nodes.scientific")
+    asset_node, collection_node = sources.SOURCE_NODES[:2]
     asset_node.runtime = collection_node.runtime = SimpleNamespace(storage=runtime, trusted_local=True)
     workspace = runtime.initial_workspace_id
     root = runtime.workspaces.require(workspace)
@@ -61,12 +62,13 @@ def test_collect_node_passes_file_and_folder_paths(extension, monkeypatch, tmp_p
     folder = tmp_path / "frames"
     from threading import Event, Lock
     from astrophoto_extension_test.astrophoto.storage.node_results import NodeResultStore
+    from astrophoto_extension_test.nodes.scientific import SOURCE_NODES
 
     file.write_bytes(b"first")
     folder.mkdir()
     (folder / "two.fit").write_bytes(b"second")
     storage = SimpleNamespace(closing=Event(), formal_processing=Lock(), node_results=NodeResultStore(tmp_path))
-    node = extension.module.SOURCE_NODES[2]
+    node = SOURCE_NODES[2]
     monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=storage, trusted_local=True))
     monkeypatch.setattr(node, "hidden", SimpleNamespace(unique_id="4", extra_pnginfo={"workflow": {"id": "wf"}}), raising=False)
     management = ModuleType("comfy.model_management")
@@ -87,7 +89,7 @@ def test_collect_node_passes_file_and_folder_paths(extension, monkeypatch, tmp_p
         node.execute({"file0": str(tmp_path / "missing")}, {})
     assert (output / "one.fit").read_bytes() == b"first"
 
-    extract = extension.module.SOURCE_NODES[3]
+    extract = SOURCE_NODES[3]
     monkeypatch.setattr(extract, "runtime", SimpleNamespace(storage=storage, trusted_local=True))
     monkeypatch.setattr(extract, "hidden", SimpleNamespace(unique_id="5", extra_pnginfo={"workflow": {"id": "wf"}}), raising=False)
     single, result_folder = extract.execute(str(output), '["one.fit"]').result

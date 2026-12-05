@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { ApiError } from '../../api/client';
-import { readDocument, writeDocument, type Asset, type Attributes } from '../../api/assets';
+import { readDocument, writeDocument, type Asset, type Attributes } from './api';
 import { deleteAsset } from './deleteAsset';
 import { confirmAction, useMutation } from '../library/components/useMutation';
 import { bytes } from '../storage/format';

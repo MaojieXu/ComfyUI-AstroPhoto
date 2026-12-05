@@ -19,9 +19,10 @@ class EquipmentService:
     def __init__(self, db):
         self.db = db
 
-    def list_equipment(self, *, kind=None, q="", archived="false", after=None, limit=50, sort=None):
+    def list_equipment(self, *, kind=None, q="", archived="false", after=None, limit=50, sort=None, exact_name=None):
         with self.db.session(transaction="read") as session:
-            return queries.list_devices(session, kind=kind, q=q, archived=archived, after=after, limit=limit, sort=sort)
+            return queries.list_devices(session, kind=kind, q=q, archived=archived, after=after, limit=limit,
+                                        sort=sort, exact_name=exact_name)
 
     def get_equipment(self, equipment_id):
         with self.db.session(transaction="read") as session:

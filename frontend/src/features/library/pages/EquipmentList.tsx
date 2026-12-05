@@ -1,7 +1,7 @@
 import { computed, defineComponent, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { fetchEquipmentList, fetchOpticalTrains, kinds, type Device, type Kind, type Train } from '../../../api/equipment';
+import { fetchEquipmentList, fetchOpticalTrains, kinds, type Device, type Kind, type Train } from '../../equipment/api';
 import { SearchField } from '../../../shared/SearchField';
 import { SearchOptions } from '../../../shared/SearchOptions';
 import { useResource } from '../../../shared/useResource';

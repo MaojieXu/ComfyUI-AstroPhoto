@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue';
 import { notifyHost } from '../../host/notify';
 import { displayError, isRecord } from '../../api/client';
-import { fetchOperations, type Receipt } from '../../api/storage';
+import { fetchOperations, isPartialReceipt, type Receipt } from '../../api/storage';
 
 export const taskReceipts = shallowRef<Receipt[]>([]);
 export const taskPollError = shallowRef('');
@@ -57,7 +57,7 @@ function reportOutcome(job: Receipt) {
     notifyTask(job.operation_id, `error:${code}`, 'error', translate('taskPanel.failed', { name }));
   } else if (hasBindingFailure(job)) {
     notifyTask(job.operation_id, 'partial:binding', 'warning', translate('assetLibrary.bindingFailed'));
-  } else if (job.phase === 'completed' && typeof job.receipt.failed === 'number' && job.receipt.failed > 0) {
+  } else if (isPartialReceipt(job)) {
     notifyTask(job.operation_id, 'partial', 'warning', translate('taskPanel.partial', { name }));
   } else if (job.phase === 'completed') {
     notifyTask(job.operation_id, 'completed', 'success', translate('taskPanel.completed', { name }));
@@ -77,7 +77,7 @@ export function startTaskTracking(t: Translator) {
       const next = await fetchOperations(signal);
       if (signal.aborted) return;
       for (const job of next) {
-        const partial = job.phase === 'completed' && typeof job.receipt.failed === 'number' && job.receipt.failed > 0;
+        const partial = isPartialReceipt(job);
         const firstError = job.receipt.direct_import === true && Array.isArray(job.receipt.errors) ? job.receipt.errors[0] : undefined;
         const state = job.error || firstError ? `error:${job.error?.code || firstError.code}`
           : hasBindingFailure(job) ? 'partial:binding' : partial ? 'partial' : job.phase;

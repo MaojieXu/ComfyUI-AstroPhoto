@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import unsharp
+from extension.siril.nodes import unsharp
 from extension.siril._dependencies import errors
 
 
@@ -23,7 +23,7 @@ def test_unsharp_preserves_float_values_and_old_result(tmp_path, monkeypatch):
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((2, 4), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(unsharp.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(unsharp.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(unsharp, "script_target", lambda *_: ("siril", lambda: None))
     state = {"bad": False}
 

@@ -6,7 +6,7 @@
 
 | 类型 | 唯一责任 | 入口与更新条件 |
 | --- | --- | --- |
-| 产品 | 定位、用户、需求和目标行为 | [需求与范围](product/requirements.md)：目标行为或范围变化 |
+| 产品 | L0 管理产品定位、范围与路线图，L1 按产品能力管理行为、状态和验收 | [产品总览与模块索引](product/requirements.md)：目标行为或范围变化 |
 | 架构 | 组成、数据流、模块、数据及校验/恢复所有权 | [总览](architecture/overview.md)、[职责与所有权](architecture/ownership.md)：模块或生命周期变化 |
 | 前端 | 宿主边界、状态归属、组件、主题及交互规范 | [前端架构](architecture/frontend.md)：宿主能力或长期交互规范变化 |
 | 领域 | 业务规则、状态及不变量 | 下方各领域：领域行为变化 |
@@ -16,10 +16,12 @@
 
 机器可读 Schema、模型和类型定义结构；源码描述实际实现，测试验证选定契约；这些证据不自动覆盖已确认设计。长文可以给出摘要和链接，不重复定义其他所有者的规则。对照源码和现行设计识别差异，未确定的契约记录于相关 Feature。
 
+产品需求按业务模块组织。同一模块的需求合计不超过 300 行时，写在一份 Markdown 中并用标题分节。超过 300 行时，再按可独立查阅和维护的专题考虑拆页。
+
 ## 按任务加载
 
 1. 从 [AGENTS.md](../AGENTS.md) 和相关 [Feature Pipeline](../.agents/skills/feature-pipeline/SKILL.md) 开始，确认当前约束与需求。
-2. 阅读[产品需求](product/requirements.md)、[架构总览](architecture/overview.md)和[职责](architecture/ownership.md)，按任务选取领域、API、集成与测试文档。
+2. 从[产品总览](product/requirements.md)进入当前任务的 L1 模块，查阅需求表中的状态、来源和证据。修改实现时，结合[架构总览](architecture/overview.md)和[职责](architecture/ownership.md)定位模块，再按链接查领域、API、集成与测试文档。涉及跨模块差异时，查看[待核对事项](product/requirements.md#待核对事项)。
 3. 追踪实际生产者、消费者、模型与测试；前端可见改动另读[前端架构](architecture/frontend.md)和 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)。
 
 ## 领域

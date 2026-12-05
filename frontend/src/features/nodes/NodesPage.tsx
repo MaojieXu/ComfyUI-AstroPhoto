@@ -1,7 +1,7 @@
 import { computed, defineComponent, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import type { NodeCatalog } from '../../api/nodes';
+import type { NodeCatalog } from './api';
 import { ApiError } from '../../api/client';
 import type { Resource } from '../../shared/useResource';
 import { SearchField } from '../../shared/SearchField';

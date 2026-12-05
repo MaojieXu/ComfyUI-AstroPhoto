@@ -1,10 +1,9 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { getPreviewSettings, previewResolutionEvents } from '../../src/api/previewSettings';
-import { fetchOperations, fetchStorage, type Storage } from '../../src/api/storage';
-import EnvironmentPage from '../../src/features/storage/EnvironmentPage.vue';
+import { getPreviewSettings } from '../../src/features/nodes/preview/settings';
+import { fetchOperations, fetchStorage, isPartialReceipt, type Storage } from '../../src/api/storage';
 import StoragePage from '../../src/features/storage/StoragePage.vue';
 import { createFrontendI18n } from '../../src/i18n';
 import { useResource } from '../../src/shared/useResource';
@@ -41,9 +40,21 @@ function mountStorage() {
   return mount(Parent, vueOptions());
 }
 
-function settings(revision: number, longest_edge = 960, width = 460) {
-  return { revision, longest_edge, options: [0, 480, 960], canvas: { width, max_height: 390 }, canvas_min: 220, canvas_max: 1400 };
+function settings(revision: number, width = 460) {
+  return { revision, canvas: { width, max_height: 390 }, canvas_min: 220, canvas_max: 1400 };
 }
+
+test('ordinary import partial status comes from the server, including skipped files', async () => {
+  const job = { operation_id: 'job', kind: 'import', phase: 'completed', status: 'partial',
+    error: null, receipt: { failed: 0, skipped: 1 } };
+  app.api.fetchApi.mockResolvedValue(response({ operations: [job] }));
+  const [result] = await fetchOperations(new AbortController().signal);
+  expect(isPartialReceipt(result)).toBe(true);
+  for (const status of ['unexpected', undefined]) {
+    app.api.fetchApi.mockResolvedValue(response({ operations: [{ ...job, status }] }));
+    await expect(fetchOperations(new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
+  }
+});
 
 test('storage shows the pending deletion cleanup count and clears it on refresh', async () => {
   const snapshot = { ...storageSnapshot(), pending_deletion_cleanup: 2 };
@@ -332,84 +343,16 @@ test('03-C a rejected workspace registration keeps the draft and allows another 
   expect(failed).toHaveBeenCalledTimes(1);
 });
 
-test('03-B/03-C preview selection saves and conflict reloads the current revision', async ({ onTestFinished }) => {
-  let accepted = settings(100);
-  const saved = vi.fn();
-  const changed = vi.fn();
-  const puts: unknown[] = [];
-  previewResolutionEvents.addEventListener('change', changed);
-  onTestFinished(() => previewResolutionEvents.removeEventListener('change', changed));
-  app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
-    expect(path).toBe(`${api}/previews/settings`);
-    if (init.method === 'GET') return response(accepted);
-    const body = JSON.parse(String(init.body));
-    puts.push(body);
-    if (body.expected_revision === 100) {
-      accepted = settings(101, 960, 500);
-      return response({ request_id: 'conflict', error: { code: 'REVISION_CONFLICT' } }, 409);
-    }
-    accepted = settings(102, 480, 500);
-    return response(accepted);
-  });
-
-  const wrapper = mount(EnvironmentPage, { ...vueOptions(), props: { onSaved: saved } });
-  const select = page.getByRole('combobox', { name: 'Preview resolution' });
-  await expect.element(select).toHaveTextContent('960 px');
-  await select.click();
-  await page.getByRole('option', { name: '480 px' }).click();
-  await expect.element(page.getByRole('alert').getByText('Settings changed. Reload the current value before saving.', { exact: true })).toBeVisible();
-  await expect.element(select).toHaveTextContent('960 px');
-  expect(saved).not.toHaveBeenCalled();
-
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await expect.element(select).toHaveTextContent('960 px');
-  await select.click();
-  await page.getByRole('option', { name: '480 px' }).click();
-  await expect.element(select).toHaveTextContent('480 px');
-  await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
-  expect(puts).toEqual([
-    { expected_revision: 100, longest_edge: 480, canvas: { width: 460, max_height: 390 } },
-    { expected_revision: 101, longest_edge: 480, canvas: { width: 500, max_height: 390 } },
-  ]);
-  expect(saved).toHaveBeenCalledTimes(1);
-  expect(changed).toHaveBeenCalledTimes(1);
-  expect(document.documentElement.style.getPropertyValue('--astrophoto-canvas-preview-width')).toBe('500px');
-  wrapper.unmount();
-
+test('canvas layout settings apply and reject older or malformed responses', async () => {
+  const accepted = settings(102, 500);
+  app.api.fetchApi.mockResolvedValueOnce(response(accepted));
+  expect(await getPreviewSettings()).toEqual(accepted);
   app.api.fetchApi.mockResolvedValueOnce(response(settings(100)));
   expect(await getPreviewSettings()).toEqual(accepted);
   expect(document.documentElement.style.getPropertyValue('--astrophoto-canvas-preview-width')).toBe('500px');
-  mount(EnvironmentPage, { ...vueOptions(), props: { onSaved: saved } });
-  await expect.element(select).toHaveTextContent('480 px');
+  app.api.fetchApi.mockResolvedValueOnce(response({ canvas: { width: 'invalid' } }));
+  await expect(getPreviewSettings()).rejects.toMatchObject({ code: 'schema' });
 });
-
-test('03-C leaving before preview settings respond aborts the GET and suppresses a delayed failure', async () => {
-  let signal: AbortSignal | undefined;
-  let rejectRequest: ((error: Error) => void) | undefined;
-  app.api.fetchApi.mockImplementation((_, init: RequestInit) => new Promise((_, reject) => {
-    signal = init.signal ?? undefined;
-    rejectRequest = reject;
-  }));
-  const onSaved = vi.fn();
-  const wrapper = mount(EnvironmentPage, { ...vueOptions(), props: { onSaved } });
-  expect(signal?.aborted).toBe(false);
-  wrapper.unmount();
-  expect(signal?.aborted).toBe(true);
-  rejectRequest?.(new Error('late network error'));
-  await flushPromises();
-  expect(onSaved).not.toHaveBeenCalled();
-  await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
-});
-
-test('03-C preview settings reject an invalid server response and recover on retry', async () => {
-  app.api.fetchApi.mockResolvedValueOnce(response({ longest_edge: '480' }))
-    .mockResolvedValueOnce(response(settings(110, 480)));
-  mount(EnvironmentPage, { ...vueOptions(), props: { onSaved: vi.fn() } });
-  await expect.element(page.getByText('The server response does not match the supported contract.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect.element(page.getByRole('combobox', { name: 'Preview resolution' })).toHaveTextContent('480 px');
-});
-
 
 test('location panel saves name and limit, and cancel discards changes', async () => {
   const snapshot = storageSnapshot();

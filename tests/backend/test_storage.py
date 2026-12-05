@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from astrophoto.assets.imports.schemas import ImportPreview, ImportSubmission
-from astrophoto.core.config import load_storage_settings, write_json_atomically
+from astrophoto.core.config import write_json_atomically
+from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.data_root import DataRoots
@@ -61,14 +62,12 @@ def test_subframe_import_accepts_multiple_sources_in_one_workspace(service, tmp_
     assert service.imports.preview(ImportPreview(**payload))["file_count"] == 1
     assert service.imports.preview(ImportPreview.model_validate({**payload, "sources": [str(one), str(two)]}))["file_count"] == 2
 
-    from astrophoto.api.storage import update_location_policy
-
     original = default_id(service)
     secondary = service.workspaces.register(str(tmp_path / "target"), "Secondary")["id"]
-    update_location_policy(service, None, None, {
-        "expected_revision": load_storage_settings(service.root)["revision"],
-        "order": [original, secondary], "quotas": {original: 4, secondary: 4},
-    })
+    service.capacity.update_location_policy(
+        revision=load_storage_settings(service.root)["revision"],
+        order=[original, secondary], quotas={original: 4, secondary: 4},
+    )
     with pytest.raises(StorageError, match="NO_AVAILABLE_WORKSPACE"):
         service.imports.preview(ImportPreview(
             sources=[str(one), str(two)], attributes=payload["attributes"],
@@ -96,14 +95,12 @@ def test_register_requires_empty_selected_directory(service, tmp_path):
 
 
 def test_location_priority_quota_and_reservation(service, tmp_path):
-    from astrophoto.api.storage import update_location_policy
-
     first = default_id(service)
     second = service.workspaces.register(str(tmp_path / "second"), "Second")["id"]
     revision = load_storage_settings(service.root)["revision"]
-    update_location_policy(service, None, None, {
-        "expected_revision": revision, "order": [first, second], "quotas": {first: 10, second: 20},
-    })
+    service.capacity.update_location_policy(
+        revision=revision, order=[first, second], quotas={first: 10, second: 20},
+    )
     assert service.capacity.select_workspace(11) == second
     assert service.capacity.select_workspace(10) == first
     with service.capacity.reserve(service.workspaces.require(first), 6):
@@ -111,22 +108,20 @@ def test_location_priority_quota_and_reservation(service, tmp_path):
         with pytest.raises(StorageError, match="WORKSPACE_QUOTA_EXCEEDED"):
             service.capacity.check(service.workspaces.require(first), 5)
     revision = load_storage_settings(service.root)["revision"]
-    update_location_policy(service, None, None, {
-        "expected_revision": revision, "order": [second, first], "quotas": {first: 10, second: 20},
-    })
+    service.capacity.update_location_policy(
+        revision=revision, order=[second, first], quotas={first: 10, second: 20},
+    )
     assert [row["id"] for row in service.snapshot("test")["workspaces"]] == [second, first]
     assert service.capacity.select_workspace(1) == second
 
 
 def test_import_preview_freezes_automatic_location(service, tmp_path):
-    from astrophoto.api.storage import update_location_policy
-
     first = default_id(service)
     second = service.workspaces.register(str(tmp_path / "second"), "Second")["id"]
     settings = load_storage_settings(service.root)
-    update_location_policy(service, None, None, {
-        "expected_revision": settings["revision"], "order": [first, second], "quotas": {first: 1},
-    })
+    service.capacity.update_location_policy(
+        revision=settings["revision"], order=[first, second], quotas={first: 1},
+    )
     source = file_at(tmp_path / "capture" / "automatic.fit")
     payload = {"sources": [str(source)], "settings_revision": load_storage_settings(service.root)["revision"]}
     preview = service.imports.preview(ImportPreview(**payload))
@@ -459,7 +454,7 @@ def test_copy_name_race_finishes_without_leaving_staged_bytes(service, tmp_path,
 
 
 def remove_registered_asset(service, asset_id):
-    from astrophoto.assets.managed_delete import remove_file
+    from astrophoto.assets.library.managed_delete import remove_file
 
     return remove_file(service, "asset_lookup", asset_id, None, {})
 
@@ -737,7 +732,7 @@ def test_partial_migration_requires_explicit_smallest_overshoot_and_cleans_sourc
 def test_partial_migration_same_disk_honors_target_workspace_quota(service, tmp_path):
     workspace = default_id(service)
     target = service.workspaces.register(str(tmp_path / "target"), "Target")
-    from astrophoto.core.config import write_storage_settings
+    from astrophoto.storage.config import write_storage_settings
 
     settings = load_storage_settings(service.root)
     settings["location_quotas"] = {target["id"]: 4}
@@ -839,8 +834,6 @@ def test_remove_location_retries_after_second_copy_fails(service, tmp_path, monk
 
 
 def test_remove_location_rejects_insufficient_target_quota_on_same_volume(service, tmp_path):
-    from astrophoto.api.storage import update_location_policy
-
     source = service.workspaces.get(default_id(service))
     target = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     original = file_at(tmp_path / "capture" / "frame.fit", b"12345")
@@ -848,15 +841,36 @@ def test_remove_location_rejects_insufficient_target_quota_on_same_volume(servic
     asset, = service.assets.list()["assets"]
     path = service.assets.resolve_asset(asset["id"])
     assert path.stat().st_dev == Path(target["root_path"]).stat().st_dev
-    update_location_policy(service, None, None, {
-        "expected_revision": load_storage_settings(service.root)["revision"],
-        "order": [source.id, target["id"]], "quotas": {target["id"]: 4},
-    })
+    service.capacity.update_location_policy(
+        revision=load_storage_settings(service.root)["revision"],
+        order=[source.id, target["id"]], quotas={target["id"]: 4},
+    )
     with pytest.raises(StorageError, match="WORKSPACE_QUOTA_EXCEEDED"):
         service.migrations.remove_location(source.id, source.revision, target["id"])
     assert service.assets.resolve_asset(asset["id"]) == path
     assert path.read_bytes() == original.read_bytes()
     assert not list((Path(target["root_path"]) / "objects").iterdir())
+
+
+def test_pending_formal_intake_blocks_workspace_changes(service, tmp_path):
+    from uuid import uuid4
+
+    from astrophoto.assets.library.writes import begin_node_result_intake
+    from astrophoto.database.library_models import LibraryRecord
+
+    workspace = service.workspaces.register(str(tmp_path / "archive"), "Archive")
+    job_id = str(uuid4())
+    with service.db.session(transaction="write") as session:
+        begin_node_result_intake(session, job_id, {"workspace_id": workspace["id"]})
+    with pytest.raises(StorageError, match="STORAGE_BUSY"):
+        service.workspaces.remove(workspace["id"], workspace["revision"])
+    with pytest.raises(StorageError, match="STORAGE_BUSY"):
+        service.migrations.start({"workspace_id": workspace["id"], "target_path": str(tmp_path / "new"),
+                                  "idempotency_key": "move-archive"})
+    assert service.workspaces.get(workspace["id"]).root_path == workspace["root_path"]
+    with service.db.session(transaction="write") as session:
+        session.delete(session.get(LibraryRecord, f"node_result_intake_{job_id}"))
+    assert service.workspaces.remove(workspace["id"], workspace["revision"])["removed"]
 
 
 def test_partial_migration_moves_formal_result_and_required_receipt_together(service, tmp_path):

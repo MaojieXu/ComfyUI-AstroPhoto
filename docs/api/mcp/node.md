@@ -8,7 +8,7 @@ Read current parameters, available input reference, and any verified current res
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/node_tuning.py)（第 23 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/node_tuning.py)（第 15 行）。
 
 [隔离调用与结果核对](examples.md#node-inspect)
 
@@ -55,7 +55,7 @@ Compare the node input with its latest completed result.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/node_tuning.py)（第 28 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/node_tuning.py)（第 20 行）。
 
 [隔离调用与结果核对](examples.md#node-compare)
 

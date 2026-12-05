@@ -8,7 +8,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import asinh, processing
+from extension.siril import processing
+from extension.siril.nodes import asinh
 from extension.siril._dependencies import errors
 
 

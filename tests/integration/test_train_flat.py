@@ -4,7 +4,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from astrophoto.api.routes import BASE, register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 
 HEADERS = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}

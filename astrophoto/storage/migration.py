@@ -18,7 +18,7 @@ from ..database.library_models import FormalOutput
 from ..database.models import AssetLocation, StorageLocation, StorageOperation
 from .initializer import WORKSPACE_MARKER, claim_directory, marker_matches
 from .import_planner import check_destination, disk_name_key, managed_destination
-from .locations import TERMINAL, WORKSPACE_DIRS, check_idle_direct_imports, formal_receipt_key, rebind_workspace
+from .locations import TERMINAL, WORKSPACE_DIRS, check_idle_workspace_writes, formal_receipt_key, rebind_workspace
 from .manager import file_hash, fingerprint, publish_object, remove_stage, source_stat, stage_copy
 from .paths import checked_path, safe_join_workspace, volume_identity
 
@@ -227,7 +227,7 @@ class WorkspaceMigrationService:
                 with self.db.session() as session:
                     active = session.scalars(select(StorageOperation).where(StorageOperation.phase.not_in(TERMINAL)))
                     involved = {plan["workspace_id"], plan.get("target_workspace_id")} - {None}
-                    check_idle_direct_imports(session, involved)
+                    check_idle_workspace_writes(session, involved)
                     if any(involved.intersection((row.plan.get("workspace_id"), row.plan.get("target_workspace_id")))
                            for row in active):
                         raise StorageError("STORAGE_BUSY")
@@ -471,6 +471,8 @@ class WorkspaceMigrationService:
             if operation.phase == "committed":
                 self._complete(operation_id, workspace, target, plan)
                 return
+            with self.db.session() as session:
+                check_idle_workspace_writes(session, {workspace})
             self.ops.checkpoint(operation_id)
             if self.registry.require(workspace, migrating=True) != source:
                 raise StorageError("RECOVERY_REQUIRED")
@@ -495,6 +497,8 @@ class WorkspaceMigrationService:
         with ExitStack() as stack:
             for key in sorted((workspace, destination)):
                 stack.enter_context(self.registry.lease(key))
+            with self.db.session() as session:
+                check_idle_workspace_writes(session, {workspace, destination})
             if (self._removal_source(workspace) != source
                     or self.registry.require(destination, migrating=True) != target
                     or self.registry.directory_identity(source) != plan["source_identity"]
@@ -568,6 +572,8 @@ class WorkspaceMigrationService:
         with ExitStack() as stack:
             for workspace_id in sorted((workspace, destination)):
                 stack.enter_context(self.registry.lease(workspace_id, timeout=5))
+            with self.db.session() as session:
+                check_idle_workspace_writes(session, {workspace, destination})
             if (self.registry.require(workspace, migrating=True) != source
                     or self.registry.require(destination, migrating=True) != target
                     or self.registry.directory_identity(source) != plan["source_identity"]

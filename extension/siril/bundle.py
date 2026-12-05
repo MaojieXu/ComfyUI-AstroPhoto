@@ -18,7 +18,8 @@ class SirilBundle:
         recover_sessions(storage)
 
     def processing_state(self) -> str:
-        return self.software.status()["state"]
+        status = self.software.status()
+        return "SIRIL_DISABLED" if status["state"] == "ready" and not status["enabled"] else status["state"]
 
     def shutdown(self) -> None:
         if self.previews is not None:

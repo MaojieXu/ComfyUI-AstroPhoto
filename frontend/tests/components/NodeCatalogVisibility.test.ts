@@ -7,7 +7,7 @@ import { ApiError } from '../../src/api/client';
 import type { FrontendBundle } from '../../src/bundles/types';
 import { settings } from '../host';
 
-vi.mock('../../src/api/nodes', () => ({
+vi.mock('../../src/features/nodes/api', () => ({
   fetchNodes: async () => ({ partial: false, nodes: [
     { id: 'AstroPhotoSirilAutoStretch', title: 'Auto Stretch', category: 'AstroPhoto/Siril', aliases: [], inputs: [], outputs: [] },
     { id: 'AstroPhotoFileSource', title: 'File Source', category: 'AstroPhoto/Data Input', aliases: [], inputs: [], outputs: [] },

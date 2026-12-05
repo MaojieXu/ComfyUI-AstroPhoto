@@ -56,11 +56,11 @@ class Command:
     @property
     def parameters(self):
         if self.name == "autostretch":
-            from .autostretch import PARAMETERS
+            from .nodes.autostretch import PARAMETERS
 
             return PARAMETERS
         if self.name in {"find_cosme", "find_cosme_cfa", "seqfind_cosme", "seqfind_cosme_cfa"}:
-            from .bad_pixels import CFA_COSMETIC_PARAMETERS
+            from .nodes.bad_pixels import CFA_COSMETIC_PARAMETERS
 
             return CFA_COSMETIC_PARAMETERS
         return FITS_PARAMETERS.get(self.name, ())

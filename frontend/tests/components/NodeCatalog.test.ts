@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import type { NodeCard } from '../../src/api/nodes';
+import type { NodeCard } from '../../src/features/nodes/api';
 import { DRAG_MIME } from '../../src/host/dragDrop';
 import { NodesPage } from '../../src/features/nodes/NodesPage';
 import { buildNodeTree } from '../../src/features/nodes/NodeTree';

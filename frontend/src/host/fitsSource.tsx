@@ -1,8 +1,8 @@
 import { defineComponent, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { allCollectionAssets, allDocuments } from '../api/assets';
+import { allCollectionAssets, allDocuments } from '../features/assets/api';
 import { ApiError, getJson, isRecord } from '../api/client';
-import { nativePicker } from '../api/nativePicker';
+import { nativePicker } from '../features/storage/nativePicker';
 import { browseDirectory } from '../api/storage';
 import type { ComfyApp } from './comfy';
 import { notifyHost } from './notify';

@@ -9,7 +9,9 @@ test('collect ports use localized labels without changing host Autogrow input ke
   const host = { ...app, registerExtension } as unknown as ComfyApp;
   const inputs = [{ name: 'files.file0' }, { name: 'folders.folder0' }] as
     { name: string; label?: string; localized_name?: string }[];
-  const node = { comfyClass: 'AstroPhotoAggregate', inputs, addWidget: () => ({}), setDirtyCanvas: vi.fn() };
+  const widget = { onRemove: vi.fn() as () => void };
+  const node = { comfyClass: 'AstroPhotoAggregate', inputs, addWidget: () => ({}), setDirtyCanvas: vi.fn(),
+    addDOMWidget: (name: string, _type: string, element: HTMLElement) => Object.assign(widget, { name, element, node }) };
   registerFitsSource(host);
   settings.set('Comfy.Locale', 'zh');
   const fitted = node as unknown as Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
@@ -24,6 +26,7 @@ test('collect ports use localized labels without changing host Autogrow input ke
   expect(added.localized_name).toBe('文件 2 · 路径');
   host.extensionManager.setting.set('Comfy.Locale', 'en');
   expect(added.localized_name).toBe('File 2 · Path');
+  widget.onRemove();
   settings.delete('Comfy.Locale');
 });
 

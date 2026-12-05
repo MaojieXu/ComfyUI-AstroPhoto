@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril import pixel_thresholds as thresholds
+from extension.siril.nodes import pixel_thresholds as thresholds
 
 
 def test_modes_validate_only_active_parameters():

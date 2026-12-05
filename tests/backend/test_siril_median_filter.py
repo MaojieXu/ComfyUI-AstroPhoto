@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from extension.siril import median_filter as median
+from extension.siril.nodes import median_filter as median
 
 
 def test_median_parameter_contract():

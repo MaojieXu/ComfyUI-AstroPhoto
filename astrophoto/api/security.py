@@ -56,6 +56,12 @@ def is_agent(request):
     return request.headers.get("X-AstroPhoto-Agent") == "1"
 
 
+def authorize_storage_open(request, runtime):
+    return (direct_local_request(request, runtime) and not is_agent(request)
+            and (request.headers.get("Sec-Fetch-Site") == "same-origin"
+                 or request.headers.get("Origin") is not None))
+
+
 def authorize_library(request, runtime):
     if not direct_local_request(request, runtime):
         return False
@@ -67,7 +73,9 @@ def authorize_library(request, runtime):
 # Direct uploads share the library trust boundary. Their additional caller
 # restriction is checked after decoding the request envelope.
 REQUEST_POLICIES = {
+    "public": (lambda _request, _runtime: True, "UNAUTHORIZED_STORAGE_OPERATION"),
     "storage": (authorize_storage_operation, "UNAUTHORIZED_STORAGE_OPERATION"),
+    "storage_open": (authorize_storage_open, "UNAUTHORIZED_STORAGE_OPERATION"),
     "equipment": (authorize_equipment_request, "UNAUTHORIZED_EQUIPMENT_OPERATION"),
     "library": (authorize_library, "UNAUTHORIZED_LIBRARY_OPERATION"),
     "direct": (authorize_library, "UNAUTHORIZED_LIBRARY_OPERATION"),

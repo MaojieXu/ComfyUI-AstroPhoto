@@ -36,7 +36,7 @@ def test_registry_archive(tmp_path, leak):
     archive = build_registry(tmp_path / "registry.zip")
     names = check_registry(archive, check_versions())
     assert "locales/zh/main.json" in names
-    assert "astrophoto/api/status.py" in names
+    assert "astrophoto/system/status.py" in names
     assert "astrophoto/core/paths.py" in names
     assert not any(name.startswith("astrophoto/database/migrations/") for name in names)
     with zipfile.ZipFile(archive, "a") as package:
@@ -83,12 +83,12 @@ def test_mcp_artifacts_exclude_extension(mcp_artifacts, tmp_path, leak):
     wheel, sdist = mcp_artifacts
     version = check_versions()
     names = check_wheel(wheel, version)
-    assert "astrophoto_mcp/api/host.py" in names
+    assert "astrophoto_mcp/clients/catalog.py" in names
     assert "astrophoto_mcp/api/library.py" not in names
     assert "astrophoto_mcp/tools/init.py" not in names
     sources = check_sdist(sdist, version)
     assert not any(name.endswith("/src/astrophoto_mcp/tools/init.py") for name in sources)
-    assert {"astrophoto_mcp/server.py", "astrophoto_mcp/tools/equipment.py", "astrophoto_mcp/api/equipment.py"} <= set(names)
+    assert {"astrophoto_mcp/server.py", "astrophoto_mcp/tools/equipment.py", "astrophoto_mcp/clients/equipment.py", "astrophoto_mcp/runtime/target.py"} <= set(names)
     assert any("/src/astrophoto_mcp/server.py" in name for name in sources)
     # Check the guard also rejects an accidentally bundled Extension module.
     corrupted = tmp_path / wheel.name
@@ -133,13 +133,17 @@ def test_registry_archive_ships_only_the_siril_runtime(tmp_path):
         "extension/siril/processing.py",
         "extension/siril/routes.py",
         "extension/siril/software.py",
+        "extension/siril/cli.py",
+        "extension/siril/schemas.py",
+        "extension/siril/preview_routes.py",
+        "extension/siril/nodes/__init__.py",
     }
     expected.update(definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
     assert expected <= shipped
     for filename in shipped - {"extension/__init__.py"}:
         assert filename.startswith("extension/siril/"), filename
         module = filename.removeprefix("extension/siril/")
-        assert "/" not in module and module.endswith(".py") and not module.startswith("test_"), filename
+        assert ("/" not in module or module.startswith("nodes/") and module.count("/") == 1) and module.endswith(".py") and not module.rsplit("/", 1)[-1].startswith("test_"), filename
     assert not [name for name in files if name.startswith("extension/siril/frontend")]
 
     archive = build_registry(tmp_path / "registry.zip")

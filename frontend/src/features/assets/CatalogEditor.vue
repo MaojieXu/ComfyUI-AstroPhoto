@@ -5,7 +5,7 @@ import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
 import { getJson, requestJson } from '../../api/client';
-import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Train } from '../../api/equipment';
+import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Train } from '../equipment/api';
 import { useResource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { confirmAction } from '../library/components/useMutation';

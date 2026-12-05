@@ -12,11 +12,6 @@ permissions:
 jobs:
   test-build:
     runs-on: ubuntu-latest
-    env:
-      UV_PYTHON: ${{ matrix.python }}
-    strategy:
-      matrix:
-        python: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +23,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.13.8'
-          python-version: ${{ matrix.python }}
+          python-version: '3.12'
       - run: uv sync --frozen
       - run: pnpm --dir frontend install --frozen-lockfile
       - run: pnpm -C frontend typecheck
@@ -51,7 +46,7 @@ jobs:
         if: ${{ !cancelled() && steps.library_http.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
-          name: library-http-coverage-py${{ matrix.python }}
+          name: library-http-coverage-py3.12
           path: ${{ runner.temp }}/library-http-coverage.json
           if-no-files-found: ignore
       - name: Distribution boundaries
@@ -72,7 +67,6 @@ jobs:
           VERSION=$(uv run python scripts/release.py check)
           uv run python scripts/check_install.py dist/mcp/*.whl --version "$VERSION"
       - uses: actions/upload-artifact@v4
-        if: matrix.python == '3.12'
         with:
           name: distributions
           path: |

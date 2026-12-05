@@ -9,7 +9,6 @@ import { BackButton } from '../../shared/BackButton';
 import StoragePage from '../storage/StoragePage.vue';
 import type { FrontendBundle } from '../../bundles/types';
 import { SoftwarePage } from './SoftwarePage';
-import EnvironmentPage from '../storage/EnvironmentPage.vue';
 import { EquipmentPage, type EquipmentSession, type LeaveGuard } from '../library/pages/EquipmentPage';
 import type { Storage } from '../../api/storage';
 type Props = {
@@ -108,13 +107,7 @@ export const SettingsPage = defineComponent(
                                     </>
                                 )}
                             {selected === 'storage' && (
-                                <>
-                                    <StoragePage resource={storage} refresh={refreshStorage} />
-                                    <EnvironmentPage
-                                        settingsRevision={storage.state === 'ready' ? storage.data.settings_revision : undefined}
-                                        onSaved={refreshStorage}
-                                    />
-                                </>
+                                <StoragePage resource={storage} refresh={refreshStorage} />
                             )}
                             {selected === 'software' && <SoftwarePage bundles={bundles} />}
                             {selected !== 'system' &&

@@ -1,16 +1,12 @@
 """ComfyUI file sources and workflow-scoped file aggregation."""
 
-from pathlib import Path
-import json
-from uuid import NAMESPACE_URL, UUID, uuid5
-
 from comfy_api.latest import io
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from ..astrophoto.core.errors import StorageError
-from ..astrophoto.storage.manager import source_stat
-from ..astrophoto.storage.paths import canonicalize_root, checked_path
-from ..astrophoto.storage.aggregation import aggregate
+from ..astrophoto.workflow.execution.inputs import (
+    collect_files, extract_files, resolve_file, resolve_folder, result_scope,
+)
 
 ImagePath = io.Custom("IMAGE_PATH")
 FolderPath = io.Custom("FOLDER_PATH")
@@ -33,20 +29,13 @@ class ScientificNode:
         return float("nan")
 
 
-def asset_id(value):
-    try:
-        return str(UUID(value))
-    except (AttributeError, TypeError, ValueError):
-        return None
-
-
 class PathSourceNode(ScientificNode, io.ComfyNode):
     """Map a path source definition to the host's widget and output port."""
 
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id=cls.__name__, display_name=cls.title, category="AstroPhoto/Data Input",
+            node_id=cls.__name__, display_name=cls.title, category="AstroPhoto/Common Nodes",
             description=cls.description,
             inputs=[io.Custom(cls.source_type).Input("source", display_name=cls.source_label)],
             outputs=[cls.path_type.Output(id=cls.port_id, display_name=cls.port_label, tooltip=cls.port_tooltip)],
@@ -54,7 +43,7 @@ class PathSourceNode(ScientificNode, io.ComfyNode):
 
     @classmethod
     def execute(cls, source):
-        path = cls.resolve(cls.storage(), source, asset_id(source))
+        path = cls.resolve(cls.storage(), source)
         return io.NodeOutput(str(path))
 
 
@@ -65,17 +54,7 @@ class AstroPhotoFileSource(PathSourceNode):
     path_type, port_id, port_label = ImagePath, "file_path", "Source · File path"
     port_tooltip = "Path of the selected file."
 
-    @staticmethod
-    def resolve(storage, source, identifier):
-        path = storage.assets.resolve_asset(identifier) if identifier else checked_path(source)
-        if not identifier:
-            source_stat(path)
-        try:
-            with path.open("rb"):
-                pass
-        except OSError as exc:
-            raise StorageError("SOURCE_UNREADABLE", str(path)) from exc
-        return path
+    resolve = staticmethod(resolve_file)
 
 
 class AstroPhotoFolderSource(PathSourceNode):
@@ -85,19 +64,14 @@ class AstroPhotoFolderSource(PathSourceNode):
     path_type, port_id, port_label = FolderPath, "folder_path", "Source · Folder path"
     port_tooltip = "Path of the selected folder."
 
-    @staticmethod
-    def resolve(storage, source, identifier):
-        path = storage.assets.resolve_collection_folder(identifier) if identifier else canonicalize_root(source)
-        if not path.is_dir():
-            raise StorageError("SOURCE_NOT_FOUND", "Folder not found")
-        return path
+    resolve = staticmethod(resolve_folder)
 
 
 class AstroPhotoAggregate(ScientificNode, io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="AstroPhotoAggregate", display_name="Collect Files", category="AstroPhoto/Data Input",
+            node_id="AstroPhotoAggregate", display_name="Collect Files", category="AstroPhoto/Common Nodes",
             description="Copy files and first-level folder contents into one temporary folder. Keep the originals and add suffixes to duplicate file names.",
             inputs=[
                 io.Autogrow.Input("files", display_name="Files to collect", template=io.Autogrow.TemplatePrefix(
@@ -115,41 +89,22 @@ class AstroPhotoAggregate(ScientificNode, io.ComfyNode):
     def execute(cls, files=None, folders=None, astrophoto_result_scope=""):
         from comfy.model_management import throw_exception_if_processing_interrupted
         from comfy_api.latest import ComfyAPISync
-        storage = cls.storage()
         entries = [value for group in (files or {}, folders or {}) for _, value in
                    sorted(group.items(), key=lambda item: int(''.join(filter(str.isdigit, item[0]))))]
-        if any(not isinstance(path, str) or not path for path in entries):
-            raise StorageError("INVALID_STORAGE_PATH", "Connect a file or folder path")
-        api = ComfyAPISync()
-
-        def checkpoint():
-            throw_exception_if_processing_interrupted()
-            if storage.closing.is_set():
-                raise StorageError("OPERATION_CANCELLED")
-
-        metadata = cls.hidden.extra_pnginfo
-        workflow = metadata.get("workflow") if isinstance(metadata, dict) else None
-        workflow_id = workflow.get("id") if isinstance(workflow, dict) else None
-        owner = astrophoto_result_scope or str(uuid5(NAMESPACE_URL, f"astrophoto:aggregate:{workflow_id}:{cls.hidden.unique_id}"))
-        scope = storage.node_results.for_scope(owner)
-        with storage.formal_processing, scope.prepare() as temporary:
-            work = Path(temporary)
-            output = scope.output(work, "folder_path")
-            output.parent.mkdir(parents=True, exist_ok=True)
-            lease, mapping = aggregate(entries, output.parent, checkpoint, api.execution.set_progress)
-            with lease:
-                Path(lease.name).rename(output)
-                checkpoint()
-                scope.publish(work, folders=(output,))
-        path = str(scope.output(scope.root, "folder_path"))
-        return io.NodeOutput(path, ui={"astrophoto_aggregate_count": [len(mapping)], "astrophoto_paths": [path]})
+        owner = result_scope(astrophoto_result_scope, "aggregate", cls.hidden.extra_pnginfo, cls.hidden.unique_id)
+        directory, count = collect_files(
+            cls.storage(), entries, owner, throw_exception_if_processing_interrupted,
+            ComfyAPISync().execution.set_progress,
+        )
+        path = str(directory)
+        return io.NodeOutput(path, ui={"astrophoto_aggregate_count": [count], "astrophoto_paths": [path]})
 
 
 class AstroPhotoExtractFiles(ScientificNode, io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="AstroPhotoExtractFiles", display_name="Extract Files", category="AstroPhoto/Data Input",
+            node_id="AstroPhotoExtractFiles", display_name="Extract Files", category="AstroPhoto/Common Nodes",
             description="Select files from a folder and copy them to a result folder.",
             inputs=[FolderPath.Input("folder_path", display_name="Extract from · Folder path"),
                     io.Custom("ASTRO_FILE_SELECTION").Input("selection", display_name="Select files"),
@@ -164,44 +119,17 @@ class AstroPhotoExtractFiles(ScientificNode, io.ComfyNode):
         from comfy.model_management import throw_exception_if_processing_interrupted
         from comfy_api.latest import ComfyAPISync
 
-        storage = cls.storage()
-        folder = canonicalize_root(folder_path)
-        try:
-            names = json.loads(selection)
-        except (TypeError, ValueError) as exc:
-            raise StorageError("INVALID_REQUEST", "Select files from the input folder") from exc
-        if (not isinstance(names, list) or not names or any(
-                not isinstance(name, str) or not name or Path(name).name != name for name in names)
-                or len(set(names)) != len(names)):
-            raise StorageError("INVALID_REQUEST", "Select files from the input folder")
-        entries = [folder / name for name in names]
-        if any(not path.is_file() for path in entries):
-            raise StorageError("SOURCE_NOT_FOUND", "Selected file not found")
-        api = ComfyAPISync()
-
-        def checkpoint():
-            throw_exception_if_processing_interrupted()
-            if storage.closing.is_set():
-                raise StorageError("OPERATION_CANCELLED")
-
-        metadata = cls.hidden.extra_pnginfo
-        workflow = metadata.get("workflow") if isinstance(metadata, dict) else None
-        workflow_id = workflow.get("id") if isinstance(workflow, dict) else None
-        owner = astrophoto_result_scope or str(uuid5(NAMESPACE_URL, f"astrophoto:extract:{workflow_id}:{cls.hidden.unique_id}"))
-        scope = storage.node_results.for_scope(owner)
-        with storage.formal_processing, scope.prepare() as temporary:
-            work = Path(temporary)
-            output = scope.output(work, "folder_path")
-            output.parent.mkdir(parents=True, exist_ok=True)
-            lease, mapping = aggregate(entries, output.parent, checkpoint, api.execution.set_progress)
-            with lease:
-                Path(lease.name).rename(output)
-                checkpoint()
-                scope.publish(work, folders=(output,))
-        result = scope.output(scope.root, "folder_path")
-        file_path = str(result / Path(mapping[0][1]).name) if len(mapping) == 1 else ExecutionBlocker(None)
-        ui = {"astrophoto_paths": [file_path if len(mapping) == 1 else None, str(result)]}
-        return io.NodeOutput(file_path, str(result), ui=ui)
+        owner = result_scope(astrophoto_result_scope, "extract", cls.hidden.extra_pnginfo, cls.hidden.unique_id)
+        directory, single_file = extract_files(
+            cls.storage(), folder_path, selection, owner, throw_exception_if_processing_interrupted,
+            ComfyAPISync().execution.set_progress,
+        )
+        file_path = str(single_file) if single_file is not None else None
+        return io.NodeOutput(
+            file_path if file_path is not None else ExecutionBlocker(None),
+            str(directory),
+            ui={"astrophoto_paths": [file_path, str(directory)]},
+        )
 
 
 SOURCE_NODES = (AstroPhotoFileSource, AstroPhotoFolderSource, AstroPhotoAggregate, AstroPhotoExtractFiles)

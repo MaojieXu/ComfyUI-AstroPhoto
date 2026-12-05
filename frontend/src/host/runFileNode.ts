@@ -4,6 +4,10 @@ import { getJson, isRecord } from '../api/client';
 
 const isId = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 
+export function nodeResultKey(host: ComfyApp, node: LGraphNode): string {
+  return host.extensionManager.workflow.nodeToNodeLocatorId(node);
+}
+
 export async function sourcePath(host: ComfyApp, source: LGraphNode, type: string, slot: number): Promise<string> {
   if (source.comfyClass === 'AstroPhotoFileSource' || source.comfyClass === 'AstroPhotoFolderSource') {
     const value = source.widgets?.find(widget => widget.name === 'source')?.value;
@@ -15,7 +19,7 @@ export async function sourcePath(host: ComfyApp, source: LGraphNode, type: strin
     if (isRecord(response) && typeof response.path === 'string' && response.path) return response.path;
     throw new Error('SOURCE_UNAVAILABLE');
   }
-  const result = host.nodeOutputs?.[String(source.id)];
+  const result = host.nodeOutputs?.[nodeResultKey(host, source)];
   const paths = result?.astrophoto_paths;
   const path = Array.isArray(paths) ? paths[slot] : undefined;
   if (typeof path === 'string' && path) return path;

@@ -1,75 +1,81 @@
 # ComfyUI_AstroPhoto
 
-AstroPhoto 是面向 ComfyUI 的本地优先天文摄影扩展，与独立打包的 MCP 服务在同一仓库开发。V3 节点、Vue 侧栏及在线画布桥接已接入宿主。详见[产品需求](docs/product/requirements.md)和[系统架构](docs/architecture/overview.md)。
+AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩展和独立 MCP 服务组成。修改实现前阅读[架构总览](docs/architecture/overview.md)。编辑文档时遵循[文档权责与索引](docs/README.md)。
 
-## 全局规则 (Global Rules)
+## 适用范围与证据
 
-- **禁止向后兼容（v1.0 开发阶段）：** 本项目尚未正式发布，不存在历史版本、存量用户、生产环境或需要保留的历史数据。所有现有数据库数据均为可丢弃的测试数据。
-- **最新设计优先：** 始终以最新确认的需求和设计为唯一实现依据，允许在任务范围内直接进行破坏性变更，包括接口、数据库 Schema、数据模型、配置格式及模块架构。
-- **禁止兼容性实现：** 严禁为旧版本保留兼容层、数据迁移脚本（Migration）、降级兜底逻辑（Fallback）、旧接口适配器、双轨实现及其他兼容性代码。不得自行引入任何历史兼容需求。
-- **数据库直接重构：** 数据库结构变更时，直接修改最新 Schema、初始化脚本及测试数据，不保留历史 Schema，不编写历史数据迁移脚本。必要时重建开发或测试数据库，无需保留旧数据。
-- **彻底替换与清理：** 新实现必须完整替换被废弃的旧实现，同步更新所有调用方、测试、配置及文档，删除所有不再需要的代码。不得为了通过旧测试而保留已废弃的行为。
-- **禁止重复造轮子（技术选型与代码复用）：** 坚持复用优先、自研最后的原则。在实现任何功能前，必须优先检索项目现有代码、已引入的依赖、语言标准库、框架原生能力及成熟的第三方开源方案。已有符合需求的成熟实现时，严禁自行重复实现，不得以减少依赖、提高可控性或假设性的未来需求为由重新造轮子。对于通用基础设施和非核心业务功能，应优先采用成熟、稳定、维护活跃且符合项目技术栈的方案。引入新依赖前应查阅官方文档，确认其功能、适用性及维护状态。仅当现有方案确实无法满足实际需求，或自研具有明确的技术必要性时，才允许自研，并说明理由。若项目已有自研实现，但成熟方案更适合最新设计，应直接替换并删除旧实现，不得保留双轨逻辑或额外兼容层。
-- **契约和责任：** 外部输入在信任边界解析，领域所有者维护业务规则，持久层维护一致性；内部消费者依赖仍然有效的提供方保证。保留独立的安全、并发、算法及可变外部资源校验。禁止以重复校验、无依据的 Fallback、异常吞噬或无意义的多层包装掩盖契约缺陷。只有具备上下文及恢复能力的所有者负责补偿或重试，其他层传播错误并释放自己持有的资源。已提交但回执不明的操作先查询状态，不能当成未执行。
+以用户最新明确决定和已确认需求为设计依据。源码呈现实际行为，测试只证明覆盖范围。发现冲突时核实依据与实现，记录尚未确认的契约。历史报告、归档 Feature 和旧测试不会自动成为现行设计。
 
-## 文档权威性与维护
+## Repository layout
 
-同一知识只在其责任位置定义，其他文档可以摘要和引用：[产品需求](docs/product/requirements.md)定义目标行为，[架构职责](docs/architecture/ownership.md)定义模块所有权，[领域](docs/README.md#领域)定义业务不变量，[API](docs/api/README.md)定义跨边界行为，[集成](docs/README.md#集成)定义外部系统责任；机器可读 Schema/模型定义结构，源码呈现实际实现，测试验证其覆盖范围，Feature 保存阶段决策和证据，Skills 保存可复用方法。每份长期文档说明范围、引用及更新条件；长期契约变化须同步其权威文档、实现、消费者及测试。
+```text
+__init__.py              ComfyUI V3 扩展入口
+astrophoto/              宿主装配、业务 API、素材、设备与持久化
+nodes/                   节点注册与通用科学数据节点
+extension/               前端构建入口和处理 Bundle
+  siril/                 Siril 适配、处理节点、路由和预览界面
+frontend/                Vue 前端源码、浏览器测试和构建配置
+js/                      ComfyUI 加载的前端构建产物
+locales/                 随扩展发布的界面和节点翻译
+mcp/                     独立 MCP 包和协议测试
+  src/astrophoto_mcp/    CLI、工具与公开 API 客户端
+tests/                   节点、后端、集成与打包验证
+scripts/                 发行、安装验证与工程脚本
+docs/                    产品、架构、领域和开发文档
+.agents/                 开发 Skill、Feature 与归档
+```
 
-以用户最新明确决定和已确认需求为设计依据；代码和测试反映现实，历史报告、归档 Feature 和旧测试不自动成为现行设计。发现需求、文档、模型、实现或测试冲突时，先区分现行设计与实际行为，核对证据并修正任务范围内的过时内容；无法确定的契约明确记录，不凭空补造。`docs/` 不保留一次性实施记录、历史方案、测试运行结果或临时待办。
+子目录和组件入口见[详细仓库布局](docs/development/setup-and-testing.md#仓库布局)。
 
-## 仓库级约束
+## Commands
 
-- 复用 ComfyUI 的工作流、画布、节点注册与执行及模型路径管理能力。
-- 持久化数据由扩展业务服务管理。宿主在 V3 `on_load` 初始化存储并注册路由；禁止在模块导入、UI 挂载或节点执行时初始化存储。
-- 外部 MCP 只调用 ComfyUI 和扩展公开的 API，禁止直接访问宿主内部实现或扩展业务数据库。
-- 科学处理节点通过 `IMAGE_PATH` 传递图像文件路径；节点读取文件进行处理，并将结果文件路径传给下游。
-- 调用外部软件时，后端适配器须验证软件路径、操作和参数；禁止执行 Agent 提供的任意 shell 命令。
+以下命令从 AstroPhoto 仓库根目录执行。
 
-## 任务路由
+```sh
+uv sync --frozen                                           # 同步独立 Python 开发环境
+pnpm -C frontend install --frozen-lockfile                  # 安装前端依赖
+pnpm -C frontend build                                     # 构建一次宿主前端产物
+pnpm -C frontend watch                                     # 开发时持续构建前端产物
+uv run pytest tests/nodes tests/backend                    # 节点与后端单元测试
+uv run --project mcp pytest mcp/tests                       # MCP 测试
+uv run pytest tests/integration -m "not host"               # 不依赖真实宿主的集成测试
+pnpm -C frontend typecheck                                 # 检查前端类型
+pnpm -C frontend lint                                      # 检查前端和扩展代码
+uv run ruff check astrophoto extension nodes mcp/src mcp/tests scripts tests __init__.py  # Python 静态检查
+uv run pytest tests/packaging/test_document_navigation.py  # 检查文档链接和入口
+```
 
-文档入口见 [docs 导航](docs/README.md)。
+首次准备和启动 ComfyUI 见[开发宿主初始化与启动](docs/development/setup-and-testing.md#开发宿主初始化与启动)。隔离预览、真实宿主测试和发行检查见[开发与验证](docs/development/setup-and-testing.md)。
 
-| 任务                          | 入口                                                                                            |
-| ----------------------------- | ----------------------------------------------------------------------------------------------- |
-| 当前能力、产品决策与规划      | [需求与范围](docs/product/requirements.md)                                                      |
-| 模块边界、生命周期与数据流    | [系统架构](docs/architecture/overview.md)、[职责与所有权](docs/architecture/ownership.md)        |
-| 存储、设备、素材、Siril、工作流 | [领域文档](docs/README.md#领域)                                                               |
-| 环境、构建、测试和发布        | [开发与验证](docs/development/setup-and-testing.md)、[双包发布](docs/development/publishing.md) |
-| MCP 契约和业务 Skill          | [MCP](docs/integrations/mcp.md)                                                                 |
-| HTTP 路由、MCP 工具与接口清单 | [接口参考](docs/api/README.md)                                                                  |
+## 工程与数据约束
 
-## 开发纪律
+- 开发期按最新获准设计彻底替换旧实现，同步调用方、测试、配置和文档。禁止为历史版本保留兼容层、旧适配器、降级或双轨逻辑及 Schema 迁移。直接更新 Schema 和初始化，只在明确隔离的开发或测试数据根重建数据。[数据根搬迁](docs/domains/storage.md)遵循现行存储契约。
+- 实现前核对现有代码、已有依赖、标准库、宿主原生能力和成熟方案。已有方案满足要求时直接复用。新增依赖需查官方文档确认适用性和维护状态，自研需有明确的技术理由。
+- 复用 ComfyUI 的工作流、画布、节点注册、执行及模型路径管理。持久化由扩展业务服务管理，存储与路由在 V3 `on_load` 初始化。模块导入、UI 挂载和节点执行不得初始化存储。MCP 仅使用宿主和扩展的公开接口，禁止访问宿主内部实现或扩展业务库。
+- 科学处理节点遵循[文件路径契约](docs/domains/workflow.md)。调用外部软件时，由适配器验证路径、操作和参数，禁止执行 Agent 提供的任意 shell 命令。
+- 在信任边界解析输入，由领域层维护业务规则，持久层保障一致性。保留独立的安全、并发、算法与可变资源校验。禁止重复校验、无依据兜底、吞异常和无意义包装。只有具备上下文和恢复能力的所有者才补偿或重试。其余层传播错误并清理自己持有的资源。操作已提交但回执不明时，先查原目标的状态。 [架构职责](docs/architecture/ownership.md)
 
-- 按任务核对相关需求、文档和当前源码；区分已确认的设计、当前实现及实际验证范围。
-- Python 使用独立 uv workspace，前端使用 pnpm；禁止向 ComfyUI 宿主环境同步工作区依赖。
-- 运行与变更相关的验证；涉及宿主集成时，明确区分模拟环境与真实宿主的验证结果。
-- 实现需要重启 ComfyUI 才能生效或供用户查看时，自动重启目标预览实例，无需再次询问；重启前核对进程、端口和数据根，保留未保存的工作流，并在重启后验证服务及变更已加载。
-- 实现或长期契约发生变化时，同步更新 `docs/` 中受影响的权威文档。
+## 协作与授权
 
-## Agent 工作流
+指定 Feature 的需求、实施、验证、正式审查、归档及经验提取按 [Feature Pipeline](.agents/skills/feature-pipeline/SKILL.md) 进行。过程与证据留在 `.agents/features/`，仅在任务需要时查阅 `.agents/features/archive/`。
 
-- 新增或修改产品需求时，主 Agent 在实现前审阅目标、操作路径和取舍。涉及用户可见前端的需求、文案和交互由主 Agent 依 [comfy-frontend](.agents/skills/comfy-frontend/SKILL.md) 全程设计与验收；不得将前端设计、审美判断、布局决策或 UI/UX 审查委派子 Agent。非前端产品需求委派 [product_manager 子 Agent](.codex/agents/product-manager.toml) 审阅；混合需求的委派范围仅限非前端业务规则。重大产品取舍先给出推荐并取得用户同意；已确认且仍适用的方案直接沿用，发现新的重大取舍时重新审阅。纯内部重构、恢复既定行为、单独测试和代码审查沿用现有流程。
-- Feature 的需求、实施、验证、归档和知识提取使用 [feature-pipeline](.agents/skills/feature-pipeline/SKILL.md)；过程与证据保留在 `.agents/features/`，归档位于 `.agents/features/archive/`。
-- 审查已指定的 Feature 时，按 [feature-pipeline](.agents/skills/feature-pipeline/SKILL.md) 的正式审查流程核对有效需求、开发状态、测试和实际代码。
-- 长期有效的产品、领域、架构及开发契约维护在 `docs/`；按实际任务加载相关文档并对照当前工作树。
-- 可重复开发流程放在 `.agents/skills/`。将业务能力接入节点时使用 [节点开发](.agents/skills/node-develop/SKILL.md)，宿主接口见 [ComfyUI 开发参考](.agents/skills/comfyui/SKILL.md)。
+### 用户可见前端改动
 
-## 用户可见前端改动
+涉及节点、侧栏、控件、文案、状态反馈或其他可见交互与布局时，由主 Agent 按 [comfy-frontend](.agents/skills/comfy-frontend/SKILL.md) 负责设计、实施及复核。前端设计和 UI/UX 判断不得委派。用户明确确认具体方案后才修改业务代码，获准方案实质变化时重新确认。真实宿主界面由用户自行预览，未获用户确认的界面不得标记为已验收。
 
-- 节点、控件、面板、菜单、图标、布局、主题、文案、状态反馈或交互发生可见变化时，由主 Agent 按 [comfy-frontend](.agents/skills/comfy-frontend/SKILL.md) 与 [前端架构与设计规范](docs/architecture/frontend.md) 负责需求、设计及实现；不得委派前端设计或 UI/UX 复核。真实宿主界面由用户自行预览。纯后端和保持界面行为的重构沿用常规流程。
-- 主 Agent 提交可审阅的设计，用户明确确认具体方案后才修改业务代码；已获明确批准且仍适用的具体方案直接沿用。用户提出修改或技术限制导致已批准设计实质变化时，更新方案并等待确认。普通、不改变获准设计的技术细节自主处理。
-- 主 Agent 按风险完成最小验证并依据用户预览反馈修正范围内差异；区分用户反馈、模拟环境和源码检查，记录结果与缺口，不将未经用户确认的真实宿主界面标记为已验收。方案与验收沿用相关 Feature 或专题文档，长期设计规则见[前端架构](docs/architecture/frontend.md)。
+## 验证与交付
+
+- Python 开发和测试使用独立 uv workspace。ComfyUI 使用独立宿主环境，只安装宿主及扩展的运行依赖，禁止向宿主同步整个 workspace。
+- 按变化和风险运行相关验证，区分源码检查、模拟环境、真实宿主和用户预览。记录未覆盖范围。
+- 修改后端代码后，核对目标本地测试宿主的进程、端口与数据根，随后直接重启。当前工作流属于测试数据，未保存的草稿可直接丢弃，保存工作流和用户确认均无需作为重启前置条件。重启后验证服务已恢复，并确认后端变更已加载。
+- 长期契约变化时同步权威文档、实现、调用方和测试。单次执行记录、临时待办和阶段证据留在相应 Feature。
+
+## 按任务读取
+
+从[文档索引](docs/README.md#按任务加载)选取直接相关的权威页。接入节点读[节点开发](.agents/skills/node-develop/SKILL.md)，涉及宿主接口时读 [ComfyUI 参考](.agents/skills/comfyui/SKILL.md)。
 
 <!-- CODEGRAPH_START -->
+### CodeGraph
 
-## CodeGraph
-
-仓库存在 `.codegraph/` 时，优先使用 CodeGraph 分析代码符号、调用关系和依赖；搜索具体文本或文档可直接使用 `rg`。
-
-优先使用可用的 `codegraph_explore` MCP 工具；也可运行
-`codegraph explore "<符号或问题>"`。修改前以当前工作树核对结果。
-
-仓库没有索引时跳过 CodeGraph；是否建立索引由用户决定。
-
+存在 `.codegraph/` 时，查代码符号、调用链与依赖优先使用 `codegraph_explore`，也可运行 `codegraph explore "<符号或问题>"`，修改前核对工作树。搜索文档和具体文本可用 `rg`。没有索引时跳过，由用户决定是否建立。
 <!-- CODEGRAPH_END -->

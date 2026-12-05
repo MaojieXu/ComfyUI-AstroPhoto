@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from astrophoto.assets.imports.schemas import ImportSubmission
-from astrophoto.core.config import load_storage_settings
+from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import StorageOperation
 from astrophoto.storage import data_root

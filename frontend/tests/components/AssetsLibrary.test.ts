@@ -13,9 +13,11 @@ import CatalogProjects from '../../src/features/assets/CatalogProjects.vue';
 import { Sidebar } from '../../src/features/sidebar/Sidebar';
 import { createFrontendI18n } from '../../src/i18n';
 import type { Storage } from '../../src/api/storage';
-import type { Asset, Project } from '../../src/api/assets';
+import type { Asset } from '../../src/features/assets/api';
+import type { Project } from '../../src/features/assets/projects/api';
 import '../../src/styles/theme.css';
 import { app } from '../host';
+import { status } from '../host/fixtures';
 
 const prefix = '/astrophoto/v1';
 const asset: Asset = {
@@ -48,6 +50,7 @@ function serve(override?: Handler) {
   app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit = {}) => {
     const response = override?.(path, request);
     if (response) return response;
+    if (path === prefix + '/status') return Response.json(status);
     if (path === prefix + '/storage/native-picker') {
       const kind = JSON.parse(String(request.body)).kind;
       return Response.json(kind === 'files' ? { status: 'cancelled', paths: [] } : { status: 'cancelled', path: null });
@@ -614,6 +617,7 @@ test('import offers four types and opens the appropriate browser file picker', a
 test('UX-01/02: preserves the Assets filters and retains three host tabs in a narrow sidebar', async () => {
   serve();
   const { element, i18n } = openSidebar(245);
+  await expect.element(tab('All Assets')).toBeVisible();
   const assetsTabs = element.querySelectorAll<HTMLElement>('[aria-label="Assets"] [role="tab"]');
   expect(Array.from(assetsTabs, item => item.textContent?.trim())).toEqual(['All Assets', 'Projects']);
   assetsTabs[0].focus();

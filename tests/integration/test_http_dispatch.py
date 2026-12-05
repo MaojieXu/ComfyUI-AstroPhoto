@@ -10,7 +10,8 @@ from pydantic import ConfigDict
 
 from astrophoto.api.contract import IdPath, InputModel, OutputModel, QueryModel, RouteSpec
 from astrophoto.api.dispatch import handler
-from astrophoto.api.storage import init_storage, snapshot
+from astrophoto.equipment.http_errors import INPUT_POLICY
+from astrophoto.storage.routes import storage_routes
 
 
 class Value(InputModel):
@@ -98,7 +99,7 @@ def test_equipment_request_errors_distinguish_wire_encoding_query_path_and_field
         raise AssertionError("Invalid input reached the business action")
 
     spec = RouteSpec("POST", "/entry/{id}", unused, group="equipment", auth="equipment",
-                     path_model=IdPath, query_model=Filters, body_model=Value, response_model=Receipt)
+                     path_model=IdPath, query_model=Filters, body_model=Value, response_model=Receipt, **INPUT_POLICY)
     runtime = SimpleNamespace(trusted_local=True, storage=object())
     path = "/entry/12345678-1234-1234-1234-123456789abc"
 
@@ -154,14 +155,20 @@ def test_direct_upload_checks_caller_before_binding_or_consuming_raw_body():
     asyncio.run(exercise())
 
 
-def test_untyped_storage_status_and_init_preserve_their_unavailable_receipts():
-    read = RouteSpec("GET", "/storage", snapshot, group="storage", auth="storage", typed=False)
-    init = RouteSpec("POST", "/storage/init", init_storage, group="storage", auth="storage", typed=False)
-    runtime = SimpleNamespace(trusted_local=False, storage=None, storage_error="DEV_SCHEMA_RESET_REQUIRED",
-                              storage_error_message="Diagnostic from initialization")
+def test_storage_status_and_open_are_available_before_storage_resolves():
+    from pathlib import Path
+
+    from astrophoto.core.errors import StorageError
+    from astrophoto.storage.lifecycle import StorageLifecycle
+
+    desired = {"/storage", "/storage/init", "/storage/open"}
+    specs = [spec for spec in storage_routes() if spec.path in desired]
+    failure = StorageError("DEV_SCHEMA_RESET_REQUIRED", "Diagnostic from initialization")
+    lifecycle = StorageLifecycle(Path("data"), lambda: None, config_error=failure)
+    runtime = SimpleNamespace(trusted_local=False, storage=None, storage_error=failure.code, lifecycle=lifecycle)
 
     async def exercise():
-        async with client_for(runtime, read, init) as client:
+        async with client_for(runtime, *specs) as client:
             limited = await client.get("/storage", headers=BROWSER)
             receipt = await limited.json()
             assert limited.status == 200 and receipt["status"] == "unavailable"
@@ -171,10 +178,14 @@ def test_untyped_storage_status_and_init_preserve_their_unavailable_receipts():
             runtime.trusted_local = True
             failed = await client.get("/storage", headers=BROWSER)
             receipt = await failed.json()
-            assert failed.status == 503 and receipt["status"] == "error"
+            assert failed.status == 200 and receipt["status"] == "failed"
             assert receipt["reason"] == "DEV_SCHEMA_RESET_REQUIRED"
-            diagnosed = await client.post("/storage/init", json={}, headers=BROWSER)
+            assert receipt["error"]["message"] == str(failure)
+            diagnosed = await client.post("/storage/open", json={}, headers=BROWSER)
             assert diagnosed.status == 503
-            assert (await diagnosed.json())["error"]["message"] == runtime.storage_error_message
+            assert (await diagnosed.json())["error"]["message"] == str(failure)
+            maintenance = await client.post("/storage/init", json={}, headers=BROWSER)
+            assert maintenance.status == 503
+            assert (await maintenance.json())["error"]["code"] == failure.code
 
     asyncio.run(exercise())

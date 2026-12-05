@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from astrophoto_mcp.client import diagnose
+from astrophoto_mcp.clients.comfy import diagnose
 
 
 def test_diagnostics_public_api():

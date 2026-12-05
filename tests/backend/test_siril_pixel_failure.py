@@ -8,7 +8,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import pixel_limits, pixel_thresholds, region_fill, replace_nonpositive
+from extension.siril.nodes import pixel_limits, pixel_thresholds, region_fill, replace_nonpositive
 
 
 @pytest.mark.parametrize("module,invoke", [
@@ -25,7 +25,7 @@ def test_failed_run_preserves_last_result(tmp_path, monkeypatch, module, invoke)
     old = runtime.node_results.for_scope(scope).output(runtime.node_results.for_scope(scope).root, "image_result", "result.fit")
     old.parent.mkdir(parents=True)
     old.write_bytes(b"previous result")
-    monkeypatch.setattr(module.fits, "resolve_input", lambda _runtime, path: (None, Path(path)))
+    monkeypatch.setattr(module.locations, "resolve_input", lambda _runtime, path: (None, Path(path)))
     monkeypatch.setattr(module, "script_target", lambda *_: (Path("siril"), lambda: None))
     def fail(*_args, **_kwargs):
         raise module.errors.StorageError("SIRIL_RUN_FAILED")

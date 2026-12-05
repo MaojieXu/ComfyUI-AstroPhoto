@@ -21,6 +21,6 @@
 - [workflow](workflow.md)：原生工作流文件、执行、任务回执和产物。
 - [node](node.md)：单节点原图、参数预览和图像对照。
 
-以上 Schema 快照由隔离进程内服务以自动模式提取。当前代码中显式非回环或带代理前缀的地址不注册本机业务工具；`connection_select` 仅自动模式注册。环境和注册条件见 [server.py](../../../mcp/src/astrophoto_mcp/server.py) 与 [target.py](../../../mcp/src/astrophoto_mcp/target.py)。
+以上 Schema 快照由隔离进程内服务以自动模式提取。当前代码中显式非回环或带代理前缀的地址不注册本机业务工具。`connection_select` 仅自动模式注册。环境和注册条件见 [server.py](../../../mcp/src/astrophoto_mcp/server.py) 与 [target.py](../../../mcp/src/astrophoto_mcp/runtime/target.py)。
 
 逐工具返回、调用链、错误和副作用见 [MCP 工具契约](contracts.md)。发现入口和各业务工具的输入与结果核对见 [隔离调用示例](examples.md)。

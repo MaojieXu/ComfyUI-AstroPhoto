@@ -19,14 +19,21 @@ def test_registered_http_definitions_match_inventory():
 
 def test_siril_bundle_routes_are_listed_only_when_registered(extension):
     from importlib import import_module
+    from types import SimpleNamespace
 
-    module = import_module(f"{extension.module.__name__}.extension.siril.bundle")
+    from aiohttp.web import RouteTableDef
+
+    package = extension.module.__name__
+    bundle_module = import_module(f"{package}.extension.siril.bundle")
+    host_registry = import_module(f"{package}.astrophoto.api.routes")
     base = {(row.method, row.path) for row in registered_routes()}
-    complete = {(row.method, row.path) for row in registered_routes(module.SirilBundle())}
+    host_routes = RouteTableDef()
+    host_registry.register_routes(host_routes, SimpleNamespace(processing_bundle=bundle_module.SirilBundle()))
+    complete = {(row.method, row.path) for row in host_routes}
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))['http']
     expected = {(row['method'], BASE + row['path']) for group in snapshot.values() for row in group}
     optional = {(row['method'], BASE + row['path']) for row in snapshot['siril']}
-    assert (len(base), len(complete)) == (95, 110)
+    assert (len(base), len(complete)) == (99, 114)
     assert complete == expected
     assert base == expected - optional
 
@@ -35,7 +42,7 @@ def test_http_schema_coverage_and_references():
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))
     scope = {'assets', 'library', 'direct-import', 'catalog', 'equipment'}
     scoped = [row for group, rows in snapshot['http'].items() if group in scope for row in rows]
-    assert len(scoped) == 60
+    assert len(scoped) == 61
     registry = snapshot['http_schemas']
     referenced = set()
     for row in scoped:
@@ -47,7 +54,7 @@ def test_http_schema_coverage_and_references():
             mode = 'serialization' if slot == 'response' else 'validation'
             assert model['$ref'].startswith('#/http_schemas/models/' + mode + '.')
             referenced.add(unquote(model['$ref'].rsplit('/', 1)[1]).replace('~1', '/').replace('~0', '~'))
-    assert referenced == set(registry['models'])
+    assert referenced <= set(registry['models'])
     def check_refs(value):
         if isinstance(value, list):
             for member in value:

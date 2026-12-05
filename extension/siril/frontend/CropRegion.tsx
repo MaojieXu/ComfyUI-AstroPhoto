@@ -1,7 +1,8 @@
-import { defineComponent, onScopeDispose, ref, shallowRef } from 'vue';
+import { defineComponent, watch, onScopeDispose, ref, shallowRef } from 'vue';
 import type { ComfyApp } from '../../../frontend/src/host/comfy';
 import { mountWidget } from '../../../frontend/src/host/mountWidget';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
+import { retireNodeResultScope } from '../../../frontend/src/host/nodeResultScope';
 import { watchLocale } from '../../../frontend/src/host/locale';
 import { sourcePath } from '../../../frontend/src/host/runFileNode';
 import { isRecord, requestJson } from '../../../frontend/src/api/client';
@@ -9,6 +10,7 @@ import { Button } from '../../../frontend/src/shared/designSystem';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
 import { Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
+import { usePreviewFactor } from './previewFactor';
 import { renderCandidate, type Preview as DisplayPreview } from './api';
 import './cropRegion.css';
 
@@ -29,7 +31,7 @@ function valid(region: Region, image: Preview) {
         && (!image.maxRegion || (w <= image.maxRegion && h <= image.maxRegion));
 }
 
-export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<WidgetFactory>[0]) => string | undefined): WidgetFactory => (node, name) => {
+export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string): WidgetFactory => (node, name) => {
     const region = shallowRef<Region>();
     const element = document.createElement('div');
     element.className = 'astrophoto-ui ap-crop';
@@ -53,6 +55,8 @@ export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<Wid
         const stop = watchLocale(host, element, value => { locale.value = value; });
         const image = shallowRef<Preview>();
         const expanded = ref(true);
+        const resolution = usePreviewFactor(node, () => host.canvas);
+        const owner = newPreviewOwner();
         const inspector = ref(false);
         const status = ref<'idle' | 'loading' | 'missing' | 'failed'>('idle');
         let pending: AbortController | undefined;
@@ -75,14 +79,16 @@ export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<Wid
             }
             return [0, 0, width - width % period, height - height % period];
         };
-        async function reload(frame?: string) {
+        async function reload(frame?: string, preserveImage = false) {
             pending?.abort();
             activeDrag = undefined;
             const controller = new AbortController();
             pending = controller;
-            image.value = undefined;
-            release(displayPreview);
-            displayPreview = undefined;
+            if (!preserveImage) {
+                image.value = undefined;
+                release(displayPreview);
+                displayPreview = undefined;
+            }
             const connections = [0, 1].flatMap(index => {
                 const link = node.getInputLink(index);
                 const upstream = link && node.getInputNode(index);
@@ -100,14 +106,13 @@ export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<Wid
                 if (!isRecord(data) || typeof data.width !== 'number' || typeof data.height !== 'number'
                     || typeof data.cfa_period !== 'number' || typeof data.path !== 'string'
                     || typeof data.frame !== 'string' || !Array.isArray(data.frames)) throw new Error('preview');
-                const owner = scopeFor(node);
-                if (!owner) throw new Error('preview scope unavailable');
-                const result = await renderCandidate('autostretch', data.path, owner, {}, controller.signal, undefined, true);
+                const result = await renderCandidate('autostretch', data.path, owner, {}, controller.signal, resolution.factor.value, undefined, true);
                 if (controller.signal.aborted || result.state !== 'ready' || !result.after) {
                     release(result);
                     if (!controller.signal.aborted) throw new Error('preview failed');
                     return;
                 }
+                release(displayPreview);
                 displayPreview = result;
                 const starRegion = node.comfyClass === 'AstroPhotoSiril_star_psf';
                 const period = starRegion || node.comfyClass === 'AstroPhotoSiril_fill' ? 1 : data.cfa_period;
@@ -150,6 +155,7 @@ export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<Wid
             clearInterval(timer);
             pending?.abort();
             release(displayPreview);
+            retireNodeResultScope(owner);
             stop();
             host.api.removeEventListener('executed', executed);
         });
@@ -191,6 +197,18 @@ export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<Wid
             }
             event.stopPropagation();
         };
+        const badge = () => {
+            const result = displayPreview;
+            if (!result?.inputFactor || !result.width || !result.height) return undefined;
+            const label = result.inputFactor === 1 ? tr('原图', 'Original') : '1/' + result.inputFactor;
+            return [status.value === 'loading' ? tr('正在更新预览', 'Updating preview') : '', label,
+                result.width + ' × ' + result.height].filter(Boolean).join(' · ');
+        };
+        watch(resolution.factor, () => {
+            const current = image.value;
+            void reload(current?.frames.length ? current.frame : undefined, true);
+        });
+
         return () => {
             const current = image.value;
             const box = region.value;
@@ -227,6 +245,8 @@ export const cropRegionWidget = (host: ComfyApp, scopeFor: (node: Parameters<Wid
             return <>
                 {frameSelect('canvas')}
                 <NodePreview expanded={expanded.value} status={message} content={surface()}
+                    factor={resolution.factor.value} factorDisabled={locked()} onFactorChange={resolution.change}
+                    badge={badge()}
                     onToggle={() => { expanded.value = !expanded.value; }}
                     onCompare={() => { if (current) inspector.value = true; }}
                     onReset={current ? () => update(fullRegion(current)) : undefined} />

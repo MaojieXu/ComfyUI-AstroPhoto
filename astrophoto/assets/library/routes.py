@@ -1,8 +1,8 @@
 """HTTP registrations for files, import groups and formal result intake."""
 
 from ...api.contract import IdPath, RouteSpec
-from .. import managed_delete
-from ..managed_schemas import DeleteRequest, DeletionImpact, DeletionReceipt
+from . import managed_delete
+from .managed_schemas import DeleteRequest, DeletionImpact, DeletionReceipt
 from .schemas import AssetListQuery, AssetPage, AssetRecord, CollectOutput, EditFile, GroupQuery, ImportGroupPage
 
 

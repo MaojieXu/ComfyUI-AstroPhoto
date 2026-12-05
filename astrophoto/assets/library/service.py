@@ -8,7 +8,7 @@ from ...storage.paths import safe_join_workspace
 from ..groups.queries import group_summaries
 from ..library_rules import identifier
 from ..pagination import page
-from . import queries, writes
+from . import queries, result_intake, writes
 
 
 _UNAVAILABLE_CODES = {
@@ -16,6 +16,15 @@ _UNAVAILABLE_CODES = {
     "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_READ_ONLY", "STORAGE_BUSY",
     "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "INVALID_STORAGE_PATH", "INVALID_RELATIVE_KEY",
 }
+
+
+def frame_assets(runtime, after=""):
+    """List registered FITS references without inspecting the file contents."""
+    limit = 100
+    with runtime.db.session() as session:
+        rows = queries.list_fits_assets(session, after, limit)
+    return {"assets": [{"id": row.id, "name": row.name} for row in rows[:limit]],
+            "next": rows[limit - 1].id if len(rows) > limit else None}
 
 
 class PhotographyLibrary:
@@ -213,3 +222,11 @@ class PhotographyLibrary:
                     attrs.setdefault(key, value)
             writes.register_image_result(session, record, self._intake_attributes(session, attrs))
             return self._asset_data(session, record)
+
+    def collect_node_result(self, path, *, result_id, expected_fingerprint, checkpoint):
+        result_intake.collect(self.runtime, path, result_id=result_id, expected_fingerprint=expected_fingerprint,
+                              checkpoint=checkpoint)
+        return self.get_asset(result_id)
+
+    def recover_node_results(self):
+        result_intake.recover(self.runtime)

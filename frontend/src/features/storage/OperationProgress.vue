@@ -5,7 +5,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, displayError } from '../../api/client';
-import { fetchReceipt, mutate, operationPath, type Operation, type Receipt } from '../../api/storage';
+import { fetchReceipt, isPartialReceipt, mutate, operationPath, type Operation, type Receipt } from '../../api/storage';
 import { app } from '../../host/comfy';
 import StorageError from './StorageError.vue';
 import { capacityBytes } from './format';
@@ -52,7 +52,7 @@ const binding = computed(() => {
   return typeof id === 'string' && Array.isArray(issue?.master_ids) && issue.master_ids.every(key => typeof key === 'string')
     ? { id, keys: issue.master_ids as string[] } : undefined;
 });
-const partial = computed(() => phase.value === 'completed' && typeof totals.value?.failed === 'number' && totals.value.failed > 0);
+const partial = computed(() => receipt.value !== undefined && isPartialReceipt(receipt.value));
 const reportedError = computed(() => code.value || error.value || receipt.value?.error?.code);
 const retryable = computed(() => typeof totals.value?.retryable === 'number' ? totals.value.retryable : 0);
 

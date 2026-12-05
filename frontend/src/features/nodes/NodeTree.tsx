@@ -2,7 +2,7 @@ import { defineComponent, shallowRef, watch } from 'vue';
 import Button from '@comfyorg/design-system/button/Button';
 import Tree from '@comfyorg/design-system/tree/Tree';
 import TreeItem from '@comfyorg/design-system/tree/TreeItem';
-import type { NodeCard } from '../../api/nodes';
+import type { NodeCard } from './api';
 import { NodeHoverPreview } from './NodeHoverPreview';
 
 type Folder = { kind: 'folder'; key: string; label: string; children: Entry[] };

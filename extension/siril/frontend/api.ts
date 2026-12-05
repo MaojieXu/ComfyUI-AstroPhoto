@@ -1,3 +1,4 @@
+import type { PreviewFactor } from './previewFactor';
 import { app } from '../../../frontend/src/host/comfy';
 import { ApiError, getJson, httpError, isRecord, requestJson } from '../../../frontend/src/api/client';
 
@@ -43,7 +44,7 @@ export function getCommands(): Promise<SirilCommand[]> {
 export type SoftwareStatus = { os: string; state: string; target_version: string; enabled: boolean; path?: string; version?: string; verified_at?: string };
 export type Candidate = { path: string; origin: string; state: string; version?: string; detected?: string };
 export type Preview = { state: string; before?: string; after?: string; version?: string; error?: string; aligned?: boolean;
-  width?: number; height?: number; channels?: number; formal?: boolean; jobId?: string; imagePath?: string };
+  width?: number; height?: number; channels?: number; inputFactor?: number; formal?: boolean; jobId?: string; imagePath?: string };
 export const validatePreview = (id: string, signal: AbortSignal) => getJson(PREVIEW + '/jobs/' + id + '/validate', signal);
 export async function collectFormalOutput(id: string, signal: AbortSignal) {
   if (!uuid.test(id)) throw new ApiError('schema');
@@ -70,15 +71,6 @@ export async function discoverSiril(signal: AbortSignal): Promise<Candidate[]> {
   return value.candidates as Candidate[];
 }
 
-function wait(signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    const abort = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 350);
-    if (signal.aborted) abort();
-    else signal.addEventListener('abort', abort, { once: true });
-  });
-}
-
 async function image(root: string, side: string, signal: AbortSignal) {
   let response: Response;
   try {
@@ -98,20 +90,29 @@ async function image(root: string, side: string, signal: AbortSignal) {
   return URL.createObjectURL(blob);
 }
 
-export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, referencePath?: string) {
+export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, inputFactor: PreviewFactor, referencePath?: string) {
   return renderPreview('/astrophoto/v1/siril/single-image-preview/' + encodeURIComponent(operation),
-    { owner, image_path: path, parameters, ...(referencePath ? { reference_path: referencePath } : {}) }, signal, true);
+    { owner, image_path: path, parameters, input_factor: inputFactor, ...(referencePath ? { reference_path: referencePath } : {}) }, signal, true);
 }
 
-export function renderCandidate(command: string, asset: string, owner: string, parameters: Parameters, signal: AbortSignal, formal?: string, displayOnly = false) {
+type ReuseReadyPreview = (jobId: string) => Preview | undefined;
+
+export function renderCandidate(command: string, asset: string, owner: string, parameters: Parameters, signal: AbortSignal,
+  inputFactor: PreviewFactor, formal?: string, displayOnly = false, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void) {
   return renderPreview(displayOnly ? '/astrophoto/v1/siril/result-preview' : PREVIEW + '/siril/' + encodeURIComponent(command),
-    displayOnly ? { image_path: asset, owner } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, ...(formal ? { formal_id: formal } : {}) },
-    signal, command !== 'autostretch' || displayOnly);
+    displayOnly ? { image_path: asset, owner, input_factor: inputFactor } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, input_factor: inputFactor, ...(formal ? { formal_id: formal } : {}) },
+    signal, command !== 'autostretch' || displayOnly, reuseReady, onDisplay);
 }
 
-async function renderPreview(endpoint: string, body: Record<string, unknown>, signal: AbortSignal, cancellable: boolean): Promise<Preview> {
+async function renderPreview(endpoint: string, body: Record<string, unknown>, signal: AbortSignal,
+  cancellable: boolean, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void): Promise<Preview> {
   const init = await requestJson(endpoint, 'POST', body);
   if (!isRecord(init) || typeof init.job_id !== 'string' || !uuid.test(init.job_id)) throw new ApiError('schema');
+  if (init.state === 'ready' && reuseReady) {
+    signal.throwIfAborted();
+    const reused = reuseReady(init.job_id);
+    if (reused) return reused;
+  }
   const root = PREVIEW + '/jobs/' + init.job_id;
   let cancellationRequested = false;
   const cancel = () => {
@@ -124,6 +125,7 @@ async function renderPreview(endpoint: string, body: Record<string, unknown>, si
   };
   let before: string | undefined;
   let after: string | undefined;
+  let displayed: Preview | undefined;
   if (signal.aborted) {
     cancel();
     throw new DOMException('Aborted', 'AbortError');
@@ -131,30 +133,46 @@ async function renderPreview(endpoint: string, body: Record<string, unknown>, si
   signal.addEventListener('abort', cancel, { once: true });
   try {
     while (!signal.aborted) {
-      const value = await getJson(root, signal);
+      const value = await getJson(root + (onDisplay && !displayed ? '?wait=1&display=1' : '?wait=1'), signal);
       if (!isRecord(value)) throw new ApiError('schema');
-      if (value.state === 'queued' || value.state === 'running') {
-        await wait(signal);
-        continue;
+      const early = !!onDisplay && !displayed && value.state === 'running' && value.display_ready === true;
+      if (!early && (value.state === 'queued' || value.state === 'running')) continue;
+      if (!early && !['ready', 'failed', 'cancelled'].includes(String(value.state))) throw new ApiError('schema');
+      if (displayed && (value.state !== 'ready' || value.replace_display === true)) {
+        after = undefined;
       }
-      if (!['ready', 'failed', 'cancelled'].includes(String(value.state))) throw new ApiError('schema');
-      if (value.before === true) before = await image(root, 'before', signal);
-      if (value.after === true) after = await image(root, 'after', signal);
+      const [beforeImage, afterImage] = await Promise.allSettled([
+        !before && value.before === true ? image(root, 'before', signal) : before,
+        !after && value.after === true && (early || !displayed || value.state === 'ready') ? image(root, 'after', signal) : after,
+      ]);
+      if (beforeImage.status === 'fulfilled') before = beforeImage.value;
+      if (afterImage.status === 'fulfilled') after = afterImage.value;
+      if (beforeImage.status === 'rejected') throw beforeImage.reason;
+      if (afterImage.status === 'rejected') throw afterImage.reason;
       if (signal.aborted) break;
-      return {
-        state: String(value.state), before, after, aligned: value.aligned === true, formal: value.formal === true, jobId: init.job_id,
+      const preview = {
+        state: early ? 'ready' : String(value.state), before, after, aligned: value.aligned === true,
+        formal: value.formal === true, jobId: early ? undefined : init.job_id,
         width: typeof value.width === 'number' ? value.width : undefined,
         imagePath: typeof value.image_path === 'string' ? value.image_path : undefined,
         height: typeof value.height === 'number' ? value.height : undefined,
+        inputFactor: typeof value.input_factor === 'number' && [1, 2, 4].includes(value.input_factor) ? value.input_factor : undefined,
         channels: typeof value.channels === 'number' ? value.channels : undefined,
         version: typeof value.version === 'string' ? value.version : undefined,
         error: typeof value.error === 'string' ? value.error : undefined,
       };
+      if (early) {
+        // The display consumer now owns these URLs and may keep showing them during a new request.
+        displayed = preview;
+        onDisplay(preview);
+      } else {
+        return preview;
+      }
     }
     throw new DOMException('Aborted', 'AbortError');
   } catch (error) {
-    if (before) URL.revokeObjectURL(before);
-    if (after) URL.revokeObjectURL(after);
+    if (before && before !== displayed?.before) URL.revokeObjectURL(before);
+    if (after && after !== displayed?.after) URL.revokeObjectURL(after);
     cancel();
     throw error;
   } finally {

@@ -9,7 +9,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from astrophoto.api.routes import register_routes
-from astrophoto.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig, read_json, write_json_atomically
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.initializer import WORKSPACE_MARKER
@@ -365,8 +365,10 @@ def test_operation_list_reports_live_import_and_migration_without_storage_scan(c
 
     migration = storage.operations.create("migration", str(uuid4()), {}, {"workspace_id": storage.initial_workspace_id})
     imported = storage.operations.create("import", str(uuid4()), {}, {})
+    partial = storage.operations.create("import", str(uuid4()), {}, {})
     storage.operations.advance(migration.id, phase="copying", receipt={"processed": 1, "total": 3, "_private": "secret"})
     storage.operations.advance(imported.id, phase="importing", receipt={"processed": 2, "total": 4})
+    storage.operations.advance(partial.id, phase="completed", receipt={"total": 2, "processed": 2, "copied": 1, "skipped": 1})
     active_direct = {str(uuid4()) for _ in range(17)}
     monkeypatch.setattr(storage.direct_imports, "active_job_ids", lambda: active_direct)
     with storage.db.session() as session:
@@ -386,9 +388,17 @@ def test_operation_list_reports_live_import_and_migration_without_storage_scan(c
             items = {item["operation_id"]: item for item in (await response.json())["operations"]}
             assert items[migration.id]["phase"] == "copying"
             assert items[migration.id]["receipt"] == {"processed": 1, "total": 3}
+            assert "status" not in items[migration.id]
             assert items[imported.id]["receipt"] == {"processed": 2, "total": 4}
+            assert items[imported.id]["status"] == "running"
+            assert items[partial.id]["phase"] == "completed" and items[partial.id]["status"] == "partial"
+            for operation in (imported, partial):
+                detail = await client.get(BASE + f"/assets/imports/{operation.id}", headers=LOCAL)
+                assert detail.status == 200
+                assert (await detail.json())["status"] == items[operation.id]["status"]
             assert {item["operation_id"] for item in items.values() if item["receipt"].get("direct_import")
                     and item["phase"] == "importing"} == active_direct
+            assert all("status" not in items[job_id] for job_id in active_direct)
         storage.operations.advance(migration.id, phase="cancelled")
         storage.operations.advance(imported.id, phase="cancelled")
 
@@ -534,7 +544,7 @@ def test_directory_browse_filters_unsafe_entry_but_propagates_internal_error(coo
 
 def test_native_picker_authorization_and_selection(coordinated_storage_app, monkeypatch):
     import base64
-    from astrophoto.api import storage as storage_api
+    from astrophoto.host import native_dialog as storage_api
     from types import SimpleNamespace
 
     app, _storage = coordinated_storage_app
@@ -596,7 +606,7 @@ def test_native_picker_authorization_and_selection(coordinated_storage_app, monk
 
 @pytest.mark.parametrize("content", [b'[]', b'null', b'"text"', b'1', b'{broken', b'\xff', b'{"path":""}'])
 def test_native_picker_invalid_process_response_is_unavailable(coordinated_storage_app, monkeypatch, content, caplog):
-    from astrophoto.api import storage as storage_api
+    from astrophoto.host import native_dialog as storage_api
     from types import SimpleNamespace
 
     app, _storage = coordinated_storage_app
@@ -620,7 +630,7 @@ def test_native_picker_invalid_process_response_is_unavailable(coordinated_stora
 
 
 def test_native_picker_internal_failure_is_not_unavailable(coordinated_storage_app, monkeypatch, caplog):
-    from astrophoto.api import storage as storage_api
+    from astrophoto.host import native_dialog as storage_api
     from types import SimpleNamespace
 
     app, _storage = coordinated_storage_app
@@ -732,10 +742,18 @@ def test_invalid_storage_config_preserves_status_route(extension, tmp_path, monk
     async def exercise():
         plugin = await extension.module.comfy_entrypoint()
         await plugin.on_load()
+        plugin.runtime.trusted_local = True
         extension.registry["vue-basic"] = (await plugin.get_node_list())[0]
         app = web.Application()
         app.add_routes(extension.routes)
         async with TestClient(TestServer(app)) as client:
+            before = await (await client.get(BASE + "/status")).json()
+            assert before["status"] == "ok" and before["storage"]["status"] == "not_open"
+            failed = await client.post(BASE + "/storage/open", json={}, headers={
+                **LOCAL, "Sec-Fetch-Site": "same-origin",
+            })
+            assert failed.status == 409
+            assert (await failed.json())["error"]["code"] == "TARGET_NOT_EMPTY"
             response = await client.get(BASE + "/status")
             status = await response.json()
             assert response.status == 200 and status["status"] == "degraded"

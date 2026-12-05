@@ -17,8 +17,9 @@ async def probe(expected: str) -> None:
 
     if __version__ != expected:
         raise RuntimeError(f"Installed {__version__}, expected {expected}")
-    with anyio.fail_after(30):
-        transport = StdioTransport(command=sys.executable, args=["-I", "-m", "astrophoto_mcp"])
+    with tempfile.TemporaryDirectory(prefix="astrophoto-probe-") as temp, anyio.fail_after(30):
+        transport = StdioTransport(command=sys.executable, args=["-I", "-m", "astrophoto_mcp"],
+                                   env={"ASTROPHOTO_MCP_LOG_DATA_ROOT": str(Path(temp) / ".astrophoto")})
         async with Client(transport, mode="legacy", auto_initialize=False) as client:
             await client.initialize()
             tools = await client.list_tools()

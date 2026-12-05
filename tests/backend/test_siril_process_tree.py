@@ -54,6 +54,53 @@ def test_process_tree_assignment_failure_never_starts_target(tmp_path, monkeypat
     assert not marker.exists()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job lifetime")
+def test_kill_on_close_reaps_child_tree_when_owner_exits(tmp_path):
+    marker = tmp_path / "child.pid"
+    leaf = "import time; time.sleep(60)"
+    target = (
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        f"p = subprocess.Popen([sys.executable, '-c', {leaf!r}])\n"
+        "Path('child.pid').write_text(str(p.pid))\n"
+        "time.sleep(60)\n"
+    )
+    script = tmp_path / "owner.py"
+    project = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    script.write_text(
+        "import os, sys\nfrom pathlib import Path\n"
+        f"sys.path.insert(0, {project!r})\n"
+        "from extension.siril.process_tree import run_process_tree\n"
+        "with Path('job.log').open('wb') as log:\n"
+        f"    run_process_tree([sys.executable, '-c', {target!r}], cwd=Path.cwd(), env=os.environ.copy(),\n"
+        "                     log=log, checkpoint=lambda: None, kill_on_close=True)\n",
+        encoding="utf-8",
+    )
+    owner = subprocess.Popen([sys.executable, str(script)], cwd=tmp_path)
+    children = []
+    try:
+        deadline = time.monotonic() + 15
+        while not (marker.exists() and marker.read_text().strip()):
+            assert owner.poll() is None and time.monotonic() < deadline
+            time.sleep(.05)
+        children = psutil.Process(owner.pid).children(recursive=True)
+        assert int(marker.read_text()) in {child.pid for child in children}
+        owner.kill()
+        owner.wait(timeout=5)
+        _, alive = psutil.wait_procs(children, timeout=5)
+        assert not alive
+    finally:
+        if owner.poll() is None:
+            children = psutil.Process(owner.pid).children(recursive=True)
+            owner.kill()
+            owner.wait(timeout=5)
+        for child in children:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+
+
 @pytest.mark.parametrize("action", ["cancel", "timeout"])
 def test_process_tree_termination_does_not_affect_unrelated_process(tmp_path, action):
     marker = tmp_path / "child.pid"

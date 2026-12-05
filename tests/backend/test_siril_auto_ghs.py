@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import auto_ghs
+from extension.siril.nodes import auto_ghs
 from extension.siril._dependencies import errors
 
 
@@ -25,7 +25,7 @@ def test_autoghs_rejects_nonfinite_and_preserves_previous_result(tmp_path, monke
     source = tmp_path / "source.fit"
     fits.writeto(source, np.ones((2, 4), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(auto_ghs.frame_io, "resolve_input", lambda _runtime, value: (None, source))
+    monkeypatch.setattr(auto_ghs.locations, "resolve_input", lambda _runtime, value: (None, source))
     monkeypatch.setattr(auto_ghs, "script_target", lambda *_: ("siril", lambda: None))
     state = {"bad": False}
 

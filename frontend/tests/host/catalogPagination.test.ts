@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { allCatalogRows } from '../../src/api/assets';
+import { allCatalogRows } from '../../src/features/assets/api';
 import { app } from '../host';
 
 test('catalog paging returns all valid pages', async () => {

@@ -12,8 +12,12 @@ export function attachNodeResultScope(node: LGraphNode, scope: string = crypto.r
   const previous = node.onRemoved;
   node.onRemoved = function () {
     previous?.call(this);
-    void requestJson('/astrophoto/v1/node-results/' + scope, 'DELETE').catch(error =>
-      console.warn('AstroPhoto node result cleanup failed', error));
+    retireNodeResultScope(scope);
   };
   return scope;
+}
+
+export function retireNodeResultScope(scope: string) {
+  void requestJson('/astrophoto/v1/node-results/' + scope, 'DELETE').catch(error =>
+    console.warn('AstroPhoto node result cleanup failed', error));
 }

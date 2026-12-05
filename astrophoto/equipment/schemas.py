@@ -38,6 +38,7 @@ class ListQuery(QueryModel):
     model_config = ConfigDict(extra="forbid")
 
     q: Annotated[str, Field(max_length=120), AfterValidator(_trim_text)] = ""
+    exact_name: Name | None = None
     archived: ArchiveFilter = "false"
     sort: SortOrder | None = None
     after: str | None = None

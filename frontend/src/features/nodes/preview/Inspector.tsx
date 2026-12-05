@@ -41,6 +41,7 @@ const clamp = (number: number, min: number, max: number) => Math.max(min, Math.m
 
 type Props = {
     preview?: ComparisonImages;
+    singleImage?: boolean;
     title: string;
     description?: string;
     details?: { label: string; value: string }[];
@@ -48,6 +49,8 @@ type Props = {
     imageEditor?: VNodeChild;
     status?: string;
     onRefresh?: () => void;
+    refreshLabel?: string;
+    refreshDisabled?: boolean;
     onReset?: () => void;
     onClose: () => void;
 };
@@ -106,7 +109,7 @@ export const Inspector = defineComponent(
             const { preview, title, description, details, parameters, imageEditor, status, onRefresh, onReset, onClose } =
                 props;
             const canWipe = Boolean(preview?.before && preview.after && preview.aligned);
-            const activeMode = mode.value === 'wipe' && !canWipe ? 'side' : mode.value;
+            const activeMode = props.singleImage ? 'single' : mode.value === 'wipe' && !canWipe ? 'side' : mode.value;
 
             function pointerDown(event: PointerEvent) {
                 if (event.button !== 0 || !event.isPrimary) return;
@@ -227,7 +230,7 @@ export const Inspector = defineComponent(
                             <SplitterPanel ref={viewPanel} defaultSize={narrow.value ? 58 : 73} minSize={40} maxSize={80}>
                             <section id={panelId + '-view'} class="ap-inspector-view">
                                 <div class="ap-inspector-toolbar">
-                                    {!imageEditor && <div class="ap-inspector-modes">
+                                    {!imageEditor && !props.singleImage && <div class="ap-inspector-modes">
                                         {modes.map((item) => (
                                             <Button
                                                 key={item}
@@ -252,14 +255,15 @@ export const Inspector = defineComponent(
                                     </div>}
                                     <div class="ap-inspector-zoom">
                                         {onRefresh && (
-                                            <Button class="ap-native-button" variant="secondary" size="icon"
-                                                {...{ type: 'button', title: t('actions.refresh'), onClick: onRefresh }}
-                                                aria-label={t('actions.refresh')}
+                                            <Button class="ap-native-button" variant="secondary" size={props.refreshLabel ? 'sm' : 'icon'} disabled={props.refreshDisabled}
+                                                {...{ type: 'button', title: props.refreshLabel ?? t('actions.refresh'), onClick: onRefresh }}
+                                                aria-label={props.refreshLabel ?? t('actions.refresh')}
                                             >
                                                 <span aria-hidden="true">↻</span>
+                                                {props.refreshLabel}
                                             </Button>
                                         )}
-                                        {!imageEditor && activeMode === 'single' && (
+                                        {!imageEditor && !props.singleImage && activeMode === 'single' && (
                                             <Button class="ap-native-button" variant="secondary" size="sm"
                                                 {...{ type: 'button', onClick: () => setSingle(single.value === 'before' ? 'after' : 'before') }}
                                             >
@@ -445,6 +449,7 @@ export const Inspector = defineComponent(
     {
         props: [
             'preview',
+            'singleImage',
             'title',
             'description',
             'details',
@@ -452,6 +457,8 @@ export const Inspector = defineComponent(
             'imageEditor',
             'status',
             'onRefresh',
+            'refreshLabel',
+            'refreshDisabled',
             'onReset',
             'onClose',
         ],

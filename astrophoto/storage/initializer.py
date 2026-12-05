@@ -7,8 +7,9 @@ from uuid import UUID, uuid4
 
 from filelock import FileLock
 
-from ..core.config import load_storage_settings, read_json, write_json_atomically
+from ..core.config import read_json, write_json_atomically
 from ..core.errors import StorageError
+from .config import load_storage_settings
 from .paths import checked_path
 
 WORKSPACE_MARKER = ".astrophoto-workspace.json"
@@ -17,6 +18,19 @@ TRANSFER_MARKER = "runtime/root-transfer.json"
 DATABASE_FILE = Path("database/assets.db")
 DEFAULT_CACHE = Path("runtime/cache")
 INITIAL_MARKERS = {WORKSPACE_MARKER, CACHE_MARKER}
+_MCP_LOG_ARTIFACT = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active(?:\.lock)?)?")
+
+
+def require_initialized_database(root: Path) -> Path:
+    path = checked_path(root / DATABASE_FILE)
+    try:
+        path.stat()
+    except FileNotFoundError as exc:
+        raise StorageError(
+            "RECOVERY_REQUIRED", "Asset database is missing. Restore the original database and try again.",
+            details={"path": str(path)},
+        ) from exc
+    return path
 
 
 def discard_bootstrap_scratch(path: Path) -> None:
@@ -57,6 +71,30 @@ def storage_directory_exists(path: Path) -> bool:
         raise StorageError(exc.code, str(exc), details={"path": str(path)}) from exc
     if not stat.S_ISDIR(info.st_mode):
         raise StorageError("INVALID_STORAGE_PATH", "Expected a storage directory", details={"path": str(path)})
+    return True
+
+
+def is_initial_mcp_logs(directory: Path) -> bool:
+    """Recognize MCP's log-only footprint without reading or changing its contents."""
+    if not storage_directory_exists(directory):
+        return True
+
+    def regular_artifact(path):
+        try:
+            info = checked_path(path).lstat()
+        except FileNotFoundError:
+            # A concurrent writer may close or rotate an entry during startup.
+            return True
+        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+    for entry in directory.iterdir():
+        if entry.name == ".retention.lock" and regular_artifact(entry):
+            continue
+        if entry.name == "mcp" and (not storage_directory_exists(entry) or all(
+            _MCP_LOG_ARTIFACT.fullmatch(path.name) is not None and regular_artifact(path) for path in entry.iterdir()
+        )):
+            continue
+        return False
     return True
 
 
@@ -101,7 +139,8 @@ def load_or_create_manifest(root: Path) -> dict:
     discard_bootstrap_scratch(path)
     if not path.exists():
         if (any((root / name).is_dir() and any((root / name).iterdir()) for name in ("database", "config", "storage"))
-                or any(child.name != "locks" for child in (root / "runtime").iterdir())):
+                or any(child.name != "locks" and (child.name != "logs" or not is_initial_mcp_logs(child))
+                       for child in (root / "runtime").iterdir())):
             raise StorageError("RECOVERY_REQUIRED", "Storage exists without its manifest")
         ensure_data_root(root)
         manifest = new_manifest()

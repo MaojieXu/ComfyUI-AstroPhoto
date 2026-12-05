@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { requestJson } from '../../api/client';
-import { fetchOpticalTrains, fetchTrain, type Train } from '../../api/equipment';
+import { fetchOpticalTrains, fetchTrain, type Train } from '../equipment/api';
 import { useResource } from '../../shared/useResource';
 import LibraryError from './LibraryError.vue';
 

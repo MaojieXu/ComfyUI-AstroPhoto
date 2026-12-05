@@ -10,11 +10,11 @@ import re
 import shutil
 from uuid import UUID, uuid4
 
-from ._dependencies import config, errors, fits, manager, paths
+from ._dependencies import config, errors, fits, manager, paths, locations
 from .commands import command_for
 from .command_table import VERSION
 from .processing import prepare_fits, run_script
-from .software import SirilTemporaryDirectory, executable
+from .cli import SirilTemporaryDirectory, executable
 
 STEPS_HELP = "Connect steps from a previous Siril node. Enable Stage only there to build a single CLI session."
 ARGUMENTS_HELP = 'JSON array of Siril arguments, e.g. [1.5, "-linked"]. Use {input} for the connected file.'
@@ -101,7 +101,7 @@ def _source_path(runtime, value):
         raise errors.StorageError("INVALID_STORAGE_PATH")
     path = Path(value)
     if not path.is_absolute():
-        _, path = fits.resolve_input(runtime, value)
+        _, path = locations.resolve_input(runtime, value)
     return paths.checked_path(path)
 
 

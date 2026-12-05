@@ -4,29 +4,23 @@ from uuid import uuid4
 import pytest
 from fastmcp.exceptions import ToolError
 
-from astrophoto_mcp.tools.canvas import register_canvas_tools
+from astrophoto_mcp.clients.canvas import CanvasClient
 
 
-class Server:
-    def tool(self, function=None, **_kwargs):
-        return function if function is not None else lambda decorated: decorated
-
-
-class API:
+class API(CanvasClient):
     def __init__(self, sessions, results):
         self.sessions = sessions
         self.results = results
 
-    async def canvas_request(self, method, path, *, body=None):
+    async def request(self, method, path, *, body=None):
         if path == "sessions":
             return {"sessions": self.sessions}
         assert method == "POST" and path == "commands"
-        return self.results[body["session_id"]]
+        return {"command_id": body["command_id"], **self.results[body["session_id"]]}
 
 
 def select(sessions, results):
-    _, choose = register_canvas_tools(Server(), API(sessions, results))
-    return asyncio.run(choose(None))
+    return asyncio.run(API(sessions, results).select(None))
 
 
 def test_selection_does_not_hide_uncertain_or_failed_pages():

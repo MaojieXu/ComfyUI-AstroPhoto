@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 class _WindowsJob:
     """A job is assigned to a gated launcher before it can spawn the CLI."""
 
-    def __init__(self):
+    def __init__(self, *, kill_on_close=False):
         import ctypes
         from ctypes import wintypes
 
@@ -36,6 +36,38 @@ class _WindowsJob:
         self.handle = kernel.CreateJobObjectW(None, None)
         if not self.handle:
             raise ctypes.WinError(ctypes.get_last_error())
+        if kill_on_close:
+            try:
+                self._enable_kill_on_close()
+            except BaseException:
+                self.close()
+                raise
+
+    def _enable_kill_on_close(self):
+        from ctypes import wintypes
+
+        c = self.ctypes
+
+        class BasicLimits(c.Structure):
+            _fields_ = [("process_time", c.c_int64), ("job_time", c.c_int64), ("flags", wintypes.DWORD),
+                        ("min_working_set", c.c_size_t), ("max_working_set", c.c_size_t),
+                        ("active_process_limit", wintypes.DWORD), ("affinity", c.c_size_t),
+                        ("priority_class", wintypes.DWORD), ("scheduling_class", wintypes.DWORD)]
+
+        class ExtendedLimits(c.Structure):
+            _fields_ = [("basic", BasicLimits), ("io_counters", c.c_uint64 * 6),
+                        ("process_memory", c.c_size_t), ("job_memory", c.c_size_t),
+                        ("peak_process_memory", c.c_size_t), ("peak_job_memory", c.c_size_t)]
+
+        job_object_extended_limit_information = 9
+        job_object_limit_kill_on_job_close = 0x2000
+        limits = ExtendedLimits()
+        limits.basic.flags = job_object_limit_kill_on_job_close
+        setter = self.kernel.SetInformationJobObject
+        setter.argtypes = (wintypes.HANDLE, c.c_int, wintypes.LPVOID, wintypes.DWORD)
+        setter.restype = wintypes.BOOL
+        if not setter(self.handle, job_object_extended_limit_information, c.byref(limits), c.sizeof(limits)):
+            raise c.WinError(c.get_last_error())
 
     def assign(self, process):
         if not self.kernel.AssignProcessToJobObject(self.handle, process._handle):
@@ -82,11 +114,12 @@ def _group_exists(group):
     return True
 
 
-def run_process_tree(argv, *, cwd, env, log, checkpoint, timeout=None, post_exit_timeout=30.0):
+def run_process_tree(argv, *, cwd, env, log, checkpoint, timeout=None, post_exit_timeout=30.0, kill_on_close=False):
     """Run argv without a shell, waiting for descendants on success and failure.
 
     Raises TimeoutError on deadline or undrained descendants. On interruption,
     the original exception propagates only after termination has been attempted.
+    A Windows job with kill_on_close also terminates its processes if the owner exits.
     A POSIX child that deliberately creates a new session can escape the group.
     """
     deadline = None if timeout is None else time.monotonic() + timeout
@@ -96,7 +129,7 @@ def run_process_tree(argv, *, cwd, env, log, checkpoint, timeout=None, post_exit
     try:
         checkpoint()
         if os.name == "nt":
-            job = _WindowsJob()
+            job = _WindowsJob(kill_on_close=kill_on_close)
             process = subprocess.Popen([sys.executable, "-c", _WINDOWS_GATE, json.dumps(list(map(str, argv)))],
                 cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

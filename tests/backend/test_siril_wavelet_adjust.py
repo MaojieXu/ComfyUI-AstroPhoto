@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril import wavelet_adjust
+from extension.siril.nodes import wavelet_adjust
 from extension.siril._dependencies import errors
 
 

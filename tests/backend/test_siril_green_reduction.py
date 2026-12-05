@@ -1,7 +1,7 @@
 import pytest
 
 from extension.siril._dependencies import errors
-from extension.siril.green_reduction import SCNR_DIAGNOSTICS, green_reduction_command
+from extension.siril.nodes.green_reduction import SCNR_DIAGNOSTICS, green_reduction_command
 from extension.siril.processing import run_script
 
 

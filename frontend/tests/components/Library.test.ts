@@ -1,8 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import type { AstroStatus } from '../../src/api/status';
-import { fetchEquipment, saveEquipment, saveTrainDraft, type Device, type Draft, type Train } from '../../src/api/equipment';
+import { fetchEquipment, saveEquipment, saveTrainDraft, type Device, type Draft, type Train } from '../../src/features/equipment/api';
 import { DetailAccordion } from '../../src/features/library/components/DetailAccordion';
 import { RecordRows } from '../../src/features/library/components/RecordRows';
 import type { EquipmentSession } from '../../src/features/library/pages/EquipmentPage';
@@ -14,6 +13,7 @@ import { ComfySingleSelect } from '../../src/shared/ComfySingleSelect';
 import '../../src/styles/theme.css';
 import { h } from 'vue';
 import { app } from '../host';
+import { status as readyStatus } from '../host/fixtures';
 
 const base = '/astrophoto/v1';
 const cameraId = '11111111-1111-4111-8111-111111111111';
@@ -28,9 +28,8 @@ const train: Train = {
   camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
   summary: { camera: null, primary_optics: null, accessories: [], filters: [], others: [] },
 };
-const status: AstroStatus = {
-  extension: { id: 'ComfyUI_AstroPhoto', version: '0.0.1' }, api_version: 'v1', status: 'ok',
-  runtime: { node_registered: true, routes_registered: true },
+const status = {
+  ...readyStatus,
   capabilities: {
     equipment: { available: true, reason: null }, optical_trains: { available: true, reason: null },
   },

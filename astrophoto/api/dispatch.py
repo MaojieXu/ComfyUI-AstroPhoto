@@ -5,6 +5,8 @@ import errno
 import json
 import logging
 import sqlite3
+from dataclasses import dataclass
+from time import monotonic
 from uuid import uuid4
 
 from aiohttp import web
@@ -12,12 +14,55 @@ from filelock import Timeout
 from sqlalchemy.exc import OperationalError
 
 from ..core.errors import StorageError
+from ..system.runlog import context, new_trace_id, record
 from .contract import RouteSpec
 from .errors import storage_error_response
 from .security import REQUEST_POLICIES, is_agent
-from .storage import init_storage, snapshot
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Receipt:
+    request_id: str
+    error: str | None = None
+    operation_id: str | None = None
+
+
+def observe(runtime, spec, dispatch):
+    event = f"HTTP {spec.method} {spec.path}"
+
+    async def wrapped(request):
+        receipt = _Receipt(str(uuid4()))
+        trace_id = new_trace_id(request.headers.get("traceparent"))
+        started = monotonic()
+        outcome = "failed"
+        with context(getattr(runtime, "runlog", None), trace_id, receipt.request_id):
+            record(event, "started")
+            try:
+                response = await dispatch(request, receipt)
+                if not response.prepared:
+                    response.headers["X-Request-ID"] = receipt.request_id
+                outcome = ("denied" if response.status in {401, 403} else
+                           "failed" if response.status >= 400 else "succeeded")
+                if receipt.error is not None and response.status < 400:
+                    outcome = "denied"
+                return response
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
+            finally:
+                record(event, "finished", outcome=outcome, error_code=receipt.error,
+                       operation_id=receipt.operation_id, duration_ms=(monotonic() - started) * 1000)
+
+    return wrapped
+
+
+def native_handler(runtime, spec):
+    async def dispatch(request, _receipt):
+        return await spec.action(request)
+
+    return observe(runtime, spec, dispatch)
 
 
 async def _read_json_bytes(request, limit):
@@ -35,90 +80,86 @@ async def _read_json_bytes(request, limit):
 
 def handler(runtime, spec: RouteSpec):
     authorize, unauthorized_code = REQUEST_POLICIES[spec.auth]
-    equipment = spec.auth == "equipment"
 
-    def respond(exc, request_id):
-        return storage_error_response(exc, request_id, equipment=equipment)
+    def respond(exc, receipt):
+        receipt.error = exc.code
+        return storage_error_response(exc, receipt.request_id, invalid_request_status=spec.invalid_request_status)
 
-    def bind(request, payload):
+    def caller(request):
         agent = is_agent(request)
         if ((spec.caller is not None and spec.caller != ("agent" if agent else "browser"))
                 or (spec.auth == "direct" and "Authorization" in request.headers)):
-            raise StorageError("UNAUTHORIZED_LIBRARY_OPERATION")
-        return spec.parse(request.match_info, request.query, payload, agent=agent)
+            raise StorageError(unauthorized_code)
+        return agent
 
-    def success(result, request_id):
+    def success(result, receipt):
         if isinstance(result, web.Response):
-            result.headers["X-Request-ID"] = request_id
             return result
         if spec.status == 204:
-            return web.Response(status=204, headers={"Cache-Control": "no-store", "X-Request-ID": request_id})
-        return web.json_response({**result, "request_id": request_id}, status=spec.status,
+            return web.Response(status=204, headers={"Cache-Control": "no-store"})
+        if "operation_id" in result:
+            receipt.operation_id = result["operation_id"]
+        return web.json_response({**result, "request_id": receipt.request_id}, status=spec.status,
                                  headers={"Cache-Control": "no-store"})
 
-    def dispatch_json(service, request, data, request_id):
+    def dispatch_json(service, request, data, receipt, agent):
         if data is None:
-            payload = None if spec.action is init_storage else {}
+            if spec.body_required:
+                raise StorageError("INVALID_REQUEST")
+            payload = {}
         else:
             try:
                 payload = json.loads(data)
             except (ValueError, RecursionError) as exc:
                 raise StorageError("INVALID_REQUEST") from exc
         if spec.typed:
-            call = bind(request, payload)
-            result = spec.action(service, call)
+            call = spec.parse(request.match_info, request.query, payload, agent=agent)
+            target = service if spec.requires_storage else runtime.lifecycle
+            result = spec.action(target, call)
             if spec.status != 204:
                 result = spec.serialize(result)
         else:
             result = spec.action(service, runtime, request, payload)
-        return success(result, request_id)
+        return success(result, receipt)
 
-    async def wrapped(request):
-        request_id = str(uuid4())
+    async def dispatch(request, receipt):
         try:
             if not authorize(request, runtime):
-                if spec.action is snapshot:
-                    return web.json_response({"status": "unavailable",
-                                              "reason": "UNAUTHORIZED_STORAGE_OPERATION",
-                                              "capabilities": {"write": False, "import": False},
-                                              "request_id": request_id}, headers={"Cache-Control": "no-store"})
+                if spec.unauthorized_response is not None:
+                    receipt.error = unauthorized_code
+                    return spec.unauthorized_response(receipt.request_id)
                 raise StorageError(unauthorized_code)
+            agent = caller(request)
             service = runtime.storage
-            if service is None:
-                code = runtime.storage_error or ("EQUIPMENT_UNAVAILABLE" if equipment else "STORAGE_UNAVAILABLE")
-                if spec.action is not snapshot:
-                    message = runtime.storage_error_message if spec.action is init_storage else None
-                    return respond(StorageError(code, message), request_id)
-                return web.json_response({"status": "error", "reason": code, "error": {"code": code, "message": code},
-                                          "capabilities": {"write": False, "import": False}, "request_id": request_id},
-                                         status=503, headers={"Cache-Control": "no-store"})
+            if service is None and spec.requires_storage:
+                raise StorageError(runtime.storage_error or "STORAGE_NOT_OPEN")
             expected_instance = request.headers.get("X-AstroPhoto-Instance-ID")
-            if expected_instance is not None and expected_instance != service.workspaces.instance_id:
+            if expected_instance is not None and (service is None or expected_instance != service.workspaces.instance_id):
                 raise StorageError("TARGET_INSTANCE_MISMATCH")
             if spec.raw:
-                call = bind(request, {})
+                call = spec.parse(request.match_info, request.query, {}, agent=agent)
                 result = spec.serialize(await spec.action(service, call, request))
-                return success(result, request_id)
+                return success(result, receipt)
             data = await _read_json_bytes(request, spec.json_limit)
-            return await asyncio.to_thread(dispatch_json, service, request, data, request_id)
+            return await asyncio.to_thread(dispatch_json, service, request, data, receipt, agent)
         except StorageError as exc:
-            return respond(exc, request_id)
+            return respond(exc, receipt)
         except Timeout:
-            return respond(StorageError("STORAGE_BUSY"), request_id)
+            return respond(StorageError("STORAGE_BUSY"), receipt)
         except OperationalError as exc:
             error_code = getattr(exc.orig, "sqlite_errorcode", None)
             if isinstance(error_code, int) and error_code & 0xff in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-                return respond(StorageError("STORAGE_BUSY"), request_id)
-            logger.exception("AstroPhoto database request %s failed", request_id)
-            return respond(StorageError("DATABASE_INVALID"), request_id)
+                return respond(StorageError("STORAGE_BUSY"), receipt)
+            logger.exception("AstroPhoto database request %s failed", receipt.request_id)
+            return respond(StorageError("DATABASE_INVALID"), receipt)
         except OSError as exc:
             if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
-                return respond(StorageError("INSUFFICIENT_DISK_SPACE"), request_id)
+                return respond(StorageError("INSUFFICIENT_DISK_SPACE"), receipt)
             if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
-                return respond(StorageError("STORAGE_PATH_UNWRITABLE"), request_id)
-            logger.exception("AstroPhoto filesystem request %s failed", request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), request_id)
+                return respond(StorageError("STORAGE_PATH_UNWRITABLE"), receipt)
+            logger.exception("AstroPhoto filesystem request %s failed", receipt.request_id)
+            return respond(StorageError("INTERNAL_STORAGE_ERROR"), receipt)
         except Exception:
-            logger.exception("AstroPhoto API request %s failed", request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), request_id)
-    return wrapped
+            logger.exception("AstroPhoto API request %s failed", receipt.request_id)
+            return respond(StorageError("INTERNAL_STORAGE_ERROR"), receipt)
+    return observe(runtime, spec, dispatch)

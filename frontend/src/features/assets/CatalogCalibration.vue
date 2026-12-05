@@ -3,7 +3,7 @@ import Button from '@comfyorg/design-system/button/Button';
 import { computed, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
-import { allCatalogRows, type CalibrationComparison } from '../../api/assets';
+import { allCatalogRows, type CalibrationComparison } from './api';
 import { useResource } from '../../shared/useResource';
 import { DetailAccordion } from '../library/components/DetailAccordion';
 import LibraryError from './LibraryError.vue';

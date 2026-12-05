@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import synthstar
+from extension.siril.nodes import synthstar
 from extension.siril._dependencies import errors
 
 
@@ -15,7 +15,7 @@ def test_synthstar_requires_positive_detection_and_starmask_metadata(tmp_path, m
     source = tmp_path / "stars.fit"
     fits.writeto(source, np.ones((32, 32), dtype=np.float32))
     runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
-    monkeypatch.setattr(synthstar.fits, "resolve_input", lambda *_: (None, source))
+    monkeypatch.setattr(synthstar.locations, "resolve_input", lambda *_: (None, source))
     monkeypatch.setattr(synthstar, "script_target", lambda *_: ("siril", lambda: None))
     scope = str(uuid4())
 

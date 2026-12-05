@@ -4,7 +4,8 @@ from sqlalchemy import func, or_, select
 
 from ...core.errors import StorageError
 from ...database.equipment_models import Equipment, OpticalTrain
-from ..queries import archived_condition, columns, name_in_use, page, search_text
+from ..queries import archived_condition, columns, name_in_use, named_record, normalized_name_column, page, search_text
+from ..rules import name_key
 from ..snapshots import train_members
 
 NOT_DELETED = OpticalTrain.deleted_at_utc.is_(None)
@@ -19,6 +20,10 @@ def require(session, train_id):
 
 def name_taken(session, name, *, excluding=None):
     return name_in_use(session, OpticalTrain, name, excluding=excluding, conditions=(NOT_DELETED,))
+
+
+def by_name(session, name):
+    return named_record(session, OpticalTrain, name, conditions=(NOT_DELETED,))
 
 
 def using_device(session, equipment_id):
@@ -49,7 +54,7 @@ def describe(session, train, *, detail=False):
     return result
 
 
-def list_trains(session, *, q, archived, after, limit, status, sort):
+def list_trains(session, *, q, archived, after, limit, status, sort, exact_name=None):
     conditions = [NOT_DELETED, archived_condition(OpticalTrain, "true" if status == "archived" else archived)]
     complete = OpticalTrain.camera_id.is_not(None) & OpticalTrain.primary_optics_id.is_not(None)
     if status in ("draft", "published"):
@@ -64,5 +69,9 @@ def list_trains(session, *, q, archived, after, limit, status, sort):
             matches_device.append(Equipment.id.in_(select(entries.c.value)))
         device_match = select(1).select_from(Equipment).where(or_(*matches_device), match(Equipment.name)).exists()
         conditions.append(or_(match(OpticalTrain.name), device_match))
+    filters = {"q": q, "archived": archived, "status": status}
+    if exact_name is not None:
+        filters["exact_name"] = name_key(exact_name)
+        conditions.append(normalized_name_column(session, OpticalTrain) == filters["exact_name"])
     return page(session, OpticalTrain, conditions, sort=sort, after=after, limit=limit,
-                filters={"q": q, "archived": archived, "status": status}, describe=lambda train: describe(session, train))
+                filters=filters, describe=lambda train: describe(session, train))

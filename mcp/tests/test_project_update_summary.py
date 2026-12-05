@@ -3,7 +3,8 @@ import asyncio
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
-from astrophoto_mcp.tools.projects import node_record, node_view, project_record, project_view, register_projects, remove
+from astrophoto_mcp.clients.projects import node_record, node_view, project_record, project_view, remove
+from astrophoto_mcp.tools.projects import register_projects
 
 PROJECT_ID = '12345678-1234-4123-8123-123456789abc'
 NODE_ID = '87654321-1234-4123-8123-123456789abc'
@@ -90,7 +91,8 @@ def test_project_asset_detail_rejects_changed_identity_or_type(monkeypatch, chan
                     'filter_state': 'unknown', 'filter_id': None, 'equipment_train_id': None, **change}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_get', {'project_name': 'M31', 'path': '/Alias'}, raise_on_error=False)
             assert result.is_error and code in result.content[0].text
@@ -114,7 +116,8 @@ def test_project_page_rejects_changed_identity_or_name(monkeypatch, change, code
                     'items': [], 'next_cursor': None}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_get', {'project_name': 'M31'}, raise_on_error=False)
             assert result.is_error and code in result.content[0].text
@@ -163,7 +166,7 @@ def test_project_remove_invalid_json_is_unconfirmed():
 
 @pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'TIMEOUT', 'HTTP_500'])
 def test_project_remove_transport_or_server_failure_is_unconfirmed(failure):
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     class Catalog:
         async def call(self, *_args, **_kwargs):
             if failure == 'HTTP_500':
@@ -186,7 +189,7 @@ def test_project_remove_preserves_target_mismatch():
 
 
 def test_project_remove_preserves_http_rejection_even_when_error_code_matches_transport():
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     class Catalog:
         async def call(self, *_args, **_kwargs):
             raise HostResponseError('TIMEOUT: explicit rejection', 409)
@@ -198,7 +201,7 @@ def test_project_remove_preserves_http_rejection_even_when_error_code_matches_tr
 
 @pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'TIMEOUT', 'INVALID_RESPONSE', 'HTTP_500', 'bad_receipt', 'wrong_name'])
 def test_project_create_reports_unconfirmed_result(failure):
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     class Catalog:
         async def call(self, *_args, **_kwargs):
             if failure in ('NETWORK_ERROR', 'TIMEOUT', 'INVALID_RESPONSE'):
@@ -210,7 +213,8 @@ def test_project_create_reports_unconfirmed_result(failure):
             return {'id': PROJECT_ID, 'name': 'Other', 'revision': 1}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_create', {'name': 'M31'}, raise_on_error=False)
             assert result.is_error and 'PROJECT_CREATE_UNCONFIRMED' in result.content[0].text
@@ -223,7 +227,8 @@ def test_project_create_preserves_explicit_rejection():
             raise ToolError('ASSET_NAME_CONFLICT: rejected')
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_create', {'name': 'M31'}, raise_on_error=False)
             assert result.is_error and 'ASSET_NAME_CONFLICT' in result.content[0].text
@@ -232,7 +237,7 @@ def test_project_create_preserves_explicit_rejection():
 
 @pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'TIMEOUT', 'INVALID_RESPONSE', 'HTTP_500', 'bad_items', 'bad_node'])
 def test_project_create_folders_reports_unconfirmed_result(monkeypatch, failure):
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     async def target(_api):
         return ['http://127.0.0.1:8188', 'instance']
     monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
@@ -249,7 +254,8 @@ def test_project_create_folders_reports_unconfirmed_result(monkeypatch, failure)
             return {'items': {} if failure == 'bad_items' else [{'kind': 'image_result', 'name': 'Raw'}]}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_create_folders', {'project_name': 'M31', 'paths': ['/Raw/L']}, raise_on_error=False)
             assert result.is_error and 'PROJECT_FOLDERS_UNCONFIRMED' in result.content[0].text
@@ -272,7 +278,7 @@ def test_project_create_folders_counts_created_parents_and_preserves_rejection(m
         catalog = Catalog()
         catalog.rejected = False
         server = FastMCP('test')
-        register_projects(server, catalog)
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             args = {'project_name': 'M31', 'paths': ['/Raw/L']}
             result = await client.call_tool('project_create_folders', args)
@@ -285,7 +291,7 @@ def test_project_create_folders_counts_created_parents_and_preserves_rejection(m
 
 @pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'HTTP_500', 'empty', 'wrong_id', 'wrong_alias', 'wrong_type', 'wrong_name', 'rejected'])
 def test_project_add_assets_checks_write_receipt(monkeypatch, failure):
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     async def target(_api):
         return ['http://127.0.0.1:8188', 'instance']
     monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
@@ -309,7 +315,8 @@ def test_project_add_assets_checks_write_receipt(monkeypatch, failure):
             return {'items': [] if failure == 'empty' else [row]}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_add_assets', {
                 'project_name': 'M31', 'folder_path': '/', 'assets': [{'name': 'Asset', 'alias': 'Alias'}],
@@ -332,7 +339,8 @@ def test_project_add_assets_rejects_mismatched_search_before_write(monkeypatch):
             return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1}}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_add_assets', {
                 'project_name': 'M31', 'folder_path': '/', 'assets': [{'name': 'Asset'}],
@@ -360,7 +368,8 @@ def test_project_update_reports_only_actual_changes_and_clears(monkeypatch):
             return dict(self.row)
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_update', {'project_name': 'M31', 'notes': None})
             assert result.data['changed'] == ['notes']
@@ -372,7 +381,7 @@ def test_project_update_reports_only_actual_changes_and_clears(monkeypatch):
 
 @pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'HTTP_500', 'wrong_id', 'wrong_revision', 'wrong_notes', 'rejected'])
 def test_project_update_does_not_claim_invalid_receipt(monkeypatch, failure):
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     async def target(_api):
         return ['http://127.0.0.1:8188', 'instance']
     monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
@@ -392,7 +401,8 @@ def test_project_update_does_not_claim_invalid_receipt(monkeypatch, failure):
                     'notes': 'old' if failure == 'wrong_notes' else 'new'}
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_update', {'project_name': 'M31', 'notes': 'new'}, raise_on_error=False)
             assert result.is_error
@@ -402,7 +412,7 @@ def test_project_update_does_not_claim_invalid_receipt(monkeypatch, failure):
 
 @pytest.mark.parametrize('failure', ['NETWORK_ERROR', 'HTTP_500', 'wrong_id', 'wrong_parent', 'wrong_name', 'missing_parent', 'missing_resource', 'rejected'])
 def test_project_node_update_checks_receipt(monkeypatch, failure):
-    from astrophoto_mcp.api.host import HostResponseError
+    from astrophoto_mcp.clients.errors import HostResponseError
     async def target(_api):
         return ['http://127.0.0.1:8188', 'instance']
     monkeypatch.setattr('astrophoto_mcp.tools.projects.target_binding', target)
@@ -430,7 +440,8 @@ def test_project_node_update_checks_receipt(monkeypatch, failure):
             return result
     async def exercise():
         server = FastMCP('test')
-        register_projects(server, Catalog())
+        catalog = Catalog()
+        register_projects(server, catalog, catalog)
         async with Client(server) as client:
             result = await client.call_tool('project_update_node', {
                 'project_name': 'M31', 'path': '/Folder', 'new_name': 'New',

@@ -84,6 +84,21 @@
       }
     }
   },
+  "AstroPhotoCollectResult": {
+    "display_name": "结果入库",
+    "description": "将本次工作流运行的正式结果添加到素材库。",
+    "inputs": {
+      "formal_result": {
+        "name": "正式结果"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "素材 ID",
+        "tooltip": "入库后素材的标识。"
+      }
+    }
+  },
   "AstroPhotoSirilAutoStretch": {
     "display_name": "自动拉伸",
     "description": "根据背景自动计算非线性拉伸，显示暗弱细节。",
@@ -109,6 +124,10 @@
       "0": {
         "name": "拉伸结果 · 文件路径",
         "tooltip": "拉伸后图像的文件路径。"
+      },
+      "1": {
+        "name": "正式结果",
+        "tooltip": "连接结果入库节点，将本次运行的结果添加到素材库。"
       }
     }
   },

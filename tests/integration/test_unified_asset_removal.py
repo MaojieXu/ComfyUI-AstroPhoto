@@ -15,7 +15,7 @@ from tests.integration.test_photography_library import import_items, library_cli
 
 @pytest.mark.parametrize("code", ["MANAGED_FILE_SHARED", "INTERNAL_STORAGE_ERROR"])
 def test_deletion_impact_distinguishes_file_blocker_from_internal_error(tmp_path, monkeypatch, code):
-    from astrophoto.assets import managed_delete
+    from astrophoto.assets.library import managed_delete
     from astrophoto.core.errors import StorageError
 
     source = tmp_path / "source.fit"
@@ -40,7 +40,7 @@ def test_deletion_impact_distinguishes_file_blocker_from_internal_error(tmp_path
 
 
 def test_domain_deletion_enforces_impact_confirmation_without_http(tmp_path):
-    from astrophoto.assets import managed_delete
+    from astrophoto.assets.library import managed_delete
     from astrophoto.core.errors import StorageError
 
     source = tmp_path / "reference.fit"
@@ -102,7 +102,7 @@ def test_confirmation_across_modern_stdio_calls(tmp_path):
 
 
 def test_subframe_filename_must_be_unique(tmp_path, monkeypatch):
-    from astrophoto_mcp.tools.catalog_client import CatalogClient
+    from astrophoto_mcp.clients.catalog import CatalogClient
 
     first = tmp_path / "a" / "light.fit"
     second = tmp_path / "b" / "light.fit"
@@ -150,7 +150,7 @@ def test_subframe_filename_must_be_unique(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("failure", ["repeated_cursor", "duplicate_item"])
 def test_subframe_removal_rejects_invalid_pagination(tmp_path, monkeypatch, failure):
-    from astrophoto_mcp.tools.catalog_client import CatalogClient
+    from astrophoto_mcp.clients.catalog import CatalogClient
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
@@ -184,7 +184,7 @@ def test_subframe_removal_rejects_invalid_pagination(tmp_path, monkeypatch, fail
 
 def test_subframe_removal_pins_every_lookup_to_original_instance(tmp_path, monkeypatch):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.tools.catalog_client import CatalogClient
+    from astrophoto_mcp.clients.catalog import CatalogClient
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
@@ -242,7 +242,7 @@ def test_library_remove_respects_file_ownership(tmp_path):
 
 
 def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
-    from astrophoto_mcp.api.host import HostHTTP
+    from astrophoto_mcp.clients.catalog import CatalogHTTP
 
     source = tmp_path / "impact.fit"
     source.write_bytes(b"original")
@@ -285,14 +285,14 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
                     "name": "Target", "confirmation": "UNKNOWN", "confirmed": True,
                 }, raise_on_error=False)
                 assert invalid.is_error
-                send = HostHTTP._send
+                send = CatalogHTTP._send
                 async def replaced_instance(self, method, route, **kwargs):
                     status, payload = await send(self, method, route, **kwargs)
                     if route == 'status':
                         payload = {**payload, 'storage_instance_id': 'replacement-instance'}
                     return status, payload
                 with monkeypatch.context() as patch:
-                    patch.setattr(HostHTTP, '_send', replaced_instance)
+                    patch.setattr(CatalogHTTP, '_send', replaced_instance)
                     replaced = await agent.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,
                     }, raise_on_error=False)

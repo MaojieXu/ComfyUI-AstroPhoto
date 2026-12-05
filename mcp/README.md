@@ -1,6 +1,6 @@
 # astrophoto-mcp
 
-AstroPhoto 的独立 FastMCP 服务，使用 stdio 与 Agent 客户端通信，通过公开 HTTP API 访问同一台机器上的 ComfyUI 与 AstroPhoto 扩展。Python >=3.11；不会自动启动 ComfyUI。
+AstroPhoto 的独立 FastMCP 服务，使用 stdio 与 Agent 客户端通信，通过公开 HTTP API 访问同一台机器上的 ComfyUI 与 AstroPhoto 扩展。Python 3.12；不会自动启动 ComfyUI。
 
 ```powershell
 uv sync

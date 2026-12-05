@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from extension.siril import spcc
+from extension.siril.nodes import spcc
 
 
 def references():
@@ -50,7 +50,7 @@ def test_local_fallback_never_publishes(tmp_path, monkeypatch):
             pass
     class Runtime:
         node_results = Results()
-    monkeypatch.setattr(spcc.frame_io, "resolve_input", lambda *_: (None, tmp_path / "source.fit"))
+    monkeypatch.setattr(spcc.locations, "resolve_input", lambda *_: (None, tmp_path / "source.fit"))
     monkeypatch.setattr(spcc, "script_target", lambda *_: (Path("siril"), lambda: None))
     monkeypatch.setattr(spcc, "prepare_result", lambda *_: Context())
     monkeypatch.setattr(spcc, "_references", lambda *_: references())
@@ -71,7 +71,7 @@ def test_success_uses_explicit_sensor_and_catalog_before_publishing(tmp_path, mo
     class Runtime:
         node_results = Results()
     seen = []
-    monkeypatch.setattr(spcc.frame_io, "resolve_input", lambda *_: (None, tmp_path / "source.fit"))
+    monkeypatch.setattr(spcc.locations, "resolve_input", lambda *_: (None, tmp_path / "source.fit"))
     monkeypatch.setattr(spcc, "script_target", lambda *_: (Path("siril"), lambda: None))
     monkeypatch.setattr(spcc, "prepare_result", lambda *_: Context())
     monkeypatch.setattr(spcc, "_references", lambda *_: references())

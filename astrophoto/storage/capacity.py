@@ -8,10 +8,10 @@ from threading import RLock
 
 from sqlalchemy import func, select
 
-from ..core.config import load_storage_settings, write_storage_settings
 from ..core.errors import StorageError
 from ..database.library_models import FormalOutput
 from ..database.models import Asset, AssetLocation
+from .config import load_storage_settings, write_storage_settings
 from .paths import volume_identity
 
 
@@ -198,3 +198,14 @@ class VolumeCapacity:
                 quotas[volume] = quota
             write_storage_settings(self.registry.root, settings, revision)
             return self._balance(path)
+
+    def update_location_policy(self, *, order, quotas, revision):
+        with self.registry.lock(), self.lock:
+            ids = {row.id for row in self.registry.list()}
+            if len(order) != len(ids) or set(order) != ids or set(quotas) - ids:
+                raise StorageError("INVALID_REQUEST")
+            settings = load_storage_settings(self.registry.root)
+            settings["workspace_order"] = order
+            settings["location_quotas"] = {key: value for key, value in quotas.items() if value is not None}
+            write_storage_settings(self.registry.root, settings, revision)
+        return {"updated": True}
