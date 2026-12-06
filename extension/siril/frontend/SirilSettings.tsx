@@ -1,4 +1,4 @@
-import { defineComponent, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { defineComponent, nextTick, onUnmounted, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Input, Switch } from '../../../frontend/src/shared/designSystem';
 import {
@@ -11,10 +11,10 @@ import {
     type SoftwareStatus,
 } from './api';
 import { displayError } from '../../../frontend/src/api/client';
-import { notifyHost } from '../../../frontend/src/host/notify';
+import { useIssueNotice } from '../../../frontend/src/shared/IssueNotice';
 import { nativePicker } from '../../../frontend/src/features/storage/nativePicker';
 import { useResource } from '../../../frontend/src/shared/useResource';
-import { DetailAccordion } from '../../../frontend/src/features/library/components/DetailAccordion';
+import { DetailAccordion } from '../../../frontend/src/shared/DetailAccordion';
 
 type SummaryProps = { onOpen: () => void };
 
@@ -22,10 +22,10 @@ export const SirilSummary = defineComponent(
     (props: SummaryProps) => {
         const { t } = useI18n();
         const { resource } = useResource(getSiril, true);
-        watch(resource, value => { if (value.state === 'error') notifyHost('error', t('siril.states.' + value.error.code, t('errors.unknown'))); });
+        useIssueNotice(() => resource.value.state === 'error' ? { title: t('siril.states.' + resource.value.error.code, t('errors.unknown')) } : undefined);
         const status = shallowRef<SoftwareStatus>();
         const error = ref<string>();
-        watch(error, code => { if (code) notifyHost('error', t('siril.states.' + code, t('errors.unknown'))); });
+        useIssueNotice(() => error.value ? { title: t('siril.states.' + error.value, t('errors.unknown')) } : undefined);
         let running: AbortController | undefined;
         const busy = ref(false);
         onUnmounted(() => running?.abort());
@@ -102,9 +102,6 @@ export const SirilSummary = defineComponent(
                             />
                         </div>
                     </div>
-                    {error.value && (
-                        <p role="alert">{t('siril.states.' + error.value, t('errors.unknown'))}</p>
-                    )}
                 </>
             );
         };
@@ -115,7 +112,7 @@ export const SirilSummary = defineComponent(
 export const SirilSettings = defineComponent(() => {
     const { t, locale } = useI18n();
     const { resource, refresh } = useResource(getSiril, true);
-    watch(resource, value => { if (value.state === 'error') notifyHost('error', t('siril.states.' + value.error.code, t('errors.unknown'))); });
+    useIssueNotice(() => resource.value.state === 'error' ? { title: t('siril.states.' + resource.value.error.code, t('errors.unknown')) } : undefined);
     const saved = shallowRef<SoftwareStatus>();
     const editing = ref(false);
     const manual = ref(false);
@@ -128,7 +125,8 @@ export const SirilSettings = defineComponent(() => {
     let running: AbortController | undefined;
     onUnmounted(() => running?.abort());
     const stateText = (state: string) => t('siril.states.' + state, state);
-    watch(error, value => { if (value) notifyHost('error', stateText(value.code)); });
+    useIssueNotice(() => error.value ? { title: stateText(error.value.code), details: error.value.detected ? [t('siril.version') + ' ' + error.value.detected] : undefined } : undefined);
+    useIssueNotice(() => pickerMessage.value ? { kind: 'warning', title: pickerMessage.value } : undefined);
     async function perform(kind: 'detect' | 'save' | 'picker' | 'clear', action: (signal: AbortSignal) => Promise<void>) {
         if (busy.value) return;
         const controller = new AbortController();
@@ -242,7 +240,6 @@ export const SirilSettings = defineComponent(() => {
                                 }) }}>{t('siril.browse')}</Button>
                         </div>
                         <small>{t('siril.pathHelp')}</small>
-                        {pickerMessage.value && <p role="status">{pickerMessage.value}</p>}
                         <div class="ap-siril-actions">
                             <Button class="ap-native-button" variant="primary" size="md" {...{ type: 'submit' }} disabled={busy.value || !path.value.trim()}>{t('siril.save')}</Button>
                             {configured && <Button class="ap-native-button" variant="textonly" size="md" {...{ type: 'button' }} disabled={busy.value}
@@ -251,7 +248,6 @@ export const SirilSettings = defineComponent(() => {
                     </form>}
                 </>}
                 {busy.value && activity.value !== 'picker' && <p role="status">{t(activity.value === 'detect' ? 'siril.detecting' : activity.value === 'clear' ? 'siril.clearing' : 'siril.verifying')}</p>}
-                {error.value && <p role="alert">{stateText(error.value.code)}{error.value.detected && ` · ${t('siril.version')} ${error.value.detected}`}</p>}
             </section>
             <section class="ap-software-section ap-software-guide">
                 <h3>{t('siril.getSiril')}</h3>

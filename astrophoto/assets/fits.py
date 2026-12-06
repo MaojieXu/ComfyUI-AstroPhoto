@@ -50,10 +50,8 @@ def scaling_value(header, key, default):
 
 def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LONGEST_EDGE,
                  compress_level=6, resize_factor=None):
-    try:
-        from astropy.io import fits
-    except ImportError as exc:
-        raise StorageError("FITS_DEPENDENCY_UNAVAILABLE") from exc
+    from astropy.io import fits
+
     if path.suffix.lower() not in SUFFIXES:
         raise StorageError("FITS_INVALID")
     initial = fingerprint(source_stat(path))

@@ -55,7 +55,7 @@ export const NodeCatalogView = defineComponent((props: Props) => {
   });
 
   return () => <>
-    {statusError.value && <div role="alert"><p>{t('nodes.softwareStatusError')}</p><Feedback error={statusError.value} retry={refreshAvailability} /></div>}
+    {statusError.value && <Feedback title={t('nodes.softwareStatusError')} error={statusError.value} retry={refreshAvailability} />}
     <NodesPage active={props.active} resource={visible.value} refresh={refresh} homeActivation={props.homeActivation} />
   </>;
 }, { props: ['active', 'bundles', 'homeActivation', 'onRefreshReady'] });

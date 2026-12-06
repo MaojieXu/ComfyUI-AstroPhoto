@@ -3,7 +3,7 @@ import { computed, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
-import { DetailAccordion } from '../library/components/DetailAccordion';
+import { DetailAccordion } from '../../shared/DetailAccordion';
 
 const values = defineModel<Record<string, string | number>>({ required: true });
 const emit = defineEmits<{ binningConfirmed: [] }>();

@@ -17,8 +17,8 @@ from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto_mcp.server import create_server
-from astrophoto_mcp.clients.catalog import CatalogClient
-from astrophoto_mcp.clients.projects import ProjectClient
+from astrophoto_mcp.api.library.client import LibraryClient
+from astrophoto_mcp.api.projects.client import ProjectAPI
 
 
 def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeypatch):
@@ -56,8 +56,14 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
                 resp = await browser.post("/astrophoto/v1/storage/open", headers={
                     "X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin",
                 })
-                assert resp.status == 200, await resp.text()
-                assert (await resp.json())["status"] == "ready"
+                assert resp.status in (200, 202), await resp.text()
+                with anyio.fail_after(10):
+                    while (await resp.json())["status"] != "ready":
+                        await asyncio.sleep(.025)
+                        resp = await browser.get("/astrophoto/v1/storage/lifecycle", headers={
+                            "X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin",
+                        })
+                        assert resp.status == 200, await resp.text()
                 async with Client(create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy") as agent:
                     assert (await agent.call_tool("library_list", {})).data["items"] == []
             assert (root / "database" / "assets.db").is_file() and log_file.is_file()
@@ -79,25 +85,19 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
             await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights",
             })
-            page, call = CatalogClient.page, CatalogClient.call
+            from astrophoto_mcp.api.library.client import LibraryAPI
+
             seen = []
-            async def observe_page(self, route, *args, **kwargs):
-                seen.append(("lookup", kwargs.get("expected_instance")))
-                return await page(self, route, *args, **kwargs)
-            async def reject_changed_target(self, method, route, **kwargs):
-                if method == "POST" and route.endswith("/files"):
-                    seen.append(("submit", kwargs.get("expected_instance")))
-                    raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-                return await call(self, method, route, **kwargs)
-            monkeypatch.setattr(CatalogClient, "page", observe_page)
-            monkeypatch.setattr(CatalogClient, "call", reject_changed_target)
+            async def reject_submit(self, method, route, *, body=None, result, expected_instance=None):
+                seen.append((route, expected_instance))
+                raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
+            monkeypatch.setattr(LibraryAPI, "import_request", reject_submit)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("library_add_subframes", {
                     "collection_name": "Lights", "source_paths": [str(source.parent)],
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert [step for step, _ in seen] == ["lookup", "submit"]
-            assert all(identity == storage.workspaces.instance_id for _, identity in seen)
+            assert seen == [("named/append", storage.workspaces.instance_id)]
             assert source.read_bytes() == b"original"
     asyncio.run(exercise())
 
@@ -112,25 +112,20 @@ def test_asset_update_pins_lookup_and_write_to_original_instance(tmp_path, monke
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Result", "asset_type": "image_result",
             })
-            original_page = CatalogClient.page
             seen = []
-            async def observe_page(self, route, *args, **kwargs):
-                seen.append(("lookup", kwargs.get("expected_instance")))
-                return await original_page(self, route, *args, **kwargs)
-            async def reject_update(self, _route, _row, changes, *, expected_instance=None):
-                assert changes == {"notes": "changed", "equipment_group": None,
-                                   "filter_name": None, "filter_state": "unknown"}
-                seen.append(("write", expected_instance))
+            async def reject_update(self, method, route, *, body=None, expected_instance=None):
+                assert method == "POST" and route == "named/update"
+                assert body == {"name": "Result", "patch": {"notes": "changed", "equipment_group": None,
+                                                                  "filter_name": None, "filter_state": "unknown"}}
+                seen.append(expected_instance)
                 raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-            monkeypatch.setattr(CatalogClient, "page", observe_page)
-            monkeypatch.setattr(CatalogClient, "update", reject_update)
+            monkeypatch.setattr(LibraryClient, "named_request", reject_update)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("library_update", {
                     "name": "Result", "notes": "changed", "equipment": None,
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert [step for step, _ in seen] == ["lookup", "write"]
-            assert all(identity == storage.workspaces.instance_id for _, identity in seen)
+            assert seen == [storage.workspaces.instance_id]
             row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             assert row["notes"] is None
     asyncio.run(exercise())
@@ -148,13 +143,13 @@ def test_asset_import_submits_names_to_original_instance(tmp_path, monkeypatch):
                 "kind": "subframe_collection", "name": "Lights",
             })
             seen = []
-            async def reject_submit(self, sources, config, *, expected_instance=None):
+            async def reject_submit(self, sources, config, *, project=None, expected_instance=None, origins=None):
                 assert sources == [str(source)]
                 assert config == {"kind": "image_result", "asset_type": "master_frame", "name": "Master",
                                   "source_collection_name": "Lights", "filter_state": "unknown"}
                 seen.append(expected_instance)
                 raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-            monkeypatch.setattr(CatalogClient, "submit", reject_submit)
+            monkeypatch.setattr(LibraryClient, "submit", reject_submit)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("library_import", {
                     "asset_type": "master_frame", "name": "Master", "source_paths": [str(source)],
@@ -179,11 +174,8 @@ def test_project_asset_addition_pins_lookups_and_write(tmp_path, monkeypatch):
                 "kind": "image_result", "name": "Result", "asset_type": "image_result",
             })
             project = await request(client, "POST", "/catalog/projects", 201, {"name": "Project"})
-            page, call = CatalogClient.page, ProjectClient.call
+            call = ProjectAPI.call
             seen = []
-            async def observe_page(self, route, *args, **kwargs):
-                seen.append(("asset", kwargs.get("expected_instance")))
-                return await page(self, route, *args, **kwargs)
             async def observe_call(self, method, route, **kwargs):
                 if method == "GET" and route == "projects":
                     seen.append(("project", kwargs.get("expected_instance")))
@@ -191,14 +183,13 @@ def test_project_asset_addition_pins_lookups_and_write(tmp_path, monkeypatch):
                     seen.append(("write", kwargs.get("expected_instance")))
                     raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
                 return await call(self, method, route, **kwargs)
-            monkeypatch.setattr(CatalogClient, "page", observe_page)
-            monkeypatch.setattr(ProjectClient, "call", observe_call)
+            monkeypatch.setattr(ProjectAPI, "call", observe_call)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("project_add_assets", {
                     "project_name": "Project", "folder_path": "/", "assets": [{"name": "Result"}],
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert [step for step, _ in seen] == ["project", "asset", "write"]
+            assert [step for step, _ in seen] == ["project", "write"]
             assert all(identity == storage.workspaces.instance_id for _, identity in seen)
             current = await request(client, "GET", "/catalog/projects/" + project["id"], 200)
             assert current["items"] == []
@@ -241,23 +232,19 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
             await import_items(client, sources=[str(master_source)], catalog={
                 "kind": "calibration_master", "name": "Dark", "master_type": "dark",
             })
-            page, call = CatalogClient.page, CatalogClient.call
+            call = LibraryClient.call
             seen = []
-            async def observe_page(self, route, *args, **kwargs):
-                seen.append(("lookup", kwargs.get("expected_instance")))
-                return await page(self, route, *args, **kwargs)
             async def reject_write(self, method, route, **kwargs):
-                if method in ("POST", "DELETE") and "/bindings" in route:
+                if method == "POST" and route.startswith("calibration-bindings/"):
                     seen.append(("write", kwargs.get("expected_instance")))
                     raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
                 return await call(self, method, route, **kwargs)
-            monkeypatch.setattr(CatalogClient, "page", observe_page)
-            monkeypatch.setattr(CatalogClient, "call", reject_write)
+            monkeypatch.setattr(LibraryClient, "call", reject_write)
             args = {"collection_name": "Lights", **({"master_names": ["Dark"]} if tool == "library_bind_calibration" else {"master_name": "Dark"})}
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool(tool, args, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert [step for step, _ in seen] == ["lookup", "lookup", "write"]
+            assert [step for step, _ in seen] == ["write"]
             assert all(identity == storage.workspaces.instance_id for _, identity in seen)
             bindings = await request(client, "GET", f"/catalog/subframe_collection/{receipt['collection_id']}/bindings", 200)
             assert bindings["items"] == []
@@ -267,7 +254,7 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
 
 def test_import_failure_limit_matches_mcp_completed_receipt():
     from astrophoto.assets.imports.service import AssetImportService, COUNTS
-    from astrophoto_mcp.clients.catalog import CatalogHTTP
+    from astrophoto_mcp.api.library.client import LibraryAPI
 
     service = object.__new__(AssetImportService)
     service.ops = SimpleNamespace(advance=lambda *_args, **_kwargs: None)
@@ -279,10 +266,10 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
     operation = "12345678-1234-4123-8123-123456789abc"
 
     async def exercise():
-        api = CatalogHTTP("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
+        api = LibraryAPI("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
             "operation_id": operation, "phase": "completed", "status": "partial", "receipt": receipt,
         })))
-        result = await api.request("GET", "catalog-import/" + operation, result="operation_status")
+        result = await api.import_request("GET", "catalog-import/" + operation, result="operation_status")
         assert result["receipt"]["failed"] == 101 and len(result["receipt"]["errors"]) == 100
     asyncio.run(exercise())
 
@@ -349,7 +336,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             third_light.write_bytes(b'fixture')
             partial = await finish(await call('library_add_subframes', collection_name='Lights',
                                               source_paths=collection_sources(lights_folder, second_light, third_light)), 'partial')
-            assert partial['skipped'] == 1
+            assert partial['failed'] == 1 and partial['errors'][0]['code'] == 'OBJECT_CONFLICT'
             assert (await call('library_get', name='Lights'))['subframe_count'] == 3
             listed = await call('library_list_subframes', collection_name='Lights')
             second = next(item for item in listed['items'] if item['file_name'] == 'two.fit')
@@ -367,10 +354,16 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
                                     source_paths=[str(other_dark)], master_type='dark', capture={'gain': 100}))
             candidates = await call('library_find_calibration', collection_name='Lights')
             assert next(item for item in candidates['items'] if item['name'] == 'Dark')['status'] == 'difference'
-            bound = await call('library_bind_calibration', collection_name='Lights', master_names=['Dark', 'Dark2'])
-            assert bound['status'] == 'bound'
-            await call('library_unbind_calibration', collection_name='Lights', master_name='Dark')
-            await call('library_unbind_calibration', collection_name='Lights', master_name='Dark2')
+            preview = await call('library_bind_calibration', collection_name='Lights', master_names=['Dark'])
+            assert preview['status'] == 'preview' and preview['confirmation']
+            bound = await call('library_bind_calibration', collection_name='Lights', master_names=['Dark'],
+                               confirmation=preview['confirmation'], confirmed=True)
+            assert bound['status'] == 'submitted'
+            preview = await call('library_unbind_calibration', collection_name='Lights', master_name='Dark')
+            assert preview['status'] == 'preview' and preview['confirmation']
+            unbound = await call('library_unbind_calibration', collection_name='Lights', master_name='Dark',
+                                 confirmation=preview['confirmation'], confirmed=True)
+            assert unbound['status'] == 'submitted'
             await call('library_update', name='Dark', master_type='light', source_collection_name='Lights')
             assert (await call('library_get', name='Dark'))['source_collection']['name'] == 'Lights'
             updated_group = await call('library_update', name='Lights', frame_type='light', capture={'offset': 0})
@@ -384,8 +377,8 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             dark = await call('library_get', name='Dark')
             assert dark['notes'] == 'Corrected' and dark['capture']['gain'] == 0
             cleared = await call('library_update', name='Dark', notes=None, source_collection_name=None, capture={'gain': None})
-            assert set(cleared['updated_fields']) == {'notes', 'source_collection_name', 'capture.gain'}
-            assert set(cleared['cleared_fields']) == {'notes', 'source_collection_name', 'capture.gain'}
+            assert set(cleared['updated_fields']) == {'notes', 'source_collection_name', 'gain'}
+            assert set(cleared['cleared_fields']) == {'notes', 'source_collection_name', 'gain'}
             dark = await call('library_get', name='Dark')
             assert dark.get('notes') is None and dark.get('source_collection') is None and dark['capture']['gain'] is None
             assert [item['name'] for item in (await call('library_list', sort_by='name_asc'))['items']] == ['Dark', 'Dark2', 'Lights']
@@ -422,7 +415,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert collision.is_error
             assert '/New' not in [item['path'] for item in (await call('project_get', project_name='M31'))['items']]
             duplicate = await agent.call_tool('project_add_assets', {'project_name': 'M31', 'folder_path': '/Raw/R',
-                                            'assets': [{'name': 'Dark2'}, {'name': 'Lights'}]}, raise_on_error=False)
+                                            'assets': [{'name': 'Dark2'}, {'name': 'Dark2'}]}, raise_on_error=False)
             assert duplicate.is_error
             assert (await call('project_get', project_name='M31', path='/Raw/R'))['items'] == []
             await call('project_update_node', project_name='M31', path='/Raw/L/Light frames', new_parent_path='/Raw/R')
@@ -430,13 +423,19 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             preview = await call('project_impact', project_name='M31', path='/Raw/R')
             assert preview['affected_references'] == 1
             await call('project_create_folders', project_name='M31', paths=['/Raw/R/Added after preview'])
-            removed = await call('project_remove_node', project_name='M31', path='/Raw/R')
+            with pytest.raises(ToolError, match='REVISION_CONFLICT'):
+                await call('project_remove_node', project_name='M31', path='/Raw/R',
+                           confirmation=preview['confirmation'], confirmed=True)
+            preview = await call('project_impact', project_name='M31', path='/Raw/R')
+            removed = await call('project_remove_node', project_name='M31', path='/Raw/R',
+                                 confirmation=preview['confirmation'], confirmed=True)
             assert removed['affected_folders'] == 1 and removed['affected_references'] == 1
             assert (await call('library_get', name='Lights'))['name'] == 'Lights'
             preview = await call('project_impact', project_name='M31')
+            token = preview.pop('confirmation')
             assert preview.pop('request_id')
             assert preview == {'project_name': 'M31', 'path': '/', 'affected_references': 1, 'affected_folders': 3}
-            await call('project_delete', project_name='M31')
+            await call('project_delete', project_name='M31', confirmation=token, confirmed=True)
             assert (await call('project_list'))['items'] == []
             assert first_light.exists() and (await call('library_get', name='Dark'))['name'] == 'Dark'
             await finish(await call('library_import', asset_type='subframe_collection', name='Dark source',
@@ -478,19 +477,12 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
                                           json={'name': 'Concurrent train'})
             assert response.status == 201
             concurrent_train = (await response.json())['id']
-            update = CatalogClient.update
-
-            async def change_train_before_update(client, route_name, row, changes, *, expected_instance=None):
-                assert row['equipment_train_id'] != concurrent_train
-                response = await browser.patch('/astrophoto/v1/catalog/' + route_name, headers=headers,
-                                               json={'equipment_train_id': concurrent_train})
-                assert response.status == 200
-                return await update(client, route_name, row, changes, expected_instance=expected_instance)
-
-            with monkeypatch.context() as patch:
-                patch.setattr(CatalogClient, 'update', change_train_before_update)
-                with pytest.raises(ToolError, match='REVISION_CONFLICT'):
-                    await call('library_update', name='Final', equipment={'filter_state': 'none'})
+            response = await browser.get('/astrophoto/v1/catalog/image_result', headers=headers)
+            assert response.status == 200
+            final_id = next(item['id'] for item in (await response.json())['items'] if item['name'] == 'Final')
+            response = await browser.patch('/astrophoto/v1/catalog/image_result/' + final_id, headers=headers,
+                                           json={'equipment_train_id': concurrent_train})
+            assert response.status == 200
             await call('library_update', name='Final', equipment={'filter_state': 'none'})
             final = await call('library_get', name='Final')
             assert final['equipment_group'] == 'Concurrent train' and final['filter_state'] == 'none'

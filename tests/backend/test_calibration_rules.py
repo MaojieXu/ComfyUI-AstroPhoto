@@ -10,7 +10,7 @@ from astrophoto.assets.catalog.service import assign_masters, batch_bindings, fi
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
 from astrophoto.database.models import Asset
 from astrophoto.assets.catalog.writes import touch_dates
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_matching_uses_historical_members_and_temperature_tolerance():
@@ -45,7 +45,7 @@ def test_allowed_types():
 
 
 def test_replacement_batch_partial_failure_and_unbind(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     ids = [str(uuid4()) for _ in range(5)]
     group, invalid, old, new, bias = ids
     try:
@@ -82,7 +82,7 @@ def test_replacement_batch_partial_failure_and_unbind(tmp_path):
 
 
 def test_confirmation_detects_intervening_binding_and_batch_partial_failure(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     first, second, old, new = (str(uuid4()) for _ in range(4))
     try:
         with runtime.db.session(transaction="write") as session:

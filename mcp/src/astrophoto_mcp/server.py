@@ -5,23 +5,25 @@ from pathlib import Path
 
 import httpx
 from fastmcp import Context, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.skills.provider import SkillsDirectoryProvider
 
 from . import __version__
-from .clients.canvas import CanvasClient
-from .clients.catalog import CatalogClient, CatalogHTTP
-from .clients.equipment import EquipmentHTTP
-from .clients.projects import ProjectClient
-from .clients.transport import HTTPSession
-from .clients.workflow import WorkflowClient
+from .api.canvas import CanvasClient
+from .api.equipment.client import EquipmentAPI
+from .api.http import HTTPSession
+from .api.library.client import LibraryAPI, LibraryClient
+from .api.projects.client import ProjectAPI
+from .api.workflow import WorkflowClient
 from .config import direct_url, resolve_comfy_url
-from .disclosure import CategoryDisclosure, register_discovery
-from .runtime.import_origins import ImportOrigins
+from .discovery import CategoryDisclosure, register_discovery
 from .runtime.connections import ConnectionMiddleware, ConnectionRegistry, SessionObserver, session_id
 from .runtime.runlog import RunLog, ToolRunLog, log_root
+from .runtime.task_origins import TaskOrigins
 from .tools.canvas import register_canvas_tools
-from .tools.catalog import register_catalog_tools
-from .tools.equipment import register_equipment_tools, register_equipment_write_tools
+from .tools.equipment import register_equipment
+from .tools.equipment_groups import register_equipment_groups
+from .tools.library import register_library
 from .tools.node_tuning import register_node_tools
 from .tools.projects import register_projects
 from .tools.status import register_status
@@ -45,7 +47,11 @@ imports, subframes, source folders and calibration bindings), projects (projects
 folders and asset references),
 canvas (find node types, inspect and edit open graphs), workflow (files, execution and job outputs),
 and node (inspect a node input and compare one parameter preview at a time).
-Call connect with an optional role name to identify this connection when supported.
+Before your first AstroPhoto tool call, call connect once with the role
+parameter set to a recognizable name of your choice, such as "Codex" or
+"Workflow Assistant". Keep the name within 120 characters and do not
+include secrets or sensitive information. If the result has
+associated=false, do not report that your identity was registered.
 
 When the connection is unclear, check connection_status. Equipment, library, and project list results
 use continue_with for pagination;
@@ -78,27 +84,28 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
         """Optionally name this MCP connection; the name is not authentication."""
         role = role.strip() if role else None
         if role and len(role) > 120:
-            from fastmcp.exceptions import ToolError
             raise ToolError("INVALID_ROLE: role must be at most 120 characters")
         sid = session_id(ctx)
         associated = bool(connections and sid and connections.set_role(sid, role))
+        if associated:
+            connections.register(role)
+        elif connections:
+            connections.registration_unassociated()
         return {"associated": associated, "role": role if associated else None}
 
     server.local_provider.add_transform(disclosure)
     register_discovery(server, disclosure)
     url = resolve_comfy_url(base_url)
-    if host_instance_id is not None:
-        server.add_middleware(ImportOrigins(url, transport, http))
+    origins = TaskOrigins(url, transport, http) if host_instance_id is not None else None
     register_status(server, url, transport=transport, session=http)
     if direct_url(url):
-        equipment = EquipmentHTTP(url, transport, session=http)
-        register_equipment_tools(server, equipment)
-        register_equipment_write_tools(server, equipment)
-        catalog = CatalogClient(CatalogHTTP(url, transport, session=http))
+        equipment = EquipmentAPI(url, transport, session=http)
+        register_equipment(server, equipment)
+        register_equipment_groups(server, equipment)
+        register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins)
+        register_projects(server, ProjectAPI(url, transport, session=http))
         canvas = CanvasClient(url, transport, session=http)
-        register_catalog_tools(server, catalog)
-        register_projects(server, ProjectClient(url, transport, session=http), catalog)
-        register_canvas_tools(server, canvas)
+        register_canvas_tools(server, canvas, connections)
         register_workflow_tools(server, WorkflowClient(canvas))
         register_node_tools(server, canvas)
     # Only package-owned business skills can be served. Never discover .agents/

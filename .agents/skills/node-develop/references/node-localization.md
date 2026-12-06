@@ -24,7 +24,7 @@
 | 参数选项和预览 | 宿主下拉使用选项显示标签，实际提交值仍取 Schema。Siril 的原生下拉 `getOptionLabel` 与大图参数区使用同一[选项文案入口](../../../../extension/siril/frontend/optionLabels.ts)。预览参数名和 helper 从 Schema 及节点翻译读取。 |
 | 执行失败 | 项目使用已有错误码的译文或当前语言的失败摘要。缺译时显示本地化通用提示。宿主异常详情及 Siril 原始日志保留用于诊断。 |
 
-**端口显示名和 tooltip 分别处理。** 公开输出在 Schema 提供英文 `tooltip`，并为对应输出槽提供中文 `tooltip`。当前宿主缺少输出提示时会生成英文 `Output: ...`。静态输入在无专用说明时可用宿主默认悬停。新增动态端口时先核对实际槽键和渲染字段。以[汇集文件](../../../../frontend/src/host/fitsSource.tsx)为例，Autogrow 实际键是 `files.file0` 和 `folders.folder0`，画布名称和默认悬停分别依赖 `label` 和 `localized_name`。应覆盖新增、恢复及语言更新，保持键和索引稳定。
+**端口显示名和 tooltip 分别处理。** 公开输出在 Schema 提供英文 `tooltip`，并为对应输出槽提供中文 `tooltip`。当前宿主缺少输出提示时会生成英文 `Output: ...`。静态输入在无专用说明时可用宿主默认悬停。新增动态端口时先核对实际槽键和渲染字段。以[汇集文件](../../../../frontend/src/features/nodes/sources/fitsSource.tsx)为例，Autogrow 实际键是 `files.file0` 和 `folders.folder0`，画布名称和默认悬停分别依赖 `label` 和 `localized_name`。应覆盖新增、恢复及语言更新，保持键和索引稳定。
 
 ## 3. 两个完整节点示例
 
@@ -34,7 +34,7 @@
 
 1. **节点定义。** [scientific.py](../../../../nodes/scientific.py) 的 `AstroPhotoFileSource` 声明英文名称、描述、输入名称和输出文案。共用 `PathSourceNode.define_schema()` 将端口提示传给宿主。
 2. **节点翻译。** [nodeDefs.json](../../../../locales/zh/nodeDefs.json) 的同名条目直接维护中文标题、描述、`inputs.source.name` 及 `outputs["0"].name/tooltip`。中文目录详情从同一资源取得描述，分类使用 `Data Input` 对应的中文标签。
-3. **自定义控件。** [fitsSource.tsx](../../../../frontend/src/host/fitsSource.tsx) 将 `ASTRO_FILE_SOURCE` 绑定到文件选择器。沿用 [英文资源](../../../../frontend/src/i18n/locales/en/sidebar.json)和[中文资源](../../../../frontend/src/i18n/locales/zh/sidebar.json)中的 `fits.fileAsset`、`fits.filePath`、`fits.browseFile`，同时检查加载、素材不可用、浏览失败和重试。
+3. **自定义控件。** [fitsSource.tsx](../../../../frontend/src/features/nodes/sources/fitsSource.tsx) 将 `ASTRO_FILE_SOURCE` 绑定到文件选择器。沿用 [英文资源](../../../../frontend/src/i18n/locales/en/sidebar.json)和[中文资源](../../../../frontend/src/i18n/locales/zh/sidebar.json)中的 `fits.fileAsset`、`fits.filePath`、`fits.browseFile`，同时检查加载、素材不可用、浏览失败和重试。
 4. **反馈与验收。** 用同一节点分别核对两种语言下的目录描述、按钮、输出名称与悬停。文件不存在及不可读时检查控件可见反馈或项目失败通知，并确认输出仍为所选文件的路径。
 
 ### 旋转图像 `AstroPhotoSiril_rotate`

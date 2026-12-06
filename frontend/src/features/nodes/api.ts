@@ -12,7 +12,7 @@ export function nodeCatalog(value: unknown, moduleName: string): NodeCatalog {
   for (const [id, def] of Object.entries(value)) {
     if (!isRecord(def) || def.python_module !== moduleName) continue;
     const category = typeof def.category === 'string' ? def.category : '';
-    if (id === 'vue-basic' || category.split('/')[0] === 'examples') continue;
+    if (category.split('/')[0] === 'examples') continue;
     if (!id || def.name !== id) { partial = true; continue; }
     if (typeof def.category !== 'string') partial = true;
 

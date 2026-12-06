@@ -3,6 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, getJson } from '../../api/client';
+import { subscribeLibraryChanges } from '../../host/libraryChanges';
 import { readDocument } from './api';
 import { useResource } from '../../shared/useResource';
 import LibraryError from './LibraryError.vue';
@@ -19,6 +20,7 @@ const error = shallowRef<unknown>();
 const selected = ref<Frame>();
 const sentinel = ref<HTMLElement>();
 const controller = new AbortController();
+let generation = 0;
 
 const { resource: file, refresh: refreshFile } = useResource(computed(() => {
   const id = selected.value?.id;
@@ -28,6 +30,7 @@ const size = computed(() => new Intl.NumberFormat(undefined, { style: 'unit', un
   .format(selected.value?.size_bytes ?? 0));
 
 async function load() {
+  const current = generation;
   pending.value = true;
   error.value = undefined;
   const query = new URLSearchParams({ limit: '50' });
@@ -37,12 +40,12 @@ async function load() {
       '/astrophoto/v1/catalog/subframe_collection/' + encodeURIComponent(props.collectionId) + '/files?' + query,
       controller.signal,
     ) as Page;
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || current !== generation) return;
     frames.value.push(...page.items);
     cursor.value = page.next;
     emit('count', page.total);
   } catch (cause) {
-    if (controller.signal.aborted) return;
+    if (controller.signal.aborted || current !== generation) return;
     if (cause instanceof ApiError && cause.code === 'REVISION_CONFLICT' && cursor.value) {
       frames.value = [];
       cursor.value = null;
@@ -50,13 +53,22 @@ async function load() {
     }
     error.value = cause;
   } finally {
-    if (!controller.signal.aborted) pending.value = false;
+    if (!controller.signal.aborted && current === generation) pending.value = false;
   }
 }
 function loadMore() {
   if (!pending.value && cursor.value) void load();
 }
+// Another client can change the frames; drop the loaded pages before reading them again.
+const stopLibraryChanges = subscribeLibraryChanges(() => {
+  generation += 1;
+  frames.value = [];
+  cursor.value = null;
+  selected.value = undefined;
+  void load();
+});
 onMounted(load);
+onScopeDispose(() => stopLibraryChanges());
 onScopeDispose(() => controller.abort());
 watch(sentinel, (element, _, cleanup) => {
   if (!element || typeof IntersectionObserver === 'undefined') return;
@@ -84,9 +96,9 @@ watch(sentinel, (element, _, cleanup) => {
           <template v-else>{{ t('states.loading') }}</template>
         </dd></div>
       </dl>
-      <LibraryError v-if="selected?.id === frame.id && file.state === 'error'" :error="file.error" :retry="refreshFile" :notify="false" />
+      <LibraryError v-if="selected?.id === frame.id && file.state === 'error'" :error="file.error" :retry="refreshFile" />
     </li>
-    <li v-if="error"><LibraryError :error="error" :retry="load" :notify="false" /></li>
+    <li v-if="error"><LibraryError :error="error" :retry="load" /></li>
     <li v-else-if="pending" role="status">{{ t('states.loading') }}</li>
     <li v-else-if="!frames.length" role="status">{{ t('assetLibrary.projectEmptySubframes') }}</li>
     <li v-else-if="cursor">

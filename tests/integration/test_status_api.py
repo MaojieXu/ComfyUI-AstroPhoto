@@ -54,7 +54,7 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             assert response.status == 200
             assert (await response.json())["status"] == "degraded"
             node = (await plugin.get_node_list())[0]
-            extension.registry["vue-basic"] = node
+            extension.registry["AstroPhotoFileSource"] = node
             response = await client.get(STATUS_PATH)
             online = await response.json()
             assert online["status"] == "ok"

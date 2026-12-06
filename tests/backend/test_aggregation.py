@@ -4,7 +4,7 @@ import pytest
 
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.aggregation import aggregate
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_aggregate_copies_mixed_inputs_without_recursing_or_overwriting(tmp_path):
@@ -92,7 +92,7 @@ def test_aggregate_preserves_copy_failure_when_cleanup_also_fails(tmp_path, monk
 def test_scratch_preserves_body_failure_when_cleanup_also_fails(tmp_path, monkeypatch, caplog):
     from tempfile import TemporaryDirectory
 
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
 
     class FailedCleanup(TemporaryDirectory):
         def cleanup(self):
@@ -133,7 +133,7 @@ def test_scratch_preserves_body_failure_when_cleanup_also_fails(tmp_path, monkey
 def test_session_cache_cleanup_propagates_internal_storage_error(tmp_path, monkeypatch):
     from astrophoto.core.errors import StorageError
 
-    storage = StorageRuntime.initialize(tmp_path / 'data', {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / 'data', {})
     original = storage.cache._clear_owned_entries
     storage.cache.session_path = tmp_path
     def fail(*_args):

@@ -5,7 +5,6 @@
   "devDependencies": {
     "@comfyorg/comfyui-frontend-types": "1.59.1",
     "@eslint/js": "9.27.0",
-    "@tailwindcss/vite": "^4.3.2",
     "@vitejs/plugin-vue": "6.0.8",
     "@vitejs/plugin-vue-jsx": "5.1.6",
     "@vitest/browser-playwright": "5.1.1",
@@ -28,7 +27,6 @@
     "lint": "cd .. && eslint --config frontend/eslint.config.mjs frontend/src extension --max-warnings 0",
     "watch": "vite build --watch",
     "test:host": "node tests/host/host-runtime.mjs",
-    "test:drawing-host": "node tests/host/drawing-upload-failure.mjs",
     "test:equipment-host": "node tests/host/equipment-host.mjs",
     "test:storage-host": "node tests/host/storage-host.mjs",
     "test:siril-host": "node tests/host/siril-host.mjs",
@@ -44,7 +42,6 @@
     "fuse.js": "7.0.0",
     "reka-ui": "2.11.0",
     "tailwind-merge": "2.6.1",
-    "tailwindcss": "^4.3.2",
     "vue": "3.5.42",
     "vue-component-type-helpers": "3.3.14",
     "vue-i18n": "^11.4.23"

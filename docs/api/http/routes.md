@@ -166,6 +166,7 @@
 | `GET` | `/astrophoto/v1/storage/lifecycle` | 200 | [lifecycle_status](../../../astrophoto/storage/routes.py) | storage | [响应](#storage--schemas--storagestatus--响应) |
 | `POST` | `/astrophoto/v1/storage/open` | 200 | [open_storage](../../../astrophoto/storage/routes.py) | storage_open · browser · JSON ≤ 65536 B | [JSON](#api--contract--empty--输入) · [响应](#storage--schemas--storagestatus--响应) |
 | `POST` | `/astrophoto/v1/storage/recovery/database` | 202 | [recover_database](../../../astrophoto/storage/routes.py) | storage_open · browser · JSON ≤ 65536 B | [JSON](#storage--schemas--databaserecovery--输入) · [响应](#storage--schemas--storagestatus--响应) |
+| `POST` | `/astrophoto/v1/storage/reset` | 202 | [reset_storage](../../../astrophoto/storage/routes.py) | storage_open · browser · JSON ≤ 65536 B | [JSON](#storage--schemas--storageresetrequest--输入) · [响应](#storage--schemas--storagestatus--响应) |
 | `POST` | `/astrophoto/v1/storage/notices/acknowledge` | 200 | [acknowledge_notices](../../../astrophoto/storage/routes.py) | storage_open · browser · JSON ≤ 65536 B | [JSON](#storage--schemas--noticeacknowledgement--输入) · [响应](#storage--schemas--noticeacknowledged--响应) |
 | `GET` | `/astrophoto/v1/storage/operations` | 200 | [list_operations](../../../astrophoto/storage/routes.py) | storage | [响应](#storage--schemas--operationlist--响应) |
 | `POST` | `/astrophoto/v1/storage/init` | 200 | [init_storage](../../../astrophoto/storage/routes.py) | storage · JSON ≤ 65536 B | [JSON](#api--contract--empty--输入) · [响应](#storage--schemas--storagelayoutreceipt--响应) |
@@ -184,6 +185,7 @@
 | `POST` | `/astrophoto/v1/storage/cache/clear` | 200 | [clear_cache](../../../astrophoto/storage/routes.py) | storage · JSON ≤ 65536 B | [JSON](#storage--schemas--cacheclear--输入) · [响应](#storage--schemas--cacheclearreceipt--响应) |
 | `POST` | `/astrophoto/v1/storage/migrations/preflight` | 200 | [migration_preflight](../../../astrophoto/storage/routes.py) | storage · JSON ≤ 65536 B | [JSON](#storage--routes--migration-preflight--body-post-storagemigrationspreflight--输入) · [响应](#storage--schemas--migrationpreflight--响应) |
 | `POST` | `/astrophoto/v1/storage/data-root/preflight` | 200 | [data_root_preflight](../../../astrophoto/storage/routes.py) | storage · JSON ≤ 65536 B | [JSON](#storage--schemas--migrationroottarget--输入) · [响应](#storage--schemas--rootpreflight--响应) |
+| `POST` | `/astrophoto/v1/storage/data-root/move` | 202 | [data_root_move](../../../astrophoto/storage/routes.py) | storage · browser · JSON ≤ 65536 B | [JSON](#storage--schemas--migrationroottarget--输入) · [响应](#storage--schemas--storagestatus--响应) |
 | `POST` | `/astrophoto/v1/storage/migrations` | 202 | [start_migration](../../../astrophoto/storage/routes.py) | storage · JSON ≤ 65536 B | [JSON](#storage--routes--start-migration--body-post-storagemigrations--输入) · [响应](#storage--schemas--operationid--响应) |
 | `GET` | `/astrophoto/v1/storage/migrations/{id}` | 200 | [migration_status](../../../astrophoto/storage/routes.py) | storage | [路径](#api--contract--idpath--输入) · [响应](#storage--schemas--operationstatus--响应) |
 | `POST` | `/astrophoto/v1/storage/migrations/{id}/cancel` | 200 | [cancel_migration](../../../astrophoto/storage/routes.py) | storage | [路径](#api--contract--idpath--输入) · [响应](#storage--schemas--operationstatus--响应) |
@@ -318,7 +320,7 @@
 
 ### assets / library / schemas / AssetRecord · 响应
 
-`serialization.astrophoto.assets.library.schemas.AssetRecord`。必填 `attributes`、`available`、`id`、`import_group_id`、`import_index`、`mtime_ns`、`name`、`reason`、`revision`、`size_bytes`、`workspace_id`。可选 `catalog_resource`。
+`serialization.astrophoto.assets.library.schemas.AssetRecord`。必填 `attributes`、`available`、`created_at_utc`、`id`、`import_group_id`、`import_index`、`mtime_ns`、`name`、`reason`、`revision`、`size_bytes`、`updated_at_utc`、`workspace_id`。可选 `catalog_resource`。
 
 ### assets / library / schemas / ImportGroupPage · 响应
 
@@ -450,7 +452,7 @@
 
 ### storage / schemas / StorageStatus · 响应
 
-`serialization.astrophoto.storage.schemas.StorageStatus`。必填 `capabilities`、`data_root`、`lifecycle_status`、`next_retry_at`、`notice_error`、`notices`、`status`、`step`、`storage_instance_id`。可选 `error`、`reason`。
+`serialization.astrophoto.storage.schemas.StorageStatus`。必填 `capabilities`、`data_root`、`lifecycle_status`、`next_retry_at`、`notice_error`、`notices`、`status`、`step`、`storage_instance_id`。可选 `error`、`reason`、`relocation`、`reset`。
 
 ### storage / schemas / Updated · 响应
 
@@ -807,6 +809,10 @@
 ### storage / schemas / SettingsUpdate · 输入
 
 `validation.astrophoto.storage.schemas.SettingsUpdate`。必填 `expected_revision`。可选 `cache`、`workspace`。
+
+### storage / schemas / StorageResetRequest · 输入
+
+`validation.astrophoto.storage.schemas.StorageResetRequest`。可选 `backup_directory`、`backup_id`。
 
 ### storage / schemas / UpdateLocation · 输入
 

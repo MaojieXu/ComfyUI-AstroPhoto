@@ -6,12 +6,12 @@ import pytest
 from astrophoto.assets.library import queries, result_intake
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.manager import fingerprint
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.fixture
 def library(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         yield runtime
     finally:
@@ -127,7 +127,7 @@ def test_open_discards_an_unregistered_interrupted_publication(library, tmp_path
                                                 checkpoint=lambda: None)
     assert target.read_bytes() == b"interrupted result"
     library.close()
-    reopened = StorageRuntime.initialize(library.root, {})
+    reopened = AstroPhotoRuntime.initialize(library.root, {})
     try:
         assert not target.exists()
         assert path.read_bytes() == b"interrupted result"

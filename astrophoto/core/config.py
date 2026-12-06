@@ -9,8 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import ConfigurationError, StorageError
-from .paths import data_home
-from ..storage.paths import rename_noreplace, retry_windows_file_operation
+from .paths import data_home, rename_noreplace, retry_windows_file_operation
 
 DEFAULT_PREVIEW_LONGEST_EDGE = 1024
 PREVIEW_INPUT_FACTORS = (1, 2, 4)

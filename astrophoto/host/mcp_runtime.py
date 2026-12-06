@@ -68,7 +68,10 @@ class McpRuntime:
 
     def snapshot(self):
         return {"status": self.phase, "url": MCP_URL, "error": self.error,
-                "connections": self.connections.snapshot() if self.connections else []}
+                "connections": self.connections.snapshot() if self.connections else [],
+                "registrations": self.connections.registrations() if self.connections else [],
+                "unassociated_registration": self.connections.unassociated_registration if self.connections else False,
+                "canvas_changes": self.connections.canvas_changes() if self.connections else []}
 
     async def start(self):
         async with self._lock:

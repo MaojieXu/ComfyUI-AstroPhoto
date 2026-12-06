@@ -1,11 +1,14 @@
 """Public HTTP contracts shared by the host dispatcher and API reference."""
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass
 from functools import cache
 from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel, BeforeValidator, ConfigDict, Field, StrictFloat, StrictInt, StringConstraints, TypeAdapter, ValidationError,
+)
 
 from ..core.errors import StorageError
 
@@ -35,6 +38,20 @@ CanonicalId = Annotated[str, Field(
 
 class IdPath(InputModel):
     id: CanonicalId
+
+
+def _finite_number(value):
+    try:
+        if type(value) in (int, float) and math.isfinite(value):
+            return value
+    except OverflowError:
+        pass
+    raise ValueError("a finite number is required")
+
+
+Number = Annotated[StrictInt | StrictFloat, BeforeValidator(_finite_number)]
+NonNegative = Annotated[Number, Field(ge=0)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 
 
 def _host_path(value):

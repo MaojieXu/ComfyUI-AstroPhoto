@@ -9,16 +9,17 @@
 | ComfyUI 宿主 | 工作流文件、画布、节点注册与执行、队列、模型路径、宿主设置和通知；扩展使用公开接口 | Extension、浏览器适配器、MCP 通过公开接口 |
 | `__init__.py` 与 `astrophoto/host/` | 通过 V3 接口装配运行时、注册路由和提供节点。Bundle 声明可选节点、路由及生命周期，宿主适配器负责事件、画布连接和工作流文件。 | ComfyUI、各领域和 Siril Bundle |
 | `astrophoto/core/` 与 `astrophoto/system/` | 核心配置和错误类型归 core，宿主状态、能力与诊断记录归 system。 | Extension 入口、前端和 MCP |
-| `astrophoto/storage/` | 打开和关闭数据目录，维护工作区、容量、路径、缓存租约和工作区迁移，协调文件与持久记录的恢复。 | 素材、节点、Siril、存储 HTTP |
+| `astrophoto/storage/` | 打开和关闭数据目录，维护工作区、容量、路径、缓存租约、作业记录和工作区迁移；不构造或恢复业务服务，也不依赖业务类型。 | 素材、节点、Siril、存储 HTTP |
+| `astrophoto/app.py` | 装配业务服务与业务恢复：在存储运行时之上绑定素材、设备、导入和迁移服务，是唯一组合根。 | 宿主装配、HTTP 注册、测试 |
 | `astrophoto/database` | 定义 SQLite 表、映射、索引和约束，提供连接与事务会话 | 存储、素材、设备 |
 | `astrophoto/assets` | 负责素材身份、位置、导入、项目、校准和关联。各业务模块提供公开接口，持有其业务规则与事务。受管删除、改名和发布由能协调文件恢复的操作负责。 | HTTP、科学来源节点、Siril 结果收录 |
 | `astrophoto/equipment` | 负责设备、设备组合、成员和快照。设备与组合分别提供 HTTP 声明和用例，维护成员类型、数量与引用一致性。 | 设备 API、素材与校准 |
 | `astrophoto/api/` | 将业务声明挂载到宿主，检查授权、库就绪及请求体限额，解析边界输入，统一封装响应与错误。 | 浏览器、MCP、其他公开 HTTP 消费者 |
 | `astrophoto/workflow/` | 画布命令、回执、工作流文件命令检查，以及节点检查和科学处理输入。通过宿主适配器接入 ComfyUI。 | 通用节点、浏览器、MCP |
-| `nodes/` | V3 Schema 和执行入口；科学节点读文件并交还路径，绘图节点委托宿主图像能力 | ComfyUI 工作流 |
+| `nodes/` | V3 Schema 和执行入口；科学节点读文件并交还路径 | ComfyUI 工作流 |
 | `extension/siril` | 已知软件和命令探测、受控 CLI 会话、候选及正式处理；持有进程、临时目录和结果发布责任 | Siril 节点、路由、预览和前端 Bundle |
 | `frontend/src/` | 宿主适配、界面局部状态、请求和交互。前端负责发起开库，开库结果与业务状态由服务端 API 提供。 | 宿主浏览器与用户 |
-| `mcp/src/astrophoto_mcp/` | Agent 协议、目标发现与固定、工具及独立任务来源记录。业务调用经共用扩展 API，宿主能力经 ComfyUI 公开接口。 | 外部 MCP 客户端 |
+| `mcp/src/astrophoto_mcp/` | Agent 协议、目标发现与固定、工具及独立任务来源记录。`protocol/` 持有分页、会话、目标绑定和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具。业务规则仍归 astrophoto 领域层，业务调用经共用扩展 API，宿主能力经 ComfyUI 公开接口。 | 外部 MCP 客户端 |
 
 ### 素材与设备的调用边界
 

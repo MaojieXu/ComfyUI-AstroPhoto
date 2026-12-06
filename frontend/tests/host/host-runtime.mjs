@@ -381,44 +381,6 @@ try {
 
   await page.evaluate(workflow => window.comfyAPI.app.app.handleFile(new File([JSON.stringify(workflow)],
     'AstroPhoto migration baseline.json', { type: 'application/json' })), original);
-  const canvas = page.locator('.drawing-board canvas').first();
-  await canvas.waitFor();
-  assert.equal(await page.locator('.astrophoto-drawing-widget .toolbar').first().evaluate(toolbar => getComputedStyle(toolbar).display), 'flex');
-  const litPixel = () => canvas.evaluate(element => element.getContext('2d').getImageData(60, 60, 1, 1).data[0]);
-  await page.waitForFunction(() => document.querySelector('.drawing-board canvas')?.getContext('2d').getImageData(60, 60, 1, 1).data[0] === 0);
-  assert.equal(await litPixel(), 0);
-  const waitForDrawingPixel = expected => page.waitForFunction(value =>
-    document.querySelector('.drawing-board canvas')?.getContext('2d').getImageData(190, 190, 1, 1).data[0] === value, expected);
-  await waitForDrawingPixel(255);
-  await canvas.evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    for (const [type, offset] of [['mousedown', 170], ['mousemove', 190], ['mousemove', 210], ['mouseup', 210]]) {
-      element.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: rect.left + offset, clientY: rect.top + offset }));
-    }
-  });
-  await waitForDrawingPixel(0);
-  await page.evaluate(() => window.comfyAPI.app.app.extensionManager.command.execute('Comfy.Undo'));
-  await waitForDrawingPixel(255);
-  await page.evaluate(() => window.comfyAPI.app.app.extensionManager.command.execute('Comfy.Redo'));
-  await waitForDrawingPixel(0);
-  const upload = page.waitForResponse(response => response.url().endsWith('/upload/image') && response.request().method() === 'POST');
-  const submitted = await page.evaluate(async () => {
-    const app = window.comfyAPI.app.app;
-    const prompt = await app.graphToPrompt();
-    const node = prompt.workflow.nodes.find(item => item.type === 'vue-basic');
-    return { workflow: prompt.workflow, value: prompt.output[node.id].inputs.custom_vue_component_basic };
-  });
-  const receipt = await upload;
-  assert(receipt.ok(), await receipt.text());
-  assert.match(submitted.value.image, /^threed\/.+ \[temp\]$/);
-  assert(submitted.workflow.nodes.some(item => item.type === 'AstroPhotoFileSource'));
-  assert(submitted.workflow.nodes.some(item => item.type === 'AstroPhotoSirilAutoStretch'));
-  await page.evaluate(workflow => window.comfyAPI.app.app.loadGraphData(workflow), submitted.workflow);
-  await page.waitForFunction(() => document.querySelector('.drawing-board canvas')?.getContext('2d').getImageData(60, 60, 1, 1).data[0] === 0);
-  await waitForDrawingPixel(0);
-  await page.screenshot({ path: join(output, 'workflow.png') });
-  const savedPixel = await litPixel();
-
   // Compare with the default built-in Node Library on the same host version.
   await page.evaluate(() => window.comfyAPI.app.app.loadGraphData({ last_node_id: 0, last_link_id: 0,
     nodes: [], links: [], groups: [], config: {}, extra: {}, version: 0.4 }));
@@ -435,7 +397,7 @@ try {
 
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'report.json'), JSON.stringify({ mode, canvasChanges, requested, requestFailures, errors,
-    pixels: savedPixel, upload: submitted.value, nativeMain, nativeSubgraph }, null, 2));
+    nativeMain, nativeSubgraph }, null, 2));
   console.log('PASS', mode, 'sidebar, exact bookmarks and setter rejection, focus, stale drag, main/subgraph add and history, workflow reopen');
 } catch (error) {
   await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {});

@@ -89,7 +89,7 @@ assert ('PATCH', '/astrophoto/v1/equipment/{id}') in registered
 def test_built_frontend_external_urls_preserve_proxy_prefix():
     source = (ROOT / "js/main.js").read_text(encoding="utf-8")
     imports = re.findall(r'\bimport\s*\{[^}]+\}\s*from\s*"([^"]+)"', source)
-    assert set(imports) == {"../../scripts/app.js", "../../scripts/api.js"}
+    assert set(imports) == {"../../scripts/app.js"}
     for url in imports:
         assert urljoin("http://comfy.test/proxy/extensions/ComfyUI_AstroPhoto/main.js", url).startswith("http://comfy.test/proxy/scripts/")
 

@@ -14,7 +14,7 @@ import pytest
 from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 INIT = "/astrophoto/v1/storage/init"
 STATUS = "/astrophoto/v1/storage"
@@ -83,7 +83,7 @@ def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
     from astrophoto.storage.data_root import DataRoots
 
     runtime = bootstrap(lambda: True, AppConfig("astrophoto", "0.0.1", root))
-    close = StorageRuntime.close
+    close = AstroPhotoRuntime.close
     captured = []
     registered = []
 
@@ -96,17 +96,17 @@ def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(lifecycle_module, "load_storage_settings", fail_settings)
-        patch.setattr(StorageRuntime, "close", fail_close)
+        patch.setattr(AstroPhotoRuntime, "close", fail_close)
         patch.setattr("astrophoto.storage.runtime.atexit.register", registered.append)
         initialize_storage_runtime(runtime, coordinate=True)
     assert runtime.storage is None and runtime.storage_error == "STORAGE_INITIALIZATION_FAILED"
     assert captured[0].root_lock.is_locked and captured[0].instance_lock.is_locked
     assert len(registered) == 1
     with pytest.raises(StorageError) as error:
-        DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+        DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
     assert error.value.code == "STORAGE_BUSY"
     close(captured[0])
-    DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {})).close()
+    DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
 
 
 @pytest.mark.parametrize("point", ["before_submit", "after_rejection"])
@@ -122,9 +122,9 @@ from pathlib import Path
 from astrophoto.assets.imports.schemas import ImageImport
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.data_root import DataRoots
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 root, source, point = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-service = DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+service = DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
 def fail(operation_id):
     if point == "before_submit":
         print(json.dumps({"operation_id": operation_id, "task": "IMP-" + operation_id.replace("-", "")[:8].upper()}), flush=True)
@@ -143,7 +143,7 @@ raise AssertionError("scheduling failure was not reported")
                             text=True, timeout=60, check=False)
     assert result.returncode == 23, result.stderr
     receipt = json.loads(result.stdout)
-    storage = DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+    storage = DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
     try:
         status = storage.imports.catalog_status(receipt["task"])
         assert status["operation_id"] == receipt["operation_id"]
@@ -351,7 +351,7 @@ def test_development_database_is_rejected(tmp_path, revision, wal):
         conn.execute("INSERT INTO assets VALUES ('old', ?)", (str(original),))
         conn.commit()
         with pytest.raises(StorageError) as rejected:
-            StorageRuntime.initialize(root, {})
+            AstroPhotoRuntime.initialize(root, {})
         assert rejected.value.code == "DEV_SCHEMA_RESET_REQUIRED"
         assert rejected.value.details["schema"] == revision
         assert "new Data Root" in str(rejected.value)

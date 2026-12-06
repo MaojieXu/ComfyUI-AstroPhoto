@@ -1,5 +1,5 @@
 import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
-import { confirmAction } from '../library/components/useMutation';
+import { confirmAction } from '../../host/dialog';
 
 type Translate = (key: string, values: Record<string, string | number>) => string;
 type Impact = {

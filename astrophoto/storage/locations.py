@@ -222,9 +222,11 @@ class WorkspaceRegistry:
         if cache:
             allowed = self.root / DEFAULT_CACHE
         elif exclude:
-            local = self.root / "storage" / "Local"
-            if target == local and any(row.id == exclude and Path(row.root_path) == local for row in self.list()):
-                allowed = local
+            recorded = next((row for row in self.list() if row.id == exclude), None)
+            if recorded is not None and target == canonicalize_root(recorded.root_path):
+                # Re-checking a registered location must not conflict with the Data Root
+                # that already owns it.
+                allowed = target
         validate_no_overlap(target, reserved, self.root, allowed)
         if not target.parent.is_dir():
             raise StorageError("STORAGE_PATH_UNWRITABLE", "Target parent must exist")

@@ -8,7 +8,7 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
     import importlib
 
     package = "astrophoto_extension_test.astrophoto"
-    runtime_type = importlib.import_module(package + ".storage.runtime").StorageRuntime
+    runtime_type = importlib.import_module(package + ".app").AstroPhotoRuntime
     models = importlib.import_module(package + ".database.models")
     catalog = importlib.import_module(package + ".database.catalog_models")
     errors = importlib.import_module(package + ".core.errors")

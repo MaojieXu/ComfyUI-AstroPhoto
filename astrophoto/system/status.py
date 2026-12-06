@@ -10,7 +10,6 @@ logger = logging.getLogger(__name__)
 def capabilities(*, node_registered: bool, routes_registered: bool, trusted_local: bool = False) -> dict:
     result = {
         "status_api": {"available": routes_registered, "reason": None if routes_registered else "not_registered"},
-        "drawing_node": {"available": node_registered, "reason": None if node_registered else "not_registered"},
         "canvas_bridge": {"available": routes_registered and trusted_local,
                           "reason": "not_registered" if not routes_registered else
                           None if trusted_local else "local_storage_disabled"},
@@ -63,6 +62,7 @@ def status_payload(runtime) -> dict:
     healthy = snapshot["status"] in {"not_open", "opening"} or active["database"]["available"]
     # The public endpoint reports availability. Authorized callers can obtain detail from /storage.
     snapshot = {**snapshot, "notices": [], "notice_error": None}
+    snapshot.pop("reset", None)
     if snapshot.get("error") is not None:
         code = snapshot["error"]["code"]
         snapshot["error"] = {"code": code, "message": code}

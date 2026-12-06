@@ -4,8 +4,8 @@ import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 
-from astrophoto_mcp.clients.equipment import EquipmentHTTP
-from astrophoto_mcp.clients.catalog import CatalogHTTP
+from astrophoto_mcp.api.equipment.client import EquipmentAPI
+from astrophoto_mcp.api.library.client import LibraryAPI
 
 
 def test_explicit_instance_header_prevents_read_or_delete_on_replacement():
@@ -19,8 +19,8 @@ def test_explicit_instance_header_prevents_read_or_delete_on_replacement():
 
     async def run():
         transport = httpx.MockTransport(respond)
-        library = CatalogHTTP('http://127.0.0.1:8188', transport)
-        equipment = EquipmentHTTP('http://127.0.0.1:8188', transport)
+        library = LibraryAPI('http://127.0.0.1:8188', transport)
+        equipment = EquipmentAPI('http://127.0.0.1:8188', transport)
         with pytest.raises(ToolError, match='TARGET_INSTANCE_MISMATCH'):
             await library.catalog_request('DELETE', 'image_result/asset', expected_instance='old-instance')
         with pytest.raises(ToolError, match='TARGET_INSTANCE_MISMATCH'):
@@ -38,6 +38,6 @@ def test_explicit_instance_header_prevents_read_or_delete_on_replacement():
 
 def test_catalog_empty_cursor_is_invalid_response():
     transport = httpx.MockTransport(lambda _request: httpx.Response(200, json={'items': [], 'next': ''}))
-    api = CatalogHTTP('http://127.0.0.1:8188', transport)
+    api = LibraryAPI('http://127.0.0.1:8188', transport)
     with pytest.raises(ToolError, match='INVALID_RESPONSE'):
         asyncio.run(api.catalog_request('GET', 'assets', page=True))

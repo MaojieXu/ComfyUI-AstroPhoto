@@ -9,7 +9,7 @@ import { initializeFrontend } from '../../src/main';
 import { Sidebar } from '../../src/features/sidebar/Sidebar';
 import { createFrontendI18n } from '../../src/i18n';
 import { app, tabs } from '../host';
-import { status as readyStatus } from '../host/fixtures';
+import { status as readyStatus, storageStatus } from '../host/fixtures';
 
 // Supplement to CASE-08/10: the public entry must assemble bundles instead of
 // owning them. The empty-bundle path and a second (non-Siril) bundle are the
@@ -38,9 +38,11 @@ function status(software: { available: boolean; reason: string | null }) {
 }
 function serve(capabilities: { available: boolean; reason: string | null }) {
   const snapshot = status(capabilities);
+  const lifecycle = { ...storageStatus('ready'), step: null, next_retry_at: null, notices: [], error: null, notice_error: null };
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === `${api}/status`) return Response.json(snapshot);
     if (path === `${api}/storage`) return Response.json(storage);
+    if (path === `${api}/storage/lifecycle`) return Response.json(lifecycle);
     return Response.json({ error: { code: 'UNEXPECTED_PATH' } }, 404);
   });
 }
@@ -84,7 +86,7 @@ test('08-A: the public entry registers the shared extensions once and delegates 
   initializeFrontend(app as unknown as ComfyApp, [demo]);
 
   const extensions = app.registerExtension.mock.calls.map(([entry]) => entry.name);
-  expect(extensions).toEqual(['vue-basic', 'AstroPhoto.ScientificNodes', 'AstroPhoto.Sidebar']);
+  expect(extensions).toEqual(['AstroPhoto.ScientificNodes', 'AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar']);
   expect(registerNodes).toHaveBeenCalledTimes(1);
   expect(registerNodes).toHaveBeenCalledWith(app, [demo]);
   expect(requested()).toEqual([]);

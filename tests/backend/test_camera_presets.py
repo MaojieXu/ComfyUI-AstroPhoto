@@ -6,12 +6,12 @@ import pytest
 from astrophoto.core.errors import StorageError
 from astrophoto.equipment.devices import presets
 from astrophoto.equipment.devices.schemas import CaptureFields, CreateDevice, PatchDevice
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.fixture
 def runtime(tmp_path):
-    result = StorageRuntime.initialize(tmp_path / "data", {})
+    result = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     yield result
     result.close()
 

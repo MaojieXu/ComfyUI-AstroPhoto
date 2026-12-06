@@ -2,15 +2,20 @@
 
 from sqlalchemy import delete, select
 
+from ...core.clock import utc_now
 from ...database.library_models import AssetAttributes, FormalOutput, LibraryRecord
 from ...database.models import Asset, AssetLocation
-from ..catalog.writes import register_output_image, remove_file_catalog, remove_master_bindings, touch_dates
+from ..catalog.writes import (
+    register_output_image, remove_file_catalog, remove_master_bindings, touch_assets, touch_dates,
+)
 from ..projects.writes import unlink_resources
 from .queries import NODE_RESULT_INTAKE
 
 
 def insert_asset(session, asset_id, name, size_bytes, mtime_ns):
-    record = Asset(id=asset_id, name=name, size_bytes=size_bytes, mtime_ns=mtime_ns)
+    stamp = utc_now()
+    record = Asset(id=asset_id, name=name, size_bytes=size_bytes, mtime_ns=mtime_ns,
+                   created_at_utc=stamp, updated_at_utc=stamp)
     session.add(record)
     session.flush()
     return record
@@ -30,13 +35,17 @@ def set_attributes(session, asset_id, row, values, *, reclassified_image=None):
     else:
         row.attributes = values
         row.revision += 1
+    touched = [asset_id]
     if reclassified_image is not None:
         reclassified_image.revision += 1
         touch_dates(session, reclassified_image.id)
+        touched.append(reclassified_image.id)
+    touch_assets(session, touched)
     session.flush()
 
 
 def detach_equipment(session, equipment_id):
+    touched = []
     for row in session.scalars(select(AssetAttributes)):
         changes = {}
         if row.attributes.get("camera_id") == equipment_id:
@@ -47,6 +56,8 @@ def detach_equipment(session, equipment_id):
         if changes:
             row.attributes = {**row.attributes, **changes}
             row.revision += 1
+            touched.append(row.asset_id)
+    touch_assets(session, touched)
 
 
 def remove_assets(session, record_ids, removed_collection_id=None):

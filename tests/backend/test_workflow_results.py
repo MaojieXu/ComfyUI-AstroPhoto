@@ -7,7 +7,7 @@ from astropy.io import fits
 
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.manager import fingerprint, source_stat
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 from astrophoto.workflow.results import FormalResult, begin_prompt, collect_formal_result, end_prompt, publish_formal_result
 
 
@@ -31,7 +31,7 @@ def _formal_version(storage):
 
 
 def test_same_prompt_copies_one_managed_result_and_releases_retired_cache(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "data", {}, recover_cache=False)
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, recover_cache=False)
     prompt = str(uuid4())
     begin_prompt(prompt)
     try:
@@ -59,7 +59,7 @@ def test_same_prompt_copies_one_managed_result_and_releases_retired_cache(tmp_pa
 
 
 def test_modified_file_is_rejected_before_collecting(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "data", {}, recover_cache=False)
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, recover_cache=False)
     lifecycle = str(uuid4())
     begin_prompt(lifecycle)
     try:

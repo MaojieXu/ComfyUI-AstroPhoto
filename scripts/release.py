@@ -73,7 +73,7 @@ def registry_files(root: Path = ROOT) -> list[str]:
 def check_registry(path: Path, version: str) -> list[str]:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        required = {"__init__.py", "nodes/__init__.py", "nodes/ComfyUIFEExampleVueBasic.py",
+        required = {"__init__.py", "nodes/__init__.py",
                     "astrophoto/host/bootstrap.py", "astrophoto/api/routes.py", "astrophoto/system/status.py",
                      "astrophoto/core/config.py", "astrophoto/core/paths.py", "astrophoto/core/errors.py",
                     "astrophoto/database/manager.py", "astrophoto/database/models.py",

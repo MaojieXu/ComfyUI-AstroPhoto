@@ -212,16 +212,7 @@ export const Inspector = defineComponent(
                                 aria-label={t('nodePreview.close')}
                                 onClick={onClose}
                             >
-                                <svg
-                                    width="16"
-                                    height="16"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    aria-hidden="true"
-                                >
-                                    <path d="m6 6 12 12M18 6 6 18" />
-                                </svg>
+                                <i class="icon-[lucide--x] size-4" aria-hidden="true" />
                             </button>
                             </Button>
                         </header>
@@ -259,7 +250,7 @@ export const Inspector = defineComponent(
                                                 {...{ type: 'button', title: props.refreshLabel ?? t('actions.refresh'), onClick: onRefresh }}
                                                 aria-label={props.refreshLabel ?? t('actions.refresh')}
                                             >
-                                                <span aria-hidden="true">↻</span>
+                                                <i class="icon-[lucide--refresh-cw] size-4" aria-hidden="true" />
                                                 {props.refreshLabel}
                                             </Button>
                                         )}

@@ -1,6 +1,4 @@
 import { createI18n } from 'vue-i18n';
-import enWidget from '../../../locales/en/main.json';
-import zhWidget from '../../../locales/zh/main.json';
 import enSidebar from './locales/en/sidebar.json';
 import zhSidebar from './locales/zh/sidebar.json';
 import enAssets from './locales/en/assets.json';
@@ -19,8 +17,8 @@ export function createFrontendI18n(bundles: readonly FrontendBundle[] = []) {
     locale: 'en',
     fallbackLocale: 'en',
     messages: {
-      en: Object.assign({}, enWidget, enSidebar, enAssets, enMcp, ...bundles.map(bundle => bundle.messages.en)),
-      zh: Object.assign({}, zhWidget, zhSidebar, zhAssets, zhMcp, ...bundles.map(bundle => bundle.messages.zh)),
+      en: Object.assign({}, enSidebar, enAssets, enMcp, ...bundles.map(bundle => bundle.messages.en)),
+      zh: Object.assign({}, zhSidebar, zhAssets, zhMcp, ...bundles.map(bundle => bundle.messages.zh)),
     },
   });
 }

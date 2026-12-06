@@ -11,13 +11,13 @@ from astrophoto.core.errors import StorageError
 from astrophoto.database.manager import DatabaseManager
 from astrophoto.storage.initializer import DATABASE_FILE, DATABASE_RECOVERY_GUARD
 from astrophoto.storage.lifecycle import StorageLifecycle, open_storage_resources
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.fixture
 def library(tmp_path):
     root = tmp_path / "library"
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     backup = tmp_path / "original.db"
     storage.db.backup(backup)
     storage.close()
@@ -107,7 +107,7 @@ def test_initialized_library_preserves_user_config_copies(library):
     for copy in copies:
         copy.write_bytes(b"manual working copy")
 
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     storage.close()
     assert [copy.read_bytes() for copy in copies] == [b"manual working copy"] * len(copies)
 
@@ -121,7 +121,7 @@ def test_restore_original_database_preserves_source_and_reopens(library):
     target.unlink()
     recover_database(root, source)
     assert source.read_bytes() == original
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     try:
         assert storage.db.health(instance_id=storage.workspaces.instance_id)["assets"] == "ready"
     finally:
@@ -150,7 +150,7 @@ def test_restore_rejects_invalid_or_foreign_database_without_publishing(library,
     if kind == "invalid":
         source.write_bytes(b"not a sqlite database")
     else:
-        other = StorageRuntime.initialize(tmp_path / "other", {})
+        other = AstroPhotoRuntime.initialize(tmp_path / "other", {})
         try:
             other.db.backup(source)
         finally:
@@ -170,7 +170,7 @@ def test_restore_validates_non_default_external_workspace(library, tmp_path, ext
     external = tmp_path / "external"
     alternate = tmp_path / "alternate"
     backup = tmp_path / "external-backup.db"
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     try:
         workspace_id = storage.workspaces.register(str(external), "External")["id"]
         assert workspace_id != storage.initial_workspace_id
@@ -189,7 +189,7 @@ def test_restore_validates_non_default_external_workspace(library, tmp_path, ext
     original = backup.read_bytes()
     if external_state == "offline":
         recover_database(root, backup)
-        reopened = StorageRuntime.initialize(root, {})
+        reopened = AstroPhotoRuntime.initialize(root, {})
         try:
             location = reopened.workspaces.get(workspace_id)
             assert location.root_path == str(external)
@@ -208,7 +208,7 @@ def test_restore_validates_non_default_external_workspace(library, tmp_path, ext
 def test_restore_rejects_backup_missing_current_default_before_allowing_reselection(library, tmp_path):
     root, old_backup = library
     current_backup = tmp_path / "current.db"
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     try:
         location = storage.workspaces.register(str(tmp_path / "current-default"), "Current default")
         storage.workspaces.update(location["id"], 0, default=True)
@@ -218,13 +218,13 @@ def test_restore_rejects_backup_missing_current_default_before_allowing_reselect
     target = root / DATABASE_FILE
     target.unlink()
     old_contents = old_backup.read_bytes()
-    lifecycle = StorageLifecycle(root, lambda: StorageRuntime.initialize(root, {}))
+    lifecycle = StorageLifecycle(root, lambda: AstroPhotoRuntime.initialize(root, {}))
     try:
         lifecycle.recover_database(str(old_backup))
         failed = lifecycle.wait()
         assert failed["status"] == "waiting_user"
         assert failed["error"]["code"] == "RECOVERY_REQUIRED"
-        assert failed["error"]["details"] == {"workspace_id": location["id"]}
+        assert failed["error"]["details"]["workspace_id"] == location["id"]
         assert not target.exists()
         assert old_backup.read_bytes() == old_contents
 
@@ -244,7 +244,7 @@ def test_restore_can_use_initial_workspace_when_settings_are_missing(library):
     (root / DATABASE_FILE).unlink()
     (root / "config/settings.json").unlink()
     recover_database(root, source)
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     try:
         initial_id = load_manifest(root)["initial_workspace_id"]
         assert load_storage_settings(root)["workspace"]["default_workspace_id"] == initial_id
@@ -289,7 +289,7 @@ def test_restore_accepts_sqlite_vacuum_snapshot_and_enables_wal_only_on_copy(lib
 
     target.unlink()
     recover_database(root, compact)
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     try:
         with storage.db.engine.connect() as database:
             assert database.exec_driver_sql("PRAGMA journal_mode").scalar_one() == "wal"
@@ -359,7 +359,7 @@ def test_restore_detects_sidecar_race_and_preserves_external_files(library, monk
         assert (marker["device"], marker["inode"]) == (identity.st_dev, identity.st_ino)
         snapshot = target.read_bytes()
         with pytest.raises(StorageError) as blocked:
-            StorageRuntime.initialize(root, {})
+            AstroPhotoRuntime.initialize(root, {})
         assert blocked.value.code == "RECOVERY_REQUIRED"
         assert blocked.value.details["path"] == str(guard)
         assert sidecar.read_bytes() == b"external sidecar"
@@ -371,7 +371,7 @@ def test_recovery_keeps_locked_sqlite_source_for_automatic_retry(library, monkey
     root, source = library
     (root / DATABASE_FILE).unlink()
     ready = Event()
-    lifecycle = StorageLifecycle(root, lambda: StorageRuntime.initialize(root, {}), on_ready=lambda _: ready.set())
+    lifecycle = StorageLifecycle(root, lambda: AstroPhotoRuntime.initialize(root, {}), on_ready=lambda _: ready.set())
     lifecycle.RETRY_SECONDS = 0.5
 
     def lock_database(lock):
@@ -455,7 +455,7 @@ def test_interrupted_snapshot_publication_requires_offline_inspection(library, m
     if when == "after":
         assert read_json(guard)["inode"] == target.stat().st_ino
     with pytest.raises(StorageError) as blocked:
-        StorageRuntime.initialize(root, {})
+        AstroPhotoRuntime.initialize(root, {})
     assert blocked.value.code == "RECOVERY_REQUIRED"
     assert blocked.value.details["path"] == str(guard)
     if when == "after":
@@ -468,13 +468,13 @@ def test_creation_notice_survives_reopen_and_acknowledges_only_selected_ids(libr
     from astrophoto.storage.notices import acknowledge_notices, list_notices, record_notice
 
     root, _ = library
-    lifecycle = StorageLifecycle(root, lambda: StorageRuntime.initialize(root, {}))
+    lifecycle = StorageLifecycle(root, lambda: AstroPhotoRuntime.initialize(root, {}))
     lifecycle.open()
     assert lifecycle.wait()["status"] == "ready"
     lifecycle.close()
     before = list_notices(root)
     created = next(notice for notice in before if notice["type"] == "storage_created")
-    storage = StorageRuntime.initialize(root, {})
+    storage = AstroPhotoRuntime.initialize(root, {})
     storage.close()
     assert created in list_notices(root)
     record_notice(root, "settings_restored", {"path": str(root)}, event_id="new-event")

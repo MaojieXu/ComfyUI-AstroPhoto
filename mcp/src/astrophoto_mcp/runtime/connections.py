@@ -11,6 +11,36 @@ class ConnectionRegistry:
     def __init__(self):
         self._lock = RLock()
         self._sessions = {}
+        self._registrations = []
+        self.unassociated_registration = False
+        self._canvas_changes = {}
+        self._recorded_commands = set()
+
+    def register(self, role):
+        with self._lock:
+            if role not in self._registrations:
+                self._registrations.append(role)
+
+    def registration_unassociated(self):
+        with self._lock:
+            self.unassociated_registration = True
+
+    def registrations(self):
+        with self._lock:
+            return list(self._registrations)
+
+    def record_canvas_change(self, session, target, command, sid):
+        with self._lock:
+            if command in self._recorded_commands:
+                return
+            self._recorded_commands.add(command)
+            role = self._sessions.get(sid, {}).get('role') if sid else None
+            self._canvas_changes[(session, target)] = role
+
+    def canvas_changes(self):
+        with self._lock:
+            return [{'session_id': session, 'target_id': target, 'role': role}
+                    for (session, target), role in self._canvas_changes.items()]
 
     def opened(self, session_id):
         with self._lock:

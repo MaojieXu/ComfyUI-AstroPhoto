@@ -95,7 +95,7 @@ def http_inventory():
 async def schemas():
     modes = {'local': 'http://127.0.0.1:8188'}
     definitions = {}
-    for source in sorted((ROOT / 'mcp/src/astrophoto_mcp/tools').glob('*.py')):
+    for source in sorted((ROOT / 'mcp/src/astrophoto_mcp/tools').rglob('*.py')):
         for node in ast.walk(ast.parse(source.read_text(encoding='utf-8'))):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 definitions[node.name] = {'source': source.relative_to(ROOT).as_posix(), 'source_line': node.lineno}

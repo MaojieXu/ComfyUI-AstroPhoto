@@ -7,15 +7,16 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic.json_schema import PydanticJsonSchemaWarning
 
-from astrophoto_mcp.clients.equipment import resolve
-from astrophoto_mcp.tools.equipment import register_equipment_tools, register_equipment_write_tools
+from astrophoto_mcp.api.equipment.client import resolve
+from astrophoto_mcp.tools.equipment import register_equipment
+from astrophoto_mcp.tools.equipment_groups import register_equipment_groups
 
 
 @pytest.fixture(autouse=True)
 def bind_fake_target(monkeypatch):
     async def target(_api):
         return ['http://127.0.0.1:8188', 'instance-1']
-    monkeypatch.setattr('astrophoto_mcp.tools.equipment.target_binding', target)
+    monkeypatch.setattr('astrophoto_mcp.api.status.target_binding', target)
 
 
 class FakeAPI:
@@ -82,7 +83,9 @@ def test_equipment_update_pins_backend_write():
             raise ToolError('TARGET_INSTANCE_MISMATCH: changed')
     async def exercise():
         server = FastMCP('test')
-        register_equipment_write_tools(server, SwitchedAPI())
+        api = SwitchedAPI()
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
         async with Client(server) as client:
             result = await client.call_tool('equipment_update', {'name': 'Camera', 'new_name': 'New'}, raise_on_error=False)
             assert result.is_error and 'TARGET_INSTANCE_MISMATCH' in result.content[0].text
@@ -103,7 +106,8 @@ def test_train_creation_submits_member_names_to_the_pinned_host():
     async def exercise():
         api = TrackingAPI()
         server = FastMCP('test')
-        register_equipment_write_tools(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
         async with Client(server) as client:
             await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
         assert api.seen == [('optical-trains', 'instance-1')]
@@ -125,9 +129,9 @@ def test_schema_and_optional_update():
         with warnings.catch_warnings():
             warnings.simplefilter('error', PydanticJsonSchemaWarning)
             server = FastMCP('test')
-            register_equipment_tools(server, api)
-            register_equipment_write_tools(server, api)
-            async with Client(server) as client:
+            register_equipment(server, api)
+            register_equipment_groups(server, api)
+        async with Client(server) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
                 schema = tools['equipment_create'].input_schema
                 assert set(schema['required']) == {'equipment_type', 'name', 'product_name'}
@@ -196,8 +200,10 @@ def test_technical_fields_and_presets_use_pinned_camera():
     async def exercise():
         api = PresetAPI()
         server = FastMCP('test')
-        register_equipment_tools(server, api)
-        register_equipment_write_tools(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
         async with Client(server) as client:
             updated = await client.call_tool('equipment_update', {'name': 'Camera',
                 'technical_fields': {'pixel_size_um': 3.76, 'sensor_model': None}})
@@ -239,8 +245,10 @@ def test_deletion_requires_impact_and_explicit_confirmation(kind, impact_tool, d
     async def exercise():
         api = ImpactAPI()
         server = FastMCP('test')
-        register_equipment_tools(server, api)
-        register_equipment_write_tools(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
         async with Client(server) as client:
             preview = (await client.call_tool(impact_tool, args)).data
             code = preview['confirmation']
@@ -273,8 +281,10 @@ def test_unconfirmed_delete_checks_original_identity_before_reporting():
     async def exercise():
         api = UncertainAPI()
         server = FastMCP('test')
-        register_equipment_tools(server, api)
-        register_equipment_write_tools(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
+        register_equipment(server, api)
+        register_equipment_groups(server, api)
         async with Client(server) as client:
             preview = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
             result = await client.call_tool('equipment_delete', {'name': 'Camera',

@@ -147,7 +147,7 @@ test('03-A the storage page shows only workspace registration and existing quota
   await expect.element(page.getByRole('button', { name: /Move AstroPhoto data|Edit quota|Migrate workspace|Clear cache/ })).not.toBeInTheDocument();
   await expect.element(page.getByRole('heading', { name: 'Cache', exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByText(/clears AstroPhoto Cache on exit/)).not.toBeInTheDocument();
-  await expect.element(page.getByText('C:/old', { exact: false })).not.toBeInTheDocument();
+  await expect.element(page.getByText('C:/old', { exact: false })).toBeVisible();
   await expect.element(page.getByRole('region', { name: 'Storage operation' })).not.toBeInTheDocument();
 });
 
@@ -188,7 +188,7 @@ test('removing the preferred location requires an explicit target and confirmati
   await picker.click();
   await page.getByRole('option', { name: 'Archive · D:/archive' }).click();
   await confirm.click();
-  await expect.element(page.getByRole('alert').getByText('INSUFFICIENT_DISK_SPACE')).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('INSUFFICIENT_DISK_SPACE');
   await expect.element(row.getByText('Local', { exact: true })).toBeVisible();
   await row.getByLabelText(/Actions for/).click();
   await action.click();
@@ -333,7 +333,7 @@ test('03-C a rejected workspace registration keeps the draft and allows another 
   await name.fill('Archive');
   await path.fill('relative');
   await save.click();
-  await expect.element(page.getByRole('alert').getByText('INVALID_STORAGE_PATH', { exact: true })).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('INVALID_STORAGE_PATH');
   await expect.element(name).toHaveValue('Archive');
   await expect.element(path).toHaveValue('relative');
   await path.fill('D:/archive');

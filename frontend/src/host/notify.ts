@@ -1,22 +1,17 @@
+import type { ToastId, ToastOptions } from '@comfyorg/comfyui-frontend-types';
 import { app } from './comfy';
 
-// Coalesce simultaneous render paths reporting the same event.
-const delivered = new Set<string>();
+export type NotifyKind = 'success' | 'info' | 'warning' | 'error';
 
-// Use the host notification API; callers provide contextual feedback if unavailable.
-export function notifyHost(kind: 'success' | 'error' | 'warning' | 'info', message: string): boolean {
-  try {
-    const toast = app.extensionManager?.toast;
-    if (!toast) return false;
-    const key = kind + ':' + message;
-    if (delivered.has(key)) return true;
-    const remember = () => { delivered.add(key); queueMicrotask(() => delivered.delete(key)); };
-    const send = toast[kind];
-    if (typeof send === 'function') {
-      send.call(toast, message, { duration: kind === 'error' ? 8000 : 4000, closable: true });
-      remember();
-      return true;
-    }
-  } catch { /* Keep the contextual fallback when the host notification is unavailable. */ }
-  return false;
+/** Host notification. Callers own business deduplication; the host owns delivery. */
+export function notifyHost(kind: NotifyKind, title: string, options: ToastOptions = {}): ToastId {
+  return app.extensionManager.toast[kind](title, {
+    duration: kind === 'error' ? 8000 : 4000,
+    closable: true,
+    ...options,
+  });
+}
+
+export function dismissNotification(id: ToastId | undefined) {
+  if (id !== undefined) app.extensionManager.toast.dismiss(id);
 }

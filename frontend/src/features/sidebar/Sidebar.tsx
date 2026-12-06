@@ -9,16 +9,13 @@ import { NodeCatalogView } from '../nodes/NodeCatalogView';
 import AssetsPanel from '../assets/AssetsPanel.vue';
 import type { FrontendBundle } from '../../bundles/types';
 import { SettingsPage } from './SettingsPage';
-import { useResource } from '../../shared/useResource';
-import { fetchStatus, openPanelStorage, fetchStorageLifecycle, recoverDatabase, acknowledgeNotices, type StorageLifecycle } from '../../api/status';
-import { nativePicker } from '../storage/nativePicker';
-import { displayError } from '../../api/client';
-import { fetchStorage } from '../../api/storage';
-import type { EquipmentSession } from '../library/pages/EquipmentPage';
+import { useStorageLifecycle } from '../storage/useStorageLifecycle';
+import type { EquipmentSession } from '../equipment/pages/EquipmentPage';
 import type { ModuleId } from './moduleRegistry';
 import TaskPanel from '../tasks/TaskPanel.vue';
 import { canvasBridgeStatus } from '../../host/canvasBridge';
 import { McpIndicator } from './McpIndicator';
+import type { McpStatus } from '../../api/mcp';
 import { useStatusPopover } from '../../shared/useStatusPopover';
 const views = ['nodes', 'assets', 'settings'] as const;
 type View = (typeof views)[number];
@@ -27,52 +24,11 @@ type Props = { equipmentSession: EquipmentSession; bundles: readonly FrontendBun
 export const Sidebar = defineComponent(
     (props: Props) => {
         const { t } = useI18n();
-        const lifecycle = shallowRef<StorageLifecycle | null>(null);
-        const lifecycleError = shallowRef<unknown>(null);
-        const recoveryBusy = shallowRef(false);
-        const actionError = shallowRef<unknown>(null);
-        let pollTimer: ReturnType<typeof setTimeout> | undefined;
-        let lifecycleController: AbortController | undefined;
-        let lifecycleDisposed = false;
-        async function pollLifecycle(start = false) {
-            lifecycleController?.abort();
-            const controller = lifecycleController = new AbortController();
-            if (pollTimer) clearTimeout(pollTimer);
-            try {
-                let state = await fetchStorageLifecycle(controller.signal);
-                if (state.lifecycle_status === 'not_open' ||
-                    (start && ['waiting_retry', 'waiting_user'].includes(state.lifecycle_status))) {
-                    await openPanelStorage(controller.signal);
-                    state = await fetchStorageLifecycle(controller.signal);
-                }
-                if (!controller.signal.aborted) { lifecycle.value = state; lifecycleError.value = null; }
-            } catch (error) {
-                if (!controller.signal.aborted) lifecycleError.value = error;
-            } finally {
-                if (!controller.signal.aborted && !lifecycleDisposed) pollTimer = setTimeout(() => { void pollLifecycle(); }, 1000);
-            }
-        }
-        void pollLifecycle(true);
-        onScopeDispose(() => { lifecycleDisposed = true; lifecycleController?.abort(); if (pollTimer) clearTimeout(pollTimer); });
-        async function chooseDatabase() {
-            if (recoveryBusy.value) return;
-            recoveryBusy.value = true;
-            actionError.value = null;
-            try {
-                const picked = await nativePicker('file');
-                if (picked.status === 'selected' && picked.path) { await recoverDatabase(picked.path); await pollLifecycle(); }
-                else if (picked.status !== 'cancelled') actionError.value = t('storageLifecycle.pickerUnavailable');
-            } catch (error) { actionError.value = error; }
-            finally { recoveryBusy.value = false; }
-        }
-        async function confirmNotices() {
-            const ids = lifecycle.value?.notices?.map(notice => notice.id) ?? [];
-            if (!ids.length) return;
-            try { await acknowledgeNotices(ids); await pollLifecycle(); }
-            catch (error) { actionError.value = error; }
-        }
+        const storageLifecycle = useStorageLifecycle();
         const selected = shallowRef<View>(props.equipmentSession.current ? 'settings' : 'assets');
         const canvasDetails = useStatusPopover();
+        const agentDetails = useStatusPopover();
+        const mcpStatus = shallowRef<McpStatus | null>(null);
         const equipmentGuard = shallowRef<(() => Promise<boolean>) | null>(null);
         let confirmationPending = false;
         let disposed = false;
@@ -93,25 +49,7 @@ export const Sidebar = defineComponent(
             );
         });
         const refreshNodes = shallowRef<() => void>();
-        const refreshSettings = shallowRef<() => void>();
-        const SettingsView = defineComponent(() => {
-            const { resource: status, refresh: refreshStatus } = useResource(fetchStatus, true);
-            const { resource: storage, refresh: refreshStorage } = useResource(fetchStorage, true);
-            refreshSettings.value = () => { refreshStatus(); refreshStorage(); };
-            return () => (
-                <SettingsPage
-                    equipmentGuard={equipmentGuard}
-                    equipmentSession={props.equipmentSession}
-                    bundles={props.bundles}
-                    status={status.value}
-                    refresh={refreshStatus}
-                    storage={storage.value}
-                    refreshStorage={refreshStorage}
-                    selectedModule={settingsModule.value}
-                    selectModule={(id) => { settingsModule.value = id; }}
-                />
-            );
-        });
+        const settingsRefresh = shallowRef(0);
         async function select(view: View, module: ModuleId | null = null, preserveAssets = false) {
             const previous = selected.value;
             if (confirmationPending) return;
@@ -131,7 +69,7 @@ export const Sidebar = defineComponent(
                 }
                 if (view === 'assets') assetsVisited.value = true;
                 if (view === 'settings') {
-                    if (settingsVisited.value && previous !== 'settings') refreshSettings.value?.();
+                    if (settingsVisited.value && previous !== 'settings') settingsRefresh.value += 1;
                     settingsVisited.value = true;
                     settingsModule.value = module;
                 }
@@ -142,6 +80,7 @@ export const Sidebar = defineComponent(
         }
         return () => {
             const active = selected.value;
+            const storageReady = storageLifecycle.phase.value === 'ready';
             const refreshLabel = t('actions.refresh');
             return (
                 <>
@@ -149,15 +88,13 @@ export const Sidebar = defineComponent(
                         <div class="ap-sidebar-heading">
                             <strong>{t('nav.title')}</strong>
                         </div>
-                            <McpIndicator storageStatus={lifecycle.value?.lifecycle_status ?? ''} />
+                            <McpIndicator onStatus={(status: McpStatus | null) => { mcpStatus.value = status; }} />
                             <div class="ap-agent-canvas-status">
-                                <span class="ap-canvas-summary" role="status">{!canvasBridgeStatus.value.connected
-                                    ? t('canvasBridge.disconnected')
-                                    : !canvasBridgeStatus.value.scope ? t('canvasBridge.unavailable') : ''}</span>
                                 <PopoverRoot open={canvasDetails.open.value} onUpdate:open={canvasDetails.setOpen}>
                                     <PopoverTrigger asChild>
-                                      <Button class="ap-native-button ap-canvas-details" {...{ type: 'button', title: t('canvasBridge.details'), onPointerenter: canvasDetails.enter, onPointerleave: canvasDetails.leave, onFocus: canvasDetails.focus, onBlur: canvasDetails.blur, onClick: canvasDetails.click }} variant="muted-textonly" size="icon" aria-label={t('canvasBridge.details')}>
-                                        <i class="icon-[lucide--info]" aria-hidden="true" />
+                                      <Button class="ap-native-button ap-status-trigger ap-canvas-details" {...{ type: 'button', title: t('canvasBridge.details'), onPointerenter: canvasDetails.enter, onPointerleave: canvasDetails.leave, onFocus: canvasDetails.focus, onBlur: canvasDetails.blur, onClick: canvasDetails.click }} variant="muted-textonly" size="sm" aria-label={t('canvasBridge.details') + ': ' + t(!canvasBridgeStatus.value.connected ? 'canvasBridge.disconnected' : canvasBridgeStatus.value.scope ? 'canvasBridge.connected' : 'canvasBridge.unavailable')}>
+                                        <span>{t('canvasBridge.label')}</span>
+                                        <span class={['ap-mcp-dot', canvasBridgeStatus.value.connected && canvasBridgeStatus.value.scope ? 'ap-mcp-dot-ready' : 'ap-status-dot-inactive']} aria-hidden="true" />
                                       </Button>
                                     </PopoverTrigger>
                                     <PopoverContent class="ap-canvas-details-panel" align="end" sideOffset={4} onOpenAutoFocus={(event: Event) => event.preventDefault()}
@@ -179,9 +116,28 @@ export const Sidebar = defineComponent(
                                     </PopoverContent>
                                 </PopoverRoot>
                             </div>
+                            <PopoverRoot open={agentDetails.open.value} onUpdate:open={agentDetails.setOpen}>
+                                <PopoverTrigger asChild>
+                                  <Button class="ap-native-button ap-status-trigger" {...{ type: 'button', onPointerenter: agentDetails.enter, onPointerleave: agentDetails.leave, onFocus: agentDetails.focus, onBlur: agentDetails.blur, onClick: agentDetails.click }} variant="muted-textonly" size="sm" aria-label={t('mcp.agentDetails') + ': ' + t(!mcpStatus.value || mcpStatus.value.status !== 'running' ? 'mcp.unknown' : mcpStatus.value.registrations.length ? 'mcp.registered' : mcpStatus.value.unassociated_registration ? 'mcp.unknown' : 'mcp.notRegistered')}>
+                                    <span>Agent</span>
+                                    <span class={['ap-mcp-dot', !mcpStatus.value || mcpStatus.value.status !== 'running' ? 'ap-mcp-dot-unknown' : mcpStatus.value.registrations.length ? 'ap-mcp-dot-ready' : mcpStatus.value.unassociated_registration ? 'ap-mcp-dot-unknown' : 'ap-status-dot-inactive']} aria-hidden="true" />
+                                  </Button>
+                                </PopoverTrigger>
+                                <PopoverContent class="ap-canvas-details-panel" align="end" sideOffset={4} onOpenAutoFocus={(event: Event) => event.preventDefault()} onEscapeKeyDown={agentDetails.escape} onCloseAutoFocus={(event: Event) => agentDetails.closeAutoFocus(event, '.ap-canvas-details-panel')}>
+                                  <div onPointerenter={agentDetails.enter} onPointerleave={agentDetails.leave} onFocusin={agentDetails.focusIn} onFocusout={agentDetails.blur}>
+                                    {mcpStatus.value?.unassociated_registration && !mcpStatus.value.registrations.length && <div>{t('mcp.registrationUnknown')}</div>}
+                                    <div>{t('mcp.lastAgent')}</div>
+                                    <div>{(() => {
+                                        const canvas = canvasBridgeStatus.value;
+                                        const change = mcpStatus.value?.canvas_changes.find(item => item.session_id === canvas.sessionId && item.target_id === canvas.targetId);
+                                        return change ? change.role || t('mcp.unknownAgent') : t('mcp.noAgentAction');
+                                    })()}</div>
+                                  </div>
+                                </PopoverContent>
+                            </PopoverRoot>
                             <Button
                                 class="ap-native-button ap-refresh-button"
-                                {...{ type: 'button', title: refreshLabel, onClick: () => { canvasDetails.setOpen(false); if (lifecycle.value?.lifecycle_status !== 'ready') void pollLifecycle(true); else { refreshNodes.value?.(); assetsPanel.value?.refresh(); refreshSettings.value?.(); } } }}
+                                {...{ type: 'button', title: refreshLabel, onClick: () => { canvasDetails.setOpen(false); if (storageLifecycle.phase.value !== 'ready') void storageLifecycle.refresh(true); else { refreshNodes.value?.(); assetsPanel.value?.refresh(); settingsRefresh.value += 1; } } }}
                                 variant="muted-textonly"
                                 size="icon"
                                 aria-label={refreshLabel}
@@ -200,32 +156,7 @@ export const Sidebar = defineComponent(
                             ))}
                         </TabList>
                     </div>
-                    {actionError.value && <p role="alert">{typeof actionError.value === 'string' ? actionError.value : t('errors.' + displayError(actionError.value).code, t('errors.unknown'))}</p>}
-                    {lifecycleError.value && <p role="alert">{t(lifecycle.value ? 'storageLifecycle.stale' : 'storageLifecycle.error')} · {displayError(lifecycleError.value).code}</p>}
-                    {lifecycle.value?.notice_error && <p role="alert">{t('storageLifecycle.noticeError')} · <code>{lifecycle.value.notice_error.code}</code>{lifecycle.value.notice_error.diagnostic_id && ' · ' + lifecycle.value.notice_error.diagnostic_id}</p>}
-                    {lifecycle.value?.notices?.length ? <div role="status" class="ap-scroll">
-                        <strong>{t('storageLifecycle.notices')}</strong>
-                        {lifecycle.value.notices.map(notice => <p key={notice.id}>
-                            {t(notice.type === 'created' || notice.type === 'storage_created' ? 'storageLifecycle.created' : 'storageLifecycle.recovered')}
-                            {' · '}{String(notice.details?.path ?? lifecycle.value?.data_root.path ?? '')}
-                            {Array.isArray(notice.details?.defaults) && ' · ' + notice.details.defaults.join(', ')}
-                        </p>)}
-                        <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: confirmNotices }}>{t('storageLifecycle.acknowledge')}</Button>
-                    </div> : null}
-                    {lifecycle.value?.lifecycle_status !== 'ready' && <div class="ap-scroll" role="status">
-                        <p>{t('storageLifecycle.' + (lifecycle.value?.step ?? lifecycle.value?.lifecycle_status ?? 'opening'), t('storageLifecycle.opening'))}</p>
-                        {(lifecycle.value?.lifecycle_status === 'waiting_retry' || lifecycle.value?.lifecycle_status === 'waiting_user') && <p>{t('storageLifecycle.' + lifecycle.value.lifecycle_status)}</p>}
-                        {lifecycle.value?.error && <p role="alert">{t('storage.errors.' + lifecycle.value.error.code, t('errors.' + lifecycle.value.error.code, t('errors.unknown')))} · <code>{lifecycle.value.error.code}</code></p>}
-                        {lifecycle.value?.error?.diagnostic_id && <p>{t('storageLifecycle.diagnostic')}: {lifecycle.value.error.diagnostic_id}</p>}
-                        {lifecycle.value?.next_retry_at && <p>{t('storageLifecycle.nextRetry')}: {new Date(lifecycle.value.next_retry_at).toLocaleTimeString()}</p>}
-                        {typeof lifecycle.value?.error?.details?.path === 'string' && <p>{lifecycle.value.error.details.path}</p>}
-                        {lifecycle.value?.data_root.path && <p>{t('storageLifecycle.location')}: {lifecycle.value.data_root.path}</p>}
-                        {selected.value === 'settings' && <div>
-                            <h2>{t('storageLifecycle.recovery')}</h2>
-                            <Button class="ap-native-button" variant="secondary" size="md" disabled={recoveryBusy.value} {...{ type: 'button', onClick: chooseDatabase }}>{t('storageLifecycle.choose')}</Button>
-                        </div>}
-                    </div>}
-                    {lifecycle.value?.lifecycle_status === 'ready' && views.map((view) => (
+                    {views.map((view) => (
                         <section
                             key={view}
                             id={`ap-panel-${view}`}
@@ -236,14 +167,19 @@ export const Sidebar = defineComponent(
                             {view === 'nodes' ? (
                                 nodesVisited.value && <NodesView />
                             ) : view === 'assets' ? (
-                                assetsVisited.value && <AssetsPanel ref={assetsPanel} active={active === 'assets'}
-                                    openStorage={() => { void select('settings', 'storage'); }} />
+                                storageReady ? assetsVisited.value && <AssetsPanel ref={assetsPanel} active={active === 'assets'}
+                                    openStorage={() => { void select('settings', 'storage'); }} /> :
+                                    <div class="ap-scroll">{t('storageLifecycle.assetsUnavailable')}</div>
                             ) : (
-                                settingsVisited.value && <SettingsView />
+                                settingsVisited.value && <SettingsPage equipmentGuard={equipmentGuard}
+                                    equipmentSession={props.equipmentSession} bundles={props.bundles}
+                                    selectedModule={settingsModule.value} refreshToken={settingsRefresh.value}
+                                    storageLifecycle={storageLifecycle}
+                                    selectModule={(id) => { settingsModule.value = id; }} />
                             )}
                         </section>
                     ))}
-                    {lifecycle.value?.lifecycle_status === 'ready' && <TaskPanel onResume={async (id: string) => {
+                    {storageLifecycle.phase.value === 'ready' && <TaskPanel onResume={async (id: string) => {
                         await select('assets', null, true);
                         await nextTick();
                         if (!disposed && selected.value === 'assets') await assetsPanel.value?.openTaskImport(id);

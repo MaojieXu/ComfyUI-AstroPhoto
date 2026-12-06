@@ -127,10 +127,10 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatc
         plugin.runtime.lifecycle.open()
         await asyncio.to_thread(plugin.runtime.lifecycle.wait)
         plugin.runtime.trusted_local = True
-        drawing, source, folder, collection, extract, collect_result = await plugin.get_node_list()
-        extension.registry["vue-basic"] = drawing
-        assert [node.define_schema().node_id for node in (drawing, source, folder, collection, extract, collect_result)] == [
-            "vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
+        source, folder, collection, extract, collect_result = await plugin.get_node_list()
+        extension.registry["AstroPhotoFileSource"] = source
+        assert [node.define_schema().node_id for node in (source, folder, collection, extract, collect_result)] == [
+            "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
             "AstroPhotoCollectResult",
         ]
         assert source.execute(str(frame)).result == (str(frame),)

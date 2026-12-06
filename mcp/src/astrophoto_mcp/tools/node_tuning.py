@@ -6,8 +6,8 @@ from uuid import UUID
 from fastmcp.tools import ToolResult
 from mcp.types import ImageContent, TextContent
 
+from ..protocol.annotations import READ
 from .canvas import NodeId
-from .workflow import READ
 
 
 def register_node_tools(server, api):

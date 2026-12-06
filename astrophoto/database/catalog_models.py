@@ -3,6 +3,7 @@
 from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, JSON, func
 from sqlalchemy.orm import Mapped, mapped_column
 
+from ..core.clock import utc_now
 from .models import Base
 
 
@@ -14,8 +15,8 @@ class NamedRecord:
 
 
 class Timestamped:
-    created_at_utc: Mapped[str]
-    updated_at_utc: Mapped[str]
+    created_at_utc: Mapped[str] = mapped_column(default=utc_now)
+    updated_at_utc: Mapped[str] = mapped_column(default=utc_now)
 
 
 class CaptureParameters:
@@ -61,12 +62,12 @@ class Subframe(Base):
     frame_index: Mapped[int]
 
 
-class Video(NamedRecord, OpticalBinding, Base):
+class Video(NamedRecord, Timestamped, OpticalBinding, Base):
     __tablename__ = "videos"
     id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
 
 
-class ImageResult(NamedRecord, OpticalBinding, CaptureParameters, Base):
+class ImageResult(NamedRecord, Timestamped, OpticalBinding, CaptureParameters, Base):
     __tablename__ = "image_results"
     camera_id: Mapped[str | None]
     camera_snapshot: Mapped[dict | None] = mapped_column(JSON)

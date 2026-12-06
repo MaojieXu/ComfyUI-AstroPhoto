@@ -6,13 +6,13 @@
 
 `extension/frontend-entry.ts` 装配公共 Vue 前端和 Siril Bundle，宿主注册侧栏并通过 DOM Widget 挂载节点界面；扩展负责移除时释放自己的资源。工作流、画布及宿主设置归 ComfyUI；素材、设备和任务的持久状态归扩展服务，浏览器维护当前交互、草稿和可重建视图。共享资源刷新取消旧请求并避免迟到结果覆盖新状态；项目树按项目管理请求。服务端通知提交后触发刷新，重连时重新读取。详细业务规则见对应领域。
 
-前端 JSON 与文件流共享错误封装；已知 API 错误保留状态、错误码、详情及请求 ID，意外异常记录诊断并显示通用错误。宿主通知用于事件，页面保留字段校验、冲突与重试上下文。节点书签使用宿主设置：合并服务器当前列表并回读，回读失败保留最后确认值并提示结果未知。
+前端 JSON 与文件流共享错误封装；已知 API 错误保留状态、错误码、详情及请求 ID，意外异常记录诊断并显示通用错误。页面级错误和警告使用宿主通知，字段校验仍关联到对应输入。节点书签使用宿主设置：合并服务器当前列表并回读，回读失败保留最后确认值并提示结果未知。
 
-打开 AstroPhoto 侧栏时，前端先查询宿主状态，需要时发起开库。素材、设置和任务页面在开库就绪后请求业务数据。打开失败时，侧栏沿用错误反馈和重试入口，重试先重新查询状态。前端和 MCP 使用同一套扩展业务 API。业务客户端随能力组织，基础请求、系统状态和存储调用位于 `frontend/src/api/`。
+打开 AstroPhoto 侧栏时，前端先查询宿主状态，需要时发起开库。依赖存储的页面在开库就绪后请求业务数据。打开失败时，宿主通知提供诊断详情与恢复入口，设置页提供重建入口；诊断对话在等待用户处理且后端确认数据库可恢复时提供选择原数据库入口。自动重试同一失败不重复提示。生命周期查询在页面隐藏时暂停，重新显示或用户操作时立即刷新；就绪和等待用户处理时采用低频检查。前端和 MCP 使用同一套扩展业务 API。业务客户端随能力组织，基础请求、系统状态和存储调用位于 `frontend/src/api/`。
 
 侧栏顶部的 MCP 与画布状态详情共享展开行为：悬停时显示，鼠标离开入口和详情后关闭；点击入口后保持打开，点击外部或按 Esc 关闭。键盘可聚焦入口和操作详情。二者分别显示各自的状态。
 
-任务列表首次读取失败时显示失败摘要并自动重试；已有列表刷新失败时保留旧结果并提示可能过期。节点目录从宿主 `/object_info` 筛选本扩展，确认属于本扩展的定义或端口无效时保留可识别部分并提示刷新；完整刷新后清除提示，其他扩展不参与该判断。含两位数字前缀的同级分类按编号排序，独立于语言及节点列表排序偏好。
+任务列表首次读取失败时显示失败摘要并自动重试；已有列表刷新失败时保留旧结果并提示可能过期。通知标题说明结果，描述说明原因或下一步；业务状态去重仍按任务操作和状态维护。节点目录从宿主 `/object_info` 筛选本扩展，确认属于本扩展的定义或端口无效时保留可识别部分并提示刷新；完整刷新后清除提示，其他扩展不参与该判断。含两位数字前缀的同级分类按编号排序，独立于语言及节点列表排序偏好。
 
 项目树在进入前端缓存前检查项目身份、必需字段、类型和重复 ID；后端拥有父子关系不变量。目录分页消费者检查游标和重复记录，校准候选还核对绑定引用和比较回执，不把不完整响应当作完整结果。请求序列化在网络调用前进行，序列化异常不能伪装成网络故障。
 
@@ -36,9 +36,9 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 主要操作 | 素材导入与设备新增、编辑、保存使用设计系统 Button 的 primary 变体；设备的取消、归档、删除及快捷新增使用相应 Button 变体与宿主图标。表单提交类型与加载禁用条件由各业务页面维护。 |
 | 展开指示 | [DisclosureChevron](../../frontend/src/shared/DisclosureChevron.tsx) 使用宿主 Lucide chevron-down 图标；具体展开状态和内容保留由页面管理。 |
 | 任务操作 | [任务面板](../../frontend/src/features/tasks/TaskPanel.vue)的清除、重试和继续操作使用设计系统 Button；清除图标使用宿主 Lucide x。 |
-| 错误反馈 | 素材、存储、设备及通用页面错误使用设计系统 Message，业务错误码、详情和重试保留；短字段校验仍关联到具体输入。宿主 toast 用于事件通知。 |
+| 错误反馈 | 页面级错误和警告使用宿主通知。需要处理的错误持续显示，同一失败不因轮询重复出现，恢复后移除。多个节点或控件报告同一种失败时共用一条通知，最后一个报告者清除后才移除。只有重试时在通知上直接提供重试；同时需要诊断时，在宿主详情对话框提供重试。字段校验仍关联到具体输入，任务回执和进度留在对应业务页面。 |
 | 直传恢复 | [DirectImportProgress](../../frontend/src/features/assets/DirectImportProgress.vue)的重新选择、重试、取消和返回使用设计系统 Button，待处理及失败列表使用项目统一折叠控件；保留文件重选和恢复语义。 |
-| 设备表单输入 | [Field](../../frontend/src/features/library/components/equipmentFields.tsx) 的文本、数值及多行字段使用设计系统 Input 和 Textarea，保留必填、范围、长度及错误描述关联。 |
+| 设备表单输入 | [Field](../../frontend/src/features/equipment/components/equipmentFields.tsx) 的文本、数值及多行字段使用设计系统 Input 和 Textarea，保留必填、范围、长度及错误描述关联。 |
 | 素材属性输入 | [AssetAttributes](../../frontend/src/features/assets/AssetAttributes.vue) 的文本与数值字段使用设计系统 Input，保留数值解析及空值处理。 |
 | 素材详情编辑 | [CatalogEditor](../../frontend/src/features/assets/CatalogEditor.vue)的名称与备注使用设计系统 Input 和 Textarea，主帧用途、相机、来源、设备组合及滤镜使用项目单选适配；已绑定但不在当前列表中的相机、来源与设备组合继续显示快照名称或标识。 |
 | 素材恢复与校准 | 素材重定位输入使用设计系统 Input；校准主帧的选择、移除及补绑动作使用 Button，比较结果、失败反馈和保存规则由素材业务管理。 |
@@ -48,6 +48,7 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 来源浏览 | [SourceBrowser](../../frontend/src/features/assets/SourceBrowser.vue)的目录、文件及关闭操作使用设计系统 Button 与宿主 Lucide 图标，路径遍历及选择由业务服务处理。 |
 | 存储位置输入 | 存储位置名称、路径和容量限制使用设计系统 Input，保留原有必填、禁用及容量校验行为。 |
 | 存储位置操作 | 新增、编辑、保存、刷新及操作进度使用设计系统 Button；新增位置使用 Lucide 加减图标。 |
+| 数据目录搬迁 | [DataRootSection](../../frontend/src/features/storage/DataRootSection.vue) 在设置 → 存储中显示当前路径，使用设计系统 Button/Input/Message；预检后展示源/目标、复制量、可用空间和目录外位置，阻断任务逐项列出；开始经宿主确认，搬迁阶段和旧副本由生命周期面板显示。 |
 | 存储状态 | 存储位置与操作阶段使用设计系统 Badge，在线、离线及完成状态的圆点保留业务语义，文字继续表达状态。 |
 | 存储位置编辑 | 每个位置的操作入口使用设计系统 Button 和 PopoverContent；浮层保留保存中阻止关闭、部分保存提示、重试及移除目标流程，并在受限高度内滚动。 |
 | 存储位置排序 | 排序手柄使用设计系统 Button 和宿主 Lucide 图标，保留鼠标拖放与方向键调整。 |
@@ -58,8 +59,7 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 项目素材选择 | 项目中添加已有素材的列表使用设计系统 Checkbox；保留整行选择、已添加项禁用、跨筛选保留选择和最多 100 项的业务规则。 |
 | 项目树菜单 | 项目、文件夹、素材及空白区域操作使用设计系统 Menu 与 usePointMenu，保留右键、键盘触发和 Escape 焦点恢复。 |
 | 项目树行内编辑 | 新建和重命名输入使用设计系统 Input，并保留 Enter、Escape、输入法及失焦保存行为。 |
-| 节点控件 | 先检查原生 Widget。[文件和文件夹来源控件](../../frontend/src/host/fitsSource.tsx)通过 `getCustomWidgets` 和 `addDOMWidget` 挂载 Vue，以项目单选适配、设计系统 Input 和 Button 呈现异步素材及路径，并处理控件尺寸与释放。 |
-| 绘图节点工具栏 | 画笔与清除使用设计系统 Button；色块保留按颜色和选中状态呈现的业务控件，笔刷大小保留带标签的原生范围控件及既有提交时机。 |
+| 节点控件 | 先检查原生 Widget。[文件和文件夹来源控件](../../frontend/src/features/nodes/sources/fitsSource.tsx)通过 `getCustomWidgets` 和 `addDOMWidget` 挂载 Vue，以项目单选适配、设计系统 Input 和 Button 呈现异步素材及路径，并处理控件尺寸与释放。 |
 | Siril 比较参数 | 比较面板的数值、布尔参数和结果收录操作分别使用设计系统 Input、Switch 和 Button；参数边界、单色禁用和画布变更仍由节点业务逻辑管理。 |
 | 图像比较操作 | 比较模式、缩放、重置和关闭使用设计系统 Button，可调整面板使用设计系统 Splitter；非模态比较、图像平移及擦除分割保留业务实现。 |
 | 比较帮助 | 标题及参数帮助使用设计系统 Tooltip 和宿主 Lucide 图标，portal 层级限定在比较面板之上，保留键盘可达和说明文字。 |
@@ -67,7 +67,7 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 节点目录 | 分类和节点行使用设计系统 Tree / TreeItem；书签使用 Button 和目标宿主节点库的空心/实心书签图标。扩展管理分类和搜索展开状态、书签持久化、节点详情及从节点主体到画布的拖放。 |
 | Siril 命令用法 | 节点内的命令用法沿用项目统一的线条箭头折叠控件，命令文本及前置条件由 Siril Bundle 提供。 |
 | 通用选择框 | [ComfyMultiSelect](../../frontend/src/shared/ComfyMultiSelect.tsx) 使用设计系统 MultiSelect。[ComfySingleSelect](../../frontend/src/shared/ComfySingleSelect.tsx) 暂使用 [Frontend 1.59.1 适配版本](../../frontend/src/vendor/comfyui/README.md)：已安装的设计系统单选组件不支持禁用单个选项，而设备历史数据需要此行为。 |
-| 可展开分区 | [DetailAccordion](../../frontend/src/features/library/components/DetailAccordion.tsx)使用 Reka Collapsible，保留内容挂载、默认展开状态及项目统一的线条箭头。 |
+| 可展开分区 | [DetailAccordion](../../frontend/src/shared/DetailAccordion.tsx)使用 Reka Collapsible，保留内容挂载、默认展开状态及项目统一的线条箭头。 |
 
 已确认的项目决定约束用户行为，目标宿主的运行表现、源码和接口确定工程边界。同版本官方资料用于核对，上游 `main` 和 Comfy Design Standards 用于补充设计依据。引用上游时记录版本、提交或访问日期。 [Comfy Design Standards 入口](https://github.com/Comfy-Org/ComfyUI_frontend/blob/main/AGENTS.md#design-standards) · [官方主题说明](https://docs.comfy.org/interface/appearance) · [官方扩展开发文档](https://docs.comfy.org/custom-nodes/js/javascript_overview)
 

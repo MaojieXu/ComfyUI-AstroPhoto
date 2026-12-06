@@ -5,7 +5,7 @@ import pytest
 
 from astrophoto.assets.imports.schemas import ImportPreview
 from astrophoto.core.errors import StorageError
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.mark.parametrize(("exception", "code"), [
@@ -14,7 +14,7 @@ from astrophoto.storage.runtime import StorageRuntime
 def test_import_scan_classifies_source_root_failure(tmp_path, monkeypatch, exception, code):
     root = tmp_path / "captures"
     root.mkdir()
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     scan_plan = storage.imports._selection({"sources": [str(root)], "settings_revision": 0})
 
     def fail(_path):
@@ -39,7 +39,7 @@ def test_import_scan_reports_inaccessible_directory_and_continues_other_sources(
     good.mkdir()
     frame = good / "frame.fit"
     frame.write_bytes(b"data")
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     scan_plan = storage.imports._selection({"sources": [str(root)], "settings_revision": 0})
     scandir = os.scandir
 
@@ -71,7 +71,7 @@ def test_import_scan_reports_rejected_subdirectory_without_treating_it_as_a_file
     blocked = root / "blocked"
     blocked.mkdir(parents=True)
     (root / "frame.fit").write_bytes(b"data")
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     scan_plan = storage.imports._selection({"sources": [str(root)], "settings_revision": 0})
     validate = storage.imports.validate_selected_source_path
 
@@ -100,7 +100,7 @@ def test_import_scan_propagates_internal_storage_errors(tmp_path, monkeypatch, t
     file = root / "frame.fit"
     file.write_bytes(b"data")
     target = file if target_kind == "file" else subdirectory
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     scan_plan = storage.imports._selection({"sources": [str(root)], "settings_revision": 0})
     validate = storage.imports.validate_selected_source_path
 

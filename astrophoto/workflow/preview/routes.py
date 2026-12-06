@@ -16,11 +16,11 @@ def set_preview_settings(storage, call):
     return settings.update_canvas_settings(storage, call.body.expected_revision, call.body.canvas.model_dump())
 
 
-def retire_node_result(storage, call):
+def retire_node_result(storage, call, bundle):
     owner = call.path.owner
-    bundle = storage.processing_bundle
-    if bundle is not None and bundle.previews is not None:
-        bundle.previews.forget_current(owner)
+    previews = bundle.previews if bundle is not None else None
+    if previews is not None:
+        previews.forget_current(owner)
     storage.node_results.retire(owner)
     return {}
 
@@ -39,6 +39,8 @@ def _settings_error(exc, _location):
 def routes(runtime):
     policy = {"group": "workflow_preview", "auth": "storage"}
     declarations = getattr(runtime, "preview_candidates", {})
+    # The host runtime owns the optional bundle; the storage runtime never sees it.
+    bundle = runtime.processing_bundle
     return [
         RouteSpec("GET", "/previews/nodes", partial(candidates.discover, candidates=declarations),
                   response_model=candidates.PreviewNodes, requires_storage=False, **policy),
@@ -48,6 +50,6 @@ def routes(runtime):
         RouteSpec("GET", "/previews/settings", get_preview_settings, response_model=PreviewSettings, **policy),
         RouteSpec("PUT", "/previews/settings", set_preview_settings, body_model=UpdatePreviewSettings,
                   response_model=PreviewSettings, body_required=True, validation_error=_settings_error, **policy),
-        RouteSpec("DELETE", "/node-results/{owner}", retire_node_result, path_model=ResultOwner,
-                  response_model=Empty, **policy),
+        RouteSpec("DELETE", "/node-results/{owner}", partial(retire_node_result, bundle=bundle),
+                  path_model=ResultOwner, response_model=Empty, **policy),
     ]

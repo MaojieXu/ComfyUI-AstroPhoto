@@ -84,7 +84,7 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 | `extension/siril/bundle.py`、`registry.py`、`node.py`、`nodes/` | 装配 Siril 服务，注册 V3 节点并定义科学路径端口。 |
 | `extension/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
 | `astrophoto/assets/fits.py`、`astrophoto/api/scientific.py`、`nodes/scientific.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
-| `extension/siril/frontend/`、`frontend/src/host/fitsSource.tsx` | Bundle 提供软件设置、参数与候选界面；通用来源单独挂载。 |
+| `extension/siril/frontend/`、`frontend/src/features/nodes/sources/fitsSource.tsx` | Bundle 提供软件设置、参数与候选界面；通用来源单独挂载。 |
 | `tests/backend/test_siril.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` | 后端、真实 HTTP、Vue Widget 交互和 ComfyUI 端到端证据。 |
 
 路径端口复用 ComfyUI Backend 0.46.0 V3 的 `io.Custom` 和 `NodeOutput`。宿主将上游输出值直接交给下游，AstroPhoto 为 `IMAGE_PATH` 定义路径校验。UI 复用 Frontend 1.59.6 的 `registerExtension`、`nodeCreated`、`addDOMWidget`、`onWidgetChanged` 和 `fetchApi`，并沿用宿主主题与本地化。生命周期对齐官方 `uploadAudio.ts` 和 `previewAny.ts`。滑动分割的指针和键盘交互适配官方 `VideoCompareSlider.vue`。Siril 执行沿用 AstroPhoto 的受控目录及官方 CLI。

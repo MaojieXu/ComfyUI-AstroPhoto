@@ -25,7 +25,6 @@ export const status = {
   storage_instance_id: storageInstanceId,
 } satisfies AstroStatus & { data_home: string; storage_instance_id: string };
 export const definitions = {
-  'vue-basic': { name: 'vue-basic', display_name: 'Vue Basic', category: 'examples', python_module: 'custom_nodes.ComfyUI_AstroPhoto',
-    input: { required: { custom_vue_component_basic: ['CUSTOM_VUE_COMPONENT_BASIC', {}] } }, output: ['IMAGE'], output_name: ['image'], search_aliases: ['画板'] },
+  AstroPhotoFixture: { name: 'AstroPhotoFixture', display_name: 'Fixture', category: 'AstroPhoto', python_module: 'custom_nodes.ComfyUI_AstroPhoto', input: { required: { source: ['STRING', {}] } }, output: ['IMAGE_PATH'], output_name: ['path'], search_aliases: [] },
   Fake: { name: 'Fake', python_module: 'custom_nodes.other', category: 'AstroPhoto', input: {}, output: [] }
 };

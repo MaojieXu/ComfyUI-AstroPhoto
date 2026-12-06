@@ -5,11 +5,11 @@ from sqlalchemy import delete
 from astrophoto.assets.groups.writes import create_group, link_frame
 from astrophoto.database.catalog_models import Subframe, SubframeCollection
 from astrophoto.database.models import Asset, AssetLocation
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_group_counts_follow_frame_membership_and_storage_location(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         first = runtime.initial_workspace_id
         second = runtime.workspaces.register(tmp_path / "ssd", "Second")["id"]

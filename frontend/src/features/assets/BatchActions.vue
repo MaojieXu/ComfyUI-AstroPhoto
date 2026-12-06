@@ -6,7 +6,7 @@ import Input from '@comfyorg/design-system/input/Input';
 import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import { ApiError, isRecord, requestJson } from '../../api/client';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
-import { confirmAction } from '../library/components/useMutation';
+import { confirmAction, showDetails } from '../../host/dialog';
 import { notifyHost } from '../../host/notify';
 import LibraryError from './LibraryError.vue';
 import { allCatalogRows } from './api';
@@ -31,7 +31,14 @@ const numeric = new Set(['exposure_seconds', 'iso', 'gain', 'offset', 'temperatu
 function report(items: Item[]) {
   const succeeded = items.filter(item => item.status === 'succeeded').length;
   const failed = items.length - succeeded;
-  notifyHost(failed ? 'warning' : 'success', t('assetLibrary.batchReceipt', { succeeded, failed }));
+  const title = t('assetLibrary.batchReceipt', { succeeded, failed });
+  const details = items.filter(item => item.status === 'failed').map(item =>
+    (item.name || props.items.find(row => row.id === item.id)?.name || item.id) + ' · ' +
+    t('assetLibrary.errors.' + item.error?.code, item.error?.code || t('errors.unknown')));
+  notifyHost(failed ? 'warning' : 'success', title, failed ? {
+    duration: Infinity,
+    action: { label: t('storageLifecycle.diagnostics'), onClick: () => showDetails(title, details) },
+  } : undefined);
 }
 const fields = ['notes', 'equipment_train_id', 'filter_id', 'frame_type', 'calibration_state', 'exposure_seconds', 'iso', 'gain', 'offset', 'binning', 'readout_mode', 'temperature_c'];
 function fieldLabel(key: string) {

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui';
 import Button from '@comfyorg/design-system/button/Button';
 import PopoverContent from '@comfyorg/design-system/popover/PopoverContent';
-import { DetailAccordion } from '../library/components/DetailAccordion';
+import { DetailAccordion } from '../../shared/DetailAccordion';
 import LibraryError from './LibraryError.vue';
 import type { FacetFilters, FacetGroup } from './assetFacets';
 

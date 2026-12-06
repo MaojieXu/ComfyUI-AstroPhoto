@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { registerFitsSource } from '../../src/host/fitsSource';
+import { registerFitsSource } from '../../src/features/nodes/sources/fitsSource';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 
@@ -157,11 +157,11 @@ test('a missing file clears its old displayed path while a network error is not 
   options!.setValue(id);
   await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/image.fit'));
   state = 'offline'; app.api.dispatchEvent(new Event('astrophoto.library_changed'));
-  await vi.waitFor(() => expect(element!.textContent).toContain('素材加载失败，请重试。'));
+  await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalledWith('素材加载失败，请重试。', expect.anything()));
   expect(element!.textContent).not.toContain('素材已移除，请重新选择。');
   expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/image.fit');
   state = 'removed'; app.api.dispatchEvent(new Event('reconnected'));
-  await vi.waitFor(() => expect(element!.textContent).toContain('素材已移除，请重新选择。'));
+  await vi.waitFor(() => expect(app.extensionManager.toast.warning).toHaveBeenCalledWith('素材已移除，请重新选择。', expect.anything()));
   expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('');
   expect(options!.getValue()).toBe(id);
   widget.onRemove?.(); element!.remove(); settings.delete('Comfy.Locale');

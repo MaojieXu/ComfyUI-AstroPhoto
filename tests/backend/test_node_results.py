@@ -63,7 +63,7 @@ def test_retired_scope_cannot_publish_after_removal(tmp_path):
 
 
 def test_result_publication_retries_transient_windows_access_denied(tmp_path, monkeypatch):
-    from astrophoto.storage import paths
+    from astrophoto.core import paths
 
     scope = NodeResultStore(tmp_path).for_scope(str(uuid4()))
     rename = Path.rename

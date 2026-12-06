@@ -13,6 +13,7 @@ from ..database.library_models import FormalOutput
 from ..database.models import Asset, AssetLocation
 from .config import load_storage_settings, write_storage_settings
 from .paths import volume_identity
+from .workspace_state import QUOTA_EXCEEDED, UNAVAILABLE_OR_MISSING, coded
 
 
 @dataclass(eq=False)
@@ -112,11 +113,8 @@ class VolumeCapacity:
                         raise StorageError("WORKSPACE_QUOTA_EXCEEDED")
                 return row.id
             except (StorageError, OSError) as exc:
-                if isinstance(exc, StorageError) and exc.code not in {
-                    "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_READ_ONLY", "WORKSPACE_IDENTITY_MISMATCH",
-                    "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "STORAGE_BUSY", "INSUFFICIENT_DISK_SPACE",
-                    "VOLUME_QUOTA_EXCEEDED", "WORKSPACE_QUOTA_EXCEEDED",
-                }:
+                if isinstance(exc, StorageError) and not coded(
+                        exc, UNAVAILABLE_OR_MISSING | QUOTA_EXCEEDED):
                     raise
                 failures.append({"workspace_id": row.id, "code": getattr(exc, "code", "STORAGE_PATH_UNWRITABLE")})
         raise StorageError("NO_AVAILABLE_WORKSPACE", details={"locations": failures})

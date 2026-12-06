@@ -42,6 +42,9 @@ export function useStatusPopover() {
   }
   function click(event: MouseEvent) {
     event.preventDefault();
+    pin();
+  }
+  function pin() {
     clearTimeout(closeTimer);
     pinned = true;
     open.value = true;
@@ -63,5 +66,5 @@ export function useStatusPopover() {
     closedByEscape = false;
   }
   onScopeDispose(() => { clearTimeout(closeTimer); clearTimeout(focusTimer); });
-  return { open, enter, leave, focus, focusIn, blur, click, setOpen, escape, closeAutoFocus };
+  return { open, enter, leave, focus, focusIn, blur, click, pin, setOpen, escape, closeAutoFocus };
 }

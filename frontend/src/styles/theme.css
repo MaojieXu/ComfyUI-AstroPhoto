@@ -160,22 +160,18 @@
   font: 12px/16px Inter, Arial, sans-serif;
 }
 .astrophoto-ui .ap-sidebar-heading { flex: 1; min-width: 0; }
+.astrophoto-ui .ap-status-trigger { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap; font: 500 12px/16px Inter, Arial, sans-serif; color: var(--ap-fg); }
 .astrophoto-ui .ap-mcp-dot { display: block; width: 9px; height: 9px; border-radius: 50%; background: #888; }
-.astrophoto-ui .ap-mcp-dot-ready { background: #22a66a; }
-.astrophoto-ui .ap-mcp-dot-unavailable { background: #dd5353; }
+.astrophoto-ui .ap-status-dot-inactive { background: transparent; border: 1px solid currentColor; }
+.astrophoto-ui .ap-mcp-dot-ready { background: #35c98a; box-shadow: 0 0 0 3px rgb(53 201 138 / 14%), 0 0 8px rgb(53 201 138 / 30%); }
+.astrophoto-ui .ap-mcp-dot-unavailable { background: #dd5353; box-shadow: 0 0 0 3px rgb(221 83 83 / 14%); }
 .ap-mcp-detail { z-index: 1000; width: min(320px, calc(100vw - 32px)); max-height: min(70vh, 600px); overflow: auto; padding: 12px; background: var(--background, #171717); color: var(--foreground, #eee); border: 1px solid var(--border, #555); border-radius: 8px; font: 12px/1.5 Inter, Arial, sans-serif; }
 .ap-mcp-detail p { margin: 4px 0; overflow-wrap: anywhere; }
 .ap-mcp-detail ul { padding-left: 18px; }
 .ap-mcp-detail pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-mcp-detail select { display: block; max-width: 100%; color: inherit; background: var(--secondary, #333); }
-.ap-mcp-section { margin-top: 12px; }
+.ap-mcp-section { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .astrophoto-ui .ap-sidebar-heading > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.astrophoto-ui .ap-canvas-summary {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .astrophoto-ui .ap-sidebar-header { position: relative; z-index: 4; min-height: 4rem; gap: .5rem; font: 1rem/normal Inter, Arial, sans-serif; }
 .astrophoto-ui .ap-sidebar-heading > strong { font-weight: 700; }
 .ap-canvas-details-panel {

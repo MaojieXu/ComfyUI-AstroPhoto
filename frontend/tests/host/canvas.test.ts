@@ -9,8 +9,8 @@ function fixture() {
   graph.add.mockImplementation(() => { node.graph = graph; return node; });
   const canvas = { graph, read_only: false, selectOnly: false, allow_interaction: true, canvas: document.createElement('canvas'), emitBeforeChange: vi.fn(), emitAfterChange: vi.fn() };
   const host = { isGraphReady: true, canvas, clientPosToCanvasPos: vi.fn(() => [123, 456]) };
-  const factory = { registered_node_types: { 'vue-basic': {} }, createNode: vi.fn(() => node) };
-  const create = () => createCanvasNode('vue-basic', [10, 20], host as unknown as ComfyApp, factory as unknown as LiteGraphGlobal);
+  const factory = { registered_node_types: { 'AstroPhotoFileSource': {} }, createNode: vi.fn(() => node) };
+  const create = () => createCanvasNode('AstroPhotoFileSource', [10, 20], host as unknown as ComfyApp, factory as unknown as LiteGraphGlobal);
   return { graph, node, canvas, host, factory, create };
 }
 test('uses current graph, coordinates and native change boundary', () => {
@@ -33,13 +33,13 @@ test('rejects an incomplete host or coordinates before opening a history boundar
   const f = fixture();
   f.host.clientPosToCanvasPos.mockReturnValueOnce([NaN, 3]);
   expect(f.create).toThrow('INVALID_POSITION');
-  expect(() => createCanvasNode('vue-basic', undefined, f.host as unknown as ComfyApp,
+  expect(() => createCanvasNode('AstroPhotoFileSource', undefined, f.host as unknown as ComfyApp,
     f.factory as unknown as LiteGraphGlobal)).toThrow('CANVAS_UNSUPPORTED');
   expect(f.graph.beforeChange).not.toHaveBeenCalled();
   expect(f.graph.add).not.toHaveBeenCalled();
 });
 test('drag payload only accepts registered owned node IDs', () => {
-  const allowed = new Set(['vue-basic']);
-  expect(readNodeDrag('{"v":1,"kind":"node","nodeId":"vue-basic"}', allowed)).toBe('vue-basic');
+  const allowed = new Set(['AstroPhotoFileSource']);
+  expect(readNodeDrag('{"v":1,"kind":"node","nodeId":"AstroPhotoFileSource"}', allowed)).toBe('AstroPhotoFileSource');
   for (const text of ['oops', '{}', '{"v":1,"kind":"asset","assetId":"x"}', '{"v":1,"kind":"node","nodeId":"Other"}']) expect(() => readNodeDrag(text, allowed)).toThrow();
 });

@@ -40,8 +40,8 @@ try {
     page.on('response', response => responses.set(new URL(response.url()).pathname, response.status()));
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}${prefix}/`);
-    await page.waitForFunction(() => window.testApp?.extensions.length === 4);
-    assert.deepEqual(await page.evaluate(() => window.testApp.extensions), ['vue-basic', 'AstroPhoto.ScientificNodes', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril']);
+    await page.waitForFunction(() => window.testApp?.extensions.length === 5);
+    assert.deepEqual(await page.evaluate(() => window.testApp.extensions), ['AstroPhoto.ScientificNodes', 'AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril']);
     for (const path of resources.keys()) assert.equal(responses.get(prefix + path), 200, path);
     assert(await page.evaluate(() => Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/assets/main.css'))));
     assert.deepEqual(errors, []);

@@ -1,6 +1,5 @@
 """Reconstruct one Bayer mosaic from four position planes."""
 
-import shutil
 from pathlib import Path
 
 from .._dependencies import errors, fits as frame_io, paths, locations
@@ -83,7 +82,7 @@ def reconstruct(runtime, software, source_paths, scope_id, pattern, interrupted)
 
 def reconstruct_folders(runtime, software, folders, scope_id, pattern, interrupted):
     """Rebuild matched CFA plane groups; identities must survive prior operations."""
-    from ..frame_identity import BRANCHES, group_planes
+    from ..frame_identity import BRANCHES, copy_verified, group_planes
     from ..cli import SirilTemporaryDirectory
 
     if pattern not in PATTERNS:
@@ -108,7 +107,7 @@ def reconstruct_folders(runtime, software, folders, scope_id, pattern, interrupt
                 failed += 1
                 continue
             try:
-                layouts = [plane_layout(group[branch], branch) for branch in BRANCHES]
+                layouts = [plane_layout(group[branch].path, branch) for branch in BRANCHES]
                 if any(layout[:3] != layouts[0][:3] or layout[3] != (0, 0) or layout[4] for layout in layouts):
                     raise errors.StorageError("SIRIL_FRAME_INVALID", "CFA plane layouts do not match")
             except errors.StorageError as exc:
@@ -125,7 +124,7 @@ def reconstruct_folders(runtime, software, folders, scope_id, pattern, interrupt
                 staged = Path(temporary)
                 for index, (_, group) in enumerate(items, 1):
                     for number, branch in enumerate(BRANCHES):
-                        shutil.copyfile(group[branch], staged / f"plane{number}_{index:05}.fit")
+                        copy_verified(group[branch], staged / f"plane{number}_{index:05}.fit", checkpoint)
                 if len(items) == 1:
                     for number in range(4):
                         (staged / f"plane{number}_.seq").write_text(

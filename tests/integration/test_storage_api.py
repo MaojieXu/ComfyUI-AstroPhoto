@@ -13,7 +13,7 @@ from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig, read_json, write_json_atomically
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.initializer import WORKSPACE_MARKER
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}
@@ -768,7 +768,7 @@ def test_invalid_storage_config_preserves_status_route(extension, tmp_path, monk
         plugin = await extension.module.comfy_entrypoint()
         await plugin.on_load()
         plugin.runtime.trusted_local = True
-        extension.registry["vue-basic"] = (await plugin.get_node_list())[0]
+        extension.registry["AstroPhotoFileSource"] = (await plugin.get_node_list())[0]
         app = web.Application()
         app.add_routes(extension.routes)
         async with TestClient(TestServer(app)) as client:
@@ -786,7 +786,6 @@ def test_invalid_storage_config_preserves_status_route(extension, tmp_path, monk
             status = await response.json()
             assert response.status == 200 and status["status"] == "degraded"
             assert not status["capabilities"]["storage"]["available"]
-            assert status["capabilities"]["drawing_node"]["available"]
     asyncio.run(exercise())
     assert list((tmp_path / "unsafe").iterdir()) == [tmp_path / "unsafe/keep"]
 
@@ -1008,7 +1007,7 @@ def test_delete_migrates_local_library_and_preserves_references(coordinated_stor
 
     managed_id, reference_id = asyncio.run(exercise())
     storage.close()
-    restarted = StorageRuntime.initialize(storage.root, storage.environ)
+    restarted = AstroPhotoRuntime.initialize(storage.root, storage.environ)
     try:
         snapshot = restarted.snapshot("test")
         assert snapshot["default_workspace_id"] == target["id"]

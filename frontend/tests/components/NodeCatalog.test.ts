@@ -201,7 +201,7 @@ test('02-A: bookmarking writes the host setting and a rejected write keeps the s
 
   app.extensionManager.setting.set.mockImplementationOnce(() => {});
   bookmarkButton(element, 'Alpha').click();
-  await expect.element(page.getByRole('alert')).toHaveTextContent('Could not save node bookmarks. Try again.');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Could not save node bookmarks. Try again.');
   expect(settings.get(bookmarkKey)).toEqual([]);
   expect(bookmarkButton(element, 'Alpha').getAttribute('aria-pressed')).toBe('false');
   expect(rows(element)).toEqual(['Beta', 'Alpha']);
@@ -239,7 +239,7 @@ test('an unverified bookmark write never overwrites another tab and readback rec
     app.ui.settings.dispatchEvent(new Event(`${id}.change`));
   });
   bookmarkButton(element, 'Alpha').click();
-  await expect.element(page.getByRole('alert')).toHaveTextContent('Could not confirm whether the node bookmark was saved.');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Could not confirm whether the node bookmark was saved.');
   expect(persisted).toEqual([...initial, 'AlphaNode', otherTab]);
   expect(app.extensionManager.setting.set).toHaveBeenCalledTimes(1);
   expect(bookmarkButton(element, 'Alpha').getAttribute('aria-pressed')).toBe('false');
@@ -261,7 +261,7 @@ test('02-A: a synchronous host setting rejection leaves the catalog unbookmarked
   });
 
   bookmarkButton(element, 'Alpha').click();
-  await expect.element(page.getByRole('alert')).toHaveTextContent('Could not save node bookmarks. Try again.');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Could not save node bookmarks. Try again.');
   expect(settings.get(bookmarkKey)).toEqual([]);
   expect(bookmarkButton(element, 'Alpha').getAttribute('aria-pressed')).toBe('false');
   expect(rows(element)).toEqual(['Beta', 'Alpha']);
@@ -364,7 +364,7 @@ test('02-B: canvas drops accept owned node payloads, ignore foreign drags and de
   const payload = dragPayload(element);
   expect(drop(surface, payload)).toBe(true);
   expect(created).toEqual(['AlphaNode']);
-  await expect.element(page.getByText('Node created.', { exact: false })).toBeVisible();
+  expect(app.extensionManager.toast.success).toHaveBeenCalledWith(expect.stringContaining('Node created.'), expect.anything());
 
   const foreign = new DataTransfer();
   foreign.setData('text/plain', 'AlphaNode');
@@ -376,7 +376,7 @@ test('02-B: canvas drops accept owned node payloads, ignore foreign drags and de
   unknown.setData(DRAG_MIME, JSON.stringify({ ...original, nodeId: 'OtherNode' }));
   expect(drop(surface, unknown)).toBe(true);
   expect(created).toEqual(['AlphaNode']);
-  await expect.element(page.getByRole('alert')).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
 
   wrapper.unmount();
   const afterUnmount = new DataTransfer();
@@ -431,12 +431,12 @@ test('02-C: the node detail adds through the host canvas and reports a rejected 
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Back');
   await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
   expect(created).toEqual(['BetaNode']);
-  await expect.element(page.getByText('Node created.', { exact: false })).toBeVisible();
+  expect(app.extensionManager.toast.success).toHaveBeenCalledWith(expect.stringContaining('Node created.'), expect.anything());
 
   graph.add = () => null;
   await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
   expect(created).toEqual(['BetaNode', 'BetaNode']);
-  await expect.element(page.getByRole('alert')).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Back' }).click();
   expect(document.activeElement?.textContent?.trim()).toBe('Beta');
 });
@@ -455,6 +455,6 @@ test('node canvas actions use host notifications when available', async () => {
     graph.add = () => null;
     await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
     expect(toast.error).toHaveBeenCalled();
-    await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   } finally { Reflect.deleteProperty(app.extensionManager, 'toast'); }
 });

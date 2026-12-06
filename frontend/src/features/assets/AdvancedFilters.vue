@@ -6,7 +6,7 @@ import Input from '@comfyorg/design-system/input/Input';
 import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import { useResource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
-import { DetailAccordion } from '../library/components/DetailAccordion';
+import { DetailAccordion } from '../../shared/DetailAccordion';
 import { listProjects } from './projects/api';
 import { fetchEquipmentList, type Device } from '../equipment/api';
 import LibraryError from './LibraryError.vue';
@@ -26,7 +26,9 @@ const fields = ['exposure_seconds', 'iso', 'gain', 'offset', 'temperature_c', 'b
 const numeric = new Set(['exposure_seconds', 'iso', 'gain', 'offset', 'temperature_c']);
 const values = toRef(props.state, 'values'), unknown = toRef(props.state, 'unknown');
 const busy = ref(false), error = shallowRef<unknown>();
+let generation = 0;
 async function apply() {
+  const current = ++generation;
   busy.value = true; error.value = undefined;
   try {
     const query = new URLSearchParams();
@@ -39,10 +41,12 @@ async function apply() {
     if (unknown.value.length) query.set('unknown', unknown.value.join(','));
     if (!query.size) { emit('result', null, null); return; }
     const filters = Object.fromEntries(query.entries());
-    emit('result', await advancedAssetIds(filters), filters);
-  } catch (cause) { error.value = cause; } finally { busy.value = false; }
+    const ids = await advancedAssetIds(filters);
+    // A clear or another apply while the ranges were resolving owns the result now.
+    if (current === generation) emit('result', ids, filters);
+  } catch (cause) { if (current === generation) error.value = cause; } finally { if (current === generation) busy.value = false; }
 }
-function clear() { project.value = ''; camera.value = ''; values.value = {}; unknown.value = []; error.value = undefined; emit('result', null, null); }
+function clear() { generation += 1; busy.value = false; project.value = ''; camera.value = ''; values.value = {}; unknown.value = []; error.value = undefined; emit('result', null, null); }
 defineExpose({ clear });
 </script>
 

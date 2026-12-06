@@ -7,7 +7,6 @@ from pathlib import Path
 
 from comfy_api.latest import ComfyAPI, ComfyExtension, io
 
-from ...nodes.ComfyUIFEExampleVueBasic import ComfyUIFEExampleVueBasic
 from ...nodes.registry import registered_nodes
 from ...nodes.collect_result import AstroPhotoCollectResult
 from ...nodes.scientific import SOURCE_NODES
@@ -50,7 +49,7 @@ class AstroPhotoExtension(ComfyExtension):
             return
 
         def registered() -> bool:
-            return host_nodes.NODE_CLASS_MAPPINGS.get("vue-basic") is ComfyUIFEExampleVueBasic
+            return host_nodes.NODE_CLASS_MAPPINGS.get("AstroPhotoFileSource") is SCIENTIFIC_NODES[0]
 
         runtime = bootstrap(registered, processing_bundle=self.processing_bundle,
                             host_temp=folder_paths.get_temp_directory(),
@@ -96,7 +95,7 @@ class AstroPhotoExtension(ComfyExtension):
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
         bundle_nodes = () if self.processing_bundle is None else self.processing_bundle.node_types()
-        return list(registered_nodes((ComfyUIFEExampleVueBasic,), SCIENTIFIC_NODES, bundle_nodes))
+        return list(registered_nodes(SCIENTIFIC_NODES, bundle_nodes))
 
 
 def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:

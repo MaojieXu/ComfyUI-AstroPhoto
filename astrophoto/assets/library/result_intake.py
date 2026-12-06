@@ -8,15 +8,13 @@ from ...core.errors import StorageError
 from ...storage.import_planner import check_destination, managed_destination, validate_managed_path_length
 from ...storage.manager import fingerprint, publish_object, remove_stage, source_stat, stage_copy
 from ...storage.paths import safe_join_workspace
+from ...storage.workspace_state import UNAVAILABLE_OR_MISSING, coded
 from ..library_rules import identifier
 from . import queries, writes
 from .managed_paths import managed_relative_key
 
 logger = logging.getLogger(__name__)
-UNAVAILABLE_WORKSPACE = {
-    "WORKSPACE_NOT_FOUND", "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_READ_ONLY",
-    "WORKSPACE_IDENTITY_MISMATCH", "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "STORAGE_BUSY",
-}
+UNAVAILABLE_WORKSPACE = UNAVAILABLE_OR_MISSING
 
 
 def _relative_key(result_id, file_name):
@@ -73,7 +71,7 @@ def recover(runtime):
         try:
             _recover_one(runtime, identifier(result_id), identifier(workspace_id))
         except StorageError as exc:
-            if exc.code not in UNAVAILABLE_WORKSPACE:
+            if not coded(exc, UNAVAILABLE_WORKSPACE):
                 raise
             logger.warning("Cannot finish node result intake cleanup for %s: %s", result_id, exc.code)
 

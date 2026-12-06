@@ -8,7 +8,8 @@ from pydantic import MISSING
 from ...core.errors import StorageError
 from ..catalog.queries import view as catalog_view
 from ...database.catalog_models import AssetName, CATALOG_MODELS
-from ..catalog.rules import data, name_key, now, revision
+from ...core.clock import utc_now
+from ..catalog.rules import data, name_key, revision
 from ..pagination import filtered_page, page
 from . import queries, tree, writes
 from .schemas import (
@@ -96,7 +97,7 @@ def save_project(runtime, body: CreateProject | UpdateProject, project_id=None):
         if existing is not None and existing is not row:
             raise StorageError("REVISION_CONFLICT", details={"name": name})
         notes = body.notes if row is None or "notes" in body.model_fields_set else row.notes
-        row = writes.save_project(session, row, name, normalized, notes, now())
+        row = writes.save_project(session, row, name, normalized, notes, utc_now())
         return data(row, ("name_key",))
 
 

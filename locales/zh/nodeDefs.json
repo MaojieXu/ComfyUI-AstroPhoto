@@ -1,19 +1,4 @@
 {
-  "vue-basic": {
-    "display_name": "Vue 绘图示例",
-    "description": "绘制图像并将它传给工作流。",
-    "inputs": {
-      "custom_vue_component_basic": {
-        "name": "绘图"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "图像",
-        "tooltip": "画布上绘制的图像。"
-      }
-    }
-  },
   "AstroPhotoFileSource": {
     "display_name": "导入文件",
     "description": "选择本地文件或已登记的素材，向下游提供文件路径。",

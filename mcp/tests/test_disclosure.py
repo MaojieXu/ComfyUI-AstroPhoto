@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastmcp import Client
 
-from astrophoto_mcp.disclosure import DESCRIPTIONS, ENTRY_POINTS, category_for
+from astrophoto_mcp.discovery import DESCRIPTIONS, ENTRY_POINTS, category_for
 from astrophoto_mcp.server import create_server
 
 
@@ -58,7 +58,7 @@ def test_proxy_preserves_structured_status_and_validation_error():
     def respond(request):
         if request.url.path.endswith('/system_stats'):
             return httpx.Response(200, json={'system': {'os': 'test'}})
-        return httpx.Response(200, json={'vue-basic': {}})
+        return httpx.Response(200, json={'AstroPhotoFileSource': {}})
 
     async def run():
         async with Client(create_server('http://example.test', transport=httpx.MockTransport(respond))) as client:

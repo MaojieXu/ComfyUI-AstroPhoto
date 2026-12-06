@@ -128,7 +128,7 @@ def test_v3_registration_and_definition(extension):
     by_id = {node.define_schema().node_id: node for node in classes}
     assert len(by_id) == len(classes)
     native = {node_id for node_id in by_id if not node_id.startswith("AstroPhotoSiril")}
-    assert native == {"vue-basic", "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
+    assert native == {"AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
                       "AstroPhotoExtractFiles", "AstroPhotoCollectResult"}
     from extension.siril.command_presentation import PRESENTATION, SEQUENCE_VARIANTS
     from extension.siril.commands import COMMANDS, catalogue
@@ -234,10 +234,4 @@ def test_v3_registration_and_definition(extension):
     assert file.outputs[0].io_type == "IMAGE_PATH"
     assert folder.outputs[0].io_type == aggregate.outputs[0].io_type == "FOLDER_PATH"
     assert len(file.outputs) == len(folder.outputs) == 1
-    schema = by_id["vue-basic"].define_schema()
-    assert schema.node_id == "vue-basic"
-    assert schema.display_name == "Vue Basic"
-    assert schema.category == "examples"
-    assert [(i.id, i.io_type) for i in schema.inputs] == [("custom_vue_component_basic", "CUSTOM_VUE_COMPONENT_BASIC")]
-    assert [(o.io_type, o.display_name) for o in schema.outputs] == [("IMAGE", "Image")]
     assert (extension.root / module.WEB_DIRECTORY / "main.js").is_file()

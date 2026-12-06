@@ -5,6 +5,7 @@ import errno
 import json
 import logging
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from time import monotonic
 from uuid import uuid4
@@ -38,7 +39,7 @@ def observe(runtime, spec, dispatch):
         trace_id = new_trace_id(request.headers.get("traceparent"))
         started = monotonic()
         outcome = "failed"
-        with context(getattr(runtime, "runlog", None), trace_id, receipt.request_id):
+        with context(runtime.runlog, trace_id, receipt.request_id):
             record(event, "started")
             try:
                 response = await dispatch(request, receipt)
@@ -122,17 +123,42 @@ def handler(runtime, spec: RouteSpec):
         return web.json_response({**result, "request_id": receipt.request_id}, status=spec.status_from_result(result) if spec.status_from_result else spec.status,
                                  headers={"Cache-Control": "no-store"})
 
-    def dispatch_json(service, request, data, receipt, agent):
-        payload = _json_payload(data, required=spec.body_required)
-        if spec.typed:
+    def check_instance(request, service):
+        expected = request.headers.get("X-AstroPhoto-Instance-ID")
+        if expected is not None and (service is None or expected != service.workspaces.instance_id):
+            raise StorageError("TARGET_INSTANCE_MISMATCH")
+
+    @contextmanager
+    def storage_scope(request):
+        if not spec.requires_storage:
+            service = runtime.storage
+            check_instance(request, service)
+            yield service
+            return
+        with runtime.lifecycle.storage_request() as service:
+            if service is None:
+                raise StorageError(runtime.storage_error or "STORAGE_NOT_OPEN")
+            check_instance(request, service)
+            yield service
+
+    def dispatch_json(request, data, receipt, agent):
+        with storage_scope(request) as service:
+            payload = _json_payload(data, required=spec.body_required)
+            if spec.typed:
+                call = spec.parse(request.match_info, request.query, payload, agent=agent)
+                target = service if spec.requires_storage else runtime.lifecycle
+                result = spec.action(target, call)
+                if spec.status != 204:
+                    result = spec.serialize(result)
+            else:
+                result = spec.action(service, runtime, request, payload)
+            return success(result, receipt)
+
+    async def dispatch_raw(request, data, receipt, agent):
+        with storage_scope(request) as service:
+            payload = _json_payload(data, required=spec.body_required)
             call = spec.parse(request.match_info, request.query, payload, agent=agent)
-            target = service if spec.requires_storage else runtime.lifecycle
-            result = spec.action(target, call)
-            if spec.status != 204:
-                result = spec.serialize(result)
-        else:
-            result = spec.action(service, runtime, request, payload)
-        return success(result, receipt)
+            return success(spec.serialize(await spec.action(service, call, request)), receipt)
 
     async def dispatch(request, receipt):
         try:
@@ -148,20 +174,20 @@ def handler(runtime, spec: RouteSpec):
                     raise StorageError("TARGET_INSTANCE_MISMATCH")
                 if direct_local_request(request, runtime):
                     request[_RUNTIME_VERIFIED] = True
-            service = runtime.storage
-            if service is None and spec.requires_storage:
-                raise StorageError(runtime.storage_error or "STORAGE_NOT_OPEN")
-            expected_instance = request.headers.get("X-AstroPhoto-Instance-ID")
-            if expected_instance is not None and (service is None or expected_instance != service.workspaces.instance_id):
-                raise StorageError("TARGET_INSTANCE_MISMATCH")
             if spec.raw:
                 data = await _read_json_bytes(request, spec.json_limit) if spec.body_model is not None else None
-                payload = _json_payload(data, required=spec.body_required)
-                call = spec.parse(request.match_info, request.query, payload, agent=agent)
-                result = spec.serialize(await spec.action(service, call, request))
-                return success(result, receipt)
+                task = asyncio.create_task(dispatch_raw(request, data, receipt, agent))
+                try:
+                    return await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # A raw action may be waiting on a worker. Keep its lease
+                    # until the worker releases the storage resources.
+                    outcome = (await asyncio.gather(task, return_exceptions=True))[0]
+                    if isinstance(outcome, Exception) and not isinstance(outcome, StorageError):
+                        logger.error("Interrupted AstroPhoto request failed during cleanup", exc_info=outcome)
+                    raise
             data = await _read_json_bytes(request, spec.json_limit)
-            return await asyncio.to_thread(dispatch_json, service, request, data, receipt, agent)
+            return await asyncio.to_thread(dispatch_json, request, data, receipt, agent)
         except StorageError as exc:
             return respond(exc, receipt)
         except Timeout:

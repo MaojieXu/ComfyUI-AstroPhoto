@@ -4,6 +4,11 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
+from fastmcp import Context
+
+from ..protocol.annotations import READ
+from ..runtime.connections import session_id as mcp_session_id
+
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -60,22 +65,21 @@ Command = Annotated[Add | Update | Remove | Connect | Disconnect, Field(discrimi
 Query = Annotated[str, Field(max_length=200)]
 
 
-def register_canvas_tools(server, api):
-    read = {"readOnlyHint": True, "openWorldHint": False}
+def register_canvas_tools(server, api, connections=None):
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def canvas_list_sessions() -> dict:
         """List connected ComfyUI pages and their current workflow/graph targets."""
         return {"sessions": await api.online_targets()}
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def canvas_get(session_id: UUID | None = None, target_id: UUID | None = None) -> dict:
         """Read the live graph, including unsaved nodes, widget values, slots and links."""
         return await api.dispatch(await api.select(session_id), {
             "action": "inspect", **({"target_id": str(target_id)} if target_id else {}),
         })
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def canvas_find_nodes(
         query: Query = "", node_id: NodeId | None = None, session_id: UUID | None = None, target_id: UUID | None = None,
     ) -> dict:
@@ -87,13 +91,13 @@ def register_canvas_tools(server, api):
             payload["target_id"] = str(target_id)
         return await api.dispatch(await api.select(session_id), payload)
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def node_search(query: Query, session_id: UUID | None = None, source: Query | None = None) -> dict:
         """Find installed node types. This is separate from searching node instances."""
         return await api.dispatch(await api.select(session_id), {"action": "node_search", "query": query,
             **({"source": source} if source is not None else {})})
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def node_describe(node_type: Query, session_id: UUID | None = None) -> dict:
         """Read the host definition for an installed node type."""
         return await api.dispatch(await api.select(session_id), {"action": "node_describe", "node_type": node_type})
@@ -102,18 +106,23 @@ def register_canvas_tools(server, api):
     async def canvas_apply(
         session_id: UUID, target_id: UUID, expected_revision: UUID,
         command_id: UUID, commands: Annotated[list[Command], Field(min_length=1, max_length=32)],
+        ctx: Context,
     ) -> dict:
         """Apply canvas edits. Set parameters to update the node and its current preview."""
         payload = {"action": "apply", "target_id": str(target_id), "expected_revision": str(expected_revision),
                    "commands": [edit.model_dump(mode="json", by_alias=True, exclude_none=True) for edit in commands]}
-        return await api.dispatch(session_id, payload, command_id)
+        result = await api.dispatch(session_id, payload, command_id)
+        if (connections is not None and result.get("state") == "completed"
+                and result.get("revision") and result["revision"] != str(expected_revision)):
+            connections.record_canvas_change(str(session_id), str(target_id), str(command_id), mcp_session_id(ctx))
+        return result
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def canvas_command_status(command_id: UUID) -> dict:
         """Check the receipt before retrying an edit whose outcome is unconfirmed."""
         return await api.command_status(command_id)
 
-    @server.tool(annotations=read)
+    @server.tool(annotations=READ)
     async def canvas_list_subgraphs(session_id: UUID, target_id: UUID) -> dict:
         """List the main graph and each subgraph instance without switching the canvas."""
         return await api.dispatch(session_id, {"action": "canvas_list_subgraphs", "target_id": str(target_id)})

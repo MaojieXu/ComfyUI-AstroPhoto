@@ -57,9 +57,7 @@ export const NodePreview = defineComponent(
                             aria-controls={panelId}
                             aria-expanded={expanded}
                         >
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="m9 6 6 6-6 6" />
-                            </svg>
+                            <i class="icon-[lucide--chevron-right] size-4" aria-hidden="true" />
                             {t('nodePreview.preview')}
                         </Button>
                         <Button
@@ -68,9 +66,7 @@ export const NodePreview = defineComponent(
                             aria-haspopup="dialog"
                             aria-label={t('nodePreview.openImage')}
                         >
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 5" />
-                            </svg>
+                            <i class="icon-[lucide--images] size-4" aria-hidden="true" />
                         </Button>
                         {(props.displayFactor && props.onDisplayFactorChange) ? (
                             <ComfySingleSelect id={panelId + '-factor'} label={t('environment.previewResolution')}
@@ -102,17 +98,13 @@ export const NodePreview = defineComponent(
                         {onRefresh && (
                             <Button class="ap-native-button" variant="secondary" size={props.refreshLabel ? 'sm' : 'icon'} disabled={props.refreshDisabled}
                                 aria-label={refresh} {...{ type: 'button', title: refresh, onClick: onRefresh }}>
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 11-2l3.5 6m-16 0 3.5 6a7 7 0 0 0 11-2" />
-                                </svg>
+                                <i class="icon-[lucide--refresh-cw] size-4" aria-hidden="true" />
                                 {props.refreshLabel}
                             </Button>
                         )}
                         {onReset && (
                             <Button class="ap-native-button" variant="secondary" size="icon" aria-label={reset} {...{ type: 'button', title: reset, onClick: onReset }}>
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path d="M3 11h5M3 11V6m0 5 4-4a7 7 0 1 1-1 10" />
-                                </svg>
+                                <i class="icon-[lucide--rotate-ccw] size-4" aria-hidden="true" />
                             </Button>
                         )}
                     </div>

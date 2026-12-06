@@ -5,8 +5,9 @@ from typing import Annotated, Literal
 from pydantic import MISSING, Field, model_validator
 
 from ..api.contract import CanonicalId, ExpectedRevision, HostPath, InputModel, OutputModel, QueryModel
-from ..assets.imports.receipts import ImportStatusValue
 from .lifecycle import StoragePhase, StorageStep
+from .operations import ImportStatusValue
+from .reset import ResetStep
 
 
 class DataRoot(OutputModel):
@@ -37,12 +38,41 @@ class DatabaseRecovery(InputModel):
     source_path: HostPath
 
 
+class StorageResetRequest(InputModel):
+    backup_directory: HostPath | None = None
+    backup_id: CanonicalId | None = None
+
+
 class NoticeAcknowledgement(InputModel):
     notice_ids: list[str]
 
 
 class NoticeAcknowledged(OutputModel):
     acknowledged: list[str]
+
+
+class DataRootRelocation(OutputModel):
+    source: str
+    target: str
+    step: str
+    processed: int
+    total: int
+    copy_bytes: int
+    files: int
+
+
+class StorageReset(OutputModel):
+    step: ResetStep
+    backup_path: str | None
+    moved: list[str]
+    copied_bytes: int | None = None
+    total_bytes: int | None = None
+    workspace_path: str | None = None
+    workspace_created: bool = False
+    error: StorageFailure | None
+    pending: bool = False
+    backup_available: bool = True
+    backup_reselect: bool = False
 
 
 class StorageStatus(OutputModel):
@@ -57,6 +87,8 @@ class StorageStatus(OutputModel):
     capabilities: StorageCapabilities
     reason: str | None = None
     error: StorageFailure | None = None
+    relocation: DataRootRelocation | None = None
+    reset: StorageReset | None = None
 
 
 class StorageLayoutReceipt(OutputModel):

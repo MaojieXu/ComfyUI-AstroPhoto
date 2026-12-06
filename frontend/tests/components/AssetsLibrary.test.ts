@@ -290,7 +290,7 @@ test.each([{}, { master_type: null }, { master_type: 'invalid' }])('master detai
   const wrapper = mount(CatalogDetails, { attachTo: container,
     props: { asset: { ...asset, catalog_resource: 'image_result' } }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
 });
 
 test.each([undefined, 'video', 'subframe_collection', ['image_result']])('image detail rejects missing or mismatched asset type', async assetType => {
@@ -305,7 +305,7 @@ test.each([undefined, 'video', 'subframe_collection', ['image_result']])('image 
   const wrapper = mount(CatalogDetails, { attachTo: container,
     props: { asset: { ...asset, catalog_resource: 'image_result' } }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
 });
 
 test.each([{ id: 'different' }, { name: '' }, { revision: 0 }, { revision: 1.5 }])('image detail rejects invalid identity or revision', async fields => {
@@ -320,7 +320,7 @@ test.each([{ id: 'different' }, { name: '' }, { revision: 0 }, { revision: 1.5 }
   const wrapper = mount(CatalogDetails, { attachTo: container,
     props: { asset: { ...asset, catalog_resource: 'image_result' } }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
 });
 
 test('subframe detail rejects a response for a different file', async () => {
@@ -336,7 +336,7 @@ test('subframe detail rejects a response for a different file', async () => {
   const wrapper = mount(CatalogDetails, { attachTo: container,
     props: { asset: { ...asset, import_group_id: 'group' } }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
 });
 
 test('catalog deletion shows associations and respects cancel before submitting the inspected revision', async () => {
@@ -372,7 +372,7 @@ test('catalog deletion shows associations and respects cancel before submitting 
   expect(deleted).not.toHaveBeenCalled();
   await button('More actions').click();
   await page.getByRole('menuitem', { name: 'Delete asset', exact: true }).click();
-  await expect.element(page.getByRole('alert').getByText(/REVISION_CONFLICT/)).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('REVISION_CONFLICT');
   expect(deleted).toHaveBeenCalledExactlyOnceWith({ revision: 7, impact_revision: 'asset-impact' });
   expect(wrapper.emitted('removed')).toBeUndefined();
 });
@@ -592,7 +592,7 @@ test.each(['missing cursor', 'repeated cursor', 'missing comparison', 'empty com
   const element = document.createElement('div'); element.className = 'astrophoto-ui'; document.body.append(element);
   const wrapper = mount(CatalogCalibration, { attachTo: element, props: { id }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); element.remove(); });
-  await vi.waitFor(() => expect(wrapper.text()).toContain(failure === 'missing assigned' ? 'REVISION_CONFLICT' : 'schema'));
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain(failure === 'missing assigned' ? 'REVISION_CONFLICT' : 'schema');
   expect(wrapper.text()).not.toContain('Dark');
 });
 
@@ -777,8 +777,8 @@ test('filter options report a loading failure and can retry', async () => {
   openSidebar();
   await allAssets();
   await button('Filters').click();
-  await expect.element(page.getByRole('alert')).toBeVisible();
-  await button('Retry').click();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
+  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
   await expect.element(button('Master Frame 1')).toBeVisible();
 });
 
@@ -791,10 +791,10 @@ test('filter options reject a missing pagination cursor and recover on retry', a
   openSidebar();
   await allAssets();
   await button('Filters').click();
-  await expect.element(page.getByRole('alert')).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   await expect.element(page.getByText('No filter options available yet.')).not.toBeInTheDocument();
   malformed = false;
-  await button('Retry').click();
+  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
   await expect.element(button('Master Frame 1')).toBeVisible();
 });
 
@@ -805,7 +805,7 @@ test('filter options reject missing required group metadata rather than reportin
   openSidebar();
   await allAssets();
   await button('Filters').click();
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schemaRetry');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
   expect(page.getByRole('button', { name: 'Unknown 1', exact: true }).elements()).toHaveLength(0);
 });
 
@@ -827,7 +827,7 @@ test('import calibration rejects malformed candidate responses', async () => {
   await page.getByRole('combobox', { name: 'Frame Type' }).click();
   await page.getByRole('option', { name: 'Light', exact: true }).click();
   await page.getByRole('button', { name: /Calibration Library/ }).click();
-  await expect.element(page.getByText('The server response does not match the supported contract. schema')).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
   expect(page.getByText('Dark', { exact: true }).elements()).toHaveLength(0);
 });
 
@@ -1010,7 +1010,7 @@ test('UX-14/20/23: revision conflict preserves modified metadata; Reference has 
   await expect.element(button('Permanently delete file')).not.toBeInTheDocument();
   await page.getByRole('textbox', { name: 'Target', exact: true }).fill('M31 HDR');
   await button('Save').click();
-  await expect.element(page.getByRole('alert').getByText(/REVISION_CONFLICT/)).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('REVISION_CONFLICT');
   await expect.element(page.getByRole('textbox', { name: 'Target', exact: true })).toHaveValue('M31 HDR');
   expect(mutations).toEqual([{
     attributes: { ...asset.attributes, target: 'M31 HDR' },
@@ -1120,7 +1120,7 @@ test('catalog editor displays a clear duplicate name error', async () => {
   cleanups.push(() => { wrapper.unmount(); container.remove(); });
   await page.getByRole('textbox', { name: 'Name' }).fill('Existing');
   await button('Save').click();
-  await expect.element(page.getByRole('alert').getByText(/asset name is already in use/i)).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([title]) => /asset name is already in use/i.test(title))).toBe(true);
 });
 
 test('asset import displays a clear duplicate name error', async () => {
@@ -1137,7 +1137,7 @@ test('asset import displays a clear duplicate name error', async () => {
   await kindButton('Master Frame').click();
   selectImportFile(element, new File(['12345678'], 'duplicate.fit', { lastModified: 1234 }));
   await button('Import').click();
-  await expect.element(page.getByRole('alert').getByText(/asset name is already in use/i)).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([title]) => /asset name is already in use/i.test(title))).toBe(true);
 });
 
 test('an existing master frame can be edited into a calibration master', async () => {
@@ -1390,7 +1390,7 @@ test.each([
   openSidebar();
   await tab('Projects').click();
   await button(project.name).click();
-  await expect.element(page.getByRole('alert')).toHaveTextContent('The server response does not match the supported contract. schema');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
 });
 
 test('project tree cancels its pending read when unmounted', async () => {
@@ -1507,7 +1507,7 @@ test('project removal previews impact and confirms before submitting the token',
   openSidebar();
   await tab('Projects').click();
   await projectAction(project.name, 'Remove Project');
-  await expect.element(page.getByRole('alert').getByText(/REVISION_CONFLICT/)).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('REVISION_CONFLICT');
   expect(deleted).toHaveBeenCalledExactlyOnceWith({ expected_impact: 'token' });
   expect(preview).toHaveBeenCalledOnce();
   expect(app.extensionManager.dialog.confirm).toHaveBeenCalledOnce();
@@ -1529,8 +1529,8 @@ test('project picker keeps selection and shows a localized missing-record error'
   await projectAction(project.name, 'Add existing assets');
   await page.getByRole('checkbox', { name: /Lights/ }).click();
   await button('Add (1)').click();
-  await expect.element(page.getByRole('alert')).toBeVisible();
-  expect(page.getByRole('alert').elements()[0].textContent).toContain('The requested project, folder, or asset is unavailable.');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('The requested project, folder, or asset is unavailable. Refresh and try again.');
   await expect.element(page.getByRole('checkbox', { name: /Lights/ })).toBeChecked();
   await expect.element(button('Add (1)')).toBeVisible();
 });
@@ -1665,7 +1665,7 @@ test('a failed refresh after a project rename conflict remains visible', async (
   await userEvent.keyboard('{F2}');
   await page.getByRole('textbox', { name: 'Name' }).fill('New name');
   await userEvent.keyboard('{Enter}');
-  await expect.element(page.getByRole('alert').getByText(/STORAGE_UNAVAILABLE/)).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('STORAGE_UNAVAILABLE');
   await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('New name');
 });
 
@@ -1774,9 +1774,9 @@ test('project inline creation preserves a valid name and can retry after a servi
   await projectAction(project.name, 'New folder');
   await page.getByRole('textbox', { name: 'Folder name' }).fill('Raw');
   await userEvent.keyboard('{Enter}');
-  await expect.element(button('Retry')).toBeVisible();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action).toBeTruthy();
   await expect.element(page.getByRole('textbox', { name: 'Folder name' })).toHaveValue('Raw');
-  await button('Retry').click();
+  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
   await vi.waitFor(() => expect(attempts).toBe(2));
   await vi.waitFor(() => expect(page.getByRole('textbox', { name: 'Folder name' }).elements()).toHaveLength(0));
 });
@@ -1817,20 +1817,18 @@ test('project tree supports keyboard navigation and retains ancestors in search'
   await expect.element(page.getByText('No matching items.')).toBeVisible();
 });
 
-test('host notification adapter uses current API and preserves page feedback', async () => {
-  const { notifyHost } = await import('../../src/host/notify');
-  const modern = { success: vi.fn(), error: vi.fn() };
+test('host notification adapter uses the current toast API and forwards description options', async () => {
+  const { notifyHost, dismissNotification } = await import('../../src/host/notify');
+  const modern = { success: vi.fn().mockReturnValue(7), error: vi.fn(), dismiss: vi.fn() };
   Object.assign(app.extensionManager, { toast: modern });
   cleanups.push(() => { Reflect.deleteProperty(app.extensionManager, 'toast'); });
-  expect(notifyHost('success', 'Saved')).toBe(true);
-  expect(modern.success).toHaveBeenCalledWith('Saved', expect.objectContaining({ duration: 4000 }));
-  const legacy = { add: vi.fn() };
-  Object.assign(app.extensionManager, { toast: legacy });
-  expect(notifyHost('error', 'Failed')).toBe(false);
-  expect(legacy.add).not.toHaveBeenCalled();
-  await Promise.resolve();
-  Object.assign(app.extensionManager, { toast: { error: () => { throw new Error('unavailable'); } } });
-  expect(notifyHost('error', 'Failed')).toBe(false);
+  const id = notifyHost('success', 'Saved', { description: 'Your changes are stored.', duration: 9000 });
+  expect(id).toBe(7);
+  expect(modern.success).toHaveBeenCalledWith('Saved', expect.objectContaining({
+    duration: 9000, closable: true, description: 'Your changes are stored.',
+  }));
+  dismissNotification(7);
+  expect(modern.dismiss).toHaveBeenCalledWith(7);
 });
 
 test('project subframe groups expand in place, retry a page, and expose read-only file facts', async () => {
@@ -1872,8 +1870,8 @@ test('project subframe groups expand in place, retry a page, and expose read-onl
   await expect.element(button(first.file_name)).toBeVisible();
   await vi.waitFor(() => expect(scrollIntoPage).toBeDefined());
   scrollIntoPage?.();
-  await expect.element(button('Retry')).toBeVisible();
-  await button('Retry').click();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action).toBeTruthy();
+  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
   await expect.element(button(second.file_name)).toBeVisible();
   await expect.element(page.getByText('Subframe Group · 2 frames', { exact: true })).toBeVisible();
   await button(first.file_name).click();
@@ -1901,7 +1899,7 @@ test('detailed library errors notify the host and retain their retry control', a
     global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); element.remove(); Reflect.deleteProperty(app.extensionManager, 'toast'); });
   expect(toast.error).toHaveBeenCalledTimes(1);
-  await expect.element(page.getByRole('alert')).toBeVisible();
-  await button('Retry').click();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
+  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
   expect(retry).toHaveBeenCalledTimes(1);
 });

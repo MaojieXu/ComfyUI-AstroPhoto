@@ -7,7 +7,7 @@
 | 需求 | 官方组件目录 | 项目实例 |
 |---|---|---|
 | 操作按钮、图标按钮 | `button` | [AssetsPanel.vue](../../../../frontend/src/features/assets/AssetsPanel.vue) |
-| 文本、数值、多行输入 | `input`、`number-field`、`textarea` | [equipmentFields.tsx](../../../../frontend/src/features/library/components/equipmentFields.tsx) |
+| 文本、数值、多行输入 | `input`、`number-field`、`textarea` | [equipmentFields.tsx](../../../../frontend/src/features/equipment/components/equipmentFields.tsx) |
 | 开关、复选、单选按钮 | `switch`、`checkbox`、`radio-group` | [ImportAssets.vue](../../../../frontend/src/features/assets/ImportAssets.vue)、[StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
 | 下拉单选 | `single-select` | [ComfySingleSelect.tsx](../../../../frontend/src/shared/ComfySingleSelect.tsx)；当前项目适配支持禁用单个选项 |
 | 下拉多选 | `multi-select` | [ComfyMultiSelect.tsx](../../../../frontend/src/shared/ComfyMultiSelect.tsx) |
@@ -21,18 +21,18 @@
 | 页面错误与重试 | `message` | [Feedback.tsx](../../../../frontend/src/shared/Feedback.tsx) |
 | 状态标识、加载中 | `badge`、`spinner`、`skeleton` | [TaskPanel.vue](../../../../frontend/src/features/tasks/TaskPanel.vue)、[StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
 | 可调整大小的面板 | `splitter` | [Inspector.tsx](../../../../frontend/src/features/nodes/preview/Inspector.tsx) |
-| 可展开分区 | `accordion` | [DetailAccordion.tsx](../../../../frontend/src/features/library/components/DetailAccordion.tsx) |
+| 可展开分区 | `accordion` | [DetailAccordion.tsx](../../../../frontend/src/shared/DetailAccordion.tsx) |
 | 表格、分页、滑块、图表 | `table`、`pagination`、`slider`、`chart` | 按需求搜索项目调用 |
-| 图标操作组、互斥工具和视图切换 | `button-group`、`toggle-group` | [绘图工具栏](../../../../frontend/src/features/drawing/ToolBar.vue)、[图像比较器](../../../../frontend/src/features/nodes/preview/Inspector.tsx) |
-| 数字步进、旋钮、带单位的输入组 | `number-field`、`knob`、`input-group` | [设备表单](../../../../frontend/src/features/library/components/equipmentFields.tsx)；节点普通数值优先宿主 Widget |
-| 标签、帮助与错误关联 | `field`、`label` | [设备表单](../../../../frontend/src/features/library/components/equipmentFields.tsx)；保留输入与错误描述关联 |
+| 图标操作组、互斥工具和视图切换 | `button-group`、`toggle-group` | [图像比较器](../../../../frontend/src/features/nodes/preview/Inspector.tsx) |
+| 数字步进、旋钮、带单位的输入组 | `number-field`、`knob`、`input-group` | [设备表单](../../../../frontend/src/features/equipment/components/equipmentFields.tsx)；节点普通数值优先宿主 Widget |
+| 标签、帮助与错误关联 | `field`、`label` | [设备表单](../../../../frontend/src/features/equipment/components/equipmentFields.tsx)；保留输入与错误描述关联 |
 | 异步搜索、自动补全 | `search-input` 中 `AsyncSearchInput`、`SearchAutocomplete` | [SearchField.tsx](../../../../frontend/src/shared/SearchField.tsx)；按需处理请求取消、空值与输入法 |
 | 筛选标签、自由标签输入 | `chip`、`tags-input` | 按需求搜索素材筛选与项目标签 |
 | 信息卡片、媒体标题 | `card`、`content-card`、`media` | 按素材列表、详情场景搜索项目调用 |
 | 鼠标悬停的补充内容 | `hover-card` | 参数文字提示优先 tooltip；复杂详情再查 hover-card |
-| 操作确认内容 | `confirm`、`dialog` | [useMutation.ts](../../../../frontend/src/features/library/components/useMutation.ts)；宿主对话框参见[宿主路由](host-ui.md) |
-| 折叠内容的动画 | `transition` | [DetailAccordion.tsx](../../../../frontend/src/features/library/components/DetailAccordion.tsx) |
-| 颜色选择 | 官方宿主内部 `src/components/ui/color-picker/ColorPicker.vue`；当前已安装组件包 `dist` 中无独立 `color-picker` 导出 | [绘图工具栏](../../../../frontend/src/features/drawing/ToolBar.vue)；内部源码仅作行为参考 |
+| 操作确认内容 | `confirm`、`dialog` | [useMutation.ts](../../../../frontend/src/host/dialog.ts)；宿主对话框参见[宿主路由](host-ui.md) |
+| 折叠内容的动画 | `transition` | [DetailAccordion.tsx](../../../../frontend/src/shared/DetailAccordion.tsx) |
+| 颜色选择 | 官方宿主内部 `src/components/ui/color-picker/ColorPicker.vue`；当前已安装组件包 `dist` 中无独立 `color-picker` 导出 | 内部源码仅作行为参考 |
 | 名称行内编辑 | `EditableText` | [CatalogProjects.vue](../../../../frontend/src/features/assets/CatalogProjects.vue)；核对 Enter、Escape、输入法和失焦行为 |
 | 整块内容加载遮罩 | `LoadingOverlay` | 导入或存储场景仍保留状态文字及取消能力 |
 | 节点或画布中的状态横幅 | `CanvasBanner` | [NodePreview.tsx](../../../../frontend/src/features/nodes/preview/NodePreview.tsx)；区分页面错误和事件通知 |

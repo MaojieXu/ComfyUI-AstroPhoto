@@ -317,11 +317,17 @@ def prepare_preview_input(path, frame, factor, working, configuration, checkpoin
             scale = frame_io.scaling_value(header, "BSCALE", 1)
             zero = frame_io.scaling_value(header, "BZERO", 0)
             divisor = (1 << frame.bitpix) - 1 if frame.bitpix > 0 else 1
+            blank = header.get("BLANK") if frame.bitpix > 0 else None
             pixels = np.empty(hdu.shape, dtype=np.float32)
             for row in range(0, frame.height, 64):
                 checkpoint()
                 rows = (..., slice(row, row + 64), slice(None))
-                pixels[rows] = (hdu.data[rows].astype(np.float64) * scale + zero) / divisor
+                stored = hdu.data[rows]
+                values = stored.astype(np.float64) * scale + zero
+                if blank is not None:
+                    # BLANK marks stored values without signal; they must stay missing.
+                    values[stored == blank] = np.nan
+                pixels[rows] = values / divisor
             for field in ("BSCALE", "BZERO", "BLANK", "CHECKSUM", "DATASUM"):
                 header.pop(field, None)
             fits.writeto(converted, pixels, header)

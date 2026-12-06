@@ -20,7 +20,7 @@ function mountRecovery() {
 test('an unrelated 404 neither restarts nor forgets a direct import', async () => {
   app.api.fetchApi.mockImplementation(async () => Response.json({ error: { code: 'WORKSPACE_NOT_FOUND' } }, { status: 404 }));
   const view = mountRecovery();
-  await expect.poll(() => view.text()).toContain('WORKSPACE_NOT_FOUND');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('WORKSPACE_NOT_FOUND');
   expect(app.api.fetchApi.mock.calls.every(([, request]) => request.method !== 'POST')).toBe(true);
   const cancel = view.findAll('button').find(button => button.text() === 'Cancel operation')!;
   await cancel.trigger('click');
@@ -37,4 +37,20 @@ test('a specifically missing job can start from its saved idempotent ticket', as
   const view = mountRecovery();
   await expect.poll(() => app.api.fetchApi.mock.calls.some(([, request]) => request.method === 'POST')).toBe(true);
   await expect.poll(() => view.text()).not.toContain('OPERATION_NOT_FOUND');
+});
+
+test('a stale preview is retried by checking the files again', async () => {
+  app.api.fetchApi.mockImplementation(async (_path: string, request: RequestInit) => request.method === 'GET'
+    ? Response.json({ error: { code: 'OPERATION_NOT_FOUND' } }, { status: 404 })
+    : Response.json({ error: { code: 'PREVIEW_EXPIRED' } }, { status: 409 }));
+  const view = mountRecovery();
+  await expect.poll(() => app.api.fetchApi.mock.calls.some(([, request]) => request.method === 'POST')).toBe(true);
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[0])
+    .toBe('The import check expired. Check the files again.');
+  const retry = view.findAll('button').find(button => button.text() === 'Retry')!;
+  await expect.poll(() => retry.attributes('disabled')).toBeUndefined();
+  const posts = app.api.fetchApi.mock.calls.filter(([, request]) => request.method === 'POST').length;
+  await retry.trigger('click');
+  await expect.poll(() => view.emitted('restart')).toHaveLength(1);
+  expect(app.api.fetchApi.mock.calls.filter(([, request]) => request.method === 'POST')).toHaveLength(posts);
 });

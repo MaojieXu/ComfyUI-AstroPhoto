@@ -5,17 +5,14 @@ from uuid import uuid4
 from ...core.errors import StorageError
 from ...storage.manager import source_stat
 from ...storage.paths import safe_join_workspace
+from ...storage.workspace_state import FILE_UNAVAILABLE, UNAVAILABLE, coded
 from ..groups.queries import group_summaries
 from ..library_rules import identifier
 from ..pagination import page
 from . import queries, result_intake, writes
 
 
-_UNAVAILABLE_CODES = {
-    "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_IDENTITY_MISMATCH",
-    "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_READ_ONLY", "STORAGE_BUSY",
-    "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "INVALID_STORAGE_PATH", "INVALID_RELATIVE_KEY",
-}
+_UNAVAILABLE_CODES = UNAVAILABLE | FILE_UNAVAILABLE
 
 
 def frame_assets(runtime, after=""):
@@ -43,7 +40,7 @@ class PhotographyLibrary:
                 try:
                     roots[workspace] = self.runtime.workspaces.require(workspace, write=False)
                 except StorageError as exc:
-                    if exc.code not in _UNAVAILABLE_CODES:
+                    if not coded(exc, _UNAVAILABLE_CODES):
                         raise
                     roots[workspace] = exc.code
                 except OSError:
@@ -55,7 +52,7 @@ class PhotographyLibrary:
             source_stat(path)
             result.update(available=True, reason=None)
         except StorageError as exc:
-            if exc.code not in _UNAVAILABLE_CODES:
+            if not coded(exc, _UNAVAILABLE_CODES):
                 raise
             result.update(available=False, reason=exc.code)
         except OSError:

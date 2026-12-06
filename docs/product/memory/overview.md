@@ -4,7 +4,7 @@
 
 ## 当前能力边界
 
-宿主状态将 `memory` 报告为 `available: false`，原因为 `not_implemented`。扩展没有注册记忆管理路由，MCP 没有注册偏好召回工具。已有的 MCP 会话短状态绑定连接，任务状态由所属宿主的业务接口查询。[能力声明](../../../astrophoto/system/status.py#L10) · [宿主路由注册](../../../astrophoto/api/routes.py#L23-L46) · [MCP 工具注册](../../../mcp/src/astrophoto_mcp/server.py#L64-L78) · [会话短状态](../../../mcp/src/astrophoto_mcp/runtime/session.py) · [状态测试](../../../tests/backend/test_status.py#L6-L20)
+宿主状态将 `memory` 报告为 `available: false`，原因为 `not_implemented`。扩展没有注册记忆管理路由，MCP 没有注册偏好召回工具。已有的 MCP 会话短状态绑定连接，任务状态由所属宿主的业务接口查询。[能力声明](../../../astrophoto/system/status.py#L10) · [宿主路由注册](../../../astrophoto/api/routes.py#L23-L46) · [MCP 工具注册](../../../mcp/src/astrophoto_mcp/server.py#L64-L78) · [会话短状态](../../../mcp/src/astrophoto_mcp/protocol/session.py) · [状态测试](../../../tests/backend/test_status.py#L6-L20)
 
 ## 产品需求
 
@@ -15,9 +15,9 @@
 | 3 | 保存用户确认的颜色风格、噪声容忍度、常用流程、参数区间及默认设备，并在更换外部 Agent Harness 后继续可用 | 没有由扩展持有的偏好存储或用户管理入口 | 规划 | [产品路线图](../requirements.md#路线图) · [长期记忆后置记录](../../../.agents/features/archive/2026-11-25-07-agent-knowledge-software/PRD.md#L107) | [宿主路由注册](../../../astrophoto/api/routes.py#L23-L46)未注册记忆入口。无跨 Harness 验收证据 |
 | 4 | 根据用户实际选择或反馈形成推断偏好，保留证据、适用场景和置信度。用户可确认、编辑或撤销推断 | 没有偏好推断或复核入口。Agent 自动操作本身不能作为偏好证据 | 规划 | [产品路线图](../requirements.md#路线图) · [记录示例](#规划方案) | 无生产行为或用户验收证据 |
 | 5 | 形成可复用的处理经验，记录成败、最终参数、适用数据和评估结果，关联 Experiment 或 Run ID | 宿主任务接口可用于查回任务状态，尚无记忆经验的记录和抽取 | 规划 | [规划方案](#规划方案) · [工作流试验](../workflow/overview.md#参数实验) | [所属宿主接口](../../integrations/mcp.md)仅说明追踪边界。无经验记忆验收证据 |
-| 6 | 按任务或素材召回有限的相关记忆，附证据、来源类型和适用范围 | 无 `memory_context` 接口。会话临时数据可过期，其用途是处理当前连接的短期操作 | 规划 | [规划方案](#规划方案) | [MCP 工具注册](../../../mcp/src/astrophoto_mcp/server.py#L64-L78) · [会话短状态](../../../mcp/src/astrophoto_mcp/runtime/session.py)。无偏好召回证据 |
+| 6 | 按任务或素材召回有限的相关记忆，附证据、来源类型和适用范围 | 无 `memory_context` 接口。会话临时数据可过期，其用途是处理当前连接的短期操作 | 规划 | [规划方案](#规划方案) | [MCP 工具注册](../../../mcp/src/astrophoto_mcp/server.py#L64-L78) · [会话短状态](../../../mcp/src/astrophoto_mcp/protocol/session.py)。无偏好召回证据 |
 | 7 | 用户可以查看、编辑、确认、撤销推断、导出和删除记忆，支持单条及全部删除。活动事件短期保留，长期偏好保留至更新或删除 | 无记忆管理、过期或删除入口。活动事件短期保留的示例默认值为 30 天，需可配置 | 规划 | [规划方案](#规划方案) · [验收](#验收) | [宿主路由注册](../../../astrophoto/api/routes.py#L23-L46)。无编辑、导出或删除验收证据 |
-| 8 | 多用户环境按 profile 隔离，无法确认身份时不共享个性化记忆。只有实际需要时才采集位置或设备序列号等敏感数据，本地保存并最小披露 | 短状态的连接隔离已经存在，行为记忆跨用户的授权和隔离仍待交付 | 规划 | [规划方案](#规划方案) · [验收](#验收) | [会话短状态作用域](../../../mcp/src/astrophoto_mcp/runtime/session.py#L8)仅证明 MCP 连接边界。无记忆 profile 验收证据 |
+| 8 | 多用户环境按 profile 隔离，无法确认身份时不共享个性化记忆。只有实际需要时才采集位置或设备序列号等敏感数据，本地保存并最小披露 | 短状态的连接隔离已经存在，行为记忆跨用户的授权和隔离仍待交付 | 规划 | [规划方案](#规划方案) · [验收](#验收) | [会话短状态作用域](../../../mcp/src/astrophoto_mcp/protocol/session.py#L8)仅证明 MCP 连接边界。无记忆 profile 验收证据 |
 | 9 | 向第三方 API 或云端 Embedding 服务发送个人数据前须明确授权；召回按场景选择，避免把偏好、位置或设备信息自动注入所有 Skill | 无记忆召回或外发流程 | 规划 | [规划方案](#规划方案) | 无记忆外发、注入或授权验收证据 |
 | 10 | 记忆只引用设备和素材事实并附用户解释，删除或过期活动事件时保留原业务记录 | 现有业务数据由扩展持有，尚无记忆引用和清理服务 | 规划 | [素材与设备的所有权](../../architecture/ownership.md#状态与数据所有权) · [验收](#验收) | [宿主路由注册](../../../astrophoto/api/routes.py#L23-L46)包含素材和设备业务入口。无记忆清理验收证据 |
 

@@ -25,7 +25,7 @@ def test_workflow_status_and_cancellation_use_the_same_native_host(tmp_path):
                 raise StorageError("OUTPUT_NOT_FOUND")
             return output
 
-        runtime = SimpleNamespace(trusted_local=True, storage=SimpleNamespace(
+        runtime = SimpleNamespace(trusted_local=True, runlog=None, storage=SimpleNamespace(
             workspaces=SimpleNamespace(instance_id=instance),
             library=SimpleNamespace(resolve_output=resolve_output),
         ))
@@ -106,7 +106,7 @@ def test_workflow_status_and_cancellation_use_the_same_native_host(tmp_path):
 def test_workflow_status_recovers_the_original_canvas_receipt_and_then_native_job():
     async def exercise():
         instance = str(uuid4())
-        runtime = SimpleNamespace(trusted_local=True, storage=SimpleNamespace(
+        runtime = SimpleNamespace(trusted_local=True, runlog=None, storage=SimpleNamespace(
             workspaces=SimpleNamespace(instance_id=instance),
         ))
         jobs = {}

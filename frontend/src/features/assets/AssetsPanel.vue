@@ -5,7 +5,7 @@ import Button from '@comfyorg/design-system/button/Button';
 import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Menu from '@comfyorg/design-system/menu/Menu';
 import { allCatalogRows, allDocuments, listCollectionAssets, listDocuments, type Asset } from './api';
-import { ApiError, displayError } from '../../api/client';
+import { ApiError } from '../../api/client';
 import { deleteAsset } from './deleteAsset';
 import { fetchStorage } from '../../api/storage';
 import { app } from '../../host/comfy';
@@ -18,7 +18,7 @@ import { SearchField } from '../../shared/SearchField';
 import { SidebarTabs } from '../../shared/SidebarTabs';
 import { BackButton } from '../../shared/BackButton';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
-import { useMutation } from '../library/components/useMutation';
+import { useMutation } from '../../shared/useMutation';
 import AssetEditor from './AssetEditor.vue';
 import LibraryError from './LibraryError.vue';
 import ImportAssets from './ImportAssets.vue';
@@ -60,16 +60,14 @@ const importEditor = ref<InstanceType<typeof ImportAssets>>();
 const notice = ref('');
 function showNotice(message: string) {
   if (message === t('assetLibrary.saved') || message === t('assetLibrary.canvasBound')) {
-    if (notifyHost('success', message)) { notice.value = ''; return; }
+    notifyHost('success', message);
+    notice.value = '';
+    return;
   }
   notifyHost('info', message);
   notice.value = message;
 }
-const canvasNotified = ref(false);
-function errorMessage(error: unknown) {
-  const code = displayError(error).code;
-  return t('assetLibrary.errors.' + code, t('storage.errors.' + code, t('errors.' + code, t('errors.unknown'))));
-}
+
 const menu = ref('');
 let trigger: HTMLElement | null = null;
 let drag: { resource: Resource } | undefined;
@@ -122,23 +120,25 @@ const { run: runPage, error: pageError, pending: pagePending } = useMutation();
 const { run: runRemoveFrame, error: removeFrameError, pending: removeFramePending } = useMutation();
 const { run: runFilterLoad, error: filterError, pending: filterPending } = useMutation();
 const facetRows = shallowRef<FacetRecord[]>([]);
+const listRevision = ref(0);
 const filteredAssets = computed(() => selectedImportGroup.value ? visibleAssets.value : visibleAssets.value.filter(row => matchesFilters(row.id)));
 const canvasError = shallowRef<unknown>();
-watch(canvasError, error => { canvasNotified.value = !!error && notifyHost('error', errorMessage(error)); });
 watch(results, value => {
   if (value.state !== 'ready') return;
   visibleAssets.value = value.data.items;
   cursor.value = value.data.next;
+  listRevision.value += 1;
 });
 function loadMore() {
   const after = cursor.value;
   const current = options.value;
+  const revision = listRevision.value;
   if (!after) return;
   void runPage(async signal => {
     const group = selectedImportGroup.value;
     const page = group && !current.q ? await listCollectionAssets(group, after, signal)
       : await listDocuments('assets', { ...current, after }, signal);
-    if (signal.aborted || current !== options.value) return;
+    if (signal.aborted || current !== options.value || revision !== listRevision.value) return;
     if (page.next === after) throw new ApiError('schema');
     visibleAssets.value = [...visibleAssets.value, ...page.items];
     cursor.value = page.next;
@@ -329,7 +329,7 @@ function assetType(asset: Asset) {
       :label="t('nav.assets')" :title="value => t('assetLibrary.' + value)" :select="selectTab" />
 
     <p v-if="notice" class="ap-assets-notice" role="status">{{ notice }}</p>
-    <LibraryError v-if="canvasError && !canvasNotified" :error="canvasError" />
+    <LibraryError v-if="canvasError" :error="canvasError" />
 
     <section v-show="!form && tab === 'projects'" id="ap-asset-panel-projects" class="ap-assets-view ap-scroll"
       role="tabpanel" aria-labelledby="ap-asset-tab-projects">
@@ -372,7 +372,7 @@ function assetType(asset: Asset) {
       <LibraryError v-else-if="results.state === 'error'" :error="results.error" :retry="refreshAssets" />
       <template v-else-if="!groupDetails?.editing && (!selectedImportGroup || groupFramesExpanded)">
         <div v-if="!filteredAssets.length && !(browseGroups && matchingGroups.length)" class="ap-assets-empty" role="status">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 11v6M12 7h.01" /></svg>
+          <i class="icon-[lucide--info] size-12" aria-hidden="true" />
           <p>{{ t(query || Object.values(filters).some(values => values.length) ? 'assetLibrary.noMatches' : 'assetLibrary.noAssets') }}</p>
           <Button v-if="Object.values(filters).some(values => values.length)" type="button" class="ap-native-button" variant="secondary" size="md" @click="clearFilters">{{ t('assetLibrary.clearFilters') }}</Button>
         </div>

@@ -7,11 +7,11 @@ from astrophoto.assets.catalog.schemas import CalibrationCandidates
 from astrophoto.assets.catalog.writes import reserve_name, touch_dates
 from astrophoto.database.catalog_models import CalibrationMaster, SubframeCollection
 from astrophoto.database.models import Asset, AssetLocation, StorageLocation
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_import_candidates_use_shared_rules_without_writes(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     dark, bias, flat, collection, workspace = (str(uuid4()) for _ in range(5))
     try:
         with runtime.db.session(transaction="write") as session:

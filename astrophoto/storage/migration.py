@@ -75,10 +75,11 @@ def managed_groups(session, source, workspace, instance):
             sessions.setdefault(run_id, []).append((output.id, output.relative_key))
             continue
         members = [output.relative_key]
-        if (receipt_key := formal_receipt_key(output)) is not None:
+        receipt_key = formal_receipt_key(output)
+        if receipt_key is not None:
             members.append(verify_formal_receipt(source, receipt_key, instance, workspace, output.id,
                                                  output.provenance["producer"], output.provenance.get("command_id")))
-        yield {"id": output.id, "members": members, "formal": True}
+        yield {"id": output.id, "members": members, "formal": True, "receipt_key": receipt_key}
     for run_id, records in sessions.items():
         records.sort(key=lambda row: row[1])
         yield {"id": run_id, "members": [key for _, key in records], "formal": True, "formal_outputs": records}
@@ -650,8 +651,7 @@ class WorkspaceMigrationService:
             if fingerprint(source_stat(old)) != expected:
                 raise StorageError("SOURCE_CHANGED")
             original_hash = file_hash(old, lambda: None)
-            if ("formal_outputs" not in group and key.endswith("/manifest.json")
-                    and len(group["members"]) > 1):
+            if key == group.get("receipt_key"):
                 updated = {**read_json(old), "workspace_id": destination}
                 expected_result = json.dumps(updated, ensure_ascii=False, allow_nan=False).encode("utf-8")
             else:

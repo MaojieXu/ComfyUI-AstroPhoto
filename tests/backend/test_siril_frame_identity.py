@@ -81,6 +81,36 @@ def test_reconstruct_folders_publishes_only_complete_verified_groups(tmp_path, m
     assert [path.name for path in output.glob("*.fit")] == [f"{first}.fit"]
 
 
+def test_reconstruct_folders_binds_copied_planes_to_their_verified_digest(tmp_path, monkeypatch):
+    frame_id = str(uuid4())
+    folders = []
+    for branch in range(4):
+        folder = tmp_path / f"plane{branch}"
+        folder.mkdir()
+        fits.writeto(folder / "one.fit", np.ones((4, 5), dtype=np.float32))
+        write_manifest(folder, [("one.fit", frame_id, f"CFA{branch}")])
+        folders.append(str(folder))
+    runtime = SimpleNamespace(node_results=NodeResultStore(tmp_path), closing=Event())
+    monkeypatch.setattr(merge_cfa, "script_target", lambda *_: ("siril", lambda: None))
+    layout = merge_cfa.plane_layout
+    replaced = []
+
+    def replace_one_plane(path, label):
+        result = layout(path, label)
+        if label == "CFA1" and not replaced:
+            # The same-size replacement keeps the layout valid but changes the frame identity.
+            replaced.append(True)
+            fits.writeto(tmp_path / "plane1" / "one.fit", np.full((4, 5), 7, dtype=np.float32), overwrite=True)
+        return result
+
+    monkeypatch.setattr(merge_cfa, "plane_layout", replace_one_plane)
+    monkeypatch.setattr(merge_cfa, "run_script", lambda *_args, **_options: pytest.fail(
+        "a plane that no longer matches its verified digest must not reach Siril"))
+    with pytest.raises(StorageError) as changed:
+        merge_cfa.reconstruct_folders(runtime, None, folders, str(uuid4()), "RGGB", lambda: None)
+    assert replaced and changed.value.code == "SIRIL_FRAME_INVALID"
+
+
 def test_split_batch_records_same_ids_for_all_four_planes(tmp_path, monkeypatch):
     source = tmp_path / "input"
     source.mkdir()
@@ -224,3 +254,22 @@ def test_safe_consumers_opt_in_only_for_identified_mono_planes(tmp_path, monkeyp
                                   model="Polynomial", degree=1, samples=4, tolerance=1,
                                   smooth=0.5, dither=False)
     assert calls[-1]["propagate_cfa_identity"] is True
+
+
+def test_staged_plane_must_still_match_its_verified_digest(tmp_path):
+    from extension.siril.frame_identity import Plane, copy_verified, digest
+
+    source = tmp_path / "plane.fit"
+    source.write_bytes(b"first frame bytes")
+    plane = Plane(source, digest(source))
+    target = tmp_path / "staged.fit"
+
+    copy_verified(plane, target, lambda: None)
+    assert target.read_bytes() == b"first frame bytes"
+
+    source.write_bytes(b"second frame bytes")
+    replaced = tmp_path / "replaced.fit"
+    with pytest.raises(StorageError) as caught:
+        copy_verified(plane, replaced, lambda: None)
+    assert caught.value.code == "SIRIL_FRAME_INVALID"
+    assert not replaced.exists()

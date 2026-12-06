@@ -20,7 +20,7 @@ from astrophoto.core.config import read_json, write_json_atomically
 from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 from extension.siril import cli as siril_cli
 from extension.siril import processing, software
 from extension.siril.nodes import bad_pixels, calibration, xtrans
@@ -833,7 +833,7 @@ def bundle():
 
 @pytest.fixture
 def storage(tmp_path, sample, bundle):
-    runtime = StorageRuntime.initialize(
+    runtime = AstroPhotoRuntime.initialize(
         tmp_path / "data", {}, processing_bundle=bundle,
     )
     yield runtime
@@ -916,6 +916,23 @@ def test_preview_preserves_a_single_pixel_axis(tmp_path, axis):
     assert fits.getheader(output)["BITPIX"] == -32
     assert result.shape == ((1, 3) if axis == 0 else (3, 1))
     np.testing.assert_array_equal(result.ravel(), [1.5, 5.5, 9.5])
+
+
+def test_integer_preview_input_keeps_blank_pixels_missing(tmp_path):
+    raw = np.array([[10000, 20, 22], [10, 13, 15]], dtype=np.int16)
+    hdu = fits.PrimaryHDU(raw)
+    hdu.header.update(BSCALE=2, BZERO=100, BLANK=10000, ROWORDER="TOP-DOWN")
+    source = tmp_path / "blank.fit"
+    hdu.writeto(source)
+    frame, _ = inspect_fits(source)
+
+    output = processing.prepare_preview_input(source, frame, 1, tmp_path, {}, lambda: None)
+    converted = fits.getdata(output)
+    physical = (raw.astype(np.float64) * 2 + 100) / 65535
+
+    assert fits.getheader(output)["BITPIX"] == -32 and "BLANK" not in fits.getheader(output)
+    assert np.isnan(converted[0, 0]) and not np.isnan(physical[0, 0])
+    np.testing.assert_allclose(converted[1:], physical[1:])
 
 
 def test_linear_match_preview_checks_reference_revision(storage, bundle, sample, tmp_path):

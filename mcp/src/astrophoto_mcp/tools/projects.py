@@ -1,80 +1,35 @@
-"""Name and logical-path based project management tools."""
+"""Project and logical folder tools."""
 
 from typing import Annotated
-import secrets
-import time
 
-from fastmcp.exceptions import ToolError
+from fastmcp import Context, FastMCP
 from pydantic import Field, MISSING
-from fastmcp import Context
-from ..clients.projects import (impact, node_record, node_view, project_record, project_view, remove,
-                                valid_node, write_result_unconfirmed)
-from ..runtime.continuation import load_page, save_page, target_binding
-from ..runtime.project_read import prepare_project_read, project_read_result
-from ..clients.errors import canonical_id
-from ..runtime.session import get_state, set_state
 
-from ..clients.catalog import DELETE, READ, UNSET, WRITE, compact, patch
-from .catalog_models import DatedSort, Limit, LogicalPath, Name, Notes, ProjectAssetInput
-from ..clients.equipment import key as name_key
+from ..operations.projects import deletion, references, tree
+from ..protocol.annotations import DELETE, READ, UNSET, WRITE
+from .schemas.projects import ProjectAssetInput
+from .schemas.shared import DatedSort, Limit, LogicalPath, Name, Notes
 
 
-def register_projects(server, client, catalog):
+def register_projects(server: FastMCP, client):
     @server.tool(annotations=READ)
     async def project_list(query: str | MISSING = UNSET, sort_by: DatedSort | MISSING = UNSET,
                            continue_with: str | None = None, limit: Limit | MISSING = UNSET, *, ctx: Context) -> dict:
         """Search unique project names and paginate the sorted results."""
-        if continue_with and any(v is not UNSET for v in (query, sort_by, limit)):
-            raise ToolError('CONTINUATION_MISMATCH: do not provide filters with continue_with')
-        query = '' if query is UNSET else query
-        sort_by = 'name_asc' if sort_by is UNSET else sort_by
-        limit = 50 if limit is UNSET else limit
-        target = await target_binding(client)
-        args = dict(query=query, sort_by=sort_by, limit=limit)
-        cursor = None
-        if continue_with:
-            args, cursor = await load_page(ctx, continue_with, 'project_list', target, {}, {'query': (query, ''), 'sort_by': (sort_by, 'name_asc'), 'limit': (limit, 50)})
-        result = await client.page("projects", {"q": args['query'], "sort": args['sort_by']}, cursor, args['limit'], expected_instance=target[1])
-        result["items"] = [project_view(row) for row in result["items"]]
-        return await save_page(ctx, 'project_list', target, {}, args, result)
+        return await tree.list_projects(client, ctx, query=query, sort_by=sort_by,
+                                        continue_with=continue_with, limit=limit)
 
     @server.tool(annotations=READ)
     async def project_get(project_name: Name, path: LogicalPath | MISSING = UNSET, continue_with: str | None = None,
                           limit: Limit | MISSING = UNSET, recursive: bool | MISSING = UNSET, *, ctx: Context) -> dict:
         """Read a folder's children or paginated descendants, or one asset reference, by logical path."""
-        if continue_with and any(v is not UNSET for v in (path, limit, recursive)):
-            raise ToolError('CONTINUATION_MISMATCH: do not provide filters with continue_with')
-        path = '/' if path is UNSET else path
-        limit = 100 if limit is UNSET else limit
-        recursive = False if recursive is UNSET else recursive
-        target = await target_binding(client)
-        identity = {'project_name': name_key(project_name)}
-        args = dict(path=path, limit=limit, recursive=recursive)
-        cursor = None
-        if continue_with:
-            args, cursor = await load_page(ctx, continue_with, 'project_get', target, identity,
-                                           {'path': (path, '/'), 'limit': (limit, 100),
-                                            'recursive': (recursive, False)})
-        query, scope = prepare_project_read(project_name, args, cursor)
-        response = await client.call('GET', 'projects', params=query, expected_instance=target[1])
-        result = project_read_result(response, project_name, args, cursor, scope)
-        if 'items' not in result:
-            return result
-        return await save_page(ctx, 'project_get', target, identity, args, result)
+        return await tree.get_project(client, ctx, project_name=project_name, path=path, limit=limit,
+                                      recursive=recursive, continue_with=continue_with)
 
     @server.tool(annotations=WRITE)
     async def project_create(name: Name, notes: Notes | None = None) -> dict:
         """Create an empty project with a unique name."""
-        try:
-            response = await client.call("POST", "projects", body=compact(name=name, notes=notes))
-            result = project_view(response)
-            if name_key(result["name"]) != name_key(name):
-                raise ToolError("INVALID_RESPONSE: created project name does not match request")
-            return result
-        except ToolError as exc:
-            if not write_result_unconfirmed(exc):
-                raise
-            raise ToolError("PROJECT_CREATE_UNCONFIRMED: creation may have completed; inspect the original host before retrying") from exc
+        return await tree.create_project(client, name=name, notes=notes)
 
     @server.tool(annotations=WRITE)
     async def project_update(project_name: Name, new_name: Name | MISSING = UNSET, notes: Notes | None | MISSING = UNSET) -> dict:
@@ -82,44 +37,14 @@ def register_projects(server, client, catalog):
 
         new_name changes the project name. Returns changed and cleared visible fields.
         """
-        target = await target_binding(client)
-        row = await project_record(client, project_name, target[1])
-        changes = patch(name=new_name, notes=notes)
-        try:
-            response = await client.update(f"projects/{row['id']}", row, changes, expected_instance=target[1])
-            updated = project_view(response)
-            if (response['id'] != row['id'] or response['revision'] != row['revision'] + 1
-                    or any(field not in updated or updated[field] != (value.strip() if isinstance(value, str) else value)
-                           for field, value in changes.items())):
-                raise ToolError("INVALID_RESPONSE: project update receipt does not match request")
-        except ToolError as exc:
-            if not write_result_unconfirmed(exc):
-                raise
-            raise ToolError("PROJECT_UPDATE_UNCONFIRMED: update may have completed; inspect the original project before retrying") from exc
-        before = project_view(row)
-        changed = [field for field in changes if before.get(field) != updated.get(field)]
-        return {**updated, 'changed': changed, 'cleared': [field for field in changed if updated.get(field) is None]}
-
-    async def confirmed_impact(ctx, confirmation, confirmed, target, project, path):
-        if not confirmation:
-            raise ToolError('CONFIRMATION_REQUIRED: inspect project impact first')
-        if not confirmed:
-            raise ToolError('USER_CONFIRMATION_REQUIRED: request explicit user approval')
-        record = await get_state(ctx, 'project-deletion:' + confirmation)
-        if (not isinstance(record, dict) or record.get('expires', 0) <= time.time()
-                or record.get('target') != target or record.get('project_id') != project['id']
-                or record.get('path') != path):
-            raise ToolError('CONFIRMATION_EXPIRED: inspect impact and obtain approval again')
-        return record['impact_token']
+        return await tree.update_project(client, project_name=project_name, new_name=new_name, notes=notes)
 
     @server.tool(annotations=DELETE)
     async def project_delete(project_name: Name, confirmation: str | None = None,
                              confirmed: bool = False, *, ctx: Context) -> dict:
         """Remove a project after inspecting impact and obtaining explicit user approval."""
-        target = await target_binding(client)
-        project = await project_record(client, project_name, target[1])
-        token = await confirmed_impact(ctx, confirmation, confirmed, target, project, '/')
-        return await remove(client, project, '/', target[1], token)
+        return await deletion.delete_project(ctx, client, project_name=project_name, confirmation=confirmation,
+                                             confirmed=confirmed)
 
     @server.tool(annotations=WRITE)
     async def project_create_folders(project_name: Name,
@@ -129,18 +54,7 @@ def register_projects(server, client, catalog):
         Each path starts with '/', e.g. paths=['/Raw/Lights']; paths are not host disk folders.
         Existing folders are retained; a conflict rolls back the batch.
         """
-        target = await target_binding(client)
-        project = await project_record(client, project_name, target[1])
-        try:
-            result = await client.call("POST", f"projects/{project['id']}/folders", body={"paths": paths}, expected_instance=target[1])
-            items = result.get("items") if isinstance(result, dict) else None
-            if not isinstance(items, list) or any(not valid_node(row) or row["kind"] != "folder" for row in items):
-                raise ToolError("INVALID_RESPONSE: invalid created folders")
-        except ToolError as exc:
-            if not write_result_unconfirmed(exc):
-                raise
-            raise ToolError("PROJECT_FOLDERS_UNCONFIRMED: creation may have completed; inspect the original project before retrying") from exc
-        return {"project_name": project["name"], "paths": paths, "created": len(items)}
+        return await tree.create_folders(client, project_name=project_name, paths=paths)
 
     @server.tool(annotations=WRITE)
     async def project_add_assets(project_name: Name, folder_path: LogicalPath,
@@ -150,32 +64,8 @@ def register_projects(server, client, catalog):
         assets is a list of objects, e.g. [{name: M31 Light, alias: Lights}]. The optional
         alias changes only the project reference, not the library asset or file.
         """
-        target = await target_binding(client)
-        project = await project_record(client, project_name, target[1])
-        entries = [compact(resource_name=item.name, name=item.alias) for item in assets]
-        try:
-            result = await client.call('POST', f"projects/{project['id']}/references",
-                                       body={'parent_path': folder_path, 'assets': entries}, expected_instance=target[1])
-            rows = result.get('items') if isinstance(result, dict) else None
-            if not isinstance(rows, list) or len(rows) != len(entries):
-                raise ToolError('INVALID_RESPONSE: invalid project reference receipt')
-            items = []
-            for row, requested in zip(rows, assets):
-                item = node_view(row, folder_path)
-                if (not isinstance(row.get('resource_id'), str)
-                        or name_key(row['resource_name']) != name_key(requested.name)
-                        or name_key(row['name']) != name_key(requested.alias or requested.name)):
-                    raise ToolError('INVALID_RESPONSE: project reference does not match request')
-                try:
-                    canonical_id(row['resource_id'])
-                except ToolError:
-                    raise ToolError('INVALID_RESPONSE: invalid project resource identifier') from None
-                items.append(item)
-        except ToolError as exc:
-            if not write_result_unconfirmed(exc):
-                raise
-            raise ToolError('PROJECT_REFERENCES_UNCONFIRMED: additions may have completed; inspect the original project before retrying') from exc
-        return {'project_name': project['name'], 'items': items}
+        return await references.add_assets(client, project_name=project_name, folder_path=folder_path,
+                                           assets=assets)
 
     @server.tool(annotations=WRITE)
     async def project_update_node(project_name: Name, path: LogicalPath, new_name: Name | None = None,
@@ -185,60 +75,17 @@ def register_projects(server, client, catalog):
         path identifies the current project-internal item; new_name and new_parent_path
         specify its new name or destination logical folder, not a host disk path.
         """
-        target = await target_binding(client)
-        project = await project_record(client, project_name, target[1])
-        row = await node_record(client, project, path, target[1])
-        route = f"projects/{project['id']}/nodes/{row['id']}"
-        if "parent_id" not in row:
-            raise ToolError("INVALID_RESPONSE: project node parent is missing")
-        parent_id = row["parent_id"]
-        if new_parent_path is not None:
-            if new_parent_path == "/":
-                parent_id = None
-            else:
-                parent = await node_record(client, project, new_parent_path, target[1])
-                if parent["kind"] != "folder":
-                    raise ToolError("INVALID_PATH: destination is not a folder")
-                parent_id = parent["id"]
-        try:
-            updated = await client.update(route, row, compact(name=new_name, parent_path=new_parent_path), expected_instance=target[1])
-            result = node_view(updated, new_parent_path if new_parent_path is not None else path.rsplit("/", 1)[0])
-            if ("parent_id" not in updated or "resource_id" not in updated
-                    or updated.get("id") != row["id"] or updated.get("revision") != row["revision"] + 1
-                    or updated["parent_id"] != parent_id or updated["kind"] != row["kind"]
-                    or updated["resource_id"] != row["resource_id"]
-                    or updated["name"] != (new_name.strip() if new_name is not None else row["name"])):
-                raise ToolError("INVALID_RESPONSE: project node update does not match request")
-        except ToolError as exc:
-            if not write_result_unconfirmed(exc):
-                raise
-            raise ToolError("PROJECT_NODE_UPDATE_UNCONFIRMED: update may have completed; inspect the original project before retrying") from exc
-        return result
+        return await tree.update_node(client, project_name=project_name, path=path, new_name=new_name,
+                                      new_parent_path=new_parent_path)
 
     @server.tool(annotations=DELETE)
     async def project_remove_node(project_name: Name, path: LogicalPath, confirmation: str | None = None,
                                   confirmed: bool = False, *, ctx: Context) -> dict:
         """Remove a logical node after inspecting impact and obtaining explicit user approval."""
-        if path == '/':
-            raise ToolError('INVALID_PATH: use project_delete to remove the project')
-        target = await target_binding(client)
-        project = await project_record(client, project_name, target[1])
-        token = await confirmed_impact(ctx, confirmation, confirmed, target, project, path)
-        return await remove(client, project, path, target[1], token)
+        return await deletion.remove_node(ctx, client, project_name=project_name, path=path,
+                                          confirmation=confirmation, confirmed=confirmed)
 
     @server.tool(annotations=READ)
     async def project_impact(project_name: Name, path: LogicalPath = '/', *, ctx: Context) -> dict:
         """Inspect deletion effects and obtain a confirmation for explicit user approval."""
-        target = await target_binding(client)
-        project = await project_record(client, project_name, target[1])
-        result = await impact(client, project, path, target[1])
-        token = result.pop('impact_token', None)
-        if (not isinstance(token, str) or not token
-                or any(type(result.get(key)) is not int or result[key] < 0
-                       for key in ('affected_folders', 'affected_references'))):
-            raise ToolError('INVALID_RESPONSE: invalid project deletion impact')
-        code = secrets.token_hex(16).upper()
-        await set_state(ctx, 'project-deletion:' + code,
-                        {'target': target, 'project_id': project['id'], 'path': path,
-                         'impact_token': token, 'expires': time.time() + 600})
-        return {**result, 'confirmation': code}
+        return await deletion.project_impact(ctx, client, project_name=project_name, path=path)

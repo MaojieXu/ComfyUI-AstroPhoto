@@ -23,10 +23,7 @@ from .processing import (
 from .resident_preview import ResidentPreview
 from .session import quote
 
-if __package__ == "extension.siril":
-    from astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
-else:
-    from ...astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
+from ._dependencies import DisplayStretch, render_preview_png
 
 TTL = 900
 logger = logging.getLogger(__name__)

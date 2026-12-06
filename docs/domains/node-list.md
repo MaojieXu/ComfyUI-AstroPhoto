@@ -161,11 +161,3 @@
 | 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
 | --- | --- | --- | --- | --- | --- |
 | 导出图像 | `AstroPhotoSiril_export` | 将单张图像以选择的格式持久保存到宿主输出目录。 | 待导出图像 `IMAGE_PATH` | 导出路径 `STRING` | [image_export.py](../../extension/siril/nodes/image_export.py) |
-
-## 示例节点
-
-此组由 ComfyUI 宿主注册，AstroPhoto 侧栏目录过滤示例分类。
-
-| 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
-| --- | --- | --- | --- | --- | --- |
-| Vue 绘图示例 | `vue-basic` | 用绘图控件生成图像供工作流使用。 | 无连线输入 | 绘制图像 `IMAGE` | [ComfyUIFEExampleVueBasic.py](../../nodes/ComfyUIFEExampleVueBasic.py) |

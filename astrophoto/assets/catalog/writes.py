@@ -2,19 +2,32 @@
 
 from sqlalchemy import delete, select, update
 
+from ...core.clock import utc_now
 from ...core.errors import StorageError
 from ...database.catalog_models import (
     CATALOG_MODELS, AssetName, CalibrationBinding, CalibrationMaster, ImageResult, Subframe, SubframeCollection, Video,
 )
 from ...database.library_models import AssetAttributes, LibraryRecord
 from .queries import check_name
-from .rules import CAPTURE_PROPERTY_NAMES, OPTICAL_FIELDS, date_fields, name_key, now, subframe_usage
+from ...database.models import Asset
+from .rules import CAPTURE_PROPERTY_NAMES, OPTICAL_FIELDS, date_fields, name_key, subframe_usage
+
+
+def touch_assets(session, asset_ids):
+    """Record a change on the file identity rows behind a catalog resource."""
+    ids = list(asset_ids)
+    if not ids:
+        return
+    stamp = utc_now()
+    # Keep each statement within SQLite's parameter limit.
+    for index in range(0, len(ids), 500):
+        session.execute(update(Asset).where(Asset.id.in_(ids[index:index + 500])).values(updated_at_utc=stamp))
 
 
 def touch_dates(session, resource_id, *, created=False):
     key = 'catalog_dates_' + resource_id
     record = session.get(LibraryRecord, key)
-    stamp = now()
+    stamp = utc_now()
     if record:
         record.data = {**date_fields(record), 'updated_at_utc': stamp}
     else:
@@ -44,7 +57,8 @@ def remove_file_catalog(session, asset_ids):
 def register_output_image(session, record_id, name, notes):
     reserve_name(session, name, record_id)
     touch_dates(session, record_id, created=True)
-    session.add(ImageResult(id=record_id, name=name, notes=notes))
+    stamp = utc_now()
+    session.add(ImageResult(id=record_id, name=name, notes=notes, created_at_utc=stamp, updated_at_utc=stamp))
 
 
 def reserve_name(session, name, resource_id):
@@ -73,7 +87,7 @@ def add_bindings(session, collection_id, new_masters):
         same_type = select(CalibrationMaster.id).where(CalibrationMaster.type == master.type, CalibrationMaster.id != key)
         session.execute(delete(CalibrationBinding).where(
             CalibrationBinding.collection_id == collection_id, CalibrationBinding.master_id.in_(same_type)))
-        session.add(CalibrationBinding(collection_id=collection_id, master_id=key, created_at_utc=now()))
+        session.add(CalibrationBinding(collection_id=collection_id, master_id=key, created_at_utc=utc_now()))
     if new_masters:
         touch_dates(session, collection_id)
 
@@ -93,9 +107,12 @@ def change_frame_type(session, group, frame_type, compatible_types, incompatible
 def sync_member_usage(session, group):
     records = select(AssetAttributes).join(Subframe, Subframe.id == AssetAttributes.asset_id).where(
         Subframe.collection_id == group.id)
+    changed = []
     for record in session.scalars(records):
         record.attributes = {**record.attributes, **subframe_usage(group.frame_type, group.calibration_state)}
         record.revision += 1
+        changed.append(record.asset_id)
+    touch_assets(session, changed)
 
 
 def change_fields(row, values):
@@ -103,11 +120,11 @@ def change_fields(row, values):
         setattr(row, field, value)
 
 
-def revise_record(row, values):
+def revise_record(session, row, values):
     change_fields(row, values)
-    if hasattr(row, "updated_at_utc"):
-        row.updated_at_utc = now()
+    row.updated_at_utc = utc_now()
     row.revision += 1
+    touch_assets(session, [row.id])
 
 
 def remove_master_role(session, image, master):
@@ -120,7 +137,7 @@ def remove_master_role(session, image, master):
 
 
 def add_master_role(session, image, fields):
-    stamp = now()
+    stamp = utc_now()
     master = CalibrationMaster(id=image.id, revision=image.revision, created_at_utc=stamp, updated_at_utc=stamp, **fields)
     session.add(master)
     session.flush()
@@ -147,9 +164,8 @@ def create_resource(session, kind, key, fields):
     model = CATALOG_MODELS[kind]
     reserve_name(session, fields["name"], key)
     touch_dates(session, key, created=True)
-    stamp = now()
-    timestamps = {"created_at_utc": stamp, "updated_at_utc": stamp} if hasattr(model, "created_at_utc") else {}
-    row = model(id=key, **fields, **timestamps)
+    stamp = utc_now()
+    row = model(id=key, created_at_utc=stamp, updated_at_utc=stamp, **fields)
     session.add(row)
     session.flush()
     return row
@@ -167,7 +183,7 @@ def attach_file(session, asset_id, kind, row, index):
 
 
 def touch_collection(session, row):
-    row.updated_at_utc = now()
+    row.updated_at_utc = utc_now()
     row.revision += 1
     touch_dates(session, row.id)
 

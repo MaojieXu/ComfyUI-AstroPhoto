@@ -74,7 +74,7 @@ const NodeRow = defineComponent((props: TreeProps & { entry: Leaf }) => {
                 if (!dragging) event.preventDefault();
                 anchor.value = null;
             }} onDragend={() => { dragging = false; }}>
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-width="1.3" d="m11.2667 10.45-.0842.3156c-.143.5363-.6286.9094-1.18362.9094H4.6945c-.80486 0-1.39102-.7629-1.18364-1.5406l1.30667-4.90002c.143-.53625.62865-.90937 1.18364-.90937h5.46393c.7243 0 1.2518.68663 1.0652 1.38652l-.0301.11275M15.35 8.00001h-4.9m-6.73748 0H.65002" /></svg>
+                <i class="icon-[lucide--grip-vertical] size-4" aria-hidden="true" />
                 <span>{entry.label}</span>
             </span>
             <Button class="ap-native-button ap-tree-bookmark" variant="muted-textonly" size="icon-sm"

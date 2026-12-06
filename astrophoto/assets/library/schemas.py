@@ -1,25 +1,15 @@
 """Public request and response types for registered files and their metadata."""
 
-import math
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import (
-    AfterValidator, BeforeValidator, ConfigDict, Field, StrictFloat, StrictInt,
-    StringConstraints, create_model, field_validator, model_validator,
+    AfterValidator, BeforeValidator, ConfigDict, Field, StringConstraints, create_model, field_validator,
+    model_validator,
 )
 
-from ...api.contract import CanonicalId, InputModel, OutputModel, QueryModel
+from ...api.contract import CanonicalId, InputModel, NonNegative, Number, OutputModel, QueryModel, Text
 from ..pagination import PageLimit
-
-
-def _finite_number(value):
-    try:
-        if type(value) in (int, float) and math.isfinite(value):
-            return value
-    except OverflowError:
-        pass
-    raise ValueError("a finite number is required")
 
 
 def _timestamp(value):
@@ -33,9 +23,6 @@ def _distinct(values):
     return values
 
 
-Number = Annotated[StrictInt | StrictFloat, BeforeValidator(_finite_number)]
-NonNegative = Annotated[Number, Field(ge=0)]
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 Notes = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 EquipmentIds = Annotated[list[CanonicalId], Field(max_length=1000), AfterValidator(_distinct)]
 
@@ -155,6 +142,8 @@ class AssetRecord(OutputModel):
     name: str
     size_bytes: int
     mtime_ns: str
+    created_at_utc: str
+    updated_at_utc: str
     revision: int
     attributes: StoredProperties
     catalog_resource: Literal["video", "image_result", "calibration_master"] | None = None

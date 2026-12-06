@@ -66,7 +66,12 @@ export async function fetchStorage(signal?: AbortSignal): Promise<Storage> {
       typeof ws.enabled === 'boolean' && typeof ws.is_default === 'boolean' && nonnegativeInteger(ws.revision) && bytes(ws.free_bytes)) ||
     !isRecord(data.cache) || !strings(data.cache, ['path', 'status']) || !count(data.cache.max_size_gb) || !bytes(data.cache.used_bytes) ||
     !isRecord(data.capabilities) || typeof data.capabilities.write !== 'boolean' || typeof data.capabilities.import !== 'boolean' ||
-    !Array.isArray(data.operations) || !data.operations.every(operation)) throw new ApiError('schema');
+    !Array.isArray(data.operations) || !data.operations.every(operation) ||
+    (data.volumes !== undefined && (!Array.isArray(data.volumes) || !data.volumes.every(volume =>
+      isRecord(volume) && typeof volume.id === 'string' && Array.isArray(volume.workspace_ids) &&
+      volume.workspace_ids.every((id: unknown) => typeof id === 'string') && bytes(volume.quota_bytes) &&
+      count(volume.used_bytes) && count(volume.reserved_bytes) && bytes(volume.remaining_quota_bytes) &&
+      count(volume.free_bytes) && count(volume.available_bytes))))) throw new ApiError('schema');
   return data as Storage;
 }
 

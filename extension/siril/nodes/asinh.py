@@ -6,10 +6,7 @@ from pathlib import Path
 from .._dependencies import errors, fits, locations
 from ..commands import COMMANDS
 
-if __package__ == "extension.siril.nodes":
-    from astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
-else:
-    from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
+from .._dependencies import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
 from ..processing import check_output, prepare_result, publish_frame, run_script, script_target
 from ..session import quote
 

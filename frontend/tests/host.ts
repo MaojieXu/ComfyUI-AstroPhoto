@@ -16,11 +16,15 @@ export const app = {
   ui: { settings: new EventTarget() },
   registerExtension: vi.fn(),
   extensionManager: {
+    toast: {
+      success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), loading: vi.fn(),
+      dismiss: vi.fn(), dismissAll: vi.fn(), add: vi.fn(), addAlert: vi.fn(),
+    },
     workflow: {
       nodeToNodeLocatorId: (node: { id: string | number; graph?: { id?: string; isSubgraph?: boolean } }) => node.graph?.isSubgraph ? `${node.graph.id}:${node.id}` : String(node.id),
       executionIdToCurrentId: (id: string) => id,
     },
-    dialog: { confirm: vi.fn(), prompt: vi.fn() },
+    dialog: { confirm: vi.fn(), prompt: vi.fn(), showExtensionDialog: vi.fn() },
     setting: {
       get: vi.fn((id: string) => settings.get(id)),
       set: vi.fn((id: string, value: unknown) => { settings.set(id, value); app.ui.settings.dispatchEvent(new Event(`${id}.change`)) }),

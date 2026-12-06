@@ -77,15 +77,17 @@ class RunLog:
         self._entries: Queue[dict] = Queue(maxsize=2048)
         self._stopping = Event()
         self._worker: Thread | None = None
+        self._root: Path | None = None
         self._lock = Lock()
         self._lost = 0
         self._warning_at = float("-inf")
 
     def attach(self, root: Path) -> None:
-        """Start draining once the storage owner has opened the library."""
+        """Drain into the active Data Root, switching files when it moves."""
         with self._lock:
+            self._root = root
             if self._worker is None and not self._stopping.is_set():
-                thread = Thread(target=self._drain, args=(root,), name="AstroPhoto run log", daemon=True)
+                thread = Thread(target=self._drain, name="AstroPhoto run log", daemon=True)
                 thread.start()
                 self._worker = thread
 
@@ -129,13 +131,23 @@ class RunLog:
             self._warning_at = now
         logger.warning(message, detail)
 
-    def _drain(self, root):
-        files = _LogFiles(root / "runtime/logs")
+    def _drain(self):
+        files = None
+        active_root = None
         while not self._stopping.is_set() or not self._entries.empty():
             try:
                 first = self._entries.get(timeout=.15)
             except Empty:
                 continue
+            with self._lock:
+                root = self._root
+            if files is None or root != active_root:
+                if files is not None:
+                    try:
+                        files.close()
+                    except Exception as exc:
+                        self._warn("AstroPhoto log close failed (%s)", type(exc).__name__)
+                files, active_root = _LogFiles(root / "runtime/logs"), root
             batch = [first]
             while len(batch) < 64:
                 try:
@@ -153,7 +165,8 @@ class RunLog:
             except Exception as exc:
                 self._note_loss(len(batch) - bool(lost) + lost, type(exc).__name__)
         try:
-            files.close()
+            if files is not None:
+                files.close()
         except Exception as exc:
             self._warn("AstroPhoto log close failed (%s)", type(exc).__name__)
 

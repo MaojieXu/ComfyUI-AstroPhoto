@@ -49,7 +49,7 @@ test('first visit waits for the library to open before loading assets', async ()
   });
   const container = openSidebar();
   await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp')).toEqual([lifecyclePath, openPath]);
-  expect(container.querySelector('#ap-panel-assets')).toBeNull();
+  expect(container.querySelector('#ap-panel-assets')?.textContent).toContain('once the data directory is ready');
   state = 'ready';
   opening.resolve(Response.json(lifecycle('opening'), { status: 202 }));
   await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
@@ -65,11 +65,12 @@ test('a failed open remains visible until the background check succeeds', async 
     return defaultResponse(path);
   });
   const container = openSidebar();
-  await expect.element(page.getByText('RECOVERY_REQUIRED', { exact: true })).toBeVisible();
-  expect(container.querySelector('#ap-panel-assets')).toBeNull();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([title]) => title === 'The AstroPhoto data directory could not be opened.')).toBe(true);
+  await expect.element(page.getByText('RECOVERY_REQUIRED', { exact: true })).not.toBeInTheDocument();
   state = 'ready';
+  container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
   await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
-  expect(app.api.fetchApi.mock.calls.filter(([path]) => path === openPath)).toHaveLength(1);
+  expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(true);
 });
 
 test.each(['status', 'open'])('retries opening after the first %s request fails', async failedRequest => {
@@ -133,14 +134,70 @@ test('returning to settings refreshes the persisted storage status', async () =>
   }
 });
 
+
+test('settings only offers confirmed rebuild and native notifications show diagnostics and the result', async () => {
+  const resetPath = '/astrophoto/v1/storage/reset';
+  let rebuilt = false;
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json({ ...lifecycle(rebuilt ? 'ready' : 'waiting_retry'),
+      error: rebuilt ? null : { code: 'RECOVERY_REQUIRED', message: 'Invalid storage settings.', details: { config_invalid: true } },
+      reset: rebuilt ? { step: 'completed', backup_path: 'C:/backup', moved: [], workspace_path: 'C:/new-media', workspace_created: true } : null });
+    if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/User backups' });
+    if (path === resetPath) {
+      rebuilt = true;
+      return Response.json({}, { status: 202 });
+    }
+    if (path === openPath) return Response.json({}, { status: 202 });
+    return defaultResponse(path);
+  });
+  const container = openSidebar();
+  try {
+    const failure = () => app.extensionManager.toast.error.mock.calls.filter(([title]) => title === 'The AstroPhoto data directory could not be opened.');
+    await expect.poll(() => failure().length).toBe(1);
+    const notice = failure()[0][1];
+    expect(notice.description).toBe('The data directory settings could not be read or validated.');
+    notice.action.onClick();
+    expect(app.extensionManager.dialog.showExtensionDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'The AstroPhoto data directory could not be opened.' }));
+    await expect.element(page.getByRole('tab', { name: 'Nodes', exact: true })).toBeVisible();
+    await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+    const module = [...container.querySelectorAll<HTMLButtonElement>('.ap-module')].find(button => button.textContent?.includes('Configuration'))!;
+    module.click();
+    for (const action of ['Choose original database', 'Choose original media folder…', 'Retry']) {
+      await expect.element(page.getByRole('button', { name: action, exact: true })).not.toBeInTheDocument();
+    }
+    const rebuild = page.getByRole('button', { name: 'Rebuild AstroPhoto data…' });
+    const dialogs = app.extensionManager.dialog.showExtensionDialog;
+    const openRebuild = async () => {
+      const count = dialogs.mock.calls.length;
+      await rebuild.click();
+      await expect.poll(() => dialogs.mock.calls.length).toBe(count + 1);
+      return mount(dialogs.mock.calls.at(-1)![0].component);
+    };
+    const cancelled = await openRebuild();
+    await cancelled.findAll('button').find(button => button.text() === 'Cancel')!.trigger('click');
+    cancelled.unmount();
+    expect(app.api.fetchApi.mock.calls.some(([path]) => path === resetPath)).toBe(false);
+    const accepted = await openRebuild();
+    await accepted.findAll('button').find(button => button.text() === 'Start rebuild')!.trigger('click');
+    await expect.poll(() => app.api.fetchApi.mock.calls.filter(([path]) => path === resetPath)
+      .map(([, request]) => JSON.parse(String(request?.body)))).toEqual([{ backup_directory: 'D:/User backups', backup_id: expect.any(String) }]);
+    await expect.poll(() => accepted.text()).toContain('AstroPhoto data rebuilt.');
+    accepted.unmount();
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
+});
+
 test('shows canvas state in the header with accessible full details', async () => {
   app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
   canvasBridgeStatus.value = { connected: true, scope: 'subgraph', workflow: 'A very long workflow name', modified: true, editable: false };
   const container = openSidebar();
   const indicator = container.querySelector<HTMLElement>('header .ap-agent-canvas-status')!;
-  expect(indicator.querySelector('.ap-canvas-summary')?.textContent).toBe('');
   const summary = indicator.querySelector<HTMLButtonElement>('.ap-canvas-details')!;
-  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details');
+  expect(summary.textContent).toContain('Canvas');
+  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details: Canvas connected');
+  expect(summary.querySelector('.ap-mcp-dot-ready')).not.toBeNull();
   summary.focus();
   summary.click();
   await nextTick();
@@ -160,10 +217,11 @@ test('shows canvas state in the header with accessible full details', async () =
   expect(document.querySelector('.ap-canvas-details-panel')).toBeNull();
   canvasBridgeStatus.value = { connected: false };
   await nextTick();
-  expect(indicator.querySelector('.ap-canvas-summary')?.textContent).toBe('Canvas disconnected');
+  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details: Canvas disconnected');
+  expect(summary.querySelector('.ap-status-dot-inactive')).not.toBeNull();
   canvasBridgeStatus.value = { connected: true };
   await nextTick();
-  expect(indicator.querySelector('.ap-canvas-summary')?.textContent).toBe('Canvas unavailable');
+  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details: Canvas unavailable');
   canvasBridgeStatus.value = { connected: false };
   tabs[0].destroy?.();
 });
@@ -203,7 +261,7 @@ test('one Vue sidebar starts on Assets, loads its library, follows host locale a
 });
 
 test('loads the catalog when visited and preserves the search across sidebar tabs', async () => {
-  const definition = definitions['vue-basic'];
+  const definition = definitions.AstroPhotoFixture;
   app.api.fetchApi.mockImplementation(async (path: string) => path.startsWith('/astrophoto/v1/library/') ? assetList() : Response.json(path === '/object_info' ? {
     'Frame-A': { ...definition, name: 'Frame-A', display_name: 'Frame Alpha', category: 'AstroPhoto/Science', search_aliases: ['Infrared'] },
     'Frame-B': { ...definition, name: 'Frame-B', display_name: 'Frame Beta', category: 'AstroPhoto/Calibration', search_aliases: [] },
@@ -265,7 +323,7 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   const container = openSidebar();
   const refresh = () => container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
   const catalog = (id: string) => Response.json({
-    [id]: { ...definitions['vue-basic'], name: id, display_name: id, category: '' },
+    [id]: { ...definitions.AstroPhotoFixture, name: id, display_name: id, category: '' },
   });
   tab(container, 'nodes').click();
   await expect.poll(() => requests.length).toBe(1);
@@ -283,12 +341,12 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   await expect.poll(() => requests.length).toBe(3);
   expect(requests[1].signal.aborted).toBe(true);
   requests[2].resolve(new Response(null, { status: 503 }));
-  await expect.poll(() => Boolean(container.querySelector('[role=alert]'))).toBe(true);
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action?.label).toBe('Retry');
   expect(container.querySelector<HTMLElement>('.ap-search-toolbar')?.hidden).toBe(true);
   requests[1].resolve(catalog('Obsolete'));
   await nextTick();
   expect(container.querySelector('.ap-node-drag')).toBeNull();
-  container.querySelector<HTMLButtonElement>('[role=alert] button')!.click();
+  app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
   await expect.poll(() => requests.length).toBe(4);
   requests[3].resolve(catalog('Current'));
   await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Current');
@@ -300,7 +358,7 @@ test('canvas details preview on hover and stay open after a click until outside 
   const container = openSidebar();
   const outside = document.createElement('button'); outside.textContent = 'Outside canvas details'; outside.style.cssText = 'position:fixed;right:0;bottom:0'; document.body.append(outside);
   try {
-    const trigger = page.getByRole('button', { name: 'Canvas connection details' });
+    const trigger = page.getByRole('button', { name: 'Canvas connection details: Canvas disconnected' });
     await userEvent.hover(trigger);
     await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
     await userEvent.hover(page.getByRole('dialog').getByText('Canvas disconnected'));

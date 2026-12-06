@@ -4,11 +4,11 @@ import pytest
 from sqlalchemy import delete
 
 from astrophoto.database.models import Asset
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_library_notification_only_after_committed_changes(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / 'data', {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / 'data', {})
     notifications = []
     runtime.db.on_library_changed = lambda: notifications.append('changed')
     asset_id = str(uuid4())
@@ -33,7 +33,7 @@ def test_library_notification_only_after_committed_changes(tmp_path):
 
 
 def test_notification_failure_does_not_misreport_committed_write(tmp_path, caplog):
-    runtime = StorageRuntime.initialize(tmp_path / 'data', {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / 'data', {})
     asset_id = str(uuid4())
 
     def fail_notification():

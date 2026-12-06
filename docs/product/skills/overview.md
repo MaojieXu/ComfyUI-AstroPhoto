@@ -11,7 +11,7 @@
 | 3 | 为仅能从磁盘读取 Skill 的客户端提供安装方式。 | 旧独立 CLI 导出已移除；面向此类客户端的方式尚待设计和验证。 | 规划 | FR-08 | [MCP 集成](../../integrations/mcp.md)。 |
 | 4 | 发行构件包含管理 Skill。 | Extension Registry 构件包含对应 `SKILL.md`；客户端激活另需验证。 | 已实现 | [Extension 发行](../../development/publishing.md) | [清单测试](../../../tests/packaging/test_contents.py)。 |
 | 5 | 根据目标部署和实际能力判断 Skill 是否可执行。 | Agent 需通过宿主状态和分类发现核对所需工具；逐项能力门控待设计。 | 部分实现 | FR-08 | [MCP 集成](../../integrations/mcp.md)。 |
-| 6 | 分发和使用 Skill 遵守客户端信任规则，产生副作用时使用受控工具。 | Skill 文件本身不赋予执行权限。当前管理 Skill 调用公开 MCP 工具；对有关联影响的素材删除，文档要求先查询影响，获得用户同意后再提交确认。客户端的 Skill 加载与同意机制以实际客户端行为为准。 | 已实现 | [Agent 知识与软件：素材删除确认](../../../.agents/features/archive/2026-11-25-07-agent-knowledge-software/PRD.md#L126)；[本机业务调用](../../integrations/mcp.md#连接与会话) | [生产 Skill 中的删除约束](../../../mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md#L18) · [确认信号及作用域校验](../../../mcp/src/astrophoto_mcp/tools/catalog.py#L136)。 |
+| 6 | 分发和使用 Skill 遵守客户端信任规则，产生副作用时使用受控工具。 | Skill 文件本身不赋予执行权限。当前管理 Skill 调用公开 MCP 工具；对有关联影响的素材删除，文档要求先查询影响，获得用户同意后再提交确认。客户端的 Skill 加载与同意机制以实际客户端行为为准。 | 已实现 | [Agent 知识与软件：素材删除确认](../../../.agents/features/archive/2026-11-25-07-agent-knowledge-software/PRD.md#L126)；[本机业务调用](../../integrations/mcp.md#连接与会话) | [生产 Skill 中的删除约束](../../../mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md#L18) · [确认信号及作用域校验](../../../mcp/src/astrophoto_mcp/protocol/confirmations.py#L22)。 |
 | 7 | 提供通用产品 Skill 目录和安装方式。 | 当前支持包内管理 Skill 的资源发现，通用目录及安装方式尚未交付。 | 规划 | FR-08 | [产品 Provider](../../../mcp/src/astrophoto_mcp/server.py)。 |
 
 ## 验收

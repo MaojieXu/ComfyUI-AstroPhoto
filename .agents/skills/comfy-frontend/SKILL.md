@@ -18,7 +18,7 @@ description: 设计、实现或验收 AstroPhoto 的用户可见前端；优先�
 
 ## 实现
 
-- 节点控件参考 [fitsSource.tsx](../../../frontend/src/host/fitsSource.tsx)、[mountWidget.ts](../../../frontend/src/host/mountWidget.ts) 和 [domWidgetMounts.ts](../../../frontend/src/host/domWidgetMounts.ts)；挂载时同时处理卸载、监听器、请求和资源释放。
+- 节点控件参考 [fitsSource.tsx](../../../frontend/src/features/nodes/sources/fitsSource.tsx)、[mountWidget.ts](../../../frontend/src/host/mountWidget.ts) 和 [domWidgetMounts.ts](../../../frontend/src/host/domWidgetMounts.ts)；挂载时同时处理卸载、监听器、请求和资源释放。
 - 单选参考 [ComfySingleSelect.tsx](../../../frontend/src/shared/ComfySingleSelect.tsx)；通知参考 [notify.ts](../../../frontend/src/host/notify.ts)。只在相关场景复用，先核对参数和限制。
 - 样式限定作用域，沿用宿主主题；检查当前变更涉及的焦点、禁用、弹层与错误状态。
 

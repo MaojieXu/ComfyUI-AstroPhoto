@@ -42,6 +42,10 @@ def recover_database(lifecycle, call):
     return lifecycle.recover_database(call.body.source_path)
 
 
+def reset_storage(lifecycle, call):
+    return lifecycle.reset(call.body.backup_directory, call.body.backup_id)
+
+
 def acknowledge_notices(lifecycle, call):
     return lifecycle.acknowledge_notices(call.body.notice_ids)
 
@@ -126,6 +130,10 @@ def data_root_preflight(service, call):
     return DataRoots(service.root).plan(service.root, call.body.target_path)
 
 
+def data_root_move(lifecycle, call):
+    return lifecycle.relocate(call.body.target_path)
+
+
 def discard_migration_target(service, call):
     return service.migrations.discard_target(call.path.id, confirm=call.body.confirm)
 
@@ -155,6 +163,9 @@ def storage_routes():
         RouteSpec("POST", "/storage/recovery/database", recover_database, 202,
                   body_model=schemas.DatabaseRecovery, response_model=schemas.StorageStatus,
                   requires_storage=False, caller="browser", group="storage", auth="storage_open"),
+        RouteSpec("POST", "/storage/reset", reset_storage, 202, body_model=schemas.StorageResetRequest,
+                  response_model=schemas.StorageStatus, requires_storage=False, caller="browser",
+                  group="storage", auth="storage_open"),
         RouteSpec("POST", "/storage/notices/acknowledge", acknowledge_notices,
                   body_model=schemas.NoticeAcknowledgement, response_model=schemas.NoticeAcknowledged,
                   requires_storage=False, caller="browser", group="storage", auth="storage_open"),
@@ -193,6 +204,9 @@ def storage_routes():
                   response_model=schemas.MigrationPreflight, **storage),
         RouteSpec("POST", "/storage/data-root/preflight", data_root_preflight, body_model=schemas.MigrationRootTarget,
                   response_model=schemas.RootPreflight, **storage),
+        RouteSpec("POST", "/storage/data-root/move", data_root_move, 202,
+                  body_model=schemas.MigrationRootTarget, response_model=schemas.StorageStatus,
+                  requires_storage=False, caller="browser", **storage),
         RouteSpec("POST", "/storage/migrations", start_migration, 202,
                   body_model=schemas.MigrationStartToPath | schemas.MigrationStartFromPlan,
                   response_model=schemas.OperationId, **storage),

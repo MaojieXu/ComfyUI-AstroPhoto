@@ -7,7 +7,7 @@ from fastmcp import Client
 from astrophoto_mcp.server import create_server
 
 
-@pytest.mark.parametrize("phase", ["waiting_retry", "waiting_user"])
+@pytest.mark.parametrize("phase", ["waiting_retry", "waiting_user", "relocating"])
 def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
     requests = []

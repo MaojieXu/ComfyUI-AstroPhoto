@@ -8,6 +8,10 @@ beforeEach(() => {
   settings.clear()
   settings.set('Comfy.Locale', 'en')
   vi.stubGlobal('app', app)
+  Object.assign(app.extensionManager, { toast: {
+    success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), loading: vi.fn(),
+    dismiss: vi.fn(), dismissAll: vi.fn(), add: vi.fn(), addAlert: vi.fn(),
+  } })
   app.api.fetchApi.mockImplementation(async () => new Response(JSON.stringify({ name: 'drawing.png', subfolder: 'threed', type: 'temp' })))
 })
 afterEach(() => {

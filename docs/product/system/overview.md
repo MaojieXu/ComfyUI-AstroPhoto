@@ -14,7 +14,7 @@
 
 | 序号 | 需求与适用条件 | 当前实现与限制 | 状态 | 需求来源 | 证据 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | 识别正在运行的 AstroPhoto 实例和基础健康状态。 | `GET /astrophoto/v1/status` 返回扩展 ID 与版本、API `v1`、绘图节点与路由注册状态、`ok` 或 `degraded`。同时返回开库状态。数据目录就绪时报告有效根和存储实例 ID，开库前报告配置位置及空实例 ID。 | 已实现 | [状态 HTTP 契约](../../api/http/contracts.md#状态与存储) | [状态响应构造](../../../astrophoto/system/status.py#L57)；[宿主路由集成测试](../../../tests/integration/test_status_api.py#L94)覆盖 V3 加载与可查询的活动状态路由。 |
+| 1 | 识别正在运行的 AstroPhoto 实例和基础健康状态。 | `GET /astrophoto/v1/status` 返回扩展 ID 与版本、API `v1`、文件来源节点与路由注册状态、`ok` 或 `degraded`。同时返回开库状态。数据目录就绪时报告有效根和存储实例 ID，开库前报告配置位置及空实例 ID。 | 已实现 | [状态 HTTP 契约](../../api/http/contracts.md#状态与存储) | [状态响应构造](../../../astrophoto/system/status.py#L57)；[宿主路由集成测试](../../../tests/integration/test_status_api.py#L94)覆盖 V3 加载与可查询的活动状态路由。 |
 | 2 | 分清功能是否已实现、是否已注册、当前部署是否允许使用。 | 能力按名称报告 `available` 和 `reason`。数据库健康、路由是否注册、是否为受信本机部署和处理 Bundle 状态分别影响设备、素材、存储、软件和处理能力。知识、记忆和实验保持 `not_implemented`。能力状态不统一返回所需版本和软件。 | 部分实现 | FR-01；[状态 HTTP 契约](../../api/http/contracts.md#状态与存储) | [能力状态与存储健康](../../../astrophoto/system/status.py#L10)；[状态单元测试](../../../tests/backend/test_status.py#L6)覆盖注册、实现和部署条件。 |
 | 3 | 在发送编辑命令前确认有可用在线画布。 | 状态中的 `canvas_bridge` 只说明路由及受信本机条件满足。是否存在在线页面由 `canvas_list_sessions` 查询；综合前端健康指标仍在规划。具体写入规则见[在线画布](../workflow/overview.md#在线画布)。 | 部分实现 | FR-01、FR-04；[连接与画布工具契约](../../api/mcp/contracts.md) | [桥接能力条件](../../../astrophoto/system/status.py#L10) · [MCP 在线会话查询](../../../mcp/src/astrophoto_mcp/tools/canvas.py#L118)。 |
 
@@ -49,7 +49,7 @@ MCP 服务绑定启动它的宿主，支持分类工具发现及可选会话名�
 
 | 序号 | 需求与适用条件 | 当前实现与限制 | 状态 | 需求来源 | 证据 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | 按原实例和原请求或任务编号查询结果。即使原地址变化，也须确认是同一实例；身份无法确认时报告原因。 | MCP 绑定所属宿主；工作流也能按请求或任务编号回查。统一的跨任务查阅说明仍待规划落地。 | 规划 | 本次系统需求扩充 | [MCP 目标与任务来源](../../integrations/mcp.md#连接与会话) · [工作流回查实现](../../../mcp/src/astrophoto_mcp/clients/workflow.py#L95) |
+| 1 | 按原实例和原请求或任务编号查询结果。即使原地址变化，也须确认是同一实例；身份无法确认时报告原因。 | MCP 绑定所属宿主；工作流也能按请求或任务编号回查。统一的跨任务查阅说明仍待规划落地。 | 规划 | 本次系统需求扩充 | [MCP 目标与任务来源](../../integrations/mcp.md#连接与会话) · [工作流回查实现](../../../mcp/src/astrophoto_mcp/api/workflow.py#L76) |
 | 2 | 回查应区分已完成、仍在处理、已取消、可恢复及结果未知，说明能够确认的已完成范围。状态记录不足时保留未知。 | 已有导入恢复、失败回执和剩余项重试，工作流已有回执回查。宿主不再保存历史且 MCP 无取消记录时，工作流状态可能为 `unknown`。 | 规划 | 本次系统需求扩充 | [导入中断与逐项回执](../../api/http/contracts.md#导入素材记录和文件) · [存储任务恢复](../../../astrophoto/storage/operations.py#L221) · [工作流查询与取消边界](../workflow/overview.md#提交取消与产物) |
 | 3 | 操作结果未知时，先查询原目标及原操作。只有在领域允许恢复或重试时才提示对应动作，保留已成功的部分。 | 素材导入可查询已登记操作并在符合条件时重试剩余文件。工作流文件的写入回执 `partial` 或 `unconfirmed` 需要按原操作回查。 | 规划 | 本次系统需求扩充 | [原操作回查与重试](../../api/http/contracts.md#L75-L92) · [工作流回执契约](../../api/mcp/contracts.md#工作流与执行) |
 
@@ -69,11 +69,11 @@ MCP 服务绑定启动它的宿主，支持分类工具发现及可选会话名�
 ### 运行日志需求对照
 | 序号 | 需求与适用条件 | 当前实现与限制 | 状态 | 需求来源 | 证据 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | 默认能回查每次 AstroPhoto HTTP 请求和每次 MCP 工具调用，包括一般业务拒绝和连接失败。记录操作、结果及耗时。 | 宿主记录 HTTP 请求的开始、结束、结果、耗时和请求 ID。MCP 分别记录工具及关联 HTTP 请求，包括连接失败。宿主在数据目录就绪后写入日志。 | 部分实现 | [已确认范围](#已确认范围) | [HTTP 分派和异常处理](../../../astrophoto/api/dispatch.py#L77) · [MCP 宿主调用](../../../mcp/src/astrophoto_mcp/clients/transport.py#L47) |
+| 1 | 默认能回查每次 AstroPhoto HTTP 请求和每次 MCP 工具调用，包括一般业务拒绝和连接失败。记录操作、结果及耗时。 | 宿主记录 HTTP 请求的开始、结束、结果、耗时和请求 ID。MCP 分别记录工具及关联 HTTP 请求，包括连接失败。宿主在数据目录就绪后写入日志。 | 部分实现 | [已确认范围](#已确认范围) | [HTTP 分派和异常处理](../../../astrophoto/api/dispatch.py#L77) · [MCP 宿主调用](../../../mcp/src/astrophoto_mcp/api/http.py#L71) |
 | 2 | 从一个操作编号追踪节点、任务和外部软件的各个执行步骤，区分已完成的步骤和最终结果。 | 存储操作已有操作编号和终态。Siril 正式处理已有 `run_id`、回执和部分诊断信息。这些入口尚未统一形成逐步骤记录。 | 规划 | [已确认范围](#已确认范围) | [存储操作执行与失败回执](../../../astrophoto/storage/operations.py#L270) · [Siril 正式处理回执](../../../extension/siril/processing.py#L250) |
 | 3 | 每条日志记录时间、来源、操作、步骤、结果及耗时。按 `INFO`、`WARNING` 和 `ERROR` 区分级别，失败时保留错误码和必要诊断。凭据、请求正文和素材内容不直接落盘。 | 宿主和 MCP 使用 JSONL 写入时间、来源、事件、阶段、结果和可用的关联字段。请求、工具、启动和开库路径已有日志，全部节点与软件步骤的字段覆盖仍待核对。 | 部分实现 | 本次运行日志需求 | [HTTP 错误回执](../../../astrophoto/api/errors.py#L19) · [宿主日志](../../../astrophoto/system/runlog.py) · [MCP 日志](../../../mcp/src/astrophoto_mcp/runtime/runlog.py) |
 | 4 | 能从界面、MCP 或节点报错查到对应日志。沿用现有错误码、请求编号和任务编号，跨入口时保留可用关联编号。MCP 未发出 HTTP 请求就失败时，仍能按本次调用编号回查。 | MCP 工具调用使用 `call_id`，HTTP 传输传递 `trace_id` 并记录服务端提供的 `request_id`。完整节点错误到日志的关联仍需验证。 | 部分实现 | 本次运行日志需求 | [HTTP 请求编号](../../../astrophoto/api/errors.py#L46) · [MCP 请求关联](../../../mcp/src/astrophoto_mcp/runtime/runlog.py) |
-| 5 | MCP 调用没有返回时，联调者可以定位最后观测到的阶段和尚无结束记录的步骤，包括初始化、工具发现、调用接收、目标选择、宿主请求、任务回查和响应发出。 | MCP 记录进程、工具和工具发出的 HTTP 请求阶段。Pi 会话事件与公开 HTTP 回读可补充客户端证据。目标选择、任务回查及回执发出的阶段覆盖仍需核对。 | 部分实现 | 本次 MCP 联调需求 | [MCP 服务入口](../../../mcp/src/astrophoto_mcp/server.py) · [工具发现与代理调用](../../../mcp/src/astrophoto_mcp/disclosure.py#L48) · [现有 Pi 联调流程](../../integrations/mcp.md#诊断与验证边界) |
+| 5 | MCP 调用没有返回时，联调者可以定位最后观测到的阶段和尚无结束记录的步骤，包括初始化、工具发现、调用接收、目标选择、宿主请求、任务回查和响应发出。 | MCP 记录进程、工具和工具发出的 HTTP 请求阶段。Pi 会话事件与公开 HTTP 回读可补充客户端证据。目标选择、任务回查及回执发出的阶段覆盖仍需核对。 | 部分实现 | 本次 MCP 联调需求 | [MCP 服务入口](../../../mcp/src/astrophoto_mcp/server.py) · [工具发现与代理调用](../../../mcp/src/astrophoto_mcp/discovery.py#L48) · [现有 Pi 联调流程](../../integrations/mcp.md#诊断与验证边界) |
 | 6 | 用测试脚本驱动 Pi CLI，经真实 MCP 导入合成 FITS，通过独立的公开 HTTP 回读作出通过或失败判定，并清理本轮产物。 | 现有联调指南提供隔离数据根、Pi JSON 输出及 HTTP 回读流程。本用例的自动判定、卡断报告和清理仍属规划。 | 规划 | [Pi CLI 导入联调](#pi-cli-导入联调) | [现有 Pi 联调流程](../../integrations/mcp.md#诊断与验证边界) · [素材可用性与删除接口](../../api/http/contracts.md#L93-L99) |
 | 7 | 在 `.astrophoto` 数据根下回查日志。宿主与 MCP 的调用失败应可查，数据根未就绪时仍须保留诊断。建议目录为 `runtime/logs/`。 | 宿主和嵌入 MCP 在数据根就绪后分别写入 `runtime/logs/host/` 和 `runtime/logs/mcp/`；数据根未就绪时 MCP 输出到标准错误，统一回查方案待完善。 | 部分实现 | 本次数据根与离线 MCP 记录决定 | [有效数据根规则](../../domains/storage.md#L91) · [MCP 日志实现](../../../mcp/src/astrophoto_mcp/runtime/runlog.py) |
 | 8 | 数据根未就绪或不可写时，宿主与 MCP 仍能报告失败。分别使用宿主日志与 MCP 标准错误流，保留原始启动或调用错误。 | 宿主用标准日志报告开库或落盘故障，MCP 在无法写入指定目录时使用 stderr。诊断写入失败有节流。 | 已实现 | 本次运行日志需求 | [宿主日志](../../../astrophoto/system/runlog.py) · [MCP 写入失败诊断](../../../mcp/src/astrophoto_mcp/runtime/runlog.py) |

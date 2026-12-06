@@ -20,7 +20,8 @@
   stroke-linecap: round;
 }
 
-.ap-node-preview-toolbar button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ap-node-preview-toolbar i { display: inline-block; }
+.ap-node-preview-toolbar button[aria-expanded="true"] :is(svg, i) { transform: rotate(90deg); }
 .ap-node-preview-toolbar button[aria-pressed="true"] { outline: 2px solid var(--primary-color, Highlight); outline-offset: -2px; }
 .ap-canvas-preview { position: relative; border-radius: 7px; overflow: hidden; }
 .ap-node-preview-badge {

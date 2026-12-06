@@ -10,9 +10,6 @@ MASTER_TYPES = {"dark", "bias", "dark_flat", "flat"}
 OPTICAL_FIELDS = ("equipment_train_id", "filter_state", "filter_id")
 
 
-def now():
-    return datetime.now(UTC).isoformat()
-
 
 def date_fields(record):
     if record is None:

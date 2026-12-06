@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useIssueNotice } from '../../shared/IssueNotice';
 import Button from '@comfyorg/design-system/button/Button';
-import { displayError } from '../../api/client';
-import { isPartialReceipt, mutate, operationPath, type Receipt } from '../../api/storage';
+import { isPartialReceipt, type Receipt } from '../../api/storage';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
-import { hasBindingFailure, notifyTask, observeTask, startTaskTracking, taskLocalErrors, taskPollError, taskReceipts } from './taskState';
+import { canRetryTask, hasBindingFailure, retryTask, startTaskTracking, taskLocalErrors, taskPollError, taskReceipts } from './taskState';
 import './tasks.css';
 
 const { t } = useI18n();
 const emit = defineEmits<{ resume: [id: string] }>();
+useIssueNotice(() => taskPollError.value ? { title: t('taskPanel.updateFailed'), details: [taskPollError.value] } : undefined);
 const terminal = new Set(['completed', 'failed', 'cancelled']);
 const inactive = (job: Receipt) => terminal.has(job.phase) || job.phase === 'paused';
 const pending = ref('');
-const requestError = ref('');
 const dismissed = ref(readDismissed());
 const expanded = ref(readSession('astrophoto.tasks.expanded') === 'true');
 const lifetime = new AbortController();
@@ -73,26 +73,8 @@ function dismiss(job: Receipt) {
 async function retry(job: Receipt) {
   if (pending.value) return;
   pending.value = job.operation_id;
-  requestError.value = '';
-  try {
-    const retryRemaining = job.kind === 'import' && terminal.has(job.phase);
-    const path = retryRemaining
-      ? `/library/imports/${encodeURIComponent(job.operation_id)}/retry-remaining`
-      : `${operationPath(job)}/retry`;
-    const result = await mutate(path, {}, lifetime.signal);
-    if (retryRemaining && typeof result.operation_id === 'string') observeTask(result.operation_id);
-  } catch (cause) {
-    if (!lifetime.signal.aborted) {
-      requestError.value = displayError(cause).code;
-      notifyTask(job.operation_id, `retry:${requestError.value}`, 'error', t(requestError.value === 'unknown' ? 'errors.unknown' : 'taskPanel.retryFailed'));
-    }
-  } finally {
-    pending.value = '';
-  }
-}
-function canRetry(job: Receipt) {
-  return job.receipt.direct_import !== true && ((!!job.error && !terminal.has(job.phase)) ||
-    (job.kind === 'import' && terminal.has(job.phase) && typeof job.receipt.retryable === 'number' && job.receipt.retryable > 0));
+  try { await retryTask(job, lifetime.signal); }
+  finally { pending.value = ''; }
 }
 </script>
 
@@ -104,8 +86,6 @@ function canRetry(job: Receipt) {
       <span class="ap-task-summary">{{ summary }}</span>
     </button>
     <div v-show="expanded" id="ap-task-list" class="ap-task-list">
-      <p v-if="requestError" class="ap-task-error" role="alert">{{ t(requestError === 'unknown' ? 'errors.unknown' : 'taskPanel.retryFailed') }} · {{ requestError }}</p>
-      <p v-else-if="taskPollError" class="ap-task-error" role="status">{{ t('taskPanel.updateFailed') }}</p>
       <article v-for="job in visible" :key="job.operation_id" class="ap-task-item">
         <div class="ap-task-row">
           <strong>{{ taskName(job) }}</strong>
@@ -125,7 +105,7 @@ function canRetry(job: Receipt) {
         <ul v-if="Array.isArray(job.receipt.errors) && job.receipt.errors.length" class="ap-task-error">
           <li v-for="item in job.receipt.errors" :key="item.entry">#{{ item.entry }} · {{ t('storage.errors.' + item.code, item.code) }}</li>
         </ul>
-        <Button v-if="canRetry(job)" type="button" class="ap-native-button ap-task-retry" variant="secondary" size="md" :disabled="!!pending" @click="retry(job)">{{ t('storage.retry') }}</Button>
+        <Button v-if="canRetryTask(job)" type="button" class="ap-native-button ap-task-retry" variant="secondary" size="md" :disabled="!!pending" @click="retry(job)">{{ t('storage.retry') }}</Button>
         <Button v-if="job.receipt.direct_import === true && !terminal.has(job.phase)" type="button" class="ap-native-button ap-task-retry" variant="secondary" size="md"
           @click="emit('resume', job.operation_id)">{{ t('taskPanel.openImport') }}</Button>
       </article>

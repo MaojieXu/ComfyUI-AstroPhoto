@@ -8,7 +8,7 @@ def test_capabilities_follow_registration_not_plans(tmp_path):
     runtime = bootstrap(lambda: live["registered"], AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path))
     first = status_payload(runtime)
     assert first["status"] == "degraded"
-    assert not first["capabilities"]["drawing_node"]["available"]
+    assert "drawing_node" not in first["capabilities"]
     runtime.routes_registered = True
     live["registered"] = True
     result = status_payload(runtime)

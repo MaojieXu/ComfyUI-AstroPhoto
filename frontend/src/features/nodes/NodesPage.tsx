@@ -33,9 +33,7 @@ export const NodesPage = defineComponent(
         const selected = ref<string | null>(null);
         const bookmarks = shallowRef(readNodeBookmarks());
         const bookmarkPending = ref(false);
-        const bookmarkError = ref<'bookmark' | 'bookmarkUnverified' | 'bookmarkUnsupported'>();
         let bookmarkRead = 0;
-        const feedback = shallowRef<{ error: unknown | null } | null>(null);
         const nodes = computed(() => props.resource.state === 'ready' ? props.resource.data.nodes.map(node => localizeNodeCard(node, locale.value)) : []);
         const byId = computed(() => new Map(nodes.value.map(node => [node.id, node])));
         let disposed = false;
@@ -43,7 +41,7 @@ export const NodesPage = defineComponent(
         const showNodeFeedback = (error: unknown | null) => {
             const text = error instanceof Error && error.message === 'CANVAS_UNSUPPORTED' ? t('nodes.canvasUnsupported')
                 : error ? t('errors.unknown') : t('nodes.created');
-            feedback.value = notifyHost(error ? 'error' : 'success', text) ? null : { error };
+            notifyHost(error ? 'error' : 'success', text);
         };
         const drag = attachCanvasDrop(allows, showNodeFeedback);
         onScopeDispose(() => { disposed = true; drag.dispose(); });
@@ -70,7 +68,6 @@ export const NodesPage = defineComponent(
                         const next = await readPersistedNodeBookmarks();
                         if (read === bookmarkRead) {
                             bookmarks.value = next;
-                            if (bookmarkError.value === 'bookmarkUnverified') bookmarkError.value = undefined;
                         }
                     } catch { /* Keep the last observed value until the next refresh. */ }
                 };
@@ -94,10 +91,8 @@ export const NodesPage = defineComponent(
         );
         watch(
             [() => props.active, () => props.resource],
-            ([active, resource]) => {
+            ([, resource]) => {
                 drag.cancel();
-                feedback.value = null;
-                if (!active || resource.state !== 'ready') bookmarkError.value = undefined;
                 if (resource.state === 'ready' && selected.value && !byId.value.has(selected.value)) {
                     selected.value = null;
                     detailTrigger = undefined;
@@ -122,7 +117,6 @@ export const NodesPage = defineComponent(
         }
         async function toggleBookmark(id: string, path: string, trigger: HTMLElement) {
             if (!allows(id) || bookmarkPending.value) return;
-            bookmarkError.value = undefined;
             bookmarkRead++;
             bookmarkPending.value = true;
             const authorizedResource = props.resource;
@@ -133,7 +127,7 @@ export const NodesPage = defineComponent(
             } catch (error) {
                 const code = error instanceof ApiError &&
                     (error.code === 'bookmarkUnsupported' || error.code === 'bookmarkUnverified') ? error.code : 'bookmark';
-                bookmarkError.value = notifyHost('error', t(`errors.${code}`)) ? undefined : code;
+                notifyHost('error', t(`errors.${code}`), { description: code });
             } finally {
                 bookmarkPending.value = false;
                 await nextTick();
@@ -324,15 +318,7 @@ export const NodesPage = defineComponent(
                             )}
                         </>
                     )}
-                    {resource.state === 'ready' && bookmarkError.value && <p role="alert">{t(`errors.${bookmarkError.value}`)}</p>}
-                    {resource.state === 'ready' && feedback.value &&
-                        (feedback.value.error instanceof Error && feedback.value.error.message === 'CANVAS_UNSUPPORTED' ? (
-                            <p role="alert">{t('nodes.canvasUnsupported')}</p>
-                        ) : feedback.value.error ? (
-                            <Feedback error={feedback.value.error} />
-                        ) : (
-                            <p role="status">{t('nodes.created')}</p>
-                        ))}
+
                 </>
             );
         };

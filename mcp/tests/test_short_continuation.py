@@ -6,7 +6,8 @@ import httpx
 from fastmcp.exceptions import ToolError
 from fastmcp import Client
 
-from astrophoto_mcp.runtime.continuation import load_page, save_page, target_binding
+from astrophoto_mcp.api.status import target_binding
+from astrophoto_mcp.protocol.pagination import load_page, save_page
 from astrophoto_mcp.server import create_server
 
 
@@ -38,8 +39,9 @@ def test_handles_bind_to_tool_instance_and_object():
                                        ('library_list', ['host', 'instance'], {'collection': 'other'})]:
             with pytest.raises(ToolError, match='CONTINUATION_EXPIRED'):
                 await load_page(ctx, handle, tool, target, identity)
+        from astrophoto_mcp.protocol.pagination import page_arguments
         with pytest.raises(ToolError, match='CONTINUATION_MISMATCH'):
-            await load_page(ctx, handle, 'library_list', ['host', 'instance'], {}, {'limit': (2, 50)})
+            page_arguments({'limit': 2, 'continue_with': handle}, {'limit': 50})
         args2, cursor2 = await load_page(Context(ctx.fastmcp, transport='streamable-http'), handle, 'library_list', ['host', 'instance'], {})
         assert args2 == args and cursor2 == cursor
     asyncio.run(run())
@@ -71,10 +73,10 @@ def test_all_eight_tool_schemas_use_short_continuation():
     ('project_get', {'project_name': 'M31', 'limit': 1}, {'project_name': 'M31'}),
 ])
 def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
-    import astrophoto_mcp.tools.equipment as equipment
-    import astrophoto_mcp.tools.projects as projects
-    from astrophoto_mcp.clients.catalog import CatalogClient, CatalogHTTP
-    from astrophoto_mcp.clients.projects import ProjectClient
+    from astrophoto_mcp.operations.equipment import groups as equipment_groups, records as equipment_records
+    from astrophoto_mcp.operations.projects import tree as project_tree
+    from astrophoto_mcp.api.library.client import LibraryClient, LibraryAPI
+    from astrophoto_mcp.api.projects.client import ProjectAPI
 
     async def listing(api, kind, query='', archive='active', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None):
         assert expected_instance == 'instance-1'
@@ -130,18 +132,18 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
                 'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
                 'next': None if after else '87654321-1234-4123-8123-123456789abc'}
 
-    async def request_object(self, method, route, *, body=None, **kwargs):
-        assert route == 'library/named/subframes'
+    async def library_request(self, method, route, *, body=None, params=None, expected_instance=None, import_receipt=False):
+        assert route == 'named/subframes'
         after = body.get('after')
         name = 'second' if after else 'first'
         ident = '87654321-1234-4123-8123-123456789abc' if after else '12345678-1234-4123-8123-123456789abc'
-        return {'items': [{'id': ident, 'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
-                           'file_name': name, 'file_path': '/data/' + name, 'size_bytes': 1}],
-                'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
-                'next': None if after else '87654321-1234-4123-8123-123456789abc'}
+        return 200, {'items': [{'id': ident, 'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
+                                'file_name': name, 'file_path': '/data/' + name, 'size_bytes': 1}],
+                     'collection_id': 'abcdef01-1234-4123-8123-123456789abc',
+                     'next': None if after else '87654321-1234-4123-8123-123456789abc'}
 
-    monkeypatch.setattr(CatalogHTTP, 'catalog_request', catalog_request)
-    monkeypatch.setattr(CatalogHTTP, 'request_object', request_object)
+    monkeypatch.setattr(LibraryAPI, 'catalog_request', catalog_request)
+    monkeypatch.setattr(LibraryAPI, 'library_request', library_request)
     project_id = ['abcdef01-1234-4123-8123-123456789abc']
     async def project_record(client, name, expected_instance=None):
         assert expected_instance == 'instance-1'
@@ -150,12 +152,13 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
     async def probe(url, transport=None, *, session=None):
         return True, SimpleNamespace(has_library=True, storage_instance_id='instance-1')
 
-    monkeypatch.setattr(equipment, 'listing', listing)
-    monkeypatch.setattr(CatalogClient, 'page', page)
-    monkeypatch.setattr(ProjectClient, 'page', page)
-    monkeypatch.setattr(ProjectClient, 'call', project_call)
-    monkeypatch.setattr(projects, 'project_record', project_record)
-    monkeypatch.setattr('astrophoto_mcp.runtime.continuation.inspect_host', probe)
+    monkeypatch.setattr(equipment_records, 'listing', listing)
+    monkeypatch.setattr(equipment_groups, 'listing', listing)
+    monkeypatch.setattr(LibraryClient, 'page', page)
+    monkeypatch.setattr(ProjectAPI, 'page', page)
+    monkeypatch.setattr(ProjectAPI, 'call', project_call)
+    monkeypatch.setattr(project_tree, 'project_record', project_record)
+    monkeypatch.setattr('astrophoto_mcp.api.status.inspect_host', probe)
 
     async def run():
         def unexpected_request(request):
@@ -197,8 +200,8 @@ def test_same_address_new_instance_cannot_resume():
 
 
 def test_instance_identity_is_forwarded_to_paged_requests():
-    from astrophoto_mcp.clients.catalog import CatalogClient
-    from astrophoto_mcp.tools.equipment import listing
+    from astrophoto_mcp.api.library.client import LibraryClient
+    from astrophoto_mcp.api.equipment.client import listing
 
     class API:
         async def catalog_request(self, method, route, **kwargs):
@@ -211,6 +214,6 @@ def test_instance_identity_is_forwarded_to_paged_requests():
 
     async def run():
         api = API()
-        await CatalogClient(api).page('assets', {}, None, 10, expected_instance='instance-1')
+        await LibraryClient(api).page('assets', {}, None, 10, expected_instance='instance-1')
         await listing(api, 'equipment', expected_instance='instance-1')
     asyncio.run(run())

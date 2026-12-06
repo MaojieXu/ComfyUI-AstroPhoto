@@ -6,16 +6,17 @@
 
 ## 状态与存储
 
-存储状态包含 `status`、`data_root`、数据库就绪信息、导入及缓存设置、工作区及容量信息。异步操作回读包含 `operation_id`、`kind`、`phase`、`workspace_id`、`receipt`、`error` 和 `cancel_requested`。导入回执记录处理总数、登记、复制、跳过、失败及分项错误。迁移回执包含迁移、校验和清理的进度信息。受理状态只表示任务已提交。
+存储状态包含 `status`、`data_root`、数据库就绪信息、导入及缓存设置、工作区及容量信息；搬迁中另包含 `relocation`。异步操作回读包含 `operation_id`、`kind`、`phase`、`workspace_id`、`receipt`、`error` 和 `cancel_requested`。导入回执记录处理总数、登记、复制、跳过、失败及分项错误。迁移回执包含迁移、校验和清理的进度信息。受理状态只表示任务已提交。
 
 `GET /storage/operations` 中，导入完成但校准绑定失败的任务在 `receipt.binding_error` 中保留错误码；直传任务公开错误码，宿主路径导入保留其原有绑定回执。文件登记成功和绑定失败是同一次任务中的不同结果，不能据此重复导入文件。
 
 | 操作 | 入参 | 结果、失败与副作用 |
 | --- | --- | --- |
 | `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities` 和简要 `storage` 状态。通知及其读取错误通过授权的存储接口查询。 |
-| `GET /mcp` | 无 | 可信本机调用返回 MCP 服务状态、地址、已知连接及错误；连接状态无法确认时为未知。 |
+| `GET /mcp` | 无 | 可信本机调用返回 MCP 服务状态、地址、错误、已知连接、已关联的 Agent 登记和未能关联的登记标记，以及按页面和目标区分的最近画布操作者；登记不代表持续在线。 |
 | `POST /mcp/retry` | 空对象 | 可信同源前端重新尝试启动 MCP；正在启动或运行时复用现有服务。 |
-| `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库；前端按秒查询。 |
+| `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库。前端按状态低频查询，页面隐藏时暂停，重新显示或用户操作时立即刷新。 |
+| `POST /storage/reset` | `backup_directory?`、`backup_id?` | 可信本机浏览器发起数据重建。新操作必须提供用户选择的备份父目录。可提供 UUID 以确认本次备份子目录名。202 表示受理；通过生命周期查询 `reset` 回执。复制阶段报告 `copied_bytes` 和 `total_bytes`，备份校验通过后自动重建。中断时可提交空对象继续原操作，备份不可访问且原文件仍完整时可改选位置。 |
 | `GET /storage` | 无 | 返回数据目录生命周期状态、步骤、最近错误、下次重试时间及未确认通知；通知读取异常单独报告 `notice_error`。开库后另返回存储能力、工作区和近期任务。远程或不受信调用得到受限状态。 |
 | `POST /storage/open` | 空对象 | 可信本机前端发起或复用后台开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage` 查询。 |
 | `POST /storage/recovery/database` | `source_path` | 可信本机前端提交宿主数据库路径；受理返回 202，后台验证并复制，源文件保留。状态通过 `GET /storage` 查询。 |
@@ -37,7 +38,8 @@
 | `POST /storage/cache/clear` | `scope` 为 `all,thumbnails,previews,processing,tmp` | 返回 `removed`、`removed_bytes`、`skipped`、`failed`。只清理可验证归属且未被占用的缓存。 |
 | `POST /storage/migrations/preflight` | `workspace_id` 加 `target_path`，或加 `target_workspace_id,amount,unit` | 返回全量或部分迁移计划。部分计划包含可提交方案及 `plan_id`。检查目标容量、冲突及对象分组。 |
 | `POST /storage/migrations` | `workspace_id,target_path,idempotency_key`，或 `plan_id,option_id,idempotency_key` | 返回 `operation_id`。计划过期或目标变化报冲突。任务持久登记后若计划清理或调度失败，返回 `503 MIGRATION_SCHEDULING_FAILED` 和已登记的 `operation_id`；先查询任务，同一幂等请求或任务重试可重新清理计划并调度。任务取消及启动恢复同样先清理计划；启动时仍无法清理会保留排队任务，不阻止存储服务启动，并尽力记录错误；状态写入也失败时依赖服务端日志诊断。任务校验后切换位置并清理已验证源副本。 |
-| `POST /storage/data-root/preflight` | `target_path` | 返回有效根、候选目标、复制量、可用空间及阻断项。实际整库搬迁通过停机命令执行。 |
+| `POST /storage/data-root/preflight` | `target_path` | 返回有效根、候选目标、复制量、可用空间及阻断项。存在活动任务、目标非空或工作区文件异常时拒绝。 |
+| `POST /storage/data-root/move` | `target_path` | 可信同源浏览器在数据目录就绪时发起界面内整库搬迁。受理返回 202，生命周期进入 `relocating`，`relocation` 返回阶段、已处理/总文件数和复制字节；完成后重新打开目标并返回 `ready` 与 `data_root_receipt`。旧目录保留为副本，不自动删除。失败时进入等待重试/用户处理状态，保留错误和当前有效位置；生效位置无法确认时不报告成功。 |
 | `GET /storage/migrations/{id}` | 迁移任务 ID | 返回异步操作状态及回执。未知任务为 `OPERATION_NOT_FOUND`。 |
 | `POST /storage/migrations/{id}/cancel` | 迁移任务 ID | 返回取消请求后的状态。提交切换阶段可能已无法取消。 |
 | `POST /storage/migrations/{id}/retry` | 迁移任务 ID | 返回重新排队后的操作状态。先查询迁移阶段及清理状态。 |

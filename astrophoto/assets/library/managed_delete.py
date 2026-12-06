@@ -2,11 +2,7 @@
 
 import errno
 import logging
-import os
-import stat
 from contextlib import ExitStack, contextmanager
-from pathlib import Path
-from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -15,6 +11,7 @@ from ...core.errors import StorageError
 from ...database.catalog_models import SubframeCollection
 from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path, safe_join_workspace
+from ...storage.workspace_state import FILE_UNAVAILABLE, UNAVAILABLE_OR_MISSING, coded
 from ..catalog import queries as catalog_queries
 from ..catalog import rules as catalog_rules
 from ..catalog import writes as catalog_writes
@@ -24,27 +21,6 @@ from . import writes as library_writes
 from .deletion_impact import check_deletion_approval, inspect_deletion
 
 logger = logging.getLogger(__name__)
-
-
-def pending_cleanup_count(runtime):
-    """Count remaining internal deletion markers whose asset is no longer registered."""
-    candidates = set()
-    with os.scandir(checked_path(runtime.root / "runtime")) as entries:
-        for entry in entries:
-            if not entry.name.startswith("catalog-delete-") or not entry.name.endswith(".json"):
-                continue
-            ident = entry.name[len("catalog-delete-"):-len(".json")]
-            try:
-                if str(UUID(ident)) != ident:
-                    continue
-                info = Path(entry.path).lstat()
-            except (ValueError, FileNotFoundError):
-                continue
-            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not getattr(info, "st_file_attributes", 0) & 0x400:
-                candidates.add(ident)
-    with runtime.db.session(transaction="read") as session:
-        existing = managed_queries.registered_asset_ids(session, candidates)
-    return len(candidates - existing)
 
 
 def named_target(session, selector):
@@ -222,11 +198,8 @@ class ManagedDeletion:
                 candidate = self._prepare(session, key, location)
                 file.update(identity=candidate[3]["identity"], present=candidate[5])
             except StorageError as exc:
-                if exc.code not in {"MANAGED_FILE_OWNERSHIP_UNKNOWN", "MANAGED_FILE_SHARED", "SOURCE_CHANGED",
-                                    "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "INVALID_STORAGE_PATH",
-                                    "INVALID_RELATIVE_KEY", "RECOVERY_REQUIRED", "STORAGE_BUSY", "WORKSPACE_NOT_FOUND",
-                                    "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_IDENTITY_MISMATCH",
-                                    "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_READ_ONLY"}:
+                if not coded(exc, UNAVAILABLE_OR_MISSING | FILE_UNAVAILABLE | {
+                        "MANAGED_FILE_OWNERSHIP_UNKNOWN", "MANAGED_FILE_SHARED", "SOURCE_CHANGED", "RECOVERY_REQUIRED"}):
                     raise
                 file["blocked"] = exc.code
             result.append(file)

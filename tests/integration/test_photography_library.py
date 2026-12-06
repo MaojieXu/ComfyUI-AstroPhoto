@@ -363,7 +363,7 @@ def test_agent_import_preserves_receipt_if_recording_scheduling_error_also_fails
 
 def test_unscheduled_import_is_reconciled_on_next_storage_start(tmp_path, monkeypatch):
     from astrophoto.database.library_models import LibraryRecord
-    from astrophoto.storage.runtime import StorageRuntime
+    from astrophoto.app import AstroPhotoRuntime
 
     source = tmp_path / "sample.fit"
     source.write_bytes(b"sample")
@@ -380,7 +380,7 @@ def test_unscheduled_import_is_reconciled_on_next_storage_start(tmp_path, monkey
                 })
             details = (await response.json())["error"]["details"]
             storage.close(startup_failure=True)
-            restarted = StorageRuntime.initialize(storage.root, {})
+            restarted = AstroPhotoRuntime.initialize(storage.root, {})
             try:
                 status = restarted.operations.status(details["operation_id"], "import")
                 assert status["phase"] == "cancelled" and status["error"]["code"] == "IMPORT_SESSION_ENDED"

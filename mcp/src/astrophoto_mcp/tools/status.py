@@ -5,8 +5,8 @@ from fastmcp import Context, FastMCP
 from fastmcp.tools import ToolResult
 
 from .. import __version__
-from ..clients.comfy import diagnose
-from ..clients.status import inspect_host
+from ..api.comfy import diagnose
+from ..api.status import inspect_host
 from ..config import loopback_url
 
 

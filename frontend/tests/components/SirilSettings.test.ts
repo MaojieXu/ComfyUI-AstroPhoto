@@ -1,3 +1,4 @@
+import { app } from '../host';
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { expect, test, vi } from 'vitest';
@@ -23,7 +24,7 @@ test('the enabled switch reflects the saved result and preserves its state on fa
   await view.get('[role=switch]').trigger('click');
   await vi.waitFor(() => expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false'));
   await view.get('[role=switch]').trigger('click');
-  await vi.waitFor(() => expect(view.find('[role=alert]').exists()).toBe(true));
+  await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalled());
   expect(view.get('[role=switch]').attributes('aria-checked')).toBe('false');
   expect(mocks.enable).toHaveBeenCalledWith(false, expect.any(AbortSignal));
   expect(mocks.enable).toHaveBeenCalledWith(true, expect.any(AbortSignal));
@@ -55,7 +56,7 @@ test('keeps the manually entered path when the file picker is unavailable', asyn
   await vi.waitFor(() => expect(view.find('input').exists()).toBe(true));
   await view.get('input').setValue('D:\\Siril\\siril-cli.exe');
   await view.findAll('button').find(b => b.text() === 'Browse')!.trigger('click');
-  await vi.waitFor(() => expect(view.text()).toContain('Enter the path manually'));
+  await vi.waitFor(() => expect(app.extensionManager.toast.warning.mock.calls.some(([title]) => title.includes('Enter the path manually'))).toBe(true));
   expect((view.get('input').element as HTMLInputElement).value).toBe('D:\\Siril\\siril-cli.exe');
   view.unmount();
 });
@@ -71,7 +72,7 @@ test('failed replacement preserves the saved configuration and the entered draft
   expect((view.get('input').element as HTMLInputElement).value).toBe(ready.path);
   await view.get('input').setValue('D:\\missing\\siril-cli.exe');
   await view.get('form').trigger('submit');
-  await vi.waitFor(() => expect(view.find('[role=alert]').exists()).toBe(true));
+  await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalled());
   expect((view.get('input').element as HTMLInputElement).value).toBe('D:\\missing\\siril-cli.exe');
   expect(view.text()).toContain(ready.path);
   view.unmount();
@@ -118,7 +119,7 @@ test('a failed automatic connection preserves the existing configuration and man
   await view.findAll('button').find(b => b.text() === 'Choose program manually')!.trigger('click');
   await view.get('input').setValue('D:\\my-draft\\siril-cli.exe');
   await view.findAll('button').find(b => b.text() === 'Detect and connect Siril')!.trigger('click');
-  await vi.waitFor(() => expect(view.find('[role=alert]').exists()).toBe(true));
+  await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalled());
   expect((view.get('input').element as HTMLInputElement).value).toBe('D:\\my-draft\\siril-cli.exe');
   expect(view.text()).toContain(ready.path);
   view.unmount();

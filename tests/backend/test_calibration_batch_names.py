@@ -8,11 +8,11 @@ from astrophoto.assets.catalog import service, writes
 from astrophoto.assets.catalog.schemas import BatchBinding, BatchBindingResult
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
 from astrophoto.database.models import Asset
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_name_selectors_validate_and_return_per_item_results(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     first, second, replacement, master = (str(uuid4()) for _ in range(4))
     try:
         with runtime.db.session(transaction="write") as session:
@@ -57,8 +57,8 @@ def test_name_selectors_validate_and_return_per_item_results(tmp_path):
 
 
 def test_confirmation_token_is_scoped_to_data_instance(tmp_path):
-    first = StorageRuntime.initialize(tmp_path / "first", {})
-    second = StorageRuntime.initialize(tmp_path / "second", {})
+    first = AstroPhotoRuntime.initialize(tmp_path / "first", {})
+    second = AstroPhotoRuntime.initialize(tmp_path / "second", {})
     collection, master = str(uuid4()), str(uuid4())
     try:
         for runtime in (first, second):
@@ -79,7 +79,7 @@ def test_confirmation_token_is_scoped_to_data_instance(tmp_path):
 
 
 def test_named_single_and_batch_detect_master_name_retarget(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     collection, original, replacement, bias = (str(uuid4()) for _ in range(4))
     try:
         with runtime.db.session(transaction="write") as session:

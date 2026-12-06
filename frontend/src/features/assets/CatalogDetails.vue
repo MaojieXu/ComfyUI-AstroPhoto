@@ -9,7 +9,7 @@ import type { Asset } from './api';
 import { fetchStorage } from '../../api/storage';
 import { useResource } from '../../shared/useResource';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';
-import { DetailAccordion } from '../library/components/DetailAccordion';
+import { DetailAccordion } from '../../shared/DetailAccordion';
 import CatalogCalibration from './CatalogCalibration.vue';
 import CatalogEditor from './CatalogEditor.vue';
 import LibraryError from './LibraryError.vue';
@@ -157,7 +157,7 @@ function removeCurrent() {
       <div v-if="resource.data.data.file_name"><dt>{{ t('assetLibrary.originalFileName') }}</dt><dd>{{ resource.data.data.file_name }}</dd></div>
       <div><dt>{{ t('assetLibrary.filePath') }}</dt><dd>{{ filePath(resource.data.frame ?? resource.data.data, resource.data.storage.workspaces) }}</dd></div>
       <div v-if="asset.size_bytes !== undefined"><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ fileSize(asset.size_bytes) }}</dd></div>
-      <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (asset.available ? 'online' : 'offline')) }}</dd></div>
+      <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (asset.available === undefined ? 'unknown' : asset.available ? 'online' : 'offline')) }}</dd></div>
     </dl>
     <template v-if="!asset.import_group_id"><DetailAccordion v-if="resource.data.data.asset_type === 'master_frame'" :title="t('assetLibrary.captureParameters')"><dl class="ap-catalog-facts"><div v-for="key in capture" :key="key"><dt>{{ t('assetLibrary.catalogFields.' + key) }}</dt><dd>{{ value(resource.data.data[key]) }}</dd></div></dl></DetailAccordion><DetailAccordion :initially-open="resource.data.data.asset_type === 'image_result' && !!resource.data.data.equipment_train_id" :title="t('assetLibrary.equipmentAndFilter')"><dl class="ap-catalog-facts">
         <div><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot?.name) }}</dd></div>

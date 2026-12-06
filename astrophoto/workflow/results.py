@@ -11,7 +11,7 @@ from ..core.errors import StorageError
 from ..storage.manager import fingerprint, source_stat
 
 if TYPE_CHECKING:
-    from ..storage.runtime import StorageRuntime
+    from ..app import AstroPhotoRuntime
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,7 +22,7 @@ class FormalResult:
 @dataclass(frozen=True, slots=True)
 class _Publication:
     result: FormalResult
-    storage: "StorageRuntime"
+    storage: "AstroPhotoRuntime"
     path: Path
     revision: list[int]
 
@@ -81,7 +81,7 @@ def _current_prompt() -> _PromptResults:
     return prompt
 
 
-def publish_formal_result(storage: "StorageRuntime", *, scope: str, version: str, relative_key: str) -> FormalResult:
+def publish_formal_result(storage: "AstroPhotoRuntime", *, scope: str, version: str, relative_key: str) -> FormalResult:
     """Pin a version already validated by its producer until the prompt ends."""
     prompt = _current_prompt()
     result = FormalResult(str(uuid4()))
@@ -92,7 +92,7 @@ def publish_formal_result(storage: "StorageRuntime", *, scope: str, version: str
     return result
 
 
-def collect_formal_result(storage: "StorageRuntime", result: FormalResult, *, checkpoint) -> dict:
+def collect_formal_result(storage: "AstroPhotoRuntime", result: FormalResult, *, checkpoint) -> dict:
     """Collect the exact file the producer supplied to the current prompt."""
     prompt = _current_prompt()
     publication = prompt.publications.get(result.id) if isinstance(result, FormalResult) else None

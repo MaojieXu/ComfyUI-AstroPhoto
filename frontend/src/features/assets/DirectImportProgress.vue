@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Button from '@comfyorg/design-system/button/Button';
-import { DetailAccordion } from '../library/components/DetailAccordion';
+import { DetailAccordion } from '../../shared/DetailAccordion';
 import RetryCalibrationBinding from './RetryCalibrationBinding.vue';
 import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -13,7 +13,7 @@ import { matchesFile, saveTicket, transferDirectFiles } from './directTransfer';
 import { clearTaskError, notifyTask, observeTask, reportTaskError } from '../tasks/taskState';
 
 const props = defineProps<{ ticket: ImportTicket; files: File[]; workspaces: Workspace[] }>();
-const emit = defineEmits<{ changed: []; close: [] }>();
+const emit = defineEmits<{ changed: []; close: []; restart: [] }>();
 const { t } = useI18n();
 const job = ref<DirectJob>();
 let notifiedProjectError = '';
@@ -22,7 +22,7 @@ watch(job, value => {
   const key = `${value.id}:${value.project_error.code}`;
   if (key === notifiedProjectError) return;
   notifiedProjectError = key;
-  notifyHost('warning', `${t('assetLibrary.importProjectFailed')} · ${value.project_error.code}`);
+  notifyHost('warning', t('assetLibrary.importProjectFailed'), { description: value.project_error.code });
 });
 const sources = shallowReactive(new Map<number, File>(props.files.map((file, index) => [index, file])));
 const recoveryPicker = ref<HTMLInputElement>();
@@ -52,6 +52,9 @@ const locations = computed(() => {
   return [...counts.values()];
 });
 const terminal = computed(() => job.value?.phase === 'completed' || job.value?.phase === 'cancelled');
+// The preview is consumed by the server; a rejected start cannot be retried with it.
+const previewExpired = computed(() => !job.value &&
+  ['PREVIEW_EXPIRED', 'REVISION_CONFLICT'].includes((error.value as ApiError | undefined)?.code ?? ''));
 
 async function loadJob(signal: AbortSignal) {
   if (job.value) return readDirectImport(job.value.id, signal);
@@ -93,7 +96,7 @@ async function synchronize(upload: boolean) {
         const code = displayError(failed).code;
         reportedTaskError.value = true;
         error.value = failed;
-        reportTaskError(current.id, code, t('taskPanel.failed', { name: t('taskPanel.import') }));
+        reportTaskError(current.id, code, t('taskPanel.failedTitle', { name: t('taskPanel.import') }), t('taskPanel.failedHint'));
       }
       emit('changed');
     }
@@ -177,7 +180,6 @@ onMounted(() => void synchronize(!!props.files.length));
         <li v-for="row in locations" :key="row.id">{{ row.name }} · {{ row.copied }} / {{ row.count }}</li>
       </ul>
       <p v-if="job.phase === 'cancelled'">{{ t('storage.phases.cancelled') }}</p>
-      <p v-if="job.project_error" role="alert">{{ t('assetLibrary.importProjectFailed') }} · {{ job.project_error.code }}</p>
       <RetryCalibrationBinding v-if="job.group_id && job.binding_error" :collection-id="job.group_id"
         :master-ids="job.binding_error.master_ids" @changed="emit('changed')" />
       <template v-if="!terminal && missing.length && !busy">
@@ -202,7 +204,7 @@ onMounted(() => void synchronize(!!props.files.length));
     <LibraryError v-if="error" :error="error" :notify="!reportedTaskError" />
     <div class="ap-assets-toolbar">
       <Button v-if="!terminal && !busy" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="!!job && remaining.length === missing.length && remaining.length > 0"
-        @click="synchronize(true)">{{ job ? t('assetLibrary.retryRemaining', { count: remaining.length - missing.length }) : t('actions.retry') }}</Button>
+        @click="previewExpired ? emit('restart') : synchronize(true)">{{ job ? t('assetLibrary.retryRemaining', { count: remaining.length - missing.length }) : t('actions.retry') }}</Button>
       <Button v-if="!terminal" type="button" class="ap-native-button" variant="textonly" size="md" :disabled="cancelling" @click="cancel">{{ t('storage.cancel') }}</Button>
       <Button v-if="!busy" type="button" class="ap-native-button" variant="textonly" size="md" @click="leave">{{ t('assetLibrary.allAssets') }}</Button>
     </div>

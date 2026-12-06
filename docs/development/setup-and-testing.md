@@ -18,7 +18,7 @@
 | `frontend/src/`                                                            | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
 | `frontend/tests/`、`frontend/scripts/`                                     | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查                                                                                 |
 | `js/`、`locales/`                                                          | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译                                                                                             |
-| `mcp/src/astrophoto_mcp/`、`mcp/tests/`                                    | 内置 HTTP 服务工厂，`clients/` HTTP 客户端、`runtime/` 会话和目标、`tools/` 工具及协议测试 |
+| `mcp/src/astrophoto_mcp/`、`mcp/tests/`                                    | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 会话与任务来源及协议测试 |
 | `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界                                                                                               |
 | `pyproject.toml`、`scripts/`、`.github/workflows/`                         | 版本源与 uv 项目，发行、安装验证和 Siril 翻译脚本，CI 与发布流程                                                                          |
 | `docs/`、`.agents/`                                                        | 长期文档与开发 Agent 工作资料。Feature、Skill 及历史资料的入口见[仓库指引](../../AGENTS.md)。                                                  |
@@ -63,6 +63,8 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 ```
 
 宿主启动后打开 [http://127.0.0.1:8188](http://127.0.0.1:8188)，确认侧栏加载 AstroPhoto。需要独立的工作流、用户目录或测试数据时，使用下文的[本机前端预览](#本机前端预览)。
+
+后台启动日常宿主时，从 AstroPhoto 仓库根目录执行 [启动脚本](../../scripts/start_astrophoto_dev_host.ps1)。脚本将宿主日志写到 `.artifact/host-logs/`，与 `.artifact/.astrophoto/` 数据目录分开。
 
 ## 安装与日常命令
 
@@ -187,9 +189,8 @@ pnpm -C frontend test:host  # 在默认画布模式运行宿主浏览器测试
 pnpm -C frontend test:host --nodes-2  # 在 nodes 2.0 画布模式运行宿主浏览器测试
 ```
 
-`test:host` 使用真实浏览器检查侧栏、画布和当前工作流重开，绘图验收到临时 PNG 和 `[temp]` prompt 引用。实际宿主脚本位于 `frontend/tests/host/`。验证时使用包含已绘制像素、FITS 来源和 AutoStretch 的工作流。验证上传失败阻止提交、保留画布和重试成功，并区分真实宿主与浏览器模拟故障。绘图节点直接将带标注路径交给宿主 `LoadImage`，由宿主执行路径解析。
+`test:host` 使用真实浏览器检查侧栏、画布和工作流。实际宿主脚本位于 `frontend/tests/host/`。
 
-绘图故障链可在独立测试宿主复验：设置 `COMFYUI_TEST_URL` 为该宿主的回环地址、`ASTROPHOTO_DRAWING_EVIDENCE` 为截图目录后运行 `pnpm -C frontend test:drawing-host`。脚本在新浏览器页面构造临时画布并提交测试工作流；仅用于隔离宿主，不应指向含用户工作流或任务的实例。
 
 ### Packaging Verification
 
@@ -207,7 +208,7 @@ reference 或 MCP 的测试。MCP 使用自己的 pytest 配置，在根项目�
 
 ## 现行前端边界
 
-Vite 8、Vue 插件与 Tailwind 接法对齐 ComfyUI Frontend `v1.59.6`，保留独立的 AstroPhoto 配置和锁。`extension/frontend-entry.ts` 组装公共 `frontend/src/main.ts` 与 Siril Bundle，运行构件为 `js/main.js` 和 `js/assets/main.css`。宿主 `app`、`api` 仍走相对链接。Vue 和 Vue I18n 由扩展自己的构建提供，按宿主回调挂载和释放；绘图使用作用域样式，Tailwind 不引入全局重置。
+Vite 8 与 Vue 插件配置对齐 ComfyUI Frontend `v1.59.6`，保留独立的 AstroPhoto 配置和锁；设计系统组件使用宿主提供的样式，不构建本地 Tailwind 工具类。`extension/frontend-entry.ts` 组装公共 `frontend/src/main.ts` 与 Siril Bundle，运行构件为 `js/main.js` 和 `js/assets/main.css`。宿主 `app`、`api` 仍走相对链接。Vue 和 Vue I18n 由扩展自己的构建提供，按宿主回调挂载和释放；项目样式使用作用域类，不注入全局重置。
 
 ## 数据根目录
 

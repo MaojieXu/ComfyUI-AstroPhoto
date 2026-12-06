@@ -1,14 +1,41 @@
+import { app } from '../host';
 import { mount } from '@vue/test-utils';
 import { effectScope } from 'vue';
 import { expect, test, vi } from 'vitest';
 import { ApiError } from '../../src/api/client';
-import { useMutation } from '../../src/features/library/components/useMutation';
-import { EquipmentError } from '../../src/features/library/components/equipmentFields';
+import { useMutation } from '../../src/shared/useMutation';
+import { EquipmentError } from '../../src/features/equipment/components/equipmentFields';
 import { useStorageAction } from '../../src/features/storage/useStorageAction';
 import StorageError from '../../src/features/storage/StorageError.vue';
 import LibraryError from '../../src/features/assets/LibraryError.vue';
 import { createFrontendI18n } from '../../src/i18n';
 import { useResource } from '../../src/shared/useResource';
+import { Feedback } from '../../src/shared/Feedback';
+
+test('the same poll error stays deduplicated until recovery and retry uses the latest request', async () => {
+  const retry = vi.fn();
+  const toast = app.extensionManager.toast.error;
+  toast.mockReturnValue(42);
+  const view = mount(Feedback, { props: { error: new ApiError('network'), retry },
+    global: { plugins: [createFrontendI18n()] } });
+  try {
+    const [, notice] = toast.mock.calls.at(-1)!;
+    expect(notice.duration).toBe(Infinity);
+    const attempts = toast.mock.calls.length;
+    // The host can dismiss the toast independently of the error state.
+    app.extensionManager.toast.dismiss(42);
+    await view.setProps({ error: new ApiError('network') });
+    expect(toast.mock.calls.length).toBe(attempts);
+    notice.action.onClick();
+    expect(retry).toHaveBeenCalledOnce();
+    await view.setProps({ error: null });
+    expect(app.extensionManager.toast.dismiss).toHaveBeenLastCalledWith(42);
+    await view.setProps({ error: new ApiError('network') });
+    expect(toast.mock.calls.length).toBe(attempts + 1);
+  } finally {
+    view.unmount();
+  }
+});
 
 test('mutation and storage actions preserve network errors and diagnose unexpected exceptions', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -32,7 +59,7 @@ test('mutation and storage actions preserve network errors and diagnose unexpect
     displayed.unmount();
     const equipment = mount(EquipmentError, { props: { error: actions.mutation.error.value },
       global: { plugins: [createFrontendI18n()] } });
-    expect(equipment.text()).toContain('An unexpected error occurred.');
+    expect(app.extensionManager.toast.error).toHaveBeenCalledWith('An unexpected error occurred.', expect.anything());
     expect(equipment.text()).not.toContain('Unable to connect to ComfyUI.');
     equipment.unmount();
     await actions.storage.run(async () => { throw network; });
@@ -88,17 +115,27 @@ test('refresh ignores a late response from an aborted resource request', async (
 test('unconfirmed catalog state is visible after managed files were deleted', () => {
   const error = new ApiError('INTERNAL_STORAGE_ERROR', 500, undefined, undefined,
     { catalog_state: 'unconfirmed', deleted_files: ['example'] });
-  const view = mount(LibraryError, { props: { error, notify: false }, global: { plugins: [createFrontendI18n()] } });
-  expect(view.text()).toContain('Some files have been deleted, but the catalog status is unconfirmed.');
-  expect(view.text()).toContain('Refresh and check before deciding whether to retry.');
+  const view = mount(LibraryError, { props: { error }, global: { plugins: [createFrontendI18n()] } });
+  const [, notice] = app.extensionManager.toast.error.mock.calls.at(-1)!;
+  notice.action.onClick();
+  const [options] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
+  const details = mount(options.component);
+  expect(details.text()).toContain('Some files have been deleted, but the catalog status is unconfirmed.');
+  expect(details.text()).toContain('Refresh and check before deciding whether to retry.');
+  details.unmount();
   view.unmount();
 });
 
 test('partial deletion shows both remaining work and incomplete cleanup', () => {
   const error = new ApiError('MANAGED_FILE_DELETE_FAILED', 409, undefined, undefined,
     { removed_asset_ids: ['one'], remaining_asset_ids: ['two'], file_name: 'two.fit', cleanup_pending: true });
-  const view = mount(LibraryError, { props: { error, notify: false }, global: { plugins: [createFrontendI18n()] } });
-  expect(view.text()).toContain('Removed 1 members. 1 remain. Failed file two.fit.');
-  expect(view.text()).toContain('The asset was deleted, but cleanup is incomplete. Check storage status.');
+  const view = mount(LibraryError, { props: { error }, global: { plugins: [createFrontendI18n()] } });
+  const [, notice] = app.extensionManager.toast.error.mock.calls.at(-1)!;
+  notice.action.onClick();
+  const [options] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
+  const details = mount(options.component);
+  expect(details.text()).toContain('Removed 1 members. 1 remain. Failed file two.fit.');
+  expect(details.text()).toContain('The asset was deleted, but cleanup is incomplete. Check storage status.');
+  details.unmount();
   view.unmount();
 });

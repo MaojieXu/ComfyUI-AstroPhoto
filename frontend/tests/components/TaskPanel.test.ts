@@ -138,7 +138,7 @@ test('first poll failure is visible and clears when the empty list loads', async
   try {
     await expect.poll(() => panel.text()).toContain('Unable to load tasks');
     await panel.get('.ap-task-toggle').trigger('click');
-    expect(panel.text()).toContain('Unable to update task status. Retrying.');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Unable to update task status. Retrying.');
     expect(panel.findAll('.ap-task-item')).toHaveLength(0);
     available = true;
     await expect.poll(() => panel.find('.ap-task-panel').exists(), { timeout: 5000 }).toBe(false);
@@ -164,7 +164,7 @@ test('poll failure retains previous tasks and marks them as potentially stale', 
     available = false;
     await expect.poll(() => panel.text(), { timeout: 5000 }).toContain('Status may be out of date');
     await panel.get('.ap-task-toggle').trigger('click');
-    expect(panel.text()).toContain('Unable to update task status. Retrying.');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Unable to update task status. Retrying.');
     expect(panel.findAll('.ap-task-item')).toHaveLength(1);
     available = true;
     await expect.poll(() => panel.text(), { timeout: 5000 }).not.toContain('Status may be out of date');

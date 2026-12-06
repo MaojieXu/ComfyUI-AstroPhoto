@@ -108,6 +108,7 @@ def asset_fields(record, placement, details, frame, typed=None):
         "revision": details.revision if details else 0, "attributes": attrs,
         "workspace_id": placement.workspace_id,
         "import_group_id": frame.group_id if frame else None, "import_index": frame.frame_index if frame else None,
+        "created_at_utc": record.created_at_utc, "updated_at_utc": record.updated_at_utc,
     }
     if typed is not None:
         result["attributes"] = {**attrs, "notes": typed.notes}

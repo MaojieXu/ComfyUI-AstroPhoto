@@ -95,7 +95,11 @@ def test_mcp_tool_names_and_input_schemas_match_inventory(monkeypatch):
         return value
 
     def normalize(modes):
-        return {mode: {category: {tool['name']: (normalize_schema(tool['inputSchema']), normalize_schema(tool.get('outputSchema')), tool.get('annotations')) for tool in tools}
+        # source/source_line follow file moves; the advertised contract does not.
+        frozen = ('description', 'title', 'annotations')
+        return {mode: {category: {tool['name']: (normalize_schema(tool['inputSchema']), normalize_schema(tool.get('outputSchema')),
+                                              *(tool.get(field) for field in frozen))
+                                   for tool in tools}
                        for category, tools in categories.items()} for mode, categories in modes.items()}
     actual = normalize(current)
     expected = normalize(snapshot['mcp'])

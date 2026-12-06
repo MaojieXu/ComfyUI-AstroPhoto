@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -10,12 +11,21 @@ from ._dependencies import errors
 MANIFEST = ".astrophoto-frames.json"
 BRANCHES = ("CFA0", "CFA1", "CFA2", "CFA3")
 FITS_SUFFIXES = {".fit", ".fits", ".fts"}
+CHUNK = 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class Plane:
+    """A verified manifest frame; the digest is the identity of its content."""
+
+    path: Path
+    sha256: str
 
 
 def digest(path):
     value = hashlib.sha256()
     with Path(path).open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
+        for block in iter(lambda: stream.read(CHUNK), b""):
             value.update(block)
     return value.hexdigest()
 
@@ -82,5 +92,19 @@ def group_planes(directories):
         for entry in records.values():
             if entry["branch"] != branch:
                 _invalid(f"Expected {branch} frames")
-            groups.setdefault(entry["frame_id"], {})[branch] = Path(folder) / entry["file"]
+            groups.setdefault(entry["frame_id"], {})[branch] = Plane(Path(folder) / entry["file"], entry["sha256"])
     return groups
+
+
+def copy_verified(plane, target, checkpoint):
+    """Stage the verified frames while proving the content still matches the manifest."""
+    value = hashlib.sha256()
+    with plane.path.open("rb") as reader, Path(target).open("xb") as writer:
+        while block := reader.read(CHUNK):
+            checkpoint()
+            value.update(block)
+            writer.write(block)
+    if value.hexdigest() != plane.sha256:
+        Path(target).unlink(missing_ok=True)
+        _invalid(f"{plane.path.name} changed after its identity was verified")
+    return target

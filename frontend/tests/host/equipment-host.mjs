@@ -300,8 +300,8 @@ try {
     const extensions = await page.request.get(new URL('/extensions', url).href);
     assert.deepEqual((await extensions.json()).filter(entry => entry.includes('/ComfyUI_AstroPhoto/')),
       ['/extensions/ComfyUI_AstroPhoto/main.js']);
-    const node = await page.request.get(new URL('/object_info/vue-basic', url).href);
-    assert((await node.json())['vue-basic']);
+    const node = await page.request.get(new URL('/object_info/AstroPhotoFileSource', url).href);
+    assert((await node.json())['AstroPhotoFileSource']);
     assert.deepEqual(errors, []);
     console.log('PASS live zh/en and themes, 280/420/650px and 200% layout, single extension script and Vue node registration');
   }

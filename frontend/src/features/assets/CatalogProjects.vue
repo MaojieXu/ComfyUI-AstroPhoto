@@ -4,25 +4,21 @@ import { useI18n } from 'vue-i18n';
 import SearchInput from '@comfyorg/design-system/search-input/SearchInput';
 import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
-import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Menu from '@comfyorg/design-system/menu/Menu';
 import { usePointMenu } from '@comfyorg/design-system/lib/menu/usePointMenu';
 import type { MenuItem } from '@comfyorg/design-system/lib/menu/types';
 import { ApiError } from '../../api/client';
 import { useResource } from '../../shared/useResource';
-import { SearchField } from '../../shared/SearchField';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { BackButton } from '../../shared/BackButton';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
-import { confirmAction } from '../library/components/useMutation';
-import { fetchStorage } from '../../api/storage';
+import { confirmAction } from '../../host/dialog';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';
-import AssetFilterPopover from './AssetFilterPopover.vue';
-import { facetGroups, matchesFacet, validFacetRecord, type FacetFilters, type FacetRecord } from './assetFacets';
 import CatalogDetails from './CatalogDetails.vue';
 import ProjectSubframes from './ProjectSubframes.vue';
 import LibraryError from './LibraryError.vue';
-import { listCatalogAssets, readDocument, type Asset } from './api';
+import ProjectAssetPicker from './projects/ProjectAssetPicker.vue';
+import { readDocument, type Asset } from './api';
 import { addProjectAssets, createProject, createProjectFolder, deleteProjectItem, listProjects, projectRemovalImpact, readProject, updateProject,
   updateProjectNode, type Project as RecordInfo, type ProjectData, type ProjectNode as Node } from './projects/api';
 
@@ -31,10 +27,8 @@ const emit = defineEmits<{ source: [value: { asset: Asset } | { collectionId: st
 type Selection = { projectId: string; nodeId: string | null };
 type TreeItem = { row: Node; path: string; depth: number };
 const query = ref('');
-const pickerQuery = ref('');
-const pickerText = ref('');
-const pickerFilters = ref<FacetFilters>({});
 const pickerTarget = ref<{ projectId: string; projectName: string; parentId: string | null; parentPath: string } | null>(null);
+const pickerRefresh = ref(0);
 const selected = ref<Selection | null>(null);
 const expandedProjects = ref<string[]>([]);
 const expandedFolders = ref<string[]>([]);
@@ -43,9 +37,9 @@ const frameCounts = ref<Record<string, number>>({});
 const projectData = ref<Record<string, ProjectData>>({});
 const projectLoads = new Map<string, AbortController>();
 const mode = ref('');
+const editingProject = ref('');
 const name = ref('');
 const notes = ref('');
-const checked = ref<string[]>([]);
 const target = shallowRef<Node>();
 const detail = shallowRef<Node>();
 const moveParent = ref('');
@@ -63,28 +57,12 @@ const dropTarget = ref<string | null>(null);
 let expandTimer: ReturnType<typeof setTimeout> | undefined;
 
 const { resource: projects, refresh: refreshProjects } = useResource(listProjects);
-const { resource: choices, refresh: refreshChoices } = useResource(computed(() => {
-  const open = mode.value === 'assets';
-  return (signal: AbortSignal) => open ? listCatalogAssets<FacetRecord>(signal, validFacetRecord) : Promise.resolve([]);
-}), true);
-const { resource: storage } = useResource(fetchStorage);
-const pickerRows = computed(() => choices.value.state === 'ready' ? choices.value.data : []);
-const pickerWorkspaces = computed(() => storage.value.state === 'ready' ? storage.value.data.workspaces : []);
-const pickerGroups = computed(() => facetGroups(pickerRows.value, pickerQuery.value, pickerFilters.value, t, pickerWorkspaces.value));
-const pickerResults = computed(() => pickerRows.value.filter(row => matchesFacet(row, pickerQuery.value, pickerFilters.value, t, pickerWorkspaces.value)).sort((a, b) => a.name.localeCompare(b.name)));
-function changePickerFilter(key: string, value: string) {
-  const current = pickerFilters.value[key] || [];
-  pickerFilters.value = { ...pickerFilters.value, [key]: current.includes(value) ? current.filter(item => item !== value) : [...current, value] };
-}
 const projectId = computed(() => selected.value?.projectId || '');
 const current = computed(() => projectData.value[projectId.value]);
 const selectedNode = computed(() => current.value?.items.find(row => row.id === selected.value?.nodeId));
 const destination = computed(() => selectedNode.value?.kind === 'folder' ? selectedNode.value.id : selectedNode.value?.parent_id ?? null);
 const alreadyAdded = computed(() => new Set((projectData.value[pickerTarget.value?.projectId || '']?.items || [])
-  .filter(row => row.kind !== 'folder' && row.parent_id === (pickerTarget.value?.parentId ?? null)).map(row => row.resource_id)));
-function setPickerChecked(id: string, selected: boolean | 'indeterminate') {
-  checked.value = selected === true ? [...checked.value, id] : checked.value.filter(value => value !== id);
-}
+  .filter(row => row.kind !== 'folder' && row.parent_id === (pickerTarget.value?.parentId ?? null)).map(row => row.resource_id).filter((id): id is string => typeof id === 'string')));
 const detailAsset = computed(() => {
   const row = detail.value;
   if (!row?.resource_id) return undefined;
@@ -170,7 +148,7 @@ let clickTimer: ReturnType<typeof setTimeout> | undefined;
 watch(menu, value => { if (!value) hidePointMenu(); });
 watch(pointOpen, value => { if (!value) menu.value = ''; });
 const stopLibraryChanges = subscribeLibraryChanges(() => {
-  refreshChoices();
+  pickerRefresh.value += 1;
   for (const id of Object.keys(projectData.value)) void loadProject(id).catch(cause => { error.value = cause; });
 });
 onUnmounted(() => {
@@ -288,7 +266,6 @@ async function saveInline() {
       message.value = t(cause.code === 'INVALID_REQUEST' ? 'assetLibrary.projectUi.invalidName' : 'assetLibrary.projectUi.nameConflict');
     } else if (cause instanceof ApiError && cause.code === 'REVISION_CONFLICT') {
       editError.value = cause;
-      message.value = t('assetLibrary.projectChangedRetry');
       if (editing.projectId) await loadProject(editing.projectId).catch(refreshError => { error.value = refreshError; });
     } else {
       editError.value = cause;
@@ -308,20 +285,15 @@ async function openAssets() {
   if (!parentPath) { error.value = new ApiError('REVISION_CONFLICT'); return; }
   pickerTarget.value = { projectId: id, projectName: projectData.value[id].project.name, parentId: parent,
     parentPath };
-  mode.value = 'assets'; edit.value = null; checked.value = []; pickerText.value = ''; pickerQuery.value = ''; pickerFilters.value = {}; menu.value = '';
+  mode.value = 'assets'; edit.value = null; menu.value = '';
 }
-function addAssets() { void run(async () => {
+function addAssets(rows: { id: string; asset_type: string }[]) { void run(async () => {
   const target = pickerTarget.value;
-  if (!target || !checked.value.length || checked.value.length > 100) return;
+  if (!target || !rows.length || rows.length > 100) return;
   const id = target.projectId;
   const parent = target.parentId;
-  const assets = checked.value.map(key => {
-    const item = pickerRows.value.find(row => row.id === key);
-    if (!item) throw new ApiError('REVISION_CONFLICT');
-    return { kind: item.asset_type === 'master_frame' ? 'image_result' : item.asset_type, resource_id: item.id };
-  });
+  const assets = rows.map(row => ({ kind: row.asset_type === 'master_frame' ? 'image_result' : row.asset_type, resource_id: row.id }));
   await addProjectAssets(id, target.parentPath, assets);
-  checked.value = [];
   mode.value = '';
   if (!await loadProject(id)) return;
   if (!expandedProjects.value.includes(id)) expandedProjects.value.push(id);
@@ -331,19 +303,20 @@ async function openProjectEdit(row: RecordInfo) {
   const selection = selected.value;
   try { if (!await loadProject(row.id)) return; } catch (cause) { error.value = cause; return; }
   if (selected.value !== selection) return;
-  select(row.id); name.value = row.name; notes.value = row.notes || ''; mode.value = 'project'; menu.value = '';
+  select(row.id); editingProject.value = row.id; name.value = row.name; notes.value = row.notes || ''; mode.value = 'project'; menu.value = '';
 }
 function saveProject() { void run(async () => {
-  const row = current.value?.project;
+  const row = projectData.value[editingProject.value]?.project;
   if (!row) return;
-  await updateProject(projectId.value, { name: name.value, notes: notes.value || null, revision: row.revision });
-  mode.value = ''; refreshProjects(); await loadProject(projectId.value);
+  await updateProject(editingProject.value, { name: name.value, notes: notes.value || null, revision: row.revision });
+  const id = editingProject.value;
+  mode.value = ''; refreshProjects(); await loadProject(id);
 }); }
-function openMove(project: string, row: Node) { select(project, row.id); target.value = row; moveParent.value = row.parent_id || ''; mode.value = 'move'; menu.value = ''; }
+function openMove(project: string, row: Node) { select(project, row.id); editingProject.value = project; target.value = row; moveParent.value = row.parent_id || ''; mode.value = 'move'; menu.value = ''; }
 function validMoveTarget(item: TreeItem) {
   if (item.row.kind !== 'folder' || !target.value) return false;
   let id: string | null = item.row.id;
-  const rows = projectData.value[projectId.value]?.items || [];
+  const rows = projectData.value[editingProject.value]?.items || [];
   while (id) {
     if (id === target.value.id) return false;
     id = rows.find(row => row.id === id)?.parent_id ?? null;
@@ -351,9 +324,10 @@ function validMoveTarget(item: TreeItem) {
   return true;
 }
 function saveMove() { void run(async () => {
-  if (!target.value) return;
-  await updateProjectNode(projectId.value, target.value.id, { parent_id: moveParent.value || null, revision: target.value.revision });
-  mode.value = ''; await loadProject(projectId.value);
+  if (!target.value || !editingProject.value) return;
+  const id = editingProject.value;
+  await updateProjectNode(id, target.value.id, { parent_id: moveParent.value || null, revision: target.value.revision });
+  mode.value = ''; await loadProject(id);
 }); }
 function remove(id: string, row?: Node) { void run(async () => {
   const path = row ? tree(id).find(item => item.row.id === row.id)?.path : '/';
@@ -541,7 +515,7 @@ function dismissPointMenu() {
       <div class="ap-detail-heading"><BackButton @back="detail = undefined" /><h2>{{ t('assetLibrary.projects') }}</h2></div>
       <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" @source="emit('source', { collectionId: detail!.resource_id! })" />
       <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" @source="addDetailSource" />
-      <LibraryError v-if="error" :error="error" :notify="false" />
+      <LibraryError v-if="error" :error="error" />
     </template>
     <template v-else>
       <div class="ap-project-toolbar">
@@ -554,25 +528,14 @@ function dismissPointMenu() {
       </Menu>
       <form v-if="mode === 'project' || mode === 'move'" class="ap-project-editor" @submit.prevent="mode === 'project' ? saveProject() : saveMove()">
         <template v-if="mode === 'project'"><label>{{ t('assetLibrary.fields.name') }}<Input v-model="name" class="ap-native-input" maxlength="120" required /></label><label>{{ t('assetLibrary.fields.notes') }}<Input v-model="notes" class="ap-native-input" maxlength="4000" /></label></template>
-        <label v-else for="ap-project-move-target">{{ t('assetLibrary.projectUi.moveTo') }}<ComfySingleSelect id="ap-project-move-target" :label="t('assetLibrary.projectUi.moveTo')" :value="moveParent" :options="[{ value: '', label: '/' }, ...tree(projectId).filter(validMoveTarget).map(item => ({ value: item.row.id, label: item.path }))]" @change="moveParent = $event" /></label>
+        <label v-else for="ap-project-move-target">{{ t('assetLibrary.projectUi.moveTo') }}<ComfySingleSelect id="ap-project-move-target" :label="t('assetLibrary.projectUi.moveTo')" :value="moveParent" :options="[{ value: '', label: '/' }, ...tree(editingProject).filter(validMoveTarget).map(item => ({ value: item.row.id, label: item.path }))]" @change="moveParent = $event" /></label>
         <div class="ap-project-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" @click="mode = ''">{{ t('storage.cancel') }}</Button><Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="busy || (mode === 'move' && moveParent === (target?.parent_id || ''))">{{ t('assetLibrary.save') }}</Button></div>
       </form>
-      <div v-if="mode === 'assets'" class="ap-project-picker">
-        <div class="ap-project-picker-head"><strong>{{ t('assetLibrary.addExistingAssets') }}</strong><Button type="button" class="ap-native-button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]" :aria-label="t('storage.cancel')" @click="closePicker" /></div>
-        <p v-if="pickerTarget" class="ap-project-picker-target">{{ t('assetLibrary.projectPickerDestination') }}: {{ pickerTarget.projectName }}{{ pickerTarget.parentPath === '/' ? ' /' : pickerTarget.parentPath.replaceAll('/', ' / ') }}</p>
-        <div class="ap-assets-search-row ap-project-picker-search">
-          <SearchField :label="t('assetLibrary.searchAssets')" :clear-label="t('browse.clear')" :value="pickerText" @value-change="pickerText = $event" @search="pickerQuery = $event" />
-          <AssetFilterPopover :filters="pickerFilters" :groups="pickerGroups" :pending="choices.state === 'loading'" :error="choices.state === 'error' ? choices.error : undefined" @open="value => { if (value && choices.state === 'error') refreshChoices(); }" @change="changePickerFilter" @clear="pickerFilters = {}" />
-        </div>
-        <LibraryError v-if="choices.state === 'error'" :error="choices.error" :retry="refreshChoices" />
-        <p v-if="choices.state === 'loading'" role="status">{{ t('states.loading') }}</p>
-        <p v-else-if="choices.state === 'ready' && !pickerResults.length" class="ap-project-empty">{{ t('assetLibrary.noMatches') }}</p>
-        <div class="ap-project-choices"><label v-for="row in pickerResults" :key="row.id" :title="row.name"><Checkbox class="ap-native-button" :model-value="checked.includes(row.id)" :disabled="alreadyAdded.has(row.id) || (checked.length >= 100 && !checked.includes(row.id))" @update:model-value="setPickerChecked(row.id, $event)" /><span>{{ row.name }}</span><small>{{ t('assetLibrary.importTypes.' + row.asset_type) }}</small><small v-if="alreadyAdded.has(row.id)">{{ t('assetLibrary.projectUi.added') }}</small></label></div>
-        <p v-if="checked.length >= 100" class="ap-project-picker-target">{{ t('assetLibrary.projectPickerLimit') }}</p>
-        <div class="ap-project-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" @click="closePicker">{{ t('storage.cancel') }}</Button><Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="busy || choices.state !== 'ready' || !checked.length" @click="addAssets">{{ t('assetLibrary.projectUi.addSelected', { count: checked.length }) }}</Button></div>
-      </div>
+      <ProjectAssetPicker v-if="mode === 'assets' && pickerTarget" :project-name="pickerTarget.projectName"
+        :parent-id="pickerTarget.parentId" :parent-path="pickerTarget.parentPath" :already-added="alreadyAdded"
+        :busy="busy" :refresh-token="pickerRefresh" @close="closePicker" @add="addAssets" />
       <LibraryError v-if="projects.state === 'error'" :error="projects.error" :retry="refreshProjects" />
-      <LibraryError v-if="error" :error="error" :notify="false" />
+      <LibraryError v-if="error" :error="error" />
       <p v-if="message" class="ap-project-message" role="status">{{ message }}</p>
       <p v-if="projects.state === 'ready' && !projectRows.length && !edit" class="ap-project-empty">{{ t('assetLibrary.projectEmptyContext') }}</p>
       <p v-else-if="query.trim() && projectRows.length && !projectRows.some(projectVisible)" class="ap-project-empty">{{ t('assetLibrary.projectUi.noResults') }}</p>
@@ -602,14 +565,14 @@ function dismissPointMenu() {
           </template>
         </template>
       </ul>
-      <LibraryError v-if="editError" :error="editError" :retry="saveInline" @mousedown.prevent />
+      <LibraryError v-if="editError" :error="editError" :retry="saveInline" />
     </template>
   </section>
 </template>
 
 <style scoped>
 .ap-projects { min-width:0; min-height:100%; font-size:13px; }
-.ap-project-toolbar,.ap-project-actions,.ap-project-picker-head { display:flex; align-items:center; gap:6px; }
+.ap-project-toolbar,.ap-project-actions { display:flex; align-items:center; gap:6px; }
 .ap-project-toolbar { flex-wrap:wrap; }
 .ap-project-toolbar :deep(.ap-project-tree-search) { flex:1 1 100%; min-width:0; width:100%; }
 .ap-projects input:not([type=checkbox], .ap-native-input),.ap-projects select { box-sizing:border-box; height:30px; padding:3px 8px; font-size:13px; border:1px solid var(--border); border-radius:6px; background:var(--secondary); color:var(--foreground); }
@@ -627,19 +590,9 @@ function dismissPointMenu() {
 .ap-project-tree > .ap-project-branch:hover { background:transparent; }
 .ap-project-kind { color:var(--muted-foreground); font-size:11px; white-space:nowrap; margin-left:5px; }
 .ap-project-inline form,.ap-project-inline-form { flex:1; min-width:0; }
-.ap-project-editor,.ap-project-picker { display:grid; gap:7px; max-width:310px; margin-top:8px; padding:8px; border:1px solid var(--border); border-radius:6px; }
 .ap-project-editor label { display:grid; grid-template-columns:70px minmax(0,1fr); align-items:center; gap:6px; }
 .ap-project-editor input,.ap-project-editor select,.ap-project-editor :deep(.ap-comfy-select) { width:100%; }
 .ap-project-actions { justify-content:flex-end; margin-top:4px; }
-.ap-project-picker-head { justify-content:space-between; }
-.ap-project-picker-target { margin:0; color:var(--muted-foreground); font-size:12px; overflow-wrap:anywhere; }
-.ap-project-picker-search { position:static; padding:0; margin:0; }
-.ap-project-picker-search .ap-search-field { flex:1; min-width:0; }
-.ap-project-picker > input,.ap-project-picker > select { width:100%; }
-.ap-project-choices { max-height:180px; overflow:auto; }
-.ap-project-choices label { display:flex; align-items:center; gap:6px; min-height:28px; }
-.ap-project-choices label > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
-.ap-project-choices small,.ap-project-empty { color:var(--muted-foreground); }
 .ap-project-empty { margin:12px 4px; }
 .ap-project-message { margin:6px 4px; color:var(--muted-foreground); }
 </style>

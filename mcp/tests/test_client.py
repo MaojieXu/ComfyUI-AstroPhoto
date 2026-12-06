@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from astrophoto_mcp.clients.comfy import diagnose
+from astrophoto_mcp.api.comfy import diagnose
 
 
 def test_diagnostics_public_api():
@@ -11,11 +11,11 @@ def test_diagnostics_public_api():
 
     def handler(request):
         paths.append(request.url.path)
-        data = {"system": {"comfyui_version": "test"}} if request.url.path.endswith("system_stats") else {"vue-basic": {}}
+        data = {"system": {"comfyui_version": "test"}} if request.url.path.endswith("system_stats") else {"AstroPhotoFileSource": {}}
         return httpx.Response(200, json=data)
 
     result = asyncio.run(diagnose("http://comfy.test/prefix", transport=httpx.MockTransport(handler)))
-    assert paths == ["/prefix/system_stats", "/prefix/object_info/vue-basic"]
+    assert paths == ["/prefix/system_stats", "/prefix/object_info/AstroPhotoFileSource"]
     assert result == {"reachable": True, "extension_registered": True, "system": {"comfyui_version": "test"}}
 
 
@@ -26,7 +26,7 @@ def test_absent_extension_and_http_error():
         asyncio.run(diagnose("http://comfy.test", transport=httpx.MockTransport(lambda _: httpx.Response(503))))
 
 
-@pytest.mark.parametrize("endpoint", ["system_stats", "object_info/vue-basic"])
+@pytest.mark.parametrize("endpoint", ["system_stats", "object_info/AstroPhotoFileSource"])
 @pytest.mark.parametrize("status", [404, 500])
 def test_http_errors_at_either_endpoint(endpoint, status):
     def handler(request):
@@ -47,7 +47,7 @@ def test_transport_errors_and_timeout_configuration(error_type):
         asyncio.run(diagnose("http://comfy.test", transport=httpx.MockTransport(handler)))
 
 
-@pytest.mark.parametrize("endpoint", ["system_stats", "object_info/vue-basic"])
+@pytest.mark.parametrize("endpoint", ["system_stats", "object_info/AstroPhotoFileSource"])
 @pytest.mark.parametrize("bad_body", [b"not JSON", b"[]", b"null", b'"text"'])
 def test_invalid_json_response(endpoint, bad_body):
     def handler(request):

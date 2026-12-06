@@ -22,6 +22,7 @@ from ...storage.import_planner import (
 )
 from ...storage.manager import publish_object, remove_stage, source_stat
 from ...storage.paths import safe_join_workspace
+from ...storage.workspace_state import UNAVAILABLE_OR_MISSING
 from ..catalog import planning, rules
 from ..catalog import service as catalog_service
 from ..catalog import writes as catalog_writes
@@ -42,10 +43,7 @@ REJECTED_PUBLICATION = {
     "LIBRARY_RECORD_NOT_FOUND", "INVALID_LIBRARY_REFERENCE", "INVALID_CALIBRATION_MASTER", "ASSET_NOT_FOUND",
     "REVISION_CONFLICT",
 }
-RECOVERY_DEFERRED = REJECTED_PUBLICATION | {
-    "WORKSPACE_NOT_FOUND", "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED", "WORKSPACE_READ_ONLY",
-    "WORKSPACE_PARTIAL", "WORKSPACE_ERROR", "WORKSPACE_IDENTITY_MISMATCH", "STORAGE_BUSY",
-}
+RECOVERY_DEFERRED = REJECTED_PUBLICATION | UNAVAILABLE_OR_MISSING
 logger = logging.getLogger(__name__)
 _CATALOG_INPUT = TypeAdapter(ImportCatalog)
 

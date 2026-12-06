@@ -1,36 +1,17 @@
-import { defineComponent, watch } from 'vue';
-import Button from '@comfyorg/design-system/button/Button';
-import Message from '@comfyorg/design-system/message/Message';
-import { notifyHost } from '../host/notify';
+import { defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError } from '../api/client';
+import { useIssueNotice } from './IssueNotice';
 
-type Props = { error: unknown; retry?: () => void };
+type Props = { error: unknown; retry?: () => void; notify?: boolean; title?: string };
 
-export const Feedback = defineComponent(
-    (props: Props) => {
-        const { t } = useI18n();
-        watch(() => props.error, error => {
-            if (!error) return;
-            const code = error instanceof ApiError ? error.code : 'canvas';
-            notifyHost('error', t(`errors.${code}`, { status: error instanceof ApiError ? error.status : '' }, t('errors.unknown')));
-        }, { immediate: true });
-        return () => {
-            const { error, retry } = props;
-            const code = error instanceof ApiError ? error.code : 'canvas';
-            return (
-                <Message severity="error">
-                    <p>
-                        {t(
-                            `errors.${code}`,
-                            { status: error instanceof ApiError ? error.status : '' },
-                            t('errors.unknown'),
-                        )}
-                    </p>
-                    {retry && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: retry }}>{t('actions.retry')}</Button>}
-                </Message>
-            );
-        };
-    },
-    { props: ['error', 'retry'] },
-);
+export const Feedback = defineComponent((props: Props) => {
+  const { t } = useI18n();
+  useIssueNotice(() => {
+    if (!props.error || props.notify === false) return;
+    const error = props.error instanceof ApiError ? props.error : undefined;
+    const title = props.title ?? t('errors.' + (error?.code ?? 'unknown'), { status: error?.status ?? '' }, t('errors.unknown'));
+    return { title, code: error?.code, retry: props.retry, details: error?.requestId ? [error.code, error.requestId] : undefined };
+  });
+  return () => null;
+}, { props: ['error', 'retry', 'notify', 'title'] });

@@ -7,12 +7,12 @@ from astrophoto.core.errors import StorageError
 from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
 from astrophoto.equipment.trains import selections
 from astrophoto.equipment.trains.schemas import CreateTrain, PatchTrain
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.fixture
 def runtime(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "astrodata", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "astrodata", {})
     try:
         yield storage
     finally:

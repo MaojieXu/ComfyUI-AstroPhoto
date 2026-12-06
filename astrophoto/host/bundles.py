@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     from ...nodes.scientific import ScientificNode
     from ..api.contract import RouteSpec
-    from ..storage.runtime import StorageRuntime
+    from ..app import AstroPhotoRuntime
 
 Route = tuple[str, str, Callable, int]
 
@@ -24,7 +24,7 @@ class ProcessingBundle(Protocol):
     # The capability is optional, but its presence or absence is explicit.
     previews: PreviewCapability | None
 
-    def initialize_storage(self, storage: StorageRuntime) -> None: ...
+    def initialize_storage(self, storage: AstroPhotoRuntime) -> None: ...
 
     def routes(self) -> Sequence[Route | RouteSpec]: ...
 

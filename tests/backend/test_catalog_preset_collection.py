@@ -8,11 +8,11 @@ from astrophoto.database.equipment_models import CameraPreset
 from astrophoto.database.models import Asset, AssetLocation, StorageLocation
 from astrophoto.equipment.devices.schemas import CreateDevice
 from astrophoto.equipment.trains.schemas import CreateTrain
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_preset_collection_preserves_default_origin_and_transaction(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         camera = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
         train = runtime.optical_trains.create_train(CreateTrain(name="Train", camera_id=camera["id"]))
@@ -56,7 +56,7 @@ def test_preset_collection_preserves_default_origin_and_transaction(tmp_path):
 
 
 def test_import_image_and_master_collect_with_explicit_camera(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         camera = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
         for kind, name, extra in (("image_result", "Image", {}),
@@ -76,7 +76,7 @@ def test_import_image_and_master_collect_with_explicit_camera(tmp_path):
 
 
 def test_later_camera_binding_observes_original_binning_confirmation(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         camera = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
         train = runtime.optical_trains.create_train(CreateTrain(name="Train", camera_id=camera["id"]))

@@ -19,12 +19,12 @@ from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.data_root import DataRoots
 from astrophoto.storage.initializer import WORKSPACE_MARKER
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.fixture
 def service(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     yield storage
     storage.operations.pool.shutdown(wait=True)
 
@@ -138,7 +138,7 @@ def start_import(service, source, key="test", **options):
 
 def test_first_start_and_reentry(service):
     initial = service.snapshot("test")
-    other = StorageRuntime.initialize(service.root, {})
+    other = AstroPhotoRuntime.initialize(service.root, {})
     assert initial["default_workspace_id"] == default_id(other)
     assert service.workspaces.instance_id == other.workspaces.instance_id
     assert initial["settings_revision"] == 0
@@ -158,9 +158,9 @@ def test_bootstrap_interrupted_after_database_commit(tmp_path, monkeypatch):
             raise RuntimeError("injected startup failure")
         patched.setattr(WorkspaceRegistry, "capture_existing_identities", interrupt)
         with pytest.raises(RuntimeError, match="injected"):
-            StorageRuntime.initialize(root, {})
+            AstroPhotoRuntime.initialize(root, {})
     before = read_json(root / "config/manifest.json")
-    after = StorageRuntime.initialize(root, {})
+    after = AstroPhotoRuntime.initialize(root, {})
     assert after.workspaces.instance_id == before["instance_id"]
     assert default_id(after) == before["initial_workspace_id"]
 
@@ -182,14 +182,14 @@ def test_never_replaces_an_existing_asset_database(service, change, code):
             conn.execute("PRAGMA user_version=9999")
     before = file.read_bytes() if file.exists() else None
     with pytest.raises(StorageError) as error:
-        StorageRuntime.initialize(service.root, {})
+        AstroPhotoRuntime.initialize(service.root, {})
     assert error.value.code == code
     assert (file.read_bytes() if file.exists() else None) == before
 
 
 def test_multi_process_bootstrap(tmp_path):
-    code = ("import sys; from pathlib import Path; from astrophoto.storage.runtime import StorageRuntime; "
-            "s=StorageRuntime.initialize(Path(sys.argv[1]), {}); print(s.workspaces.instance_id)")
+    code = ("import sys; from pathlib import Path; from astrophoto.app import AstroPhotoRuntime; "
+            "s=AstroPhotoRuntime.initialize(Path(sys.argv[1]), {}); print(s.workspaces.instance_id)")
     args = [sys.executable, "-c", code, str(tmp_path / "data")]
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as a, subprocess.Popen(
         args, stdout=subprocess.PIPE, stderr=subprocess.PIPE
@@ -241,7 +241,7 @@ def test_multiple_workspaces_default_disable_and_offline_relocation(service, tmp
         service.workspaces.relocate(a["id"], old)
     assert service.workspaces.relocate(a["id"], new)["id"] == a["id"]
     assert previous.is_file()
-    assert StorageRuntime.initialize(service.root, {}).workspaces.get(a["id"]).root_path == str(new)
+    assert AstroPhotoRuntime.initialize(service.root, {}).workspaces.get(a["id"]).root_path == str(new)
 
 
 def test_cache_owner_entries_only_with_live_lease(service, tmp_path):
@@ -293,7 +293,8 @@ def test_processing_scratch_recovers_only_owned_producer_files_without_a_live_le
 
 
 def test_processing_scratch_retries_transient_windows_cleanup(service, monkeypatch):
-    from astrophoto.storage import cache, paths
+    from astrophoto.core import paths
+    from astrophoto.storage import cache
 
     cleanup = cache.TemporaryDirectory.cleanup
     attempts = []
@@ -401,7 +402,7 @@ def test_restart_discards_published_copy_without_db_commit(service, tmp_path):
         assert not service.assets.list()["assets"]
     finally:
         event.remove(service.db.sessions.class_, "after_flush", rollback_before_commit)
-    recovered = StorageRuntime.initialize(service.root, service.environ)
+    recovered = AstroPhotoRuntime.initialize(service.root, service.environ)
     recovered.operations.pool.shutdown(wait=True)
     result = receipt(recovered, operation)
     assert result["phase"] == "cancelled" and result["error"]["code"] == "IMPORT_SESSION_ENDED"
@@ -639,7 +640,7 @@ def test_migration_recovers_around_database_switch(service, tmp_path, monkeypatc
         if checkpoint == "before":
             with pytest.raises(StorageError, match="STORAGE_BUSY"):
                 start_import(service, source, key="busy", workspace_id=workspace)
-    recovered = StorageRuntime.initialize(service.root, service.environ)
+    recovered = AstroPhotoRuntime.initialize(service.root, service.environ)
     recovered.operations.pool.shutdown(wait=True)
     assert receipt(recovered, operation, "migration")["phase"] == "completed"
     assert recovered.workspaces.get(workspace).id == workspace
@@ -674,9 +675,9 @@ import os
 import sys
 from pathlib import Path
 from astrophoto.assets.imports.schemas import ImportSubmission
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 root, capture = (Path(p) for p in sys.argv[1:])
-service = StorageRuntime.initialize(root, {})
+service = AstroPhotoRuntime.initialize(root, {})
 original = service.operations.checkpoint
 def stop(operation_id):
     staging = root / "storage" / "Local" / ".staging" / operation_id
@@ -692,7 +693,7 @@ service.operations.pool.shutdown(wait=True)
     pending, = service.operations.recent()
     assert pending["phase"] == "importing"
     assert service.assets.list()["assets"] == []
-    recovered = StorageRuntime.initialize(service.root, service.environ)
+    recovered = AstroPhotoRuntime.initialize(service.root, service.environ)
     recovered.operations.pool.shutdown(wait=True)
     result = receipt(recovered, pending["operation_id"])
     assert result["phase"] == "cancelled" and result["error"]["code"] == "IMPORT_SESSION_ENDED"
@@ -963,7 +964,7 @@ def test_offline_root_move_restarts_from_new_root_and_protects_old_snapshot(tmp_
     target = tmp_path / "new"
     roots = DataRoots(source)
     def open_storage(path):
-        return StorageRuntime.initialize(path, {})
+        return AstroPhotoRuntime.initialize(path, {})
     original = roots.open(source, open_storage)
     workspace = default_id(original)
     capture = file_at(tmp_path / "capture/sample.fit")
@@ -976,7 +977,7 @@ def test_offline_root_move_restarts_from_new_root_and_protects_old_snapshot(tmp_
     result = roots.move(source, target)
     assert result["activated"] and (source / "database/assets.db").is_file()
     with pytest.raises(StorageError, match="previous snapshot"):
-        StorageRuntime.initialize(source, {})
+        AstroPhotoRuntime.initialize(source, {})
     moved = roots.open(source, open_storage)
     try:
         assert moved.root == target and default_id(moved) == workspace
@@ -993,7 +994,7 @@ def test_offline_root_move_can_roll_back_before_new_root_opens(tmp_path):
     source, target = tmp_path / "old", tmp_path / "new"
     roots = DataRoots(source)
     def open_storage(path):
-        return StorageRuntime.initialize(path, {})
+        return AstroPhotoRuntime.initialize(path, {})
     original = roots.open(source, open_storage)
     original.close()
     roots.move(source, target)
@@ -1033,7 +1034,7 @@ def test_committed_workspace_cleanup_retries_without_changing_authority(service,
 
 
 def test_close_clears_nonempty_session_cache_and_keeps_managed_assets(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "data", {}, host_temp=tmp_path / "host-temp")
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, host_temp=tmp_path / "host-temp")
     reference = file_at(tmp_path / "capture/asset.fit")
     job = start_import(storage, reference)
     assert receipt(storage, job)["phase"] == "completed"
@@ -1158,9 +1159,45 @@ def test_incompatible_schema_is_preserved(service):
     file = service.db.path
     with sqlite3.connect(file) as conn:
         conn.execute("PRAGMA user_version=2")
-        conn.execute("INSERT INTO assets VALUES ('existing', 'existing.fits', 1, 0)")
+        conn.execute("INSERT INTO assets VALUES ('existing', 'existing.fits', 1, 0, '', '')")
     original = file.read_bytes()
     with pytest.raises(StorageError) as rejected:
-        StorageRuntime.initialize(service.root, {})
+        AstroPhotoRuntime.initialize(service.root, {})
     assert rejected.value.code == "DEV_SCHEMA_RESET_REQUIRED"
     assert file.read_bytes() == original
+
+
+def test_migration_keeps_a_collection_file_named_manifest_json(service, tmp_path):
+    from uuid import uuid4
+
+    from astrophoto.database.catalog_models import CollectionDirectory, Subframe, SubframeCollection
+
+    workspace = service.workspaces.get(default_id(service))
+    target = service.workspaces.register(str(tmp_path / "archive"), "Archive")
+    directory = "objects/subframes/Capture"
+    keys = (f"{directory}/manifest.json", f"{directory}/one.fit")
+    contents = {keys[0]: b'{"frames": 3}', keys[1]: b"frame bytes"}
+    resource = str(uuid4())
+    with service.db.session() as session:
+        session.add(SubframeCollection(id=resource, name="Capture", frame_type="light",
+                                       calibration_state="unknown", created_at_utc="", updated_at_utc=""))
+        session.flush()
+        session.add(CollectionDirectory(workspace_id=workspace.id, collection_id=resource, relative_key=directory))
+        for index, key in enumerate(keys):
+            source = Path(workspace.root_path) / key
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(contents[key])
+            ident = str(uuid4())
+            session.add(Asset(id=ident, name=source.name, size_bytes=source.stat().st_size,
+                              mtime_ns=source.stat().st_mtime_ns))
+            session.flush()
+            session.add(AssetLocation(id=ident, asset_id=ident, workspace_id=workspace.id, relative_key=key))
+            session.add(Subframe(id=ident, collection_id=resource, frame_index=index))
+
+    service.migrations.remove_location(workspace.id, workspace.revision, target["id"])
+
+    moved = service.workspaces.require(target["id"]) / directory
+    assert (moved / "manifest.json").read_bytes() == contents[keys[0]]
+    assert (moved / "one.fit").read_bytes() == contents[keys[1]]
+    with service.db.session() as session:
+        assert {row.relative_key for row in session.scalars(select(AssetLocation))} == set(keys)

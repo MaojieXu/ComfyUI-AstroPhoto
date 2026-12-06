@@ -38,7 +38,9 @@ async def remove_test_records(client):
                 })
                 assert receipt.status == 200, await receipt.text()
                 record["row_version"] = (await receipt.json())["row_version"]
-            receipt = await client.delete(path, headers=BROWSER)
+            impact = await client.get(f"{path}/deletion-impact", headers=BROWSER)
+            assert impact.status == 200, await impact.text()
+            receipt = await client.delete(path, headers=BROWSER, json={"token": (await impact.json())["token"]})
             if receipt.status != 204 or not receipt.headers.get("X-Request-ID"):
                 failures.append(f"DELETE {path}: {receipt.status} {await receipt.text()}")
             removed = await client.get(path, headers=BROWSER)
@@ -248,7 +250,9 @@ def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
             train = await created_train.json()
             route = f"{TRAINS}/{train['id']}"
             assert train["camera_id"] == device["id"]
-            deleted = await client.delete(path, headers=write, json={})
+            impact = await client.get(f"{path}/deletion-impact", headers=write)
+            assert impact.status == 200, await impact.text()
+            deleted = await client.delete(path, headers=write, json={"token": (await impact.json())["token"]})
             assert deleted.status == 204, await deleted.text()
             assert (await client.get(path, headers=read)).status == 404
             assert (await (await client.get(route, headers=read)).json())["camera_id"] is None
@@ -256,7 +260,9 @@ def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
                 "name": "Updated group",
             })
             assert draft.status == 200, await draft.text()
-            removed = await client.delete(route, headers=write, json={})
+            impact = await client.get(f"{route}/deletion-impact", headers=write)
+            assert impact.status == 200, await impact.text()
+            removed = await client.delete(route, headers=write, json={"token": (await impact.json())["token"]})
             assert removed.status == 204, await removed.text()
             assert (await (await client.get(route, headers=read)).json())["status"] == "deleted"
             replacement = await client.post(TRAINS, headers=write, json={"name": "Updated group"})
@@ -291,14 +297,19 @@ def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monk
                 await agent.call_tool("equipment_update", {"name": "Camera", "notes": "North"})
                 viewed = await agent.call_tool("equipment_get", {"name": "Camera"})
                 assert viewed.data["notes"] == "North"
-                request = {"name": "Camera"}
-                assert (await agent.call_tool("equipment_delete", request)).data["deleted"]
+                preview = (await agent.call_tool("equipment_deletion_impact", {"name": "Camera"})).data
+                assert (await agent.call_tool("equipment_delete", {
+                    "name": "Camera", "confirmation": preview["confirmation"], "confirmed": True,
+                })).data["deleted"]
 
                 await agent.call_tool("optical_train_create", {"name": "Group"})
                 await agent.call_tool("optical_train_update", {"name": "Group", "new_name": "Group updated"})
                 read = await agent.call_tool("optical_train_get", {"name": "Group updated"})
                 assert read.data["name"] == "Group updated"
-                assert (await agent.call_tool("optical_train_delete", {"name": "Group updated"})).data["deleted"]
+                preview = (await agent.call_tool("optical_train_deletion_impact", {"name": "Group updated"})).data
+                assert (await agent.call_tool("optical_train_delete", {
+                    "name": "Group updated", "confirmation": preview["confirmation"], "confirmed": True,
+                })).data["deleted"]
                 assert (await agent.call_tool("optical_train_list", {"query": "Group updated"})).data["items"] == []
                 assert not confirmed
 

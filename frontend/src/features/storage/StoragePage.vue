@@ -19,13 +19,14 @@ import { notifyHost } from '../../host/notify';
 import { notifyTask } from '../tasks/taskState';
 import { browseDirectory, mutate, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
+import DataRootSection from './DataRootSection.vue';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import StorageError from './StorageError.vue';
 import { bytes, capacityBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 import './storage.css';
 
-const props = defineProps<{ resource: Resource<Storage>; refresh: () => void }>();
+const props = defineProps<{ resource: Resource<Storage>; refresh: () => void; onRelocationStarted?: () => void }>();
 const { t } = useI18n();
 const name = ref('');
 const path = ref('');
@@ -35,7 +36,6 @@ const removalOpen = ref(false);
 const removalSource = ref<Workspace>();
 const targetId = ref('');
 const movingFrom = ref('');
-const removalNotice = ref('');
 const directoryPath = ref<string | null>(null);
 const directoryParent = ref<string | null>(null);
 const directories = ref<{ name: string; path: string }[]>([]);
@@ -173,8 +173,7 @@ async function saveLocation() {
     if (!signal.aborted) {
       locationOpen.value = false;
       partialSaved.value = false;
-      const message = t('storage.locationSaved');
-      if (!notifyHost('success', message)) removalNotice.value = message;
+      notifyHost('success', t('storage.locationSaved'));
       props.refresh();
     }
   });
@@ -184,7 +183,6 @@ function chooseRemovalTarget(workspace: Workspace) {
   if (disabled.value || (storage.value?.workspaces.length ?? 0) < 2) return;
   removalSource.value = workspace;
   targetId.value = workspace.removal_target_id ?? '';
-  removalNotice.value = '';
   removalOpen.value = true;
 }
 
@@ -201,10 +199,8 @@ function confirmRemoval() {
         { expected_revision: source.revision, target_workspace_id: target.id }, signal, 'DELETE', null);
       if (!signal.aborted) {
         const message = t('storage.removedLocation', { source: source.name, target: target.name });
-        const delivered = typeof result.operation_id === 'string'
-          ? notifyTask(result.operation_id, 'completed', 'success', message)
-          : notifyHost('success', message);
-        if (!delivered) removalNotice.value = message;
+        if (typeof result.operation_id === 'string') notifyTask(result.operation_id, 'completed', 'success', message);
+        else notifyHost('success', message);
       }
     } finally {
       movingFrom.value = '';
@@ -275,7 +271,7 @@ function drop(event: DragEvent, target: Workspace) {
 
 <template>
   <template v-if="resource.state === 'error'">
-    <StorageError :code="resource.error.code" />
+    <StorageError :code="resource.error.code" :retry="refresh" />
     <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">{{ t('actions.refresh') }}</Button>
   </template>
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
@@ -286,6 +282,7 @@ function drop(event: DragEvent, target: Workspace) {
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
       {{ t('actions.refresh') }}
     </Button>
+    <DataRootSection :storage="storage" :on-started="props.onRelocationStarted" />
     <section class="ap-storage-group ap-storage-first-group">
       <div class="ap-storage-group-heading">
         <h3>{{ t('storage.workspaces') }}</h3>
@@ -368,8 +365,7 @@ function drop(event: DragEvent, target: Workspace) {
           </DialogContent>
         </DialogPortal>
       </Dialog>
-      <p v-if="removalNotice" role="status">{{ removalNotice }}</p>
-      <ul class="ap-workspace-list">
+            <ul class="ap-workspace-list">
         <li v-for="(workspace, index) in storage.workspaces" :key="workspace.id" class="ap-workspace-row"
           :class="{ 'ap-location-drop-target': dragTarget === workspace.id }"
           @dragover="dragOver($event, workspace)" @drop="drop($event, workspace)" @dragend="endDrag">

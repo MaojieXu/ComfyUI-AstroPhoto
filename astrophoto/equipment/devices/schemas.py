@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, FiniteFloat, MISSING, model_validator
 
-from ...api.contract import CanonicalId, InputModel, OutputModel
+from ...api.contract import CanonicalId, InputModel, NonNegative, Number, OutputModel, Text
 from ..schemas import EquipmentKind, ListQuery, Name, Notes
 
 
@@ -109,9 +109,6 @@ class DevicePage(OutputModel):
     items: list[DeviceRecord]
     total: int
     next: str | None
-
-
-from ...assets.library.schemas import NonNegative, Number, Text
 
 
 class CaptureFields(InputModel):

@@ -13,21 +13,10 @@ from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from filelock import Timeout
 from sqlalchemy import or_, select
 
-from ..assets.direct_imports.service import DirectImportService
-from ..assets.imports.service import AssetImportService
-from ..assets.library.locations import AssetService
-from ..assets.library.service import PhotographyLibrary
-from ..assets.library.managed_rename import recover_managed_renames
-from ..assets.library.managed_delete import pending_cleanup_count
-from .migration import WorkspaceMigrationService
-from .operations import Operations
-
 from ..core.config import validate_canvas_preview, write_json_atomically
 from ..core.errors import StorageError
 from ..database.manager import DatabaseManager
 from ..database.models import StorageOperation
-from ..equipment.devices.service import EquipmentService
-from ..equipment.trains.service import OpticalTrainService
 from .cache import CacheManager
 from .capacity import VolumeCapacity
 from .config import load_storage_settings, validate_limit, write_storage_settings
@@ -40,9 +29,18 @@ from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_w
 from .paths import canonicalize_root, checked_path
 from .node_results import NodeResultStore
 from .notices import record_notice
-from .recovery import bootstrap_database
+from .operations import Operations
+from .recovery import bootstrap_database, pending_deletion_cleanup
 
 logger = logging.getLogger(__name__)
+
+
+def busy_error(exc: Timeout) -> StorageError:
+    """Translate a lock timeout, keeping any runtime that still owns the lock."""
+    error = StorageError("STORAGE_BUSY")
+    if hasattr(exc, "_astrophoto_unclosed_runtime"):
+        error._astrophoto_unclosed_runtime = exc._astrophoto_unclosed_runtime
+    return error
 
 
 def _event_id(manifest, event):
@@ -73,7 +71,13 @@ def _restore_settings(root, manifest, database_path):
 
 
 class StorageRuntime:
-    def __init__(self, root, manifest, database, environ, processing_bundle):
+    """Data root, workspace, cache, capacity and job state for one host.
+
+    Business services are composed by ``astrophoto.app.AstroPhotoRuntime``;
+    this class owns storage resources only.
+    """
+
+    def __init__(self, root, manifest, database, environ):
         self.root = root
         self.instance_lock = None
         self.root_lock = None
@@ -82,7 +86,7 @@ class StorageRuntime:
         self._close_lock = Lock()
         self._closed = False
         self._close_started = False
-        self.processing_bundle = processing_bundle
+        self.business_stops = []
         self._close_startup_failure = False
         self._stopped = set()
         self._cleanup_registered = False
@@ -96,17 +100,9 @@ class StorageRuntime:
         self.node_results = NodeResultStore(root)
         self.environ = dict(environ)
         self.operations = Operations(self)
-        self.assets = AssetService(self)
-        self.library = PhotographyLibrary(self)
-        self.equipment = EquipmentService(database)
-        self.optical_trains = OpticalTrainService(database)
-        self.imports = AssetImportService(self)
-        self.direct_imports = DirectImportService(self)
-        self.migrations = WorkspaceMigrationService(self)
 
     @classmethod
-    def initialize(cls, root, environ, *, processing_bundle=None,
-                   recover_cache=False, host_temp=None, validate_default=False, progress=None):
+    def initialize(cls, root, environ, *, recover_cache=False, host_temp=None, validate_default=False, progress=None):
         if progress:
             progress("checking_directory")
         root = canonicalize_root(root)
@@ -115,15 +111,12 @@ class StorageRuntime:
             raise StorageError("RECOVERY_REQUIRED", "This Data Root is a previous snapshot")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
-            return cls._initialize(root, environ, processing_bundle, recover_cache, host_temp, validate_default, progress)
+            return cls._initialize(root, environ, recover_cache, host_temp, validate_default, progress)
         except Timeout as exc:
-            error = StorageError("STORAGE_BUSY")
-            if hasattr(exc, "_astrophoto_unclosed_runtime"):
-                error._astrophoto_unclosed_runtime = exc._astrophoto_unclosed_runtime
-            raise error from exc
+            raise busy_error(exc) from exc
 
     @classmethod
-    def _initialize(cls, root, environ, processing_bundle, recover_cache, host_temp, validate_default, progress):
+    def _initialize(cls, root, environ, recover_cache, host_temp, validate_default, progress):
         service = None
         database = None
         try:
@@ -153,7 +146,7 @@ class StorageRuntime:
                     database.initialize(manifest["instance_id"], creating=False)
                 if progress:
                     progress("preparing_storage")
-                service = cls(root, manifest, database, environ, processing_bundle)
+                service = cls(root, manifest, database, environ)
                 service.workspaces.ensure_default(manifest, settings)
                 service.workspaces.capture_existing_identities(creating=creating)
                 if validate_default:
@@ -171,13 +164,6 @@ class StorageRuntime:
             if recover_cache and not creating:
                 service.cache.clear_after_session()
             service.node_results.recover()
-            if processing_bundle is not None:
-                processing_bundle.initialize_storage(service)
-            with service.workspaces.lock():
-                recover_managed_renames(service)
-            service.library.recover_node_results()
-            service.direct_imports.recover()
-            service.operations.recover()
             return service
         except BaseException as exc:
             try:
@@ -337,7 +323,7 @@ class StorageRuntime:
         return {"status": "ready" if healthy else "degraded", "data_root": {"path": str(self.root), "source": source},
                 "database": database, "settings_revision": settings["revision"],
                 "default_workspace_id": default_id, "workspaces": workspaces,
-                "pending_deletion_cleanup": pending_cleanup_count(self),
+                "pending_deletion_cleanup": pending_deletion_cleanup(self),
                 "volumes": self.capacity.snapshot(workspaces), "cache": cache,
                 "data_root_receipt": self.data_root_receipt}
 
@@ -354,11 +340,8 @@ class StorageRuntime:
                 self._close_startup_failure = startup_failure
             self.closing.set()
             first_error = None
-            stops = []
-            if self.processing_bundle is not None:
-                stops.append(("processing bundle", self.processing_bundle.shutdown))
-            stops.extend((("direct imports", self.direct_imports.close),
-                          ("storage operations", lambda: self.operations.close(startup_failure=self._close_startup_failure))))
+            stops = [*self.business_stops,
+                     ("storage operations", lambda: self.operations.close(startup_failure=self._close_startup_failure))]
             for name, stop in stops:
                 if name in self._stopped:
                     continue

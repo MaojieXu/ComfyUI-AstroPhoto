@@ -3,6 +3,8 @@
 from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, JSON, String, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from ..core.clock import utc_now
+
 
 class Base(DeclarativeBase):
     pass
@@ -31,6 +33,8 @@ class Asset(Base):
     name: Mapped[str] = mapped_column(String)
     size_bytes: Mapped[int] = mapped_column(Integer)
     mtime_ns: Mapped[int] = mapped_column(Integer)
+    created_at_utc: Mapped[str] = mapped_column(String, default=utc_now)
+    updated_at_utc: Mapped[str] = mapped_column(String, default=utc_now)
 
 
 class AssetLocation(Base):

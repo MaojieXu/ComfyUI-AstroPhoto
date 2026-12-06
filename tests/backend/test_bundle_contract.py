@@ -4,7 +4,7 @@ import pytest
 
 from astrophoto.workflow.preview.inspection import NodeTuning
 from astrophoto.core.errors import StorageError
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.mark.parametrize("bundle", [None, SimpleNamespace(previews=None)])
@@ -32,7 +32,7 @@ def test_runtime_owns_bundle_initialization_and_shutdown(tmp_path):
             self.stops += 1
 
     bundle = Bundle()
-    storage = StorageRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
     try:
         assert bundle.initialized is storage
         assert NodeTuning(SimpleNamespace(processing_bundle=bundle)).service is capability
@@ -59,5 +59,5 @@ def test_bundle_initialization_failure_stops_owned_resources(tmp_path):
 
     bundle = Bundle()
     with pytest.raises(RuntimeError, match="bundle initialization failed"):
-        StorageRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
+        AstroPhotoRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
     assert bundle.stops == 1 and bundle.storage.operations.pool._shutdown

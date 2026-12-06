@@ -7,13 +7,13 @@ from astrophoto.assets.library import managed_rename
 from astrophoto.core.errors import StorageError
 from astrophoto.database.catalog_models import CollectionDirectory, Subframe, SubframeCollection
 from astrophoto.database.models import Asset, AssetLocation
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
 @pytest.mark.parametrize("empty_workspace", [False, True])
 def test_managed_group_directory_rename_and_recovery(tmp_path, monkeypatch, interrupted, empty_workspace):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     second = runtime.workspaces.register(str(tmp_path / "second"), "Second")
     workspaces = (runtime.initial_workspace_id, second["id"])
     resource = str(uuid4())
@@ -78,7 +78,7 @@ def test_managed_group_directory_rename_and_recovery(tmp_path, monkeypatch, inte
 
 @pytest.mark.parametrize("failure", ["foreign_directory", "foreign_claim", "rollback"])
 def test_renaming_an_empty_group_retains_the_original_claim_on_failure(tmp_path, failure):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         workspace = runtime.initial_workspace_id
         group_id, other_id = str(uuid4()), str(uuid4())

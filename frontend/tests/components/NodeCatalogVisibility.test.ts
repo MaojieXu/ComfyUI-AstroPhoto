@@ -5,7 +5,7 @@ import { NodeCatalogView } from '../../src/features/nodes/NodeCatalogView';
 import { createFrontendI18n } from '../../src/i18n';
 import { ApiError } from '../../src/api/client';
 import type { FrontendBundle } from '../../src/bundles/types';
-import { settings } from '../host';
+import { app, settings } from '../host';
 
 vi.mock('../../src/features/nodes/api', () => ({
   fetchNodes: async () => ({ partial: false, nodes: [
@@ -34,7 +34,7 @@ test('software availability filters search and bookmarks and restores them after
   fail = true;
   await wrapper.setProps({ active: false });
   await wrapper.setProps({ active: true });
-  await vi.waitFor(() => expect(wrapper.text()).toContain('Could not check software status'));
+  await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalledWith(expect.stringContaining('Could not check software status'), expect.anything()));
   expect(wrapper.text()).not.toContain('Auto Stretch');
   fail = false;
   enabled = true;

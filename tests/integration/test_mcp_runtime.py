@@ -131,6 +131,7 @@ def test_cancelling_supervisor_cancels_server_before_socket_close():
 
 
 def test_runtime_identity_confirmation_requires_matching_local_request():
+    from contextlib import nullcontext
     from types import SimpleNamespace
 
     from aiohttp import web
@@ -140,7 +141,8 @@ def test_runtime_identity_confirmation_requires_matching_local_request():
     from astrophoto.api.dispatch import handler, native_handler
 
     async def exercise():
-        runtime = SimpleNamespace(trusted_local=True, runtime_instance_id="secret-runtime", storage=object())
+        runtime = SimpleNamespace(trusted_local=True, runlog=None, runtime_instance_id="secret-runtime", storage=object())
+        runtime.lifecycle = SimpleNamespace(storage_request=lambda: nullcontext(runtime.storage))
         spec = RouteSpec("GET", "/typed", lambda *_: {"count": 1}, group="test", auth="public", typed=False)
         async def native_action(_request):
             return web.json_response({"ok": True})
@@ -189,8 +191,8 @@ def test_private_host_route_requires_both_instance_token_and_runtime_identity(tm
             response = await client.get(path, headers=identity)
             assert response.status == 200
             assert response.headers["X-AstroPhoto-Runtime-ID"] == runtime.runtime_instance_id
-            from astrophoto_mcp.clients.status import inspect_host
-            from astrophoto_mcp.clients.transport import HTTPSession
+            from astrophoto_mcp.api.status import inspect_host
+            from astrophoto_mcp.api.http import HTTPSession
             session = HTTPSession(host_instance_id=runtime.runtime_instance_id,
                                   route_prefix=runtime.mcp_route_prefix + "/")
             alive, host = await inspect_host(str(client.make_url("/")), session=session)

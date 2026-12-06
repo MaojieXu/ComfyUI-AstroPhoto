@@ -1,9 +1,10 @@
 """Import mutations applied in the job owner's transaction."""
 
+from ...core.clock import utc_now
 from ...core.errors import StorageError
 from ...database.catalog_models import CollectionDirectory
 from ...database.library_models import LibraryRecord
-from ..catalog import rules, writes as catalog_writes
+from ..catalog import writes as catalog_writes
 from . import queries
 
 
@@ -27,7 +28,7 @@ def save_preview(session, preview_id, created_at, payload, files, workspace_id, 
 
 def advance_collection(session, group):
     group.revision += 1
-    group.updated_at_utc = rules.now()
+    group.updated_at_utc = utc_now()
     catalog_writes.touch_dates(session, group.id)
 
 

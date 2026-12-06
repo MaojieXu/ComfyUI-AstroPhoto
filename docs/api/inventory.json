@@ -1934,6 +1934,25 @@
       {
         "auth": "storage_open",
         "caller": "browser",
+        "handler": "reset_storage",
+        "json_limit": 65536,
+        "method": "POST",
+        "path": "/storage/reset",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.StorageResetRequest"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
+        "status": 202
+      },
+      {
+        "auth": "storage_open",
+        "caller": "browser",
         "handler": "acknowledge_notices",
         "json_limit": 65536,
         "method": "POST",
@@ -2261,6 +2280,25 @@
         },
         "source": "astrophoto/storage/routes.py",
         "status": 200
+      },
+      {
+        "auth": "storage",
+        "caller": "browser",
+        "handler": "data_root_move",
+        "json_limit": 65536,
+        "method": "POST",
+        "path": "/storage/data-root/move",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.MigrationRootTarget"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
+          }
+        },
+        "source": "astrophoto/storage/routes.py",
+        "status": 202
       },
       {
         "auth": "storage",
@@ -3904,6 +3942,10 @@
             "default": null,
             "title": "Catalog Resource"
           },
+          "created_at_utc": {
+            "title": "Created At Utc",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "maxLength": 36,
@@ -3965,6 +4007,10 @@
             "title": "Size Bytes",
             "type": "integer"
           },
+          "updated_at_utc": {
+            "title": "Updated At Utc",
+            "type": "string"
+          },
           "workspace_id": {
             "format": "uuid",
             "maxLength": 36,
@@ -3979,6 +4025,8 @@
           "name",
           "size_bytes",
           "mtime_ns",
+          "created_at_utc",
+          "updated_at_utc",
           "revision",
           "attributes",
           "workspace_id",
@@ -7460,6 +7508,50 @@
           "source"
         ],
         "title": "DataRoot",
+        "type": "object"
+      },
+      "DataRootRelocation": {
+        "additionalProperties": true,
+        "properties": {
+          "copy_bytes": {
+            "title": "Copy Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "step",
+          "processed",
+          "total",
+          "copy_bytes",
+          "files"
+        ],
+        "title": "DataRootRelocation",
         "type": "object"
       },
       "DatabaseRecovery": {
@@ -15138,6 +15230,151 @@
         "title": "StorageLayoutReceipt",
         "type": "object"
       },
+      "StorageReset": {
+        "additionalProperties": true,
+        "properties": {
+          "backup_available": {
+            "default": true,
+            "title": "Backup Available",
+            "type": "boolean"
+          },
+          "backup_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Path"
+          },
+          "backup_reselect": {
+            "default": false,
+            "title": "Backup Reselect",
+            "type": "boolean"
+          },
+          "copied_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Copied Bytes"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/StorageFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "moved": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Moved",
+            "type": "array"
+          },
+          "pending": {
+            "default": false,
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "step": {
+            "enum": [
+              "backing_up",
+              "completed",
+              "failed",
+              "preparing",
+              "rebuilding",
+              "reopening",
+              "verifying"
+            ],
+            "title": "Step",
+            "type": "string"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Bytes"
+          },
+          "workspace_created": {
+            "default": false,
+            "title": "Workspace Created",
+            "type": "boolean"
+          },
+          "workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Path"
+          }
+        },
+        "required": [
+          "step",
+          "backup_path",
+          "moved",
+          "error"
+        ],
+        "title": "StorageReset",
+        "type": "object"
+      },
+      "StorageResetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_directory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Backup Directory"
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Backup Id"
+          }
+        },
+        "title": "StorageResetRequest",
+        "type": "object"
+      },
       "StorageSettings": {
         "additionalProperties": true,
         "properties": {
@@ -15179,6 +15416,8 @@
               "not_open",
               "opening",
               "ready",
+              "relocating",
+              "resetting",
               "waiting_retry",
               "waiting_user"
             ],
@@ -15225,6 +15464,28 @@
             "default": null,
             "title": "Reason"
           },
+          "relocation": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/DataRootRelocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "reset": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/StorageReset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "status": {
             "anyOf": [
               {
@@ -15234,6 +15495,8 @@
                   "not_open",
                   "opening",
                   "ready",
+                  "relocating",
+                  "resetting",
                   "waiting_retry",
                   "waiting_user"
                 ],
@@ -18995,6 +19258,9 @@
       "validation.astrophoto.storage.schemas.SettingsUpdate": {
         "$ref": "#/http_schemas/$defs/SettingsUpdate"
       },
+      "validation.astrophoto.storage.schemas.StorageResetRequest": {
+        "$ref": "#/http_schemas/$defs/StorageResetRequest"
+      },
       "validation.astrophoto.storage.schemas.UpdateLocation": {
         "$ref": "#/http_schemas/$defs/UpdateLocation"
       },
@@ -19046,7 +19312,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 67,
+          "source_line": 69,
           "title": "Canvas List Sessions"
         },
         {
@@ -19096,7 +19362,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 72,
+          "source_line": 74,
           "title": "Canvas Get"
         },
         {
@@ -19163,7 +19429,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 79,
+          "source_line": 81,
           "title": "Canvas Find Nodes"
         },
         {
@@ -19220,7 +19486,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 91,
+          "source_line": 93,
           "title": "Node Search"
         },
         {
@@ -19265,7 +19531,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 97,
+          "source_line": 99,
           "title": "Node Describe"
         },
         {
@@ -19608,7 +19874,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 102,
+          "source_line": 104,
           "title": "Canvas Apply"
         },
         {
@@ -19641,7 +19907,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 112,
+          "source_line": 114,
           "title": "Canvas Command Status"
         },
         {
@@ -19679,7 +19945,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 117,
+          "source_line": 119,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -19723,7 +19989,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 122,
+          "source_line": 124,
           "title": "Canvas Open Subgraph"
         }
       ],
@@ -19857,7 +20123,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 133,
+          "source_line": 16,
           "title": "Equipment List"
         },
         {
@@ -19896,7 +20162,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 153,
+          "source_line": 25,
           "title": "Equipment Get"
         },
         {
@@ -19931,7 +20197,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 184,
+          "source_line": 30,
           "title": "Equipment Preset List"
         },
         {
@@ -19966,7 +20232,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 192,
+          "source_line": 35,
           "title": "Equipment Deletion Impact"
         },
         {
@@ -20007,7 +20273,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 202,
+          "source_line": 40,
           "title": "Equipment Preset Deletion Impact"
         },
         {
@@ -20133,7 +20399,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 209,
+          "source_line": 45,
           "title": "Equipment Preset Create"
         },
         {
@@ -20190,7 +20456,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 217,
+          "source_line": 50,
           "title": "Equipment Preset Delete"
         },
         {
@@ -20452,7 +20718,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 223,
+          "source_line": 57,
           "title": "Equipment Create"
         },
         {
@@ -20698,7 +20964,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 234,
+          "source_line": 68,
           "title": "Equipment Update"
         },
         {
@@ -20737,7 +21003,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 255,
+          "source_line": 80,
           "title": "Equipment Set Archived"
         },
         {
@@ -20788,7 +21054,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 308,
+          "source_line": 85,
           "title": "Equipment Delete"
         }
       ],
@@ -20856,8 +21122,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 159,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 14,
           "title": "Optical Train List"
         },
         {
@@ -20895,8 +21161,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 177,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 21,
           "title": "Optical Train Get"
         },
         {
@@ -20930,8 +21196,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 197,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 26,
           "title": "Optical Train Deletion Impact"
         },
         {
@@ -21025,8 +21291,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 262,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 31,
           "title": "Optical Train Create"
         },
         {
@@ -21120,8 +21386,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 277,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 44,
           "title": "Optical Train Update"
         },
         {
@@ -21159,8 +21425,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 301,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 57,
           "title": "Optical Train Set Archived"
         },
         {
@@ -21210,8 +21476,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 314,
+          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
+          "source_line": 62,
           "title": "Optical Train Delete"
         }
       ],
@@ -21518,8 +21784,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 112,
+          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
+          "source_line": 17,
           "title": "Library List"
         },
         {
@@ -21553,9 +21819,548 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 170,
+          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
+          "source_line": 49,
           "title": "Library Get"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": false,
+            "openWorldHint": false
+          },
+          "description": "Update explicitly supplied fields by unique asset name; omit unchanged fields.\n\nExample: name='M31 Light', notes=null clears notes; omitting notes keeps it.\nequipment=null clears equipment and filter. capture=null makes no capture changes;\nuse capture={'gain': null} to clear only gain.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "bias_calibration_state": {
+                "enum": [
+                  "calibrated",
+                  "uncalibrated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "calibration_state": {
+                "description": "Calibration state for a subframe collection.",
+                "enum": [
+                  "calibrated",
+                  "uncalibrated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "capture": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binning": {
+                        "anyOf": [
+                          {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "exposure_seconds": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "gain": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "iso": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "offset": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "readout_mode": {
+                        "anyOf": [
+                          {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "temperature_c": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Recorded temperature in degrees Celsius."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Capture fields to update; null clears each individual field."
+              },
+              "equipment": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "equipment_group": {
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "filter_name": {
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "filter_state": {
+                        "enum": [
+                          "selected",
+                          "none",
+                          "unknown"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Equipment and filter binding, or null to clear it."
+              },
+              "frame_type": {
+                "description": "Frame type for a subframe collection.",
+                "enum": [
+                  "light",
+                  "dark",
+                  "flat",
+                  "bias",
+                  "dark_flat",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "master_type": {
+                "description": "Purpose of a master frame.",
+                "enum": [
+                  "light",
+                  "dark",
+                  "flat",
+                  "bias",
+                  "dark_flat",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "Display name, in the original language.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "new_name": {
+                "description": "Display name, in the original language.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "maxLength": 4000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "User notes, or null to clear them."
+              },
+              "source_collection_name": {
+                "anyOf": [
+                  {
+                    "description": "Display name, in the original language.",
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Source subframe collection name, or null to clear it."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "name": "library_update",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
+          "source_line": 58,
+          "title": "Library Update"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": false,
+            "openWorldHint": false
+          },
+          "description": "Update supplied fields on each named asset, retaining all other values and reporting individual failures.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "bias_calibration_state": {
+                "enum": [
+                  "calibrated",
+                  "uncalibrated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "calibration_state": {
+                "enum": [
+                  "calibrated",
+                  "uncalibrated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "capture": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "binning": {
+                        "anyOf": [
+                          {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "exposure_seconds": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "gain": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "iso": {
+                        "anyOf": [
+                          {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "offset": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "readout_mode": {
+                        "anyOf": [
+                          {
+                            "maxLength": 256,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "temperature_c": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Recorded temperature in degrees Celsius."
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "equipment": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "equipment_group": {
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "filter_name": {
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "filter_state": {
+                        "enum": [
+                          "selected",
+                          "none",
+                          "unknown"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frame_type": {
+                "enum": [
+                  "light",
+                  "dark",
+                  "flat",
+                  "bias",
+                  "dark_flat",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "master_type": {
+                "enum": [
+                  "light",
+                  "dark",
+                  "flat",
+                  "bias",
+                  "dark_flat",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "names": {
+                "items": {
+                  "description": "Display name, in the original language.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "maxLength": 4000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "names"
+            ],
+            "type": "object"
+          },
+          "name": "library_batch_update",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
+          "source_line": 86,
+          "title": "Library Batch Update"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": false,
+            "openWorldHint": false
+          },
+          "description": "Apply a camera preset's known values to each compatible asset and report individual failures.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "names": {
+                "items": {
+                  "description": "Display name, in the original language.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              "preset_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "names",
+              "preset_id"
+            ],
+            "type": "object"
+          },
+          "name": "library_apply_preset",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
+          "source_line": 101,
+          "title": "Library Apply Preset"
         },
         {
           "_meta": {
@@ -21606,8 +22411,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 197,
+          "source": "mcp/src/astrophoto_mcp/tools/library/subframes.py",
+          "source_line": 14,
           "title": "Library List Subframes"
         },
         {
@@ -21658,8 +22463,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 236,
+          "source": "mcp/src/astrophoto_mcp/tools/library/subframes.py",
+          "source_line": 26,
           "title": "Library Inspect Folder"
         },
         {
@@ -21990,8 +22795,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 258,
+          "source": "mcp/src/astrophoto_mcp/tools/library/imports.py",
+          "source_line": 13,
           "title": "Library Import"
         },
         {
@@ -22023,8 +22828,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 302,
+          "source": "mcp/src/astrophoto_mcp/tools/library/imports.py",
+          "source_line": 49,
           "title": "Library Import Status"
         },
         {
@@ -22070,548 +22875,9 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 334,
+          "source": "mcp/src/astrophoto_mcp/tools/library/imports.py",
+          "source_line": 58,
           "title": "Library Add Subframes"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Update explicitly supplied fields by unique asset name; omit unchanged fields.\n\nExample: name='M31 Light', notes=null clears notes; omitting notes keeps it.\nequipment=null clears equipment and filter. capture=null makes no capture changes;\nuse capture={'gain': null} to clear only gain.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "bias_calibration_state": {
-                "enum": [
-                  "calibrated",
-                  "uncalibrated",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "calibration_state": {
-                "description": "Calibration state for a subframe collection.",
-                "enum": [
-                  "calibrated",
-                  "uncalibrated",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "capture": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "binning": {
-                        "anyOf": [
-                          {
-                            "maxLength": 256,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "exposure_seconds": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "gain": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "iso": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "offset": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "readout_mode": {
-                        "anyOf": [
-                          {
-                            "maxLength": 256,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "temperature_c": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null,
-                        "description": "Recorded temperature in degrees Celsius."
-                      }
-                    },
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "description": "Capture fields to update; null clears each individual field."
-              },
-              "equipment": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "equipment_group": {
-                        "anyOf": [
-                          {
-                            "description": "Display name, in the original language.",
-                            "maxLength": 120,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "filter_name": {
-                        "anyOf": [
-                          {
-                            "description": "Display name, in the original language.",
-                            "maxLength": 120,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "filter_state": {
-                        "enum": [
-                          "selected",
-                          "none",
-                          "unknown"
-                        ],
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Equipment and filter binding, or null to clear it."
-              },
-              "frame_type": {
-                "description": "Frame type for a subframe collection.",
-                "enum": [
-                  "light",
-                  "dark",
-                  "flat",
-                  "bias",
-                  "dark_flat",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "master_type": {
-                "description": "Purpose of a master frame.",
-                "enum": [
-                  "light",
-                  "dark",
-                  "flat",
-                  "bias",
-                  "dark_flat",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "name": {
-                "description": "Display name, in the original language.",
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              "new_name": {
-                "description": "Display name, in the original language.",
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              "notes": {
-                "anyOf": [
-                  {
-                    "maxLength": 4000,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "User notes, or null to clear them."
-              },
-              "source_collection_name": {
-                "anyOf": [
-                  {
-                    "description": "Display name, in the original language.",
-                    "maxLength": 120,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Source subframe collection name, or null to clear it."
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "type": "object"
-          },
-          "name": "library_update",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 350,
-          "title": "Library Update"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Update supplied fields on each named asset, retaining all other values and reporting individual failures.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "bias_calibration_state": {
-                "enum": [
-                  "calibrated",
-                  "uncalibrated",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "calibration_state": {
-                "enum": [
-                  "calibrated",
-                  "uncalibrated",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "capture": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "binning": {
-                        "anyOf": [
-                          {
-                            "maxLength": 256,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "exposure_seconds": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "gain": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "iso": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "offset": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "readout_mode": {
-                        "anyOf": [
-                          {
-                            "maxLength": 256,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "temperature_c": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null,
-                        "description": "Recorded temperature in degrees Celsius."
-                      }
-                    },
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "equipment": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "equipment_group": {
-                        "anyOf": [
-                          {
-                            "description": "Display name, in the original language.",
-                            "maxLength": 120,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "filter_name": {
-                        "anyOf": [
-                          {
-                            "description": "Display name, in the original language.",
-                            "maxLength": 120,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "filter_state": {
-                        "enum": [
-                          "selected",
-                          "none",
-                          "unknown"
-                        ],
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "frame_type": {
-                "enum": [
-                  "light",
-                  "dark",
-                  "flat",
-                  "bias",
-                  "dark_flat",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "master_type": {
-                "enum": [
-                  "light",
-                  "dark",
-                  "flat",
-                  "bias",
-                  "dark_flat",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "names": {
-                "items": {
-                  "description": "Display name, in the original language.",
-                  "maxLength": 120,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "minItems": 1,
-                "type": "array"
-              },
-              "notes": {
-                "anyOf": [
-                  {
-                    "maxLength": 4000,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "names"
-            ],
-            "type": "object"
-          },
-          "name": "library_batch_update",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 455,
-          "title": "Library Batch Update"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Apply a camera preset's known values to each compatible asset and report individual failures.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "names": {
-                "items": {
-                  "description": "Display name, in the original language.",
-                  "maxLength": 120,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "minItems": 1,
-                "type": "array"
-              },
-              "preset_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "names",
-              "preset_id"
-            ],
-            "type": "object"
-          },
-          "name": "library_apply_preset",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 476,
-          "title": "Library Apply Preset"
         },
         {
           "_meta": {
@@ -22678,8 +22944,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 487,
+          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
+          "source_line": 16,
           "title": "Library Batch Remove Subframes"
         },
         {
@@ -22733,8 +22999,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 516,
+          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
+          "source_line": 25,
           "title": "Library Batch Remove"
         },
         {
@@ -22794,8 +23060,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 540,
+          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
+          "source_line": 31,
           "title": "Library Deletion Impact"
         },
         {
@@ -22844,8 +23110,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 571,
+          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
+          "source_line": 40,
           "title": "Library Remove"
         },
         {
@@ -22920,8 +23186,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 577,
+          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
+          "source_line": 45,
           "title": "Library Remove Subframe"
         },
         {
@@ -22967,8 +23233,8 @@
                   {
                     "enum": [
                       "dark",
-                      "bias",
                       "flat",
+                      "bias",
                       "dark_flat"
                     ],
                     "type": "string"
@@ -23004,8 +23270,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 587,
+          "source": "mcp/src/astrophoto_mcp/tools/library/calibration.py",
+          "source_line": 16,
           "title": "Library Find Calibration"
         },
         {
@@ -23214,8 +23480,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 715,
+          "source": "mcp/src/astrophoto_mcp/tools/library/calibration.py",
+          "source_line": 34,
           "title": "Library Find Import Calibration"
         },
         {
@@ -23276,8 +23542,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 794,
+          "source": "mcp/src/astrophoto_mcp/tools/library/calibration.py",
+          "source_line": 46,
           "title": "Library Bind Calibration"
         },
         {
@@ -23333,8 +23599,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 800,
+          "source": "mcp/src/astrophoto_mcp/tools/library/calibration.py",
+          "source_line": 54,
           "title": "Library Unbind Calibration"
         },
         {
@@ -23403,8 +23669,8 @@
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/catalog.py",
-          "source_line": 806,
+          "source": "mcp/src/astrophoto_mcp/tools/library/calibration.py",
+          "source_line": 62,
           "title": "Library Batch Calibration"
         }
       ],
@@ -23562,7 +23828,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 24,
+          "source_line": 16,
           "title": "Project List"
         },
         {
@@ -23622,7 +23888,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 42,
+          "source_line": 23,
           "title": "Project Get"
         },
         {
@@ -23670,7 +23936,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 66,
+          "source_line": 30,
           "title": "Project Create"
         },
         {
@@ -23723,7 +23989,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 80,
+          "source_line": 35,
           "title": "Project Update"
         },
         {
@@ -23773,7 +24039,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 116,
+          "source_line": 43,
           "title": "Project Delete"
         },
         {
@@ -23819,7 +24085,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 125,
+          "source_line": 50,
           "title": "Project Create Folders"
         },
         {
@@ -23895,7 +24161,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 146,
+          "source_line": 60,
           "title": "Project Add Assets"
         },
         {
@@ -23963,7 +24229,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 181,
+          "source_line": 71,
           "title": "Project Update Node"
         },
         {
@@ -24019,7 +24285,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 219,
+          "source_line": 82,
           "title": "Project Remove Node"
         },
         {
@@ -24060,7 +24326,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/projects.py",
-          "source_line": 230,
+          "source_line": 89,
           "title": "Project Impact"
         }
       ],

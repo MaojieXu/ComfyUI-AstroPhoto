@@ -8,11 +8,11 @@ import pytest
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.data_root import DataRoots
 from astrophoto.storage.notices import acknowledge_notices, list_notices, publish_notices
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def open_root(root):
-    storage = DataRoots(root).open(root, lambda path: StorageRuntime.initialize(path, {}))
+    storage = DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
     publish_notices(storage.root)
     return storage
 
@@ -132,7 +132,8 @@ def test_moved_library_recovers_and_acknowledges_at_the_active_root(tmp_path, ba
         if backup_before_move:
             assert result["status"] == "waiting_user"
             assert result["error"]["code"] == "RECOVERY_REQUIRED"
-            assert result["error"]["details"] == {"workspace_id": workspace_id, "path": str(old_workspace)}
+            assert result["error"]["details"]["workspace_id"] == workspace_id
+            assert result["error"]["details"]["path"] == str(old_workspace)
             assert lifecycle.storage is None
             assert not new_database.exists()
         else:
@@ -426,7 +427,7 @@ def test_success_notice_waits_for_complete_open_and_survives_retry(tmp_path, mon
             raise RuntimeError("callback failed")
 
     lifecycle = StorageLifecycle(root, lambda: DataRoots(root).open(
-        root, lambda path: StorageRuntime.initialize(path, {})), on_ready=on_ready)
+        root, lambda path: AstroPhotoRuntime.initialize(path, {})), on_ready=on_ready)
     try:
         lifecycle.open()
         failed = lifecycle.wait()

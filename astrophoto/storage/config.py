@@ -1,15 +1,22 @@
-"""Read and update the settings owned by the data directory."""
+"""Read and update the settings owned by the data directory.
+
+``_StorageSettings`` is the only description of the settings file. Every
+reader and writer validates the whole document through it, so a new key
+cannot be added by one caller and silently rejected by another.
+"""
 
 import math
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
-from ..core.config import canvas_preview, read_json, write_json_atomically
+from ..core.config import CANVAS_PREVIEW_MAX, CANVAS_PREVIEW_MIN, DEFAULT_CANVAS_PREVIEW, read_json, write_json_atomically
 from ..core.errors import StorageError
 from .paths import checked_path
+
+MAXIMUM_BYTES = 2**53 - 1
 
 
 def validate_limit(value) -> float:
@@ -18,8 +25,17 @@ def validate_limit(value) -> float:
     return value
 
 
+def _canonical_id(value: str) -> str:
+    if str(UUID(value)) != value:
+        raise ValueError("Identifier must be canonical")
+    return value
+
+
+WorkspaceId = Annotated[str, Field(min_length=36, max_length=36)]
+
+
 class _WorkspaceSettings(BaseModel):
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
 
     default_workspace_id: str
     write_policy: Literal["default"]
@@ -33,10 +49,11 @@ class _WorkspaceSettings(BaseModel):
 
 
 class _CacheSettings(BaseModel):
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
 
     path: str
     max_size_gb: int | float
+    former_paths: list[str] = []
 
     @field_validator("path")
     @classmethod
@@ -46,29 +63,50 @@ class _CacheSettings(BaseModel):
         return value
 
 
+class _CanvasSettings(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    width: Annotated[int, Field(ge=CANVAS_PREVIEW_MIN, le=CANVAS_PREVIEW_MAX)]
+    max_height: Annotated[int, Field(ge=CANVAS_PREVIEW_MIN, le=CANVAS_PREVIEW_MAX)]
+
+
+class _PreviewSettings(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    canvas: _CanvasSettings = Field(default_factory=lambda: _CanvasSettings(**DEFAULT_CANVAS_PREVIEW))
+
+
 class _StorageSettings(BaseModel):
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid")
 
     schema_version: Annotated[int, Field(ge=1, le=1)]
     revision: Annotated[int, Field(ge=0)]
     workspace: _WorkspaceSettings
     cache: _CacheSettings
+    preview: _PreviewSettings = Field(default_factory=_PreviewSettings)
+    volume_quotas: dict[str, Annotated[int, Field(ge=0, le=MAXIMUM_BYTES)]] = {}
+    location_quotas: dict[str, Annotated[int, Field(ge=0, le=MAXIMUM_BYTES)]] = {}
+    workspace_order: list[WorkspaceId] | None = None
     settings_restore_event_id: Annotated[UUID, Field(strict=False)] | None = None
+    # The processing bundle owns the shape of its own section.
+    software: dict[str, JsonValue] = {}
+
+
+def _validated(settings: dict) -> dict:
+    parsed = _StorageSettings.model_validate(settings)
+    validate_limit(parsed.cache.max_size_gb)
+    return settings
 
 
 def load_storage_settings(root: Path) -> dict:
+    path = checked_path(root / "config/settings.json")
     try:
-        path = checked_path(root / "config/settings.json")
         if not path.is_file() or path.stat().st_nlink != 1:
             raise ValueError("Missing or unsafe storage settings")
-        settings = read_json(path)
-        parsed = _StorageSettings.model_validate(settings)
-        validate_limit(parsed.cache.max_size_gb)
-        canvas_preview(settings)
-        return settings
+        return _validated(read_json(path))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StorageError) as exc:
         raise StorageError("RECOVERY_REQUIRED", "Invalid or missing storage settings",
-                           details={"path": str(root / "config/settings.json")}) from exc
+                           details={"path": str(path)}) from exc
 
 
 def write_storage_settings(root: Path, settings: dict, expected_revision: int) -> dict:
@@ -76,5 +114,6 @@ def write_storage_settings(root: Path, settings: dict, expected_revision: int) -
     if type(expected_revision) is not int or load_storage_settings(root)["revision"] != expected_revision:
         raise StorageError("REVISION_CONFLICT")
     settings["revision"] = expected_revision + 1
+    _validated(settings)
     write_json_atomically(checked_path(root / "config/settings.json"), settings)
     return settings

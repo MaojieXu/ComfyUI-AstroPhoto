@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { registerFitsSource } from '../../src/host/fitsSource';
+import { registerFitsSource } from '../../src/features/nodes/sources/fitsSource';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 import { runFileNode } from '../../src/host/runFileNode';

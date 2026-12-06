@@ -1,6 +1,8 @@
 """Protocol boundaries common to the library and equipment route declarations."""
 
 import asyncio
+from contextlib import nullcontext
+from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -32,10 +34,58 @@ BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
 
 
 def client_for(runtime, *specs):
+    if not hasattr(runtime, "lifecycle"):
+        runtime.lifecycle = SimpleNamespace(storage_request=lambda: nullcontext(runtime.storage))
     app = web.Application()
     for spec in specs:
         app.router.add_route(spec.method, spec.path, handler(runtime, spec))
     return TestClient(TestServer(app))
+
+
+def test_storage_reset_waits_for_a_request_that_already_owns_the_runtime(tmp_path, monkeypatch):
+    from astrophoto.core.config import AppConfig
+    from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"))
+    initialize_storage_runtime(runtime, coordinate=True)
+    runtime.trusted_local = True
+    started, release = Event(), Event()
+    reset = next(spec for spec in storage_routes() if spec.path == "/storage/reset")
+
+    def read(_service, _call):
+        started.set()
+        assert release.wait(5)
+        return {"count": 1}
+
+    async def exercise():
+        spec = RouteSpec("GET", "/entry", read, group="library", auth="storage", response_model=Receipt)
+        async with client_for(runtime, spec, reset) as client:
+            in_flight = asyncio.create_task(client.get("/entry", headers=BROWSER))
+            assert await asyncio.to_thread(started.wait, 5)
+            pending = asyncio.create_task(client.post("/storage/reset", headers=BROWSER, json={"backup_directory": str(tmp_path)}))
+            try:
+                async with asyncio.timeout(5):
+                    while runtime.lifecycle.phase != "resetting":
+                        await asyncio.sleep(0.01)
+                assert not pending.done()
+                rejected = await client.get("/entry", headers=BROWSER)
+                assert rejected.status == 503
+            finally:
+                release.set()
+            assert (await in_flight).status == 200
+            assert (await pending).status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            assert runtime.lifecycle.status()["reset"]["step"] == "completed"
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        release.set()
+        runtime.lifecycle.close()
 
 
 def test_caller_policy_precedes_typed_body_validation():
@@ -48,7 +98,7 @@ def test_caller_policy_precedes_typed_body_validation():
     async def exercise():
         spec = RouteSpec("POST", "/entry", accept, group="library", auth="library", caller="agent",
                          body_model=Value, response_model=Receipt)
-        runtime = SimpleNamespace(trusted_local=True, storage=object())
+        runtime = SimpleNamespace(trusted_local=True, storage=object(), runlog=None)
         async with client_for(runtime, spec) as client:
             denied = await client.post("/entry", json={}, headers=BROWSER)
             assert denied.status == 403
@@ -79,7 +129,7 @@ def test_chunked_json_is_limited_before_dispatch_and_output_errors_are_internal(
     async def exercise():
         spec = RouteSpec("POST", "/entry", invalid_output, group="library", auth="library",
                          body_model=Value, response_model=Receipt, json_limit=20)
-        runtime = SimpleNamespace(trusted_local=True, storage=object())
+        runtime = SimpleNamespace(trusted_local=True, storage=object(), runlog=None)
         async with client_for(runtime, spec) as client:
             large = await client.post("/entry", data=chunks(), headers={**BROWSER, "Content-Type": "application/json"})
             assert large.status == 422
@@ -100,7 +150,7 @@ def test_equipment_request_errors_distinguish_wire_encoding_query_path_and_field
 
     spec = RouteSpec("POST", "/entry/{id}", unused, group="equipment", auth="equipment",
                      path_model=IdPath, query_model=Filters, body_model=Value, response_model=Receipt, **INPUT_POLICY)
-    runtime = SimpleNamespace(trusted_local=True, storage=object())
+    runtime = SimpleNamespace(trusted_local=True, storage=object(), runlog=None)
     path = "/entry/12345678-1234-1234-1234-123456789abc"
 
     async def exercise():
@@ -139,7 +189,7 @@ def test_direct_upload_checks_caller_before_binding_or_consuming_raw_body():
 
     spec = RouteSpec("PUT", "/upload/{id}", receive, group="direct-import", auth="direct",
                      path_model=IdPath, response_model=Receipt, raw=True)
-    runtime = SimpleNamespace(trusted_local=True, storage=object())
+    runtime = SimpleNamespace(trusted_local=True, storage=object(), runlog=None)
     entry = "12345678-1234-1234-1234-123456789abc"
 
     async def exercise():
@@ -163,7 +213,7 @@ def test_storage_status_and_open_are_available_before_storage_resolves(tmp_path)
     specs = [spec for spec in storage_routes() if spec.path in desired]
     failure = StorageError("DEV_SCHEMA_RESET_REQUIRED", "Diagnostic from initialization")
     lifecycle = StorageLifecycle(tmp_path / "data", lambda: None, config_error=failure)
-    runtime = SimpleNamespace(trusted_local=False, storage=None, storage_error=failure.code, lifecycle=lifecycle)
+    runtime = SimpleNamespace(trusted_local=False, storage=None, storage_error=failure.code, lifecycle=lifecycle, runlog=None)
 
     async def exercise():
         async with client_for(runtime, *specs) as client:

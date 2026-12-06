@@ -16,7 +16,7 @@ from ..system.runlog import RunLog
 
 if TYPE_CHECKING:
     from .bundles import ProcessingBundle
-    from ..storage.runtime import StorageRuntime
+    from ..app import AstroPhotoRuntime
     from ..workflow.node_definition import NodeDefinition
 
 
@@ -36,7 +36,7 @@ class Runtime:
     runlog: RunLog = field(default_factory=RunLog)
 
     @property
-    def storage(self) -> StorageRuntime | None:
+    def storage(self) -> AstroPhotoRuntime | None:
         return self.lifecycle.storage
 
     @property
@@ -61,7 +61,7 @@ def _lifecycle(config, processing_bundle, *, coordinate, host_temp=None, on_read
 def bootstrap(
     node_registered: Callable[[], bool], config: AppConfig | None = None, *,
     processing_bundle: ProcessingBundle | None = None, coordinate: bool = True, host_temp=None,
-    on_ready: Callable[[StorageRuntime], None] | None = None,
+    on_ready: Callable[[AstroPhotoRuntime], None] | None = None,
 ) -> Runtime:
     config_error = None
     source = "default"
@@ -75,7 +75,7 @@ def bootstrap(
             config_error = StorageError("INVALID_STORAGE_PATH", "ASTROPHOTO_HOME must be a valid absolute directory path")
     runlog = RunLog()
 
-    def storage_ready(storage: StorageRuntime) -> None:
+    def storage_ready(storage: AstroPhotoRuntime) -> None:
         if on_ready is not None:
             on_ready(storage)
             runlog.attach(storage.root)

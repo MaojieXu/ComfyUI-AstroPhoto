@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
-import { notifyHost } from '../../host/notify';
+import { computed } from 'vue';
+import { useIssueNotice } from '../../shared/IssueNotice';
 import { useI18n } from 'vue-i18n';
-import Button from '@comfyorg/design-system/button/Button';
-import Message from '@comfyorg/design-system/message/Message';
 import { ApiError, displayError, isRecord } from '../../api/client';
 
 const props = withDefaults(defineProps<{ error: unknown; retry?: () => void; notify?: boolean }>(), { notify: true });
@@ -37,20 +35,13 @@ const detail = computed(() => {
       : '';
   }).filter(Boolean).join(' · ');
 });
-watch(() => props.error, error => {
-  if (error && props.notify !== false) notifyHost('error', t('assetLibrary.errors.' + code.value, t('storage.errors.' + code.value, t('errors.' + code.value, t('errors.unknown')))) + ' · ' + code.value);
-}, { immediate: true });
+useIssueNotice(() => props.error && props.notify !== false ? {
+  title: t('assetLibrary.errors.' + code.value, t('storage.errors.' + code.value, t('errors.' + code.value, t('errors.unknown')))),
+  code: code.value,
+  details: [detail.value, ...locations.value.map(entry =>
+    entry.workspace_id + ' · ' + t('storage.errors.' + entry.code, String(entry.code)))].filter(Boolean),
+  retry: props.retry,
+} : undefined);
 </script>
 
-<template>
-  <Message severity="error">
-    <p>{{ t('assetLibrary.errors.' + code, t('storage.errors.' + code, t('errors.' + code, t('errors.unknown')))) }} <code>{{ code }}</code></p>
-    <ul v-if="locations.length">
-      <li v-for="entry in locations" :key="String(entry.workspace_id)">
-        {{ entry.workspace_id }} · {{ t('storage.errors.' + entry.code, String(entry.code)) }}
-      </li>
-    </ul>
-    <p v-if="detail">{{ detail }}</p>
-    <Button v-if="retry" type="button" class="ap-native-button" variant="secondary" size="md" @click="retry">{{ t('actions.retry') }}</Button>
-  </Message>
-</template>
+<template>{{ '' }}</template>

@@ -8,7 +8,14 @@ from astrophoto_mcp.runtime.connections import ConnectionRegistry
 from astrophoto_mcp.server import create_http_app
 
 
-def test_http_connections_isolate_roles_and_remove_confirmed_disconnect():
+def test_http_connections_isolate_roles_and_remove_confirmed_disconnect(monkeypatch):
+    from uuid import uuid4
+    from astrophoto_mcp.api.canvas import CanvasClient
+
+    async def dispatch(_self, _session, _payload, _command):
+        return {'state': 'completed', 'revision': str(uuid4())}
+
+    monkeypatch.setattr(CanvasClient, 'dispatch', dispatch)
     async def run():
         registry = ConnectionRegistry()
         app = create_http_app('http://127.0.0.1:8188', 'host-id', registry, route_prefix='/astrophoto-instance/test/')
@@ -29,10 +36,19 @@ def test_http_connections_isolate_roles_and_remove_confirmed_disconnect():
                     assert (await a.call_tool('connect', {'role': 'A'})).data['associated']
                     assert (await b.call_tool('connect', {'role': 'B'})).data['associated']
                     assert {x['role'] for x in registry.snapshot()} == {'A', 'B'}
+                    page, target = str(uuid4()), str(uuid4())
+                    await a.call_tool('call_tool', {'name': 'canvas_apply', 'arguments': {
+                        'session_id': page, 'target_id': target, 'expected_revision': str(uuid4()),
+                        'command_id': str(uuid4()), 'commands': [{'action': 'add_node', 'node_type': 'Example'}],
+                    }})
+                    assert registry.canvas_changes() == [{'session_id': page, 'target_id': target, 'role': 'A'}]
                 assert [x['role'] for x in registry.snapshot()] == ['A']
             assert registry.snapshot() == []
+            assert registry.registrations() == ['A', 'B']
             async with Client(f'http://127.0.0.1:{port}/mcp') as modern:
                 assert not (await modern.call_tool('connect', {'role': 'unassociated'})).data['associated']
+                assert registry.unassociated_registration
+                assert registry.registrations() == ['A', 'B']
                 assert (await modern.call_tool('version', {})).data['name'] == 'astrophoto-mcp'
                 assert registry.snapshot() == []
         finally:
@@ -44,7 +60,7 @@ def test_http_connections_isolate_roles_and_remove_confirmed_disconnect():
 
 def test_business_requests_bind_runtime_identity():
     import httpx
-    from astrophoto_mcp.clients.transport import HTTPSession, PublicHTTP
+    from astrophoto_mcp.api.http import HTTPSession, PublicHTTP
 
     seen = []
     def respond(request):
@@ -114,8 +130,8 @@ def test_import_unknown_receipt_recovers_only_from_original_storage(tmp_path):
 def test_status_probe_rejects_replaced_host():
     import httpx
     import pytest
-    from astrophoto_mcp.clients.status import inspect_host
-    from astrophoto_mcp.clients.transport import HTTPSession
+    from astrophoto_mcp.api.status import inspect_host
+    from astrophoto_mcp.api.http import HTTPSession
 
     seen = []
     def respond(request):
@@ -131,19 +147,52 @@ def test_status_probe_rejects_replaced_host():
     assert seen == [('/astrophoto/v1/status', 'original')]
 
 
+def test_import_status_resolves_task_from_host_after_data_root_move(tmp_path):
+    import httpx
+    from astrophoto_mcp.runtime import task_origins
+    from astrophoto_mcp.server import create_server
+
+    previous, current = tmp_path / 'previous', tmp_path / 'current'
+    current.mkdir()
+    operation = '12345678-1234-4234-8234-123456789abc'
+    task = 'IMP-12345678'
+    task_origins.record_operation(previous, operation, task, 'storage')
+    assert task_origins.query_origin(current, task) is None
+    seen = []
+
+    def respond(request):
+        seen.append((request.method, request.url.path, request.headers.get('X-AstroPhoto-Instance-ID')))
+        if request.url.path == '/astrophoto/v1/status':
+            return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
+                'runtime': {'routes_registered': True}, 'data_home': str(current),
+                'storage_instance_id': 'storage', 'storage': {'status': 'ready'}},
+                headers={'X-AstroPhoto-Runtime-ID': 'host'})
+        return httpx.Response(200, json={'operation_id': operation, 'phase': 'importing', 'status': 'running',
+                                         'receipt': {'copied': 2}}, headers={'X-AstroPhoto-Runtime-ID': 'host'})
+
+    async def run():
+        server = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond), host_instance_id='host')
+        async with Client(server, mode='legacy') as client:
+            result = (await client.call_tool('library_import_status', {'task': task})).data
+            assert result['task'] == task and result['imported'] == 2
+    asyncio.run(run())
+    assert seen == [('GET', '/astrophoto/v1/status', None),
+                    ('GET', '/astrophoto/v1/library/catalog-import/' + task, 'storage')]
+
+
 def test_import_origin_is_recorded_before_submission_and_collision_fails(tmp_path):
     import httpx
     import pytest
-    from astrophoto_mcp.runtime.import_origins import ImportOrigins
+    from astrophoto_mcp.runtime import task_origins
     from astrophoto_mcp.server import create_server
 
     root = tmp_path / 'data'
     root.mkdir()
     operation = '12345678-1234-4234-8234-123456789abc'
-    ImportOrigins.record_operation(root, operation, 'IMP-12345678', 'old')
+    task_origins.record_operation(root, operation, 'IMP-12345678', 'old')
     with pytest.raises(Exception, match='TASK_ORIGIN_STORAGE_ERROR'):
-        ImportOrigins.record_operation(root, '12345678-0000-4000-8000-000000000000', 'IMP-12345678', 'new')
-    assert ImportOrigins.query(root, 'IMP-12345678') == ('old', operation)
+        task_origins.record_operation(root, '12345678-0000-4000-8000-000000000000', 'IMP-12345678', 'new')
+    assert task_origins.query_origin(root, 'IMP-12345678') == ('old', operation)
 
     def respond(request):
         if request.url.path == '/astrophoto/v1/status':
@@ -155,7 +204,7 @@ def test_import_origin_is_recorded_before_submission_and_collision_fails(tmp_pat
     async def run():
         server = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond), host_instance_id='host')
         from unittest.mock import patch
-        with patch.object(ImportOrigins, 'record_operation', side_effect=OSError('unavailable')):
+        with patch.object(task_origins, 'record_operation', side_effect=OSError('unavailable')):
             async with Client(server, mode='legacy') as client:
                 with pytest.raises(Exception):
                     await client.call_tool('library_import', {'asset_type': 'video', 'name': 'Video', 'source_paths': ['C:/test.avi']})
@@ -178,10 +227,10 @@ def test_modern_http_unknown_agent_pagination_and_confirmation(monkeypatch, tmp_
     import httpx
     import pytest
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.clients.catalog import CatalogClient, CatalogHTTP
+    from astrophoto_mcp.api.library.client import LibraryClient, LibraryAPI
     from astrophoto_mcp.runtime.connections import SessionObserver
     from astrophoto_mcp.server import create_server
-    import astrophoto_mcp.tools.equipment as equipment
+    from astrophoto_mcp.operations.equipment import records as equipment_records
 
     storage = ['one']
     deleted = []
@@ -194,27 +243,23 @@ def test_modern_http_unknown_agent_pagination_and_confirmation(monkeypatch, tmp_
         return {'id': 'asset-1' if name == 'one' else 'asset-2', 'name': name,
                 'asset_type': 'image_result', 'revision': 1}
     async def send(self, method, route, **kwargs):
+        assert route == 'status'
         return 200, {'storage_instance_id': storage[0]}
-    async def call(self, method, route, **kwargs):
-        if method == 'GET':
-            return {'impact_revision': 'revision', 'associated': 1}
+    async def named_request(self, method, route, *, body=None, expected_instance=None):
+        if route == 'named/deletion-impact':
+            return {'id': '12345678-1234-4123-8123-123456789abc', 'member_id': None,
+                    'impact_revision': 'revision', 'associated': 1}
+        assert route == 'named/delete' and body['expected_id'] == '12345678-1234-4123-8123-123456789abc'
         deleted.append(route)
         return {'deleted': True}
     def respond(request):
         return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
             'runtime': {'routes_registered': True}, 'data_home': str(tmp_path),
             'storage_instance_id': storage[0], 'storage': {'status': 'ready'}})
-    monkeypatch.setattr(equipment, 'listing', listing)
-    monkeypatch.setattr(CatalogHTTP, '_send', send)
-    monkeypatch.setattr(CatalogClient, 'call', call)
-    async def request_object(self, method, route, *, body, **kwargs):
-        if route.endswith('deletion-impact'):
-            return {'id': '12345678-1234-4123-8123-123456789abc', 'member_id': None,
-                    'impact_revision': 'revision', 'associated': 1}
-        assert body['expected_id'] == '12345678-1234-4123-8123-123456789abc'
-        deleted.append(route)
-        return {'deleted': True}
-    monkeypatch.setattr(CatalogHTTP, 'request_object', request_object)
+    monkeypatch.setattr(equipment_records, 'listing', listing)
+    monkeypatch.setattr(LibraryAPI, '_send', send)
+    monkeypatch.setattr(LibraryClient, 'named_request', named_request)
+
 
     async def run():
         registry = ConnectionRegistry()
@@ -270,7 +315,7 @@ def test_modern_http_unknown_agent_pagination_and_confirmation(monkeypatch, tmp_
 def test_private_route_blocks_old_host_and_requires_positive_identity():
     import httpx
     import pytest
-    from astrophoto_mcp.clients.transport import HTTPSession, PublicHTTP
+    from astrophoto_mcp.api.http import HTTPSession, PublicHTTP
 
     prefix = '/astrophoto-instance/secret-token/'
     paths = []
@@ -302,7 +347,7 @@ def test_private_route_blocks_old_host_and_requires_positive_identity():
 def test_private_route_is_redacted_in_httpx_logs(caplog):
     import httpx
     import logging
-    from astrophoto_mcp.clients.transport import HTTPSession, PublicHTTP
+    from astrophoto_mcp.api.http import HTTPSession, PublicHTTP
 
     async def run():
         transport = httpx.MockTransport(lambda request: httpx.Response(200, json={}, headers={'X-AstroPhoto-Runtime-ID': 'host'}))

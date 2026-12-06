@@ -4,12 +4,12 @@ import errno
 import logging
 from time import monotonic, time_ns
 from concurrent.futures import ThreadPoolExecutor
+from typing import Literal
 from uuid import UUID, uuid4
 
 from filelock import FileLock, Timeout
 from sqlalchemy import case, func, literal, or_, select, union_all
 
-from ..assets.imports.receipts import classify_status
 from ..core.errors import StorageError
 from ..database.library_models import LibraryRecord
 from ..database.models import StorageOperation
@@ -19,6 +19,20 @@ from .locations import TERMINAL
 from .paths import checked_path
 
 logger = logging.getLogger(__name__)
+
+
+ImportStatusValue = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+
+
+def classify_status(result):
+    """Report the user-visible status of an import receipt."""
+    phase = result["phase"]
+    receipt = result["receipt"]
+    if phase == "completed" and any(receipt.get(key) for key in ("failed", "skipped", "binding_error", "project_error")):
+        status = "partial"
+    else:
+        status = "running" if phase in {"preparing", "importing", "publishing"} else phase
+    return {**result, "status": status}
 
 
 def write_operation(session, operation_id, **changes):

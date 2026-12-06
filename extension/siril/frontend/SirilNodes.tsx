@@ -41,6 +41,8 @@ const descriptors = new WeakMap<Node, SirilCommand>();
 const currentScopes = new WeakMap<Node, string>();
 const previewActions = new WeakMap<Node, () => void>();
 const pendingPreviewActions = new WeakSet<Node>();
+const COMMAND_RETRY_MS = 1000;
+const COMMAND_RETRY_MAX_MS = 10000;
 export function requestSirilPreview(node: Node) {
     if (node.comfyClass !== 'AstroPhotoSirilAutoStretch') return;
     const run = previewActions.get(node);
@@ -599,7 +601,12 @@ function mountPreview(host: ComfyApp, bundles: readonly FrontendBundle[], node: 
             astrophoto_source?: string[];
             astrophoto_parameters?: SirilParameters[];
         };
-        if (command.id === 'autostretch') return;
+        if (command.id === 'autostretch') {
+            // A queued result is the current result a chained preview can read.
+            const paths = (output as unknown as { astrophoto_paths?: (string | null)[] }).astrophoto_paths;
+            if (paths) cliOutputs.set(node, { paths, graphKey: cliState(node) });
+            return;
+        }
         if (result.astrophoto_output?.length) formalOutputs.set(node, result.astrophoto_output);
         const ids = result.astrophoto_output;
         executionResults.delete(node);
@@ -1221,16 +1228,27 @@ export function registerSirilNodes(host: ComfyApp, bundles: readonly FrontendBun
 
             const previous = node.onRemoved;
             let removed = false;
+            let retry: ReturnType<typeof setTimeout> | undefined;
             const onRemoved = function (this: Node) {
                 removed = true;
+                if (retry !== undefined) clearTimeout(retry);
                 previous?.call(this);
             };
             node.onRemoved = onRemoved;
-            const command = await getCommands().then(rows => rows.find(row => row.node_id === id), () => undefined);
-            if (node.onRemoved === onRemoved) node.onRemoved = previous;
-            if (!command || removed) return;
-            descriptors.set(node, command);
-            mountPreview(host, bundles, node, command);
+            // The catalogue needs an open library. Keep retrying while this node exists.
+            let delay = COMMAND_RETRY_MS;
+            const mount = async () => {
+                const command = await getCommands().then(rows => rows.find(row => row.node_id === id), () => undefined);
+                if (!command && !removed) {
+                    retry = setTimeout(() => { delay = Math.min(delay * 2, COMMAND_RETRY_MAX_MS); void mount(); }, delay);
+                    return;
+                }
+                if (node.onRemoved === onRemoved) node.onRemoved = previous;
+                if (!command || removed) return;
+                descriptors.set(node, command);
+                mountPreview(host, bundles, node, command);
+            };
+            await mount();
         },
     });
 }

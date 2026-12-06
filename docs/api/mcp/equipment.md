@@ -8,7 +8,7 @@ Search equipment by name or product name. Filter by type and archive status, the
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 133 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 16 行）。
 
 [隔离调用与结果核对](examples.md#equipment-list)
 
@@ -97,7 +97,7 @@ Get one equipment item and equipment group references by its unique name.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 153 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 25 行）。
 
 [隔离调用与结果核对](examples.md#equipment-get)
 
@@ -140,7 +140,7 @@ List saved capture presets for the named camera.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 184 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 30 行）。
 
 [隔离调用与结果核对](examples.md#equipment-preset-list)
 
@@ -179,7 +179,7 @@ Inspect device deletion effects; obtain explicit user approval before using its 
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 192 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 35 行）。
 
 [隔离调用与结果核对](examples.md#equipment-deletion-impact)
 
@@ -218,7 +218,7 @@ Inspect preset deletion effects before requesting user approval.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 202 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 40 行）。
 
 [隔离调用与结果核对](examples.md#equipment-preset-deletion-impact)
 
@@ -263,7 +263,7 @@ Save capture parameters for a camera; created=false means the backend found a ma
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 209 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 45 行）。
 
 [隔离调用与结果核对](examples.md#equipment-preset-create)
 
@@ -393,7 +393,7 @@ Delete a preset after inspecting its impact and obtaining explicit user approval
 
 注解：destructiveHint=True, idempotentHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 217 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 50 行）。
 
 [隔离调用与结果核对](examples.md#equipment-preset-delete)
 
@@ -455,7 +455,7 @@ Example: equipment_type=camera, name=Main camera, product_name=ASI2600MM.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 223 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 57 行）。
 
 [隔离调用与结果核对](examples.md#equipment-create)
 
@@ -725,7 +725,7 @@ Returns changed and cleared visible fields.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 234 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 68 行）。
 
 [隔离调用与结果核对](examples.md#equipment-update)
 
@@ -975,7 +975,7 @@ Archive or restore an equipment item by exact name; archived=true archives, fals
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 255 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 80 行）。
 
 [隔离调用与结果核对](examples.md#equipment-set-archived)
 
@@ -1018,7 +1018,7 @@ Delete equipment after impact inspection and explicit user approval.
 
 注解：destructiveHint=True, idempotentHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 308 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 85 行）。
 
 [隔离调用与结果核对](examples.md#equipment-delete)
 

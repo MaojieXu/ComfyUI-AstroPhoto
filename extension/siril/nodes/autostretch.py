@@ -4,10 +4,7 @@ from sys import float_info
 
 from ..commands import AUTOSTRETCH, Parameter
 
-if __package__ == "extension.siril.nodes":
-    from astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
-else:
-    from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
+from .._dependencies import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
 
 PARAMETERS = (
     Parameter("shadowsclip", "Shadows clip (σ)", -2.8, "Controls the clipping point relative to the background peak, in standard deviations.\n\nFor a typical dark-background image, if faint shadows are lost, try a smaller value (more negative); if the background remains too prominent, try a larger value.\n\nA smaller value usually preserves more shadow detail but may leave more background; a larger value clips more dark pixels and can lose faint detail."),

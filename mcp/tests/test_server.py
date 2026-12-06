@@ -75,7 +75,7 @@ def test_in_memory_status_contract(host):
                 "extension": {"id": "ComfyUI_AstroPhoto"}, "runtime": {"routes_registered": True},
                 "data_home": "fixture-data", "storage_instance_id": "fixture-instance",
             })
-        data = {"system": {"os": "test"}} if path.endswith("system_stats") else {"vue-basic": {}}
+        data = {"system": {"os": "test"}} if path.endswith("system_stats") else {"AstroPhotoFileSource": {}}
         return httpx.Response(200, json=data)
 
     async def exercise():
@@ -87,7 +87,7 @@ def test_in_memory_status_contract(host):
                 "reachable": True, "extension_registered": True, "system": {"os": "test"},
                 "source": "bound", "address": f"http://{host}/proxy/",
             }
-            expected_paths = ["/proxy/system_stats", "/proxy/object_info/vue-basic"]
+            expected_paths = ["/proxy/system_stats", "/proxy/object_info/AstroPhotoFileSource"]
             if host == "127.0.0.1":
                 expected["astrophoto_loaded"] = True
                 expected_paths.append("/proxy/astrophoto/v1/status")

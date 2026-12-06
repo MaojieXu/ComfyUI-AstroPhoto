@@ -115,9 +115,7 @@ def test_confirmation_across_modern_http_calls(tmp_path):
     asyncio.run(exercise())
 
 
-def test_subframe_filename_must_be_unique(tmp_path, monkeypatch):
-    from astrophoto_mcp.clients.catalog import CatalogClient
-
+def test_subframe_filename_must_be_unique(tmp_path):
     first = tmp_path / "a" / "light.fit"
     second = tmp_path / "b" / "light.fit"
     first.parent.mkdir()
@@ -136,17 +134,13 @@ def test_subframe_filename_must_be_unique(tmp_path, monkeypatch):
             route = "/catalog/subframe_collection/" + group["collection_id"] + "/files"
             first_row, = (await request(client, "GET", route, 200))["items"]
             other_route = "/catalog/subframe_collection/" + other["collection_id"] + "/files"
-            second_row, = (await request(client, "GET", other_route, 200))["items"]
-            real_page = CatalogClient.page
-
-            async def ambiguous_page(self, target, *args, **kwargs):
-                page = await real_page(self, target, *args, **kwargs)
-                if target.endswith('/files'):
-                    # Simulate a host reporting two possible paths for the same name.
-                    return {**page, "items": [*page["items"], {**second_row, "collection_id": group["collection_id"]}]}
-                return page
-
-            monkeypatch.setattr(CatalogClient, "page", ambiguous_page)
+            from astrophoto.database.catalog_models import Subframe
+            with storage.db.session(transaction="write") as session:
+                duplicate_id = str(uuid4())
+                library_writes.insert_asset(session, duplicate_id, first_row["file_name"], first_row["size_bytes"], 0)
+                library_writes.insert_location(session, duplicate_id, workspace_id=first_row["workspace_id"],
+                                               relative_key="objects/subframes/Lights/duplicate/light.fit")
+                session.add(Subframe(id=duplicate_id, collection_id=group["collection_id"], frame_index=99))
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("library_remove_subframe", {
                     "collection_name": "Lights", "file_name": "light.fit",
@@ -155,50 +149,17 @@ def test_subframe_filename_must_be_unique(tmp_path, monkeypatch):
                 await agent.call_tool("library_remove_subframe", {
                     "collection_name": "Lights", "file_path": first_row["file_path"],
                 })
-            assert (await request(client, "GET", route, 200))["total"] == 0
+            remaining = await request(client, "GET", route, 200)
+            assert remaining["total"] == 1 and remaining["items"][0]["file_name"] == "light.fit"
             assert (await request(client, "GET", other_route, 200))["total"] == 1
             assert first.read_bytes() == b"first" and second.read_bytes() == b"second"
 
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("failure", ["repeated_cursor", "duplicate_item"])
-def test_subframe_removal_rejects_invalid_pagination(tmp_path, monkeypatch, failure):
-    from astrophoto_mcp.clients.catalog import CatalogClient
-
-    source = tmp_path / "lights" / "frame.fit"
-    source.parent.mkdir()
-    source.write_bytes(b"original")
-    async def exercise():
-        async with library_client(tmp_path) as (client, storage):
-            receipt = await import_items(client, sources=[str(source.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights",
-            })
-            path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
-            member, = (await request(client, "GET", path, 200))["items"]
-            original = CatalogClient.page
-            calls = 0
-            async def invalid_page(self, route, *args, **kwargs):
-                nonlocal calls
-                if route.endswith("/files"):
-                    calls += 1
-                    return {"items": [member] if failure == "duplicate_item" else [], "next_cursor": "repeat"}
-                return await original(self, route, *args, **kwargs)
-            monkeypatch.setattr(CatalogClient, "page", invalid_page)
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
-                result = await agent.call_tool("library_remove_subframe", {
-                    "collection_name": "Lights", "file_name": "frame.fit",
-                }, raise_on_error=False)
-                assert result.is_error and "INVALID_RESPONSE" in result.content[0].text
-            assert calls == 2
-            assert storage.assets.resolve_asset(member["id"]).read_bytes() == source.read_bytes()
-            assert source.read_bytes() == b"original"
-    asyncio.run(exercise())
-
-
-def test_subframe_removal_pins_every_lookup_to_original_instance(tmp_path, monkeypatch):
+def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, monkeypatch):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.clients.catalog import CatalogClient
+    from astrophoto_mcp.api.library.client import LibraryClient
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
@@ -210,22 +171,25 @@ def test_subframe_removal_pins_every_lookup_to_original_instance(tmp_path, monke
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
             member, = (await request(client, "GET", path, 200))["items"]
-            original = CatalogClient.page
+            original = LibraryClient.named_request
             seen = []
-            async def changing_target(self, route, *args, **kwargs):
-                seen.append((route, kwargs.get("expected_instance")))
-                if route.endswith("/files"):
-                    if sum(item[0].endswith("/files") for item in seen) == 1:
-                        return {"items": [], "next_cursor": "next"}
+            async def changing_target(self, method, route, *, body=None, expected_instance=None):
+                seen.append((route, expected_instance))
+                if route == "named/delete":
                     raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-                return await original(self, route, *args, **kwargs)
-            monkeypatch.setattr(CatalogClient, "page", changing_target)
+                return await original(self, method, route, body=body, expected_instance=expected_instance)
+            monkeypatch.setattr(LibraryClient, "named_request", changing_target)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+                preview = (await agent.call_tool("library_deletion_impact", {
+                    "name": "Lights", "file_name": "frame.fit",
+                })).data
+                assert preview["confirmation"] and "impact_revision" not in preview
                 result = await agent.call_tool("library_remove_subframe", {
                     "collection_name": "Lights", "file_name": "frame.fit",
+                    "confirmation": preview["confirmation"], "confirmed": True,
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert len(seen) == 3
+            assert [route for route, _ in seen] == ["named/deletion-impact", "named/delete"]
             assert all(identity == storage.workspaces.instance_id for _, identity in seen)
             assert storage.assets.resolve_asset(member["id"]).read_bytes() == source.read_bytes()
             assert source.read_bytes() == b"original"
@@ -256,7 +220,7 @@ def test_library_remove_respects_file_ownership(tmp_path):
 
 
 def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
-    from astrophoto_mcp.clients.catalog import CatalogHTTP
+    from astrophoto_mcp.api.library.client import LibraryAPI
 
     source = tmp_path / "impact.fit"
     source.write_bytes(b"original")
@@ -299,18 +263,18 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
                     "name": "Target", "confirmation": "UNKNOWN", "confirmed": True,
                 }, raise_on_error=False)
                 assert invalid.is_error
-                send = CatalogHTTP._send
+                send = LibraryAPI._send
                 async def replaced_instance(self, method, route, **kwargs):
                     status, payload = await send(self, method, route, **kwargs)
                     if route == 'status':
                         payload = {**payload, 'storage_instance_id': 'replacement-instance'}
                     return status, payload
                 with monkeypatch.context() as patch:
-                    patch.setattr(CatalogHTTP, '_send', replaced_instance)
+                    patch.setattr(LibraryAPI, '_send', replaced_instance)
                     replaced = await agent.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,
                     }, raise_on_error=False)
-                    assert replaced.is_error and "TARGET_INSTANCE_MISMATCH" in replaced.content[0].text
+                    assert replaced.is_error and "CONFIRMATION_EXPIRED" in replaced.content[0].text
                 async with Client(mcp_server, mode="legacy") as other:
                     cross_session = await other.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,

@@ -14,7 +14,7 @@ from astrophoto.database.models import StorageOperation
 from astrophoto.storage import data_root
 from astrophoto.storage.data_root import DataRoots
 from astrophoto.storage.initializer import TRANSFER_MARKER
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.mark.parametrize("failure", [StorageError("RECOVERY_REQUIRED"), PermissionError("unreadable")])
@@ -340,7 +340,7 @@ def copied_asset(service, tmp_path, name="a.fit"):
 
 
 def test_r01_cleanup_verifies_target_before_reporting_cleared(tmp_path, monkeypatch):
-    service = StorageRuntime.initialize(tmp_path / "data", {})
+    service = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         workspace = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
         asset, managed = copied_asset(service, tmp_path)
@@ -381,7 +381,7 @@ def test_r01_cleanup_verifies_target_before_reporting_cleared(tmp_path, monkeypa
 
 
 def test_r02_validate_reports_registered_files_that_are_missing(tmp_path):
-    service = StorageRuntime.initialize(tmp_path / "data", {})
+    service = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         workspace = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
         asset, managed = copied_asset(service, tmp_path)
@@ -404,7 +404,7 @@ def test_r02_validate_reports_registered_files_that_are_missing(tmp_path):
 
 
 def test_r05_remove_blocks_the_target_of_an_active_migration(tmp_path):
-    service = StorageRuntime.initialize(tmp_path / "data", {})
+    service = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         source = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
         target = service.workspaces.register(str(tmp_path / "target"), "Target")
@@ -421,7 +421,7 @@ def test_r05_remove_blocks_the_target_of_an_active_migration(tmp_path):
 def test_r04_data_root_preflight_reports_missing_registered_files(tmp_path):
     source, target = tmp_path / "old", tmp_path / "new"
     roots = DataRoots(source)
-    service = roots.open(source, lambda path: StorageRuntime.initialize(path, {}))
+    service = roots.open(source, lambda path: AstroPhotoRuntime.initialize(path, {}))
     try:
         asset, managed = copied_asset(service, tmp_path)
         workspace = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
@@ -443,7 +443,7 @@ def test_r03_offline_move_crash_before_catalog_update_stays_recoverable(tmp_path
     source, target = tmp_path / "old", tmp_path / "new"
     roots = DataRoots(source)
     def factory(path):
-        return StorageRuntime.initialize(path, {})
+        return AstroPhotoRuntime.initialize(path, {})
 
     service = roots.open(source, factory)
     try:

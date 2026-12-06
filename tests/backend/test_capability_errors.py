@@ -1,4 +1,3 @@
-from pathlib import Path
 from types import SimpleNamespace
 
 from astrophoto.core.errors import StorageError
@@ -6,7 +5,7 @@ from astrophoto.storage.lifecycle import StorageLifecycle
 from astrophoto.system.status import status_payload
 
 
-def test_status_distinguishes_database_health_errors_from_internal_defects(caplog, monkeypatch):
+def test_status_distinguishes_database_health_errors_from_internal_defects(caplog, monkeypatch, tmp_path):
     monkeypatch.setattr("astrophoto.storage.notices.publish_notices", lambda _root: None)
     failure = None
 
@@ -14,9 +13,9 @@ def test_status_distinguishes_database_health_errors_from_internal_defects(caplo
         if failure:
             raise failure
 
-    storage = SimpleNamespace(db=SimpleNamespace(health=health), root=Path("data"),
+    storage = SimpleNamespace(db=SimpleNamespace(health=health), root=tmp_path,
                               workspaces=SimpleNamespace(instance_id="test-instance"))
-    lifecycle = StorageLifecycle(Path("data"), lambda: storage)
+    lifecycle = StorageLifecycle(tmp_path, lambda: storage)
     lifecycle.open()
     lifecycle.wait()
     runtime = SimpleNamespace(
@@ -24,7 +23,7 @@ def test_status_distinguishes_database_health_errors_from_internal_defects(caplo
         routes_registered=True,
         trusted_local=True,
         processing_bundle=None,
-        config=SimpleNamespace(extension_id="test", version="1", data_home=Path("data")),
+        config=SimpleNamespace(extension_id="test", version="1", data_home=tmp_path),
         lifecycle=lifecycle,
     )
     assert status_payload(runtime)["capabilities"]["database"]["available"] is True

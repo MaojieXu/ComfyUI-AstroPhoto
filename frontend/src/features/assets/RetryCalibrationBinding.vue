@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, isRecord, requestJson } from '../../api/client';
 import LibraryError from './LibraryError.vue';
-import { confirmAction } from '../library/components/useMutation';
+import { confirmAction } from '../../host/dialog';
 
 const props = defineProps<{ collectionId: string; masterIds: string[]; newBinding?: boolean; previousMaster?: string | null }>();
 const emit = defineEmits<{ changed: [] }>();

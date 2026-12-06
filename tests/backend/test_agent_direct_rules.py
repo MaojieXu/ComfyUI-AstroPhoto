@@ -6,14 +6,14 @@ from sqlalchemy import event, select
 from astrophoto.core.errors import StorageError
 from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
 from astrophoto.equipment.trains.schemas import CreateTrain
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 def test_import_alias_write_failure_rolls_back_operation(tmp_path):
     from astrophoto.database.library_models import LibraryRecord
     from astrophoto.database.models import StorageOperation
 
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     def fail_alias(_mapper, _connection, row):
         if row.kind == "catalog_task":
             raise RuntimeError("injected alias write failure")
@@ -39,7 +39,7 @@ def test_catalog_import_client_id_recovers_original_operation(tmp_path, monkeypa
     operation_id = str(uuid4())
     request = AgentCatalogImport.model_validate({"operation_id": operation_id, "sources": [str(source)],
                                                  "catalog": {"kind": "video", "name": "Original"}})
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         monkeypatch.setattr(runtime.operations, "submit", lambda _operation: None)
         response = runtime.imports.import_catalog(request.sources, request.catalog, operation_id=request.operation_id)
@@ -159,7 +159,7 @@ def test_catalog_date_cleanup_removes_only_requested_records(tmp_path):
     from astrophoto.assets.catalog.writes import forget_dates
     from astrophoto.database.library_models import LibraryRecord
 
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         with runtime.db.session(transaction="write") as session:
             for key in ("first", "second", "keep"):
@@ -180,7 +180,7 @@ def test_catalog_date_cleanup_removes_only_requested_records(tmp_path):
 def test_import_alias_corruption_is_not_a_different_task(tmp_path, data):
     from astrophoto.database.library_models import LibraryRecord
 
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         with runtime.db.session(transaction="write") as session:
             session.add(LibraryRecord(id="IMP-ABCDEF12", kind="catalog_task", data=data))
@@ -196,7 +196,7 @@ def test_import_alias_corruption_is_not_a_different_task(tmp_path, data):
 def test_import_alias_with_missing_operation_requires_recovery(tmp_path):
     from astrophoto.database.library_models import LibraryRecord
 
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         with runtime.db.session(transaction="write") as session:
             session.add(LibraryRecord(id="IMP-12345678", kind="catalog_task",
@@ -211,7 +211,7 @@ def test_import_alias_with_missing_operation_requires_recovery(tmp_path):
 def test_idempotent_import_with_missing_alias_requires_recovery(tmp_path):
     from astrophoto.database.library_models import LibraryRecord
 
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         from astrophoto.assets.imports.schemas import ImportSubmission
 
@@ -229,7 +229,7 @@ def test_idempotent_import_with_missing_alias_requires_recovery(tmp_path):
 
 
 def test_deleting_equipment_unlinks_group_and_preserves_other_members(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         camera = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
         optics = runtime.equipment.create_equipment(CreateDevice(equipment_type="primary_optics", name="Lens", product_name="P"))
@@ -244,7 +244,7 @@ def test_deleting_equipment_unlinks_group_and_preserves_other_members(tmp_path):
 
 
 def test_successive_equipment_updates_preserve_other_fields(tmp_path):
-    runtime = StorageRuntime.initialize(tmp_path / "data", {})
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         device = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Original", product_name="P"))
         runtime.equipment.update_equipment(device["id"], PatchDevice(name="Renamed"))

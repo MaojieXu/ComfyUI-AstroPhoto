@@ -1,4 +1,10 @@
-"""Shared AstroPhoto modules in standalone and ComfyUI package contexts."""
+"""Shared AstroPhoto modules used by the bundled Siril capability.
+
+The bundle is loaded either as ``<host package>.extension.siril`` inside
+ComfyUI or as top-level ``extension.siril`` by the isolated bundle tests.
+This module is the only place that resolves the two package roots, and it
+never supports publishing Siril as a separate package.
+"""
 
 if __package__ == "extension.siril":
     from astrophoto.api import contract
@@ -7,6 +13,8 @@ if __package__ == "extension.siril":
     from astrophoto.core import config, errors
     from astrophoto.storage import config as storage_config
     from astrophoto.storage import manager, paths
+    from astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
+    from astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
 else:
     from ...astrophoto.api import contract
     from ...astrophoto.assets import fits
@@ -14,5 +22,11 @@ else:
     from ...astrophoto.core import config, errors
     from ...astrophoto.storage import config as storage_config
     from ...astrophoto.storage import manager, paths
+    from ...astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
+    from ...astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
 
-__all__ = ["config", "contract", "errors", "fits", "locations", "manager", "paths", "storage_config"]
+__all__ = [
+    "DisplayStretch", "Input", "LocalizedText", "NodeDefinition", "Output", "PreviewConfig",
+    "config", "contract", "errors", "fits", "locations", "manager", "paths", "render_preview_png",
+    "storage_config",
+]

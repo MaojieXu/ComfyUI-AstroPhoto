@@ -5,7 +5,7 @@ from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
 from astrophoto.equipment.trains.schemas import CreateTrain, PatchTrain
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 
 @pytest.mark.parametrize("code", ["EQUIPMENT_NOT_FOUND", "INTERNAL_STORAGE_ERROR"])
@@ -27,7 +27,7 @@ def test_train_component_lookup_preserves_non_missing_errors(monkeypatch, code):
 
 @pytest.fixture
 def runtime(tmp_path):
-    storage = StorageRuntime.initialize(tmp_path / "data", {})
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     try:
         yield storage
     finally:

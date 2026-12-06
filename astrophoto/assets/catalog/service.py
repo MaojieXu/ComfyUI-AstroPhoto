@@ -174,7 +174,7 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
     if new_name is not None and new_name != target.name:
         rename_directories(session, target_kind, target.id, new_name)
         changes["name"] = new_name
-    writes.revise_record(target, changes)
+    writes.revise_record(session, target, changes)
     if hasattr(target, "camera_id") and target.equipment_snapshot is not None:
         if target.camera_id != queries.current_camera_id(session, target.equipment_snapshot.get("camera_id")):
             raise StorageError("INVALID_LIBRARY_REFERENCE")

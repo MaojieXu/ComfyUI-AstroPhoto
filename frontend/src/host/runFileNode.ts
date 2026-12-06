@@ -8,14 +8,22 @@ export function nodeResultKey(host: ComfyApp, node: LGraphNode): string {
   return host.extensionManager.workflow.nodeToNodeLocatorId(node);
 }
 
-export async function sourcePath(host: ComfyApp, source: LGraphNode, type: string, slot: number): Promise<string> {
+/** Prompt key of the node the user acted on, including its subgraph components. */
+function promptKey(host: ComfyApp, node: LGraphNode): NodeExecutionId {
+  const workflow = host.extensionManager.workflow;
+  const key = workflow.nodeLocatorIdToNodeExecutionId(workflow.nodeToNodeLocatorId(node));
+  if (!key) throw new Error('NODE_UNAVAILABLE');
+  return key;
+}
+
+export async function sourcePath(host: ComfyApp, source: LGraphNode, type: string, slot: number, signal?: AbortSignal): Promise<string> {
   if (source.comfyClass === 'AstroPhotoFileSource' || source.comfyClass === 'AstroPhotoFolderSource') {
     const value = source.widgets?.find(widget => widget.name === 'source')?.value;
     if (typeof value !== 'string' || !value) throw new Error('SOURCE_UNAVAILABLE');
     if (!isId(value)) return value;
     const path = source.comfyClass === 'AstroPhotoFolderSource'
       ? '/astrophoto/v1/storage/collection-folder/' : '/astrophoto/v1/assets/';
-    const response = await getJson(path + encodeURIComponent(value) + (type === 'IMAGE_PATH' ? '/path' : ''));
+    const response = await getJson(path + encodeURIComponent(value) + (type === 'IMAGE_PATH' ? '/path' : ''), signal);
     if (isRecord(response) && typeof response.path === 'string' && response.path) return response.path;
     throw new Error('SOURCE_UNAVAILABLE');
   }
@@ -28,6 +36,8 @@ export async function sourcePath(host: ComfyApp, source: LGraphNode, type: strin
 
 /** Submit only this node with the already available values of its connected inputs. */
 export async function runFileNode(host: ComfyApp, node: LGraphNode) {
+  const root = host.rootGraph;
+  const nodeId = promptKey(host, node);
   const connected = (node.inputs ?? []).flatMap((input, index) => {
     const link = node.getInputLink(index);
     const source = link && node.getInputNode(index);
@@ -38,8 +48,11 @@ export async function runFileNode(host: ComfyApp, node: LGraphNode) {
   const resolved = await Promise.all(connected.map(async ({ input, source, slot }) => ({
     name: input.name, value: await sourcePath(host, source, String(input.type), slot),
   })));
+  // Resolving sources is asynchronous; the submitted prompt must still belong to
+  // the workflow the user acted on.
+  if (host.rootGraph !== root) throw new Error('GRAPH_UNAVAILABLE');
   const prompt = await host.graphToPrompt();
-  const nodeId = String(node.id);
+  if (host.rootGraph !== root) throw new Error('GRAPH_UNAVAILABLE');
   const target = prompt.output[nodeId];
   if (!target || !isRecord(target.inputs)) throw new Error('NODE_UNAVAILABLE');
   for (const { name, value } of resolved) {
@@ -48,5 +61,5 @@ export async function runFileNode(host: ComfyApp, node: LGraphNode) {
     target.inputs[key] = value;
   }
   await host.api.queuePrompt(0, { workflow: prompt.workflow, output: { [nodeId]: target } },
-    { partialExecutionTargets: [nodeId as NodeExecutionId] });
+    { partialExecutionTargets: [nodeId] });
 }

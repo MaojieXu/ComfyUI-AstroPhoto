@@ -20,7 +20,7 @@ from astrophoto.core.errors import StorageError
 from astrophoto.database.library_models import AssetImportFrame, LibraryRecord
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.storage.manager import resolve_managed
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 
 BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
 PATH = BASE + "/library/direct-imports"
@@ -908,7 +908,7 @@ def test_restart_after_direct_import_directory_publication(host, monkeypatch, re
         target.parent.mkdir()
         (target.parent / "external.txt").write_bytes(b"external")
     storage.close()
-    restored = StorageRuntime.initialize(storage.root, {})
+    restored = AstroPhotoRuntime.initialize(storage.root, {})
     try:
         state = restored.direct_imports.status(job["id"])
         if replace_directory:
@@ -944,7 +944,7 @@ def test_retry_only_failed_frame_and_recover_after_publish(host, monkeypatch):
     def no_read(_):
         raise AssertionError("durably published bytes must be reused")
     host.storage.close()
-    restored = StorageRuntime.initialize(host.storage.root, {})
+    restored = AstroPhotoRuntime.initialize(host.storage.root, {})
     try:
         restored.direct_imports.put(job["id"], first, 3, no_read)
         assert restored.direct_imports.status(job["id"])["phase"] == "completed"
@@ -1139,7 +1139,7 @@ def test_startup_reconciles_partial_stage_and_interrupted_cancel(host, already_c
         row.data = {**row.data, "cancel_requested": True,
                     "phase": "cancelled" if already_cancelled else "importing"}
     storage.close()
-    restored = StorageRuntime.initialize(storage.root, {})
+    restored = AstroPhotoRuntime.initialize(storage.root, {})
     try:
         assert not list((root / ".staging").iterdir())
         task = restored.direct_imports.status(interrupted["id"])

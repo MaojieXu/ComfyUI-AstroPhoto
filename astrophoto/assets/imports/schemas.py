@@ -9,11 +9,11 @@ from pydantic import (
 
 from ...api.contract import CanonicalId, ExpectedRevision, InputModel, OutputModel
 from ...core.errors import StorageError
+from ...storage.operations import ImportStatusValue
 from ..catalog.schemas import CalibrationState, CaptureFields, ComparisonItem, FrameType, MasterIds, Name, Notes, OpticalSelection
 from ..library.schemas import AssetProperties
 from ..projects.schemas import LogicalPath
 from . import MAX_FILES
-from .receipts import ImportStatusValue
 
 CalibrationType = Literal["bias", "dark", "dark_flat", "flat"]
 

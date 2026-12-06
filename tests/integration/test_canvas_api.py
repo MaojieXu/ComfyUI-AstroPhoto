@@ -12,7 +12,7 @@ from astropy.io import fits
 import numpy as np
 from PIL import Image
 
-from astrophoto.storage.runtime import StorageRuntime
+from astrophoto.app import AstroPhotoRuntime
 from astrophoto.workflow.canvas.routes import canvas_routes
 from extension.siril import previews
 from extension.siril.bundle import SirilBundle
@@ -311,7 +311,7 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
     fits.writeto(source, original, fits.Header({"ROWORDER": "TOP-DOWN"}))
     bundle = SirilBundle()
     runtime = SimpleNamespace(trusted_local=True, processing_bundle=bundle)
-    runtime.storage = StorageRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
+    runtime.storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
     config = {"version": "test", "fingerprint": [1]}
     monkeypatch.setattr(bundle.software, "current", lambda: config)
     monkeypatch.setattr(bundle.previews._memory, "available", lambda *_: nullcontext(None))

@@ -15,7 +15,7 @@ flowchart TB
         lifecycle[存储生命周期<br/>查询、打开及关闭数据目录]
         services[业务服务<br/>素材、设备、项目与存储]
         subgraph nodes[AstroPhoto 节点]
-            commonnodes[通用节点<br/>绘图与科学数据节点]
+            commonnodes[通用节点<br/>科学数据节点]
             processnodes[软件处理节点]
         end
         bundle[处理 Bundle]

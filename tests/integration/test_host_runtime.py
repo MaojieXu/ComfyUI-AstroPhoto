@@ -17,7 +17,6 @@ def test_running_comfyui_status_and_node():
             return json.load(response)
     status = get("astrophoto/v1/status")
     assert status["status"] == "ok"
-    assert status["capabilities"]["drawing_node"]["available"]
-    node = get("object_info/vue-basic")["vue-basic"]
-    assert node["input"]["required"]["custom_vue_component_basic"][0] == "CUSTOM_VUE_COMPONENT_BASIC"
+    assert status["runtime"]["node_registered"]
+    assert "AstroPhotoFileSource" in get("object_info/AstroPhotoFileSource")
     assert node["output"] == ["IMAGE"]

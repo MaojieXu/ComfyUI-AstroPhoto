@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
 import { allCatalogRows, type CalibrationComparison } from './api';
 import { useResource } from '../../shared/useResource';
-import { DetailAccordion } from '../library/components/DetailAccordion';
+import { DetailAccordion } from '../../shared/DetailAccordion';
 import LibraryError from './LibraryError.vue';
 import RetryCalibrationBinding from './RetryCalibrationBinding.vue';
 

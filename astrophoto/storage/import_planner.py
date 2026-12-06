@@ -12,6 +12,7 @@ from threading import Lock
 
 from ..core.errors import StorageError
 from .paths import safe_join_workspace, volume_identity
+from .workspace_state import UNAVAILABLE_OR_MISSING, coded
 
 _NAME_ENCODING = "utf-16-le" if os.name == "nt" else "utf-8"
 _NAME_LIMIT = 510 if os.name == "nt" else 255
@@ -239,9 +240,7 @@ def plan_import(runtime, files, *, parallel=False, workspace_ids=None):
                     devices[volume] = _physical_disks(path, volume)
                 quota = runtime.capacity._location_balance(row.id)["remaining_bytes"]
             except StorageError as exc:
-                if exc.code not in {"WORKSPACE_NOT_FOUND", "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED",
-                                    "WORKSPACE_READ_ONLY", "WORKSPACE_IDENTITY_MISMATCH", "WORKSPACE_PARTIAL",
-                                    "WORKSPACE_ERROR", "STORAGE_BUSY"}:
+                if not coded(exc, UNAVAILABLE_OR_MISSING):
                     raise
                 continue
             except OSError:

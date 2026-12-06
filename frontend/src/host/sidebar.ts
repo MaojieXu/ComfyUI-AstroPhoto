@@ -1,7 +1,7 @@
 import { createApp, type App } from 'vue';
 import type { ComfyApp } from './comfy';
 import type { FrontendBundle } from '../bundles/types';
-import type { EquipmentSession } from '../features/library/pages/EquipmentPage';
+import type { EquipmentSession } from '../features/equipment/pages/EquipmentPage';
 import { Sidebar } from '../features/sidebar/Sidebar';
 import { createFrontendI18n } from '../i18n';
 import { watchLocale } from './locale';

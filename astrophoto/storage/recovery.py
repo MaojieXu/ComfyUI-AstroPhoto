@@ -2,13 +2,18 @@
 
 import logging
 import os
+import stat
 from os import stat_result
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import UUID
+
+from sqlalchemy import select
 
 from ..core.config import sync_directory, write_json_atomically
 from ..core.errors import StorageError
 from ..database.manager import SIDECAR_SUFFIXES, DatabaseManager, require_empty_database_target
+from ..database.models import Asset
 from .config import load_storage_settings
 from .initializer import (
     DATABASE_FILE,
@@ -19,6 +24,7 @@ from .initializer import (
 )
 from .locations import WorkspaceRegistry
 from .paths import checked_path, rename_noreplace
+from .workspace_state import STARTUP_UNAVAILABLE, coded
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +109,7 @@ def _verify_default_workspace(root: Path, registry: WorkspaceRegistry, manifest:
     try:
         registry.require_default_workspace(default_id)
     except StorageError as exc:
-        if exc.code not in {"WORKSPACE_NOT_FOUND", "WORKSPACE_OFFLINE", "WORKSPACE_DISABLED",
-                            "WORKSPACE_IDENTITY_MISMATCH", "WORKSPACE_ERROR"}:
+        if not coded(exc, STARTUP_UNAVAILABLE):
             raise
         raise StorageError(
             "RECOVERY_REQUIRED", "Database backup cannot verify the default workspace",
@@ -155,3 +160,28 @@ def _verify_database_files(target: Path, identity: stat_result, *, details_path:
             != (current.st_dev, current.st_ino, current.st_mtime_ns)):
         raise StorageError("RECOVERY_REQUIRED", "Database directory changed during verification",
                            details={"path": str(details_path)})
+
+
+def pending_deletion_cleanup(runtime):
+    """Count internal deletion markers whose asset is no longer registered."""
+    candidates = set()
+    directory = checked_path(runtime.root / "runtime")
+    if directory.is_dir():
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not entry.name.startswith("catalog-delete-") or not entry.name.endswith(".json"):
+                    continue
+                ident = entry.name[len("catalog-delete-"):-len(".json")]
+                try:
+                    if str(UUID(ident)) != ident:
+                        continue
+                    info = Path(entry.path).lstat()
+                except (ValueError, FileNotFoundError):
+                    continue
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not getattr(info, "st_file_attributes", 0) & 0x400:
+                    candidates.add(ident)
+    if not candidates:
+        return 0
+    with runtime.db.session(transaction="read") as session:
+        existing = set(session.scalars(select(Asset.id).where(Asset.id.in_(candidates))))
+    return len(candidates - existing)

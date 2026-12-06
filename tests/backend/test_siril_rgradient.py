@@ -45,7 +45,7 @@ def test_real_gradient_preview_matches_formal_for_both_row_orders(tmp_path, orde
 
     from astrophoto.assets.fits import inspect_fits
     from astrophoto.core.config import DEFAULT_PREVIEW_LONGEST_EDGE
-    from astrophoto.storage.runtime import StorageRuntime
+    from astrophoto.app import AstroPhotoRuntime
     from extension.siril.bundle import SirilBundle
     from extension.siril.commands import AUTOSTRETCH
     from extension.siril.previews import PreviewJob
@@ -55,7 +55,7 @@ def test_real_gradient_preview_matches_formal_for_both_row_orders(tmp_path, orde
     if not cli:
         pytest.skip('Set ASTROPHOTO_SIRIL_TEST_CLI to Siril 1.4.5')
     bundle = SirilBundle()
-    runtime = StorageRuntime.initialize(tmp_path / 'data', {}, processing_bundle=bundle)
+    runtime = AstroPhotoRuntime.initialize(tmp_path / 'data', {}, processing_bundle=bundle)
     try:
         bundle.software.save(cli)
         source = tmp_path / 'source.fit'

@@ -5,10 +5,10 @@ from uuid import UUID
 
 from pydantic import Field
 
+from ..protocol.annotations import READ, WRITE_IDEMPOTENT
+
 Path = Annotated[str, Field(min_length=1, max_length=240)]
 Revision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-READ = {"readOnlyHint": True, "openWorldHint": False}
-WRITE = {"idempotentHint": True, "openWorldHint": False}
 
 
 def register_workflow_tools(server, api):
@@ -24,44 +24,44 @@ def register_workflow_tools(server, api):
         """Read a saved workflow and its file revision. Use canvas_get for live edits."""
         return await api.action("workflow_get", session_id, path=path)
 
-    @server.tool(annotations=WRITE)
+    @server.tool(annotations=WRITE_IDEMPOTENT)
     async def workflow_new(session_id: UUID, request_id: UUID) -> dict:
         """Open an empty workflow in a new tab; the current draft stays open."""
         return await api.action("workflow_new", session_id, request_id)
 
-    @server.tool(annotations=WRITE)
+    @server.tool(annotations=WRITE_IDEMPOTENT)
     async def workflow_open(session_id: UUID, path: Path, request_id: UUID) -> dict:
         """Open a saved workflow or focus its existing tab and draft."""
         return await api.action("workflow_open", session_id, request_id, path=path)
 
-    @server.tool(annotations=WRITE)
+    @server.tool(annotations=WRITE_IDEMPOTENT)
     async def workflow_save(session_id: UUID, target_id: UUID, expected_revision: UUID, path: Path,
                             request_id: UUID, mode: Literal["save_as"] = "save_as") -> dict:
         """Save a snapshot of the guarded main graph as a new workflow file."""
         return await api.action("workflow_save", session_id, request_id, target_id=str(target_id),
                             expected_revision=str(expected_revision), path=path, mode=mode)
 
-    @server.tool(annotations={**WRITE, "destructiveHint": True})
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
     async def workflow_rename(path: Path, new_path: Path, expected_file_revision: Revision,
                               request_id: UUID, session_id: UUID | None = None) -> dict:
         """Move a closed saved workflow within the library without overwriting a destination."""
         return await api.action("workflow_rename", session_id, request_id, path=path, new_path=new_path,
                             expected_file_revision=expected_file_revision)
 
-    @server.tool(annotations={**WRITE, "destructiveHint": True})
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
     async def workflow_delete(path: Path, expected_file_revision: Revision,
                               request_id: UUID, session_id: UUID | None = None) -> dict:
         """Delete a closed saved workflow only if its file revision still matches."""
         return await api.action("workflow_delete", session_id, request_id, path=path,
                             expected_file_revision=expected_file_revision)
 
-    @server.tool(annotations=WRITE)
+    @server.tool(annotations=WRITE_IDEMPOTENT)
     async def workflow_import(path: Path, workflow: dict, request_id: UUID,
                               session_id: UUID | None = None) -> dict:
         """Store a native ComfyUI graph in a new workflow file."""
         return await api.action("workflow_import", session_id, request_id, path=path, workflow=workflow)
 
-    @server.tool(annotations=WRITE)
+    @server.tool(annotations=WRITE_IDEMPOTENT)
     async def workflow_run(session_id: UUID, target_id: UUID, expected_revision: UUID, request_id: UUID) -> dict:
         """Submit one snapshot of the current main graph. Keep request_id to recover the receipt."""
         return await api.run(session_id, target_id, expected_revision, request_id)
@@ -71,7 +71,7 @@ def register_workflow_tools(server, api):
         """Read a host job by task_id, or recover its submission receipt using request_id."""
         return await api.status(task_id, request_id)
 
-    @server.tool(annotations={**WRITE, "destructiveHint": True})
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
     async def workflow_cancel(task_id: UUID) -> dict:
         """Request cancellation of exactly this ComfyUI job."""
         return await api.cancel(task_id)

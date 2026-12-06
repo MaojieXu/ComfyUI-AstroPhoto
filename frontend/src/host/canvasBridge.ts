@@ -9,7 +9,7 @@ import { runCanvas } from './canvasRun';
 import { workflowAction } from './workflowActions';
 
 export const canvasBridgeStatus = shallowRef<{
-  connected: boolean; workflow?: string; modified?: boolean; scope?: string; editable?: boolean;
+  connected: boolean; workflow?: string; modified?: boolean; scope?: string; editable?: boolean; sessionId?: string; targetId?: string;
 }>({ connected: false });
 
 export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[]) {
@@ -50,7 +50,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
   function updateStatus() {
     const target = current();
     const next = { connected: Boolean(session), workflow: target?.name, modified: target?.modified,
-      scope: target?.scope, editable: target?.editable };
+      scope: target?.scope, editable: target?.editable, sessionId: session || undefined, targetId: target?.identity.target };
     if (JSON.stringify(canvasBridgeStatus.value) !== JSON.stringify(next)) canvasBridgeStatus.value = next;
   }
 

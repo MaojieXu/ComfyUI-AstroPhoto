@@ -8,7 +8,7 @@ Search equipment groups by group or member name, with archive filter, sorting an
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 159 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 14 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-list)
 
@@ -79,7 +79,7 @@ Get an equipment group and its members by unique name.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 177 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 21 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-get)
 
@@ -122,7 +122,7 @@ Inspect equipment group deletion effects before requesting user approval.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 197 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 26 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-deletion-impact)
 
@@ -164,7 +164,7 @@ e.g. filters=[Ha filter, OIII filter]. Each member must have the appropriate typ
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 262 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 31 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-create)
 
@@ -265,7 +265,7 @@ Returns changed and cleared visible fields.
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 277 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 44 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-update)
 
@@ -364,7 +364,7 @@ Archive or restore an equipment group by exact name; archived=true archives, fal
 
 注解：destructiveHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 301 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 57 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-set-archived)
 
@@ -407,7 +407,7 @@ Delete a group after impact inspection and explicit user approval.
 
 注解：destructiveHint=True, idempotentHint=False, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment.py)（第 314 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/equipment_groups.py)（第 62 行）。
 
 [隔离调用与结果核对](examples.md#optical-train-delete)
 
