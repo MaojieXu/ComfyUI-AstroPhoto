@@ -44,4 +44,4 @@
 
 创建者负责释放自己的数据库会话、缓存租约、浏览器挂载和外部进程；运行时关闭停止接收新工作并等待已登记工作。部分初始化失败时由装配者清理已取得资源，清理失败不能覆盖原错误。外部进程终止失败不能证明进程已经退出；具体限制见 [Siril 集成](../integrations/siril.md)。
 
-工程治理总规则见 [AGENTS.md](../../AGENTS.md)，HTTP 边界实现及验证见 [http-develop](../../.agents/skills/http-develop/SKILL.md)，持续实施证据见 [Feature Pipeline](../../.agents/skills/feature-pipeline/SKILL.md)。
+工程治理总规则见 [AGENTS.md](../../AGENTS.md)，HTTP 边界实现及验证见 [http-develop](../../.agents/skills/http-develop/SKILL.md)，持续实施证据见 `feature-lifespan` skill。

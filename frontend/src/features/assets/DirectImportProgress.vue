@@ -8,6 +8,7 @@ import { ApiError, displayError } from '../../api/client';
 import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from './imports/api';
 import type { Workspace } from '../../api/storage';
 import { notifyHost } from '../../host/notify';
+import { errorText } from '../../i18n/errorText';
 import LibraryError from './LibraryError.vue';
 import { matchesFile, saveTicket, transferDirectFiles } from './directTransfer';
 import { clearTaskError, notifyTask, observeTask, reportTaskError } from '../tasks/taskState';
@@ -196,7 +197,7 @@ onMounted(() => void synchronize(!!props.files.length));
       </template>
       <DetailAccordion v-if="!busy && remaining.some(row => row.error)" :title="t('storage.failed')">
         <ul><li v-for="entry in remaining.filter(row => row.error)" :key="entry.id">
-          {{ entry.name }} · {{ t('storage.errors.' + entry.error, entry.error || '') }}
+          {{ entry.name }} · {{ errorText(t, entry.error) }}
         </li></ul>
       </DetailAccordion>
     </template>

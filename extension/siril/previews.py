@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from ._dependencies import config as core_config, errors, fits, locations, manager, paths, storage_config
+from ._dependencies import config as core_config, errors, fits, locations, manager, paths, runlog, storage_config
 from .commands import AUTOSTRETCH, Command
 from .memory_preview import MAX_REUSABLE_DISPLAY_BYTES, MemoryPreviewService, memory_preview_png
 from .processing import (
@@ -65,6 +65,7 @@ class PreviewJob:
     input_factor: int = 1
     display_factor: int | None = None
     display_linked: bool = True
+    display_auto_stretch: bool = True
     queue: bool = False
     execution_candidate: bool = False
 
@@ -191,11 +192,18 @@ class PreviewService:
         self._publish_before(job, key, rendered)
 
     def _run_worker(self, job):
+        started = time.monotonic()
+        runlog.record("preview.job", "started", source="host.siril", run_id=job.id)
         try:
             self._run(job)
         finally:
             with self.lock:
+                state = job.state
                 job.early_png = None
+            runlog.record("preview.job", "finished",
+                          outcome="succeeded" if state == "ready" else "cancelled" if state == "cancelled" else "failed",
+                          error_code=job.result.get("error"), duration_ms=(time.monotonic() - started) * 1000,
+                          source="host.siril", run_id=job.id, stage=state)
             job.displayed.set()
             job.ready.set()
             with self.lock:
@@ -338,7 +346,7 @@ class PreviewService:
 
     def start(self, owner, asset, values, formal=None, *, command=AUTOSTRETCH,
               expected_revision=None, display_only=False, operation=None, queue=False, input_factor=1,
-              display_factor=None, display_linked=True):
+              display_factor=None, display_linked=True, display_auto_stretch=True):
         if operation is None:
             command.values(values, 3)
         managed = command.name == "autostretch" and not formal and not display_only
@@ -380,7 +388,8 @@ class PreviewService:
                     self._discard_candidate(job)
             job = PreviewJob(str(uuid4()), owner, asset, values, formal, display_only, command,
                              expected_revision=expected_revision, operation=operation, input_factor=factor, queue=queue,
-                             display_factor=display_factor, display_linked=display_linked)
+                             display_factor=display_factor, display_linked=display_linked,
+                             display_auto_stretch=display_auto_stretch)
             if managed and not detached:
                 previous = self.current.get(owner)
                 if previous is not None:
@@ -412,7 +421,7 @@ class PreviewService:
     def status(self, job_id):
         with self.lock:
             job = self._job(job_id)
-            return {"job_id": job.id, "state": job.state, **job.result}
+            return {"job_id": job.id, "state": job.state, "cancel_requested": job.stop.is_set(), **job.result}
 
     def wait_status(self, job_id, *, display=False):
         with self.lock:
@@ -426,7 +435,11 @@ class PreviewService:
             if not job.queue_readers:
                 job.superseded = False
                 job.stop.set()
-            return {"job_id": job.id, "state": job.state}
+            result = {"job_id": job.id, "state": job.state, "cancel_requested": job.stop.is_set()}
+        runlog.record("preview.cancel", "finished",
+                      outcome="succeeded" if result["cancel_requested"] else "denied",
+                      source="host.siril", run_id=job_id, stage=result["state"])
+        return result
 
     def read(self, job_id, side, *, validate_only=False):
         with self.lock:
@@ -520,6 +533,19 @@ class PreviewService:
             identity, path = locations.resolve_input(runtime, job.asset)
             if job.operation is not None:
                 self._run_operation(job, path)
+                return
+            if job.display_only:
+                source, _ = fits.inspect_fits(path)
+                png, _ = render_preview_png(path, resize_factor=job.input_factor, linked=job.display_linked,
+                                            auto_stretch=job.display_auto_stretch, checkpoint=job.checkpoint)
+                image = runtime.cache.store("previews", png)
+                width, height = fits.preview_dimensions(source.width, source.height, 0, resize_factor=job.input_factor)
+                with self.lock:
+                    job.checkpoint()
+                    job.images["after"] = image
+                    job.result.update(revision=[str(value) for value in source.revision], width=width, height=height,
+                                      channels=source.channels, input_factor=job.input_factor, after=True)
+                    job.state = "ready"
                 return
             if job.command.name == "autostretch" and not job.formal and not job.display_only:
                 self._run_current(job, path)

@@ -12,7 +12,7 @@
 
 | 操作 | 入参 | 结果、失败与副作用 |
 | --- | --- | --- |
-| `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities` 和简要 `storage` 状态。通知及其读取错误通过授权的存储接口查询。 |
+| `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities`、`compatibility` 和简要 `storage` 状态。`compatibility` 区分 `supported`、`unsupported`、`unverified`、`unavailable`；无法读取版本不等于不兼容。通知及其读取错误通过授权的存储接口查询。 |
 | `GET /mcp` | 无 | 可信本机调用返回 MCP 服务状态、地址、错误、已知连接、已关联的 Agent 登记和未能关联的登记标记，以及按页面和目标区分的最近画布操作者；登记不代表持续在线。 |
 | `POST /mcp/retry` | 空对象 | 可信同源前端重新尝试启动 MCP；正在启动或运行时复用现有服务。 |
 | `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库。前端按状态低频查询，页面隐藏时暂停，重新显示或用户操作时立即刷新。 |
@@ -21,7 +21,8 @@
 | `POST /storage/open` | 空对象 | 可信本机前端发起或复用后台开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage` 查询。 |
 | `POST /storage/recovery/database` | `source_path` | 可信本机前端提交宿主数据库路径；受理返回 202，后台验证并复制，源文件保留。状态通过 `GET /storage` 查询。 |
 | `POST /storage/notices/acknowledge` | `notice_ids` | 确认指定且已发布的通知，忽略未知或待发布 ID。重复确认安全，未指定的新通知保留。 |
-| `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空。 |
+| `POST /diagnostics/export` | `trace_id?`、`operation_id?`、`request_id?`、`run_id?`、`since?`、`until?`、`include_raw_output?`、`raw_acknowledged?` | 仅本机同源浏览器主动调用，返回 zip。默认最近 30 分钟；提供 `operation_id` 且未给 `since` 时从该任务创建时间前 5 分钟开始；最多 1 天，默认脱敏；原始 Siril 输出必须显式选择并确认。无匹配为 `DIAGNOSTICS_NOT_FOUND`，超 25 MiB 为 `DIAGNOSTICS_TOO_LARGE`。 |
+| `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空；`cancel_requested` 表示已请求取消但尚未确认，`cancellable` 表示当前任务是否支持取消，`uncertain` 表示结果可能已提交但无法确认，`created_ns` 为任务创建时间，`receipt.finished_ns` 为终态完成时间。列表返回全部进行中及已结束任务摘要，供任务面板保留到用户清除显示；摘要不因面板清除而删除。 |
 | `POST /storage/init` | 空对象 | 返回 `status`、`data_root`、`created` 和 `checks`。成功时 `checks` 下的 `config`、`database`、`storage` 和 `runtime` 均为 `ready`。只核验活动实例并在确认归属后补齐空子目录。旧开发库返回 `DEV_SCHEMA_RESET_REQUIRED`。 |
 | `PATCH /storage/settings` | `expected_revision`，至少一项 `workspace.default_workspace_id` 或 `cache.max_size_gb` | 返回更新后的设置和 `revision`。配置过期为 `REVISION_CONFLICT`。 |
 | `PUT /storage/location-policy` | `expected_revision`，`order` 为全部位置 ID 各一次，`quotas` 为位置 ID 到字节数或 null 的映射 | `updated:true`。改变自动分配顺序与每位置限额，提交后回读状态。旧配置版本返回冲突。 |
@@ -41,7 +42,7 @@
 | `POST /storage/data-root/preflight` | `target_path` | 返回有效根、候选目标、复制量、可用空间及阻断项。存在活动任务、目标非空或工作区文件异常时拒绝。 |
 | `POST /storage/data-root/move` | `target_path` | 可信同源浏览器在数据目录就绪时发起界面内整库搬迁。受理返回 202，生命周期进入 `relocating`，`relocation` 返回阶段、已处理/总文件数和复制字节；完成后重新打开目标并返回 `ready` 与 `data_root_receipt`。旧目录保留为副本，不自动删除。失败时进入等待重试/用户处理状态，保留错误和当前有效位置；生效位置无法确认时不报告成功。 |
 | `GET /storage/migrations/{id}` | 迁移任务 ID | 返回异步操作状态及回执。未知任务为 `OPERATION_NOT_FOUND`。 |
-| `POST /storage/migrations/{id}/cancel` | 迁移任务 ID | 返回取消请求后的状态。提交切换阶段可能已无法取消。 |
+| `POST /storage/migrations/{id}/cancel` | 迁移任务 ID | 返回取消请求后的状态。提交切换阶段可能已无法取消；调用方必须等到终态 `cancelled` 才能报告取消成功。 |
 | `POST /storage/migrations/{id}/retry` | 迁移任务 ID | 返回重新排队后的操作状态。先查询迁移阶段及清理状态。 |
 | `POST /storage/migrations/{id}/discard-target` | `confirm?:false` | 清理失败迁移的已验证目标文件。首次以空体检查，实际清理使用 `confirm:true`。 |
 
@@ -91,7 +92,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /assets/import/preview` | 最多预检 10000 个文件，返回工作区、容量和错误，可附校准比较。传入设置版本会取得 `preview_id`，后续提交要求至少一个有效来源。 |
 | `POST /assets/import` | 以幂等键提交。带设置版本时须交回预检 ID，手动指定位置与设置版本互斥。设置变更或预检过期返回冲突。成功返回操作 ID 并保留原件。 |
 | `GET /assets/imports/{id}` | 返回异步操作状态和回执。 |
-| `POST /assets/imports/{id}/cancel` | 返回状态及取消标记，已登记成果按回执查询。 |
+| `POST /assets/imports/{id}/cancel` | 返回状态及取消标记，已登记成果按回执查询。`cancel_requested` 不表示已经停止；调用方继续按操作 ID 回查终态。 |
 | `POST /assets/imports/{id}/retry` | 重试符合条件的任务并返回状态。已结束但部分失败的任务使用剩余项重试。 |
 | `GET /assets/{id}/path` | 返回已登记素材在宿主上的当前路径。不可访问时返回错误。 |
 | `POST /library/direct-imports/preview` | 预检浏览器文件清单。先解析清单，再检查活动设置修订、文件冲突和空间。若文件大小格式错误且设置已过期，先返回 422 `INVALID_REQUEST`。清单有效但设置过期时返回 409 `REVISION_CONFLICT`。整个子帧组分配到同一工作区及目录，可附校准比较。 |

@@ -76,7 +76,7 @@ def recover(runtime):
             logger.warning("Cannot finish node result intake cleanup for %s: %s", result_id, exc.code)
 
 
-def collect(runtime, path, *, result_id, expected_fingerprint, checkpoint):
+def collect(runtime, path, *, result_id, expected_fingerprint, checkpoint, provenance=None):
     """Publish one result while its workflow owner holds the source lease."""
     result_id = identifier(result_id)
     with runtime.db.session() as session:
@@ -98,10 +98,12 @@ def collect(runtime, path, *, result_id, expected_fingerprint, checkpoint):
     with runtime.workspaces.lease(workspace_id):
         root = runtime.workspaces.require(workspace_id)
         with runtime.capacity.reserve(root, size) as reservation:
-            _copy_and_register(runtime, root, path, workspace_id, result_id, expected, checkpoint, reservation)
+            _copy_and_register(runtime, root, path, workspace_id, result_id, expected, checkpoint, reservation,
+                               provenance)
 
 
-def _copy_and_register(runtime, root, path, workspace_id, result_id, expected, checkpoint, reservation):
+def _copy_and_register(runtime, root, path, workspace_id, result_id, expected, checkpoint, reservation,
+                       provenance=None):
     data = {"workspace_id": workspace_id, "stage_id": str(uuid4()), "name": path.name}
     stage, target = _paths(root, result_id, data)
     check_destination(target)
@@ -141,9 +143,13 @@ def _copy_and_register(runtime, root, path, workspace_id, result_id, expected, c
             writes.insert_location(session, result_id, workspace_id=workspace_id,
                                    relative_key=_relative_key(result_id, path.name))
             name = f"{path.stem[:80].rstrip()} · {result_id}"
-            writes.register_image_result(session, asset, {
-                "file_kind": "image", "role": "processed", "node_result_id": result_id,
-            }, name=name)
+            attributes = {"file_kind": "image", "role": "processed", "node_result_id": result_id}
+            if provenance:
+                attributes["provenance"] = provenance
+                source_id = provenance.get("source_asset_id")
+                if isinstance(source_id, str) and queries.existing_asset(session, source_id) is not None:
+                    attributes["source_asset_id"] = source_id
+            writes.register_image_result(session, asset, attributes, name=name)
             writes.finish_node_result_intake(session, intent)
         runtime.capacity.committed(reservation, info.st_size)
     except BaseException:

@@ -163,7 +163,6 @@
 .astrophoto-ui .ap-assets-danger {
   color: var(--destructive-foreground, var(--error-text, inherit));
 }
-.astrophoto-ui .ap-assets-notice { padding-inline: 5px; }
 
 /* Adapted from ComfyUI Frontend v1.59.6 Popover and MediaAssetSettingsMenu.
    The portal lives outside the sidebar, so it cannot rely on sidebar-scoped styles. */

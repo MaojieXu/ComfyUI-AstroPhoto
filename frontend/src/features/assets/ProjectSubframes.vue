@@ -11,7 +11,7 @@ import LibraryError from './LibraryError.vue';
 type Frame = { id: string; file_name: string; file_path: string | null; size_bytes: number };
 type Page = { items: Frame[]; total: number; next: string | null };
 const props = defineProps<{ collectionId: string }>();
-const emit = defineEmits<{ count: [count: number] }>();
+const emit = defineEmits<{ count: [count: number]; sourceDrag: [event: DragEvent, id: string]; sourceDragEnd: [] }>();
 const { t } = useI18n();
 const frames = ref<Frame[]>([]);
 const cursor = ref<string | null>(null);
@@ -83,7 +83,8 @@ watch(sentinel, (element, _, cleanup) => {
 <template>
   <ul class="ap-project-subframes">
     <li v-for="frame in frames" :key="frame.id">
-      <button type="button" class="ap-project-frame-name" :title="frame.file_name"
+      <button type="button" class="ap-project-frame-name" :title="frame.file_name" draggable="true"
+              @dragstart.stop="emit('sourceDrag', $event, frame.id)" @dragend.stop="emit('sourceDragEnd')"
               :aria-expanded="selected?.id === frame.id" @click="selected = selected?.id === frame.id ? undefined : frame">
         {{ frame.file_name }}
       </button>

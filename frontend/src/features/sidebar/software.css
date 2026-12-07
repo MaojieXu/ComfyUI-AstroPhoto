@@ -41,3 +41,11 @@
 .ap-software-candidates li { padding-block: 6px; overflow-wrap: anywhere; }
 .ap-software-muted { color: var(--muted-foreground, var(--ap-muted)); }
 .ap-software form label { display: grid; gap: 4px; }
+.astrophoto-ui .ap-compatibility-trigger { min-width: 28px; padding-inline: 4px; }
+.astrophoto-ui .ap-compatibility-icon {
+  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  border: 1px solid currentColor; font: 700 11px/1 Inter, Arial, sans-serif;
+}
+.astrophoto-ui .ap-compatibility-icon[data-state="unsupported"] { color: var(--destructive, #e45b5b); }
+.astrophoto-ui .ap-compatibility-icon[data-state="unverified"] { color: var(--warning, #d59b36); }
+.astrophoto-ui .ap-compatibility { border-top: 0; }

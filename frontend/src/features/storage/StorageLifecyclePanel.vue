@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { bytes } from './format';
+import { formatBytes } from './format';
 import type { StorageLifecycleController } from './useStorageLifecycle';
 
 const { controller } = defineProps<{ controller: StorageLifecycleController }>();
@@ -15,7 +15,7 @@ const { t } = useI18n();
     <progress v-if="lifecycle.relocation.total > 0" :value="lifecycle.relocation.processed" :max="lifecycle.relocation.total"
       :aria-label="t('storage.dataRoot.relocating', { step: lifecycle.relocation.step })" />
     <p>{{ t('storage.dataRoot.progress', { processed: lifecycle.relocation.processed, total: lifecycle.relocation.total,
-      size: bytes(lifecycle.relocation.copy_bytes) }) }}</p>
+      size: formatBytes(lifecycle.relocation.copy_bytes) }) }}</p>
     <p><code>{{ lifecycle.relocation.source }}</code> → <code>{{ lifecycle.relocation.target }}</code></p>
   </div>
   <div v-if="lifecycle?.reset?.step === 'completed'" class="ap-scroll" role="status">

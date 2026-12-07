@@ -1,7 +1,11 @@
 """Observable MCP sessions; only negotiated HTTP session IDs are associated."""
 
+from collections import deque
 from threading import RLock
 from uuid import uuid4
+
+MAX_COMMAND_HISTORY = 4096
+MAX_CANVAS_SESSIONS = 128
 
 from fastmcp import Context
 from fastmcp.server.middleware import Middleware
@@ -15,8 +19,12 @@ class ConnectionRegistry:
         self.unassociated_registration = False
         self._canvas_changes = {}
         self._recorded_commands = set()
+        self._command_sessions = {}
+        self._command_order = deque()
 
     def register(self, role):
+        if not role:
+            return
         with self._lock:
             if role not in self._registrations:
                 self._registrations.append(role)
@@ -34,8 +42,21 @@ class ConnectionRegistry:
             if command in self._recorded_commands:
                 return
             self._recorded_commands.add(command)
+            if sid is not None:
+                self._command_sessions[command] = sid
+            self._command_order.append(command)
+            while len(self._recorded_commands) > MAX_COMMAND_HISTORY:
+                oldest = self._command_order.popleft()
+                self._command_sessions.pop(oldest, None)
+                self._recorded_commands.discard(oldest)
             role = self._sessions.get(sid, {}).get('role') if sid else None
+            # Keep only the most recent target for each canvas session.
+            for key in tuple(self._canvas_changes):
+                if key[0] == session:
+                    del self._canvas_changes[key]
             self._canvas_changes[(session, target)] = role
+            while len(self._canvas_changes) > MAX_CANVAS_SESSIONS:
+                self._canvas_changes.pop(next(iter(self._canvas_changes)))
 
     def canvas_changes(self):
         with self._lock:
@@ -49,6 +70,19 @@ class ConnectionRegistry:
     def closed(self, session_id):
         with self._lock:
             self._sessions.pop(session_id, None)
+            for command in [key for key, sid in self._command_sessions.items() if sid == session_id]:
+                self._command_sessions.pop(command, None)
+                self._recorded_commands.discard(command)
+                try:
+                    self._command_order.remove(command)
+                except ValueError:
+                    pass
+
+    def forget_canvas(self, session_id):
+        with self._lock:
+            for key in tuple(self._canvas_changes):
+                if key[0] == session_id:
+                    del self._canvas_changes[key]
 
     def set_role(self, session_id, role):
         with self._lock:

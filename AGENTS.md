@@ -57,7 +57,7 @@ uv run pytest tests/packaging/test_document_navigation.py  # 检查文档链接�
 
 ## 协作与授权
 
-指定 Feature 的需求、实施、验证、正式审查、归档及经验提取按 [Feature Pipeline](.agents/skills/feature-pipeline/SKILL.md) 进行。过程与证据留在 `.agents/features/`，仅在任务需要时查阅 `.agents/features/archive/`。
+Feature 的生命周期按全局 `feature-lifespan` skill 管理。修改前搜索 `.agents/features/` 中相关记录，包括历史归档；历史记录不自动成为现行设计。
 
 ### 用户可见前端改动
 
@@ -73,7 +73,7 @@ uv run pytest tests/packaging/test_document_navigation.py  # 检查文档链接�
 
 ## 按任务读取
 
-从[文档索引](docs/README.md#按任务加载)选取直接相关的权威页。接入节点读[节点开发](.agents/skills/node-develop/SKILL.md)，涉及宿主接口时读 [ComfyUI 参考](.agents/skills/comfyui/SKILL.md)。
+从[文档索引](docs/README.md#按任务加载)选取直接相关的权威页。新增或修改功能先按[开发入口与标准化检查](docs/development/standardization.md)定位入口、跨边界规则和验收门禁。接入节点读[节点开发](.agents/skills/node-develop/SKILL.md)，涉及 MCP 工具读 [MCP 开发](.agents/skills/mcp-develop/SKILL.md)，涉及宿主接口时读 [ComfyUI 参考](.agents/skills/comfyui/SKILL.md)。
 
 <!-- CODEGRAPH_START -->
 ### CodeGraph

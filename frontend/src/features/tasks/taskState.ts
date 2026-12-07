@@ -3,6 +3,7 @@ import { dismissNotification, notifyHost } from '../../host/notify';
 import { showDetails } from '../../host/dialog';
 import { displayError, isRecord } from '../../api/client';
 import { fetchOperations, isPartialReceipt, mutate, operationPath, type Receipt } from '../../api/storage';
+import { errorText, type Translate } from '../../i18n/errorText';
 
 export const taskReceipts = shallowRef<Receipt[]>([]);
 export const taskPollError = shallowRef('');
@@ -12,18 +13,21 @@ let initialized = false;
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let suspended = false;
-type Translator = (key: string, values?: Record<string, unknown>) => string;
-let translate: Translator | undefined;
+let panelOpen = false;
+let translate: Translate | undefined;
 
 // A task may be observed by both its initiating page and the global panel.
 const notifications = new Set<string>();
 const openNotices = new Map<string, ReturnType<typeof notifyHost>>();
 const retrying = new Set<string>();
 
+export function setTaskPanelOpen(open: boolean) {
+  panelOpen = open;
+}
+
 export function observeTask(id: string) {
   const receipt = taskReceipts.value.find(job => job.operation_id === id);
   if (receipt && translate) reportOutcome(receipt);
-  if (!seen.has(id)) seen.set(id, 'queued');
 }
 
 export function notifyTask(id: string, state: string, kind: 'success' | 'error' | 'warning', title: string, description?: string,
@@ -33,17 +37,19 @@ export function notifyTask(id: string, state: string, kind: 'success' | 'error' 
   if (kind === 'success') {
     dismissNotification(openNotices.get(id));
     openNotices.delete(id);
-    notifyHost(kind, title, { description });
+    notifyHost(kind, title, { description, duration: 4000 });
   } else {
     dismissNotification(openNotices.get(id));
-    openNotices.set(id, notifyHost(kind, title, { description, action, duration: Infinity }));
+    openNotices.set(id, notifyHost(kind, title, {
+      description, action, duration: kind === 'warning' ? 8000 : Infinity,
+    }));
   }
   notifications.add(key);
 }
 
 export function reportTaskError(id: string, code: string, title: string, description?: string) {
   taskLocalErrors.value = { ...taskLocalErrors.value, [id]: code };
-  notifyTask(id, `error:${code}`, 'error', title, description);
+  notifyTask(id, `error:${code}`, 'error', title, description ?? (translate ? errorText(translate, code) : code));
 }
 
 export function clearTaskError(id: string) {
@@ -68,6 +74,10 @@ export function canRetryTask(job: Receipt) {
     (job.kind === 'import' && terminal && typeof job.receipt.retryable === 'number' && job.receipt.retryable > 0));
 }
 
+export function canCancelTask(job: Receipt) {
+  return job.cancellable === true && !job.cancel_requested;
+}
+
 export async function retryTask(job: Receipt, signal?: AbortSignal) {
   if (!canRetryTask(job) || retrying.has(job.operation_id)) return;
   retrying.add(job.operation_id);
@@ -79,7 +89,7 @@ export async function retryTask(job: Receipt, signal?: AbortSignal) {
   } catch (cause) {
     if (!signal?.aborted && translate) {
       const code = displayError(cause).code;
-      notifyTask(job.operation_id, `retry:${code}`, 'error', translate('taskPanel.retryFailed'), code,
+      notifyTask(job.operation_id, `retry:${code}`, 'error', translate('taskPanel.retryFailed'), errorText(translate, code),
         { label: translate('actions.retry'), onClick: () => retryTask(job, signal) });
     }
   } finally {
@@ -91,22 +101,28 @@ function reportOutcome(job: Receipt) {
   if (!translate) return;
   const name = translate(job.kind === 'import' ? 'taskPanel.import' : 'taskPanel.migration');
   const firstError = Array.isArray(job.receipt.errors) ? job.receipt.errors[0] : undefined;
-  const issueDetails = Array.isArray(job.receipt.errors) ? job.receipt.errors.map(item => [item.entry, item.code].filter(Boolean).join(' · ')) : [];
-  const details = (title: string, lines: string[]) => {
+  const issueDetails = Array.isArray(job.receipt.errors)
+    ? job.receipt.errors.map(item => [item.entry, errorText(translate!, item.code)].filter(Boolean).join(' · ')) : [];
+  const details = (title: string, lines: string[], operationId = job.operation_id) => {
     const t = translate!;
-    return { label: t('storageLifecycle.diagnostics'), onClick: () => {
+    return { label: t('taskPanel.details'), onClick: () => {
       const latest = taskReceipts.value.find(row => row.operation_id === job.operation_id) ?? job;
       const close = showDetails(title, lines, canRetryTask(latest) ? { label: t('actions.retry'), run: () => {
         close?.();
         const current = taskReceipts.value.find(row => row.operation_id === job.operation_id);
         if (current) void retryTask(current);
-      } } : undefined);
+      } } : undefined, undefined, { label: t('diagnostics.export'), run: () => {
+        close?.();
+        void import('../diagnostics/open').then(module => module.openDiagnostics({ operationId }));
+      } });
     } };
   };
+  if (job.phase === 'completed' && !job.error) clearTaskError(job.operation_id);
   if (job.error || job.phase === 'failed' || job.receipt.direct_import === true && firstError) {
     const code = job.error?.code || firstError?.code || 'unknown';
     const title = translate('taskPanel.failedTitle', { name });
-    notifyTask(job.operation_id, `error:${code}`, 'error', title, translate('taskPanel.failedHint'), details(title, [code, ...issueDetails]));
+    notifyTask(job.operation_id, `error:${code}`, 'error', title, errorText(translate, code),
+      details(title, [errorText(translate, code), code, ...issueDetails]));
   } else if (hasBindingFailure(job)) {
     notifyTask(job.operation_id, 'partial:binding', 'warning', translate('assetLibrary.bindingFailed'), translate('assetLibrary.bindingFailedHint'));
   } else if (isPartialReceipt(job)) {
@@ -114,15 +130,18 @@ function reportOutcome(job: Receipt) {
     notifyTask(job.operation_id, 'partial', 'warning', title, translate('taskPanel.partialHint'), details(title,
       [translate('taskPanel.partialHint'), ...issueDetails]));
   } else if (job.phase === 'completed') {
+    // Agent imports only notify when the panel was already open and had observed
+    // this task before it reached its terminal state. Reopening never replays it.
+    if (job.origin === 'agent' && (!panelOpen || !seen.has(job.operation_id))) return;
     notifyTask(job.operation_id, 'completed', 'success', translate('taskPanel.completed', { name }));
   }
 }
 
-export function startTaskTracking(t: Translator) {
+export function startTaskTracking(t: Translate) {
   translate = t;
+  if (controller || suspended) return;
   window.addEventListener('pagehide', suspendTaskTracking);
   window.addEventListener('pageshow', resumeTaskTracking);
-  if (controller || suspended) return;
   controller = new AbortController();
   const signal = controller.signal;
 
@@ -145,7 +164,12 @@ export function startTaskTracking(t: Translator) {
         seen.set(job.operation_id, state);
       }
       initialized = true;
-      taskReceipts.value = next;
+      taskReceipts.value = [...next].sort((left, right) => {
+        const leftActive = !['completed', 'failed', 'cancelled'].includes(left.phase);
+        const rightActive = !['completed', 'failed', 'cancelled'].includes(right.phase);
+        if (leftActive !== rightActive) return leftActive ? -1 : 1;
+        return (right.created_ns ?? 0) - (left.created_ns ?? 0);
+      });
       taskPollError.value = '';
     } catch (cause) {
       if (!signal.aborted) taskPollError.value = displayError(cause).code;
@@ -181,6 +205,7 @@ export function stopTaskTracking() {
   openNotices.forEach(dismissNotification);
   openNotices.clear();
   initialized = false;
+  panelOpen = false;
   taskReceipts.value = [];
   taskPollError.value = '';
   taskLocalErrors.value = {};

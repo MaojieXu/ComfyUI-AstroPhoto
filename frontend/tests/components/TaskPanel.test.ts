@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils';
-import { nextTick } from 'vue';
+import { nextTick, ref, shallowRef } from 'vue';
 import { expect, test, vi } from 'vitest';
 import TaskPanel from '../../src/features/tasks/TaskPanel.vue';
 import { clearTaskError, reportTaskError, stopTaskTracking, taskReceipts } from '../../src/features/tasks/taskState';
@@ -13,7 +13,7 @@ test('tracks import and migration across views, restores state and clears only f
   Object.assign(app.extensionManager, { toast: { success, error, warning: vi.fn() } });
   const migration = { operation_id: 'migration-test', kind: 'migration', phase: 'copying',
     error: null, receipt: { processed: 1, total: 3 } };
-  const imported = { operation_id: 'import-test', kind: 'import', phase: 'importing',
+  const imported = { operation_id: 'import-test', kind: 'import', phase: 'paused',
     error: null, receipt: { processed: 2, total: 4, direct_import: true } };
   let operations = [migration, imported];
   app.api.fetchApi.mockImplementation(async (path: string) => {
@@ -27,11 +27,11 @@ test('tracks import and migration across views, restores state and clears only f
   await panel.get('.ap-task-toggle').trigger('click');
   expect(panel.findAll('progress').map(item => item.attributes('value'))).toEqual(['1', '2']);
   expect(panel.findAll('.ap-task-dismiss')).toHaveLength(0);
-  await panel.get('.ap-task-retry').trigger('click');
+  await panel.get('.ap-task-primary').trigger('click');
   expect(panel.emitted('resume')).toEqual([['import-test']]);
   reportTaskError('import-test', 'SOURCE_CHANGED', 'Asset import encountered an error.');
   await nextTick();
-  expect(panel.text()).toContain('SOURCE_CHANGED');
+  expect(panel.text()).toContain('The source file changed during this operation.');
   expect(error).toHaveBeenCalledTimes(1);
   clearTaskError('import-test');
   panel.unmount();
@@ -61,13 +61,13 @@ test('paused direct imports can resume or dismiss and cancelled imports retain f
     await expect.poll(() => panel.findAll('.ap-task-item')).toHaveLength(1);
     await panel.get('.ap-task-toggle').trigger('click');
     expect(panel.text()).toContain('Waiting to resume');
-    expect(panel.get('li').text()).toContain('#2');
-    expect(panel.findAll('.ap-task-dismiss')).toHaveLength(1);
-    await panel.get('.ap-task-retry').trigger('click');
+    expect(panel.get('.ap-task-error').text()).toContain('#2');
+    expect(panel.findAll('.ap-task-dismiss')).toHaveLength(0);
+    await panel.get('.ap-task-primary').trigger('click');
     expect(panel.emitted('resume')).toEqual([['paused-test']]);
     operations = [{ ...operation, phase: 'cancelled' }];
-    await expect.poll(() => panel.findAll('.ap-task-retry'), { timeout: 5000 }).toHaveLength(0);
-    expect(panel.get('li').text()).toContain('#2');
+    await expect.poll(() => panel.findAll('.ap-task-primary'), { timeout: 5000 }).toHaveLength(0);
+    expect(panel.findAll('.ap-task-error').some(item => item.text().includes('#2'))).toBe(true);
     await panel.get('.ap-task-dismiss').trigger('click');
     expect(panel.find('.ap-task-item').exists()).toBe(false);
   } finally {
@@ -141,7 +141,8 @@ test('first poll failure is visible and clears when the empty list loads', async
     await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Unable to update task status. Retrying.');
     expect(panel.findAll('.ap-task-item')).toHaveLength(0);
     available = true;
-    await expect.poll(() => panel.find('.ap-task-panel').exists(), { timeout: 5000 }).toBe(false);
+    await expect.poll(() => panel.text(), { timeout: 5000 }).toContain('No tasks');
+    expect(panel.find('.ap-task-item').exists()).toBe(false);
   } finally {
     panel.unmount();
     stopTaskTracking();
@@ -211,4 +212,78 @@ test('page suspension aborts polling and restores one tracker without stale resp
     stopTaskTracking();
     sessionStorage.clear();
   }
+});
+
+test('shows relocation progress without hiding it behind storage readiness', async () => {
+  sessionStorage.clear();
+  const lifecycle = shallowRef({
+    status: 'relocating', lifecycle_status: 'relocating', step: 'moving', data_root: { path: 'C:/data' },
+    error: null, next_retry_at: null, notices: [],
+    relocation: { source: 'C:/data', target: 'D:/data', step: 'copying', processed: 3, total: 8,
+      copy_bytes: 2048, files: 8 },
+  });
+  const controller = {
+    lifecycle,
+    recoveryBusy: ref(false),
+    phase: shallowRef('relocating'),
+    canReset: shallowRef(false),
+    canRecoverDatabase: shallowRef(false),
+    confirmingReset: shallowRef(false),
+    refresh: vi.fn(),
+    confirmReset: vi.fn(),
+    stop: vi.fn(),
+  };
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [] }));
+  const panel = mount(TaskPanel, { props: { lifecycle: controller as never, enabled: false },
+    attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await panel.get('.ap-task-toggle').trigger('click');
+    expect(panel.text()).toContain('Moving data directory');
+    expect(panel.text()).toContain('3 / 8');
+    expect(panel.find('.ap-task-dismiss').exists()).toBe(false);
+  } finally { panel.unmount(); sessionStorage.clear(); }
+});
+
+test('only offers cancellation that the backend advertises and confirms it', async () => {
+  sessionStorage.clear();
+  const job = { operation_id: 'cancel-test', kind: 'import', phase: 'importing', status: 'running',
+    origin: 'browser', cancellable: true, cancel_requested: false, error: null,
+    receipt: { processed: 1, total: 4 } };
+  const cancel = vi.fn(async () => Response.json({ request_id: 'request-1' }));
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path.endsWith('/storage/operations')) return Response.json({ operations: [job] });
+    if (path.endsWith('/assets/imports/cancel-test/cancel')) return cancel();
+    throw new Error(path);
+  });
+  app.extensionManager.dialog.confirm.mockResolvedValue(true);
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item')).toHaveLength(1);
+    await panel.get('.ap-task-toggle').trigger('click');
+    await panel.get('.ap-task-primary').trigger('click');
+    await expect.poll(() => cancel.mock.calls.length).toBe(1);
+  } finally { panel.unmount(); sessionStorage.clear(); }
+});
+
+test('agent success is only announced after the open panel observed the task change', async () => {
+  sessionStorage.clear();
+  const success = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success, error: vi.fn(), warning: vi.fn() } });
+  const job = { operation_id: 'agent-task', kind: 'import', phase: 'importing', status: 'running',
+    origin: 'agent', cancellable: false, cancel_requested: false, error: null,
+    receipt: { processed: 1, total: 2 } };
+  let operations = [job];
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item')).toHaveLength(1);
+    operations = [{ ...job, phase: 'completed', status: 'completed', receipt: { processed: 2, total: 2 } }];
+    await expect.poll(() => success.mock.calls.length, { timeout: 5000 }).toBe(1);
+    panel.unmount();
+    const reopened = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+    await nextTick();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(success).toHaveBeenCalledTimes(1);
+    reopened.unmount();
+  } finally { stopTaskTracking(); sessionStorage.clear(); }
 });

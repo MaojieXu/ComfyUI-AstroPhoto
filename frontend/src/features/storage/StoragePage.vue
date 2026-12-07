@@ -16,13 +16,12 @@ import { PopoverRoot, PopoverTrigger, TooltipProvider } from 'reka-ui';
 import { ApiError } from '../../api/client';
 import { nativePicker } from './nativePicker';
 import { notifyHost } from '../../host/notify';
-import { notifyTask } from '../tasks/taskState';
 import { browseDirectory, mutate, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
 import DataRootSection from './DataRootSection.vue';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import StorageError from './StorageError.vue';
-import { bytes, capacityBytes } from './format';
+import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 import './storage.css';
 
@@ -119,6 +118,7 @@ const editName = ref('');
 const editLimit = ref('');
 const panelError = ref('');
 const partialSaved = ref(false);
+const savedMessage = ref('');
 const limitReference = computed(() => {
   const row = editing.value;
   if (!row || row.status === 'offline' || row.underlying_status === 'offline' || row.free_bytes == null || row.used_bytes == null || row.reserved_bytes == null) return null;
@@ -139,6 +139,7 @@ function setLocationOpen(open: boolean, workspace: Workspace) {
   if (pending.value) return;
   if (open) {
     if (partialSaved.value) { partialSaved.value = false; props.refresh(); }
+    savedMessage.value = '';
     editing.value = { ...workspace };
     editName.value = workspace.name;
     editLimit.value = workspace.quota_bytes == null ? '' : String(workspace.quota_bytes / 1073741824);
@@ -173,7 +174,7 @@ async function saveLocation() {
     if (!signal.aborted) {
       locationOpen.value = false;
       partialSaved.value = false;
-      notifyHost('success', t('storage.locationSaved'));
+      savedMessage.value = t('storage.locationSaved');
       props.refresh();
     }
   });
@@ -199,8 +200,7 @@ function confirmRemoval() {
         { expected_revision: source.revision, target_workspace_id: target.id }, signal, 'DELETE', null);
       if (!signal.aborted) {
         const message = t('storage.removedLocation', { source: source.name, target: target.name });
-        if (typeof result.operation_id === 'string') notifyTask(result.operation_id, 'completed', 'success', message);
-        else notifyHost('success', message);
+        if (typeof result.operation_id !== 'string') notifyHost('success', message);
       }
     } finally {
       movingFrom.value = '';
@@ -277,6 +277,7 @@ function drop(event: DragEvent, target: Workspace) {
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
   <div v-else class="ap-storage">
     <p v-if="storage.pending_deletion_cleanup" role="status">{{ t('storage.pendingDeletionCleanup', { count: storage.pending_deletion_cleanup }) }}</p>
+    <p v-if="savedMessage" role="status">{{ savedMessage }}</p>
     <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" />
     <StorageError v-if="error" :code="error" :notify="typeof details?.operation_id !== 'string'" />
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
@@ -416,8 +417,8 @@ function drop(event: DragEvent, target: Workspace) {
             <small v-if="workspace.status === 'migrating' && workspace.underlying_status && workspace.underlying_status !== 'online'">
               {{ t('storage.states.' + workspace.underlying_status) }}
             </small>
-            <small :class="{ 'ap-capacity-warning': workspace.status !== 'offline' && workspace.underlying_status !== 'offline' && workspace.free_bytes != null && workspace.free_bytes <= 1073741824 }">{{ workspace.status === 'offline' || workspace.underlying_status === 'offline' || workspace.free_bytes == null ? t('storage.spaceUnavailable') : t('storage.free') + ' ' + bytes(workspace.free_bytes) }}</small>
-            <small v-if="workspace.quota_bytes != null" :class="{ 'ap-capacity-warning': workspace.used_bytes != null && workspace.used_bytes >= workspace.quota_bytes * 0.9 }">{{ t('storage.locationUsage', { used: workspace.used_bytes == null ? t('storage.spaceUnavailable') : bytes(workspace.used_bytes), limit: bytes(workspace.quota_bytes) }) }}</small>
+            <small :class="{ 'ap-capacity-warning': workspace.status !== 'offline' && workspace.underlying_status !== 'offline' && workspace.free_bytes != null && workspace.free_bytes <= 1073741824 }">{{ workspace.status === 'offline' || workspace.underlying_status === 'offline' || workspace.free_bytes == null ? t('storage.spaceUnavailable') : t('storage.free') + ' ' + formatBytes(workspace.free_bytes) }}</small>
+            <small v-if="workspace.quota_bytes != null" :class="{ 'ap-capacity-warning': workspace.used_bytes != null && workspace.used_bytes >= workspace.quota_bytes * 0.9 }">{{ t('storage.locationUsage', { used: workspace.used_bytes == null ? t('storage.spaceUnavailable') : formatBytes(workspace.used_bytes), limit: formatBytes(workspace.quota_bytes) }) }}</small>
             <small v-if="workspace.missing_count">{{ t('storage.missingFiles', { count: workspace.missing_count }) }}</small>
           </p>
           <p v-if="movingFrom === workspace.id" role="status">{{ t('storage.removalPending') }}</p>
@@ -429,7 +430,7 @@ function drop(event: DragEvent, target: Workspace) {
       <div v-for="volume in configuredVolumes" :key="volume.id" class="ap-storage-fields">
         <p>{{ storage.workspaces.filter(workspace => volume.workspace_ids.includes(workspace.id)).map(workspace => workspace.name).join(' · ') }}</p>
         <p>{{ t('storage.quotaBalance', {
-          quota: capacityBytes(volume.quota_bytes), remaining: capacityBytes(volume.remaining_quota_bytes),
+          quota: formatBytes(volume.quota_bytes), remaining: formatBytes(volume.remaining_quota_bytes),
         }) }}</p>
       </div>
     </section>

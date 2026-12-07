@@ -129,8 +129,8 @@
 
 | 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/astrophoto/v1/mcp` | 200 | [routes.status](../../../astrophoto/host/mcp_runtime.py) |  |  |
-| `POST` | `/astrophoto/v1/mcp/retry` | 200 | [routes.retry](../../../astrophoto/host/mcp_runtime.py) |  |  |
+| `GET` | `/astrophoto/v1/mcp` | 200 | [routes.status](../../../astrophoto/host/mcp_runtime.py) | public |  |
+| `POST` | `/astrophoto/v1/mcp/retry` | 200 | [routes.retry](../../../astrophoto/host/mcp_runtime.py) | public |  |
 
 ## Siril Bundle
 
@@ -157,6 +157,7 @@
 | 方法 | 路径 | 成功码 | 处理器与源码 | 访问与正文 | 字段模型 |
 | --- | --- | --- | --- | --- | --- |
 | `GET` | `/astrophoto/v1/status` | 200 | [status_handler](../../../astrophoto/system/routes.py) | public | [响应](#system--schemas--systemstatus--响应) |
+| `POST` | `/astrophoto/v1/diagnostics/export` | 200 | [export_diagnostics](../../../astrophoto/system/routes.py) | storage_open |  |
 
 ## 存储
 
@@ -464,7 +465,7 @@
 
 ### system / schemas / SystemStatus · 响应
 
-`serialization.astrophoto.system.schemas.SystemStatus`。必填 `api_version`、`capabilities`、`data_home`、`extension`、`runtime`、`status`、`storage`、`storage_instance_id`。
+`serialization.astrophoto.system.schemas.SystemStatus`。必填 `api_version`、`capabilities`、`compatibility`、`data_home`、`extension`、`runtime`、`status`、`storage`、`storage_instance_id`。
 
 ### workflow / preview / candidates / PreviewImages · 响应
 

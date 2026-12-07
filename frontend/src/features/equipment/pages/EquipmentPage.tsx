@@ -4,8 +4,8 @@ import { fetchEquipment, kinds, specificationFields, type Device, type DeviceInp
 import { SidebarTabs } from '../../../shared/SidebarTabs';
 import { BackButton } from '../../../shared/BackButton';
 import { EquipmentError } from '../components/equipmentFields';
-import { notifyHost } from '../../../host/notify';
 import { confirmAction } from '../../../host/dialog';
+import { notifyHost } from '../../../host/notify';
 import { useMutation } from '../../../shared/useMutation';
 import { EquipmentDetails } from './EquipmentDetails';
 import { emptyDevice, EquipmentForm } from './EquipmentForm';
@@ -94,8 +94,8 @@ export const EquipmentPage = defineComponent((props: {
   watch(() => page.value.name, focusCurrent, { flush: 'post' });
 
   function changed(message: string) {
-    notifyHost('success', t('equipment.' + message));
-    receipt.value = '';
+    receipt.value = message;
+    if (message === 'deletedReceipt') notifyHost('success', t('equipment.' + message));
     epoch.value += 1;
   }
 

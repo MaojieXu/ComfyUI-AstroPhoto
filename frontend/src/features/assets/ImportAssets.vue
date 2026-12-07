@@ -13,7 +13,8 @@ import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { confirmAction } from '../../host/dialog';
 import { DetailAccordion } from '../../shared/DetailAccordion';
-import { bytes } from '../storage/format';
+import { formatBytes } from '../storage/format';
+import { errorText } from '../../i18n/errorText';
 import LibraryError from './LibraryError.vue';
 import { IssueNotice } from '../../shared/IssueNotice';
 import CaptureFields from './CaptureFields.vue';
@@ -491,16 +492,16 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
       <p v-if="busy" role="status">{{ t('states.loading') }}</p>
       <div v-if="results" role="status">
         <p>{{ t('assetLibrary.previewResult', { passed: results.file_count - results.failed - (results.skipped || 0), failed: results.failed,
-          skipped: results.skipped || 0, size: bytes(results.size_bytes) }) }}</p>
+          skipped: results.skipped || 0, size: formatBytes(results.size_bytes) }) }}</p>
         <p v-if="results.workspace_id">{{ t('assetLibrary.actualLocation', { name: policy?.workspaces.find(row => row.id === results?.workspace_id)?.name || results.workspace_id }) }}</p>
         <ul class="ap-assets-list">
           <li v-for="row in results.workspaces" :key="row.workspace_id">
             {{ policy?.workspaces.find(ws => ws.id === row.workspace_id)?.name || row.workspace_id }} ·
-            {{ t('assetLibrary.plannedFiles', { count: row.file_count, size: bytes(row.size_bytes) }) }}
+            {{ t('assetLibrary.plannedFiles', { count: row.file_count, size: formatBytes(row.size_bytes) }) }}
           </li>
         </ul>
         <ul v-if="results.errors?.length">
-          <li v-for="row in results.errors" :key="row.entry">{{ row.entry }} · {{ t('assetLibrary.errors.' + row.code, row.code) }}</li>
+          <li v-for="row in results.errors" :key="row.entry">{{ row.entry }} · {{ errorText(t, row.code) }}</li>
         </ul>
       </div>
       <LibraryError v-if="error" :error="error" />

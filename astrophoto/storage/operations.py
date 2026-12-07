@@ -40,6 +40,10 @@ def write_operation(session, operation_id, **changes):
     row = session.get(StorageOperation, operation_id)
     if "plan" in changes and (trace_id := row.plan.get("_trace_id")) is not None:
         changes["plan"] = {**changes["plan"], "_trace_id": trace_id}
+    if changes.get("phase") in TERMINAL:
+        receipt = changes.get("receipt")
+        changes["receipt"] = {**(receipt if isinstance(receipt, dict) else row.receipt or {}),
+                              "finished_ns": time_ns()}
     for key, value in changes.items():
         setattr(row, key, value)
 
@@ -48,7 +52,8 @@ class Operations:
     def __init__(self, runtime):
         self.runtime = runtime
         self.db = runtime.db
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="astrophoto-storage")
+        # Bound executing workers independently of the number of queued tasks.
+        self.pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="astrophoto-storage")
         self._scheduler = OperationScheduler(self.pool, lambda operation_id: self.run(operation_id), runtime.closing)
 
     def find(self, kind, key, request):
@@ -64,10 +69,6 @@ class Operations:
 
     def create(self, kind, key, request, plan, *, short_task=False, operation_id=None):
         with self.db.session(transaction="write") as session:
-            if session.scalar(select(func.count()).select_from(StorageOperation).where(
-                StorageOperation.phase.not_in(TERMINAL)
-            )) >= 16:
-                raise StorageError("STORAGE_BUSY")
             if operation_id is not None:
                 task = "IMP-" + operation_id.replace("-", "")[:8].upper()
                 if session.get(StorageOperation, operation_id) is not None or (short_task and session.get(LibraryRecord, task) is not None):
@@ -88,7 +89,8 @@ class Operations:
             session.add(operation)
             if short_task:
                 session.add(LibraryRecord(id=task, kind="catalog_task", data={"operation_id": operation_id}))
-        runlog.record(f"{kind}.queued", "finished", outcome="succeeded", operation_id=operation_id)
+        runlog.record("operation.queued", "finished", outcome="succeeded", operation_id=operation_id,
+                      source="host.storage", stage=kind)
         return operation
 
     def get(self, operation_id, kind=None):
@@ -123,18 +125,28 @@ class Operations:
             receipt["retryable"] = len(self.runtime.imports.retryable(row))
         if row.kind == "migration" and row.phase in {"failed", "cancelled"} and "target_workspace_id" not in row.plan:
             receipt["target_cleanup_available"] = "files" in row.plan
+        cancellable = (row.phase not in TERMINAL and row.phase != "committed"
+                       and not (row.kind == "migration" and row.plan.get("remove_workspace")))
         result = {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
+                  "uncertain": row.error in {"EXPORT_COMMIT_UNCERTAIN", "SIRIL_RESULT_UNCONFIRMED"},
                   "workspace_id": row.plan.get("workspace_id"), "receipt": receipt,
-                  "cancel_requested": row.cancel_requested, "error": {"code": row.error} if row.error else None}
+                  "created_ns": row.created_ns,
+                  "origin": row.request.get("origin", "browser") if isinstance(row.request, dict) else "browser",
+                  "cancel_requested": row.cancel_requested, "cancellable": cancellable,
+                  "error": {"code": row.error} if row.error else None}
         return classify_status(result) if row.kind == "import" else result
 
     def recent(self):
         with self.db.session() as session:
-            rows = session.scalars(select(StorageOperation).order_by(StorageOperation.phase.in_(TERMINAL), StorageOperation.created_ns.desc()).limit(16))
+            active = session.scalars(select(StorageOperation).where(StorageOperation.phase.not_in(TERMINAL))
+                                     .order_by(StorageOperation.created_ns.desc())).all()
+            finished = session.scalars(select(StorageOperation).where(StorageOperation.phase.in_(TERMINAL))
+                                       .order_by(StorageOperation.created_ns.desc()).limit(16)).all()
+            rows = [*active, *finished]
             return [{"operation_id": row.id, "kind": row.kind, "phase": row.phase} for row in rows]
 
     def recent_receipts(self):
-        """Return all active tasks and a bounded set of recent finished tasks."""
+        """Return all active and all finished task receipts for the task panel."""
         direct_phase = LibraryRecord.data["phase"].as_string()
         active_direct = self.runtime.direct_imports.active_job_ids()
         displayed_phase = case(
@@ -152,7 +164,7 @@ class Operations:
             tasks = session.execute(select(sources).where(sources.c.phase.not_in(inactive)).order_by(
                 sources.c.created.desc())).all()
             tasks.extend(session.execute(select(sources).where(sources.c.phase.in_(inactive)).order_by(
-                sources.c.created.desc()).limit(16)).all())
+                sources.c.created.desc())).all())
             results = []
             for task in tasks:
                 if task.kind != "direct_import":
@@ -161,6 +173,8 @@ class Operations:
                 job = session.get(LibraryRecord, task.id).data
                 receipt = {"direct_import": True, "processed": job["copied"],
                            "copied": job["copied"], "total": job["total"]}
+                if isinstance(job.get("finished_ns"), int):
+                    receipt["finished_ns"] = job["finished_ns"]
                 binding_error = job.get("binding_error")
                 if binding_error is not None:
                     if not isinstance(binding_error, dict) or not isinstance(binding_error.get("code"), str):
@@ -182,6 +196,9 @@ class Operations:
                 if job["copied"] < job["total"]:
                     receipt["errors"] = [{"entry": offset + 1, "code": code} for offset, code, _, _ in errors]
                 results.append({"operation_id": task.id, "kind": "import", "phase": task.phase,
+                                "created_ns": job.get("created_ns"), "origin": "browser",
+                                "cancel_requested": bool(job.get("cancel_requested")),
+                                "cancellable": task.phase in {"importing", "paused"} and not job.get("cancel_requested"),
                                 "error": None, "receipt": receipt})
         return results
 
@@ -189,7 +206,11 @@ class Operations:
         with self.db.session() as session:
             write_operation(session, operation_id, **changes)
         if (phase := changes.get("phase")) is not None:
-            runlog.record(f"operation.{phase}", "finished", error_code=changes.get("error"), operation_id=operation_id)
+            runlog.record("operation.transition", "finished",
+                          outcome={"completed": "succeeded", "failed": "failed",
+                                   "cancelled": "cancelled"}.get(phase),
+                          error_code=changes.get("error"), operation_id=operation_id,
+                          source="host.storage", stage=phase)
 
     def cancel(self, operation_id, kind):
         row = self.get(operation_id, kind)

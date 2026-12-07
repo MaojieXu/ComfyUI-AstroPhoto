@@ -191,7 +191,8 @@ class RunLog:
         return {
             "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "source": source,
-            "level": "ERROR" if fields.get("outcome") in {"failed", "rejected"} else "INFO",
+            "level": ("ERROR" if fields.get("outcome") in {"failed", "unconfirmed"} else
+                      "WARNING" if fields.get("outcome") in {"rejected", "denied", "partial"} else "INFO"),
             "event": event, "phase": phase,
             **{key: value for key, value in fields.items() if value is not None},
         }

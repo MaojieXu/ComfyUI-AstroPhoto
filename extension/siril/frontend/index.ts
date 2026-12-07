@@ -10,7 +10,7 @@ export const sirilBundle: FrontendBundle = {
   id: 'siril',
   summary: SirilSummary,
   settings: SirilSettings,
-  messages: { en: { siril: en }, zh: { siril: zh } },
+  messages: { en: { siril: en, errors: en.errors }, zh: { siril: zh, errors: zh.errors } },
   registerNodes: registerSirilNodes,
   nodeAvailability: {
     owns: nodeType => nodeType.startsWith('AstroPhotoSiril'),

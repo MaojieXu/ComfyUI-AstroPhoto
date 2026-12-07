@@ -4,14 +4,14 @@ import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
 import { ApiError, displayError } from '../../../api/client';
 import { useIssueNotice } from '../../../shared/IssueNotice';
+import { errorText } from '../../../i18n/errorText';
 
 export const EquipmentError = defineComponent((props: { error?: unknown; retry?: () => void; transient?: boolean }) => {
-  const { t, te } = useI18n();
+  const { t } = useI18n();
   useIssueNotice(() => {
     if (!props.error) return;
     const current = displayError(props.error);
-    const key = ['equipment.errors.' + current.code, 'errors.' + current.code].find(key => te(key));
-    return { title: t(key ?? 'errors.unknown'), details: [current.code, current.requestId].filter((value): value is string => !!value), retry: props.retry };
+    return { title: errorText(t, current.code), details: [current.code, current.requestId].filter((value): value is string => !!value), retry: props.retry, detailsFirst: true };
   });
   return () => null;
 }, { props: ['error', 'retry', 'transient'] });

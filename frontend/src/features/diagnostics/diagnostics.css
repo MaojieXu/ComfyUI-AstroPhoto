@@ -1,0 +1,11 @@
+.astrophoto-ui .ap-diagnostics-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 8px; }
+.astrophoto-ui .ap-diagnostics-body { display: grid; gap: 12px; min-width: 0; padding: 8px 20px 20px; }
+.astrophoto-ui .ap-diagnostics-scope { display: grid; gap: 6px; margin: 0; padding: 8px; border: 1px solid var(--border, var(--ap-border)); border-radius: 8px; }
+.astrophoto-ui .ap-diagnostics-scope legend { padding-inline: 4px; }
+.astrophoto-ui .ap-diagnostics-scope label { display: flex; align-items: center; gap: 6px; }
+.astrophoto-ui .ap-diagnostics-summary { margin: 0; color: var(--muted-foreground, var(--ap-muted)); }
+.astrophoto-ui .ap-diagnostics-raw { display: flex; align-items: flex-start; gap: 8px; }
+.astrophoto-ui .ap-diagnostics-checkbox { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 1px solid var(--muted-foreground, #aaa); border-radius: 3px; }
+.astrophoto-ui .ap-diagnostics-warning { margin: 0; color: var(--warning, #d59b36); }
+.astrophoto-ui .ap-diagnostics-ok { margin: 0; color: var(--success, #55a95d); }
+.astrophoto-ui .ap-diagnostics-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }

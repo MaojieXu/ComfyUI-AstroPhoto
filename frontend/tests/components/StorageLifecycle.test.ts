@@ -215,7 +215,7 @@ test('a completed rebuild notification expires and is not repeated across panels
     const first = mountLifecycle();
     await vi.advanceTimersByTimeAsync(0);
     await expect.poll(() => success.mock.calls.length).toBe(1);
-    expect(success.mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ duration: 8000 }));
+    expect(success.mock.calls.at(-1)![1]).toEqual(expect.objectContaining({ duration: 4000 }));
     await vi.advanceTimersByTimeAsync(10000);
     expect(success).toHaveBeenCalledTimes(1);
     first.unmount();

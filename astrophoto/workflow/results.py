@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..core.errors import StorageError
-from ..storage.manager import fingerprint, source_stat
+from ..storage.manager import file_hash, fingerprint, source_stat
 
 if TYPE_CHECKING:
     from ..app import AstroPhotoRuntime
@@ -17,14 +17,16 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class FormalResult:
     id: str
+    provenance: dict | None = field(default=None, compare=False, hash=False)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _Publication:
     result: FormalResult
     storage: "AstroPhotoRuntime"
     path: Path
     revision: list[int]
+    provenance: dict | None = None
 
 
 @dataclass(slots=True)
@@ -81,13 +83,15 @@ def _current_prompt() -> _PromptResults:
     return prompt
 
 
-def publish_formal_result(storage: "AstroPhotoRuntime", *, scope: str, version: str, relative_key: str) -> FormalResult:
+def publish_formal_result(storage: "AstroPhotoRuntime", *, scope: str, version: str, relative_key: str,
+                          provenance: dict | None = None) -> FormalResult:
     """Pin a version already validated by its producer until the prompt ends."""
     prompt = _current_prompt()
-    result = FormalResult(str(uuid4()))
+    result = FormalResult(str(uuid4()), provenance)
     with ExitStack() as lease:
         output = lease.enter_context(storage.node_results.lease_version(scope, version, relative_key))
-        prompt.publications[result.id] = _Publication(result, storage, output.path, list(output.fingerprint))
+        prompt.publications[result.id] = _Publication(result, storage, output.path, list(output.fingerprint),
+                                                      provenance)
         prompt.leases.callback(lease.pop_all().close)
     return result
 
@@ -108,6 +112,10 @@ def collect_formal_result(storage: "AstroPhotoRuntime", result: FormalResult, *,
         check_cancelled()
         if fingerprint(source_stat(publication.path)) != publication.revision:
             raise StorageError("SOURCE_CHANGED")
+        provenance = dict(publication.provenance or {})
+        provenance.setdefault("output_sha256", file_hash(publication.path, checkpoint))
+        provenance.setdefault("size_bytes", source_stat(publication.path).st_size)
         return storage.library.collect_node_result(
-            publication.path, result_id=result.id, expected_fingerprint=publication.revision, checkpoint=check_cancelled,
+            publication.path, result_id=result.id, expected_fingerprint=publication.revision,
+            checkpoint=check_cancelled, provenance=provenance,
         )

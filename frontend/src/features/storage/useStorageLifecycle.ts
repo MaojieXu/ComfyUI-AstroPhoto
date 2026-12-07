@@ -14,7 +14,8 @@ import { showDetails, showReactiveDialog } from '../../host/dialog';
 import { buttonVariants } from '@comfyorg/design-system/button.variants';
 import { dismissNotification, notifyHost } from '../../host/notify';
 import { nativePicker } from './nativePicker';
-import { bytes } from './format';
+import { formatBytes } from './format';
+import { errorText as resolveErrorText } from '../../i18n/errorText';
 
 const OPENING_MS = 1000;
 const RETRY_MS = 5000;
@@ -23,6 +24,8 @@ const READY_MS = 10000;
 let notifiedFailure = '';
 let failureToast: ToastId | undefined;
 let notifiedReset = '';
+let wasRelocating = false;
+let relocationFailed = false;
 let resetProgress: ToastId | undefined;
 let resetSuccess: ToastId | undefined;
 let noticesToast: ToastId | undefined;
@@ -83,10 +86,29 @@ export function useStorageLifecycle() {
   }
 
   function errorText(code: string) {
-    return t('storage.errors.' + code, t('errors.' + code, t('errors.unknown')));
+    return resolveErrorText(t, code);
   }
 
   function syncNotifications(state: StorageLifecycle) {
+    if (state.relocation) {
+      wasRelocating = true;
+      if (state.relocation.step === 'failed') {
+        relocationFailed = true;
+        const reason = state.error ? errorText(state.error.code) : t('storage.dataRoot.moveFailed');
+        notifyFailure(t('storage.dataRoot.moveFailed'), reason,
+          [reason, state.error?.code, state.error?.message].filter((line): line is string => Boolean(line)),
+          'relocation-failed', false);
+      } else {
+        relocationFailed = false;
+      }
+    } else if (wasRelocating && state.lifecycle_status === 'ready') {
+      wasRelocating = false;
+      if (!relocationFailed) {
+        clearFailure();
+        notifyHost('success', t('storage.dataRoot.relocated'), { duration: 4000 });
+      }
+      relocationFailed = false;
+    }
     const reset = state.reset;
     if (state.lifecycle_status === 'resetting' && !confirmingReset.value) {
       if (resetSuccess !== undefined) {
@@ -126,7 +148,7 @@ export function useStorageLifecycle() {
         ? 'storageLifecycle.newWorkspace' : 'storageLifecycle.reusedWorkspace', { path: reset.workspace_path }) : undefined;
       const lines = [t('storageLifecycle.backupPath') + ': ' + reset.backup_path];
       if (description) lines.unshift(description);
-      resetSuccess = notifyHost('success', title, { description, duration: 8000,
+      resetSuccess = notifyHost('success', title, { description, duration: 4000,
         action: { label: t('storageLifecycle.diagnostics'), onClick: () => showDetails(title, lines) } });
     }
     const notices = (state.notices ?? []).filter(notice => !shownNotices.has(notice.id));
@@ -295,7 +317,7 @@ export function useStorageLifecycle() {
           h('p', { role: 'status' }, title),
           !finished && h('progress', { class: 'w-full', 'aria-label': title,
             ...(measured ? { value: copied, max: total } : {}) }),
-          measured && h('p', `${bytes(copied)} / ${bytes(total)}`),
+          measured && h('p', `${formatBytes(copied)} / ${formatBytes(total)}`),
           h('p', { style: { overflowWrap: 'anywhere' } }, t('storageLifecycle.backupPath') + ': ' + (receipt?.backup_path ?? destination)),
           step === 'failed' && h('p', { role: 'alert' }, submissionError.value ??
             receipt?.error?.message ?? title),

@@ -32,15 +32,14 @@ class _Receipt:
 
 
 def observe(runtime, spec, dispatch):
-    event = f"HTTP {spec.method} {spec.path}"
-
     async def wrapped(request):
         receipt = _Receipt(str(uuid4()))
         trace_id = new_trace_id(request.headers.get("traceparent"))
         started = monotonic()
         outcome = "failed"
         with context(runtime.runlog, trace_id, receipt.request_id):
-            record(event, "started")
+            if not spec.quiet:
+                record("http.request", "started", source="host.api", method=spec.method, route=spec.path)
             try:
                 response = await dispatch(request, receipt)
                 if not response.prepared:
@@ -54,8 +53,14 @@ def observe(runtime, spec, dispatch):
                 outcome = "cancelled"
                 raise
             finally:
-                record(event, "finished", outcome=outcome, error_code=receipt.error,
-                       operation_id=receipt.operation_id, duration_ms=(monotonic() - started) * 1000)
+                elapsed = (monotonic() - started) * 1000
+                keep = not spec.quiet or outcome != "succeeded" or elapsed >= 1000
+                if keep:
+                    record("http.request", "finished", outcome=outcome, error_code=receipt.error,
+                           operation_id=receipt.operation_id, duration_ms=elapsed, source="host.api",
+                           level="WARNING" if spec.quiet and outcome == "succeeded" else None,
+                           method=spec.method, route=spec.path, http_status=getattr(locals().get("response"), "status", None),
+                           threshold_ms=1000 if spec.quiet and outcome == "succeeded" else None)
 
     return wrapped
 

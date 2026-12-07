@@ -1,6 +1,7 @@
 import pytest
 
 from astrophoto_mcp.server import create_server
+from mcp.types import Tool
 
 
 @pytest.fixture(autouse=True)
@@ -12,3 +13,13 @@ def isolated_log_root(monkeypatch, tmp_path):
 def server():
     # No HTTP connection is made while constructing or inspecting this server.
     return create_server("http://127.0.0.1:1")
+
+
+@pytest.fixture
+def business_tools():
+    async def discover(client):
+        categories = (await client.call_tool('list_tool_categories', {})).data['categories']
+        pages = [await client.call_tool('list_category_tools', {'category': c['name']}) for c in categories]
+        return [Tool.model_validate(item) for page in pages for item in page.data['tools']]
+
+    return discover

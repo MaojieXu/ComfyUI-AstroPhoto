@@ -19,7 +19,6 @@ const resources = new Map([
   [extension + 'main.js', ['text/javascript', js]],
   [extension + 'assets/main.css', ['text/css', css]],
   ['/scripts/app.js', ['text/javascript', appSource]],
-  ['/scripts/api.js', ['text/javascript', 'export const api = {};']],
 ]);
 const server = createServer((request, response) => {
   const path = request.url?.startsWith(prefix + '/') && request.url.slice(prefix.length);
@@ -41,7 +40,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}${prefix}/`);
     await page.waitForFunction(() => window.testApp?.extensions.length === 5);
-    assert.deepEqual(await page.evaluate(() => window.testApp.extensions), ['AstroPhoto.ScientificNodes', 'AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril']);
+    assert.deepEqual(await page.evaluate(() => window.testApp.extensions), ['AstroPhoto.ScientificNodes', 'AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril', 'AstroPhoto.NodeErrors']);
     for (const path of resources.keys()) assert.equal(responses.get(prefix + path), 200, path);
     assert(await page.evaluate(() => Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/assets/main.css'))));
     assert.deepEqual(errors, []);

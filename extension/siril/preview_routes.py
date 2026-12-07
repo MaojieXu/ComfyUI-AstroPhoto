@@ -53,7 +53,8 @@ def start_result_preview(bundle, _service, _runtime, _request, body):
     command = command_for("autostretch")
     values = {parameter.name: parameter.default for parameter in command.parameters}
     return bundle.previews.start(preview.owner, preview.image_path, values, command=command, display_only=True,
-                                 input_factor=preview.input_factor)
+                                 input_factor=preview.input_factor, display_auto_stretch=preview.display_auto_stretch,
+                                 display_linked=preview.display_linked)
 
 
 def start_single_image_preview(bundle, _service, _runtime, request, body):

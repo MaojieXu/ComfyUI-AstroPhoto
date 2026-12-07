@@ -130,12 +130,12 @@ def export_image(runtime, software, image_path, output_directory, filename, scop
             paths.rename_noreplace(staging, destination)
         except FileExistsError:
             # An already existing target was never ours to replace.
-            raise errors.StorageError("OBJECT_CONFLICT", f"Export name already exists: {destination}") from None
+            raise errors.StorageError("OBJECT_CONFLICT", "An export with this name already exists.") from None
         except OSError as exc:
             # An operating-system error may occur after the name became visible.
             # The caller must investigate this operation rather than rerun it.
             if destination.exists():
-                raise errors.StorageError("EXPORT_COMMIT_UNCERTAIN", f"Export state uncertain: {destination}; operation {operation_id}") from exc
+                raise errors.StorageError("EXPORT_COMMIT_UNCERTAIN", "The export may have been published; check the destination before retrying.", details={"operation_id": operation_id}) from exc
             raise
         staging = None
         try:
@@ -143,7 +143,7 @@ def export_image(runtime, software, image_path, output_directory, filename, scop
         except OSError as exc:
             # Existence and matching bytes cannot prove the directory entry was
             # durably synced. Expose the committed path; never retry the rename.
-            raise errors.StorageError("EXPORT_COMMIT_UNCERTAIN", f"Export was published but durability is uncertain: {destination}; operation {operation_id}") from exc
+            raise errors.StorageError("EXPORT_COMMIT_UNCERTAIN", "The export was published but its durability is unconfirmed.", details={"operation_id": operation_id}) from exc
         return str(destination)
     finally:
         if staging is not None:

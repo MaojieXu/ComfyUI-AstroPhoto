@@ -16,17 +16,26 @@ from uuid import uuid4
 
 from filelock import FileLock, Timeout
 
+from ..core.error_catalog import spec_for
+from ..core.errors import StorageError
 from ..storage.paths import checked_path
 
 logger = logging.getLogger(__name__)
 _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 _LOG_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active)?$")
+_RAW_FILE = re.compile(r"^[0-9a-f]{32}\.log$")
 _ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
+_SOURCE = re.compile(r"[a-z][a-z0-9_.]{1,63}")
+_ROUTE = re.compile(r"[A-Za-z0-9_./{}:-]{1,160}")
+_LEVELS = {"INFO", "WARNING", "ERROR"}
+_FIELDS = {"method", "route", "http_status", "count", "threshold_ms", "slow",
+           "call_id", "run_id", "node_id", "prompt_id", "stage"}
 _FILE_BYTES = 5 * 1024**2
 _TOTAL_BYTES = 100 * 1024**2
 _KEEP_SECONDS = 7 * 24 * 60 * 60
 
 _writer: ContextVar[RunLog | None] = ContextVar("astrophoto_log_writer", default=None)
+_bound: "RunLog | None" = None
 _trace: ContextVar[str | None] = ContextVar("astrophoto_trace_id", default=None)
 _request: ContextVar[str | None] = ContextVar("astrophoto_request_id", default=None)
 
@@ -65,11 +74,24 @@ def operation_context(original_trace_id: str | None):
             _trace.reset(token)
 
 
-def record(event, phase, *, outcome=None, error_code=None, operation_id=None, duration_ms=None):
-    writer = _writer.get()
+def bind(writer: "RunLog | None") -> None:
+    global _bound
+    _bound = writer
+
+
+def store_diagnostic(run_id: str, text: str) -> None:
+    writer = _writer.get() or _bound
+    if writer is not None:
+        writer.store_diagnostic(run_id, text)
+
+
+def record(event, phase, *, outcome=None, error_code=None, operation_id=None, duration_ms=None,
+           source=None, level=None, **fields):
+    writer = _writer.get() or _bound
     if writer is not None:
         writer.record(event, phase, outcome=outcome, error_code=error_code, operation_id=operation_id,
-                      duration_ms=duration_ms, trace_id=_trace.get(), request_id=_request.get())
+                      duration_ms=duration_ms, trace_id=_trace.get(), request_id=_request.get(),
+                      source=source, level=level, **fields)
 
 
 class RunLog:
@@ -82,6 +104,11 @@ class RunLog:
         self._lost = 0
         self._warning_at = float("-inf")
 
+    @property
+    def root(self) -> Path | None:
+        with self._lock:
+            return self._root
+
     def attach(self, root: Path) -> None:
         """Drain into the active Data Root, switching files when it moves."""
         with self._lock:
@@ -90,15 +117,36 @@ class RunLog:
                 thread = Thread(target=self._drain, name="AstroPhoto run log", daemon=True)
                 thread.start()
                 self._worker = thread
+        bind(self)
+
+    def store_diagnostic(self, run_id: str, text: str) -> None:
+        """Persist raw external output for an explicit diagnostics export."""
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id or "") or not text:
+            return
+        with self._lock:
+            root = self._root
+        if root is None:
+            return
+        try:
+            directory = checked_path(root / "runtime/logs/siril")
+            directory.mkdir(parents=True, exist_ok=True)
+            path = checked_path(directory / f"{run_id}.log")
+            path.write_text(text, encoding="utf-8", errors="replace")
+        except (OSError, StorageError):
+            self._warn("AstroPhoto could not persist Siril diagnostics (%s)", run_id)
 
     def record(self, event, phase, *, outcome=None, error_code=None, operation_id=None, duration_ms=None,
-               trace_id=None, request_id=None):
+               trace_id=None, request_id=None, source=None, level=None, **fields):
         if self._stopping.is_set():
             return
-        level = "WARNING" if outcome in {"failed", "denied"} else "INFO"
+        if level is None:
+            level = spec_for(error_code).level if error_code else (
+                "WARNING" if outcome in {"failed", "denied", "partial"} else "INFO")
+        if level not in _LEVELS:
+            level = "INFO"
         entry = {
             "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "source": "host",
+            "source": source if isinstance(source, str) and _SOURCE.fullmatch(source) else "host",
             "level": level,
             "event": event,
             "phase": phase,
@@ -111,6 +159,17 @@ class RunLog:
                 entry[field] = value
         if duration_ms is not None:
             entry["duration_ms"] = round(duration_ms, 2)
+        for field, value in fields.items():
+            if field not in _FIELDS:
+                continue
+            if field == "route" and isinstance(value, str) and _ROUTE.fullmatch(value):
+                entry[field] = value
+            elif isinstance(value, str) and _ID.fullmatch(value):
+                entry[field] = value
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                entry[field] = value
+            elif isinstance(value, bool):
+                entry[field] = value
         try:
             self._entries.put_nowait(entry)
         except Full:
@@ -176,6 +235,8 @@ class RunLog:
             worker = self._worker
         if worker is not None:
             worker.join()
+        if _bound is self:
+            bind(None)
 
 
 class _LogFiles:
@@ -216,12 +277,26 @@ class _LogFiles:
         cutoff = time() - _KEEP_SECONDS
         closed = []
         used = 0
-        for name in ("host", "mcp"):
+        for name in ("host", "mcp", "siril"):
             directory = self.root / name
             if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
                 continue
             for candidate in directory.iterdir():
-                if not _LOG_FILE.fullmatch(candidate.name) or candidate.is_symlink() or candidate.is_junction():
+                if candidate.is_symlink() or candidate.is_junction():
+                    continue
+                if name == "siril":
+                    if not _RAW_FILE.fullmatch(candidate.name):
+                        continue
+                    info = candidate.stat()
+                    if not candidate.is_file() or info.st_nlink != 1:
+                        continue
+                    if info.st_mtime < cutoff:
+                        candidate.unlink()
+                        continue
+                    closed.append((info.st_mtime, info.st_size, candidate))
+                    used += info.st_size
+                    continue
+                if not _LOG_FILE.fullmatch(candidate.name):
                     continue
                 info = candidate.stat()
                 if not candidate.is_file() or info.st_nlink != 1:

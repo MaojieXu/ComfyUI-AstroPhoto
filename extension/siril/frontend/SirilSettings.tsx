@@ -15,6 +15,7 @@ import { useIssueNotice } from '../../../frontend/src/shared/IssueNotice';
 import { nativePicker } from '../../../frontend/src/features/storage/nativePicker';
 import { useResource } from '../../../frontend/src/shared/useResource';
 import { DetailAccordion } from '../../../frontend/src/shared/DetailAccordion';
+import { errorText } from '../../../frontend/src/i18n/errorText';
 
 type SummaryProps = { onOpen: () => void };
 
@@ -22,10 +23,10 @@ export const SirilSummary = defineComponent(
     (props: SummaryProps) => {
         const { t } = useI18n();
         const { resource } = useResource(getSiril, true);
-        useIssueNotice(() => resource.value.state === 'error' ? { title: t('siril.states.' + resource.value.error.code, t('errors.unknown')) } : undefined);
+        useIssueNotice(() => resource.value.state === 'error' ? { title: errorText(t, resource.value.error.code) } : undefined);
         const status = shallowRef<SoftwareStatus>();
         const error = ref<string>();
-        useIssueNotice(() => error.value ? { title: t('siril.states.' + error.value, t('errors.unknown')) } : undefined);
+        useIssueNotice(() => error.value ? { title: errorText(t, error.value) } : undefined);
         let running: AbortController | undefined;
         const busy = ref(false);
         onUnmounted(() => running?.abort());
@@ -76,15 +77,12 @@ export const SirilSummary = defineComponent(
                                         }
                                     />
                                     {!current
-                                        ? t(
-                                              resource.value.state === 'error'
-                                                  ? 'siril.states.' + resource.value.error.code
-                                                  : 'states.loading',
-                                              t('errors.unknown'),
-                                          )
+                                        ? resource.value.state === 'error'
+                                              ? errorText(t, resource.value.error.code)
+                                              : t('states.loading')
                                         : current.state === 'ready'
                                           ? t('software.ready')
-                                          : t('siril.states.' + current.state, current.state)}
+                                          : current.state ? errorText(t, current.state) : t('states.unknown')}
                                 </small>
                             </span>
                         </button>
@@ -112,7 +110,7 @@ export const SirilSummary = defineComponent(
 export const SirilSettings = defineComponent(() => {
     const { t, locale } = useI18n();
     const { resource, refresh } = useResource(getSiril, true);
-    useIssueNotice(() => resource.value.state === 'error' ? { title: t('siril.states.' + resource.value.error.code, t('errors.unknown')) } : undefined);
+    useIssueNotice(() => resource.value.state === 'error' ? { title: errorText(t, resource.value.error.code) } : undefined);
     const saved = shallowRef<SoftwareStatus>();
     const editing = ref(false);
     const manual = ref(false);
@@ -124,7 +122,7 @@ export const SirilSettings = defineComponent(() => {
     const error = shallowRef<{ code: string; detected?: string }>();
     let running: AbortController | undefined;
     onUnmounted(() => running?.abort());
-    const stateText = (state: string) => t('siril.states.' + state, state);
+    const stateText = (state: string) => state === 'ready' ? t('siril.states.ready') : errorText(t, state);
     useIssueNotice(() => error.value ? { title: stateText(error.value.code), details: error.value.detected ? [t('siril.version') + ' ' + error.value.detected] : undefined } : undefined);
     useIssueNotice(() => pickerMessage.value ? { kind: 'warning', title: pickerMessage.value } : undefined);
     async function perform(kind: 'detect' | 'save' | 'picker' | 'clear', action: (signal: AbortSignal) => Promise<void>) {
@@ -173,7 +171,7 @@ export const SirilSettings = defineComponent(() => {
             <section class="ap-software-section">
                 <p class="ap-software-status" role="status">
                     <span class="ap-software-dot" data-ready={status?.state === 'ready'} />
-                    {status ? stateText(status.state === 'ready' && !status.enabled ? 'SIRIL_DISABLED' : status.state) : t(resource.value.state === 'error' ? 'siril.states.' + resource.value.error.code : 'states.loading', t('errors.unknown'))}
+                    {status ? stateText(status.state === 'ready' && !status.enabled ? 'SIRIL_DISABLED' : status.state) : resource.value.state === 'error' ? errorText(t, resource.value.error.code) : t('states.loading')}
                 </p>
             </section>
             <section class="ap-software-section ap-siril-connect">

@@ -89,7 +89,10 @@ def run_cli(path, args, directory, checkpoint, *, timeout=None, log_directory=No
             except OSError as exc:
                 raise errors.StorageError("SIRIL_EXECUTABLE_INVALID") from exc
             if returncode not in accepted_returncodes:
-                raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril exited with code {returncode}")
+                log.seek(0)
+                output = log.read().decode("utf-8", errors="replace")
+                raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril exited with code {returncode}",
+                                          details={"log_tail": output[-3000:]})
             log.seek(0)
             return log.read().decode("utf-8", errors="replace")
         try:
@@ -121,6 +124,9 @@ def run_cli(path, args, directory, checkpoint, *, timeout=None, log_directory=No
         else:
             process.wait()
         if process.returncode not in accepted_returncodes:
-            raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril exited with code {process.returncode}")
+            log.seek(0)
+            output = log.read().decode("utf-8", errors="replace")
+            raise errors.StorageError("SIRIL_RUN_FAILED", f"Siril exited with code {process.returncode}",
+                                      details={"log_tail": output[-3000:]})
         log.seek(0)
         return log.read().decode("utf-8", errors="replace")

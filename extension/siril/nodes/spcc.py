@@ -120,7 +120,7 @@ def calibrate(runtime, software, image_path, scope_id, interrupted, values, cata
                     f"set {quote(catalog_setting)}", f"load {quote(source.as_posix())}", command, "save result")
         log = run_script(cli, work, work, commands, checkpoint, timeout=3600)
         if LOCAL_FALLBACK in log or f"log: {SUCCESS}" not in log:
-            raise errors.StorageError("SIRIL_RUN_FAILED", "SPCC did not complete using the selected catalog. " + log[-2500:])
+            raise errors.StorageError("SIRIL_RUN_FAILED", "SPCC did not complete using the selected catalog.")
         return publish_frame(scope, work, work / "result.fit", checkpoint)
 
 

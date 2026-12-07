@@ -9,9 +9,9 @@ import { ApiError } from '../../api/client';
 import { deleteAsset } from './deleteAsset';
 import { fetchStorage } from '../../api/storage';
 import { app } from '../../host/comfy';
-import { notifyHost } from '../../host/notify';
 import { createCanvasNode } from '../../host/canvas';
 import { attachCanvasDrop } from '../../host/dragDrop';
+import { notifyHost } from '../../host/notify';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';
 import { useResource } from '../../shared/useResource';
 import { SearchField } from '../../shared/SearchField';
@@ -57,15 +57,8 @@ const assetEditor = ref<InstanceType<typeof AssetEditor>>();
 const catalogDetails = ref<InstanceType<typeof CatalogDetails>>();
 const groupDetails = ref<InstanceType<typeof CatalogDetails>>();
 const importEditor = ref<InstanceType<typeof ImportAssets>>();
-const notice = ref('');
 function showNotice(message: string) {
-  if (message === t('assetLibrary.saved') || message === t('assetLibrary.canvasBound')) {
-    notifyHost('success', message);
-    notice.value = '';
-    return;
-  }
-  notifyHost('info', message);
-  notice.value = message;
+  notifyHost('warning', message);
 }
 
 const menu = ref('');
@@ -197,7 +190,7 @@ function removeFrame(asset: Asset) {
       if (!result) return;
       menu.value = '';
       reload();
-      showNotice(t(result.cleanupPending ? 'assetLibrary.deletionCleanupPending' : 'assetLibrary.saved'));
+      if (result.cleanupPending) showNotice(t('assetLibrary.deletionCleanupPending'));
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'REVISION_CONFLICT') reload();
       throw cause;
@@ -255,7 +248,7 @@ const editorTitle = computed(() => {
 const sourceNode = (item: Resource) => 'collectionId' in item ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource';
 const canvas = attachCanvasDrop(
   id => !!drag?.resource && props.active && !form.value && sourceNode(drag.resource) === id,
-  error => { canvasError.value = error; if (!error) showNotice(t('assetLibrary.canvasBound')); },
+  error => { canvasError.value = error; },
   (_id, point) => { if (drag?.resource) bindCanvas(drag.resource, point); },
 );
 onScopeDispose(canvas.dispose);
@@ -273,7 +266,6 @@ function addSource(resource: Resource) {
   menu.value = '';
   try {
     bindCanvas(resource);
-    showNotice(t('assetLibrary.canvasBound'));
   } catch (cause) { canvasError.value = cause; }
 }
 function startDrag(event: DragEvent, resource: Resource) {
@@ -328,7 +320,6 @@ function assetType(asset: Asset) {
     <SidebarTabs v-show="!form" :items="tabs" :active="tab" prefix="ap-asset"
       :label="t('nav.assets')" :title="value => t('assetLibrary.' + value)" :select="selectTab" />
 
-    <p v-if="notice" class="ap-assets-notice" role="status">{{ notice }}</p>
     <LibraryError v-if="canvasError" :error="canvasError" />
 
     <section v-show="!form && tab === 'projects'" id="ap-asset-panel-projects" class="ap-assets-view ap-scroll"

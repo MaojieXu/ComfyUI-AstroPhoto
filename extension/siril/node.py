@@ -5,7 +5,9 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from comfy_api.latest import io
 from comfy_execution.graph_utils import ExecutionBlocker
 
-from ...astrophoto.core.errors import StorageError
+from ._dependencies import errors
+
+StorageError = errors.StorageError
 from ...nodes.scientific import FolderPath, ImagePath, ScientificNode
 
 __all__ = ["FolderPath", "ImagePath", "SirilNode", "StorageError"]

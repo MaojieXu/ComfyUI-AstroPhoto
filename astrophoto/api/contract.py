@@ -110,6 +110,7 @@ class RouteSpec:
     validation_error: Callable[[ValidationError, str], StorageError] | None = None
     single_query_values: bool = False
     invalid_request_status: int = 422
+    quiet: bool = False
 
     def _input(self, model, value, location, context):
         if model is None:

@@ -111,6 +111,8 @@ class ResultPreview(contract.InputModel):
     owner: contract.CanonicalId
     image_path: NonEmptyPath
     input_factor: PreviewFactor = 2
+    display_auto_stretch: StrictBool = True
+    display_linked: StrictBool = True
 
 
 class CommandPreview(contract.InputModel):

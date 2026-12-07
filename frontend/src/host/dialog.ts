@@ -27,7 +27,7 @@ export function showDetails(title: string, lines: string[], action?: DetailActio
                             additional?: DetailAction) {
   const actions = [action, alternate, additional].filter((entry): entry is DetailAction => entry !== undefined);
   const dialog = app.extensionManager.dialog.showExtensionDialog({
-    key: 'astrophoto.diagnostics.' + crypto.randomUUID(),
+    key: 'extension-astrophoto.diagnostics.' + crypto.randomUUID(),
     title,
     component: defineComponent(() => () => h('div', [
       h('ul', { style: { overflowWrap: 'anywhere' } }, lines.map((line, index) => h('li', { key: index }, line))),

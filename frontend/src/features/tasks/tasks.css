@@ -1,6 +1,7 @@
 .astrophoto-ui .ap-task-panel {
   flex: 0 0 auto;
   min-width: 0;
+  container-type: inline-size;
   border-top: 1px solid var(--border, var(--ap-border));
   background: var(--background, var(--ap-bg));
 }
@@ -15,8 +16,10 @@
   border-radius: 0;
 }
 .astrophoto-ui .ap-task-toggle[aria-expanded="false"] .ap-tree-chevron { transform: rotate(-90deg); }
-.astrophoto-ui .ap-task-summary { margin-inline-start: auto; color: var(--muted-foreground, var(--ap-muted)); }
-.astrophoto-ui .ap-task-list { max-height: min(40vh, 320px); overflow-y: auto; padding: 0 12px 10px; }
+.astrophoto-ui .ap-task-summary { margin-inline-start: auto; color: var(--muted-foreground, var(--ap-muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astrophoto-ui .ap-task-list { max-height: min(42vh, 360px); overflow-y: auto; padding: 0 12px 10px; }
+.astrophoto-ui .ap-task-list-actions { display: flex; justify-content: flex-end; padding-top: 2px; }
+.astrophoto-ui .ap-task-empty { color: var(--muted-foreground, var(--ap-muted)); }
 .astrophoto-ui .ap-task-item {
   display: grid;
   gap: 4px;
@@ -24,7 +27,8 @@
   border-top: 1px solid var(--border, var(--ap-border));
   overflow-wrap: anywhere;
 }
-.astrophoto-ui .ap-task-row { display: flex; align-items: center; gap: 8px; }
+.astrophoto-ui .ap-task-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.astrophoto-ui .ap-task-row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .astrophoto-ui .ap-task-dismiss { margin-inline-start: auto; }
 .astrophoto-ui .ap-task-item progress {
   appearance: none;
@@ -38,5 +42,16 @@
 .astrophoto-ui .ap-task-item progress::-webkit-progress-bar { background: transparent; }
 .astrophoto-ui .ap-task-item progress::-webkit-progress-value { background: var(--primary, var(--ap-fg)); }
 .astrophoto-ui .ap-task-item progress::-moz-progress-bar { background: var(--primary, var(--ap-fg)); }
+.astrophoto-ui .ap-task-muted { color: var(--muted-foreground, var(--ap-muted)); }
 .astrophoto-ui .ap-task-error { color: var(--destructive, #f07178); }
-.astrophoto-ui .ap-task-retry { width: fit-content; }
+.astrophoto-ui .ap-task-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.astrophoto-ui .ap-task-primary, .astrophoto-ui .ap-task-more { width: fit-content; }
+.astrophoto-ui .ap-task-more { margin-inline-start: auto; }
+.astrophoto-ui .ap-task-more-panel { z-index: 1000; min-width: 160px; padding: 4px; border: 1px solid var(--border, #555); border-radius: 8px;
+  background: var(--background, #171717); color: var(--foreground, #eee); box-shadow: 0 4px 12px rgb(0 0 0 / 25%); }
+.astrophoto-ui .ap-task-more-list { display: grid; }
+.astrophoto-ui .ap-task-more-list button { justify-content: flex-start; }
+@container (max-width: 260px) {
+  .astrophoto-ui .ap-task-toggle { padding-inline: 10px; }
+  .astrophoto-ui .ap-task-list { padding-inline: 8px; }
+}

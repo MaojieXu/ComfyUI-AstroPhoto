@@ -11,6 +11,7 @@ from contextlib import nullcontext
 
 from aiohttp import web
 
+from ..api.contract import RouteSpec
 from ..api.security import direct_local_request
 
 logger = logging.getLogger(__name__)
@@ -165,5 +166,10 @@ def routes(runtime):
             return web.json_response({"error": "UNAUTHORIZED"}, status=403)
         return web.json_response(await runtime.mcp.start(), headers={"Cache-Control": "no-store"})
 
-    return [("GET", "/mcp", status, 200), ("POST", "/mcp/retry", retry, 200)]
+    return [
+        RouteSpec("GET", "/mcp", status, 200, group="mcp", auth="public", native=True,
+                  requires_storage=False, quiet=True),
+        RouteSpec("POST", "/mcp/retry", retry, 200, group="mcp", auth="public", native=True,
+                  requires_storage=False),
+    ]
 

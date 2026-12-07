@@ -33,3 +33,8 @@
   background: #181b22d9;
   pointer-events: none;
 }
+.ap-node-preview { container-type: inline-size; min-width: 0; }
+@container (max-width: 340px) {
+  .ap-node-cancel-text { display: none; }
+  .ap-node-cancel { min-width: 32px; padding-inline: 6px; }
+}

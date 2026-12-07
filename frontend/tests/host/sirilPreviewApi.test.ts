@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { renderCandidate } from '../../../extension/siril/frontend/api';
+import { cancelPreview, renderCandidate } from '../../../extension/siril/frontend/api';
 import { app } from '../host';
 
 const job = '00000000-0000-4000-8000-000000000001';
@@ -104,4 +104,13 @@ test('an early display is shown before the FITS receipt and its images are reuse
     new AbortController().signal, 2, undefined, false, undefined, show);
   expect(result).toMatchObject({ jobId: job, imagePath: 'C:/result.fit', after: 'blob:after' });
   expect(images.map(path => path.split('/').at(-1))).toEqual(['before', 'after']);
+});
+
+test('cancelPreview reports whether the server accepted the request', async () => {
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    expect(path).toBe('/astrophoto/v1/previews/jobs/' + job + '/cancel');
+    return Response.json({ job_id: job, state: 'running', cancel_requested: true });
+  });
+  const result = await cancelPreview(job, new AbortController().signal);
+  expect(result).toEqual({ state: 'running', cancel_requested: true });
 });

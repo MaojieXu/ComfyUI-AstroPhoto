@@ -64,7 +64,7 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 
 宿主启动后打开 [http://127.0.0.1:8188](http://127.0.0.1:8188)，确认侧栏加载 AstroPhoto。需要独立的工作流、用户目录或测试数据时，使用下文的[本机前端预览](#本机前端预览)。
 
-后台启动日常宿主时，从 AstroPhoto 仓库根目录执行 [启动脚本](../../scripts/start_astrophoto_dev_host.ps1)。脚本将宿主日志写到 `.artifact/host-logs/`，与 `.artifact/.astrophoto/` 数据目录分开。
+后台启动日常宿主时，从 AstroPhoto 仓库根目录执行 [启动脚本](../../scripts/start_astrophoto_dev_host.ps1)。脚本默认不保存宿主控制台输出；需要排查启动问题时，可使用上面的前台命令查看输出。扩展的结构化日志保存在数据根目录中。
 
 ## 安装与日常命令
 

@@ -8,6 +8,7 @@ never supports publishing Siril as a separate package.
 
 if __package__ == "extension.siril":
     from astrophoto.api import contract
+    from astrophoto.system import runlog
     from astrophoto.assets import fits
     from astrophoto.assets.library import locations
     from astrophoto.core import config, errors
@@ -17,6 +18,7 @@ if __package__ == "extension.siril":
     from astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
 else:
     from ...astrophoto.api import contract
+    from ...astrophoto.system import runlog
     from ...astrophoto.assets import fits
     from ...astrophoto.assets.library import locations
     from ...astrophoto.core import config, errors
@@ -28,5 +30,5 @@ else:
 __all__ = [
     "DisplayStretch", "Input", "LocalizedText", "NodeDefinition", "Output", "PreviewConfig",
     "config", "contract", "errors", "fits", "locations", "manager", "paths", "render_preview_png",
-    "storage_config",
+    "runlog", "storage_config",
 ]

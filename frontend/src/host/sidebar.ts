@@ -41,4 +41,11 @@ export function registerSidebar(host: ComfyApp, bundles: readonly FrontendBundle
     },
     destroy,
   });
+  // The sidebar tab exists even while its panel is closed.
+  watchLocale(host, document.documentElement, locale => {
+    const tab = host.extensionManager.getSidebarTabs().find(item => item.id === SIDEBAR_ID);
+    if (!tab) return;
+    tab.title = locale === 'zh' ? '天文' : 'AstroPhoto';
+    tab.tooltip = tab.title;
+  });
 }

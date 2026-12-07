@@ -1,5 +1,6 @@
 """Siril business node for autostretch."""
 
+from datetime import UTC, datetime
 from sys import float_info
 
 from ..commands import AUTOSTRETCH, Parameter
@@ -44,18 +45,46 @@ def execute(cls, image_path, astrophoto_result_scope="", **values):
     from comfy.model_management import throw_exception_if_processing_interrupted
     from comfy_api.latest import io
 
+    from ....astrophoto.assets.library import locations
+    from ....astrophoto.core.errors import StorageError
+    from ....astrophoto.storage import manager
     from ....astrophoto.workflow.results import publish_formal_result
 
     owner = cls.result_scope(astrophoto_result_scope)
     values = {**{parameter.name: parameter.default for parameter in PARAMETERS}, **values}
     storage = cls.storage()
+    source = {"kind": "external"}
+    try:
+        source_id, source_path = locations.resolve_input(storage, image_path)
+        if source_id != str(source_path):
+            source["asset_id"] = source_id
+            source["kind"] = "asset"
+        source["sha256"] = manager.file_hash(source_path, throw_exception_if_processing_interrupted)
+    except StorageError:
+        pass
+    software = cls.runtime.processing_bundle.software
+    try:
+        siril = software.current()
+        version = {"siril_version": siril.get("version"), "software_verified_at": siril.get("verified_at")}
+    except StorageError:
+        version = {}
+    workflow = cls.hidden.extra_pnginfo.get("workflow") if isinstance(cls.hidden.extra_pnginfo, dict) else None
+    provenance = {
+        "command_id": AUTOSTRETCH.name,
+        "parameters": values,
+        "source": source,
+        **version,
+        "node_id": str(cls.hidden.unique_id),
+        "workflow_id": workflow.get("id") if isinstance(workflow, dict) else None,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
     output, revision, result = cls.runtime.processing_bundle.previews.execute_current(
         owner,
         image_path,
         values,
         throw_exception_if_processing_interrupted,
         publish_formal=lambda scope, version, relative_key: publish_formal_result(
-            storage, scope=scope, version=version, relative_key=relative_key),
+            storage, scope=scope, version=version, relative_key=relative_key, provenance=provenance),
     )
     return io.NodeOutput(str(output), result, ui={"astrophoto_node_result": [revision],
                                                  "astrophoto_paths": [str(output), None]})

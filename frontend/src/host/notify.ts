@@ -6,7 +6,7 @@ export type NotifyKind = 'success' | 'info' | 'warning' | 'error';
 /** Host notification. Callers own business deduplication; the host owns delivery. */
 export function notifyHost(kind: NotifyKind, title: string, options: ToastOptions = {}): ToastId {
   return app.extensionManager.toast[kind](title, {
-    duration: kind === 'error' ? 8000 : 4000,
+    duration: kind === 'success' ? 4000 : kind === 'warning' ? 8000 : kind === 'error' ? Infinity : 4000,
     closable: true,
     ...options,
   });

@@ -8,6 +8,7 @@ import { ApiError, isRecord, requestJson } from '../../api/client';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { confirmAction, showDetails } from '../../host/dialog';
 import { notifyHost } from '../../host/notify';
+import { errorText } from '../../i18n/errorText';
 import LibraryError from './LibraryError.vue';
 import { allCatalogRows } from './api';
 import { fetchEquipmentList, fetchOpticalTrains, type Device, type Train } from '../equipment/api';
@@ -34,7 +35,7 @@ function report(items: Item[]) {
   const title = t('assetLibrary.batchReceipt', { succeeded, failed });
   const details = items.filter(item => item.status === 'failed').map(item =>
     (item.name || props.items.find(row => row.id === item.id)?.name || item.id) + ' · ' +
-    t('assetLibrary.errors.' + item.error?.code, item.error?.code || t('errors.unknown')));
+    errorText(t, item.error?.code));
   notifyHost(failed ? 'warning' : 'success', title, failed ? {
     duration: Infinity,
     action: { label: t('storageLifecycle.diagnostics'), onClick: () => showDetails(title, details) },

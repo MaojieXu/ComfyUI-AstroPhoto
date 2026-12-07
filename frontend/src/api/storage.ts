@@ -21,6 +21,11 @@ export type Storage = {
 };
 export type Receipt = Operation & {
   status?: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+  origin?: 'agent' | 'browser';
+  cancel_requested?: boolean;
+  cancellable?: boolean;
+  uncertain?: boolean;
+  created_ns?: number;
   error: { code: string } | null;
   receipt: Record<string, unknown>;
 };
@@ -109,6 +114,11 @@ export function isPartialReceipt(job: Receipt): boolean {
 }
 
 function validStatus(value: Record<string, unknown>): boolean {
+  if (value.cancellable !== undefined && typeof value.cancellable !== 'boolean') return false;
+  if (value.uncertain !== undefined && typeof value.uncertain !== 'boolean') return false;
+  // Nanosecond timestamps exceed JavaScript's safe integer range; their
+  // approximate numeric value is sufficient for ordering tasks.
+  if (value.created_ns !== undefined && !(typeof value.created_ns === 'number' && Number.isInteger(value.created_ns) && value.created_ns >= 0)) return false;
   if (value.status === undefined) return value.kind !== 'import' ||
     isRecord(value.receipt) && value.receipt.direct_import === true;
   return typeof value.status === 'string' &&
@@ -118,6 +128,8 @@ function validStatus(value: Record<string, unknown>): boolean {
 export async function fetchReceipt(job: Operation, signal: AbortSignal): Promise<Receipt> {
   const data = await requestJson(prefix + operationPath(job), 'GET', undefined, signal);
   if (!isRecord(data) || !validStatus(data) || data.operation_id !== job.operation_id || data.kind !== job.kind ||
+    (data.origin !== undefined && data.origin !== 'agent' && data.origin !== 'browser') ||
+    (data.cancel_requested !== undefined && typeof data.cancel_requested !== 'boolean') ||
     !validReceipt(data.receipt) || (data.error !== null && (!isRecord(data.error) || typeof data.error.code !== 'string' || !data.error.code)) ||
     !operation(data)) throw new ApiError('schema');
   return data as Receipt;

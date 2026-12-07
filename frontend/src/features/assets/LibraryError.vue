@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useIssueNotice } from '../../shared/IssueNotice';
 import { useI18n } from 'vue-i18n';
 import { ApiError, displayError, isRecord } from '../../api/client';
+import { errorText } from '../../i18n/errorText';
 
 const props = withDefaults(defineProps<{ error: unknown; retry?: () => void; notify?: boolean }>(), { notify: true });
 const { t } = useI18n();
@@ -36,10 +37,10 @@ const detail = computed(() => {
   }).filter(Boolean).join(' · ');
 });
 useIssueNotice(() => props.error && props.notify !== false ? {
-  title: t('assetLibrary.errors.' + code.value, t('storage.errors.' + code.value, t('errors.' + code.value, t('errors.unknown')))),
+  title: errorText(t, code.value),
   code: code.value,
   details: [detail.value, ...locations.value.map(entry =>
-    entry.workspace_id + ' · ' + t('storage.errors.' + entry.code, String(entry.code)))].filter(Boolean),
+    entry.workspace_id + ' · ' + errorText(t, String(entry.code)))].filter(Boolean),
   retry: props.retry,
 } : undefined);
 </script>

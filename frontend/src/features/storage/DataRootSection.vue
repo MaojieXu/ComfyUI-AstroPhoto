@@ -9,7 +9,8 @@ import type { Storage } from '../../api/storage';
 import { preflightDataRoot, moveDataRoot, type DataRootPreflight } from '../../api/status';
 import { confirmAction } from '../../host/dialog';
 import { nativePicker } from './nativePicker';
-import { bytes } from './format';
+import { formatBytes } from './format';
+import { useErrorText } from '../../i18n/errorText';
 
 const props = defineProps<{ storage: Storage; onStarted?: () => void }>();
 const { t } = useI18n();
@@ -32,7 +33,7 @@ const entries = computed(() => {
   return Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : [];
 });
 const external = computed(() => plan.value?.external_workspaces ?? []);
-const errorText = (code: string) => t('storage.errors.' + code, t('errors.' + code, t('errors.unknown')));
+const errorText = useErrorText();
 
 useIssueNotice(() => error.value ? {
   title: errorText(error.value.code),
@@ -43,6 +44,7 @@ useIssueNotice(() => error.value ? {
     ...entries.value,
   ],
   retry: target.value.trim() ? check : undefined,
+  detailsFirst: true,
 } : undefined);
 
 watch(target, () => {
@@ -122,7 +124,7 @@ async function start() {
     <p>{{ t('storage.dataRoot.source') }}: <code>{{ storage.data_root.source }}</code></p>
     <p v-if="receipt" role="status">
       {{ t('storage.dataRoot.oldCopy') }}: <code class="ap-storage-path">{{ receipt.source }}</code>
-      · {{ t('storage.dataRoot.oldCopySize', { size: bytes(receipt.copy_bytes) }) }}
+      · {{ t('storage.dataRoot.oldCopySize', { size: formatBytes(receipt.copy_bytes) }) }}
       <br />{{ t('storage.dataRoot.oldCopyHelp') }}
     </p>
     <p v-if="!storage.capabilities.write" role="status">{{ t('storage.dataRoot.readOnly') }}</p>
@@ -147,8 +149,8 @@ async function start() {
       <dl>
         <div><dt>{{ t('storage.dataRoot.sourcePath') }}</dt><dd><code>{{ plan.source }}</code></dd></div>
         <div><dt>{{ t('storage.dataRoot.targetPath') }}</dt><dd><code>{{ plan.target }}</code></dd></div>
-        <div><dt>{{ t('storage.dataRoot.copySize') }}</dt><dd>{{ bytes(plan.copy_bytes) }} · {{ t('storage.dataRoot.fileCount', { count: plan.files }) }}</dd></div>
-        <div><dt>{{ t('storage.dataRoot.freeSpace') }}</dt><dd>{{ bytes(plan.free_bytes) }}</dd></div>
+        <div><dt>{{ t('storage.dataRoot.copySize') }}</dt><dd>{{ formatBytes(plan.copy_bytes) }} · {{ t('storage.dataRoot.fileCount', { count: plan.files }) }}</dd></div>
+        <div><dt>{{ t('storage.dataRoot.freeSpace') }}</dt><dd>{{ formatBytes(plan.free_bytes) }}</dd></div>
       </dl>
       <p>{{ t('storage.dataRoot.managedStays') }}</p>
       <p v-if="external.length">{{ t('storage.dataRoot.externalStays') }}</p>

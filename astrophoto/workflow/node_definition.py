@@ -6,6 +6,8 @@ from functools import cache
 from pathlib import Path
 from typing import Literal, Protocol
 
+from ..core.errors import StorageError
+
 
 @dataclass(frozen=True)
 class LocalizedText:
@@ -143,9 +145,34 @@ class NodeDefinition:
 
             @classmethod
             def execute(cls, *args, **inputs):
+                from time import monotonic
+                from ..system import runlog
+
+                node_id = declaration.node_id
+                started = monotonic()
+                runlog.record("node.execute", "started", source="host.node", node_id=node_id)
                 if declaration.with_node_context:
                     args = (cls, *args)
-                result = declaration.backend(*args, **inputs)
+                try:
+                    result = declaration.backend(*args, **inputs)
+                except BaseException as exc:
+                    runlog.record("node.execute", "finished",
+                                  outcome="cancelled" if type(exc).__name__ == "InterruptProcessingException" else "failed",
+                                  error_code=getattr(exc, "code", None) or type(exc).__name__,
+                                  duration_ms=(monotonic() - started) * 1000,
+                                  source="host.node", node_id=node_id)
+                    if isinstance(exc, StorageError):
+                        message = str(exc)
+                        prefix = f"AstroPhoto/{exc.code}: "
+                        if not message.startswith(prefix):
+                            text = prefix + message
+                            if len(text) > 200:
+                                text = text[:199] + "…"
+                            raise StorageError(exc.code, text, details=exc.details) from exc
+                    raise
+                runlog.record("node.execute", "finished", outcome="succeeded",
+                              duration_ms=(monotonic() - started) * 1000,
+                              source="host.node", node_id=node_id)
                 if isinstance(result, io.NodeOutput):
                     return result
                 output_count = len(declaration.outputs)

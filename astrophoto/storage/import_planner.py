@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from unicodedata import normalize
-from threading import Lock
+from threading import Condition
 
 from ..core.errors import StorageError
 from .paths import safe_join_workspace, volume_identity
@@ -170,24 +170,49 @@ class PhysicalWriters:
     """Admit one import writer per backing device, including across independent jobs."""
 
     def __init__(self):
-        self._lock = Lock()
+        self._condition = Condition()
         self._active = set()
+        self._waiting = []
 
     @contextmanager
-    def claim(self, root):
+    def claim(self, root, *, checkpoint=None):
         try:
             devices = frozenset(_physical_disks(root, volume_identity(root)))
         except OSError:
             devices = frozenset()
-        with self._lock:
-            if any(not devices or not active or active.intersection(devices) for active in self._active):
-                raise StorageError("STORAGE_BUSY")
+        def conflicts(other):
+            return not devices or not other or bool(devices.intersection(other))
+
+        ticket = object()
+        def earlier_waiter():
+            for marker, other in self._waiting:
+                if marker is ticket:
+                    break
+                if conflicts(other):
+                    return True
+            return False
+
+        with self._condition:
+            if checkpoint is None:
+                if any(conflicts(active) for active in self._active) or any(conflicts(item[1]) for item in self._waiting):
+                    raise StorageError("STORAGE_BUSY")
+            else:
+                self._waiting.append((ticket, devices))
+                try:
+                    while any(conflicts(active) for active in self._active) or earlier_waiter():
+                        checkpoint()
+                        self._condition.wait(timeout=0.2)
+                    checkpoint()
+                finally:
+                    self._waiting.remove((ticket, devices))
+                    self._condition.notify_all()
             self._active.add(devices)
         try:
             yield
         finally:
-            with self._lock:
+            with self._condition:
                 self._active.remove(devices)
+                self._condition.notify_all()
 
 
 def _lanes(disks_by_volume):

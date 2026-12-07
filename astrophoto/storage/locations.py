@@ -173,11 +173,25 @@ class WorkspaceRegistry:
         return acquire_bootstrap_lock(self.root)
 
     @contextmanager
-    def lease(self, workspace_id, *, timeout=0):
+    def lease(self, workspace_id, *, timeout=0, checkpoint=None):
         try:
             lock = FileLock(checked_path(self.root / "runtime/locks" / f"workspace-{workspace_id}.lock"), timeout=timeout)
-            with lock:
-                yield
+            if checkpoint is None:
+                with lock:
+                    yield
+            else:
+                while True:
+                    checkpoint()
+                    try:
+                        lock.acquire(timeout=0.2)
+                        break
+                    except Timeout:
+                        continue
+                try:
+                    checkpoint()
+                    yield
+                finally:
+                    lock.release()
         except Timeout as exc:
             raise StorageError("STORAGE_BUSY") from exc
 

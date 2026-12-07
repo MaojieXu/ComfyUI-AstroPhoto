@@ -558,7 +558,8 @@ function dismissPointMenu() {
               </li>
               <li v-if="isCollection(item.row) && expandedCollections.has(item.row.id) && edit?.nodeId !== item.row.id"
                   class="ap-project-branch" data-project-frames :style="{ paddingInlineStart: Math.min(item.depth + 2, 8) * 14 + 'px' }">
-                <ProjectSubframes :collection-id="item.row.resource_id" @count="frameCounts[item.row.id] = $event" />
+                <ProjectSubframes :collection-id="item.row.resource_id" @count="frameCounts[item.row.id] = $event"
+                  @source-drag="(event, id) => emit('sourceDrag', event, id, false)" @source-drag-end="emit('sourceDragEnd')" />
               </li>
               <li v-if="edit?.type === 'create-folder' && edit.projectId === project.id && edit.parentId === item.row.id" class="ap-project-inline" :style="{ paddingInlineStart: Math.min(item.depth + 2, 7) * 14 + 'px' }"><form @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.folderName')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
             </template>

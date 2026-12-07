@@ -8,7 +8,7 @@ import { ApiError, displayError } from '../../api/client';
 import { fetchReceipt, isPartialReceipt, mutate, operationPath, type Operation, type Receipt } from '../../api/storage';
 import { app } from '../../host/comfy';
 import StorageError from './StorageError.vue';
-import { capacityBytes } from './format';
+import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 
 const props = defineProps<{ job: Operation; onTerminal: () => void; onRetryRemaining?: (operationId: string) => void }>();
@@ -107,7 +107,7 @@ function discardTarget() {
           {{ t('storage.' + field) }} {{ totals[field] }}
         </p>
       </template>
-      <p v-if="typeof totals?.completed_bytes === 'number'">{{ t('storage.movedBytes') }} {{ capacityBytes(totals.completed_bytes) }}</p>
+      <p v-if="typeof totals?.completed_bytes === 'number'">{{ t('storage.movedBytes') }} {{ formatBytes(totals.completed_bytes) }}</p>
       <p v-if="typeof totals?.target_path === 'string'" class="ap-storage-path">
         {{ t('storage.migrationTarget') }} {{ totals.target_path }}
       </p>

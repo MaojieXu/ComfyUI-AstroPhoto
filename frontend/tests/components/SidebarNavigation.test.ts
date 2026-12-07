@@ -48,7 +48,7 @@ test('first visit waits for the library to open before loading assets', async ()
     return defaultResponse(path);
   });
   const container = openSidebar();
-  await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp')).toEqual([lifecyclePath, openPath]);
+  await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/status')).toEqual([lifecyclePath, openPath]);
   expect(container.querySelector('#ap-panel-assets')?.textContent).toContain('once the data directory is ready');
   state = 'ready';
   opening.resolve(Response.json(lifecycle('opening'), { status: 202 }));
@@ -247,9 +247,14 @@ test('one Vue sidebar starts on Assets, loads its library, follows host locale a
   expect(tab(a, 'assets').getAttribute('aria-selected')).toBe('true');
 
   settings.set('Comfy.Locale', 'zh-CN');
-  app.ui.settings.dispatchEvent(new Event('Comfy.Locale.change'));
+  app.ui.settings.dispatchEvent(new CustomEvent('Comfy.Locale.change', { detail: { value: 'zh-CN' } }));
   await nextTick();
   expect(a.querySelector('#ap-asset-tab-projects')?.textContent).toBe('项目');
+  expect(tabs[0].title).toBe('天文');
+  app.ui.settings.dispatchEvent(new CustomEvent('Comfy.Locale.change', { detail: { value: 'en' } }));
+  await nextTick();
+  expect(a.querySelector('#ap-asset-tab-projects')?.textContent).toBe('Projects');
+  expect(tabs[0].title).toBe('AstroPhoto');
   tabs[0].render(a);
   expect(a.firstElementChild).toBe(root);
   tabs[0].render(b);
@@ -372,4 +377,48 @@ test('canvas details preview on hover and stay open after a click until outside 
     await page.getByRole('button', { name: 'Outside canvas details' }).click();
     await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).toBeNull();
   } finally { tabs[0].destroy?.(); container.remove(); outside.remove(); }
+});
+
+test('agent details show unknown rather than no action when MCP or canvas is unavailable', async () => {
+  app.api.fetchApi.mockImplementation(async (path: string) => path === '/astrophoto/v1/mcp'
+    ? Response.json({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [],
+      registrations: [], unassociated_registration: false, canvas_changes: [] })
+    : defaultResponse(path));
+  canvasBridgeStatus.value = { connected: false };
+  const container = openSidebar();
+  try {
+    const agent = [...container.querySelectorAll<HTMLButtonElement>('header .ap-status-trigger')]
+      .find(button => button.textContent?.includes('Agent'))!;
+    agent.focus();
+    agent.click();
+    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')?.textContent).toContain('unknown');
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+    canvasBridgeStatus.value = { connected: false };
+  }
+});
+
+test('agent details show the latest successful canvas actor only for the current target', async () => {
+  app.api.fetchApi.mockImplementation(async (path: string) => path === '/astrophoto/v1/mcp'
+    ? Response.json({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,
+      connections: [{ id: 'one', role: 'Codex', state: 'connected', operation: null }], registrations: ['Codex'],
+      unassociated_registration: false,
+      canvas_changes: [{ session_id: 'session', target_id: 'target', role: 'Codex' },
+        { session_id: 'session', target_id: 'old-target', role: 'Old Agent' }] })
+    : defaultResponse(path));
+  canvasBridgeStatus.value = { connected: true, sessionId: 'session', targetId: 'target' };
+  const container = openSidebar();
+  try {
+    const agent = [...container.querySelectorAll<HTMLButtonElement>('header .ap-status-trigger')]
+      .find(button => button.textContent?.includes('Agent'))!;
+    agent.focus();
+    agent.click();
+    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')?.textContent).toContain('Codex');
+    expect(document.querySelector('.ap-canvas-details-panel')?.textContent).not.toContain('Old Agent');
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+    canvasBridgeStatus.value = { connected: false };
+  }
 });

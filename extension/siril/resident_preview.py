@@ -141,10 +141,10 @@ class ResidentPreview:
             except Empty:
                 continue
             if line is None or isinstance(line, Exception):
-                raise errors.StorageError("SIRIL_RUN_FAILED", "\n".join(log)[-3000:])
+                raise errors.StorageError("SIRIL_RUN_FAILED", "Siril reported an error while running this step.")
             if line == f"log: {marker}":
                 checkpoint()
                 return
             log.append(line)
             if FAILED_LINE.search(line):
-                raise errors.StorageError("SIRIL_RUN_FAILED", "\n".join(log)[-3000:])
+                raise errors.StorageError("SIRIL_RUN_FAILED", "Siril reported an error while running this step.")

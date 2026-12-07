@@ -679,7 +679,8 @@ test('subframe group displays shared parameters and read-only frame details', as
   await page.getByRole('button', { name: 'More actions' }).nth(2).click();
   await page.getByRole('menuitem', { name: 'Remove subframe', exact: true }).click();
   await vi.waitFor(() => expect(removed).toHaveBeenCalledWith({ revision: 7, impact_revision: 'frame-impact' }));
-  await expect.element(page.getByText('The asset was deleted, but cleanup is incomplete. Check storage status.')).toBeVisible();
+  await vi.waitFor(() => expect(app.extensionManager.toast.warning).toHaveBeenCalledWith(
+    'The asset was deleted, but cleanup is incomplete. Check storage status.', expect.anything()));
   await button('Back').click();
   await expect.element(groupRow).toBeVisible();
 });
@@ -864,7 +865,7 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   serve((path, request) => {
     if (path === prefix + '/storage') return Response.json(storage(3));
     if (path === prefix + '/storage/operations') return Response.json({ operations: puts.length ? [{
-      operation_id: 'job', kind: 'import', phase: entries.every(entry => entry.status === 'copied') ? 'completed' : 'importing',
+      operation_id: 'job', kind: 'import', phase: entries.every(entry => entry.status === 'copied') ? 'completed' : 'paused',
       error: null, receipt: { direct_import: true, copied: entries.filter(entry => entry.status === 'copied').length, total: 2 },
     }] : [] });
     if (path === direct + '/preview') {
@@ -1868,6 +1869,19 @@ test('project subframe groups expand in place, retry a page, and expose read-onl
   expect(loads).toBe(0);
   await button(group.name).click();
   await expect.element(button(first.file_name)).toBeVisible();
+  const groupTransfer = new DataTransfer();
+  wrapper.find('[data-node-row="project-group"]').element.closest('li')!.dispatchEvent(
+    new DragEvent('dragstart', { bubbles: true, dataTransfer: groupTransfer }));
+  expect(wrapper.emitted('sourceDrag')?.at(-1)?.slice(1)).toEqual(['group-resource', true]);
+  wrapper.find('[data-node-row="project-group"]').element.closest('li')!.dispatchEvent(
+    new DragEvent('dragend', { bubbles: true, dataTransfer: groupTransfer }));
+  const frameTransfer = new DataTransfer();
+  const frameButton = button(first.file_name).elements()[0];
+  expect(frameButton.getAttribute('draggable')).toBe('true');
+  frameButton.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: frameTransfer }));
+  expect(wrapper.emitted('sourceDrag')?.at(-1)?.slice(1)).toEqual([first.id, false]);
+  frameButton.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: frameTransfer }));
+  expect(wrapper.emitted('sourceDragEnd')).toHaveLength(2);
   await vi.waitFor(() => expect(scrollIntoPage).toBeDefined());
   scrollIntoPage?.();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action).toBeTruthy();

@@ -94,7 +94,14 @@ async def socket(request, *, runtime, broker, tuning):
                 result = {"state": "rejected", "error": "INTERNAL_STORAGE_ERROR"}
         broker.finish(session, command_id, result)
 
-    return await broker.bridge.connect(request, on_reply, broker.disconnect, max_message=MAX_WORKFLOW_MESSAGE)
+    def disconnected(session):
+        broker.disconnect(session)
+        mcp = getattr(runtime, "mcp", None)
+        connections = getattr(mcp, "connections", None)
+        if connections is not None:
+            connections.forget_canvas(session)
+
+    return await broker.bridge.connect(request, on_reply, disconnected, max_message=MAX_WORKFLOW_MESSAGE)
 
 
 async def agent(request, *, runtime, broker, tuning, action):

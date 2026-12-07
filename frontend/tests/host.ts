@@ -7,7 +7,7 @@ export class ComponentWidgetImpl {
 }
 export function addWidget(node: any, widget: any) { node.widgets.push(widget) }
 export const settings = new Map<string, unknown>()
-export const tabs: Array<{ id: string; render: (container: HTMLElement) => void; destroy?: () => void }> = []
+export const tabs: Array<{ id: string; title: string; tooltip?: string; render: (container: HTMLElement) => void; destroy?: () => void }> = []
 const apiEvents = new EventTarget()
 export const app = {
   api: { fetchApi: vi.fn(), getSetting: vi.fn(async (id: string) => settings.get(id)),
@@ -25,6 +25,8 @@ export const app = {
       executionIdToCurrentId: (id: string) => id,
     },
     dialog: { confirm: vi.fn(), prompt: vi.fn(), showExtensionDialog: vi.fn() },
+    lastExecutionError: null as null | Record<string, unknown>,
+    lastNodeErrors: null as null | Record<string, unknown>,
     setting: {
       get: vi.fn((id: string) => settings.get(id)),
       set: vi.fn((id: string, value: unknown) => { settings.set(id, value); app.ui.settings.dispatchEvent(new Event(`${id}.change`)) }),

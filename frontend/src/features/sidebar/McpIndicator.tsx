@@ -72,7 +72,8 @@ export const McpIndicator = defineComponent({
       if (!error) return;
       return { title: t('mcp.title') + ' · ' + error.message,
         details: [error.code, error.code === 'PORT_IN_USE' ? t('mcp.portInUse') : '',
-          error.repair_command ? t('mcp.repairHint') + ' ' + error.repair_command : ''].filter(Boolean), retry };
+          error.repair_command ? t('mcp.repairHint') + ' ' + error.repair_command : ''].filter(Boolean), retry,
+        detailsFirst: true };
     });
     useIssueNotice(() => copyError.value ? { title: t('mcp.copyFailed') } : undefined);
     async function retry() {

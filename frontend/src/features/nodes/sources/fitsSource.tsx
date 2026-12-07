@@ -19,7 +19,6 @@ import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import MultiSelect from '@comfyorg/design-system/multi-select/MultiSelect';
 import { ComfySingleSelect } from '../../../shared/ComfySingleSelect';
-import { DetailAccordion } from '../../../shared/DetailAccordion';
 import '../../../styles/fits-source.css';
 
 const isId = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
@@ -38,9 +37,6 @@ const SourcePicker = defineComponent((props: SourceProps) => {
   const selectedName = ref('');
   const missing = ref(false);
   const selectedError = ref(false);
-  const folderFiles = ref<string[]>([]);
-  const folderFilesLoading = ref(false);
-  const folderFilesError = ref(false);
   const stopChanges = subscribeLibraryChanges(() => { retry.value++; });
   onScopeDispose(stopChanges);
   watch([() => props.folder, retry], ([folder], _, cleanup) => {
@@ -54,22 +50,6 @@ const SourcePicker = defineComponent((props: SourceProps) => {
       }).finally(() => { if (!controller.signal.aborted) loading.value = false; });
   }, { immediate: true });
   watch(() => props.source, () => { selectedName.value = ''; path.value = ''; });
-  watch([() => props.folder, () => props.source, retry], ([folder, source], _, cleanup) => {
-    folderFiles.value = [];
-    folderFilesError.value = false;
-    folderFilesLoading.value = false;
-    if (!folder || !source) return;
-    const controller = new AbortController();
-    cleanup(() => controller.abort());
-    folderFilesLoading.value = true;
-    async function load() {
-      if (!isId(source)) return (await browseDirectory(source, true, controller.signal)).files.map(file => file.name);
-      return (await allCollectionAssets(source, controller.signal)).map(file => file.name);
-    }
-    void load().then(names => { if (!controller.signal.aborted) folderFiles.value = names; }, () => {
-      if (!controller.signal.aborted) folderFilesError.value = true;
-    }).finally(() => { if (!controller.signal.aborted) folderFilesLoading.value = false; });
-  }, { immediate: true });
   watch([() => props.source, retry], ([source], _, cleanup) => {
     status.value = '';
     missing.value = false;
@@ -97,7 +77,7 @@ const SourcePicker = defineComponent((props: SourceProps) => {
       });
   }, { immediate: true });
 
-  useIssueNotice(() => loadError.value || selectedError.value || folderFilesError.value
+  useIssueNotice(() => loadError.value || selectedError.value
     ? { title: t('fits.loadFailed'), retry: () => { retry.value++; } } : undefined);
   useIssueNotice(() => status.value ? { title: t(status.value), kind: 'warning' } : undefined);
   useIssueNotice(() => missing.value ? { title: t('fits.removedAsset'), kind: 'warning' } : undefined);
@@ -124,7 +104,7 @@ const SourcePicker = defineComponent((props: SourceProps) => {
         ...choices.value.map(row => ({ value: row.id, label: row.name })),
       ]} />
     {loading.value && <small role="status">{t('fits.loadingAssets')}</small>}
-    {!loading.value && !loadError.value && choices.value.length === 0 &&
+    {!loading.value && !loadError.value && choices.value.length === 0 && (props.folder || !props.source) &&
       <small>{t(props.folder ? 'fits.noGroups' : 'fits.noFiles')}</small>}
     </>}
     <div class="ap-source-path">
@@ -133,14 +113,6 @@ const SourcePicker = defineComponent((props: SourceProps) => {
         title: isId(props.source) ? path.value : props.source, readonly: true }} />}
       <Button class="ap-native-button" variant="secondary" size="md" disabled={picking.value} {...{ type: 'button', onClick: browse }}>{t(props.folder ? 'fits.browseFolder' : 'fits.browseFile')}</Button>
     </div>
-    {props.folder && props.source && <DetailAccordion class="ap-source-files" title={t('fits.folderFiles')}
-      count={!folderFilesLoading.value && !folderFilesError.value ? String(folderFiles.value.length) : undefined}
-      v-slots={{ default: () => <>
-      {folderFilesLoading.value && <small role="status">{t('fits.loadingAssets')}</small>}
-      {!folderFilesLoading.value && !folderFilesError.value && (folderFiles.value.length
-        ? <ul>{folderFiles.value.map((name, index) => <li key={`${index}-${name}`}>{name}</li>)}</ul>
-        : <small>{t('fits.emptyFolder')}</small>)}
-    </> }} />}
   </>;
 }, { props: ['source', 'folder', 'select'] });
 

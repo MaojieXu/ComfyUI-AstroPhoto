@@ -156,6 +156,11 @@ def _verify_database_files(target: Path, identity: stat_result, *, details_path:
     if any(os.path.normcase(target.name + suffix) in entries for suffix in SIDECAR_SUFFIXES):
         raise FileExistsError(target)
     current = target.parent.stat()
+    # Directory mtimes are not updated for every external file creation on
+    # every platform. Check the sidecar paths after the scan as well.
+    if any(target.with_name(target.name + suffix).exists() for suffix in SIDECAR_SUFFIXES):
+        raise StorageError("RECOVERY_REQUIRED", "Database sidecar appeared during verification",
+                           details={"path": str(details_path)})
     if ((directory.st_dev, directory.st_ino, directory.st_mtime_ns)
             != (current.st_dev, current.st_ino, current.st_mtime_ns)):
         raise StorageError("RECOVERY_REQUIRED", "Database directory changed during verification",

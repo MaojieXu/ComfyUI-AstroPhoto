@@ -163,7 +163,6 @@ test('04-A/B: equipment loads lazily and a field rejection preserves input befor
   expect(app.extensionManager.dialog.confirm).not.toHaveBeenCalled();
   save.resolve(json(camera, 201));
   await expect.element(heading(camera.name)).toBeVisible();
-  expect(app.extensionManager.toast.success).toHaveBeenCalledWith('Equipment saved.', expect.anything());
   expect(submissions).toEqual([expect.objectContaining({ name: camera.name, equipment_type: 'camera' }), expect.objectContaining({ name: camera.name, equipment_type: 'camera' })]);
   await button('Archive').click();
   await expect.element(button('Restore')).toBeVisible();
@@ -358,7 +357,6 @@ test('04-A/C: real Reka options support keyboard selection and Escape in a narro
   await expect.element(button('Publish revision')).not.toBeInTheDocument();
   await button('Save').click();
   await expect.element(heading(train.name)).toBeVisible();
-  expect(app.extensionManager.toast.success).toHaveBeenCalledWith('Equipment group saved.', expect.anything());
   expect(savedDraft).toMatchObject({ name: train.name, camera_id: cameraId, primary_optics_id: opticsId,
     accessory_id: accessory.id, filter_ids: [filter.id], other_ids: [other.id] });
 });
@@ -404,7 +402,6 @@ test('04-A/B: editing a stale optical draft retains changes and rebases onto the
   await expect.element(button('Save')).toBeEnabled();
   await expect.element(notes).toHaveValue('local edits');
   await button('Save').click();
-  expect(app.extensionManager.toast.success).toHaveBeenCalledWith('Equipment group saved.', expect.anything());
   expect(patches).toEqual([{ notes: "local edits" }, { notes: "local edits" }]);
   expect(saved.notes).toBe('local edits');
 });

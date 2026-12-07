@@ -1677,16 +1677,22 @@
     ],
     "mcp": [
       {
+        "auth": "public",
         "handler": "routes.status",
         "method": "GET",
         "path": "/mcp",
+        "request_body": "none",
+        "schemas": {},
         "source": "astrophoto/host/mcp_runtime.py",
         "status": 200
       },
       {
+        "auth": "public",
         "handler": "routes.retry",
         "method": "POST",
         "path": "/mcp/retry",
+        "request_body": "none",
+        "schemas": {},
         "source": "astrophoto/host/mcp_runtime.py",
         "status": 200
       }
@@ -1860,6 +1866,16 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.SystemStatus"
           }
         },
+        "source": "astrophoto/system/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage_open",
+        "handler": "export_diagnostics",
+        "method": "POST",
+        "path": "/diagnostics/export",
+        "request_body": "none",
+        "schemas": {},
         "source": "astrophoto/system/routes.py",
         "status": 200
       }
@@ -6919,6 +6935,85 @@
           "confirmation_token"
         ],
         "title": "Comparisons",
+        "type": "object"
+      },
+      "Compatibility": {
+        "additionalProperties": true,
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/CompatibilityComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "supported",
+              "unsupported",
+              "unverified"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "components"
+        ],
+        "title": "Compatibility",
+        "type": "object"
+      },
+      "CompatibilityComponent": {
+        "additionalProperties": true,
+        "properties": {
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "detected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "range": {
+            "title": "Range",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "supported",
+              "unavailable",
+              "unsupported",
+              "unverified"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "supported": {
+            "title": "Supported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "component",
+          "label",
+          "detected",
+          "supported",
+          "state",
+          "range"
+        ],
+        "title": "CompatibilityComponent",
         "type": "object"
       },
       "CreateDevice": {
@@ -16800,6 +16895,9 @@
             "title": "Capabilities",
             "type": "object"
           },
+          "compatibility": {
+            "$ref": "#/http_schemas/$defs/Compatibility"
+          },
           "data_home": {
             "title": "Data Home",
             "type": "string"
@@ -16845,7 +16943,8 @@
           "data_home",
           "storage_instance_id",
           "storage",
-          "capabilities"
+          "capabilities",
+          "compatibility"
         ],
         "title": "SystemStatus",
         "type": "object"
@@ -19312,7 +19411,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 69,
+          "source_line": 71,
           "title": "Canvas List Sessions"
         },
         {
@@ -19362,7 +19461,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 74,
+          "source_line": 76,
           "title": "Canvas Get"
         },
         {
@@ -19429,7 +19528,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 81,
+          "source_line": 83,
           "title": "Canvas Find Nodes"
         },
         {
@@ -19486,7 +19585,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 93,
+          "source_line": 95,
           "title": "Node Search"
         },
         {
@@ -19531,7 +19630,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 99,
+          "source_line": 101,
           "title": "Node Describe"
         },
         {
@@ -19874,7 +19973,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 104,
+          "source_line": 106,
           "title": "Canvas Apply"
         },
         {
@@ -19907,7 +20006,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 114,
+          "source_line": 121,
           "title": "Canvas Command Status"
         },
         {
@@ -19945,7 +20044,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 119,
+          "source_line": 126,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -19989,7 +20088,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 124,
+          "source_line": 131,
           "title": "Canvas Open Subgraph"
         }
       ],

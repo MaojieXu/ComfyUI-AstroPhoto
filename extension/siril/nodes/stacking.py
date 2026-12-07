@@ -150,7 +150,7 @@ def stack_folder(runtime, software, folder_path, scope_id, options, interrupted)
             message in log
             for message in ("No registration data in the sequence", "ignoring weights", "Drizzle file", "drizzle weights are missing")
         ):
-            raise errors.StorageError("SIRIL_RUN_FAILED", log[-3000:])
+            raise errors.StorageError("SIRIL_RUN_FAILED", "Siril did not complete the stacking step.")
         produced = {"stacked_image": result}
         if method == "mean" and maps != "none":
             names = {

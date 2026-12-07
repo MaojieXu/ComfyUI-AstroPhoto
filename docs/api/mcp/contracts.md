@@ -17,7 +17,7 @@
 
 服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。已关联会话的 role 与活跃操作互相隔离，仅确认 DELETE 成功后移除连接；不可靠断开显示未知。对无法关联的协议请求 `connect` 返回 `associated=false`；普通业务调用可继续；对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../integrations/mcp.md)。
 
-[披露测试](../../../mcp/tests/test_disclosure.py)
+[披露测试](../../../mcp/tests/protocol/discovery/test_disclosure.py)
 
 ## 设备与设备组合
 
@@ -55,7 +55,7 @@ MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的�
 | `optical_train_deletion_impact` | 名称 | 查询组合删除影响。 |
 | `optical_train_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；释放名称，保留历史设备信息。 |
 
-[名称与成员测试](../../../mcp/tests/test_equipment_names.py) · [HTTP 联调](../../../tests/integration/test_equipment_api.py)
+[名称与成员测试](../../../mcp/tests/domains/equipment/test_equipment_names.py) · [HTTP 联调](../../../tests/integration/test_equipment_api.py)
 
 ## 素材、导入和校准
 
@@ -121,7 +121,7 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 导入受理后的 `queued` 表示已取得有效任务回执，不表示导入完成。短任务号由持久任务服务解析；任务号不存在返回 `OPERATION_NOT_FOUND`，别名记录损坏、与操作身份不符或对应操作缺失返回 `RECOVERY_REQUIRED`。本地来源索引没有记录时不报未知任务，改由宿主持久状态解析，并在状态请求中携带已核验的存储实例身份；记录属于其他实例时返回 `TASK_ORIGIN_UNAVAILABLE`。状态查询中的计数如已出现，必须是非负整数；逐项错误只返回条目序号和错误码，任务错误只返回错误码。完成状态的计数与错误条目须相互一致，畸形回执返回 `INVALID_RESPONSE`。素材摘要一旦出现，其身份、名称和类型须完整有效；尚未产生摘要时可以省略。
 
-[素材工具测试](../../../mcp/tests/test_library_tools.py) · [HTTP 导入与文件操作](../http/contracts.md) · [联调及文件保护测试](../../../tests/integration/test_photography_library.py)
+[素材工具测试](../../../mcp/tests/domains/library/) · [HTTP 导入与文件操作](../http/contracts.md) · [联调及文件保护测试](../../../tests/integration/test_photography_library.py)
 
 ## 项目
 

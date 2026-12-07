@@ -2,6 +2,7 @@ import type { ToastId } from '@comfyorg/comfyui-frontend-types';
 import { defineComponent, onScopeDispose, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { showDetails } from '../host/dialog';
+import { openDiagnostics } from '../features/diagnostics/open';
 import { dismissNotification, notifyHost } from '../host/notify';
 
 type Issue = {
@@ -10,6 +11,9 @@ type Issue = {
   code?: string;
   details?: string[];
   retry?: () => void;
+  operationId?: string;
+  runId?: string;
+  detailsFirst?: boolean;
 };
 
 type Shared = { toast: ToastId | 0; owners: Set<object>; retries: Map<object, () => void> };
@@ -55,23 +59,29 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
     const retry = shared.retries.size ? { label: t('actions.retry'), onClick: () => {
       if (notices.get(next) === shared) runAll(shared);
     } } : undefined;
-    const details = issue.details?.length ? issue.details : undefined;
+    const details = issue.details?.length ? issue.details : [issue.code].filter((value): value is string => Boolean(value));
+    const openDetails = () => {
+      if (notices.get(next) !== shared) return;
+      closeDetails?.();
+      closeDetails = showDetails(issue.title, details,
+        retry && { label: t('actions.retry'), run: () => { if (notices.get(next) === shared) runAll(shared); } },
+        undefined, { label: t('diagnostics.export'), run: () => {
+          closeDetails?.();
+          openDiagnostics({ operationId: issue.operationId, runId: issue.runId });
+        } });
+    };
     shared.toast = notifyHost(issue.kind ?? 'error', issue.title, {
-      duration: Infinity,
+      duration: (issue.kind ?? 'error') === 'warning' ? 8000 : Infinity,
       description: issue.code,
-      action: details ? { label: t('storageLifecycle.diagnostics'), onClick: () => {
-        if (notices.get(next) !== shared) return;
-        closeDetails?.();
-        closeDetails = showDetails(issue.title, issue.details ?? details,
-          retry && { label: t('actions.retry'), run: () => { if (notices.get(next) === shared) runAll(shared); } });
-      } } : retry,
+      action: issue.detailsFirst && details ? { label: t('storageLifecycle.diagnostics'), onClick: openDetails }
+        : retry ?? (details ? { label: t('storageLifecycle.diagnostics'), onClick: openDetails } : undefined),
     });
     notices.set(next, shared);
     key = next;
   }
 
   watch(getIssue, issue => {
-    const next = issue && JSON.stringify([issue.kind, issue.title, issue.code, Boolean(issue.retry)]);
+    const next = issue && JSON.stringify([issue.kind, issue.title, issue.code, Boolean(issue.retry), issue.operationId, issue.runId, Boolean(issue.detailsFirst)]);
     if (next === key) {
       if (issue?.retry && key !== undefined) notices.get(key)?.retries.set(owner, issue.retry);
       return;
@@ -83,6 +93,6 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
 }
 
 export const IssueNotice = defineComponent((props: Issue) => {
-  useIssueNotice(() => props.title ? { title: props.title, kind: props.kind, code: props.code, details: props.details, retry: props.retry } : undefined);
+  useIssueNotice(() => props.title ? { title: props.title, kind: props.kind, code: props.code, details: props.details, retry: props.retry, operationId: props.operationId, runId: props.runId, detailsFirst: props.detailsFirst } : undefined);
   return () => null;
-}, { props: ['title', 'kind', 'code', 'details', 'retry'] });
+}, { props: ['title', 'kind', 'code', 'details', 'retry', 'operationId', 'runId', 'detailsFirst'] });

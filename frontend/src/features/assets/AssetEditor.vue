@@ -7,7 +7,7 @@ import { readDocument, writeDocument, type Asset, type Attributes } from './api'
 import { deleteAsset } from './deleteAsset';
 import { confirmAction } from '../../host/dialog';
 import { useMutation } from '../../shared/useMutation';
-import { bytes } from '../storage/format';
+import { formatBytes } from '../storage/format';
 import AssetAttributes from './AssetAttributes.vue';
 import LibraryError from './LibraryError.vue';
 
@@ -18,9 +18,9 @@ const current = shallowRef(props.asset);
 const attributes = ref<Attributes>({ ...props.asset?.attributes });
 const changed = computed(() => JSON.stringify(attributes.value) !== JSON.stringify(current.value?.attributes ?? {}));
 const { pending, run, error } = useMutation();
-const saved = (message = t('assetLibrary.saved')) => {
+const saved = (message?: string) => {
   emit('changed');
-  emit('notice', message);
+  if (message) emit('notice', message);
   emit('close');
 };
 
@@ -66,7 +66,7 @@ defineExpose({ discardDraft });
 <template>
   <section class="ap-assets-dialog-content">
     <dl v-if="current" class="ap-assets-summary">
-      <div><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ bytes(current.size_bytes) }}</dd></div>
+      <div><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ formatBytes(current.size_bytes) }}</dd></div>
       <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (current.available ? 'online' : 'offline')) }}</dd></div>
     </dl>
     <form class="ap-assets-form" @submit.prevent="save">

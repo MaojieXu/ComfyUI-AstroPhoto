@@ -30,7 +30,7 @@ test('collect ports use localized labels without changing host Autogrow input ke
   settings.delete('Comfy.Locale');
 });
 
-test('folder picker lists files from a local folder', async () => {
+test('folder picker keeps a local source without loading a separate file list', async () => {
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path.includes('/library/import-groups')) return Response.json({ items: [], next: null });
     if (path.includes('/storage/directories')) return Response.json({ path: 'C:/frames', parent: 'C:/', directories: [], files: [{ name: 'first.fit', path: 'C:/frames/first.fit' }] });
@@ -52,14 +52,13 @@ test('folder picker lists files from a local folder', async () => {
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FOLDER_SOURCE(node as never, 'source', {} as never, host).widget;
   options!.setValue('C:/frames');
   await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/frames'));
-  await vi.waitFor(() => expect(element!.querySelector('.ap-detail-toggle')?.textContent).toContain('1'));
-  element!.querySelector<HTMLButtonElement>('.ap-detail-toggle')!.click();
-  expect(element!.querySelector('li')?.textContent).toBe('first.fit');
+  expect(element!.querySelector('.ap-source-files')).toBeNull();
+  expect(app.api.fetchApi.mock.calls.some(([path]) => String(path).includes('/storage/directories'))).toBe(false);
   expect(element!.querySelector('[role=combobox]')).not.toBeNull();
   widget.onRemove?.(); element!.remove();
 });
 
-test('folder picker lists all registered collection members across pages', async () => {
+test('folder picker keeps a registered group without loading a separate file list', async () => {
   const id = '00000000-0000-4000-8000-000000000002';
   const asset = (index: number) => ({ id: String(index), revision: 1, name: `${index}.fit`, size_bytes: 1,
     workspace_id: 'workspace', available: true, attributes: {} });
@@ -86,9 +85,9 @@ test('folder picker lists all registered collection members across pages', async
   registerFitsSource(host);
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FOLDER_SOURCE(node as never, 'source', {} as never, host).widget;
   options!.setValue(id);
-  await vi.waitFor(() => expect(element!.querySelector('.ap-detail-toggle')?.textContent).toContain('2'));
-  element!.querySelector<HTMLButtonElement>('.ap-detail-toggle')!.click();
-  expect([...element!.querySelectorAll('li')].map(item => item.textContent)).toEqual(['1.fit', '2.fit']);
+  await vi.waitFor(() => expect(element!.textContent).toContain('Group'));
+  expect(element!.querySelector('.ap-source-files')).toBeNull();
+  expect(app.api.fetchApi.mock.calls.some(([path]) => String(path).includes('/files?'))).toBe(false);
   widget.onRemove?.(); element!.remove();
 });
 
@@ -154,8 +153,10 @@ test('a missing file clears its old displayed path while a network error is not 
   };
   registerFitsSource(host);
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FILE_SOURCE(node as never, 'source', {} as never, host).widget;
+  await vi.waitFor(() => expect(element!.textContent).toContain('暂无素材文件'));
   options!.setValue(id);
   await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/image.fit'));
+  expect(element!.textContent).not.toContain('暂无素材文件');
   state = 'offline'; app.api.dispatchEvent(new Event('astrophoto.library_changed'));
   await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalledWith('素材加载失败，请重试。', expect.anything()));
   expect(element!.textContent).not.toContain('素材已移除，请重新选择。');

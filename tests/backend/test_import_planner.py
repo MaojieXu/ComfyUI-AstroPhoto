@@ -1,5 +1,7 @@
 from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -103,6 +105,53 @@ def test_separate_jobs_share_physical_device_locks(monkeypatch):
         raise OSError("stream interrupted")
     with writers.claim(Path("partition")):
         pass
+
+
+def test_waiting_writer_is_cancellable_and_other_disk_can_progress(monkeypatch):
+    devices = {"first": {"d1"}, "same": {"d1"}, "other": {"d2"}}
+    monkeypatch.setattr(planner, "volume_identity", lambda root: str(root))
+    monkeypatch.setattr(planner, "_physical_disks", lambda root, volume: devices[volume])
+    writers = planner.PhysicalWriters()
+    waiting, cancelled, entered = Event(), Event(), Event()
+
+    def checkpoint():
+        waiting.set()
+        if cancelled.is_set():
+            raise StorageError("OPERATION_CANCELLED")
+
+    def queued():
+        with writers.claim(Path("same"), checkpoint=checkpoint):
+            entered.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, writers.claim(Path("first")):
+        future = pool.submit(queued)
+        assert waiting.wait(3)
+        with writers.claim(Path("other"), checkpoint=lambda: None):
+            assert not entered.is_set()
+        cancelled.set()
+        with pytest.raises(StorageError, match="OPERATION_CANCELLED"):
+            future.result(timeout=3)
+    with writers.claim(Path("same")):
+        pass
+
+
+def test_waiting_writer_starts_when_previous_writer_releases(monkeypatch):
+    monkeypatch.setattr(planner, "volume_identity", lambda root: "volume")
+    monkeypatch.setattr(planner, "_physical_disks", lambda root, volume: {"disk"})
+    writers = planner.PhysicalWriters()
+    waiting, entered = Event(), Event()
+
+    def queued():
+        with writers.claim(Path("second"), checkpoint=waiting.set):
+            entered.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with writers.claim(Path("first")):
+            future = pool.submit(queued)
+            assert waiting.wait(3)
+            assert not entered.is_set()
+        future.result(timeout=3)
+    assert entered.is_set()
 
 
 @pytest.mark.parametrize(("attrs", "category"), [

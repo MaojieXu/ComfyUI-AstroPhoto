@@ -1,0 +1,70 @@
+.astrophoto-ui.ap-node-error-details {
+  display: block;
+  height: auto;
+  padding: 4px;
+  container-type: inline-size;
+}
+.astrophoto-ui .ap-node-error-details-root { min-width: 0; }
+.astrophoto-ui .ap-node-error-trigger {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-start;
+  overflow: hidden;
+  color: var(--warning, #d59b36);
+  text-align: start;
+}
+.astrophoto-ui .ap-node-error-summary { flex: none; font-weight: 600; }
+.astrophoto-ui .ap-node-error-code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground, var(--ap-fg));
+  font: inherit;
+}
+.astrophoto-ui .ap-node-error-action {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--muted-foreground, var(--ap-muted));
+  font-size: 12px;
+}
+@container (max-width: 220px) {
+  .astrophoto-ui .ap-node-error-summary,
+  .astrophoto-ui .ap-node-error-code,
+  .astrophoto-ui .ap-node-error-action { display: none; }
+  .astrophoto-ui .ap-node-error-trigger { justify-content: center; }
+}
+.astrophoto-ui .ap-node-error-dialog {
+  display: grid;
+  height: auto;
+  max-height: min(70vh, 560px);
+  gap: 12px;
+  overflow: auto;
+  min-width: 0;
+  padding: 2px;
+}
+.astrophoto-ui .ap-node-error-description,
+.astrophoto-ui .ap-node-error-next { margin: 0; }
+.astrophoto-ui .ap-node-error-fields,
+.astrophoto-ui .ap-node-error-technical dl { display: grid; gap: 8px; margin: 0; }
+.astrophoto-ui .ap-node-error-fields > div,
+.astrophoto-ui .ap-node-error-technical dl > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+  gap: 8px;
+}
+.astrophoto-ui .ap-node-error-fields dt,
+.astrophoto-ui .ap-node-error-technical dt {
+  color: var(--muted-foreground, var(--ap-muted));
+  font-weight: 500;
+}
+.astrophoto-ui .ap-node-error-fields dd,
+.astrophoto-ui .ap-node-error-technical dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.astrophoto-ui .ap-node-error-run-id { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.astrophoto-ui .ap-node-error-copied { color: var(--success, #55a95d); font-size: 12px; }
+.astrophoto-ui .ap-node-error-technical summary { cursor: pointer; color: var(--muted-foreground, var(--ap-muted)); }
+.astrophoto-ui .ap-node-error-next { color: var(--muted-foreground, var(--ap-muted)); }
+.astrophoto-ui .ap-node-error-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }

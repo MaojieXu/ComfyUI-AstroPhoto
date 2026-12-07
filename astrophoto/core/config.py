@@ -12,7 +12,7 @@ from .errors import ConfigurationError, StorageError
 from .paths import data_home, rename_noreplace, retry_windows_file_operation
 
 DEFAULT_PREVIEW_LONGEST_EDGE = 1024
-PREVIEW_INPUT_FACTORS = (1, 2, 4)
+PREVIEW_INPUT_FACTORS = (1, 2, 4, 8)
 DEFAULT_CANVAS_PREVIEW = {"width": 480, "max_height": 320}
 CANVAS_PREVIEW_MIN = 64
 CANVAS_PREVIEW_MAX = 4096

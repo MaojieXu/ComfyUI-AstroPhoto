@@ -220,9 +220,9 @@ class PhotographyLibrary:
             writes.register_image_result(session, record, self._intake_attributes(session, attrs))
             return self._asset_data(session, record)
 
-    def collect_node_result(self, path, *, result_id, expected_fingerprint, checkpoint):
+    def collect_node_result(self, path, *, result_id, expected_fingerprint, checkpoint, provenance=None):
         result_intake.collect(self.runtime, path, result_id=result_id, expected_fingerprint=expected_fingerprint,
-                              checkpoint=checkpoint)
+                              checkpoint=checkpoint, provenance=provenance)
         return self.get_asset(result_id)
 
     def recover_node_results(self):

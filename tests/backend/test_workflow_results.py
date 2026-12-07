@@ -73,3 +73,26 @@ def test_modified_file_is_rejected_before_collecting(tmp_path):
     finally:
         end_prompt(lifecycle)
         storage.close()
+
+
+def test_formal_result_records_producer_provenance_without_paths(tmp_path):
+    storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, recover_cache=False)
+    prompt = str(uuid4())
+    begin_prompt(prompt)
+    try:
+        scope, version, key, path = _formal_version(storage)
+        provenance = {"command_id": "autostretch", "parameters": {"targetbg": 0.25},
+                      "source": {"kind": "asset", "asset_id": str(uuid4()), "sha256": "a" * 64},
+                      "siril_version": "1.4.5", "workflow_id": "workflow-1", "node_id": "1"}
+        result = publish_formal_result(storage, scope=scope, version=version, relative_key=key,
+                                       provenance=provenance)
+        asset = collect_formal_result(storage, result, checkpoint=_check)
+        stored = asset["attributes"]["provenance"]
+        assert stored["command_id"] == "autostretch"
+        assert stored["parameters"] == {"targetbg": 0.25}
+        assert stored["source"]["kind"] == "asset"
+        assert len(stored["output_sha256"]) == 64
+        assert "path" not in str(stored)
+    finally:
+        end_prompt(prompt)
+        storage.close()

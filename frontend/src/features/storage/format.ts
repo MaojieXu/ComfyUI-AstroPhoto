@@ -1,11 +1,20 @@
-export function bytes(value: number | null | undefined) {
-  if (value == null) return '—';
-  if (value < 1024) return `${value} B`;
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value / 1024 ** 3) + ' GiB';
-}
+const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
 
-export function capacityBytes(value: number | null | undefined) {
-  if (value == null) return '—';
-  if (value < 1e9) return new Intl.NumberFormat().format(value) + ' B';
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(value / 1e9) + ' GB';
+/** Format a byte value with IEC units and a unit chosen for the magnitude. */
+export function formatBytes(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—';
+  if (value < 1024) return `${Math.round(value)} B`;
+  let unit = 0;
+  let scaled = value;
+  while (scaled >= 1024 && unit < UNITS.length - 1) {
+    scaled /= 1024;
+    unit += 1;
+  }
+  let rounded = Math.round(scaled * 10) / 10;
+  if (rounded >= 1024 && unit < UNITS.length - 1) {
+    scaled /= 1024;
+    unit += 1;
+    rounded = Math.round(scaled * 10) / 10;
+  }
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(rounded)} ${UNITS[unit]}`;
 }

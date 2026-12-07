@@ -4,6 +4,7 @@ import { createI18n } from 'vue-i18n';
 import { expect, test, vi } from 'vitest';
 import { SirilSettings, SirilSummary } from '../../../extension/siril/frontend/SirilSettings';
 import en from '../../../extension/siril/frontend/locales/en/siril.json';
+import enSidebar from '../../src/i18n/locales/en/sidebar.json';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), discover: vi.fn(), save: vi.fn(), clear: vi.fn(), picker: vi.fn(), enable: vi.fn() }));
 vi.mock('../../../extension/siril/frontend/api', () => ({
@@ -11,7 +12,7 @@ vi.mock('../../../extension/siril/frontend/api', () => ({
   setSirilEnabled: mocks.enable,
 }));
 vi.mock('../../src/features/storage/nativePicker', () => ({ nativePicker: mocks.picker }));
-const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { siril: en,
+const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { siril: en, errors: { ...enSidebar.errors, ...(en as { errors?: Record<string,string> }).errors },
   software: { noCandidates: 'No candidates' }, actions: { refresh: 'Refresh' }, states: { loading: 'Loading' } } } });
 const unconfigured = { os: 'Windows', target_version: '1.4.5', state: 'SIRIL_NOT_CONFIGURED', enabled: false };
 const ready = { ...unconfigured, state: 'ready', enabled: true, path: 'C:\\Siril\\siril-cli.exe', version: '1.4.5', verified_at: '2026-11-27T00:00:00Z' };
@@ -37,7 +38,7 @@ test('connects a unique valid candidate automatically and ignores the GUI progra
     { path: 'C:\\Siril\\siril.exe', state: 'SIRIL_GUI_ONLY' }]);
   mocks.save.mockResolvedValue(ready);
   const view = mount(SirilSettings, { global: { plugins: [i18n] } });
-  await vi.waitFor(() => expect(view.text()).toContain('Siril has not been configured'));
+  await vi.waitFor(() => expect(view.text()).toContain('Siril is not configured'));
   expect(view.text()).not.toContain('Siril commands');
   await view.findAll('button').find(b => b.text() === 'Detect and connect Siril')!.trigger('click');
   await vi.waitFor(() => expect(view.text()).toContain('Change program'));
@@ -85,7 +86,7 @@ test('does not guess between multiple usable installations', async () => {
     { path: 'D:\\Siril\\siril-cli.exe', state: 'ready', version: ready.version }]);
   mocks.save.mockResolvedValue(ready);
   const view = mount(SirilSettings, { global: { plugins: [i18n] } });
-  await vi.waitFor(() => expect(view.text()).toContain('Siril has not been configured'));
+  await vi.waitFor(() => expect(view.text()).toContain('Siril is not configured'));
   await view.findAll('button').find(b => b.text() === 'Detect and connect Siril')!.trigger('click');
   await vi.waitFor(() => expect(view.text()).toContain('Multiple usable Siril'));
   expect(view.text()).toContain('Available');
@@ -101,7 +102,7 @@ test('shows manual entry when no usable installation is found', async () => {
   mocks.save.mockClear();
   mocks.discover.mockResolvedValue([{ path: 'C:\\Siril\\siril.exe', state: 'SIRIL_GUI_ONLY' }]);
   const view = mount(SirilSettings, { global: { plugins: [i18n] } });
-  await vi.waitFor(() => expect(view.text()).toContain('Siril has not been configured'));
+  await vi.waitFor(() => expect(view.text()).toContain('Siril is not configured'));
   await view.findAll('button').find(b => b.text() === 'Detect and connect Siril')!.trigger('click');
   await vi.waitFor(() => expect(view.text()).toContain('No usable Siril found'));
   expect(view.find('input').exists()).toBe(true);

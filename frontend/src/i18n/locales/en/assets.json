@@ -8,15 +8,50 @@
     "batchSelectMode": "Select multiple",
     "batchDone": "Done selecting",
     "batchLimit": "Select up to 100 items per batch.",
-    "advancedFilters": { "title": "Project and capture filters", "project": "Project", "unknown": "Unknown", "apply": "Apply filters" },
-    "batch": { "selected": "{count} selected", "select": "Select {name}", "edit": "Batch edit", "remove": "Batch delete", "clear": "Clear selection", "field": "Field", "value": "New value", "emptyClears": "Leave empty to clear the selected field.", "impact": "Project references {projects}, calibration links {calibration}", "deleteTitle": "Batch delete", "deleteMessage": "Delete {count} items? Original source files will be kept.", "success": "Done", "failed": "Failed", "calibration": "Batch calibration", "calibrationConfirm": "Confirm calibration changes for {count} collections?" },
+    "advancedFilters": {
+      "title": "Project and capture filters",
+      "project": "Project",
+      "unknown": "Unknown",
+      "apply": "Apply filters"
+    },
+    "batch": {
+      "selected": "{count} selected",
+      "select": "Select {name}",
+      "edit": "Batch edit",
+      "remove": "Batch delete",
+      "clear": "Clear selection",
+      "field": "Field",
+      "value": "New value",
+      "emptyClears": "Leave empty to clear the selected field.",
+      "impact": "Project references {projects}, calibration links {calibration}",
+      "deleteTitle": "Batch delete",
+      "deleteMessage": "Delete {count} items? Original source files will be kept.",
+      "success": "Done",
+      "failed": "Failed",
+      "calibration": "Batch calibration",
+      "calibrationConfirm": "Confirm calibration changes for {count} collections?"
+    },
     "biasCalibrationState": "Bias calibration state",
     "replaceCalibrationTitle": "Replace calibration master",
     "replaceCalibrationMessage": "The current master is ‘{name}’. Replace it with the selected master?",
-    "calibrationWarnings": { "check_bias_exposure": "Check that the Bias uses the shortest exposure supported by the camera.", "possible_duplicate_bias": "Bias may be subtracted twice in the processing workflow.", "bias_calibration_unknown": "The master's Bias calibration state is unknown; check the workflow." },
+    "calibrationWarnings": {
+      "check_bias_exposure": "Check that the Bias uses the shortest exposure supported by the camera.",
+      "possible_duplicate_bias": "Bias may be subtracted twice in the processing workflow.",
+      "bias_calibration_unknown": "The master's Bias calibration state is unknown; check the workflow."
+    },
     "importProject": "Add to project (optional)",
     "importProjectFailed": "The assets were imported but could not be added to the project. Add them from the project later.",
-    "presets": { "title": "Camera capture preset", "select": "Select a preset", "apply": "Apply preset", "loadFailed": "Camera presets could not be loaded.", "add": "Add preset", "remove": "Delete preset", "removeConfirm": "Delete these capture parameters? Existing asset parameters will be kept.", "empty": "No capture presets yet.", "duplicate": "These capture parameters already exist." },
+    "presets": {
+      "title": "Camera capture preset",
+      "select": "Select a preset",
+      "apply": "Apply preset",
+      "loadFailed": "Camera presets could not be loaded.",
+      "add": "Add preset",
+      "remove": "Delete preset",
+      "removeConfirm": "Delete these capture parameters? Existing asset parameters will be kept.",
+      "empty": "No capture presets yet.",
+      "duplicate": "These capture parameters already exist."
+    },
     "deletionCleanupPending": "The asset was deleted, but cleanup is incomplete. Check storage status.",
     "deletionUnconfirmed": "Some files have been deleted, but the catalog status is unconfirmed. Refresh and check before deciding whether to retry.",
     "deleteMaterial": "Delete asset",
@@ -60,9 +95,38 @@
     "retryBinding": "Retry Binding",
     "bindCalibration": "Bind Calibration Masters",
     "calibrationSource": "Source subframe group",
-    "masterPurpose": {"light": "Image master"},
-    "facet": {"asset_type": "Asset type", "frame_type": "Frame type", "master_type": "Master purpose", "equipment": "Equipment", "filter": "Filter", "calibration_state": "Calibration state", "extension": "File format", "workspace": "Storage location"},
-    "projectUi": {"invalidName": "Invalid name. Please try again.", "nameConflict": "An item with this name already exists here.", "noResults": "No matching items.", "searchTree": "Search projects and assets", "addAsset": "Add assets", "rename": "Rename", "details": "View details", "searchProjects": "Search projects", "searchInside": "Search project", "new": "Create project", "add": "Add", "moveTo": "Move to", "added": "Added", "addSelected": "Add ({count})", "empty": "No projects yet. Create one to get started.", "emptyFolder": "This project is empty. Add a folder or asset.", "renameMove": "Rename / Move"},
+    "masterPurpose": {
+      "light": "Image master"
+    },
+    "facet": {
+      "asset_type": "Asset type",
+      "frame_type": "Frame type",
+      "master_type": "Master purpose",
+      "equipment": "Equipment",
+      "filter": "Filter",
+      "calibration_state": "Calibration state",
+      "extension": "File format",
+      "workspace": "Storage location"
+    },
+    "projectUi": {
+      "invalidName": "Invalid name. Please try again.",
+      "nameConflict": "An item with this name already exists here.",
+      "noResults": "No matching items.",
+      "searchTree": "Search projects and assets",
+      "addAsset": "Add assets",
+      "rename": "Rename",
+      "details": "View details",
+      "searchProjects": "Search projects",
+      "searchInside": "Search project",
+      "new": "Create project",
+      "add": "Add",
+      "moveTo": "Move to",
+      "added": "Added",
+      "addSelected": "Add ({count})",
+      "empty": "No projects yet. Create one to get started.",
+      "emptyFolder": "This project is empty. Add a folder or asset.",
+      "renameMove": "Rename / Move"
+    },
     "createCatalogProject": "Create Project",
     "deleteCatalogProject": "Remove Project",
     "projectRemovalTitle": "Confirm removal",
@@ -193,7 +257,6 @@
     "calibrationFolder": "Calibration Library folder",
     "flatRequirements": "A calibration Flat requires a camera, equipment group, and recorded Bias or Dark Flat source.",
     "flatConfirmed": "I confirm this Flat was calibrated with the selected source.",
-    "canvasBound": "Source node added to the canvas.",
     "linked": "Virtual location saved.",
     "currentPolicy": "Import policy from Storage: {mode}",
     "workspace": "Preferred storage location: {name}",
@@ -220,7 +283,20 @@
     "projectEmptyContext": "No projects yet. Right-click the empty area to create one.",
     "projectPickerLimit": "Select up to 100 assets at a time.",
     "uniqueAssetName": "Asset names must be unique across the library.",
-    "importCompact": { "primaryOptics": "Primary optics", "accessory": "Optical accessory", "otherEquipment": "Other equipment", "filled": "{count} filled", "sensitivity": "Sensitivity", "gainOffset": "Gain and offset", "custom": "Other", "customBinning": "Custom binning", "more": "More parameters", "notFilled": "Not set", "bound": "{count} bound", "hasNotes": "Filled" },
+    "importCompact": {
+      "primaryOptics": "Primary optics",
+      "accessory": "Optical accessory",
+      "otherEquipment": "Other equipment",
+      "filled": "{count} filled",
+      "sensitivity": "Sensitivity",
+      "gainOffset": "Gain and offset",
+      "custom": "Other",
+      "customBinning": "Custom binning",
+      "more": "More parameters",
+      "notFilled": "Not set",
+      "bound": "{count} bound",
+      "hasNotes": "Filled"
+    },
     "pendingCount": "Selected files and folders ({count})",
     "previous": "Previous",
     "next": "Next",
@@ -237,19 +313,13 @@
     "confirmImport": "Confirm import",
     "working": "Checking selection ({count}/{total})",
     "previewResult": "Passed {passed}, skipped {skipped}, failed {failed} · {size}",
-
-
-
-
     "forms": {
       "import": "Import Assets",
       "output": "Add formal output",
-
       "batch": "Bulk edit",
       "projects": "Project editor",
       "folders": "Virtual folder editor",
       "collections": "Collection editor",
-
       "masters": "Calibration master",
       "assignments": "Assign calibration master",
       "placements": "Place in project"
@@ -291,7 +361,6 @@
       "source_collection_id": "Source collection ID",
       "node": "Source node",
       "workflow": "Source workflow",
-
       "workspace_id": "Storage location",
       "available": "File availability",
       "name": "Name",
@@ -330,37 +399,24 @@
       "online": "Online",
       "offline": "Offline"
     },
-    "errors": {
-      "MANAGED_FILE_SHARED": "Another asset uses this file, so it cannot be deleted.",
-      "MANAGED_FILE_OWNERSHIP_UNKNOWN": "AstroPhoto could not verify that it manages this file.",
-      "SOURCE_NOT_FOUND": "The managed file could not be found. Check the drive and file location.",
-      "MANAGED_FILE_DELETE_FAILED": "The managed file could not be deleted. Check whether it is in use and whether the drive is available.",
-      "LIBRARY_RECORD_NOT_FOUND": "The requested project, folder, or asset is unavailable. Refresh and try again.",
-      "LIBRARY_RECORD_REFERENCED": "This item is referenced by a project, calibration source or binding. Unlink it first.",
-      "REVISION_CONFLICT": "This entry changed. Reload and compare before saving.",
-      "ASSET_NAME_CONFLICT": "This asset name is already in use. Choose another name.",
-      "INVALID_CALIBRATION_MASTER": "The asset does not meet calibration master requirements.",
-      "SETTINGS_CHANGED": "Storage settings changed. Check the selection again.",
-      "PREVIEW_EXPIRED": "The import check expired. Check the files again.",
-      "ASSET_OFFLINE": "The selected file is offline or inaccessible.",
-      "CANVAS_UNAVAILABLE": "The active ComfyUI canvas is read-only or unavailable.",
-      "CANVAS_UNSUPPORTED": "This ComfyUI canvas could not bind the source node.",
-      "COLLECTION_EMPTY": "This collection has no source files.",
-      "NODE_NOT_REGISTERED": "The source node is unavailable in the active ComfyUI.",
-      "UNAUTHORIZED_STORAGE_OPERATION": "Assets require a trusted local ComfyUI session.",
-      "SOURCE_CHANGED": "The source changed after selection. Check it again.",
-      "SOURCE_NOT_ALLOWED": "The selected path is outside an authorized import root."
-    },
     "browseSources": "Browse files and folders",
     "nativeFile": "Choose file in system dialog",
     "nativeFolder": "Choose folder in system dialog",
-    "calibrationProfile": {"title": "My calibration profile", "cameraCalibration": "Camera calibration", "opticalCalibration": "Optical path calibration", "count": "Current results: {count} calibration masters", "itemCount": "{count} masters", "empty": "No matching masters"},
+    "calibrationProfile": {
+      "title": "My calibration profile",
+      "cameraCalibration": "Camera calibration",
+      "opticalCalibration": "Optical path calibration",
+      "count": "Current results: {count} calibration masters",
+      "itemCount": "{count} masters",
+      "empty": "No matching masters"
+    },
     "calibrationFilters": {
       "all": "All",
       "unknown": "Unknown",
       "unknownCamera": "Unknown camera",
       "unknownTrain": "Unknown equipment group",
       "unknownFilter": "Unknown filter"
-    }
+    },
+    "itemDeleted": "Deleted."
   }
 }

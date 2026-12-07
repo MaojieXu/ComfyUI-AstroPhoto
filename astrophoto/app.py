@@ -13,6 +13,7 @@ from .assets.library.managed_rename import recover_managed_renames
 from .assets.library.service import PhotographyLibrary
 from .equipment.devices.service import EquipmentService
 from .equipment.trains.service import OpticalTrainService
+from .storage.history import compact_tasks
 from .storage.migration import WorkspaceMigrationService
 from .storage.runtime import StorageRuntime, busy_error
 
@@ -52,6 +53,10 @@ class AstroPhotoRuntime(StorageRuntime):
             runtime.library.recover_node_results()
             runtime.direct_imports.recover()
             runtime.operations.recover()
+            try:
+                compact_tasks(runtime)
+            except Exception:
+                logger.warning("Could not compact AstroPhoto task history", exc_info=True)
         except BaseException as exc:
             try:
                 runtime.close(startup_failure=True)

@@ -516,12 +516,19 @@ class DirectImportService:
         lane = job["lanes"][target]
         try:
             with ExitStack() as locks:
-                locks.enter_context(self.registry.lease(target))
+                def checkpoint():
+                    if cancelled.is_set():
+                        raise StorageError("OPERATION_CANCELLED")
+                    if self.runtime.closing.is_set():
+                        raise StorageError("STORAGE_BUSY")
+                root = self.registry.require(target, migrating=True)
+                locks.enter_context(self.writers.claim(root, checkpoint=checkpoint))
+                locks.enter_context(self.registry.lease(target, checkpoint=checkpoint))
                 _, latest = self._file(job_id, entry_id)
                 if latest != data:
                     raise StorageError("STORAGE_BUSY")
-                root = self.registry.require(target)
-                locks.enter_context(self.writers.claim(root))
+                if self.registry.require(target) != root:
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
                 expected = self._recoverable_bytes(job_id, entry_id, root, data)
                 if expected is None and data.get("writing"):
                     _, data = self._file(job_id, entry_id)

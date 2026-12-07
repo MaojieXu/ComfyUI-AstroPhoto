@@ -1030,6 +1030,191 @@ async def wait_import(client, operation_id):
     raise AssertionError(status)
 
 
+def test_same_disk_imports_queue_resume_and_cancel(tmp_path, monkeypatch):
+    from threading import Event
+    from astrophoto.assets.imports import service as imports
+
+    entered, release = Event(), Event()
+    original = imports.stage_copy
+
+    def held_copy(source, *args, **kwargs):
+        if source.name == 'first.fit':
+            entered.set()
+            assert release.wait(10)
+        return original(source, *args, **kwargs)
+
+    monkeypatch.setattr(imports, 'stage_copy', held_copy)
+    sources = [tmp_path / name for name in ('first.fit', 'second.fit', 'cancel.fit')]
+    for source in sources:
+        source.write_bytes(source.name.encode())
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            try:
+                async def submit(source):
+                    return await request(client, 'POST', '/library/catalog-import', 202, {
+                        'sources': [str(source)],
+                        'catalog': {'kind': 'image_result', 'name': source.stem},
+                    }, AGENT)
+                first = await submit(sources[0])
+                assert await asyncio.to_thread(entered.wait, 5)
+                second = await submit(sources[1])
+                third = await submit(sources[2])
+                for operation in (second, third):
+                    status = await request(client, 'GET', '/assets/imports/' + operation['operation_id'], 200)
+                    assert status['phase'] == 'queued' and status['error'] is None
+                await request(client, 'POST', '/assets/imports/' + third['operation_id'] + '/cancel', 200, {})
+                for _ in range(100):
+                    status = await request(client, 'GET', '/assets/imports/' + third['operation_id'], 200)
+                    if status['phase'] == 'cancelled':
+                        break
+                    await asyncio.sleep(.025)
+                assert status['phase'] == 'cancelled'
+                release.set()
+                for operation in (first, second):
+                    receipt = await wait_import(client, operation['operation_id'])
+                    assert receipt['copied'] == 1 and receipt['failed'] == 0
+                assert all(source.read_bytes() == source.name.encode() for source in sources)
+            finally:
+                release.set()
+    asyncio.run(exercise())
+
+
+def test_more_than_sixteen_imports_are_accepted_and_finish(tmp_path, monkeypatch):
+    from threading import Event
+    from astrophoto.assets.imports import service as imports
+
+    entered, release = Event(), Event()
+    original = imports.stage_copy
+
+    def held_copy(source, *args, **kwargs):
+        if source.name == 'first.fit':
+            entered.set()
+            assert release.wait(30)
+        return original(source, *args, **kwargs)
+
+    monkeypatch.setattr(imports, 'stage_copy', held_copy)
+    sources = [tmp_path / ('first.fit' if i == 0 else f'frame-{i}.fit') for i in range(18)]
+    for source in sources:
+        source.write_bytes(source.name.encode())
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, _storage):
+            try:
+                jobs = []
+                for source in sources:
+                    jobs.append(await request(client, 'POST', '/library/catalog-import', 202, {
+                        'sources': [str(source)],
+                        'catalog': {'kind': 'image_result', 'name': source.stem},
+                    }, AGENT))
+                    if len(jobs) == 1:
+                        assert await asyncio.to_thread(entered.wait, 5)
+                storage = await request(client, 'GET', '/storage', 200)
+                assert len([item for item in storage['operations'] if item['phase'] == 'queued']) >= 17
+                release.set()
+                for job in jobs:
+                    receipt = await wait_import(client, job['operation_id'])
+                    assert receipt['copied'] == 1 and receipt['failed'] == 0
+            finally:
+                release.set()
+    asyncio.run(exercise())
+
+
+def test_browser_upload_waits_for_another_import_on_same_disk(tmp_path, monkeypatch):
+    from threading import Event
+    from astrophoto.assets.direct_imports.service import DirectImportService
+
+    entered, release = Event(), Event()
+    original = DirectImportService._stage
+
+    def held_stage(self, job_id, entry_id, target, lane, root, data, read, cancelled):
+        if data['name'] == 'first.fit':
+            entered.set()
+            assert release.wait(10)
+        return original(self, job_id, entry_id, target, lane, root, data, read, cancelled)
+
+    monkeypatch.setattr(DirectImportService, '_stage', held_stage)
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            try:
+                settings = await request(client, 'GET', '/storage', 200)
+                jobs = []
+                for name in ('first.fit', 'second.fit'):
+                    preview = await request(client, 'POST', '/library/direct-imports/preview', 200, {
+                        'files': [{'name': name, 'size_bytes': 4}], 'settings_revision': settings['settings_revision'],
+                        'catalog': {'kind': 'image_result', 'name': name},
+                    })
+                    jobs.append(await request(client, 'POST', '/library/direct-imports', 201, {
+                        'preview_id': preview['preview_id'], 'idempotency_key': str(uuid4()),
+                    }))
+                def upload(job):
+                    return client.put(BASE + f"/library/direct-imports/{job['id']}/files/{job['entries'][0]['id']}",
+                                      headers=BROWSER, data=b'data')
+                first = asyncio.create_task(upload(jobs[0]))
+                assert await asyncio.to_thread(entered.wait, 5)
+                second = asyncio.create_task(upload(jobs[1]))
+                for _ in range(100):
+                    if len(storage.direct_imports._active) == 2:
+                        break
+                    await asyncio.sleep(.025)
+                assert len(storage.direct_imports._active) == 2 and not second.done()
+                release.set()
+                assert (await first).status == 200
+                assert (await second).status == 200
+            finally:
+                release.set()
+    asyncio.run(exercise())
+
+
+def test_browser_upload_waits_for_host_path_import_on_same_disk(tmp_path, monkeypatch):
+    from threading import Event
+    from astrophoto.assets.imports import service as imports
+
+    entered, release = Event(), Event()
+    original = imports.stage_copy
+
+    def held_copy(source, *args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(source, *args, **kwargs)
+
+    monkeypatch.setattr(imports, 'stage_copy', held_copy)
+    source = tmp_path / 'host.fit'
+    source.write_bytes(b'host')
+
+    async def exercise():
+        async with library_client(tmp_path) as (client, storage):
+            try:
+                settings = await request(client, 'GET', '/storage', 200)
+                preview = await request(client, 'POST', '/library/direct-imports/preview', 200, {
+                    'files': [{'name': 'browser.fit', 'size_bytes': 4}],
+                    'settings_revision': settings['settings_revision'],
+                    'catalog': {'kind': 'image_result', 'name': 'browser.fit'},
+                })
+                job = await request(client, 'POST', '/library/direct-imports', 201, {
+                    'preview_id': preview['preview_id'], 'idempotency_key': str(uuid4()),
+                })
+                host = await request(client, 'POST', '/library/catalog-import', 202, {
+                    'sources': [str(source)], 'catalog': {'kind': 'image_result', 'name': 'host.fit'},
+                }, AGENT)
+                assert await asyncio.to_thread(entered.wait, 5)
+                upload = asyncio.create_task(client.put(
+                    BASE + f"/library/direct-imports/{job['id']}/files/{job['entries'][0]['id']}",
+                    headers=BROWSER, data=b'data'))
+                for _ in range(100):
+                    if storage.direct_imports._active:
+                        break
+                    await asyncio.sleep(.025)
+                assert storage.direct_imports._active and not upload.done()
+                release.set()
+                assert (await upload).status == 200
+                assert (await wait_import(client, host['operation_id']))['copied'] == 1
+            finally:
+                release.set()
+    asyncio.run(exercise())
+
+
 def test_path_and_browser_upload_share_binding_and_capture_defaults(tmp_path):
     async def exercise():
         path = tmp_path / "frame.fit"

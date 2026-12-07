@@ -413,9 +413,12 @@ def test_operation_list_reports_live_import_and_migration_without_storage_scan(c
             items = {item["operation_id"]: item for item in (await response.json())["operations"]}
             assert items[migration.id]["phase"] == "copying"
             assert items[migration.id]["receipt"] == {"processed": 1, "total": 3}
+            assert items[migration.id]["cancellable"] is True
+            assert isinstance(items[migration.id]["created_ns"], int)
             assert "status" not in items[migration.id]
             assert items[imported.id]["receipt"] == {"processed": 2, "total": 4}
             assert items[imported.id]["status"] == "running"
+            assert items[imported.id]["cancellable"] is True
             assert items[partial.id]["phase"] == "completed" and items[partial.id]["status"] == "partial"
             for operation in (imported, partial):
                 detail = await client.get(BASE + f"/assets/imports/{operation.id}", headers=LOCAL)

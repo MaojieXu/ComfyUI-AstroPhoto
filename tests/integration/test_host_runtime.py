@@ -18,5 +18,6 @@ def test_running_comfyui_status_and_node():
     status = get("astrophoto/v1/status")
     assert status["status"] == "ok"
     assert status["runtime"]["node_registered"]
-    assert "AstroPhotoFileSource" in get("object_info/AstroPhotoFileSource")
-    assert node["output"] == ["IMAGE"]
+    nodes = get("object_info")
+    assert "AstroPhotoFileSource" in nodes
+    assert nodes["AstroPhotoFileSource"]["output"] == ["IMAGE"]

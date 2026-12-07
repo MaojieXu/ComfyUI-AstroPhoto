@@ -76,7 +76,7 @@ python -m scripts.siril_locales
 
 实现和验证后，按实际注册结果更新[节点清单](../../../../docs/domains/node-list.md)。新增、移除、重命名、移动分组，或修改用途、端口条件及源码位置时，更新对应行。登记范围以宿主注册入口为准，端口顺序和条件以实际节点定义为准。
 
-按 [feature-pipeline](../../feature-pipeline/SKILL.md) 更新对应 Feature 的 `DEV.md` 和 `TEST.md`，记录实现变更、实际验证及未覆盖项。
+按全局 `feature-lifespan` skill 更新对应 Feature 记录，记录实现变更、实际验证及未覆盖项。
 
 ## 节点分组管理
 

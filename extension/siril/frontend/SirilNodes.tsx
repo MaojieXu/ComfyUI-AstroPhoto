@@ -14,6 +14,7 @@ import { previewFields, updateNodeParameters, type PreviewField } from '../../..
 import { cropRegionWidget } from './CropRegion';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { displayError, isRecord, requestJson } from '../../../frontend/src/api/client';
+import { errorText } from '../../../frontend/src/i18n/errorText';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
 import { useStorageAction } from '../../../frontend/src/features/storage/useStorageAction';
@@ -196,7 +197,7 @@ const SirilPreview = defineComponent(
         };
         onUnmounted(clearImages);
         watch(() => preview.value?.error, code => {
-            if (code && code !== 'INVALID_SIRIL_PARAMETERS') notifyHost('error', t('siril.states.' + code, t('errors.unknown')));
+            if (code && code !== 'INVALID_SIRIL_PARAMETERS') notifyHost('error', errorText(t, code));
         });
         const frameInfo = shallowRef<{ asset: string; channels?: number }>();
         const previewKey = ref('');
@@ -204,7 +205,7 @@ const SirilPreview = defineComponent(
         const outputs = shallowRef<string[]>();
         const collected = shallowRef(new Set<string>());
         const collect = useStorageAction();
-        watch(collect.error, code => { if (code) notifyHost('error', t('siril.states.' + code, t('errors.unknown'))); });
+        watch(collect.error, code => { if (code) notifyHost('error', errorText(t, code)); });
         const reload = () => {
             refresh.value += 1;
         };
@@ -433,7 +434,7 @@ const SirilPreview = defineComponent(
                 ? `${t(previewFactorLabels[display.inputFactor])} · ${display.width} × ${display.height}`
                 : undefined;
             const status = key === null
-                ? t('siril.states.INVALID_SIRIL_PARAMETERS')
+                ? errorText(t, 'INVALID_SIRIL_PARAMETERS')
                 : !asset
                 ? t(connected ? 'siril.upstream' : 'siril.noInput')
                 : pending.value
@@ -441,7 +442,7 @@ const SirilPreview = defineComponent(
                   : !result
                     ? t(manualPreview ? 'siril.previewRequired' : 'siril.rendering')
                   : result.error
-                    ? t('siril.states.' + result.error, t('errors.unknown'))
+                    ? errorText(t, result.error)
                     : t(command.id === 'autostretch' ? 'siril.current' : result.formal ? 'siril.formal' : 'siril.candidate');
             const params = key === null ? null : JSON.parse(key) as SirilParameters;
             return (
@@ -511,7 +512,7 @@ const SirilPreview = defineComponent(
                                         </Button>
                                     ))}
                                     {collect.error.value && (
-                                        <small role="alert">{t('siril.states.' + collect.error.value, t('errors.unknown'))}</small>
+                                        <small role="alert">{errorText(t, collect.error.value)}</small>
                                     )}
                                 </div>
                             }
@@ -1198,7 +1199,7 @@ export function registerSirilNodes(host: ComfyApp, bundles: readonly FrontendBun
         async nodeCreated(node) {
             const id = node.comfyClass;
             if (['AstroPhotoFileSource', 'AstroPhotoFolderSource', 'AstroPhotoAggregate', 'AstroPhotoExtractFiles', 'AstroPhotoCollectResult'].includes(id ?? '')) {
-                mountCommonNodePreview(host, node);
+                mountCommonNodePreview(host, node, bundles);
             }
             if (!id?.startsWith('AstroPhotoSiril')) return;
             const combos = (node.widgets ?? []).filter(widget => widget.type === 'combo');

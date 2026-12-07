@@ -56,6 +56,17 @@ test('ordinary import partial status comes from the server, including skipped fi
   }
 });
 
+test('task list accepts nanosecond timestamps while rejecting invalid timestamps', async () => {
+  const job = { operation_id: 'job', kind: 'import', phase: 'completed', status: 'completed',
+    created_ns: 1796546733847063800, error: null, receipt: { total: 3, processed: 3, copied: 3 } };
+  app.api.fetchApi.mockResolvedValue(response({ operations: [job] }));
+  expect((await fetchOperations(new AbortController().signal))[0].operation_id).toBe('job');
+  for (const created_ns of [-1, 0.5, '1796546733847063800', null]) {
+    app.api.fetchApi.mockResolvedValue(response({ operations: [{ ...job, created_ns }] }));
+    await expect(fetchOperations(new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
+  }
+});
+
 test('storage shows the pending deletion cleanup count and clears it on refresh', async () => {
   const snapshot = { ...storageSnapshot(), pending_deletion_cleanup: 2 };
   const view = mount(StoragePage, { props: { resource: { state: 'ready', data: snapshot }, refresh: vi.fn() },

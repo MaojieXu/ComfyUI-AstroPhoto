@@ -105,6 +105,7 @@ def render_preview_png(
     *,
     resize_factor: int = 1,
     linked: bool = True,
+    auto_stretch: bool = True,
     stretch: DisplayStretch | None = None,
     checkpoint: Callable[[], None] | None = None,
 ) -> tuple[bytes, DisplayStretch]:
@@ -139,7 +140,8 @@ def render_preview_png(
             images = []
             try:
                 if stretch is None:
-                    stretch = _statistics(planes, scale, zero, blank, linked)
+                    stretch = (_statistics(planes, scale, zero, blank, linked) if auto_stretch else
+                               DisplayStretch(len(planes), (ChannelStretch(0.0, 1.0, 0.5),)))
                 if stretch.channels != len(planes):
                     raise StorageError("FITS_INVALID", "Preview image channel count changed")
                 for index in range(len(planes)):

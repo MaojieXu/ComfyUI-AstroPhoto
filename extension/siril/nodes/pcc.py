@@ -39,7 +39,7 @@ def calibrate(runtime, software, image_path, scope_id, interrupted, *, catalog, 
         work = Path(directory)
         log = run_script(cli, work, work, ("online", f"load {quote(source.as_posix())}", f"pcc {args}", "save result"), checkpoint, timeout=3600)
         if "Photometric Color Calibration succeeded." not in log:
-            raise errors.StorageError("SIRIL_RUN_FAILED", "Photometric color calibration did not complete successfully. " + log[-2500:])
+            raise errors.StorageError("SIRIL_RUN_FAILED", "Photometric color calibration did not complete successfully.")
         if catalog == "localgaia" and "Local Gaia catalog is unavailable" in log:
             raise errors.StorageError("SIRIL_RUN_FAILED", "Local Gaia catalog is unavailable; configure the local catalog before using this option.")
         return publish_frame(scope, work, work / "result.fit", checkpoint)

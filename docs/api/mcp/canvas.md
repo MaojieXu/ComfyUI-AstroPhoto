@@ -8,7 +8,7 @@ List connected ComfyUI pages and their current workflow/graph targets.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 69 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 71 行）。
 
 [隔离调用与结果核对](examples.md#canvas-list-sessions)
 
@@ -37,7 +37,7 @@ Read the live graph, including unsaved nodes, widget values, slots and links.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 74 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 76 行）。
 
 [隔离调用与结果核对](examples.md#canvas-get)
 
@@ -91,7 +91,7 @@ Find instances in the current graph by title, node type or graph-local node ID.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 81 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 83 行）。
 
 [隔离调用与结果核对](examples.md#canvas-find-nodes)
 
@@ -162,7 +162,7 @@ Find installed node types. This is separate from searching node instances.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 93 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 95 行）。
 
 [隔离调用与结果核对](examples.md#node-search)
 
@@ -223,7 +223,7 @@ Read the host definition for an installed node type.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 99 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 101 行）。
 
 [隔离调用与结果核对](examples.md#node-describe)
 
@@ -272,7 +272,7 @@ Apply canvas edits. Set parameters to update the node and its current preview.
 
 注解：destructiveHint=True, idempotentHint=True, openWorldHint=False。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 104 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 106 行）。
 
 [隔离调用与结果核对](examples.md#canvas-apply)
 
@@ -618,7 +618,7 @@ Check the receipt before retrying an edit whose outcome is unconfirmed.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 114 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 121 行）。
 
 [隔离调用与结果核对](examples.md#canvas-command-status)
 
@@ -655,7 +655,7 @@ List the main graph and each subgraph instance without switching the canvas.
 
 注解：openWorldHint=False, readOnlyHint=True。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 119 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 126 行）。
 
 [隔离调用与结果核对](examples.md#canvas-list-subgraphs)
 
@@ -697,7 +697,7 @@ Open an instance from canvas_list_subgraphs; root returns to the main canvas.
 
 注解：未声明。
 
-实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 124 行）。
+实现：[源码](../../../mcp/src/astrophoto_mcp/tools/canvas.py)（第 131 行）。
 
 [隔离调用与结果核对](examples.md#canvas-open-subgraph)
 

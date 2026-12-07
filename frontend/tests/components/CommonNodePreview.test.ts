@@ -3,6 +3,7 @@ import { mountCommonNodePreview } from '../../../extension/siril/frontend/Common
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 import { sourcePath } from '../../src/host/runFileNode';
+import { sirilBundle } from '../../../extension/siril/frontend';
 
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); document.body.innerHTML = ''; });
 
@@ -39,7 +40,7 @@ test.each([
     },
     onExecuted: undefined as ((output: unknown) => void) | undefined,
   };
-  mountCommonNodePreview(app as unknown as ComfyApp, node as never);
+  mountCommonNodePreview(app as unknown as ComfyApp, node as never, [sirilBundle]);
   if (id === 'AstroPhotoCollectResult') node.onExecuted?.({ astrophoto_asset_id: [expected] });
   container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
   await vi.advanceTimersByTimeAsync(500);
@@ -48,21 +49,86 @@ test.each([
   widget.onRemove();
 });
 
+test.each(['C:/frames', '00000000-0000-4000-8000-000000000003'])(
+  'folder preview selects another file for source %s', async source => {
+    vi.useFakeTimers();
+    const requests: string[] = [];
+    const job = '00000000-0000-4000-8000-000000000002';
+    app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit) => {
+      if (path.includes('/storage/collection-folder/')) return Response.json({ path: 'C:/frames' });
+      if (path.includes('/storage/directories')) return Response.json({ path: 'C:/frames', parent: 'C:/', directories: [], files: [
+        { name: 'one.fit', path: 'C:/frames/one.fit' }, { name: 'two.fit', path: 'C:/frames/two.fit' },
+      ] });
+      if (path.endsWith('/siril/result-preview')) { requests.push(JSON.parse(String(request.body)).image_path); return Response.json({ job_id: job }); }
+      if (path.includes('/' + job + '?wait=1')) return Response.json({ state: 'ready', after: true });
+      if (path.endsWith('/after')) return new Response(new Blob(['image'], { type: 'image/png' }), { headers: { 'content-type': 'image/png' } });
+      if (path.endsWith('/cancel') || path.includes('/node-results/')) return Response.json({});
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    const container = document.body.appendChild(document.createElement('div'));
+    const widget = { onRemove: vi.fn() as () => void };
+    const node = { id: 8, comfyClass: 'AstroPhotoFolderSource', title: 'Folder', graph: {}, inputs: [],
+      widgets: [{ name: 'source', value: source }], size: [300, 300], setSize: vi.fn(),
+      computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
+      addDOMWidget(name: string, _type: string, element: HTMLElement) {
+        container.append(element); return Object.assign(widget, { name, element, node: this });
+      } };
+    mountCommonNodePreview(app as unknown as ComfyApp, node as never, [sirilBundle]);
+    try {
+      container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.waitFor(() => expect(requests.at(-1)).toBe('C:/frames/one.fit'));
+      container.querySelector<HTMLButtonElement>('#common-preview-8')!.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      await vi.waitFor(() => expect([...document.querySelectorAll('[role="option"]')].some(item => item.textContent?.includes('two.fit'))).toBe(true));
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('two.fit'))!;
+      option.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.waitFor(() => expect(requests.at(-1)).toBe('C:/frames/two.fit'));
+    } finally { widget.onRemove(); }
+  },
+);
+
 function mountFilePreview() {
   const container = document.body.appendChild(document.createElement('div'));
   const widget = { margin: 0, onRemove: vi.fn() as () => void };
   const node = {
-    id: 10, comfyClass: 'AstroPhotoFileSource', title: 'Source', graph: {}, inputs: [],
+    id: 10, comfyClass: 'AstroPhotoFileSource', title: 'Source', graph: { change: vi.fn() }, inputs: [],
     widgets: [{ name: 'source', value: 'C:/a.fit' }], size: [300, 300],
     setSize: vi.fn(), computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
     addDOMWidget(name: string, _type: string, element: HTMLElement) {
       container.append(element); return Object.assign(widget, { name, element, node: this });
     },
   };
-  mountCommonNodePreview(app as unknown as ComfyApp, node as never);
+  mountCommonNodePreview(app as unknown as ComfyApp, node as never, [sirilBundle]);
   container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
   return { node, container, widget };
 }
+
+test('file preview saves the display switch and requests a fresh rendering', async () => {
+  vi.useFakeTimers();
+  const requests: Record<string, unknown>[] = [];
+  const job = '00000000-0000-4000-8000-000000000002';
+  app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit) => {
+    if (path.endsWith('/siril/result-preview')) { requests.push(JSON.parse(String(request.body))); return Response.json({ job_id: job }); }
+    if (path.includes('?wait=1')) return Response.json({ state: 'ready', after: true, channels: 1, width: 16, height: 8 });
+    if (path.endsWith('/after')) return new Response(new Blob(['image'], { type: 'image/png' }), { headers: { 'content-type': 'image/png' } });
+    if (path.endsWith('/cancel') || path.includes('/node-results/')) return Response.json({});
+    throw new Error(path);
+  });
+  const { node, container, widget } = mountFilePreview();
+  try {
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ input_factor: 2, display_auto_stretch: true }));
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Preview auto stretch"]')!;
+    toggle.click();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ display_auto_stretch: false }));
+    expect(node.graph.change).toHaveBeenCalled();
+    expect((node as typeof node & { properties: Record<string, unknown> }).properties.astrophoto_preview_auto_stretch).toBe(false);
+  } finally { widget.onRemove(); }
+});
 
 test('switching a source clears and releases the old image while the new preview is pending', async () => {
   vi.useFakeTimers();
@@ -122,7 +188,7 @@ test.each([
   ['SIRIL_DISABLED', 'Siril is disabled'],
   ['SIRIL_NOT_CONFIGURED', 'Siril is not configured'],
   ['SIRIL_NOT_FOUND', 'Siril was not found'],
-  ['SIRIL_REVALIDATION_REQUIRED', 'Siril needs to be verified again'],
+  ['SIRIL_REVALIDATION_REQUIRED', 'The Siril executable changed. Verify it again.'],
 ])('reports %s without blaming the file and releases failed preview images', async (code, expected) => {
   vi.useFakeTimers();
   const job = '00000000-0000-4000-8000-000000000002';

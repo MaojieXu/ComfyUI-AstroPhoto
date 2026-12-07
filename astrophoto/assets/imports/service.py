@@ -42,10 +42,11 @@ class AssetImportService:
         self.ops = runtime.operations
         self.db = runtime.db
 
-    def import_catalog(self, sources, catalog: AgentImportCatalog, *, project=None, operation_id=None):
+    def import_catalog(self, sources, catalog: AgentImportCatalog, *, project=None, operation_id=None, origin="browser"):
         """Preview and submit one catalog operation against the current storage settings."""
         return self._submit_catalog({
             "sources": sources, "catalog": catalog.model_dump(exclude_unset=True), "allow_duplicate": True,
+            "origin": origin,
             **({"project": project} if project is not None else {}),
         }, operation_id=operation_id)
 
@@ -357,9 +358,13 @@ class AssetImportService:
     def run(self, operation):
         plan = operation.plan
         workspace = plan["workspace_id"]
-        with self.registry.lease(workspace):
-            root = self.registry.require(workspace, migrating=True)
-            self._run_files(operation, plan, root)
+        checkpoint = lambda: self.ops.checkpoint(operation.id)
+        root = self.registry.require(workspace, migrating=True)
+        with self.runtime.direct_imports.writers.claim(root, checkpoint=checkpoint):
+            with self.registry.lease(workspace, checkpoint=checkpoint):
+                if self.registry.require(workspace, migrating=True) != root:
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                self._run_files(operation, plan, root)
 
     def _run_files(self, operation, plan, root):
         operation_id = operation.id

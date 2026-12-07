@@ -70,7 +70,8 @@
 .astrophoto-ui code, .astrophoto-ui dt, .astrophoto-ui dd { overflow-wrap: anywhere; }
 .astrophoto-ui dd { margin: 0 0 8px 12px; color: var(--ap-muted); }
 /* The sidebar icon and preview portal render outside the sidebar root. */
-.astrophoto-sidebar-icon { display: inline-block; width: 1.25em; height: 1.25em; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='1.7' d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 0 5 9-5 9M4 7h10m6 10H10M4 17l5-9m11-1-5 9'/%3E%3C/svg%3E") center / contain no-repeat; }
+.astrophoto-sidebar-icon { display: inline-block; width: 1.2em; height: 1.2em; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='1.7' d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 0 5 9-5 9M4 7h10m6 10H10M4 17l5-9m11-1-5 9'/%3E%3C/svg%3E") center / 110% no-repeat; }
+.side-bar-button:has(.astrophoto-sidebar-icon) .side-bar-button-label { white-space: nowrap; letter-spacing: -0.2px; }
 .astrophoto-node-preview {
   position: fixed; z-index: 1000; pointer-events: none; visibility: hidden; overflow: hidden;
   box-sizing: border-box; width: 200px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px);

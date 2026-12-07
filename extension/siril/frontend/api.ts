@@ -47,6 +47,12 @@ export type Candidate = { path: string; origin: string; state: string; version?:
 export type Preview = { state: string; before?: string; after?: string; version?: string; error?: string; aligned?: boolean;
   width?: number; height?: number; channels?: number; inputFactor?: number; formal?: boolean; jobId?: string; imagePath?: string };
 export const validatePreview = (id: string, signal: AbortSignal) => getJson(PREVIEW + '/jobs/' + id + '/validate', signal);
+export async function cancelPreview(id: string, signal: AbortSignal): Promise<{ state: string; cancel_requested: boolean }> {
+  if (!uuid.test(id)) throw new ApiError('schema');
+  const value = await requestJson(PREVIEW + '/jobs/' + id + '/cancel', 'POST', undefined, signal);
+  if (!isRecord(value) || typeof value.state !== 'string' || typeof value.cancel_requested !== 'boolean') throw new ApiError('schema');
+  return { state: value.state, cancel_requested: value.cancel_requested };
+}
 export async function collectFormalOutput(id: string, signal: AbortSignal) {
   if (!uuid.test(id)) throw new ApiError('schema');
   return requestJson('/astrophoto/v1/library/assets', 'POST', { output_id: id }, signal);
@@ -91,26 +97,28 @@ async function image(root: string, side: string, signal: AbortSignal) {
   return URL.createObjectURL(blob);
 }
 
-type DisplayOptions = { display_factor: DisplayFactor; display_linked: boolean };
+type DisplayOptions = { display_factor?: DisplayFactor; display_linked: boolean; display_auto_stretch?: boolean };
 
-export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, inputFactor: PreviewFactor, referencePath?: string, display?: DisplayOptions) {
+export function renderSingleImagePreview(operation: string, path: string, owner: string, parameters: Record<string, number | boolean | string>, signal: AbortSignal, inputFactor: PreviewFactor, referencePath?: string, display?: DisplayOptions, onJob?: (jobId: string) => void) {
   return renderPreview('/astrophoto/v1/siril/single-image-preview/' + encodeURIComponent(operation),
-    { owner, image_path: path, parameters, input_factor: inputFactor, ...(referencePath ? { reference_path: referencePath } : {}), ...display }, signal, true);
+    { owner, image_path: path, parameters, input_factor: inputFactor, ...(referencePath ? { reference_path: referencePath } : {}), ...display }, signal, true, undefined, undefined, onJob);
 }
 
 type ReuseReadyPreview = (jobId: string) => Preview | undefined;
 
 export function renderCandidate(command: string, asset: string, owner: string, parameters: Parameters, signal: AbortSignal,
-  inputFactor: PreviewFactor, formal?: string, displayOnly = false, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void, display?: DisplayOptions) {
+  inputFactor: PreviewFactor, formal?: string, displayOnly = false, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void, display?: DisplayOptions, onJob?: (jobId: string) => void) {
   return renderPreview(displayOnly ? '/astrophoto/v1/siril/result-preview' : PREVIEW + '/siril/' + encodeURIComponent(command),
-    displayOnly ? { image_path: asset, owner, input_factor: inputFactor } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, input_factor: inputFactor, ...(formal ? { formal_id: formal } : {}), ...display },
-    signal, command !== 'autostretch' || displayOnly, reuseReady, onDisplay);
+    displayOnly ? { image_path: asset, owner, input_factor: inputFactor, ...display } : { ...(uuid.test(asset) ? { asset_id: asset } : { image_path: asset }), owner, parameters, input_factor: inputFactor, ...(formal ? { formal_id: formal } : {}), ...display },
+    signal, command !== 'autostretch' || displayOnly, reuseReady, onDisplay, onJob);
 }
 
 async function renderPreview(endpoint: string, body: Record<string, unknown>, signal: AbortSignal,
-  cancellable: boolean, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void): Promise<Preview> {
+  cancellable: boolean, reuseReady?: ReuseReadyPreview, onDisplay?: (preview: Preview) => void,
+  onJob?: (jobId: string) => void): Promise<Preview> {
   const init = await requestJson(endpoint, 'POST', body);
   if (!isRecord(init) || typeof init.job_id !== 'string' || !uuid.test(init.job_id)) throw new ApiError('schema');
+  onJob?.(init.job_id);
   if (init.state === 'ready' && reuseReady) {
     signal.throwIfAborted();
     const reused = reuseReady(init.job_id);
@@ -160,7 +168,7 @@ async function renderPreview(endpoint: string, body: Record<string, unknown>, si
         imagePath: typeof value.image_path === 'string' ? value.image_path : undefined,
         height: typeof value.height === 'number' ? value.height : undefined,
         inputFactor: typeof value.display_factor === 'number' && [1, 2, 4, 8].includes(value.display_factor)
-          ? value.display_factor : typeof value.input_factor === 'number' && [1, 2, 4].includes(value.input_factor) ? value.input_factor : undefined,
+          ? value.display_factor : typeof value.input_factor === 'number' && [1, 2, 4, 8].includes(value.input_factor) ? value.input_factor : undefined,
         channels: typeof value.channels === 'number' ? value.channels : undefined,
         version: typeof value.version === 'string' ? value.version : undefined,
         error: typeof value.error === 'string' ? value.error : undefined,

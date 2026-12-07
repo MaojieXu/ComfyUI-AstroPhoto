@@ -55,7 +55,7 @@ class AstroPhotoExtension(ComfyExtension):
                             host_temp=folder_paths.get_temp_directory(),
                             on_ready=lambda storage: bind_library_events(storage.db, host))
         runtime.preview_candidates = registered_candidates(await self.get_node_list())
-        runtime.runlog.record("host.startup", "started")
+        runtime.runlog.record("host.startup", "started", source="host.lifecycle")
         try:
             from comfy.cli_args import args
         except ImportError:
@@ -83,9 +83,9 @@ class AstroPhotoExtension(ComfyExtension):
             registered_runtime = register_routes(host.routes, runtime)
         except Exception:
             await caching.unregister_provider(provider)
-            runtime.runlog.record("host.startup", "finished", outcome="failed", error_code="ROUTE_REGISTRATION_FAILED")
+            runtime.runlog.record("host.startup", "finished", outcome="failed", error_code="INTERNAL_STORAGE_ERROR", source="host.lifecycle")
             raise
-        runtime.runlog.record("host.startup", "finished", outcome="succeeded")
+        runtime.runlog.record("host.startup", "finished", outcome="succeeded", source="host.lifecycle")
         if registered_runtime is runtime:
             _install_cleanup(host, runtime, caching, provider)
             await runtime.mcp.start()
@@ -100,14 +100,14 @@ class AstroPhotoExtension(ComfyExtension):
 
 def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:
     def close() -> bool:
-        runtime.runlog.record("host.shutdown", "started")
+        runtime.runlog.record("host.shutdown", "started", source="host.lifecycle")
         try:
             runtime.lifecycle.close()
         except Exception:
             logger.exception("Could not close the AstroPhoto library")
-            runtime.runlog.record("host.shutdown", "finished", outcome="failed")
+            runtime.runlog.record("host.shutdown", "finished", outcome="failed", source="host.lifecycle")
             return False
-        runtime.runlog.record("host.shutdown", "finished", outcome="succeeded")
+        runtime.runlog.record("host.shutdown", "finished", outcome="succeeded", source="host.lifecycle")
         runtime.runlog.close()
         atexit.unregister(close)
         return True

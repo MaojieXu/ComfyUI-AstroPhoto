@@ -79,6 +79,16 @@ def test_faint_float_signal_retains_visible_contrast(tmp_path):
     assert 62 <= np.median(pixels) <= 65
 
 
+def test_display_stretch_can_be_disabled_without_changing_fits(tmp_path):
+    path = tmp_path / "linear.fit"
+    fits.writeto(path, np.array([[0.0, 0.25, 0.5, 1.0]], dtype=np.float32))
+    original = path.read_bytes()
+    png, curve = render_preview_png(path, auto_stretch=False)
+    assert _read_png(png).tolist() == [[0, 64, 128, 255]]
+    assert len(curve.curves) == 1
+    assert path.read_bytes() == original
+
+
 def test_compressed_extension_and_nonfinite_preview(tmp_path):
     path = tmp_path / "frame.fit"
     frame = fits.CompImageHDU(np.array([[np.nan, np.inf, -np.inf, 0.5]]), compression_type="GZIP_1", quantize_level=0)

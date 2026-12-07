@@ -3,6 +3,7 @@
 import logging
 
 from ..core.errors import StorageError
+from ..host.compatibility import payload as compatibility_payload
 
 logger = logging.getLogger(__name__)
 
@@ -75,4 +76,5 @@ def status_payload(runtime) -> dict:
         "storage_instance_id": snapshot["storage_instance_id"],
         "storage": snapshot,
         "capabilities": active,
+        "compatibility": compatibility_payload(runtime),
     }

@@ -47,7 +47,10 @@ test('timeout and caller abort cancel the host request', async () => {
 test('status and node response guards reject invalid contracts', () => {
   expect(parseStatus(status)).toEqual(status);
   for (const value of [null, [], { ...status, api_version: 'v2' }, { ...status, runtime: {} }, { ...status, capabilities: { assets: { available: 'yes' } } }]) expect(() => parseStatus(value)).toThrow();
-  expect(nodeCatalog(definitions, 'custom_nodes.ComfyUI_AstroPhoto')).toEqual({ nodes: [], partial: false });
+  expect(nodeCatalog(definitions, 'custom_nodes.ComfyUI_AstroPhoto')).toEqual({ partial: false, nodes: [{
+    id: 'AstroPhotoFixture', title: 'Fixture', category: 'AstroPhoto', description: '', aliases: [],
+    inputs: [['source', 'STRING']], outputs: [['path', 'IMAGE_PATH']],
+  }] });
   expect(nodeCatalog({}, 'custom_nodes.ComfyUI_AstroPhoto')).toEqual({ nodes: [], partial: false });
   expect(() => nodeCatalog([], 'custom_nodes.ComfyUI_AstroPhoto')).toThrow();
 });

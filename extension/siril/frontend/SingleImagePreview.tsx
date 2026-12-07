@@ -6,7 +6,7 @@ import { mountWidget } from '../../../frontend/src/host/mountWidget';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { sourcePath } from '../../../frontend/src/host/runFileNode';
 import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
-import { ApiError } from '../../../frontend/src/api/client';
+import { ApiError, displayError } from '../../../frontend/src/api/client';
 import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
 import { useDisplaySettings } from '../../../frontend/src/features/nodes/preview/sessionSettings';
 import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
@@ -16,7 +16,9 @@ import { usePreviewFactor } from './previewFactor';
 import { sirilOptionLabel } from './optionLabels';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { Input, Switch } from '../../../frontend/src/shared/designSystem';
-import { renderSingleImagePreview, validatePreview, type Preview } from './api';
+import { cancelPreview, renderSingleImagePreview, validatePreview, type Preview } from './api';
+import { notifyHost } from '../../../frontend/src/host/notify';
+import { errorText } from '../../../frontend/src/i18n/errorText';
 
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 
@@ -45,7 +47,7 @@ export function mountSingleImagePreview(
         const isPilot = operation === 'asinh';
         const inspector = ref(false);
         const preview = shallowRef<Preview>();
-        const status = ref<'empty' | 'invalid' | 'loading' | 'failed' | 'ready'>('empty');
+        const status = ref<'empty' | 'invalid' | 'loading' | 'failed' | 'cancelled' | 'ready'>('empty');
         const shownKey = ref('');
         const currentKey = ref('');
         const refreshVersion = ref(0);
@@ -53,6 +55,9 @@ export function mountSingleImagePreview(
         const defaults = Object.fromEntries(fields.map(field => [field.name, field.defaultValue]));
         let pending: AbortController | undefined;
         let validation: AbortController | undefined;
+        let cancelRequest: AbortController | undefined;
+        const activeJob = ref('');
+        const cancelling = ref(false);
         const locked = () => !node.graph || !!(host.canvas?.read_only || host.canvas?.selectOnly);
         const scan = () => {
             currentKey.value = node.graph ? fingerprint() : '';
@@ -79,7 +84,7 @@ export function mountSingleImagePreview(
             if (result?.before) URL.revokeObjectURL(result.before);
             if (result?.after) URL.revokeObjectURL(result.after);
         }
-        onUnmounted(() => { clearInterval(timer); clearInterval(validationTimer); pending?.abort(); validation?.abort(); release(preview.value); });
+        onUnmounted(() => { clearInterval(timer); clearInterval(validationTimer); pending?.abort(); validation?.abort(); cancelRequest?.abort(); release(preview.value); });
 
         function update(changes: Record<string, ParameterValue>) {
             updateNodeParameters(node, host.canvas, changes);
@@ -116,6 +121,8 @@ export function mountSingleImagePreview(
             }
             const controller = new AbortController();
             pending = controller;
+            activeJob.value = '';
+            cancelling.value = false;
             const key = currentKey.value;
             const factor = isPilot ? 1 : resolution.factor.value;
             const displayFactor = displaySettings.factor.value;
@@ -128,8 +135,20 @@ export function mountSingleImagePreview(
                 const referencePath = useReference && reference && referenceLink ? await sourcePath(host, reference, 'IMAGE_PATH', referenceLink.origin_slot) : undefined;
                 if (controller.signal.aborted) return;
                 const result = await renderSingleImagePreview(operation, path, owner, parameters, controller.signal, factor, referencePath,
-                    isPilot ? { display_factor: displayFactor, display_linked: displayLinked } : undefined);
+                    isPilot ? { display_factor: displayFactor, display_linked: displayLinked } : undefined,
+                    id => { if (!controller.signal.aborted) activeJob.value = id; });
                 scan();
+                if (result.state === 'cancelled') {
+                    release(result);
+                    release(preview.value);
+                    preview.value = undefined;
+                    activeJob.value = '';
+                    cancelling.value = false;
+                    status.value = 'cancelled';
+                    return;
+                }
+                activeJob.value = '';
+                cancelling.value = false;
                 if (controller.signal.aborted || key !== currentKey.value || (!isPilot && factor !== resolution.factor.value) ||
                     (isPilot && (displayFactor !== displaySettings.factor.value || displayLinked !== displaySettings.linked.value)) || result.state !== 'ready' || !result.after) {
                     release(result);
@@ -140,8 +159,37 @@ export function mountSingleImagePreview(
                 preview.value = result;
                 shownKey.value = key;
                 status.value = 'ready';
-            } catch {
-                if (!controller.signal.aborted) status.value = 'failed';
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    activeJob.value = '';
+                    cancelling.value = false;
+                    status.value = error instanceof ApiError && error.code === 'PREVIEW_CANCELLED' ? 'cancelled' : 'failed';
+                }
+            }
+        }
+        async function cancelCurrent() {
+            const id = activeJob.value;
+            if (!id || cancelling.value) return;
+            cancelling.value = true;
+            const controller = new AbortController();
+            cancelRequest = controller;
+            try {
+                const result = await cancelPreview(id, controller.signal);
+                if (result.state === 'ready' || result.state === 'failed') {
+                    cancelling.value = false;
+                    return;
+                }
+                if (!result.cancel_requested) {
+                    cancelling.value = false;
+                    notifyHost('warning', t('nodePreview.cancelUnconfirmed'), { description: t('nodePreview.cancelUnconfirmedHint') });
+                }
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    cancelling.value = false;
+                    notifyHost('warning', t('nodePreview.cancelUnconfirmed'), { description: errorText(t, displayError(error).code) });
+                }
+            } finally {
+                if (cancelRequest === controller) cancelRequest = undefined;
             }
         }
 
@@ -156,8 +204,9 @@ export function mountSingleImagePreview(
             const lang = locale.value === 'zh' ? 1 : 0;
             const tr = (en: string, zh: string) => lang ? zh : en;
             const message = status.value === 'loading' ? tr('Generating preview', '正在生成预览')
-                : status.value === 'failed' ? tr('Preview failed. Check the upstream result.', '预览失败，请检查上游结果。')
-                    : status.value === 'invalid' ? t('siril.states.INVALID_SIRIL_PARAMETERS')
+                : status.value === 'cancelled' ? t('nodePreview.cancelled')
+                    : status.value === 'failed' ? tr('Preview failed. Check the upstream result.', '预览失败，请检查上游结果。')
+                    : status.value === 'invalid' ? errorText(t, 'INVALID_SIRIL_PARAMETERS')
                     : status.value === 'empty' ? tr('Connect an available upstream image.', '请连接可用的上游图像。')
                         : stale.value ? tr('Updating preview', '正在更新预览') : '';
             const result = preview.value;
@@ -208,6 +257,8 @@ export function mountSingleImagePreview(
                         if (expanded.value) scan();
                     }}
                     onCompare={() => { if (preview.value) { scan(); inspector.value = true; } }}
+                    onCancel={status.value === 'loading' && activeJob.value ? cancelCurrent : undefined}
+                    cancelling={cancelling.value}
                     onReset={reset} />
                 {inspector.value && <Inspector preview={preview.value} title={node.title} status={message || undefined}
                     parameters={parameters} onReset={reset} onClose={() => { inspector.value = false; }} />}

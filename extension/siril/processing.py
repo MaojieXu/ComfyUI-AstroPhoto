@@ -7,9 +7,10 @@ import logging
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
+from time import monotonic
 from uuid import UUID, uuid4
 
-from ._dependencies import config as core_config, errors, fits as frame_io, manager, paths, locations
+from ._dependencies import config as core_config, errors, fits as frame_io, manager, paths, locations, runlog
 from .commands import AUTOSTRETCH, command_for
 from .command_table import VERSION
 from .cli import FAILED_LINE, SirilTemporaryDirectory, executable, run_cli
@@ -26,25 +27,45 @@ def parameters(values, channels):
 
 
 def run_script(cli, work_directory, script_directory, commands, checkpoint, timeout=None, *, allow_conversion_partial=False, expected_diagnostics=(), temporary_directory=None, manage_process_tree=False):
-    script = script_directory / "command.ssf"
-    script.write_text("\n".join((f"requires {VERSION}", *commands, "")), encoding="utf-8")
-    configuration = script_directory / "siril.config"
-    configuration.touch(exist_ok=False)
-    options = {"accepted_returncodes": (0, 1)} if allow_conversion_partial else {}
-    if temporary_directory is not None:
-        options["temporary_directory"] = temporary_directory
-    if manage_process_tree:
-        options["manage_process_tree"] = True
-    log = run_cli(cli, ["--offline", "--initfile", str(configuration), "-d", str(work_directory),
-                        "-s", str(script)], work_directory, checkpoint, timeout=timeout,
-                  log_directory=script_directory, **options)
-    partial = allow_conversion_partial and bool(re.search(
-        r"Conversion (?:succeeded|aborted), [^\r\n]+\([1-9]\d* image\(s\) converted, [1-9]\d* failed\)", log))
-    checked_log = "\n".join(line for line in log.splitlines() if line.strip() not in expected_diagnostics)
-    if FAILED_LINE.search(checked_log) and not partial:
-        # Include Siril's own diagnostic, without returning an unbounded process log.
-        raise errors.StorageError("SIRIL_RUN_FAILED", log[-3000:])
-    return log
+    run_id = uuid4().hex
+    started = monotonic()
+    runlog.record("siril.run", "started", source="host.siril", run_id=run_id)
+    try:
+        script = script_directory / "command.ssf"
+        script.write_text("\n".join((f"requires {VERSION}", *commands, "")), encoding="utf-8")
+        configuration = script_directory / "siril.config"
+        configuration.touch(exist_ok=False)
+        options = {"accepted_returncodes": (0, 1)} if allow_conversion_partial else {}
+        if temporary_directory is not None:
+            options["temporary_directory"] = temporary_directory
+        if manage_process_tree:
+            options["manage_process_tree"] = True
+        log = run_cli(cli, ["--offline", "--initfile", str(configuration), "-d", str(work_directory),
+                            "-s", str(script)], work_directory, checkpoint, timeout=timeout,
+                      log_directory=script_directory, **options)
+        partial = allow_conversion_partial and bool(re.search(
+            r"Conversion (?:succeeded|aborted), [^\r\n]+\([1-9]\d* image\(s\) converted, [1-9]\d* failed\)", log))
+        checked_log = "\n".join(line for line in log.splitlines() if line.strip() not in expected_diagnostics)
+        if FAILED_LINE.search(checked_log) and not partial:
+            runlog.store_diagnostic(run_id, checked_log)
+            raise errors.StorageError("SIRIL_RUN_FAILED", "Siril reported an error while running this step.",
+                                      details={"run_id": run_id})
+        runlog.record("siril.run", "finished", outcome="succeeded", duration_ms=(monotonic() - started) * 1000,
+                      source="host.siril", run_id=run_id)
+        return log
+    except errors.StorageError as exc:
+        if isinstance(exc.details, dict) and isinstance(exc.details.get("log_tail"), str):
+            runlog.store_diagnostic(run_id, exc.details["log_tail"])
+            exc.details = {key: value for key, value in exc.details.items() if key != "log_tail"}
+        runlog.record("siril.run", "finished",
+                      outcome="cancelled" if exc.code == "OPERATION_CANCELLED" else "failed",
+                      error_code=exc.code, duration_ms=(monotonic() - started) * 1000,
+                      source="host.siril", run_id=run_id)
+        raise
+    except BaseException:
+        runlog.record("siril.run", "finished", outcome="failed", error_code="SIRIL_RUN_FAILED",
+                      duration_ms=(monotonic() - started) * 1000, source="host.siril", run_id=run_id)
+        raise
 
 
 def script_target(runtime, software, interrupted):
@@ -87,7 +108,7 @@ def edit_single_frame(runtime, software, source_path, scope_id, command, interru
         log = run_script(cli, work, work, (f"load {quote(source.as_posix())}", command, "save result"),
                          checkpoint, timeout=3600)
         if any(message in log for message in failure_messages):
-            raise errors.StorageError("SIRIL_RUN_FAILED", log[-3000:])
+            raise errors.StorageError("SIRIL_RUN_FAILED", "Siril reported an error while running this step.")
         return publish_frame(scope, work, work / "result.fit", checkpoint)
 
 

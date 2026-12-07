@@ -1,6 +1,7 @@
 """Persist direct import transitions inside the caller's transaction."""
 
 from sqlalchemy import delete
+from time import time_ns
 
 from ...core.errors import StorageError
 from ...database.library_models import LibraryRecord
@@ -68,6 +69,8 @@ def record_copy(session, job_id, entry_id, copied, completed, binding_error, pro
     row = queries.entry(session, job_id, entry_id)
     job.data = {**job.data, "copied": copied, "phase": "completed" if completed else "importing",
                 "binding_error": binding_error, **(project_result or {})}
+    if completed:
+        job.data = {**job.data, "finished_ns": time_ns()}
     row.data = {**{key: value for key, value in row.data.items() if key not in INTENT_FIELDS},
                 "status": "copied", "error": None}
 
@@ -87,4 +90,4 @@ def request_cancel(session, job_id):
 def finish_cancel(session, job_id):
     job = queries.record(session, job_id, queries.JOB)
     if job.data["phase"] == "importing":
-        job.data = {**job.data, "phase": "cancelled"}
+        job.data = {**job.data, "phase": "cancelled", "finished_ns": time_ns()}
