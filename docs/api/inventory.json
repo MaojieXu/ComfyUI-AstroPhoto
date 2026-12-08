@@ -19653,53 +19653,6 @@
           "title": "Canvas Open Subgraph"
         }
       ],
-      "connection": [
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "description": "Return the installed MCP package version (not the remote extension version).",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {},
-            "type": "object"
-          },
-          "name": "version",
-          "outputSchema": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "versionDictOutput",
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 18,
-          "title": "Version"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "description": "Report the status of this MCP service’s bound ComfyUI host.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {},
-            "type": "object"
-          },
-          "name": "connection_status",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/status.py",
-          "source_line": 23,
-          "title": "Connection Status"
-        }
-      ],
       "equipment": [
         {
           "_meta": {

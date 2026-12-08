@@ -12,8 +12,6 @@
 | `list_tool_categories` | 返回当前注册的工具分类。 |
 | `list_category_tools(category)` | 返回分类下的工具、说明和输入 Schema。 |
 | `call_tool(name,arguments)` | 按该业务工具的正常规则执行；未知名称或无效参数返回工具错误。 |
-| `version` | 返回 MCP 包名与版本；扩展版本见 `GET /status` 的 `extension.version`。 |
-| `connection_status` | 诊断启动本服务的宿主与存储状态；未就绪时按 `storage_status` 返回 `next_action`：未开库引导打开 AstroPhoto 面板，开库中或自动重试提示等待，需要用户处理时引导查看面板错误与恢复操作，就绪时不返回 `next_action`。 |
 
 服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。依赖素材库绑定的工具在实例身份无法确认时返回 `INSTANCE_UNAVAILABLE`，并按宿主不可达、状态未知、扩展未注册或已知未就绪阶段分别说明，不统一提示打开面板。已关联会话的 role 与活跃操作互相隔离，仅确认 DELETE 成功后移除连接；不可靠断开显示未知。对无法关联的协议请求 `connect` 返回 `associated=false`；普通业务调用可继续；对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../modules/mcp.md)。
 

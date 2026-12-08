@@ -8,9 +8,8 @@ from fastmcp.server.transforms.catalog import CatalogTransform
 from fastmcp.server.transforms.search import serialize_tools_for_output_json
 from fastmcp.tools import ToolResult
 
-Category = Literal['connection', 'equipment', 'equipment_groups', 'library', 'projects', 'canvas', 'workflow', 'node']
+Category = Literal['equipment', 'equipment_groups', 'library', 'projects', 'canvas', 'workflow', 'node']
 DESCRIPTIONS = {
-    'connection': 'Connection and MCP version.',
     'equipment': 'Individual equipment records.',
     'equipment_groups': 'Equipment groups and their members.',
     'library': 'Assets, imports, subframes and calibration bindings.',
@@ -23,8 +22,6 @@ ENTRY_POINTS = {'list_tool_categories', 'list_category_tools', 'call_tool', 'con
 
 
 def category_for(name: str) -> str | None:
-    if name in {'version', 'connection_status'}:
-        return 'connection'
     for prefix, category in (('equipment_', 'equipment'), ('optical_train_', 'equipment_groups'),
                              ('library_', 'library'), ('project_', 'projects')):
         if name.startswith(prefix):

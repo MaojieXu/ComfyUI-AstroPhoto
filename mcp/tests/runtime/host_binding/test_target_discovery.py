@@ -28,9 +28,6 @@ def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
     async def run():
         url = "http://127.0.0.1:8188"
         async with Client(create_server(url, transport=httpx.MockTransport(respond)), mode="legacy") as client:
-            status = (await client.call_tool("connection_status", {})).data
-            assert status["storage_status"] == phase
-            assert status["storage_error"] == "DATABASE_MISSING"
             with pytest.raises(Exception, match="INSTANCE_UNAVAILABLE") as failure:
                 await client.call_tool("project_list", {})
             if phase == "waiting_retry":

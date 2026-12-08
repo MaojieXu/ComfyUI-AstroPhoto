@@ -49,7 +49,7 @@ def test_http_connections_isolate_roles_and_remove_confirmed_disconnect(monkeypa
                 assert not (await modern.call_tool('connect', {'role': 'unassociated'})).data['associated']
                 assert registry.unassociated_registration
                 assert registry.registrations() == ['A', 'B']
-                assert (await modern.call_tool('version', {})).data['name'] == 'astrophoto-mcp'
+                assert (await modern.call_tool('list_tool_categories', {})).data['categories']
                 assert registry.snapshot() == []
         finally:
             server.should_exit = True

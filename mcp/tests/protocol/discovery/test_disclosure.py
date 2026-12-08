@@ -1,6 +1,5 @@
 import asyncio
 
-import httpx
 import pytest
 from fastmcp import Client
 
@@ -25,7 +24,7 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             assert all(t.name in ENTRY_POINTS or category_for(t.name) for t in underlying)
             result = await client.call_tool('list_tool_categories', {})
             categories = {item['name'] for item in result.data['categories']}
-            assert categories == (set(DESCRIPTIONS) if address != 'http://example.test' else {'connection'})
+            assert categories == (set(DESCRIPTIONS) if address != 'http://example.test' else set())
             names = set()
             for category in categories:
                 page = (await client.call_tool('list_category_tools', {'category': category})).data
@@ -37,9 +36,10 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             assert 'connection_select' not in names
             assert names == {tool.name for tool in underlying} - ENTRY_POINTS
             if address == 'http://example.test':
-                assert names == {'version', 'connection_status'}
+                assert names == set()
+            assert not {'version', 'connection_status'} & names
             assert 'workflow_export' not in names
-            assert (await client.call_tool('call_tool', {'name': 'version'})).data == (await client.call_tool('version', {})).data
+            assert (await client.call_tool('call_tool', {'name': 'version'}, raise_on_error=False)).is_error
             assert (await client.call_tool('call_tool', {'name': 'list_tool_categories'}, raise_on_error=False)).is_error
             assert (await client.call_tool('call_tool', {'name': 'missing'}, raise_on_error=False)).is_error
             canvas = await client.call_tool('list_category_tools', {'category': 'canvas'})
@@ -48,23 +48,4 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
                 'canvas_command_status', 'node_search', 'node_describe',
                 'canvas_list_subgraphs', 'canvas_open_subgraph',
             })
-    asyncio.run(run())
-
-
-def test_proxy_preserves_structured_status_and_validation_error():
-    def respond(request):
-        if request.url.path.endswith('/system_stats'):
-            return httpx.Response(200, json={'system': {'os': 'test'}})
-        return httpx.Response(200, json={'AstroPhotoFileSource': {}})
-
-    async def run():
-        async with Client(create_server('http://example.test', transport=httpx.MockTransport(respond))) as client:
-            direct = await client.call_tool('connection_status', {})
-            proxy = await client.call_tool('call_tool', {'name': 'connection_status'})
-            assert direct.structured_content["source"] == "bound"
-            assert proxy.structured_content == direct.structured_content
-            assert proxy.content == direct.content
-            error = await client.call_tool('call_tool', {'name': 'version', 'arguments': {'extra': 1}},
-                                           raise_on_error=False)
-            assert error.is_error
     asyncio.run(run())

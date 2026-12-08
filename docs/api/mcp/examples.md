@@ -90,26 +90,10 @@
 
 ### call-tool
 
-在隔离 MCP 服务中调用已发现的 `version`。查看返回的 `name` 和 `version`。
+在隔离 MCP 服务中调用已发现的 `equipment_list`，查看返回的设备列表。
 
 ```json
-{"name":"version","arguments":{}}
-```
-
-### version
-
-查看隔离 MCP 服务的包名称和版本。
-
-```json
-{}
-```
-
-### connection-status
-
-使用隔离 MCP 服务。查看所属宿主和数据目录状态。
-
-```json
-{}
+{"name":"equipment_list","arguments":{}}
 ```
 
 ### connect

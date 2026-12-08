@@ -150,7 +150,7 @@ def test_read_tools_schema_permissions_and_adapter(monkeypatch, business_tools):
     async def exercise():
         async with Client(create_server(URL, transport=httpx.MockTransport(mock))) as client:
             tools = {tool.name: tool for tool in await business_tools(client)}
-            assert EXPECTED | {"version", "connection_status", "equipment_create", "equipment_delete"} <= set(tools)
+            assert EXPECTED | {"equipment_create", "equipment_delete"} <= set(tools)
             assert tools["equipment_get"].input_schema["required"] == ["name"]
             assert tools["equipment_get"].annotations.read_only_hint
             result = await client.call_tool("equipment_list", {"equipment_type": "camera", "archive_filter": "all"})
@@ -169,7 +169,7 @@ def test_nondirect_host_keeps_base_tools(url, business_tools):
             if url in (URL, "http://localhost:8188"):
                 assert EXPECTED <= names
             else:
-                assert names == {"version", "connection_status"}
+                assert names == set()
 
     asyncio.run(exercise())
 

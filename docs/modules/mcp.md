@@ -18,7 +18,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 工具面
 
-本机直连部署注册 77 个工具：73 个业务工具，加上 `connect`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。[MCP 工具参考](../api/README.md) 的分类页由 `docs/api/inventory.json` 生成，只列 73 个业务工具；两个数字按此口径区分，工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
+本机直连部署注册 75 个工具：71 个业务工具，加上 `connect`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。[MCP 工具参考](../api/README.md) 的分类页由 `docs/api/inventory.json` 生成，只列 71 个业务工具；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
 
 服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 不导入 `astrophoto` 或 `extension`，素材、设备、项目、画布和工作流能力都经公开 HTTP API 取得，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)，该边界由 `tests/packaging/test_mcp_boundary.py` 检查。
 

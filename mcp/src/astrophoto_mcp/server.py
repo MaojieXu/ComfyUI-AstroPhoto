@@ -26,7 +26,6 @@ from .tools.equipment_groups import register_equipment_groups
 from .tools.library import register_library
 from .tools.node_tuning import register_node_tools
 from .tools.projects import register_projects
-from .tools.status import register_status
 from .tools.workflow import register_workflow_tools
 
 SKILLS_DIRECTORY = Path(__file__).with_name("skills")
@@ -41,7 +40,7 @@ call list_category_tools with the relevant category to obtain tool names, descri
 input schemas; then call call_tool with the selected tool name and arguments. Choose only
 the categories relevant to the user's task.
 
-Categories: connection (MCP version and connection status), equipment
+Categories: equipment
 (individual equipment), equipment_groups (groups and their members), library (assets,
 imports, subframes, source folders and calibration bindings), projects (projects, logical
 folders and asset references),
@@ -53,7 +52,7 @@ parameter set to a recognizable name of your choice, such as "Codex" or
 include secrets or sensitive information. If the result has
 associated=false, do not report that your identity was registered.
 
-When the connection is unclear, check connection_status. Equipment, library, and project list results
+Equipment, library, and project list results
 use continue_with for pagination;
 codes are private, expire, and are bound to their operation and storage. Library deletion removes managed copies
 while preserving external originals. Inspect deletion impact and obtain explicit user approval
@@ -97,7 +96,6 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     register_discovery(server, disclosure)
     url = resolve_comfy_url(base_url)
     origins = TaskOrigins(url, transport, http) if host_instance_id is not None else None
-    register_status(server, url, transport=transport, session=http)
     if direct_url(url):
         equipment = EquipmentAPI(url, transport, session=http)
         register_equipment(server, equipment)

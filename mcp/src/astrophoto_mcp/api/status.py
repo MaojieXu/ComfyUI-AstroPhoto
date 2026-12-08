@@ -107,13 +107,13 @@ async def target_binding(api):
     if status is not None and status.has_library:
         return [base, status.storage_instance_id]
     if not reachable:
-        reason = "the ComfyUI host could not be reached; check that it is running and use connection_status"
+        reason = "the ComfyUI host could not be reached; check that it is running"
     elif status is None:
-        reason = "the ComfyUI host did not report a valid AstroPhoto status; use connection_status"
+        reason = "the ComfyUI host did not report a valid AstroPhoto status"
     elif not status.registered:
-        reason = "the AstroPhoto extension is not registered on this ComfyUI host; check the extension and use connection_status"
+        reason = "the AstroPhoto extension is not registered on this ComfyUI host; check the extension"
     elif status.library_status == "unknown":
-        reason = "the AstroPhoto library status is unknown; use connection_status"
+        reason = "the AstroPhoto library status is unknown"
     else:
-        reason = next_action(status.library_status) or "the AstroPhoto library is not ready; use connection_status"
+        reason = next_action(status.library_status) or "the AstroPhoto library is not ready"
     raise ToolError(f"INSTANCE_UNAVAILABLE: {reason}")

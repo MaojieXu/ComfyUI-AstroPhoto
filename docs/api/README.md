@@ -17,8 +17,8 @@
 | --- | --- | --- |
 | 宿主注册的 HTTP 路由 | 146 | 含标准 Siril Bundle 的 15 条；未挂载 Bundle 时 116 条 |
 | 其中 astrophoto 声明 | 131 | 11 组：storage 26、catalog 28、equipment 26、library 21、canvas 7、assets 6、direct-import 5、workflow_preview 5、workflow 3、mcp 2、status 2 |
-| MCP 注册工具 | 77 | 73 个分类工具加 4 个入口工具 |
-| MCP 分类工具 | 73 | 8 个分类，`inventory.json` 与分类页只收这一类 |
+| MCP 注册工具 | 75 | 71 个分类工具加 4 个入口工具 |
+| MCP 分类工具 | 71 | 7 个分类，`inventory.json` 与分类页只收这一类 |
 | MCP 入口工具 | 4 | `connect`、`list_tool_categories`、`list_category_tools`、`call_tool`，见 [MCP 契约](mcp/contracts.md) |
 
 `http` 分组按功能列出方法、路径、成功状态和处理器；素材与设备条目的 `schemas` 用 JSON Pointer 指向同一文件的 `http_schemas`。模型按验证或序列化用途及模块限定名索引，嵌套定义共用 `$defs`。
