@@ -16,8 +16,7 @@ def test_average_node_registers_executes_and_exposes_one_line_preview(extension,
     from comfy_api import latest
 
     package = extension.module.__name__
-    components = import_module(f"{package}.extension.node_components")
-    widgets = import_module(f"{package}.extension.node_components.preview")
+    components = import_module(f"{package}.astrophoto.workflow.node_definition")
 
     class Output:
         def __init__(self, *args, ui=None, expand=None):
@@ -51,7 +50,6 @@ def test_average_node_registers_executes_and_exposes_one_line_preview(extension,
     assert [port.id for port in schema.inputs] == ["a", "b", "c"]
     assert [port.io_type for port in schema.inputs] == ["IMAGE"] * 3
     assert schema.outputs[0].io_type == "IMAGE"
-    assert list(widgets.registered_widgets((node,))) == [declaration.node_id]
     values = tuple(np.full((1, 4, 4, 3), level) for level in (0, 0.5, 1))
     result = node.execute(*values)
     np.testing.assert_array_equal(result.args[0], values[1])
@@ -63,8 +61,7 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
     package = extension.module.__name__
     api = import_module(f"{package}.astrophoto.api.routes")
     boot = import_module(f"{package}.astrophoto.host.bootstrap")
-    components = import_module(f"{package}.extension.node_components")
-    widgets = import_module(f"{package}.extension.node_components.preview")
+    components = import_module(f"{package}.astrophoto.workflow.node_definition")
     declaration = components.NodeDefinition(
         node_id="SelectRegion",
         inputs=(components.Input("frame", "IMAGE_PATH"), components.Input("region", "String"),
@@ -73,7 +70,7 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
         preview=components.Preview.input("frame", rectangle="region", point="position"),
     )
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
-    runtime.preview_widgets = widgets.registered_widgets((declaration.load(),))
+    runtime.previews = {declaration.node_id: declaration}
     runtime.trusted_local = True
     api.register_routes(extension.routes, runtime)
     app = web.Application()
@@ -90,7 +87,7 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
             assert response.status == 200
             assert (await response.json())["nodes"] == [
                 {"node_type": "SelectRegion", "mode": "input", "port": "frame",
-                 "rectangle": "region", "point": "position"},
+                 "rectangle": "region", "point": "position", "output_port": None},
             ]
             boot.initialize_storage_runtime(runtime)
             response = await client.post(root + "/fits-preview", headers=headers, json={"image_path": str(source)})
@@ -124,7 +121,7 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
     source_node = import_module(f"{package}.extension.core.nodes.file_source").FILE_SOURCE
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
     runtime.trusted_local = True
-    runtime.file_previews = {source_node.node_id: (source_node.preview, ("source",), source_node.load())}
+    runtime.previews = {source_node.node_id: source_node}
     boot.initialize_storage_runtime(runtime)
     store = runtime.storage.node_results
     api.register_routes(extension.routes, runtime)
@@ -171,8 +168,9 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                             assert abs(image.width - 131 / factor) < 1 and abs(image.height - 75 / factor) < 1
                             if factor == 16:
                                 variants.append(image.tobytes())
-                        paths = (node / "preview/input/source/image.fit", node / "preview/output/file_path/image.fit")
-                        revisions = [path.stat().st_mtime_ns for path in paths]
+                        path = node / "preview/input/source/image.fit"
+                        assert list((node / "preview").rglob("*.fit")) == [path]
+                        revisions = path.stat().st_mtime_ns
                         if mode == "none":
                             first = revisions
                         elif factor == 16:
@@ -180,6 +178,14 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                 assert len(set(variants)) == 3
                 assert not (node / "outputs").exists()
                 np.testing.assert_array_equal(fits.getdata(source), pixels)
+
+                fits.writeto(source, pixels * 2, overwrite=True)
+                response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin,
+                                             json={**options, "display_factor": 16, "display_stretch_mode": "none"})
+                assert response.status == 200, await response.text()
+                path = node / "preview/input/source/image.fit"
+                assert [path.stat().st_mtime_ns] != first
+                assert list((node / "preview").rglob("*.fit")) == [path]
 
                 await snapshot(2, {tab: ["1"], other: ["9"]})
                 assert not unused.exists()

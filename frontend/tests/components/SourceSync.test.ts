@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { registerFileWidgets as registerFitsSource } from '../../../extension/core/frontend/fileWidgets';
+import { registerFileWidgets as registerFitsSource } from '../../src/node_components/fileWidgets';
+import { mountCopyAction } from '../../src/node_components/nodeActions';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 
@@ -12,10 +13,9 @@ test('collect ports use localized labels without changing host Autogrow input ke
   const widget = { onRemove: vi.fn() as () => void };
   const node = { comfyClass: 'AstroPhotoAggregate', inputs, addWidget: () => ({}), setDirtyCanvas: vi.fn(),
     addDOMWidget: (name: string, _type: string, element: HTMLElement) => Object.assign(widget, { name, element, node }) };
-  registerFitsSource(host);
   settings.set('Comfy.Locale', 'zh');
   const fitted = node as unknown as Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
-  registerExtension.mock.calls[0][0].nodeCreated!(fitted);
+  mountCopyAction(host, fitted);
   expect(inputs.map(input => [input.name, input.label, input.localized_name])).toEqual([
     ['files.file0', '文件 1 · 路径', '文件 1 · 路径'],
     ['folders.folder0', '文件夹 1 · 路径', '文件夹 1 · 路径'],
@@ -26,7 +26,7 @@ test('collect ports use localized labels without changing host Autogrow input ke
   expect(added.localized_name).toBe('文件 2 · 路径');
   host.extensionManager.setting.set('Comfy.Locale', 'en');
   expect(added.localized_name).toBe('File 2 · Path');
-  widget.onRemove();
+  fitted.onRemoved?.();
   settings.delete('Comfy.Locale');
 });
 
@@ -96,6 +96,10 @@ test('extract picker selects registered collection members', async () => {
   const asset = { id: 'one', revision: 1, name: 'one.fit', size_bytes: 1,
     workspace_id: 'workspace', available: true, attributes: {} };
   app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path.endsWith('/node-components/widgets')) return Response.json({ nodes: [{
+      node_type: 'AstroPhotoExtractFiles', mode: 'files', origin: 'inputs', port: 'folder_path',
+      selection: 'selection', source_slot: null, result_key: null, cached: false, action: 'copy',
+    }] });
     if (path.includes('/catalog/subframe_collection/') && path.includes('/files?'))
       return Response.json({ items: [asset, { ...asset, id: 'two', name: 'two.fit' }], next: null });
     throw new Error(`Unexpected request: ${path}`);
@@ -106,7 +110,8 @@ test('extract picker selects registered collection members', async () => {
   let options: { getValue: () => string; setValue: (value: string) => void };
   const node = {
     graph: { change: vi.fn() }, size: [300, 200], setSize: vi.fn(), computeSize: () => [300, 200],
-    getInputNode: () => ({ comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', value: id }] }),
+    comfyClass: 'AstroPhotoExtractFiles', inputs: [{ name: 'folder_path' }],
+    getInputNode: () => ({ comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: id }] }),
     getInputLink: () => ({ origin_slot: 0 }),
     addDOMWidget(name: string, _type: string, el: HTMLElement, opts: typeof options) {
       element = el; options = opts; document.body.append(el);

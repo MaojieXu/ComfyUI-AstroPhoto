@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { ApiError, getJson, isRecord, requestJson } from '../../../../frontend/src/api/client';
+import { ApiError, getJson, isRecord, requestJson } from '@/api/client';
 
 const route = '/astrophoto/v1/previews/settings';
 type CanvasPreview = { width: number; max_height: number };

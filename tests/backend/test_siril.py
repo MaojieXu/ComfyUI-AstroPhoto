@@ -713,8 +713,9 @@ def test_real_cli_special_calibration_operations(storage, bundle, tmp_path):
     fits.writeto(image, data, header=fits.Header({"BAYERPAT": "RGGB"}))
     result = processing.edit_single_frame(storage, bundle.software, str(image), str(uuid5(NAMESPACE_URL, str('flat'))), 'grey_flat', lambda: None)
     assert result.is_file() and not np.array_equal(fits.getdata(result), data)
-    with pytest.raises(StorageError, match="No information available"):
+    with pytest.raises(StorageError) as failed:
         processing.edit_single_frame(storage, bundle.software, str(image), str(uuid5(NAMESPACE_URL, str('xtrans'))), 'fix_xtrans', lambda: None, failure_messages=xtrans.XTRANS_FAILURES)
+    assert failed.value.code == "SIRIL_RUN_FAILED"
 
 
 def test_cfa_cosmetic_real_cli_single_and_batch(storage, bundle, tmp_path):

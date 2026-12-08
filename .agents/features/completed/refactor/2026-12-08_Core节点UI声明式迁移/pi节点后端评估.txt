@@ -1,0 +1,401 @@
+
+ ComfyUI_AstroPhoto 节点后端架构评估（只读）
+
+ 范围与方法：先读 AGENTS.md、docs/architecture.md 和当前 Feature 记录；以工作树为准（含未提交的 Core 节点 UI 迁移）。只执行了读取与 git status/diff，未运行 pytest、vitest 或真实宿主，未改动工作区。下文除引用现有测试/文档外，均为静态判
+ 断。
+
+ 先说明结论：Core 与 Siril 的依赖方向已经正确，五个 Core 节点不依赖 Siril；问题不在“分层太多”，而在预览能力保留了四套声明、两套没有生产消费者，以及文件源预览把同一份数据复制两次。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 1. 最值得简化的 3 处
+
+ ### 1.1 预览有四种声明，两种没有生产声明或没有实际效果
+
+ ┌─────────────────────────┬──────────────────────────────┬────────────────────────────────────────┐
+ │ 声明                    │ 生产节点使用数               │ 实际效果                               │
+ ├─────────────────────────┼──────────────────────────────┼────────────────────────────────────────┤
+ │ NodeDefinition          │ 5 Core + 66 Siril            │ 真实                                   │
+ ├─────────────────────────┼──────────────────────────────┼────────────────────────────────────────┤
+ │ FileDisplay             │ 5 Core                       │ 真实（文件预览/复制按钮）              │
+ ├─────────────────────────┼──────────────────────────────┼────────────────────────────────────────┤
+ │ FilePreview             │ 1（导入文件）                │ 真实（缓存 FITS 源）                   │
+ ├─────────────────────────┼──────────────────────────────┼────────────────────────────────────────┤
+ │ Preview（input/output） │ 0                            │ 只有测试与文档使用                     │
+ ├─────────────────────────┼──────────────────────────────┼────────────────────────────────────────┤
+ │ PreviewConfig           │ 2（Siril AutoStretch/Asinh） │ 0 效果：无 candidate，发现函数直接跳过 │
+ └─────────────────────────┴──────────────────────────────┴────────────────────────────────────────┘
+
+ 调用链证据：
+
+ - Preview：/node-components/widgets 发出（astrophoto/workflow/preview/routes.py:68-73）→ frontend/src/node_components/bindings.ts:29-30 → index.ts:22-23 → mountNodeWidgets.tsx:30。全仓库没有任何生产节点写
+   preview=Preview...；preview_widgets 只在 astrophoto/host/extension.py:66-67 被填充。NodeDefinition.__post_init__ 的校验和 node_output 的 UI 注入（node_definition.py:121-132,150-158）只服务这条死路径。
+ - PreviewConfig：extension/siril/nodes/asinh.py:105、autostretch.py:200 声明 → registered_candidates 因 candidate is None 跳过（preview/candidates.py:54-71）→ GET /previews/nodes 永远返回空（routes.py:150-151）→
+   frontend/src/node_components/preview/declaredPreview.tsx:19-25 每个页面请求一次后挂载不了任何东西；POST /previews/nodes/{node_type}（routes.py:152-154）对生产节点永远是 404。
+ - candidates.py:63-64 还把 trigger="execution" 的候选直接拒绝，所以这个 literal 目前没有可用实现路径。
+
+ 冗余的具体表现：同一个“这个输出可以预览”的事实有四种表达（Preview.mode、PreviewConfig.trigger、FileDisplay.origin、FilePreview.outputs）；“输入端口”有四种写法（Preview.port、PreviewConfig.source_input、FilePreview.inputs[0]、
+ FileDisplay.port）；结果是 7 条预览路由、3 个前端挂载器、4 个 Runtime 注册表。
+
+ 最小改法（建议分两步）：
+
+ 1. 先删除 Preview 及 mountNodeWidgets/选区组件（0 生产声明，删除不影响任何现有节点）。
+ 2. PreviewConfig 做决策：要么删除 candidates.py、两条路由、declaredPreview.tsx 和两个 Siril 的 inert 声明；要么给它一个真实候选（不推荐，Siril 已有自己的 PreviewService）。保留 FileDisplay + FilePreview 作为当前唯一的生产预览声明。
+
+ 移除前必须保留：五节点文件预览、复制按钮、collect_result 的执行后结果预览（走 FileDisplay(origin="result")，与 Preview.output 无关）、Core 在 Siril 停用时加载、/node-components/widgets 现有 files 负载。
+
+ 减少量：后端约 200 行（candidates.py 127 + 声明/校验/路由/注册约 75），前端约 435 行（declaredPreview 113、mountNodeWidgets 158、选区/坐标/会话设置 112、previewFactor 33、绑定分支约 20），2 条 HTTP 路由，1 个 Runtime 字段，2 个
+ Preview 模式，1 个无法实现的 trigger 值。若保留 Preview 类型本身而只删挂载端，后端成本约 20 行，但前端 350 行仍是纯维护负担。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ ### 1.2 文件源预览复制两次，FilePreview 六个字段四个未读
+
+ 实际调用链（导入文件展开预览）：
+
+ ```
+   FileNodePreview 展开
+   → POST /node-components/fits-preview（fitsPreview.ts:17）
+   → display_fits_preview（preview/routes.py:76）
+   → display_cached（file_chain.py:35）
+   → input_frame：源文件 → preview/input/source/image.fit（file_cache.py:21-57）
+   → output_frames：再把上一份 → preview/output/file_path/image.fit（file_cache.py:69-92）
+   → publish_preview_output（storage/node_results.py:386-391）
+   → render_preview_png（preview/stretch.py:119）
+ ```
+
+ 对于唯一的生产 FilePreview（extension/core/nodes/file_source.py:20-21），processor is None，所以 file_chain.py:53-55 的 copy() 是逐字节复制。结果是：
+
+ - 每次缓存重建写两份 FITS；display_factor=1 时是两份全分辨率文件。
+ - output_frames 比 input_frame 多做 2 次 inspect_fits、1 次 publish（rename + retired 临时目录）和 1 个目录层。
+ - FilePreview.required 在声明处设置了但从未读取（definition.py:56）；revision（59）、parameters（57）、source（61-63）、processor（58）在生产声明中从未设置或读取。
+ - display_fits_preview:88-89 在每次请求时重新校验一个内部声明（processor/inputs），而不是在注册时校验。
+
+ 额外静态缺陷：output_frames 的 docstring 说按“输入 revision 和参数”缓存，但 key 只有 (frame.path, frame.info.revision)（file_cache.py:73），且 display_cached 只读 inputs[0]（file_chain.py:51）。一旦真的接入 processor，参数或其他输入变
+ 化不会使缓存失效。这个“通用处理”扩展点目前既无消费者，契约也不完整。
+
+ 最小改法：对 FilePreview.processor is None 的源预览，直接在 input_frame 返回的 frame 上渲染，删除 output_frames、copy()、publish_preview_output 和 FilePreview.outputs（前端从未读取它）。同时删除
+ required/revision/parameters/processor/source，把端口校验移到 NodeDefinition.__post_init__ 或注册时一次完成。
+
+ 必须保留：按源 revision + factor 复用、tab 目录归属检查（file_chain.py:47-50）、SOURCE_CHANGED、取消检查、预算、原子替换、tab 关闭/节点删除后的回收、原文件只读、PNG 尺寸/通道/字节一致。
+
+ 减少量：1 次完整复制、1 个缓存目录层、2 次元数据检查、1 次 publish；约 40–60 行。PNG 应逐字节一致，因为渲染输入内容相同。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ ### 1.3 预览注册在三个地方生成，摊成四个 Runtime 字典和四个 getattr
+
+ 现状：
+
+ - extension.py:61-74：先 registered_candidates，再内联循环收集 preview_widgets、file_displays，再 registered_file_previews。
+ - bootstrap.py:35-38：preview_candidates、preview_widgets、file_displays、file_previews 四个字段。
+ - preview/routes.py:138-145：四个 getattr(runtime, ..., {}) 默认值，再 partial 注入。
+ - definition.py:66-76：registered_file_previews 返回 (preview, outputs, node) 三元组，调用方只解包 preview, _, _；outputs 和 node class 无人使用；并且对全部 71 个节点各调用一次 define_schema() 只为取 outputs——而 outputs 又被丢弃。
+ - 同一份 wire 载荷有三份定义：FileDisplay dataclass → asdict（routes.py:70-72）→ FileNodeWidget Pydantic 模型（routes.py:29-39）→ bindings.ts:5-31 手写 TS 类型/守卫。
+
+ 最小改法：在 preview/definition.py 增加一个 PreviewDeclarations（file_displays、file_previews，候选路径若保留再加一项），extension.py 调用一次构建；Runtime 只保留一个字段；路由直接读属性，删除四个 getattr；get_node_widgets 直接构造
+ FileNodeWidget，不再 asdict；FilePreview 端口在构建时校验一次。
+
+ 必须保留：启动顺序（注册路由前完成收集）、source_slot 的计算、/node-components/widgets 的现有负载、Siril 停用时没有额外注册。
+
+ 减少量：4 → 1 个 Runtime 字段，3 → 1 个构建器，4 → 0 个 getattr，启动时少 71 次 schema 构建，约 30 行。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 2. 三条链路走查
+
+ ### 2.1 导入文件 → 声明/注册 → 展开预览 → FITS 渲染与缓存
+
+ ```
+   fileWidgets.tsx:126（ASTRO_FILE_SOURCE 控件）
+   → bindings.ts:36（GET /node-components/widgets）
+   → index.ts:19-21（mountFileNodePreview）
+   → FileNodePreview.tsx:167（展开/输入变化）
+   → inputFiles.ts:8 → runFileNode.ts:23（sourcePath：widget 值 / 素材路径 / astrophoto_paths）
+   → fitsPreview.ts:17（POST /node-components/fits-preview）
+   → preview/routes.py:76 → file_chain.py:35
+   → _preview_operation（file_chain.py:26，轮询 formal_processing）
+   → for_scope + use（37-45）→ resolve_file（execution/inputs.py:21）
+   → input_frame（file_cache.py:21）→ output_frames（69）
+   → publish_preview_output（node_results.py:386）→ render_preview_png（stretch.py:119）
+ ```
+
+ 判定：前五跳是宿主/画布/协议适配，必要；input_frame 的缓存与 tab 归属检查必要；output_frames 对源预览不必要。fits.py 的 render_png（线性代理，Siril 大量使用）与 stretch.py 的 render_preview_png（显示拉伸）是两套不同的显示契约，暂不建
+ 议合并。
+
+ ### 2.2 汇集/提取 → 点击“开始复制” → 解析上游 → 提交 → 结果
+
+ ```
+   nodeActions.tsx:12（按钮）
+   → runFileNode.ts:43（收集 IMAGE_PATH/FOLDER_PATH，sourcePath，graphToPrompt，改写 target.inputs，queuePrompt 只提交当前节点）
+   → NodeDefinition.load.execute（node_definition.py:199）
+   → aggregate.py:23 / extract_files.py:11
+   → result_scope（inputs.py:42）
+   → collect_files:56 / extract_files:63
+   → _publish_collection:80
+   → storage/aggregation.py:50（collect_files、choose_space、临时目录、stage_copy、复检）
+   → NodeResults.prepare/publish（node_results.py:329/369）→ _publish:467
+ ```
+
+ 判定：这条链路没有值得删除的层。前端预解析是“只提交当前节点”的必要条件；_publish_collection 是编排（校验、工作目录命名、发布）；aggregate 是复制原语；NodeResults 是缓存所有权。只有两处小冗余：collect_files 返回的 count 只进入无人读取
+ 的 astrophoto_aggregate_count（inputs.py:60、aggregate.py:35）；storage.aggregation.collect_files 与 workflow.execution.inputs.collect_files 同名但语义不同，容易误读。
+
+ ### 2.3 结果入库 → 消费正式结果 → 写素材库 → 回执
+
+ ```
+   collect_result.py:10
+   → results.collect_formal_result:99（_Publication、SOURCE_CHANGED、formal_processing）
+   → assets/library/service.py:223（collect_node_result）
+   → result_intake.collect:79
+   → _copy_and_register:105（intent → stage_copy → 校验 → publish_object → insert_asset/location → finish intent）
+   → capacity.committed
+ ```
+
+ 判定：层数合理，保留。result_intake 中多次 stat/fingerprint 检查分别覆盖不同的 TOCTOU 窗口（源读取前、复制后、发布前），不是重复校验。真正重复的只有 FormalResult.provenance 与 _Publication.provenance（results.py:20,29）：FormalResult
+ 的字段从未被读取，collect_formal_result 使用的是 publication 的 provenance。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 3. 声明与调用方矩阵
+
+ ┌───────────────────┬───────────────────┬─────────────────────────────────────────────┬────────────────────────────────┬────────────────────────────────────┐
+ │ 类型              │ 声明数            │ 生产消费者                                  │ 测试/文档                      │ 结论                               │
+ ├───────────────────┼───────────────────┼─────────────────────────────────────────────┼────────────────────────────────┼────────────────────────────────────┤
+ │ NodeDefinition    │ 5 + 66            │ 宿主 V3、Core/Siril                         │ 大量                           │ 保留                               │
+ ├───────────────────┼───────────────────┼─────────────────────────────────────────────┼────────────────────────────────┼────────────────────────────────────┤
+ │ FileDisplay       │ 5                 │ /widgets → FileNodePreview、mountCopyAction │ 大量                           │ 保留                               │
+ ├───────────────────┼───────────────────┼─────────────────────────────────────────────┼────────────────────────────────┼────────────────────────────────────┤
+ │ FilePreview       │ 1                 │ /fits-preview → display_cached              │ 集成测试                       │ 保留但收窄                         │
+ ├───────────────────┼───────────────────┼─────────────────────────────────────────────┼────────────────────────────────┼────────────────────────────────────┤
+ │ Preview           │ 0                 │ mountNodeWidgets（不可达）                  │ 断链测试、文档                 │ 删除或明确停用                     │
+ ├───────────────────┼───────────────────┼─────────────────────────────────────────────┼────────────────────────────────┼────────────────────────────────────┤
+ │ PreviewConfig     │ 2（无 candidate） │ 无                                          │ test_declared_preview 合成节点 │ 删除或接线                         │
+ ├───────────────────┼───────────────────┼─────────────────────────────────────────────┼────────────────────────────────┼────────────────────────────────────┤
+ │ PreviewCapability │ 1                 │ inspection.py/MCP                           │ Siril 测试                     │ 保留（可选 Bundle 的唯一预览契约） │
+ └───────────────────┴───────────────────┴─────────────────────────────────────────────┴────────────────────────────────┴────────────────────────────────────┘
+
+ 关键事实：FileDisplay/FilePreview 目前只被 Core 使用；Siril 的预览走自己的 PreviewService 和 SirilNodes.tsx。因此这些“公共预览声明”尚未被第二个实现证明其通用字段是必要的。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 4. 只转发、重命名或重复校验的位置
+
+ ┌───────────────────────────────────────────────────────────────────────────────┬───────────────────────────────────────────────────────────────────┬─────────────────────────────────────────────────────┬──────────────────────────────┐
+ │ 位置                                                                          │ 现在的行为                                                        │ 建议                                                │ 必须保留                     │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ registered_file_previews（definition.py:66-76）                               │ 算 3 个元素，只用 1 个；为 71 个节点建 schema 后丢弃              │ 合并进注册构建器；删除 astrophoto_file_preview 幻影 │ 节点 ID → FilePreview 映射   │
+ │                                                                               │                                                                   │ 属性                                                │                              │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ bootstrap.py:35-38 + routes.py:138-145                                        │ 4 个 dict + 4 个 getattr 空默认                                   │ 1 个 registry 对象 + 直接属性                       │ 注册顺序、payload            │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ FileDisplay.cached（definition.py:39）与 FilePreview 是否存在                 │ 同一事实两处表达；不一致时请求期                                  │ 声明期校验，或从 registry 派生                      │ 导入文件的缓存预览           │
+ │                                                                               │ PREVIEW_NOT_FOUND（routes.py:88-89）                              │                                                     │                              │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ FilePreview.required/revision/parameters/source/processor                     │ 未读/未设                                                         │ 删除；processor 等首个真实消费者再加                │ 源预览缓存契约               │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ FormalResult.provenance（results.py:20）                                      │ 与 _Publication.provenance 重复                                   │ 删除字段，保留 publication 上的值                   │ 溯源与 output_sha256         │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ publish_outputs（node_results.py:380-384）                                    │ 仅测试调用                                                        │ 删除，测试改用 publish                              │ 正式输出替换语义             │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ NodeResults.clear()（node_results.py:508）                                    │ "outputs" 出现两次                                                │ 去重                                                │ 清理 preview/ 与 previews/   │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ ScientificNode.fingerprint_inputs（scientific_node.py:25-28）与               │ 完全相同的 override                                               │ 删除 Siril 的重复实现                               │ 每次执行重新解析路径         │
+ │ siril/node.py:16-19                                                           │                                                                   │                                                     │                              │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ astrophoto_aggregate_count（aggregate.py:35）                                 │ 无生产消费者                                                      │ 删除 UI 字段和 count 返回值                         │ astrophoto_paths             │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ initialize_storage_runtime（bootstrap.py:77-88）                              │ 仅测试使用                                                        │ 移到测试 helper，或明确标注                         │ 测试隔离运行时               │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ valid_id（execution/artifacts.py:4、service.py:10）                           │ 为 UUID 判断让 execution 依赖 canvas                              │ 移到 api/contract.py 或 core                        │ 规范 UUID 校验               │
+ ├───────────────────────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────┼──────────────────────────────┤
+ │ /fits/assets（fits_routes.py:23-29 → service.py:18-24 → fitsApi.ts:4-16）     │ 前端调用者本身也无人引用                                          │ 删除；若视为外部 API 则先标记保留                   │ 已登记 FITS 分页语义（如保留 │
+ │                                                                               │                                                                   │                                                     │ ）                           │
+ └───────────────────────────────────────────────────────────────────────────────┴───────────────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────┴──────────────────────────────┘
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 5. 当前结构与建议结构
+
+ ### 当前
+
+ ```text
+   astrophoto/workflow/
+   ├── node_definition.py        NodeDefinition + Port + PreviewConfig + Preview
+   ├── results.py                FormalResult + _Publication + prompt lease
+   ├── preview/
+   │   ├── definition.py         Preview / FileDisplay / FilePreview / 两个发现函数
+   │   ├── routes.py             7 routes；4 个 getattr；2 个 None 默认
+   │   ├── candidates.py         无生产声明
+   │   ├── file_chain.py         缓存显示
+   │   ├── file_cache.py         仅 file_chain 使用
+   │   ├── frames.py             仅 file_cache 使用
+   │   ├── stretch.py            Core + Siril 共享
+   │   ├── inspection.py         MCP/Siril 调参适配
+   │   ├── cache_sync.py         画布 WebSocket 缓存同步
+   │   ├── settings.py           存储页设置
+   │   └── schemas.py
+   ├── execution/                inputs / service / routes / artifacts / schemas
+   └── canvas/                   routes / service / schemas / workflows
+
+   astrophoto/host/
+   ├── extension.py              3 处预览收集 + MCP + 缓存回调
+   └── bootstrap.py              Runtime 上 4 个预览 dict
+
+   frontend/src/node_components/
+   ├── index.ts                  2 个挂载分支
+   ├── bindings.ts               2 种绑定 + 手写守卫
+   ├── fileWidgets.tsx
+   ├── nodeActions.tsx
+   └── preview/
+       ├── FileNodePreview.tsx    生产
+       ├── NodePreview.tsx        生产（被 FileNodePreview 使用）
+       ├── Inspector.tsx          生产
+       ├── fitsPreview.ts         生产
+       ├── inputFiles.ts          生产
+       ├── mountNodeWidgets.tsx   无生产声明
+       ├── declaredPreview.tsx    无生产候选
+       ├── sessionSettings.ts     仅 declaredPreview
+       ├── previewFactor.ts       无引用
+       └── ImagePreview / PointSelect / RectangleSelect / coordinates（仅 mountNodeWidgets）
+ ```
+
+ ### 建议（局部）
+
+ ```text
+   astrophoto/workflow/
+   ├── node_definition.py        NodeDefinition + Port（删除 Preview/PreviewConfig）
+   ├── results.py                FormalResult(id) + _Publication
+   ├── preview/
+   │   ├── definition.py         FileDisplay + FilePreview + build_declarations()
+   │   ├── routes.py             widgets / fits-preview / settings GET+PUT / retire
+   │   ├── file_chain.py         + input_frame（合并 file_cache）
+   │   ├── frames.py
+   │   ├── stretch.py
+   │   ├── inspection.py
+   │   ├── cache_sync.py
+   │   ├── settings.py
+   │   └── schemas.py
+   │   （candidates.py：删除或保留给真实候选）
+   └── execution/ canvas/        保留
+
+   astrophoto/host/bootstrap.py  Runtime.previews: PreviewDeclarations
+   astrophoto/host/extension.py  一次 build_declarations()
+
+   frontend/src/node_components/
+   ├── index.ts                  只保留 files 分支
+   ├── bindings.ts               只保留 FileNodeWidget
+   ├── fileWidgets.tsx
+   ├── nodeActions.tsx
+   └── preview/
+       ├── FileNodePreview.tsx / NodePreview.tsx / Inspector.tsx
+       ├── fitsPreview.ts / inputFiles.ts
+       （删除 mountNodeWidgets / declaredPreview / selection / previewFactor / sessionSettings）
+ ```
+
+ 文件处置：file_cache.py 合并进 file_chain.py；candidates.py 删除或停用；mountNodeWidgets.tsx、declaredPreview.tsx、sessionSettings.ts、previewFactor.ts、ImagePreview.tsx、PointSelect.tsx、RectangleSelect.tsx、coordinates.ts 删除
+ ；fitsApi.ts、fits_routes.py 删除；valid_id 移动到 api/contract.py；initialize_storage_runtime 移到测试辅助。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 6. 客观缺陷（按影响）
+
+ ### P0
+
+ 无。静态阅读没有发现可证明的数据损坏、越权或不可恢复状态。
+
+ ### P1
+
+ 当前工作树不能作为可验证基线（静态判断）：
+
+ - tests/integration/test_node_components.py:19-20,66-67 和 tests/host/node_components_smoke.py:19 仍导入已删除的 extension.node_components。
+ - 9 个前端测试仍导入已删除的 extension/core/frontend/* 或 extension/node_components/frontend/*：CommonNodePreview、CoreFilePreview、DeclaredPreview、InspectorLayout、NodeComponents、NodePreviewCancel、SourceLabels、SourceSync、
+   StorageSettings。
+ - tests/packaging/test_contents.py:108-114 仍要求打包 extension/node_components/*.py；tests/packaging/test_contents.py:187 仍扫描该目录。
+
+ 影响：全量 pytest、pnpm test 和 packaging 检查会失败。按 Feature 生命周期这是闭环阶段的工作，但当前树不能宣称迁移已验证。
+
+ ### P2
+
+ 1. 预览准入与取消不一致（静态）：file_chain.py:26-32 在 worker 线程里以 0.1s 轮询等待 formal_processing，而 typed route 无法读取 request/transport；客户端 abort 后工作仍会继续，多个快速切换可能占满 to_thread 线程。candidates.run 使用
+    raw=True 并检查 request.transport（candidates.py:83-94），两条预览路径策略不同。
+ 2. FileDisplay.cached 与 FilePreview 只在请求期对账：routes.py:88-89 在每次请求检查内部声明；声明错误表现为预览失败而非启动失败。
+ 3. FilePreview.processor 契约不完整（潜在）：file_chain.py:51 只用 inputs[0]，file_cache.py:73 的 key 不含参数或其他输入；接入真实 processor 会得到陈旧预览。
+ 4. PreviewConfig 的 execution 分支不可达（静态）：candidates.py:63-64 拒绝非 parameter_change 候选；同时两个 Siril 节点声明了永远不会被发现的 trigger（test_registration.py:163 仍在断言它）。
+ 5. getattr 默认值掩盖注册表改名：routes.py:138-145 对已确认的 Runtime 字段使用空默认；字段改名会变成“没有预览”而不是启动失败。
+ 6. 文档/目录契约漂移：Core 线性缓存写入 preview/（单数，file_cache.py:25,78、node_results.py:386-391），docs/modules/workflow.md:41 只描述 previews/；node_results.py:508 重复列出 outputs；docs/modules/workflow.md:69 引用不存在的
+    astrophoto/host/canvas_run.py；docs/api/http/contracts.md:222 写 1/2/4/8，而代码支持 16。
+ 7. execution/routes.py:18-33 覆盖了共享错误目录：INVALID_RESPONSE 在此为 502、目录为 422；ARTIFACT_NOT_FOUND 在此为 404、目录为 422。同一错误码在两个 HTTP 面含义不同；若保留，应在契约中说明或拆分出一个上游响应错误码。
+ 8. /fits/assets 无消费者（静态）：路由、frame_assets、list_fits_assets、fitsApi.ts 均只在测试或已删除的旧前端路径中出现；对外可能是公开 API，删除前需确认外部消费者。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 7. 结构建议排序
+
+ ┌──────┬─────────────────────────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────┬────────────────────────────────────────┬─────────────────────────────────────┐
+ │ 顺序 │ 建议                                                                                        │ 收益                                               │ 改动范围                               │ 验证成本                            │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 1    │ 预览注册收拢 + 删除未读字段/幻影属性 + 声明期校验                                           │ 中：4→1 注册表，消除请求期校验和 71 次 schema 构建 │ 小                                     │ 小：注册与预览现有测试              │
+ │      │                                                                                             │                                                    │ ：bootstrap/extension/definition/route │                                     │
+ │      │                                                                                             │                                                    │ s                                      │                                     │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 2    │ 源预览单阶段缓存                                                                            │ 中：少 1 次完整复制、1 个目录、2 次 inspect、1 次  │ 小：file_chain/file_cache/node_results │ 中：缓存复用、回收、PNG 等价        │
+ │      │                                                                                             │ publish                                            │                                        │                                     │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 3    │ 删除 Preview 与候选管线                                                                     │ 大：约 600 行、2 路由、3 挂载器、4 声明类型        │ 中/大：后端 + 前端 + 文档              │ 中：五节点 UI、Core-only、断链测试  │
+ │      │                                                                                             │                                                    │                                        │ 重写                                │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 4    │ 删除 /fits/assets 孤儿链                                                                    │ 小：4 层无消费者代码                               │ 小：路由/服务/查询/客户端/文档         │ 小：确认无外部消费者                │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 5    │ 微清理（FormalResult.provenance、publish_outputs、clear 重复、aggregate_count、重复         │ 小：局部可读性                                     │ 小：5 个文件                           │ 小：现有后端测试                    │
+ │      │ override、valid_id 依赖）                                                                   │                                                    │                                        │                                     │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 6    │ 合并 render_png 与 render_preview_png                                                       │ 中：减少 FITS 转换重复                             │ 大：Siril 预览多处调用                 │ 高：像素/方向/通道回归              │
+ ├──────┼─────────────────────────────────────────────────────────────────────────────────────────────┼────────────────────────────────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────┤
+ │ 7    │ 公开 PreviewCapability 契约的进一步统一                                                     │ 待定：当前只有 Siril 一个实现                      │ 中                                     │ 高                                  │
+ └──────┴─────────────────────────────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────────┴────────────────────────────────────────┴─────────────────────────────────────┘
+
+ 建议先做 1/2/5，3 作为独立设计决定，4 在确认 API 兼容后做；6 暂缓。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 8. 最小可独立落地批次
+
+ ### 批次 A（不改变用户可见行为，建议 2 个 commit）
+
+ Commit A1：声明与注册收拢
+
+ - 删除 FilePreview.required/revision/parameters/source（definition.py:56-63；required 在 file_source.py:20 同步删除）。
+ - 删除 astrophoto_file_preview 幻影属性与 registered_file_previews 的未用三元组；改为返回 dict[str, FilePreview]，不调用 define_schema。
+ - 新增一个 PreviewDeclarations（或同名轻量 dataclass），在 extension.py 一次构建；Runtime 的 4 个预览字段合并为 1 个；routes.py 去掉 4 个 getattr。
+ - 在声明期校验：FilePreview.inputs/outputs 必须对应已声明端口；FileDisplay.cached=True 必须伴随 FilePreview；FileDisplay.port 按 origin 校验存在。
+ - 删除 FormalResult.provenance（results.py:20），保留 _Publication.provenance。
+ - 删除 NodeResults.publish_outputs（node_results.py:380-384），测试改用 publish。
+ - clear() 去重 "outputs"（508）。
+ - 删除 astrophoto_aggregate_count（aggregate.py:35）和 collect_files 的 count 返回（inputs.py:60）。
+ - 删除 SirilNode.fingerprint_inputs 重复 override（siril/node.py:16-19）。
+ - 更新 tests/nodes/test_node_definition.py（若移除 PreviewConfig 则单独在 C 做；A1 保留 PreviewConfig）。
+
+ Commit A2：源预览单阶段（行为等价，缓存布局改变）
+
+ - display_cached 对 processor is None 直接使用 input_frame 的 frame；删除 output_frames、copy()、publish_preview_output。
+ - FilePreview.outputs（definition.py:55）和 display_fits_preview 的 processor/inputs 请求期检查（88-89）一并删除。
+ - input_frame 的 factor=1 全量复制策略保持不变（避免引入新风险）。
+ - 重写 tests/integration/test_node_components.py 中的缓存测试，断言新的单目录布局。
+
+ ### 批次 B（需用户决定，不放进首批）
+
+ - 删除 Preview + PreviewConfig 候选管线 + candidates.py + declaredPreview.tsx + mountNodeWidgets.tsx + 选区组件 + previewFactor.ts；同步删除两条路由、文档、inventory、test_registration.py:163 和 test_declared_preview.py。
+ - 删除 /fits/assets 链（先确认对外兼容）。
+
+ ### 证明行为一致的最少验收场景
+
+ 1. Core-only 启动：以 processing_bundle=None 启动运行时；节点列表恰为五个 Core；GET /node-components/widgets 恰返回五条 files 绑定且 source_slot 正确；不加载 Siril 模块。
+ 2. 导入文件预览等价：同一 FITS 在 factor 2、stretch none/normal/strong 下，PNG 字节、宽高、通道数与改动前一致；相同请求第二次不重写缓存；输入文件修改返回 SOURCE_CHANGED；关闭 tab 后缓存目录被回收。
+ 3. 汇集/提取复制：上游文件夹含重名文件，汇集后输出 folder_path 且重名加后缀；提取单选输出 IMAGE_PATH、多选输出为 ExecutionBlocker 且 folder_path 正确；再次运行替换旧结果；缺少上游时前端提示且不提交。
+ 4. 结果入库：一次正式结果 → 入库得到素材 ID；重复入库幂等；伪造/过期的 FormalResult 返回 FORMAL_RESULT_UNAVAILABLE；Siril 停用时 Core 节点仍可加载和执行。
+ 5. （仅在批次 A1 改注册后）/node-components/widgets 与 /node-components/fits-preview 的字段集合不变，前端 FileNodePreview 仍能挂载。
+
+ ────────────────────────────────────────────────────────────────────────────────
+
+ 总体判断：execution/、canvas/、host/、assets/、storage/ 的职责与现有职责基本吻合，没有发现需要合并的业务层；results.py/result_intake 的事务与租约设计应保留。真正的过度编程集中在 workflow/preview/ 的声明面与缓存面：先做批次 A 可以在不
+ 改变任何用户行为的前提下减少注册转发和一次完整复制；是否删除 Preview/PreviewConfig 是唯一需要产品层面确认的结构决策。

@@ -1,20 +1,21 @@
 import { computed, defineComponent, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ComfyApp } from '../../../frontend/src/host/comfy';
-import { nodeResultKey } from '../../../frontend/src/host/runFileNode';
-import { cacheNode, workflowCache } from '../../../frontend/src/host/workflowCache';
-import { mountWidget } from '../../../frontend/src/host/mountWidget';
-import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
-import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
-import { NodePreview } from '../../node_components/frontend/preview/NodePreview';
-import { Inspector } from '../../node_components/frontend/preview/Inspector';
-import { ApiError } from '../../../frontend/src/api/client';
-import { errorText } from '../../../frontend/src/i18n/errorText';
-import { defaultPreviewFactor } from '../../node_components/frontend/preview/settings';
-import { canPreviewFile, renderFitsPreview, stretchModes, type StretchMode } from '../../node_components/frontend/preview/fitsPreview';
-import './corePreview.css';
+import type { ComfyApp } from '@/host/comfy';
+import { nodeResultKey, sourceWidget } from '@/host/runFileNode';
+import { cacheNode, workflowCache } from '@/host/workflowCache';
+import { mountWidget } from '@/host/mountWidget';
+import { trackDomWidget } from '@/host/domWidgetMounts';
+import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
+import { NodePreview } from './NodePreview';
+import { Inspector } from './Inspector';
+import { ApiError, isRecord } from '@/api/client';
+import { errorText } from '@/i18n/errorText';
+import { defaultPreviewFactor } from './settings';
+import { canPreviewFile, renderFitsPreview, stretchModes, type StretchMode } from './fitsPreview';
+import type { FileNodeWidget } from '../bindings';
+import { connectedFiles, outputFiles, type PreviewFile } from './inputFiles';
+import './fileNodePreview.css';
 
-export type PreviewFile = { label: string; source: string; registeredAsset?: boolean };
 type StatusKey = '' | 'reading' | 'noFits' | 'unreadable' | 'generating' | 'checking' | 'cancelled' | 'failed';
 const STATUS_KEYS: Record<Exclude<StatusKey, ''>, string> = {
   reading: 'nodePreview.readingFiles',
@@ -28,8 +29,7 @@ const STATUS_KEYS: Record<Exclude<StatusKey, ''>, string> = {
 export type LGraphNode = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 
 /** A display-only FITS preview. It never changes a node's workflow outputs. */
-export function mountCommonNodePreview(host: ComfyApp, node: LGraphNode, loadFiles: (signal: AbortSignal) => Promise<PreviewFile[]>,
-  watchesSource = false) {
+export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: FileNodeWidget) {
   const element = document.createElement('div');
   element.className = 'astrophoto-ui ap-core-preview-widget';
   let height = 40;
@@ -40,10 +40,49 @@ export function mountCommonNodePreview(host: ComfyApp, node: LGraphNode, loadFil
   trackDomWidget(widget);
   const previous = node.onExecuted;
   const version = ref(0);
-  node.onExecuted = function (output) {
+  let result = '';
+  const executedNode: NonNullable<LGraphNode['onExecuted']> = function (this: LGraphNode, output) {
     previous?.call(this, output);
+    if (config.result_key && isRecord(output)) {
+      const values = output[config.result_key];
+      result = Array.isArray(values) && typeof values[0] === 'string' ? values[0] : '';
+    }
     version.value++;
   };
+  node.onExecuted = executedNode;
+
+  async function loadFiles(signal: AbortSignal): Promise<PreviewFile[]> {
+    if (config.origin === 'result') {
+      return result ? [{ label: '', source: result, registeredAsset: true }] : [];
+    }
+    if (config.origin === 'source') {
+      const slot = config.source_slot;
+      return slot === null ? [] : outputFiles(host, node, String(node.outputs?.[slot]?.type), slot, signal);
+    }
+    const inputs = node.inputs ?? [];
+    if (config.port) {
+      const index = inputs.findIndex(input => input.name === config.port);
+      if (index < 0) return [];
+      if (!config.selection) return connectedFiles(host, node, index, signal);
+      const value = node.widgets?.find(widget => widget.name === config.selection)?.value;
+      let selected: unknown;
+      try { selected = JSON.parse(String(value)); }
+      catch { return []; }
+      if (!Array.isArray(selected) || !selected.length) return [];
+      const names = new Set<unknown>(selected);
+      return (await connectedFiles(host, node, index, signal)).filter(file => names.has(file.label));
+    }
+    const files: PreviewFile[] = [];
+    for (const [index] of inputs.entries()) {
+      try {
+        files.push(...await connectedFiles(host, node, index, signal));
+      } catch {
+        signal.throwIfAborted();
+        // Other inputs can still be previewed when an upstream result is unavailable.
+      }
+    }
+    return files;
+  }
 
   const View = defineComponent(() => {
     const { locale, t } = useI18n();
@@ -111,12 +150,12 @@ export function mountCommonNodePreview(host: ComfyApp, node: LGraphNode, loadFil
       if (!node.graph || (!expanded.value && !inspector.value)) return;
       const id = host.extensionManager.workflow.executionIdToCurrentId(String(typeof event.detail === 'string' ? event.detail : event.detail?.node));
       if (id === undefined) return;
-      if (watchesSource && id === String(node.id)) {
+      if (config.origin === 'source' && id === String(node.id)) {
         queueMicrotask(() => { if (expanded.value || inspector.value) { if (!scan(true)) invalidate(); } });
       }
       else if (node.inputs?.some((_, index) => {
         const upstream = node.getInputNode(index);
-        return String(upstream?.id) === id && (upstream?.comfyClass === 'AstroPhotoFileSource' || upstream?.comfyClass === 'AstroPhotoFolderSource');
+        return upstream && String(upstream.id) === id && sourceWidget(upstream);
       })) queueMicrotask(() => { if (expanded.value || inspector.value) { if (!scan(true)) invalidate(); } });
     };
     host.api.addEventListener('executed', executed);
@@ -142,7 +181,7 @@ export function mountCommonNodePreview(host: ComfyApp, node: LGraphNode, loadFil
       } catch { if (!controller.signal.aborted) { choices.value = []; clearImage(); statusKey.value = 'unreadable'; } }
     });
     watch([choices, selected, () => expanded.value || inspector.value, defaultPreviewFactor, stretchMode, linked,
-      () => node.comfyClass === 'AstroPhotoFileSource' ? cache?.generation.value : undefined], async ([list, value, open, factor, mode, linkChannels], _, cleanup) => {
+      () => config.cached ? cache?.generation.value : undefined], async ([list, value, open, factor, mode, linkChannels], _, cleanup) => {
       if (!open) return;
       const item = list.find(choice => choice.source === value);
       if (!item) return;
@@ -154,10 +193,10 @@ export function mountCommonNodePreview(host: ComfyApp, node: LGraphNode, loadFil
       statusKey.value = 'generating'; statusCode.value = '';
       let after: string | undefined;
       try {
-        const scope = node.comfyClass === 'AstroPhotoFileSource' ? await cacheNode(host, node) : undefined;
-        if (node.comfyClass === 'AstroPhotoFileSource' && !scope) throw new Error('NODE_UNAVAILABLE');
+        const scope = config.cached ? await cacheNode(host, node) : undefined;
+        if (config.cached && !scope) throw new Error('NODE_UNAVAILABLE');
         const result = await renderFitsPreview(item.source, factor, linkChannels, mode, controller.signal,
-          scope ? { ...scope, node_type: 'AstroPhotoFileSource' } : undefined);
+          scope ? { ...scope, node_type: config.node_type } : undefined);
         after = result.after;
         if (!controller.signal.aborted) { image.value = after; after = undefined; metadata.value = result; renderedKey = key; recoveredSource = ''; statusKey.value = ''; statusCode.value = ''; }
       } catch (error) {
@@ -204,5 +243,10 @@ export function mountCommonNodePreview(host: ComfyApp, node: LGraphNode, loadFil
   });
   observer.observe(element);
   const remove = widget.onRemove;
-  widget.onRemove = () => { observer.disconnect(); dispose(); remove?.call(widget); };
+  widget.onRemove = () => {
+    if (node.onExecuted === executedNode) node.onExecuted = previous;
+    observer.disconnect();
+    dispose();
+    remove?.call(widget);
+  };
 }

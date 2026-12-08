@@ -24,8 +24,8 @@ test('copy button submits only the target with resolved upstream values', async 
     } }),
   } as unknown as ComfyApp;
   const sources = [
-    { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: 'C:/one.fit' }] },
-    { comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', value: 'C:/frames' }] },
+    { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/one.fit' }] },
+    { comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/frames' }] },
   ];
   const node = { id: 9, graph: rootGraph, inputs: [{ name: 'file0', type: 'IMAGE_PATH' }, { name: 'folder0', type: 'FOLDER_PATH' }],
     getInputLink: () => ({}), getInputNode: (index: number) => sources[index] } as unknown as LGraphNode;
@@ -78,7 +78,7 @@ test('a node inside a subgraph is submitted with its execution id', async () => 
   } as unknown as ComfyApp;
   const node = { id: 9, graph: { id: '12', isSubgraph: true },
     inputs: [{ name: 'file0', type: 'IMAGE_PATH' }], getInputLink: () => ({}),
-    getInputNode: () => ({ comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: 'C:/one.fit' }] }),
+    getInputNode: () => ({ comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/one.fit' }] }),
   } as unknown as LGraphNode;
   await runFileNode(host, node);
   expect(queuePrompt).toHaveBeenCalledWith(0, { workflow: {}, output: { '12:9': {
@@ -96,7 +96,7 @@ test('switching workflows while sources resolve rejects the stale submission', a
     extensionManager: { workflow },
     graphToPrompt: vi.fn().mockResolvedValue({ workflow: {}, output: { '9': { inputs: {} } } }),
   } as unknown as ComfyApp;
-  const source = { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: '8f0f0c3e-1d2a-4b5c-9e8f-000000000001' }] };
+  const source = { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: '8f0f0c3e-1d2a-4b5c-9e8f-000000000001' }] };
   const node = { id: 9, graph: host.rootGraph, inputs: [{ name: 'file0', type: 'IMAGE_PATH' }],
     getInputLink: () => ({}), getInputNode: () => source } as unknown as LGraphNode;
   const pending = runFileNode(host, node);

@@ -8,6 +8,10 @@ export function nodeResultKey(host: ComfyApp, node: LGraphNode): string {
   return host.extensionManager.workflow.nodeToNodeLocatorId(node);
 }
 
+export function sourceWidget(node: LGraphNode) {
+  return node.widgets?.find(widget => widget.type === 'astrophoto-source');
+}
+
 /** Prompt key of the node the user acted on, including its subgraph components. */
 function promptKey(host: ComfyApp, node: LGraphNode): NodeExecutionId {
   const workflow = host.extensionManager.workflow;
@@ -17,11 +21,12 @@ function promptKey(host: ComfyApp, node: LGraphNode): NodeExecutionId {
 }
 
 export async function sourcePath(host: ComfyApp, source: LGraphNode, type: string, slot: number, signal?: AbortSignal): Promise<string> {
-  if (source.comfyClass === 'AstroPhotoFileSource' || source.comfyClass === 'AstroPhotoFolderSource') {
-    const value = source.widgets?.find(widget => widget.name === 'source')?.value;
+  const widget = sourceWidget(source);
+  if (widget) {
+    const value = widget.value;
     if (typeof value !== 'string' || !value) throw new Error('SOURCE_UNAVAILABLE');
     if (!isId(value)) return value;
-    const path = source.comfyClass === 'AstroPhotoFolderSource'
+    const path = type === 'FOLDER_PATH'
       ? '/astrophoto/v1/storage/collection-folder/' : '/astrophoto/v1/assets/';
     const response = await getJson(path + encodeURIComponent(value) + (type === 'IMAGE_PATH' ? '/path' : ''), signal);
     if (isRecord(response) && typeof response.path === 'string' && response.path) return response.path;

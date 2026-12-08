@@ -64,29 +64,3 @@ def current_file(frame: PreviewFrame) -> bool:
         if error.code == "SOURCE_NOT_FOUND":
             return False
         raise
-
-
-def output_frames(node: NodeResults, key, ports: tuple[str, ...], process, checkpoint) -> dict[str, PreviewFrame]:
-    """Publish one complete output set for the given input revisions and parameters."""
-    identity = (node.scope, "output")
-    cached = node.store.preview_entries.get(identity)
-    if cached is not None and cached[0] == key and all(current_file(frame) for frame in cached[1].values()):
-        return cached[1]
-
-    with node.prepare() as temp:
-        staging = Path(temp)
-        paths = {port: safe_join_workspace(staging, f"preview/output/{port}/image.fit") for port in ports}
-        for path in paths.values():
-            path.parent.mkdir(parents=True)
-        process(paths)
-        for path in paths.values():
-            inspect_fits(path)
-        checkpoint()
-        node.publish_preview_output(staging, files=tuple(paths.values()))
-    result = {}
-    for port, path in paths.items():
-        final = node.root / path.relative_to(staging)
-        info, _ = inspect_fits(final)
-        result[port] = PreviewFrame(final, info)
-    node.store.preview_entries[identity] = (key, result)
-    return result

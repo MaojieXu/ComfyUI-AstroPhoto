@@ -93,9 +93,8 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "extension/core/nodes/file_source.py", "extension/core/nodes/folder_source.py",
                     "extension/core/nodes/aggregate.py", "extension/core/nodes/extract_files.py",
                     "extension/core/nodes/collect_result.py",
-                    "extension/node_components/__init__.py", "extension/node_components/definition.py",
-                    "extension/node_components/ports.py", "extension/node_components/preview.py",
-                    "extension/node_components/scientific.py",
+                    "astrophoto/host/scientific_node.py", "astrophoto/workflow/node_definition.py",
+                    "astrophoto/workflow/preview/definition.py",
                     "extension/siril/_dependencies.py", "extension/siril/bundle.py", "extension/siril/node.py",
                     "extension/siril/routes.py", "extension/siril/processing.py", "extension/siril/previews.py",
                     "extension/siril/resident_preview.py", "extension/siril/memory_preview.py", "extension/siril/preview_worker.py",
@@ -130,8 +129,7 @@ def check_registry(path: Path, version: str) -> list[str]:
                     or (parts[0] == "extension" and name != "extension/__init__.py"
                         and not (suffix == ".py" and (
                             parts[1:2] in {("core",), ("siril",)}
-                            and (len(parts) == 3 or len(parts) == 4 and parts[2] == "nodes")
-                            or parts[1:2] == ("node_components",) and len(parts) == 3)))
+                            and (len(parts) == 3 or len(parts) == 4 and parts[2] == "nodes"))))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]

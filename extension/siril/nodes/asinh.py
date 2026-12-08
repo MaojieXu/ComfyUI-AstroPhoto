@@ -6,7 +6,7 @@ from pathlib import Path
 from .._dependencies import errors, fits, locations
 from ..commands import COMMANDS
 
-from .._dependencies import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
+from .._dependencies import Input, LocalizedText, NodeDefinition, Output
 from ..processing import check_output, prepare_result, publish_frame, run_script, script_target
 from ..session import quote
 
@@ -102,7 +102,6 @@ DECLARATION = NodeDefinition(
             display_name=LocalizedText("Stretch result · File path", "拉伸结果 · 文件路径"),
             tooltip=LocalizedText("The stretched FITS image.", "应用拉伸后的 FITS 图像。")),
     ),
-    preview=PreviewConfig(trigger="parameter_change"),
     backend=execute,
     with_node_context=True,
     hidden=hidden_inputs,

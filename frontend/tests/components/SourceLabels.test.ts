@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { registerFileWidgets } from '../../../extension/core/frontend/fileWidgets';
+import { mountCopyAction } from '../../src/node_components/nodeActions';
 import { configureResultScope } from '../../src/host/nodeResultScope';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
@@ -25,10 +25,8 @@ test('collection input labels follow newly added inputs and language without cha
       return Object.assign(widget, { node, element, name: _name });
     },
   };
-  registerFileWidgets(host);
   configureResultScope(node as never);
-  const extension = registerExtension.mock.calls[0][0];
-  extension.nodeCreated?.(node as never, host);
+  mountCopyAction(host, node as never);
   expect(await scope.serializeValue?.()).toBe('');
   expect(scope.hidden).toBe(true);
   expect(first).toEqual({ name: 'files.file0', label: '文件 1 · 路径', localized_name: '文件 1 · 路径' });

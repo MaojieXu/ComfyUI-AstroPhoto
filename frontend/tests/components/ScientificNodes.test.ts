@@ -111,7 +111,7 @@ async function mountStretch(channels: number, deferCandidate = false, staleForma
     onExecuted: previousExecuted, onWidgetChanged: vi.fn(), setSize: vi.fn(), computeSize: () => [300, 395], setDirtyCanvas: vi.fn(),
     isInputConnected: () => true,
     getInputLink: () => ({ origin_slot: 0 }),
-    getInputNode: () => upstream ?? { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: source }] },
+    getInputNode: () => upstream ?? { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: source }] },
     addDOMWidget: (name: string, _type: string, element: HTMLElement) => {
       container.append(element);
       return Object.assign(widget, { name, node, element });
@@ -178,7 +178,7 @@ test('background extraction mounts its preview before the host attaches the node
       if (!node.graph) throw new Error('NullGraphError');
       return index === 0 ? { origin_slot: 0 } : null;
     },
-    getInputNode: (index: number) => index === 0 ? { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: source }] } : null,
+    getInputNode: (index: number) => index === 0 ? { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: source }] } : null,
     addDOMWidget: (name: string, _type: string, element: HTMLElement) => {
       container.append(element);
       return Object.assign(widget, { name, node, element });
@@ -232,7 +232,7 @@ test('single-image preview keeps restored values until either reset uses the reg
     graph: { beforeChange: vi.fn(), afterChange: vi.fn(), change: vi.fn() },
     onWidgetChanged: vi.fn(), setSize: vi.fn(), computeSize: () => [300, 395], setDirtyCanvas: vi.fn(),
     getInputLink: () => ({ origin_slot: 0 }),
-    getInputNode: () => ({ comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: source }] }),
+    getInputNode: () => ({ comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: source }] }),
     addDOMWidget: (name: string, _type: string, element: HTMLElement) => {
       container.append(element);
       return Object.assign(widget, { name, node, element });
@@ -260,7 +260,7 @@ test('single-image preview keeps restored values until either reset uses the reg
 });
 
 test('starts collapsed, coalesces edits, and stops when the preview is closed', async () => {
-  const inputNode = { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: source }] };
+  const inputNode = { comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: source }] };
   const { node, requests, togglePreview, openComparison } =
     await mountStretch(3, false, false, stretch, inputNode, false, false, false);
   await vi.advanceTimersByTimeAsync(400);
@@ -471,7 +471,7 @@ test('an explicit Agent preview request also survives widget mounting', async ()
 
 test('crop result becomes unavailable when its upstream selection changes', async () => {
   const source = { id: 1, comfyClass: 'AstroPhotoFileSource', inputs: [],
-    widgets: [{ name: 'source', value: 'C:/first.fit' }] };
+    widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/first.fit' }] };
   const cropNode = { id: 2, comfyClass: 'AstroPhotoSiril_crop', inputs: [{ name: 'image_path' }],
     widgets: [{ name: 'rectangle', value: '[0,0,32,32]' }],
     getInputNode: () => source, getInputLink: () => ({ origin_slot: 0 }),

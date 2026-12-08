@@ -5,7 +5,7 @@ from sys import float_info
 
 from ..commands import AUTOSTRETCH, Parameter
 
-from .._dependencies import Input, LocalizedText, NodeDefinition, Output, PreviewConfig
+from .._dependencies import Input, LocalizedText, NodeDefinition, Output
 
 PARAMETERS = (
     Parameter(
@@ -197,7 +197,6 @@ DECLARATION = NodeDefinition(
             ),
         ),
     ),
-    preview=PreviewConfig(trigger="parameter_change"),
     backend=execute,
     with_node_context=True,
     hidden=hidden_inputs,

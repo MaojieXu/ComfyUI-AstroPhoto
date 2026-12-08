@@ -4,7 +4,7 @@ from comfy_api.latest import io
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from ...astrophoto.workflow.execution.inputs import result_scope as execution_scope
-from ..node_components.scientific import FolderPath, ImagePath, ScientificNode
+from ...astrophoto.host.scientific_node import FolderPath, ImagePath, ScientificNode
 from ._dependencies import errors
 
 StorageError = errors.StorageError
@@ -13,11 +13,6 @@ __all__ = ["FolderPath", "ImagePath", "SirilNode", "StorageError"]
 
 
 class SirilNode(ScientificNode, io.ComfyNode):
-    @classmethod
-    def fingerprint_inputs(cls, **_kwargs):
-        # Explicit Queue actions recheck the software, paths and active Workspace.
-        return float("nan")
-
     @classmethod
     def result_scope(cls, value):
         return execution_scope(value, cls.hidden.extra_pnginfo, cls.hidden.unique_id)

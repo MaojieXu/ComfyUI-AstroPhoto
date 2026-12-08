@@ -1,44 +1,57 @@
-"""Declare the file inputs and outputs a node can use in a preview chain."""
+"""Declare node previews and their widget bindings."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
-Scalar = str | int | float | bool
-
-
-class PreviewProcessor(Protocol):
-    def __call__(
-        self, node, storage, inputs: dict[str, Path], outputs: dict[str, Path],
-        parameters: dict[str, Scalar], checkpoint: Callable[[], None],
-    ) -> None: ...
+class PreviewCandidate(Protocol):
+    def __call__(self, source: Path, candidate: Path, checkpoint: Callable[[], None], /, **parameters) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
-class FilePreview:
-    """Describe a file display, a source output, or processing on reduced files."""
+class Preview:
+    """Bind a display-only image preview and optional selection widgets."""
 
-    inputs: tuple[str, ...]
-    outputs: tuple[str, ...] = ()
-    required: tuple[tuple[str, ...], ...] = ()
-    parameters: tuple[str, ...] = ()
-    processor: PreviewProcessor | None = None
-    revision: Callable | None = None
+    mode: Literal["input", "output", "both", "files", "candidate"]
+    port: str | None
+    rectangle: str | None = None
+    point: str | None = None
+    output_port: str | None = None
+    origin: Literal["source", "inputs", "result"] | None = None
+    selection: str | None = None
+    result_key: str | None = None
+    cache_input: str | None = None
+    action: Literal["copy"] | None = None
+    candidate: PreviewCandidate | None = None
 
-    @property
-    def source(self) -> bool:
-        return bool(self.outputs and self.processor is None)
+    @classmethod
+    def input(cls, port: str, *, rectangle: str | None = None, point: str | None = None):
+        """Preview a FITS source with optional selection writeback."""
+        return cls("input", port, rectangle, point)
+
+    @classmethod
+    def output(cls, port: str):
+        """Display an IMAGE returned by execution."""
+        return cls("output", port)
+
+    @classmethod
+    def both(cls, input_port: str, output_port: str, *, rectangle: str | None = None, point: str | None = None):
+        """Preview an input and an execution output in one widget."""
+        return cls("both", input_port, rectangle, point, output_port)
 
 
-def registered_file_previews(nodes):
-    """Read preview declarations from the actual installed node classes."""
-    result = {}
-    for node in nodes:
-        declaration = getattr(node, "astrophoto_definition", None)
-        preview = getattr(node, "astrophoto_file_preview", getattr(declaration, "preview", None))
-        if not isinstance(preview, FilePreview):
-            continue
-        schema = node.define_schema()
-        result[schema.node_id] = (preview, tuple(port.id for port in schema.outputs), node)
-    return result
+    @classmethod
+    def files(
+        cls, origin: Literal["source", "inputs", "result"], *, port: str | None = None,
+        selection: str | None = None, result_key: str | None = None,
+        cache_input: str | None = None, action: Literal["copy"] | None = None,
+    ):
+        """Display selected files, connected input files, or a registered result."""
+        return cls("files", port, origin=origin, selection=selection,
+                   result_key=result_key, cache_input=cache_input, action=action)
+
+    @classmethod
+    def parameter_change(cls, port: str, candidate: PreviewCandidate):
+        """Compare the input with a candidate generated from editor parameters."""
+        return cls("candidate", port, candidate=candidate)

@@ -84,7 +84,7 @@ AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节�
 
 参考帧策略包括默认、手动和自动：手动策略依据 Siril 转换报告与序列记录定位文件后调用 `setref`；自动策略通过 `register -2pass` 计算配准并用 `seqapplyreg` 导出，两个阶段分别核对数量。普通结果也保留输出序列。输入与转换帧无法可靠映射或结果无法核对时不发布结果。
 
-图像处理节点可复用 `extension/node_components/frontend/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
+图像处理节点可复用 `frontend/src/node_components/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
 4. 预览就绪后更新节点当前结果。运行 ComfyUI 队列时，若输入版本、参数和 Siril 未变化，节点复用同一份 FITS；否则生成新结果再交给下游。工作流保存输入、参数和连线。
 
 自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域的 `versions/<版本>` 下发布 FITS 和 PNG。正式队列可以复用全分辨率且符合当前输入与参数的候选结果。交付给队列的版本保留到作用域清理，已被当前队列借用的版本保留到队列结束。下游处理和导出通过 `IMAGE_PATH` 接收结果文件绝对路径，结果入库通过 `ASTROPHOTO_FORMAL_RESULT` 接收本次队列确认的版本。
@@ -109,8 +109,8 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 | `extension/siril/processing.py`、`previews.py` | 独立正式 FITS 与候选 PNG 生命周期。 |
 | `extension/siril/bundle.py`、`registry.py`、`node.py`、`nodes/` | 装配 Siril 服务，注册 V3 节点并定义科学路径端口。 |
 | `extension/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
-| `astrophoto/assets/fits.py`、`astrophoto/workflow/preview/`、`extension/core/nodes/`、`extension/node_components/scientific.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
-| `extension/siril/frontend/`、`extension/core/frontend/` | Bundle 提供软件设置、参数与候选界面；Core 负责基础节点前端。 |
+| `astrophoto/assets/fits.py`、`astrophoto/workflow/preview/`、`extension/core/nodes/`、`astrophoto/host/scientific_node.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
+| `extension/siril/frontend/`、`frontend/src/node_components/` | Bundle 提供软件设置、参数与候选界面。公共前端按节点声明提供共享控件。 |
 | `tests/backend/test_siril.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` | 后端、真实 HTTP、Vue Widget 交互和 ComfyUI 端到端证据。 |
 
 路径端口复用 ComfyUI Backend 0.46.0 V3 的 `io.Custom` 和 `NodeOutput`。宿主将上游输出值直接交给下游，AstroPhoto 为 `IMAGE_PATH` 定义路径校验。UI 复用 Frontend 1.59.6 的 `registerExtension`、`nodeCreated`、`addDOMWidget`、`onWidgetChanged` 和 `fetchApi`，并沿用宿主主题与本地化。生命周期对齐官方 `uploadAudio.ts` 和 `previewAny.ts`。滑动分割的指针和键盘交互适配官方 `VideoCompareSlider.vue`。Siril 执行沿用 AstroPhoto 的受控目录及官方 CLI。

@@ -1,24 +1,21 @@
 import { defineComponent, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useIssueNotice } from '../../../frontend/src/shared/IssueNotice';
-import { allCollectionAssets, allDocuments } from '../../../frontend/src/features/assets/api';
-import { ApiError, getJson, isRecord } from '../../../frontend/src/api/client';
-import { nativePicker } from '../../../frontend/src/features/storage/nativePicker';
-import { browseDirectory } from '../../../frontend/src/api/storage';
-import type { ComfyApp } from '../../../frontend/src/host/comfy';
-import { notifyHost } from '../../../frontend/src/host/notify';
-import { runFileNode, sourcePath } from '../../../frontend/src/host/runFileNode';
-import { mountWidget } from '../../../frontend/src/host/mountWidget';
-import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
-import { watchLocale } from '../../../frontend/src/host/locale';
-import en from '../../../frontend/src/i18n/locales/en/sidebar.json';
-import zh from '../../../frontend/src/i18n/locales/zh/sidebar.json';
-import { subscribeLibraryChanges } from '../../../frontend/src/host/libraryChanges';
+import { useIssueNotice } from '@/shared/IssueNotice';
+import { allCollectionAssets, allDocuments } from '@/features/assets/api';
+import { ApiError, getJson, isRecord } from '@/api/client';
+import { nativePicker } from '@/features/storage/nativePicker';
+import { browseDirectory } from '@/api/storage';
+import type { ComfyApp } from '@/host/comfy';
+import { sourcePath, sourceWidget } from '@/host/runFileNode';
+import { mountWidget } from '@/host/mountWidget';
+import { trackDomWidget } from '@/host/domWidgetMounts';
+import { nodeBindings } from './bindings';
+import { subscribeLibraryChanges } from '@/host/libraryChanges';
 import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import MultiSelect from '@comfyorg/design-system/multi-select/MultiSelect';
-import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
-import '../../../frontend/src/styles/fits-source.css';
+import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
+import '@/styles/fits-source.css';
 
 const isId = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 type SourceProps = { source: string; folder: boolean; select: (value: string) => void };
@@ -119,57 +116,6 @@ const SourcePicker = defineComponent((props: SourceProps) => {
 export function registerFileWidgets(host: ComfyApp) {
   host.registerExtension({
     name: 'AstroPhoto.ScientificNodes',
-    nodeCreated(node) {
-      if (node.comfyClass !== 'AstroPhotoAggregate' && node.comfyClass !== 'AstroPhotoExtractFiles') return;
-      let locale: 'zh' | 'en' = 'en';
-      const button = node.addWidget('button', 'Start copying', undefined, () => {
-        if (host.canvas?.read_only || host.canvas?.selectOnly) return;
-        void runFileNode(host, node).catch(error => {
-          const missing = error instanceof Error && error.message === 'SOURCE_UNAVAILABLE';
-          notifyHost('error', locale === 'zh'
-            ? (missing ? '没有可用的上游文件或文件夹，无法启动复制' : '无法启动复制')
-            : (missing ? 'No upstream file or folder is available' : 'Could not start copying'));
-        });
-      });
-      button.serialize = false;
-      const labelInput = (input: { name: string; label?: string; localized_name?: string }) => {
-        const match = /^(files\.file|folders\.folder)(\d+)$/.exec(input.name);
-        if (!match) return;
-        const copy = (locale === 'zh' ? zh : en).fits;
-        const label = match[1] === 'files.file' ? copy.collectFilePort : copy.collectFolderPort;
-        input.label = input.localized_name = label.replace('{index}', String(Number(match[2]) + 1));
-      };
-      const refreshLabels = () => {
-        button.name = locale === 'zh' ? '开始复制' : 'Start copying';
-        for (const input of node.inputs ?? []) labelInput(input);
-        node.setDirtyCanvas(true, true);
-      };
-      const added = node.onInputAdded;
-      node.onInputAdded = function (input) {
-        added?.call(this, input);
-        labelInput(input);
-        refreshLabels();
-      };
-      const configured = node.onConfigure;
-      node.onConfigure = function (data) {
-        configured?.call(this, data);
-        refreshLabels();
-      };
-      const afterConfigure = node.onAfterGraphConfigured;
-      node.onAfterGraphConfigured = function () {
-        afterConfigure?.call(this);
-        refreshLabels();
-      };
-      const connections = node.onConnectionsChange;
-      node.onConnectionsChange = function (...args) {
-        connections?.apply(this, args);
-        refreshLabels();
-      };
-      const stopLocale = watchLocale(host, document.documentElement, value => { locale = value; refreshLabels(); });
-      const removed = node.onRemoved;
-      node.onRemoved = function () { stopLocale(); removed?.call(this); };
-
-    },
     getCustomWidgets() {
       type Widgets = Awaited<ReturnType<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['getCustomWidgets']>>>;
       const picker = (folder: boolean): Widgets[string] => (node, name) => {
@@ -224,23 +170,22 @@ export function registerFileWidgets(host: ComfyApp) {
             request?.abort();
             const controller = request = new AbortController();
             try {
-              const upstream = node.getInputNode(0);
-              const link = node.getInputLink(0);
+              const config = single || !node.comfyClass ? undefined : (await nodeBindings(host)).get(node.comfyClass);
+              const port = config?.mode === 'files' && config.selection === name ? config.port : null;
+              const index = port ? node.inputs?.findIndex(input => input.name === port) ?? -1 : 0;
+              if (index < 0 || controller.signal.aborted) return;
+              const upstream = node.getInputNode(index);
+              const link = node.getInputLink(index);
               if (!upstream || !link) throw new Error('missing');
-              let path = '';
-              if (upstream.comfyClass === 'AstroPhotoFolderSource') {
-                const source = upstream.widgets?.find(item => item.name === 'source')?.value;
-                if (typeof source === 'string') {
-                  if (isId(source)) {
-                    files.value = (await allCollectionAssets(source, controller.signal)).map(file => file.name);
-                    return;
-                  } else path = source;
-                }
-              } else {
-                path = await sourcePath(host, upstream, 'FOLDER_PATH', link.origin_slot, controller.signal);
+              const source = sourceWidget(upstream)?.value;
+              if (typeof source === 'string' && isId(source)) {
+                const rows = await allCollectionAssets(source, controller.signal);
+                if (!controller.signal.aborted) files.value = rows.map(file => file.name);
+                return;
               }
-              if (!path) throw new Error('missing');
-              files.value = (await browseDirectory(path, true, controller.signal)).files.map(file => file.name);
+              const path = await sourcePath(host, upstream, 'FOLDER_PATH', link.origin_slot, controller.signal);
+              const directory = await browseDirectory(path, true, controller.signal);
+              if (!controller.signal.aborted) files.value = directory.files.map(file => file.name);
             } catch { if (!controller.signal.aborted) { files.value = []; error.value = t('fits.extractUnavailable'); } }
             finally { if (request === controller) { request = undefined; loading.value = false; } }
           }

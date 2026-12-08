@@ -8,9 +8,9 @@ import { sourcePath } from '../../../frontend/src/host/runFileNode';
 import { isRecord, requestJson } from '../../../frontend/src/api/client';
 import { Button } from '../../../frontend/src/shared/designSystem';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
-import { NodePreview } from '../../node_components/frontend/preview/NodePreview';
-import { Inspector } from '../../node_components/frontend/preview/Inspector';
-import { usePreviewFactor } from '../../node_components/frontend/preview/previewFactor';
+import { NodePreview } from '../../../frontend/src/node_components/preview/NodePreview';
+import { Inspector } from '../../../frontend/src/node_components/preview/Inspector';
+import { usePreviewFactor } from '../../../frontend/src/node_components/preview/previewFactor';
 import { renderCandidate, type Preview as DisplayPreview } from './api';
 import './cropRegion.css';
 

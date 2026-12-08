@@ -18,8 +18,8 @@
 - 尚无已批准的完整设计，不改变现有实现。先梳理数据目录资源声明、项目装配与 extension 生命周期之间的连接点，再比较现有能力和成熟方案。
 - 现状快照（2026-12-07 静态阅读）：`astrophoto/host/bundles.py` 定义 `ProcessingBundle` 与存储生命周期钩子；`extension/siril/bundle.py` 声明初始化、关闭与恢复钩子并提供节点和路由；宿主当前装配一个可选处理 Bundle。快照不证明多 extension、资源隔离或自动空闲关闭已经实现。
 - 关联数据目录 Feature：`.agents/features/completed/feature/2026-12-07_重新设计AstroPhoto数据目录搭建方式/log.md`；主线主体已归档，未完成验收由 .agents/features/paused/research/2026-12-07_Siril节点缓存身份与数据目录补验/log.md 承接。数据目录的既定规则在其所有者处维护，本 Feature 负责 extension 如何声明和使用资源。
-- 关联公共节点 Feature：`.agents/features/paused/research/2026-12-07_公共节点系统设计/log.md`；节点定义、UI 和执行契约在该 Feature，软件 extension 的装配、资源及生命周期在本 Feature。接口边界和验收应共同核对，避免重复建设。
-- 参考先前 Siril 公开实现调研：`.agents/features/paused/research/2026-12-07_公共节点系统设计/siril-lifecycle-research.md`。历史记录和候选库不自动构成当前决策；新增依赖或改动实现前重新核查。
+- [公共节点系统设计](../../../active/research/2026-12-07_公共节点系统设计/log.md)记录节点定义、UI 和执行契约。本 Feature 记录软件扩展的装配、资源及生命周期。接口边界和验收应共同核对。
+- [Siril 公开实现调研](../../../active/research/2026-12-07_公共节点系统设计/siril-lifecycle-research.md)保存先前调查。新增依赖或改动实现前重新核查。
 
 ## 验收场景
 ### S1：声明与数据目录接入（关联 R1、R2、R4）

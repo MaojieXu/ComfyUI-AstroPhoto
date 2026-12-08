@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { stretchModes, type StretchMode } from './fitsPreview';
 import type { ComparisonImages } from './Inspector';
-import { ComfySingleSelect } from '../../../../frontend/src/shared/ComfySingleSelect';
+import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 import type { DisplayFactor } from './sessionSettings';
 import { isDisplayFactor, previewFactorLabels, previewFactors } from './settings';
 import './nodePreview.css';

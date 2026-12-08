@@ -56,8 +56,8 @@ def result_scope(owner, metadata, node_id):
 def collect_files(storage, entries, owner, checkpoint, progress):
     if any(not isinstance(path, str) or not path for path in entries):
         raise StorageError("INVALID_STORAGE_PATH", "Connect a file or folder path")
-    directory, names = _publish_collection(storage, entries, owner, checkpoint, progress)
-    return directory, len(names)
+    directory, _ = _publish_collection(storage, entries, owner, checkpoint, progress)
+    return directory
 
 
 def extract_files(storage, folder_path, selection, owner, checkpoint, progress):

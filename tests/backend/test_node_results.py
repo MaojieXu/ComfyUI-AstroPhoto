@@ -26,7 +26,7 @@ def test_tab_cache_creates_output_ports_on_publication_and_clears_on_shutdown(tm
         result = scope.output(stage, "image", "result.fit")
         result.parent.mkdir(parents=True)
         result.write_bytes(b"result")
-        scope.publish_outputs(stage, files=(result,), folders=())
+        scope.publish(stage, files=(result,))
     assert (scope.root / "outputs/image/result.fit").read_bytes() == b"result"
     assert not (scope.root / "outputs/report").exists()
     store.close()

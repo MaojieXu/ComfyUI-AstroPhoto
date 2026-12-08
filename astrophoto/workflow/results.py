@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class FormalResult:
     id: str
-    provenance: dict | None = field(default=None, compare=False, hash=False)
 
 
 @dataclass(frozen=True)
@@ -87,7 +86,7 @@ def publish_formal_result(storage: "AstroPhotoRuntime", *, scope: str, version: 
                           provenance: dict | None = None) -> FormalResult:
     """Pin a version already validated by its producer until the prompt ends."""
     prompt = _current_prompt()
-    result = FormalResult(str(uuid4()), provenance)
+    result = FormalResult(str(uuid4()))
     with ExitStack() as lease:
         output = lease.enter_context(storage.node_results.lease_version(scope, version, relative_key))
         prompt.publications[result.id] = _Publication(result, storage, output.path, list(output.fingerprint),

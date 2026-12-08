@@ -1,7 +1,6 @@
 """Public contracts for workflow previews and result retirement."""
 
 from base64 import b64encode
-from dataclasses import asdict
 from functools import partial
 from typing import Annotated, Literal
 
@@ -13,21 +12,33 @@ from ...core.config import DEFAULT_PREVIEW_LONGEST_EDGE
 from ...core.errors import StorageError
 from ..execution.inputs import resolve_file
 from . import candidates, file_chain, settings
-from .definition import FilePreview
 from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
 from .stretch import render_preview_png
 
 
 class NodeWidget(OutputModel):
     node_type: str
-    mode: Literal["input", "output"]
+    mode: Literal["input", "output", "both"]
     port: str
     rectangle: str | None
     point: str | None
+    output_port: str | None = None
+
+
+class FileNodeWidget(OutputModel):
+    node_type: str
+    mode: Literal["files"]
+    origin: Literal["source", "inputs", "result"]
+    port: str | None
+    source_slot: int | None
+    selection: str | None
+    result_key: str | None
+    cached: bool
+    action: Literal["copy"] | None
 
 
 class NodeWidgets(OutputModel):
-    nodes: list[NodeWidget]
+    nodes: list[Annotated[NodeWidget | FileNodeWidget, Field(discriminator="mode")]]
 
 
 class FitsPreviewInput(InputModel):
@@ -53,26 +64,40 @@ class FitsPreview(OutputModel):
     png: str
 
 
-def get_node_widgets(_lifecycle, _call, *, widgets):
-    return {"nodes": [{"node_type": node_type, **asdict(preview)} for node_type, preview in widgets.items()]}
+def get_node_widgets(_lifecycle, _call, *, previews):
+    nodes = []
+    for node_id, declaration in previews.items():
+        preview = declaration.preview
+        if preview.mode == "files":
+            slot = None
+            if preview.origin == "source":
+                slot = next(index for index, port in enumerate(declaration.outputs) if port.id == preview.port)
+            nodes.append(FileNodeWidget(
+                node_type=node_id, mode="files", origin=preview.origin, port=preview.port,
+                source_slot=slot, selection=preview.selection, result_key=preview.result_key,
+                cached=preview.cache_input is not None, action=preview.action,
+            ))
+        elif preview.mode != "candidate":
+            nodes.append(NodeWidget(
+                node_type=node_id, mode=preview.mode, port=preview.port, rectangle=preview.rectangle,
+                point=preview.point, output_port=preview.output_port,
+            ))
+    return {"nodes": nodes}
 
 
-def display_fits_preview(storage, call, *, file_previews=None, widgets=None):
+def display_fits_preview(storage, call, *, previews=None):
     body = call.body
     if body.cache_node is not None:
         node_type = body.cache_node.node_type
-        declaration = (file_previews or {}).get(node_type)
-        widget = (widgets or {}).get(node_type)
-        if declaration is not None:
-            preview, _, _ = declaration
-        elif widget is not None and widget.mode == "input":
-            preview = FilePreview((widget.port,))
-        else:
-            raise StorageError("PREVIEW_NOT_FOUND")
-        if preview.processor is not None or not preview.inputs:
+        declaration = (previews or {}).get(node_type)
+        preview = declaration.preview if declaration else None
+        port = preview.cache_input if preview else None
+        if port is None and preview and preview.mode == "input":
+            port = preview.port
+        if port is None:
             raise StorageError("PREVIEW_NOT_FOUND")
         mode = body.display_stretch_mode or ("normal" if body.display_auto_stretch else "none")
-        return file_chain.display_cached(storage, body.image_path, body.cache_node, preview,
+        return file_chain.display_cached(storage, body.image_path, body.cache_node, port,
                                          body.display_factor or 1, body.display_linked, mode)
     path = resolve_file(storage, body.image_path)
     info, _ = inspect_fits(path)
@@ -119,17 +144,17 @@ def _settings_error(exc, _location):
 
 def routes(runtime):
     policy = {"group": "workflow_preview", "auth": "storage"}
-    declarations = getattr(runtime, "preview_candidates", {})
-    file_previews = getattr(runtime, "file_previews", {})
-    widgets = getattr(runtime, "preview_widgets", {})
+    # The API inventory also registers routes with a metadata-only runtime.
+    previews = getattr(runtime, "previews", {})
+    declarations = {node_id: node for node_id, node in previews.items() if node.preview.mode == "candidate"}
     # The host runtime owns the optional bundle; the storage runtime never sees it.
     bundle = runtime.processing_bundle
     return [
         RouteSpec("GET", "/node-components/widgets",
-                  partial(get_node_widgets, widgets=widgets),
+                  partial(get_node_widgets, previews=previews),
                   response_model=NodeWidgets, requires_storage=False, **policy),
         RouteSpec("POST", "/node-components/fits-preview",
-                  partial(display_fits_preview, file_previews=file_previews, widgets=widgets),
+                  partial(display_fits_preview, previews=previews),
                   body_model=FitsPreviewInput, response_model=FitsPreview, body_required=True, **policy),
         RouteSpec("GET", "/previews/nodes", partial(candidates.discover, candidates=declarations),
                   response_model=candidates.PreviewNodes, requires_storage=False, **policy),

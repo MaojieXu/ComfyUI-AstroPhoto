@@ -55,14 +55,14 @@ def test_declared_candidate_path(extension, tmp_path):
     }
     active = definition.NodeDefinition(
         node_id="CandidateStretch", **fields,
-        preview=definition.PreviewConfig("parameter_change", source_input="frame", candidate=candidate),
+        preview=definition.Preview.parameter_change("frame", candidate),
     )
     inactive = definition.NodeDefinition(
-        node_id="MetadataOnly", **fields, preview=definition.PreviewConfig("parameter_change"),
+        node_id="InputOnly", **fields, preview=definition.Preview.input("frame"),
     )
 
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
-    runtime.preview_candidates = preview.registered_candidates((active.load(), inactive.load()))
+    runtime.previews = {node.node_id: node for node in (active, inactive)}
     runtime.trusted_local = True
     app = web.Application()
     routes = web.RouteTableDef()

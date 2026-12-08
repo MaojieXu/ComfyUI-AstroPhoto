@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from 'vue';
-import type { ComfyApp } from '../../../../frontend/src/host/comfy';
+import type { ComfyApp } from '@/host/comfy';
 import { defaultPreviewFactor, isDisplayFactor, type DisplayFactor } from './settings';
 
 export type PreviewFactor = DisplayFactor;

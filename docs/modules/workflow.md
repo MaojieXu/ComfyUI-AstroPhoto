@@ -25,7 +25,10 @@
 
 「设置 → 配置 → 预览设置」可以保存默认预览尺寸。原图、1/2、1/4、1/8 和 1/16 分别按该比例缩放宽和高。节点采用默认值，直到用户为该节点选择单独的倍率。
 
-`extension/node_components/` 提供 `NodeDefinition`、`Input`、`Output` 和 `Preview`。扩展声明端口和处理函数，宿主装配 V3 节点。声明 `preview=Preview.output("image")` 后，节点可作为执行终点。ComfyUI 保存该 `IMAGE` 输出的临时预览，原输出仍可传给下游。
+`astrophoto/workflow/node_definition.py` 提供 `NodeDefinition`、`Input`、`Output` 和 `Preview`。扩展在节点中声明端口、处理函数和画布控件，宿主装配 V3 节点，`frontend/src/node_components/` 按声明挂载。Core 的文件预览声明描述来源、关联端口及复制动作。声明 `preview=Preview.output("image")` 后，节点可作为执行终点。ComfyUI 保存该 `IMAGE` 输出的临时预览，原输出仍可传给下游。
+
+- `Preview.files(...)` 为 Core 声明文件来源、关联端口、可选复制动作和源缓存。导入文件直接渲染节点目录内 `preview/input/<端口>/image.fit` 的单份缓存。
+- `Preview.input(...)` 从上游正式执行回执读取路径，选区坐标使用原图像素。`Preview.both(...)` 让同一个节点在输入和输出之间切换，正式执行完成后保持当前选择。
 
 `Preview.input("image_path", rectangle="region", point="position")` 显示已连接的 FITS 源，并可把框选或点选写入声明的字符串控件。选区使用左上角为原点的原图像素坐标。框选值为 `{x, y, width, height}`，点选值为 `{x, y}`，两者均以 JSON 字符串保存。输入预览使用 AstroPhoto 的轻量显示拉伸，正式执行由节点绑定的处理函数完成。
 

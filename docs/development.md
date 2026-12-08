@@ -234,11 +234,11 @@ pnpm -C frontend check:proxy
 
 ## 节点接口
 
-公共组件入口为 `extension/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md)。
+公共声明入口为 `astrophoto/workflow/node_definition.py`，共享画布控件在 `frontend/src/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md)。
 
 `NodeDefinition` 将节点 ID、分组、中英文名称和说明、输入输出、参数、预览配置与 Python `backend` 放在一处。`Input`、`Output` 使用 V3 类型名或自定义类型，`LocalizedText` 提供英文与中文；声明生成 V3 Schema 和中文节点翻译。普通后端接收声明的输入和参数；单输出直接返回值，多输出按顺序返回元组。需要宿主上下文的节点可声明 `with_node_context=True`，由后端接收节点类，并可返回原生 `NodeOutput`。目前自动同步中文资源的脚本只消费 Siril 注册表，其他能力模块的声明尚未接入该流程。
 
-公共单图预览适用于一个 `IMAGE_PATH` 输入、声明参数以及可在临时目录安全运行的节点。通过 `PreviewConfig(trigger="parameter_change", candidate=...)` 显式提供候选函数；`source_input` 指定作为预览来源的 `IMAGE_PATH` 输入，默认 `image_path`。函数接收源路径、候选 FITS 路径、取消检查和声明参数，必须验证业务参数、响应取消，并只向候选路径写处理结果。正式后端和候选函数可复用相同处理算法；正式执行可能有发布或其他副作用，公共预览不擅自调用正式后端。节点未提供候选函数时不会自动获得这条公共预览路径。批处理、多图输入和正式结果生命周期不由单图候选接口自动推断。
+公共单图预览适用于一个 `IMAGE_PATH` 输入、声明参数以及可在临时目录安全运行的节点。使用 `Preview.parameter_change("image_path", candidate)` 绑定输入与候选函数。函数接收源路径、候选 FITS 路径、取消检查和声明参数，必须验证业务参数、响应取消，并只向候选路径写处理结果。正式后端和候选函数可复用相同处理算法。批处理、多图输入和正式结果生命周期由各自的执行入口处理。
 
 ## 发行与安装
 

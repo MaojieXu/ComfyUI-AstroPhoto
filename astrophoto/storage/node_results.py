@@ -377,19 +377,6 @@ class NodeResults:
             self.store.check_active(self.scope)
             return self._publish(staging, files=files, names=("previews",))
 
-    def publish_outputs(self, staging: Path, *, files, folders):
-        """Replace the formal output ports without touching displayed previews."""
-        with self.store.lock, self.store.budget(0):
-            self.store.check_active(self.scope)
-            return self._publish(staging, files=files, folders=folders, names=(OUTPUT_DIRECTORY,))
-
-    def publish_preview_output(self, staging: Path, *, files):
-        """Replace all preview outputs together once the declared ports are ready."""
-        with self.store.lock, self.store.budget(0):
-            self.store.check_active(self.scope)
-            (self.root / "preview").mkdir(exist_ok=True)
-            return self._publish(staging, files=files, names=("preview/output",))
-
     def publish_version(self, staging: Path, version: str):
         """Install a complete result whose path stays valid until its owner releases it."""
         with self.store.lock, self.store.budget(0):
@@ -505,7 +492,7 @@ class NodeResults:
 
     def clear(self):
         with self.store.lock:
-            for name in (*RESULT_DIRECTORIES, "preview", "outputs"):
+            for name in (*RESULT_DIRECTORIES, "preview"):
                 path = checked_path(self.root / name)
                 if path.is_dir():
                     rmtree(path)

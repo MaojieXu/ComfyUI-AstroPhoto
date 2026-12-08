@@ -1,5 +1,5 @@
-import type { PreviewFactor } from '../../node_components/frontend/preview/previewFactor';
-import type { DisplayFactor } from '../../node_components/frontend/preview/sessionSettings';
+import type { PreviewFactor } from '../../../frontend/src/node_components/preview/previewFactor';
+import type { DisplayFactor } from '../../../frontend/src/node_components/preview/sessionSettings';
 import { app } from '../../../frontend/src/host/comfy';
 import { ApiError, getJson, httpError, isRecord, requestJson } from '../../../frontend/src/api/client';
 

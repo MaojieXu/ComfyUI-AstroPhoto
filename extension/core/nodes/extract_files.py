@@ -4,7 +4,8 @@ from comfy_api.latest import io
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from ....astrophoto.workflow.execution.inputs import extract_files, result_scope
-from ...node_components import Input, LocalizedText, NodeDefinition, Output
+from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output
+from ....astrophoto.workflow.preview.definition import Preview
 
 
 def _execute(node, folder_path, selection, astrophoto_result_scope=""):
@@ -38,6 +39,7 @@ EXTRACT_FILES = NodeDefinition(
         Output("folder_path", "FOLDER_PATH", display_name=LocalizedText("Extracted · Folder path", "提取 · 文件夹路径"),
                tooltip=LocalizedText("Folder containing the selected files.", "包含所选文件的目录。")),
     ),
+    preview=Preview.files("inputs", port="folder_path", selection="selection", action="copy"),
     backend=_execute, with_node_context=True, hidden=lambda: (io.Hidden.unique_id,),
     not_idempotent=True, is_output_node=True,
 )

@@ -34,8 +34,11 @@ def extension(monkeypatch, tmp_path):
 
     class NodeOutput:
         def __init__(self, *args, **kwargs):
-            self.result = args
+            self.args = args
+            self.result = args or None
             self.ui = kwargs.get("ui")
+            self.expand = kwargs.get("expand")
+            self.block_execution = kwargs.get("block_execution")
 
     latest = ModuleType("comfy_api.latest")
     latest.ComfyExtension = type("ComfyExtension", (), {})

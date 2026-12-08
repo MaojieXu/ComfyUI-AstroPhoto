@@ -1,6 +1,6 @@
 import type { ComfyNodeDef, LGraphNode } from '@comfyorg/comfyui-frontend-types';
-import { isRecord } from '../../../../frontend/src/api/client';
-import type { ComfyApp } from '../../../../frontend/src/host/comfy';
+import { isRecord } from '@/api/client';
+import type { ComfyApp } from '@/host/comfy';
 
 export type ParameterValue = string | number | boolean;
 export type PreviewField = { name: string; label: string; tooltip?: string; defaultValue: ParameterValue; options?: string[] };

@@ -107,11 +107,6 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path)
     shipped = {name for name in files if name.startswith("extension/")}
     expected = {
         "extension/__init__.py",
-        "extension/node_components/__init__.py",
-        "extension/node_components/definition.py",
-        "extension/node_components/ports.py",
-        "extension/node_components/preview.py",
-        "extension/node_components/scientific.py",
         "extension/core/__init__.py",
         "extension/core/bundle.py",
         "extension/core/nodes/__init__.py",
@@ -141,6 +136,11 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path)
     }
     expected.update(definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
     assert expected <= shipped
+    assert {
+        "astrophoto/workflow/node_definition.py",
+        "astrophoto/workflow/preview/definition.py",
+        "astrophoto/host/scientific_node.py",
+    }.issubset(files)
     for filename in shipped - {name for name in expected if not name.startswith("extension/siril/")}:
         assert filename.startswith("extension/siril/"), filename
         module = filename.removeprefix("extension/siril/")
@@ -184,7 +184,7 @@ def test_public_sources_stay_independent_of_the_processing_bundle():
         "formal_run",
         "renderCandidate",
     )
-    backend = list(sources("astrophoto", "extension/core", "extension/node_components", suffixes={".py"}))
+    backend = list(sources("astrophoto", "extension/core", suffixes={".py"}))
     assert len(backend) > 30
     for path, text in backend:
         for token in forbidden:

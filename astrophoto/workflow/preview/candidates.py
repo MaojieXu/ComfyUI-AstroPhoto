@@ -13,7 +13,6 @@ from ...core.errors import StorageError
 from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path
 from ..execution.inputs import resolve_file
-from ..node_definition import NodeDefinition, PreviewConfig
 from .stretch import render_preview_png
 
 
@@ -51,30 +50,10 @@ class PreviewImages(OutputModel):
     after_png: str
 
 
-def registered_candidates(node_types):
-    candidates = {}
-    for node_type in node_types:
-        declaration = getattr(node_type, "astrophoto_definition", None)
-        if not isinstance(declaration, NodeDefinition):
-            continue
-        preview = declaration.preview
-        if not isinstance(preview, PreviewConfig) or preview.candidate is None:
-            continue
-        if preview.trigger != "parameter_change":
-            raise ValueError(f"{declaration.node_id} candidate requires the parameter_change trigger")
-        if (len(declaration.inputs) != 1 or declaration.inputs[0].id != preview.source_input
-                or declaration.inputs[0].build().io_type != "IMAGE_PATH"):
-            raise ValueError(f"{declaration.node_id} candidate requires one IMAGE_PATH input")
-        if declaration.node_id in candidates:
-            raise ValueError(f"Duplicate preview declaration for {declaration.node_id}")
-        candidates[declaration.node_id] = declaration
-    return candidates
-
-
 def discover(_lifecycle, _call, *, candidates):
     return {"nodes": [
-        {"node_type": node_id, "trigger": declaration.preview.trigger,
-         "source_input": declaration.preview.source_input,
+        {"node_type": node_id, "trigger": "parameter_change",
+         "source_input": declaration.preview.port,
          "parameters": [parameter.id for parameter in declaration.parameters]}
         for node_id, declaration in candidates.items()
     ]}

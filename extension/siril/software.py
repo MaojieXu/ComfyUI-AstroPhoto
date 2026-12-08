@@ -97,7 +97,15 @@ class SoftwareService:
             settings = storage_config.load_storage_settings(self.root)
             software = settings.setdefault("software", {})
             software["siril"] = row
-            storage_config.write_storage_settings(self.root, settings, settings["revision"])
+            resume = self.lifecycle.enabled(settings) and not self.lifecycle.active
+            if resume:
+                self.lifecycle.start()
+            try:
+                storage_config.write_storage_settings(self.root, settings, settings["revision"])
+            except Exception:
+                if resume:
+                    self.lifecycle.close()
+                raise
         return self.status()
 
     def clear(self):

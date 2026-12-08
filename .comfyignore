@@ -20,9 +20,6 @@ extension/core/*
 !extension/core/nodes/
 extension/core/nodes/*
 !extension/core/nodes/*.py
-!extension/node_components/
-extension/node_components/*
-!extension/node_components/*.py
 !extension/siril/
 extension/siril/*
 !extension/siril/*.py

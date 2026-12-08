@@ -3,7 +3,8 @@
 from comfy_api.latest import io
 
 from ....astrophoto.workflow.results import collect_formal_result
-from ...node_components import Input, LocalizedText, NodeDefinition, Output
+from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output
+from ....astrophoto.workflow.preview.definition import Preview
 
 
 def _execute(node, formal_result):
@@ -22,5 +23,6 @@ COLLECT_RESULT = NodeDefinition(
                   display_name=LocalizedText("Formal result", "正式结果")),),
     outputs=(Output("asset_id", "String", display_name=LocalizedText("Asset ID", "素材 ID"),
                     tooltip=LocalizedText("Identifier of the collected library asset.", "入库素材的标识。")),),
+    preview=Preview.files("result", result_key="astrophoto_asset_id"),
     backend=_execute, with_node_context=True, not_idempotent=True, is_output_node=True,
 )

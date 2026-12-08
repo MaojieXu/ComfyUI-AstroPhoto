@@ -2,12 +2,13 @@ import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { describe, expect, it, vi } from 'vitest';
-import { ImagePreview } from '../../../extension/node_components/frontend/ImagePreview';
-import { PointSelect } from '../../../extension/node_components/frontend/PointSelect';
-import { RectangleSelect } from '../../../extension/node_components/frontend/RectangleSelect';
-import { mountNodeWidgets, outputPreviewUrl } from '../../../extension/node_components/frontend/mountNodeWidgets';
+import { ImagePreview } from '../../src/node_components/preview/ImagePreview';
+import { PointSelect } from '../../src/node_components/preview/PointSelect';
+import { RectangleSelect } from '../../src/node_components/preview/RectangleSelect';
+import { mountNodeWidgets, outputPreviewUrl } from '../../src/node_components/preview/mountNodeWidgets';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
+import { registerNodeComponents } from '../../src/node_components';
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {
   nodePreview: { preview: 'Preview' },
@@ -15,7 +16,78 @@ const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {
 } } });
 const image = { width: 800, height: 400 };
 
+function bindingFixture() {
+  type Extension = Parameters<ComfyApp['registerExtension']>[0];
+  type Node = Parameters<NonNullable<Extension['nodeCreated']>>[0];
+  const registerExtension = vi.fn<(extension: Extension) => void>();
+  const connection = new EventTarget();
+  const host = {
+    ...app, registerExtension,
+    api: { ...app.api, addEventListener: connection.addEventListener.bind(connection) },
+  } as unknown as ComfyApp;
+  const widget = { onRemove: () => {} };
+  const node = {
+    id: 1, comfyClass: 'AstroPhotoFileSource', graph: null as object | null,
+    size: [300, 120], computeSize: () => [300, 120], setSize: vi.fn(), setDirtyCanvas: vi.fn(),
+    onRemoved: vi.fn(),
+    addDOMWidget: vi.fn((name: string, _type: string, element: HTMLElement) => ({ ...widget, name, element, node })),
+  };
+  registerNodeComponents(host);
+  const extension = registerExtension.mock.calls.map(([value]) => value)
+    .find(value => value.name === 'AstroPhoto.NodeComponents')!;
+  return { connection, node, create: () => extension.nodeCreated!(node as unknown as Node) };
+}
+
+function fileBindingResponse() {
+  return Response.json({ nodes: [{
+    node_type: 'AstroPhotoFileSource', mode: 'files', origin: 'source', port: 'file_path',
+    source_slot: 0, selection: null, result_key: null, cached: true, action: null,
+  }] });
+}
+
 describe('shared node components', () => {
+  it('retries a failed declaration for the existing node on reconnect and only mounts once', async () => {
+    const { connection, node, create } = bindingFixture();
+    const fetchApi = app.api.fetchApi.mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(fileBindingResponse());
+    try {
+      await create();
+      node.graph = {};
+      expect(node.addDOMWidget).not.toHaveBeenCalled();
+      connection.dispatchEvent(new Event('reconnected'));
+      connection.dispatchEvent(new Event('reconnected'));
+      await vi.waitFor(() => expect(node.addDOMWidget).toHaveBeenCalledTimes(1));
+      await create();
+      expect(fetchApi).toHaveBeenCalledTimes(2);
+      expect(node.addDOMWidget).toHaveBeenCalledTimes(1);
+    } finally {
+      node.addDOMWidget.mock.results[0]?.value.onRemove();
+      fetchApi.mockReset();
+    }
+  });
+
+  it('discards a delayed declaration when the node has already been removed', async () => {
+    const { connection, node, create } = bindingFixture();
+    const previous = node.onRemoved;
+    let finish!: (value: Response) => void;
+    const fetchApi = app.api.fetchApi.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    try {
+      const pending = create();
+      node.graph = {};
+      node.onRemoved();
+      node.graph = null;
+      finish(fileBindingResponse());
+      await pending;
+      connection.dispatchEvent(new Event('reconnected'));
+      expect(previous).toHaveBeenCalledOnce();
+      expect(node.onRemoved).toBe(previous);
+      expect(node.addDOMWidget).not.toHaveBeenCalled();
+      expect(fetchApi).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchApi.mockReset();
+    }
+  });
+
   it('displays the temporary image received from a declared output', () => {
     const host = { api: { apiURL: (route: string) => '/proxy/api' + route } } as ComfyApp;
     const src = outputPreviewUrl(host, {
@@ -64,5 +136,67 @@ describe('shared node components', () => {
     rectangle.element.dispatchEvent(new PointerEvent('pointerup', { ...pointer, clientX: 110, clientY: 70 }));
     expect(onRectangle).toHaveBeenCalledWith({ x: 200, y: 100, width: 200, height: 100 });
     rectangle.unmount();
+  });
+
+  it('switches one preview between input and output and keeps the selection across execution', async () => {
+    const container = document.body.appendChild(document.createElement('div'));
+    const widget = { onRemove: () => {} };
+    const upstream = { id: 7 };
+    const node = {
+      id: 8, graph: {}, inputs: [{ name: 'frame' }],
+      size: [300, 120], computeSize: () => [300, 120], setSize: vi.fn(),
+      getInputLink: () => ({ origin_slot: 0 }),
+      getInputNode: () => upstream,
+      addDOMWidget: (_name: string, _type: string, element: HTMLElement) => {
+        container.append(element);
+        return Object.assign(widget, { node, element, name: _name });
+      },
+      onExecuted: (_output: unknown) => {},
+    };
+    const png = document.createElement('canvas').toDataURL().split(',')[1];
+    const fetchApi = app.api.fetchApi.mockResolvedValue(Response.json({ png, width: 800, height: 400, channels: 1 }));
+    const host = {
+      ...app, nodeOutputs: { 7: { astrophoto_paths: ['C:/formal.fit'] } },
+      api: { ...app.api, fetchApi, apiURL: (route: string) => '/api' + route },
+    } as unknown as ComfyApp;
+    mountNodeWidgets(host, node as never, {
+      node_type: 'Compare', mode: 'both', port: 'frame', output_port: 'image', point: null, rectangle: null,
+    });
+    const [input, output] = container.querySelectorAll('button');
+    const result = (filename: string) => ({ astrophoto_preview_images: [{ filename, subfolder: '', type: 'temp' }] });
+    try {
+      await vi.waitFor(() => expect(container.querySelector('img')?.src ?? '').toContain('data:image/png'));
+      expect(JSON.parse(fetchApi.mock.calls[0][1].body)).toMatchObject({ image_path: 'C:/formal.fit' });
+      node.onExecuted(result('first.png'));
+      await nextTick();
+      expect(input.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelector('img')?.src).toContain('data:image/png');
+      output.click();
+      await nextTick();
+      expect(container.querySelector('img')?.src).toContain('filename=first.png');
+      node.onExecuted(result('second.png'));
+      await nextTick();
+      expect(output.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelectorAll('img')).toHaveLength(1);
+      expect(container.querySelector('img')?.src).toContain('filename=second.png');
+
+      let inputSignal: AbortSignal | undefined;
+      fetchApi.mockImplementationOnce((_path, options: RequestInit) => new Promise((_, reject) => {
+        inputSignal = options.signal!;
+        inputSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      }));
+      input.click();
+      await vi.waitFor(() => expect(inputSignal).toBeDefined());
+      output.click();
+      await vi.waitFor(() => expect(inputSignal?.aborted).toBe(true));
+      host.nodeOutputs!['7'] = { astrophoto_paths: ['C:/new-formal.fit'] };
+      await new Promise(resolve => window.setTimeout(resolve, 300));
+      expect(fetchApi).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('img')?.src).toContain('filename=second.png');
+    } finally {
+      widget.onRemove();
+      container.remove();
+      fetchApi.mockReset();
+    }
   });
 });

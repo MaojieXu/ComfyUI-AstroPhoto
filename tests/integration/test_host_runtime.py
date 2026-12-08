@@ -20,4 +20,4 @@ def test_running_comfyui_status_and_node():
     assert status["runtime"]["node_registered"]
     nodes = get("object_info")
     assert "AstroPhotoFileSource" in nodes
-    assert nodes["AstroPhotoFileSource"]["output"] == ["IMAGE"]
+    assert nodes["AstroPhotoFileSource"]["output"] == ["IMAGE_PATH"]

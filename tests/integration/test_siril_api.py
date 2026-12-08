@@ -80,6 +80,78 @@ def test_siril_extension_configure_enable_and_clear(tmp_path, monkeypatch):
         runtime.lifecycle.close()
 
 
+def test_reconnecting_enabled_siril_recovers_preview_after_reopen(tmp_path, monkeypatch):
+    from extension.siril import software
+
+    data = tmp_path / "data"
+    old_cli = tmp_path / "old" / "siril-cli.exe"
+    new_cli = tmp_path / "new" / "siril-cli.exe"
+    fingerprints = {old_cli: [1, 2, 3], new_cli: [4, 5, 6]}
+
+    def executable(value):
+        from pathlib import Path
+        path = Path(value)
+        if path not in fingerprints:
+            raise software.errors.StorageError("SIRIL_EXECUTABLE_INVALID")
+        return path, fingerprints[path]
+
+    def probe(self, value):
+        path, identity = executable(value)
+        return {"path": str(path), "version": "1.4.5", "fingerprint": identity, "verified_at": "test"}
+
+    monkeypatch.setattr(software, "executable", executable)
+    monkeypatch.setattr(software.SoftwareService, "probe", probe)
+    bundle = SirilBundle()
+    config = AppConfig("test", "0.0.1", data)
+    runtime = bootstrap(lambda: True, config, processing_bundle=bundle)
+    initialize_storage_runtime(runtime)
+    try:
+        bundle.software.save(str(old_cli))
+        bundle.software.set_enabled(True)
+        assert bundle.require_previews() is not None
+    finally:
+        runtime.lifecycle.close()
+    del fingerprints[old_cli]
+
+    runtime = bootstrap(lambda: True, config, processing_bundle=bundle)
+    initialize_storage_runtime(runtime)
+    runtime.trusted_local = True
+    app = web.Application()
+    routes = web.RouteTableDef()
+    register_routes(routes, runtime)
+    app.add_routes(routes)
+    siril = BASE + "/software/siril"
+
+    def fail_to_save(*_args):
+        raise software.errors.StorageError("INTERNAL_STORAGE_ERROR")
+
+    async def exercise():
+        async with TestClient(TestServer(app), headers=LOCAL) as client:
+            before = await (await client.get(siril)).json()
+            assert before["enabled"] and before["state"] == "SIRIL_EXECUTABLE_INVALID"
+            assert bundle.previews is None
+
+            with monkeypatch.context() as patch:
+                patch.setattr(software.storage_config, "write_storage_settings", fail_to_save)
+                rejected = await client.put(siril, json={"path": str(new_cli)})
+                assert rejected.status == 500
+                assert bundle.previews is None and not bundle.lifecycle.active
+            assert (await (await client.get(siril)).json())["path"] == str(old_cli)
+
+            connected = await client.put(siril, json={"path": str(new_cli)})
+            assert connected.status == 200
+            state = await connected.json()
+            assert state["state"] == "ready" and state["enabled"]
+            previews = bundle.require_previews()
+            repeated = await client.put(siril, json={"path": str(new_cli)})
+            assert repeated.status == 200 and bundle.require_previews() is previews
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()
+
+
 def test_scientific_api_access_source_and_cache(tmp_path):
     app = web.Application()
     bundle = SirilBundle()

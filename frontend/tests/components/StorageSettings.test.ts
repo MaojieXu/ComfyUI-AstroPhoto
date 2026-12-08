@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { getPreviewSettings } from '../../../extension/node_components/frontend/preview/settings';
+import { getPreviewSettings } from '../../src/node_components/preview/settings';
 import { fetchOperations, fetchStorage, isPartialReceipt, type Storage } from '../../src/api/storage';
 import StoragePage from '../../src/features/storage/StoragePage.vue';
 import { createFrontendI18n } from '../../src/i18n';

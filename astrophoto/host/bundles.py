@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from ...extension.node_components.scientific import ScientificNode
+    from .scientific_node import ScientificNode
     from ..api.contract import RouteSpec
     from ..app import AstroPhotoRuntime
 

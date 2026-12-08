@@ -15,7 +15,7 @@ import { buttonVariants } from '@comfyorg/design-system/button.variants';
 import Input from '@comfyorg/design-system/input/Input';
 import { dismissNotification, notifyHost } from '../../host/notify';
 import { nativePicker } from './nativePicker';
-import { getPreviewSettings } from '../../../../extension/node_components/frontend/preview/settings';
+import { getPreviewSettings } from '@/node_components/preview/settings';
 import { workflowCache } from '../../host/workflowCache';
 import { app } from '../../host/comfy';
 import { formatBytes } from './format';

@@ -1,13 +1,13 @@
 """Declare an AstroPhoto workflow node with native ComfyUI V3 ports and execution."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
-from pathlib import Path
-from typing import Literal, Protocol
 
 from ..core.errors import StorageError
-from .preview.definition import FilePreview
+from .preview.definition import Preview
+
+__all__ = ["Input", "LocalizedText", "NodeDefinition", "Output", "Port", "Preview"]
 
 
 @dataclass(frozen=True)
@@ -16,22 +16,7 @@ class LocalizedText:
     zh: str
 
 
-class PreviewCandidate(Protocol):
-    def __call__(self, source: Path, candidate: Path, checkpoint: Callable[[], None], /, **parameters) -> None: ...
-
-
-@dataclass(frozen=True)
-class PreviewConfig:
-    """Opt in with a callable that reads the source and writes only the candidate FITS.
-
-    Candidate previews use the parameter_change trigger.
-    The callable receives (source, candidate, checkpoint, **declared_parameters).
-    Set source_input to the IMAGE_PATH input supplying the comparison image.
-    """
-
-    trigger: Literal["parameter_change", "execution"]
-    source_input: str = "image_path"
-    candidate: PreviewCandidate | None = None
+_DEFAULT_TITLE = LocalizedText("", "")
 
 
 @dataclass(frozen=True)
@@ -94,35 +79,93 @@ class NodeDefinition:
     """
 
     node_id: str
-    display_name: LocalizedText
-    description: LocalizedText
-    category: str
+    display_name: LocalizedText = field(default=_DEFAULT_TITLE, kw_only=True)
+    description: LocalizedText = field(default=LocalizedText("", ""), kw_only=True)
+    category: str = field(default="AstroPhoto", kw_only=True)
     backend: Callable
     inputs: tuple[Port, ...] = ()
     outputs: tuple[Port, ...] = ()
     parameters: tuple[Port, ...] = ()
     extra_inputs: tuple[Port, ...] = ()
-    preview: PreviewConfig | FilePreview | None = None
+    preview: Preview | None = None
     hidden: Callable | None = None
     is_output_node: bool = False
     search_aliases: tuple[str, ...] = ()
     with_node_context: bool = False
     not_idempotent: bool = False
 
+    def __post_init__(self):
+        if self.display_name is _DEFAULT_TITLE:
+            object.__setattr__(self, "display_name", LocalizedText(self.node_id, self.node_id))
+        if not isinstance(self.preview, Preview):
+            return
+        fields = self.inputs + self.parameters + self.extra_inputs
+        if self.preview.mode == "files":
+            ports = self.outputs if self.preview.origin == "source" else fields
+            if (self.preview.origin == "source" or self.preview.port is not None) and not any(
+                port.id == self.preview.port for port in ports
+            ):
+                raise ValueError(f"{self.node_id} has no file preview port {self.preview.port}")
+            input_ids = {port.id for port in fields}
+            for binding in (self.preview.cache_input, self.preview.selection):
+                if binding is not None and binding not in input_ids:
+                    raise ValueError(f"{self.node_id} has no file preview input {binding}")
+            return
+        if self.preview.mode == "candidate":
+            if (self.preview.candidate is None or len(self.inputs) != 1 or self.inputs[0].id != self.preview.port
+                    or self.inputs[0].type_name != "IMAGE_PATH"):
+                raise ValueError(f"{self.node_id} candidate requires one IMAGE_PATH input and a renderer")
+            return
+        ports = self.outputs if self.preview.mode == "output" else fields
+        expected = "IMAGE" if self.preview.mode == "output" else "IMAGE_PATH"
+        if not any(port.id == self.preview.port and port.type_name == expected for port in ports):
+            raise ValueError(f"{self.node_id} preview requires a declared {expected} port: {self.preview.port}")
+        if self.preview.mode == "both" and not any(
+            port.id == self.preview.output_port and port.type_name == "IMAGE" for port in self.outputs
+        ):
+            raise ValueError(f"{self.node_id} preview requires a declared IMAGE output: {self.preview.output_port}")
+        if self.preview.mode in {"output", "both"}:
+            object.__setattr__(self, "is_output_node", True)
+        for target in (self.preview.rectangle, self.preview.point):
+            if target is not None and not any(port.id == target and port.type_name in {"String", "STRING"} for port in fields):
+                raise ValueError(f"{self.node_id} selection requires a declared string widget: {target}")
+
     def node_output(self, result):
         """Normalize the backend result to native ComfyUI output."""
         from comfy_api.latest import io
 
         if isinstance(result, io.NodeOutput):
-            return result
-        output_count = len(self.outputs)
-        if output_count == 1:
-            return io.NodeOutput(result)
-        if output_count == 0 and result is None:
-            return io.NodeOutput()
-        if isinstance(result, tuple) and len(result) == output_count:
-            return io.NodeOutput(*result)
-        raise TypeError(f"{self.node_id} must return {output_count} outputs")
+            output = result
+        else:
+            output_count = len(self.outputs)
+            if output_count == 1:
+                output = io.NodeOutput(result)
+            elif output_count == 0 and result is None:
+                output = io.NodeOutput()
+            elif isinstance(result, tuple) and len(result) == output_count:
+                output = io.NodeOutput(*result)
+            else:
+                raise TypeError(f"{self.node_id} must return {output_count} outputs")
+        if output.block_execution is not None:
+            return output
+        existing = output.ui if isinstance(output.ui, dict) else output.ui.as_dict() if output.ui else {}
+        additions = {}
+        if "astrophoto_paths" not in existing and any(
+            port.type_name in {"IMAGE_PATH", "FOLDER_PATH"} for port in self.outputs
+        ):
+            additions["astrophoto_paths"] = [
+                value if port.type_name in {"IMAGE_PATH", "FOLDER_PATH"} and isinstance(value, str) else None
+                for port, value in zip(self.outputs, output.args, strict=True)
+            ]
+        if isinstance(self.preview, Preview) and self.preview.mode in {"output", "both"}:
+            from comfy_api.latest import ui
+
+            port_id = self.preview.output_port if self.preview.mode == "both" else self.preview.port
+            index = next(index for index, port in enumerate(self.outputs) if port.id == port_id)
+            additions["astrophoto_preview_images"] = ui.PreviewImage(output.args[index]).as_dict()["images"]
+        if not additions:
+            return output
+        return io.NodeOutput(*output.args, expand=output.expand, ui={**existing, **additions})
 
     @property
     def locale(self):

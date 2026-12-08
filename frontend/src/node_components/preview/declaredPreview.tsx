@@ -1,14 +1,14 @@
 import { defineComponent, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { FrontendBundle } from '../../../../frontend/src/bundles/types';
-import type { ComfyApp } from '../../../../frontend/src/host/comfy';
-import { getJson, isRecord, requestJson } from '../../../../frontend/src/api/client';
+import type { FrontendBundle } from '@/bundles/types';
+import type { ComfyApp } from '@/host/comfy';
+import { getJson, isRecord, requestJson } from '@/api/client';
 import { NodePreview } from './NodePreview';
 import { Inspector } from './Inspector';
 import { useDisplaySettings } from './sessionSettings';
-import { mountWidget } from '../../../../frontend/src/host/mountWidget';
-import { trackDomWidget } from '../../../../frontend/src/host/domWidgetMounts';
-import { sourcePath } from '../../../../frontend/src/host/runFileNode';
+import { mountWidget } from '@/host/mountWidget';
+import { trackDomWidget } from '@/host/domWidgetMounts';
+import { sourcePath } from '@/host/runFileNode';
 
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 type Capability = { node_type: string; trigger: string; source_input: string; parameters: string[] };

@@ -1,9 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { mountFileSource } from '../../../extension/core/frontend/fileSource';
-import { mountFolderSource } from '../../../extension/core/frontend/folderSource';
-import { mountAggregate } from '../../../extension/core/frontend/aggregate';
-import { mountExtractFiles } from '../../../extension/core/frontend/extractFiles';
-import { mountCollectResult } from '../../../extension/core/frontend/collectResult';
+import { mountFileNodePreview } from '../../src/node_components/preview/FileNodePreview';
+import type { FileNodeWidget } from '../../src/node_components/bindings';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 import { sourcePath } from '../../src/host/runFileNode';
@@ -11,6 +8,22 @@ vi.mock('../../src/host/workflowCache', () => ({
   cacheNode: async () => ({ tab_id: '00000000-0000-4000-8000-000000000001', node_id: '10' }),
   workflowCache: () => undefined,
 }));
+
+const mountFileSource = mountFiles('AstroPhotoFileSource', { origin: 'source', source_slot: 0, cached: true }, 'IMAGE_PATH');
+const mountFolderSource = mountFiles('AstroPhotoFolderSource', { origin: 'source', source_slot: 0 }, 'FOLDER_PATH');
+const mountAggregate = mountFiles('AstroPhotoAggregate');
+const mountExtractFiles = mountFiles('AstroPhotoExtractFiles', { port: 'folder_path', selection: 'selection' });
+const mountCollectResult = mountFiles('AstroPhotoCollectResult', { origin: 'result', result_key: 'astrophoto_asset_id' });
+
+function mountFiles(node_type: string, preview: Partial<FileNodeWidget> = {}, output?: string) {
+  return (host: ComfyApp, node: Parameters<typeof mountFileNodePreview>[1]) => {
+    if (output) Object.assign(node, { outputs: [{ type: output }] });
+    mountFileNodePreview(host, node, {
+      node_type, mode: 'files', origin: 'inputs', port: null, source_slot: null,
+      selection: null, result_key: null, cached: false, action: null, ...preview,
+    });
+  };
+}
 
 const mountPreview = {
   AstroPhotoFileSource: mountFileSource,
@@ -48,11 +61,11 @@ test.each([
     throw new Error(`Unexpected request: ${path}`);
   });
   const container = document.body.appendChild(document.createElement('div'));
-  const upstream = { id: 1, comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', value: 'C:/frames' }] };
+  const upstream = { id: 1, comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/frames' }] };
   const widget = { margin: 0, onRemove: vi.fn() as () => void };
   const node = {
     id: 2, comfyClass: id, title: 'Test', path: id === 'AstroPhotoFileSource' ? 'C:/source.fit' : 'C:/frames',
-    graph: {}, inputs: [{ type: 'FOLDER_PATH' }], widgets: [{ name: 'source', value: id === 'AstroPhotoFileSource' ? 'C:/source.fit' : 'C:/frames' }, { name: 'selection', value: '["two.fit"]' }], size: [300, 300],
+    graph: {}, inputs: [{ name: 'folder_path', type: 'FOLDER_PATH' }], widgets: [{ name: 'source', type: 'astrophoto-source', value: id === 'AstroPhotoFileSource' ? 'C:/source.fit' : 'C:/frames' }, { name: 'selection', value: '["two.fit"]' }], size: [300, 300],
     getInputLink: () => ({ origin_slot: 0 }), getInputNode: () => upstream,
     setSize: vi.fn(), computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
     addDOMWidget(name: string, _type: string, element: HTMLElement) {
@@ -87,7 +100,7 @@ test.each(['C:/frames', '00000000-0000-4000-8000-000000000003'])(
     const container = document.body.appendChild(document.createElement('div'));
     const widget = { onRemove: vi.fn() as () => void };
     const node = { id: 8, comfyClass: 'AstroPhotoFolderSource', title: 'Folder', graph: {}, inputs: [],
-      widgets: [{ name: 'source', value: source }], size: [300, 300], setSize: vi.fn(),
+      widgets: [{ name: 'source', type: 'astrophoto-source', value: source }], size: [300, 300], setSize: vi.fn(),
       computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
       addDOMWidget(name: string, _type: string, element: HTMLElement) {
         container.append(element); return Object.assign(widget, { name, element, node: this });
@@ -114,7 +127,7 @@ function mountFilePreview(folder = false) {
   const widget = { margin: 0, onRemove: vi.fn() as () => void };
   const node = {
     id: 10, comfyClass: folder ? 'AstroPhotoFolderSource' : 'AstroPhotoFileSource', title: 'Source', graph: { change: vi.fn() }, inputs: [],
-    widgets: [{ name: 'source', value: folder ? 'C:/frames' : 'C:/a.fit' }], size: [300, 300],
+    widgets: [{ name: 'source', type: 'astrophoto-source', value: folder ? 'C:/frames' : 'C:/a.fit' }], size: [300, 300],
     setSize: vi.fn(), computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
     addDOMWidget(name: string, _type: string, element: HTMLElement) {
       container.append(element); return Object.assign(widget, { name, element, node: this });
@@ -249,7 +262,7 @@ test('upstream execution refreshes a folder even when the output path is unchang
   const source = { id: 33, comfyClass: 'AstroPhotoAggregate', widgets: [] };
   const output = { astrophoto_paths: ['C:/frames'], astrophoto_aggregate_count: [1] };
   const host = { ...app, nodeOutputs: { '33': output } } as unknown as ComfyApp;
-  const node = { id: 44, title: 'Extract', comfyClass: 'AstroPhotoExtractFiles', graph: {}, inputs: [{ type: 'FOLDER_PATH' }],
+  const node = { id: 44, title: 'Extract', comfyClass: 'AstroPhotoExtractFiles', graph: {}, inputs: [{ name: 'folder_path', type: 'FOLDER_PATH' }],
     widgets: [{ name: 'selection', value: '["one.fit","two.fit"]' }], size: [300, 300],
     getInputLink: () => ({ origin_slot: 0 }), getInputNode: () => source,
     setSize: vi.fn(), computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),

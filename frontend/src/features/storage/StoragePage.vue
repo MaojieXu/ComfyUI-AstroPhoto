@@ -25,7 +25,7 @@ import type { Resource } from '../../shared/useResource';
 import StorageError from './StorageError.vue';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { defaultPreviewFactor, getPreviewSettings, isDisplayFactor, previewFactors, previewFactorLabels,
-  setDefaultPreviewFactor } from '../../../../extension/node_components/frontend/preview/settings';
+  setDefaultPreviewFactor } from '@/node_components/preview/settings';
 import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 import './storage.css';

@@ -1,20 +1,22 @@
 import { defineComponent, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isRecord, requestJson } from '../../../frontend/src/api/client';
-import type { ComfyApp } from '../../../frontend/src/host/comfy';
-import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
-import { mountWidget } from '../../../frontend/src/host/mountWidget';
-import { nodeResultKey, sourcePath } from '../../../frontend/src/host/runFileNode';
-import { Button } from '../../../frontend/src/shared/designSystem';
+import { isRecord } from '@/api/client';
+import type { ComfyApp } from '@/host/comfy';
+import { trackDomWidget } from '@/host/domWidgetMounts';
+import { mountWidget } from '@/host/mountWidget';
+import { nodeResultKey } from '@/host/runFileNode';
+import { Button } from '@/shared/designSystem';
 import { ImagePreview } from './ImagePreview';
 import { PointSelect } from './PointSelect';
 import { RectangleSelect } from './RectangleSelect';
 import type { ImageSize, Point, Rectangle } from './coordinates';
+import { requestFitsPreview } from './fitsPreview';
 
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 export type NodeWidget = {
-  node_type: string; mode: 'input' | 'output'; port: string;
+  node_type: string; mode: 'input' | 'output' | 'both'; port: string;
   rectangle: string | null; point: string | null;
+  output_port?: string | null;
 };
 
 export function outputPreviewUrl(host: ComfyApp, output: unknown): string | undefined {
@@ -37,7 +39,7 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
   trackDomWidget(widget);
   const result = shallowRef<string>();
   const executed = node.onExecuted;
-  if (config.mode === 'output') {
+  if (config.mode !== 'input') {
     node.onExecuted = function (output) {
       executed?.call(this, output);
       result.value = outputPreviewUrl(host, output);
@@ -45,14 +47,16 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
   }
   const mountedExecuted = node.onExecuted;
   const View = defineComponent(() => {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const image = shallowRef<ImageSize & { src: string }>();
     const state = ref('');
     const selectionMode = ref(config.rectangle ? 'rectangle' : 'point');
     const rectangle = shallowRef<Rectangle>();
     const point = shallowRef<Point>();
+    const selectedPreview = ref<'input' | 'output'>(config.mode === 'output' ? 'output' : 'input');
 
     function write(name: string, value: Point | Rectangle) {
+      if (host.canvas?.read_only || host.canvas?.selectOnly) return;
       const target = node.widgets?.find(item => item.name === name);
       if (!target) return;
       const serialized = JSON.stringify(value);
@@ -70,7 +74,7 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
       }
     }
 
-    if (config.mode === 'input') {
+    if (config.mode !== 'output') {
       const source = shallowRef<{ node: Node; slot: number; value: unknown }>();
       const scan = () => {
         const index = node.inputs?.findIndex(input => input.name === config.port) ?? -1;
@@ -78,26 +82,26 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
         const upstream = link && node.getInputNode(index);
         if (!upstream || !link) { source.value = undefined; return; }
         const output = host.nodeOutputs?.[nodeResultKey(host, upstream)];
-        const value = upstream.widgets?.find(item => item.name === 'source')?.value ?? output;
+        const value = output;
         const previous = source.value;
         if (previous?.node !== upstream || previous.slot !== link.origin_slot || previous.value !== value)
           source.value = { node: upstream, slot: link.origin_slot, value };
       };
       const timer = window.setInterval(scan, 250);
       onUnmounted(() => clearInterval(timer));
-      watch(source, async (linked, _, cleanup) => {
+      watch([source, selectedPreview], async ([linked, selected], _, cleanup) => {
         image.value = undefined;
-        if (!linked) { state.value = ''; return; }
+        if (!linked || selected !== 'input') { state.value = ''; return; }
         state.value = 'loading';
         const controller = new AbortController();
         cleanup(() => controller.abort());
         try {
-          const path = await sourcePath(host, linked.node, 'IMAGE_PATH', linked.slot, controller.signal);
-          const response = await requestJson('/astrophoto/v1/node-components/fits-preview', 'POST',
-            { image_path: path }, controller.signal);
+          const output = host.nodeOutputs?.[nodeResultKey(host, linked.node)];
+          const paths = output?.astrophoto_paths;
+          const path = Array.isArray(paths) ? paths[linked.slot] : undefined;
+          if (typeof path !== 'string' || !path) throw new Error('SOURCE_UNAVAILABLE');
+          const response = await requestFitsPreview(path, controller.signal);
           if (controller.signal.aborted) return;
-          if (!isRecord(response) || typeof response.png !== 'string' ||
-              typeof response.width !== 'number' || typeof response.height !== 'number') throw new Error('Invalid preview');
           image.value = { src: 'data:image/png;base64,' + response.png, width: response.width, height: response.height };
           restoreSelection();
           state.value = '';
@@ -105,7 +109,8 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
           if (!controller.signal.aborted) state.value = 'failed';
         }
       });
-    } else {
+    }
+    if (config.mode !== 'input') {
       // The host may restore execution outputs when it restores a workflow.
       const timer = requestAnimationFrame(() => {
         if (node.graph && !result.value) result.value = outputPreviewUrl(host, host.nodeOutputs?.[nodeResultKey(host, node)]);
@@ -114,8 +119,8 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
     }
 
     return () => {
-      const frame = image.value;
-      const src = frame?.src ?? result.value;
+      const frame = selectedPreview.value === 'input' ? image.value : undefined;
+      const src = selectedPreview.value === 'input' ? frame?.src : result.value;
       const overlay = frame && (selectionMode.value === 'rectangle' && config.rectangle
         ? <RectangleSelect image={frame} value={rectangle.value} onSelect={value => {
           rectangle.value = value;
@@ -126,6 +131,16 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
           write(config.point!, value);
         }} />);
       return <>
+        {config.mode === 'both' && <div>
+          <Button size="sm" aria-pressed={selectedPreview.value === 'input'}
+            {...{ type: 'button', onClick: () => { selectedPreview.value = 'input'; } }}>
+            {locale.value === 'zh' ? '输入' : 'Input'}
+          </Button>
+          <Button size="sm" aria-pressed={selectedPreview.value === 'output'}
+            {...{ type: 'button', onClick: () => { selectedPreview.value = 'output'; } }}>
+            {locale.value === 'zh' ? '输出' : 'Output'}
+          </Button>
+        </div>}
         {frame && config.rectangle && config.point && <div>
           <Button size="sm" aria-pressed={selectionMode.value === 'rectangle'}
             {...{ type: 'button', onClick: () => { selectionMode.value = 'rectangle'; } }}>

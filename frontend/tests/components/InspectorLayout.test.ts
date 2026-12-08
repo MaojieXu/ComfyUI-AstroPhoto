@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { Inspector } from '../../../extension/node_components/frontend/preview/Inspector';
+import { Inspector } from '../../src/node_components/preview/Inspector';
 import { createFrontendI18n } from '../../src/i18n';
 
 test('comparison splitters expose bounded keyboard resizing', async () => {

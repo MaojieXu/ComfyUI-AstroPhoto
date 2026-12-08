@@ -3,8 +3,9 @@
 from comfy_api.latest import io
 
 from ....astrophoto.workflow.execution.inputs import collect_files, result_scope
-from ...node_components import Input, LocalizedText, NodeDefinition, Output, Port
-from ...node_components.scientific import FolderPath, ImagePath
+from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output, Port
+from ....astrophoto.workflow.preview.definition import Preview
+from ....astrophoto.host.scientific_node import FolderPath, ImagePath
 
 
 def _files(id, **text):
@@ -26,12 +27,12 @@ def _execute(node, files=None, folders=None, astrophoto_result_scope=""):
     entries = [value for group in (files or {}, folders or {}) for _, value in
                sorted(group.items(), key=lambda item: int(''.join(filter(str.isdigit, item[0]))))]
     owner = result_scope(astrophoto_result_scope, node.hidden.extra_pnginfo, node.hidden.unique_id)
-    directory, count = collect_files(
+    directory = collect_files(
         node.storage(), entries, owner, throw_exception_if_processing_interrupted,
         ComfyAPISync().execution.set_progress,
     )
     path = str(directory)
-    return io.NodeOutput(path, ui={"astrophoto_aggregate_count": [count], "astrophoto_paths": [path]})
+    return io.NodeOutput(path, ui={"astrophoto_paths": [path]})
 
 
 AGGREGATE = NodeDefinition(
@@ -47,6 +48,7 @@ AGGREGATE = NodeDefinition(
     outputs=(Output("folder_path", "FOLDER_PATH",
                     display_name=LocalizedText("Collected · Folder path", "汇集 · 文件夹路径"),
                     tooltip=LocalizedText("Folder containing the collected files.", "包含汇集文件的目录。")),),
+    preview=Preview.files("inputs", action="copy"),
     backend=_execute, with_node_context=True, hidden=lambda: (io.Hidden.unique_id,),
     not_idempotent=True, is_output_node=True,
 )

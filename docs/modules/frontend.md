@@ -61,11 +61,11 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 项目素材选择 | 项目中添加已有素材的列表使用设计系统 Checkbox；保留整行选择、已添加项禁用、跨筛选保留选择和最多 100 项的业务规则。 |
 | 项目树菜单 | 项目、文件夹、素材及空白区域操作使用设计系统 Menu 与 usePointMenu，保留右键、键盘触发和 Escape 焦点恢复。 |
 | 项目树行内编辑 | 新建和重命名输入使用设计系统 Input，并保留 Enter、Escape、输入法及失焦保存行为。 |
-| 节点控件 | 先检查原生 Widget。[文件和文件夹来源控件](../../extension/core/frontend/fileWidgets.tsx)通过 `getCustomWidgets` 和 `addDOMWidget` 挂载 Vue，以项目单选适配、设计系统 Input 和 Button 呈现异步素材及路径，并处理控件尺寸与释放。 |
+| 节点控件 | 先检查原生 Widget。[文件和文件夹来源控件](../../frontend/src/node_components/fileWidgets.tsx)通过 `getCustomWidgets` 和 `addDOMWidget` 挂载 Vue，以项目单选适配、设计系统 Input 和 Button 呈现异步素材及路径，并处理控件尺寸与释放。 |
 | Siril 比较参数 | 比较面板的数值、布尔参数和结果收录操作分别使用设计系统 Input、Switch 和 Button；参数边界、单色禁用和画布变更仍由节点业务逻辑管理。 |
 | 图像比较操作 | 比较模式、缩放、重置和关闭使用设计系统 Button，可调整面板使用设计系统 Splitter；非模态比较、图像平移及擦除分割保留业务实现。 |
 | 比较帮助 | 标题及参数帮助使用设计系统 Tooltip 和宿主 Lucide 图标，portal 层级限定在比较面板之上，保留键盘可达和说明文字。 |
-| 节点预览操作 | [NodePreview](../../extension/node_components/frontend/preview/NodePreview.tsx)使用设计系统 Button 承载展开、比较、刷新、重置及排队/运行中的取消；窄节点隐藏取消文字但保留图标、tooltip 和可访问名称。 |
+| 节点预览操作 | [NodePreview](../../frontend/src/node_components/preview/NodePreview.tsx)使用设计系统 Button 承载展开、比较、刷新、重置及排队/运行中的取消；窄节点隐藏取消文字但保留图标、tooltip 和可访问名称。 |
 | 节点执行错误 | 宿主错误面板保留短原因；[节点错误详情](../../frontend/src/features/nodes/errors/NodeErrorDetails.tsx)在 AstroPhoto 节点底部挂载可隐藏 DOM Widget，使用当前工作流 `lastExecutionError` 关联，窄节点保留图标、tooltip 和可访问名称。 |
 | 节点目录 | 分类和节点行使用设计系统 Tree / TreeItem。点击节点行直接在当前画布创建节点，也可以拖放到指定位置。书签使用 Button 和目标宿主节点库的空心/实心书签图标。 |
 | Siril 命令用法 | 节点内的命令用法沿用项目统一的线条箭头折叠控件，命令文本及前置条件由 Siril Bundle 提供。 |

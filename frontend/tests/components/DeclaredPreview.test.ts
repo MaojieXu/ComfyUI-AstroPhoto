@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { registerDeclaredPreviews } from '../../../extension/node_components/frontend/preview/declaredPreview';
+import { registerDeclaredPreviews } from '../../src/node_components/preview/declaredPreview';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 
@@ -25,7 +25,7 @@ test('registered node capability mounts a reusable session-only preview', async 
   const graph = { change: vi.fn() };
   const host = { ...app, registerExtension, canvas: { setDirty: vi.fn() } } as unknown as ComfyApp;
   const widget = { onRemove: vi.fn() as () => void };
-  const source = { id: 9, comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: 'C:/source.fit' }] };
+  const source = { id: 9, comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/source.fit' }] };
   const node = {
     id: 4, graph, comfyClass: 'AstroPhotoTest', title: 'Test', inputs: [{ name: 'image_path' }],
     widgets: [{ name: 'strength', value: 2 }], properties: {},
@@ -68,7 +68,7 @@ test('a disconnected or failed preview clears the previous image', async () => {
   });
   const container = document.body.appendChild(document.createElement('div'));
   const registerExtension = vi.fn<(extension: Extension) => void>();
-  const source = { id: 9, comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', value: 'C:/source.fit' }] };
+  const source = { id: 9, comfyClass: 'AstroPhotoFileSource', widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/source.fit' }] };
   const node = {
     id: 4, graph: { change: vi.fn() }, comfyClass: 'AstroPhotoTest', title: 'Test', inputs: [{ name: 'image_path' }],
     widgets: [], properties: {},

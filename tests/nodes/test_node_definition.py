@@ -20,7 +20,7 @@ def test_declaration_builds_schema_and_locale_and_forwards_execution(extension):
         parameters=(definition.Input("strength", "Float", default=10.0, tooltip=text("Strength", "强度")),),
         extra_inputs=(definition.Input("scope", "String", optional=True, socketless=True),),
         outputs=(definition.Output("path", "IMAGE_PATH", display_name=text("Output", "输出")),),
-        preview=definition.PreviewConfig(trigger="parameter_change"),
+        preview=definition.Preview.input("image_path"),
         hidden=lambda: [io.Hidden.unique_id],
         is_output_node=True,
         search_aliases=("test stretch",),
@@ -53,7 +53,7 @@ def test_declaration_builds_schema_and_locale_and_forwards_execution(extension):
     node_type.runtime = "host runtime"
     result = node_type.execute(image_path="image.fit", strength=3.0)
     assert result.result == ("image.fit",)
-    assert result.ui == {"values": ["host runtime", 3.0, ""]}
+    assert result.ui == {"values": ["host runtime", 3.0, ""], "astrophoto_paths": ["image.fit"]}
     assert node_type.execute("image.fit", 3.0).result == result.result
 
 

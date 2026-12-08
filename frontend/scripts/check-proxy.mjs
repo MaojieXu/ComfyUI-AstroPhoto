@@ -7,6 +7,7 @@ const prefix = '/proxy/comfy';
 const extension = '/extensions/ComfyUI_AstroPhoto/';
 const appSource = `
   export const app = {
+    api: new EventTarget(),
     extensions: [],
     registerExtension(extension) { this.extensions.push(extension.name); }
   };
@@ -40,7 +41,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}${prefix}/`);
     const extensions = ['AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril', 'AstroPhoto.NodeErrors',
-      'AstroPhoto.NodeComponents', 'AstroPhoto.ScientificNodes', 'AstroPhoto.CoreNodes'];
+      'AstroPhoto.ScientificNodes', 'AstroPhoto.NodeComponents'];
     await page.waitForFunction(count => window.testApp?.extensions.length >= count, extensions.length);
     assert.deepEqual(await page.evaluate(() => window.testApp.extensions), extensions);
     for (const path of resources.keys()) assert.equal(responses.get(prefix + path), 200, path);

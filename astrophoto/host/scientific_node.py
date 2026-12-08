@@ -2,7 +2,7 @@
 
 from comfy_api.latest import io
 
-from ...astrophoto.core.errors import StorageError
+from ..core.errors import StorageError
 
 ImagePath = io.Custom("IMAGE_PATH")
 FolderPath = io.Custom("FOLDER_PATH")

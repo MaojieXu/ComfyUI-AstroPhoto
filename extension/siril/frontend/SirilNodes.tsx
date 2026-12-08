@@ -9,13 +9,13 @@ import { watchLocale } from '../../../frontend/src/host/locale';
 import { attachNodeResultScope } from '../../../frontend/src/host/nodeResultScope';
 import { mountSingleImagePreview } from './SingleImagePreview';
 import { sirilOptionLabel } from './optionLabels';
-import { previewFields, updateNodeParameters, type PreviewField } from '../../node_components/frontend/preview/nodeParameters';
+import { previewFields, updateNodeParameters, type PreviewField } from '../../../frontend/src/node_components/preview/nodeParameters';
 import { cropRegionWidget } from './CropRegion';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { displayError, isRecord, requestJson } from '../../../frontend/src/api/client';
 import { errorText } from '../../../frontend/src/i18n/errorText';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
-import { canvasPreviewWidth, previewFactorLabels } from '../../node_components/frontend/preview/settings';
+import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/node_components/preview/settings';
 import { useStorageAction } from '../../../frontend/src/features/storage/useStorageAction';
 import {
     collectFormalOutput,
@@ -26,10 +26,10 @@ import {
     type Parameters as SirilParameters,
     type Preview,
 } from './api';
-import { InfoTip, Inspector } from '../../node_components/frontend/preview/Inspector';
-import { usePreviewFactor } from '../../node_components/frontend/preview/previewFactor';
-import { useDisplaySettings } from '../../node_components/frontend/preview/sessionSettings';
-import { NodePreview } from '../../node_components/frontend/preview/NodePreview';
+import { InfoTip, Inspector } from '../../../frontend/src/node_components/preview/Inspector';
+import { usePreviewFactor } from '../../../frontend/src/node_components/preview/previewFactor';
+import { useDisplaySettings } from '../../../frontend/src/node_components/preview/sessionSettings';
+import { NodePreview } from '../../../frontend/src/node_components/preview/NodePreview';
 import { Button, Input, Switch } from '../../../frontend/src/shared/designSystem';
 
 type Extension = Parameters<ComfyApp['registerExtension']>[0];

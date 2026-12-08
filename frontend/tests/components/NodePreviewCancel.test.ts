@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { expect, test, vi } from 'vitest';
-import { NodePreview } from '../../../extension/node_components/frontend/preview/NodePreview';
+import { NodePreview } from '../../src/node_components/preview/NodePreview';
 import { createFrontendI18n } from '../../src/i18n';
 
 test('shows a labelled cancel action only while the preview is running', async () => {

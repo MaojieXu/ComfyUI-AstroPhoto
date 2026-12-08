@@ -8,11 +8,8 @@ from pathlib import Path
 from comfy_api.latest import ComfyAPI, ComfyExtension, io
 
 from ...extension.core.bundle import node_types as core_node_types
-from ...extension.node_components.preview import registered_widgets
 from ..api.routes import existing_runtime, register_routes
 from ..api.security import trusted_deployment
-from ..workflow.preview.candidates import registered_candidates
-from ..workflow.preview.definition import registered_file_previews
 from ..workflow.results import prompt_result_cache_provider
 from .bootstrap import Runtime, bootstrap
 from .bundles import ProcessingBundle
@@ -59,9 +56,10 @@ class AstroPhotoExtension(ComfyExtension):
                             host_temp=folder_paths.get_temp_directory(),
                             on_ready=lambda storage: bind_library_events(storage.db, host))
         node_types = await self.get_node_list()
-        runtime.preview_candidates = registered_candidates(node_types)
-        runtime.preview_widgets = registered_widgets(node_types)
-        runtime.file_previews = registered_file_previews(node_types)
+        for node_type in node_types:
+            declaration = getattr(node_type, "astrophoto_definition", None)
+            if declaration is not None and declaration.preview is not None:
+                runtime.previews[declaration.node_id] = declaration
         runtime.runlog.record("host.startup", "started", source="host.lifecycle")
         try:
             from comfy.cli_args import args

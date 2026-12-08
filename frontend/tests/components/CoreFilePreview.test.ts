@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { mountFileSource } from '../../../extension/core/frontend/fileSource';
+import { mountFileNodePreview } from '../../src/node_components/preview/FileNodePreview';
+import type { FileNodeWidget } from '../../src/node_components/bindings';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 import { workflowCache } from '../../src/host/workflowCache';
@@ -27,14 +28,14 @@ test('the Core file preview opens from a folded node, uses the configured size, 
     requests.push(JSON.parse(String(options?.body)));
     return Response.json({ png, width: 512, height: 256, channels: 1 });
   });
-  const { defaultPreviewFactor } = await import('../../../extension/node_components/frontend/preview/settings');
+  const { defaultPreviewFactor } = await import('../../src/node_components/preview/settings');
   const previousFactor = defaultPreviewFactor.value;
   defaultPreviewFactor.value = 16;
   const container = document.body.appendChild(document.createElement('div'));
   const widget = { onRemove: () => {}, serialize: true };
   const node = {
     id: 10, comfyClass: 'AstroPhotoFileSource', title: 'Source',
-    graph: { change: vi.fn() }, widgets: [{ name: 'source', value: 'C:/frames/source.fit' }],
+    graph: { change: vi.fn() }, widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/frames/source.fit' }],
     properties: {}, size: [300, 300], setSize: vi.fn(), computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
     addDOMWidget(name: string, _type: string, element: HTMLElement) {
       container.append(element);
@@ -42,7 +43,11 @@ test('the Core file preview opens from a folded node, uses the configured size, 
     },
   };
   try {
-    mountFileSource(app as unknown as ComfyApp, node as never);
+    Object.assign(node, { outputs: [{ type: 'IMAGE_PATH' }] });
+    mountFileNodePreview(app as unknown as ComfyApp, node as never, {
+      node_type: 'AstroPhotoFileSource', mode: 'files', origin: 'source', port: 'file_path', source_slot: 0,
+      selection: null, result_key: null, cached: true, action: null,
+    } satisfies FileNodeWidget);
     const expand = container.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
     expect(expand.getAttribute('aria-expanded')).toBe('false');
     expect(widget.serialize).toBe(false);
@@ -82,7 +87,7 @@ test('a visible file preview retries after its cache connection recovers and res
   const widget = { onRemove: () => {} };
   const node = {
     id: 10, comfyClass: 'AstroPhotoFileSource', title: 'Source', graph: { change: vi.fn() },
-    widgets: [{ name: 'source', value: 'C:/frames/source.fit' }], properties: {}, size: [300, 300],
+    widgets: [{ name: 'source', type: 'astrophoto-source', value: 'C:/frames/source.fit' }], properties: {}, size: [300, 300],
     setSize: vi.fn(), computeSize: () => [300, 300], setDirtyCanvas: vi.fn(),
     addDOMWidget(name: string, _type: string, element: HTMLElement) {
       container.append(element);
@@ -90,7 +95,11 @@ test('a visible file preview retries after its cache connection recovers and res
     },
   };
   try {
-    mountFileSource(app as unknown as ComfyApp, node as never);
+    Object.assign(node, { outputs: [{ type: 'IMAGE_PATH' }] });
+    mountFileNodePreview(app as unknown as ComfyApp, node as never, {
+      node_type: 'AstroPhotoFileSource', mode: 'files', origin: 'source', port: 'file_path', source_slot: 0,
+      selection: null, result_key: null, cached: true, action: null,
+    } satisfies FileNodeWidget);
     container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
     await vi.waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toContain('failed'));
     expect(previewRequests).toBe(0);

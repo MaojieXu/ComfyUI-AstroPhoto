@@ -9240,6 +9240,102 @@
         "title": "FileNamePage",
         "type": "object"
       },
+      "FileNodeWidget": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "const": "copy",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "cached": {
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "mode": {
+            "const": "files",
+            "title": "Mode",
+            "type": "string"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "inputs",
+              "result",
+              "source"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "result_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Key"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
+          },
+          "source_slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Slot"
+          }
+        },
+        "required": [
+          "node_type",
+          "mode",
+          "origin",
+          "port",
+          "source_slot",
+          "selection",
+          "result_key",
+          "cached",
+          "action"
+        ],
+        "title": "FileNodeWidget",
+        "type": "object"
+      },
       "FileReceipt": {
         "additionalProperties": true,
         "properties": {
@@ -12402,6 +12498,7 @@
         "properties": {
           "mode": {
             "enum": [
+              "both",
               "input",
               "output"
             ],
@@ -12411,6 +12508,18 @@
           "node_type": {
             "title": "Node Type",
             "type": "string"
+          },
+          "output_port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Output Port"
           },
           "point": {
             "anyOf": [
@@ -12454,7 +12563,23 @@
         "properties": {
           "nodes": {
             "items": {
-              "$ref": "#/http_schemas/$defs/NodeWidget"
+              "discriminator": {
+                "mapping": {
+                  "both": "#/http_schemas/$defs/NodeWidget",
+                  "files": "#/http_schemas/$defs/FileNodeWidget",
+                  "input": "#/http_schemas/$defs/NodeWidget",
+                  "output": "#/http_schemas/$defs/NodeWidget"
+                },
+                "propertyName": "mode"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/http_schemas/$defs/NodeWidget"
+                },
+                {
+                  "$ref": "#/http_schemas/$defs/FileNodeWidget"
+                }
+              ]
             },
             "title": "Nodes",
             "type": "array"
