@@ -8,7 +8,7 @@ MCP 是 Extension 的内置组件：源码随单包交付，共用宿主 Python 
 
 Extension `on_load` 在宿主进程内启动 HTTP 监听，地址固定为 `http://127.0.0.1:8765/mcp`，不自动切换端口。监听器独占固定端口，重复启动复用现有监听，因此一次只有一个宿主实例提供 MCP。服务绑定启动它的宿主，不提供跨实例发现或切换。宿主应用清理时关闭监听器，之后不再接受请求。
 
-启动失败只记录状态，不阻止其他 Extension 功能加载；错误码区分 `HOST_NOT_LOCAL`（宿主不是受支持的本机直连配置）、`DEPENDENCY_MISSING`、`CODE_MISSING`、`PORT_IN_USE`、`START_FAILED` 和 `SERVER_STOPPED`。`GET /astrophoto/v1/mcp` 报告状态，`POST /astrophoto/v1/mcp/retry` 重试。面板已实现状态点、连接详情、配置复制及重试；真实宿主界面仍待用户验收，客户端配置兼容性仍待实测。
+启动失败只记录状态，不阻止其他 Extension 功能加载；错误码区分 `HOST_NOT_LOCAL`（宿主不是受支持的本机直连配置）、`DEPENDENCY_MISSING`、`CODE_MISSING`、`PORT_IN_USE`、`START_FAILED` 和 `SERVER_STOPPED`。`GET /astrophoto/v1/mcp` 报告状态，`POST /astrophoto/v1/mcp/retry` 重试。侧栏“连接 AI”提供客户端配置复制和已登记名称；故障通过宿主通知提供详情与重试。真实宿主界面仍待用户验收，客户端配置兼容性仍待实测。
 
 监听只接受直接本机请求：对端地址与 `Host` 主机名必须是回环地址，`Host` 带用户信息或路径即拒绝；跨源 `Origin`、`Forwarded`、`X-Forwarded-*` 以及非 `same-origin` 的 `Sec-Fetch-Site` 被拒绝（同源 `Origin` 接受）。实现见 [security.py](../../astrophoto/api/security.py)。
 
@@ -26,7 +26,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 支持 Streamable HTTP 的客户端连接上述地址；各客户端的具体配置语法需按实际版本验证。服务说明要求 Agent 首次使用时调用 `connect(role)`，角色名由 Agent 自报、仅供辨认，不作为认证；不调用该工具不妨碍普通业务调用。成功关联后，侧栏显示 Agent 已登记，记录保留到 MCP 服务重启，不代表持续在线。服务只关联可可靠识别的协议会话，不按地址猜测身份；登记尝试无法关联时显示未知。
 
-成功改变画布的 `canvas_apply` 会记录当前页面和目标的最近操作者；无法关联时显示未知 Agent。记录只供当前页面和画布目标使用，页面刷新或切换目标后不复用；同一页面会话只保留最近目标，画布页面 WebSocket 断开时清除该页面记录。MCP 未运行或画布入口不可用时，Agent 详情显示未知，不把“无法确认”写成“暂无记录”。MCP 面板按界面语言生成包含所选客户端参考配置和重启指引的提示词；登记指引由 MCP 服务说明提供。
+成功改变画布的 `canvas_apply` 会记录当前页面和目标的最近操作者；无法关联时记录未知 Agent。记录只供当前页面和画布目标使用，页面刷新或切换目标后不复用；同一页面会话只保留最近目标，画布页面 WebSocket 断开时清除该页面记录。侧栏不展示最近操作者。连接 AI 面板按界面语言生成包含所选客户端参考配置和重启指引的提示词；登记指引由 MCP 服务说明提供。
 
 当前实现对 2026-07-28 及更新的协议请求不关联会话，`connect` 返回 `associated=false`；续页和删除确认使用随机能力句柄，并绑定目标、操作对象及有效期；持有句柄即可使用，不能据此识别或归属连接。实际客户端的会话协议和断开行为须分别验证。
 
@@ -49,7 +49,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
 | Codex、Pi、DeepSeek Harness、OpenCode、腾讯 WorkBuddy 的配置与连接兼容 | 未验收 | 自动化只覆盖构件清单、解压导入与部分回环 HTTP 会话 |
-| Manager 安装、升级、卸载与真实宿主界面 | 未验收 | 面板状态点、连接详情、配置复制与重试已实现 |
+| Manager 安装、升级、卸载与真实宿主界面 | 未验收 | 连接 AI 配置复制与故障通知重试已实现 |
 | 面板故障指引、无身份/多 Agent/断线后的状态展示细节 | 部分实现，细节待确认 | 场景要求见[文档导航](../README.md#跨模块待核对项) |
 | 各类 Skill 客户端激活与安装方式 | 管理 Skill 已随包交付；仅磁盘读取的客户端方式未实现 | [产品 Skills 候选与分发](../README.md) |
 

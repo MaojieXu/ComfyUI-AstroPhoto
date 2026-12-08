@@ -7,7 +7,6 @@ import type { ComfyApp } from '../../src/host/comfy';
 import { SearchField } from '../../src/shared/SearchField';
 import { app, settings, tabs } from '../host';
 import { definitions, status, storageStatus } from '../host/fixtures';
-import { canvasBridgeStatus } from '../../src/host/canvasBridge';
 
 vi.mock('../../src/features/nodes/api', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/features/nodes/api')>();
@@ -40,6 +39,17 @@ const lifecycle = (phase: 'not_open' | 'opening' | 'waiting_retry' | 'waiting_us
 });
 const defaultResponse = (path: string) => path === statusPath ? Response.json(status)
   : path === lifecyclePath ? Response.json(lifecycle('ready')) : assetList();
+
+test('header offers connect AI and refresh without canvas or agent indicators', async () => {
+  app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
+  const container = openSidebar();
+  try {
+    const header = container.querySelector('header')!;
+    expect(header.textContent).toContain('Connect AI');
+    expect(header.querySelector('.ap-refresh-button')).not.toBeNull();
+    expect(header.querySelector('.ap-agent-canvas-status, .ap-mcp-dot')).toBeNull();
+  } finally { tabs[0].destroy?.(); container.remove(); }
+});
 
 test('first visit waits for the library to open before loading assets', async () => {
   const opening = Promise.withResolvers<Response>();
@@ -322,42 +332,6 @@ test('settings hides the rebuild entry while failure notifications retain diagno
   }
 });
 
-test('shows canvas state in the header with accessible full details', async () => {
-  app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
-  canvasBridgeStatus.value = { connected: true, scope: 'subgraph', workflow: 'A very long workflow name', modified: true, editable: false };
-  const container = openSidebar();
-  const indicator = container.querySelector<HTMLElement>('header .ap-agent-canvas-status')!;
-  const summary = indicator.querySelector<HTMLButtonElement>('.ap-canvas-details')!;
-  expect(summary.textContent).toContain('Canvas');
-  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details: Canvas connected');
-  expect(summary.querySelector('.ap-mcp-dot-ready')).not.toBeNull();
-  summary.focus();
-  summary.click();
-  await nextTick();
-  const details = document.querySelector<HTMLElement>('.ap-canvas-details-panel')!;
-  expect(details.textContent).toContain('A very long workflow name');
-  expect(details.textContent).toContain('Subgraph');
-  expect(details.textContent).toContain('Unsaved');
-  expect(details.textContent).toContain('Read-only');
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  await nextTick();
-  expect(document.querySelector('.ap-canvas-details-panel')).toBeNull();
-  expect(document.activeElement).toBe(summary);
-  summary.click();
-  await nextTick();
-  container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
-  await nextTick();
-  expect(document.querySelector('.ap-canvas-details-panel')).toBeNull();
-  canvasBridgeStatus.value = { connected: false };
-  await nextTick();
-  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details: Canvas disconnected');
-  expect(summary.querySelector('.ap-status-dot-inactive')).not.toBeNull();
-  canvasBridgeStatus.value = { connected: true };
-  await nextTick();
-  expect(summary.getAttribute('aria-label')).toBe('Canvas connection details: Canvas unavailable');
-  canvasBridgeStatus.value = { connected: false };
-  tabs[0].destroy?.();
-});
 
 test('one Vue sidebar starts on Assets, loads its library, follows host locale and cleans up', async () => {
   app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
@@ -490,47 +464,7 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Current');
 });
 
-test('canvas details preview on hover and stay open after a click until outside click', async () => {
-  app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));
-  canvasBridgeStatus.value = { connected: false };
-  const container = openSidebar();
-  const outside = document.createElement('button'); outside.textContent = 'Outside canvas details'; outside.style.cssText = 'position:fixed;right:0;bottom:0'; document.body.append(outside);
-  try {
-    const trigger = page.getByRole('button', { name: 'Canvas connection details: Canvas disconnected' });
-    await userEvent.hover(trigger);
-    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
-    await userEvent.hover(page.getByRole('dialog').getByText('Canvas disconnected'));
-    expect(document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
-    await userEvent.hover(page.getByRole('button', { name: 'Outside canvas details' }));
-    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).toBeNull();
-    await trigger.click();
-    await userEvent.hover(page.getByRole('button', { name: 'Outside canvas details' }));
-    await new Promise(resolve => setTimeout(resolve, 250));
-    expect(document.querySelector('.ap-canvas-details-panel')).not.toBeNull();
-    await page.getByRole('button', { name: 'Outside canvas details' }).click();
-    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')).toBeNull();
-  } finally { tabs[0].destroy?.(); container.remove(); outside.remove(); }
-});
 
-test('agent details show unknown rather than no action when MCP or canvas is unavailable', async () => {
-  app.api.fetchApi.mockImplementation(async (path: string) => path === '/astrophoto/v1/mcp'
-    ? Response.json({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [],
-      registrations: [], unassociated_registration: false, canvas_changes: [] })
-    : defaultResponse(path));
-  canvasBridgeStatus.value = { connected: false };
-  const container = openSidebar();
-  try {
-    const agent = [...container.querySelectorAll<HTMLButtonElement>('header .ap-status-trigger')]
-      .find(button => button.textContent?.includes('Agent'))!;
-    agent.focus();
-    agent.click();
-    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')?.textContent).toContain('unknown');
-  } finally {
-    tabs[0].destroy?.();
-    container.remove();
-    canvasBridgeStatus.value = { connected: false };
-  }
-});
 
 test('settings storage reuses the sidebar lifecycle poll and shares its state', async () => {
   vi.useFakeTimers();
@@ -573,29 +507,5 @@ test('settings storage reuses the sidebar lifecycle poll and shares its state', 
     tabs[0].destroy?.();
     container.remove();
     vi.useRealTimers();
-  }
-});
-
-test('agent details show the latest successful canvas actor only for the current target', async () => {
-  app.api.fetchApi.mockImplementation(async (path: string) => path === '/astrophoto/v1/mcp'
-    ? Response.json({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,
-      connections: [{ id: 'one', role: 'Codex', state: 'connected', operation: null }], registrations: ['Codex'],
-      unassociated_registration: false,
-      canvas_changes: [{ session_id: 'session', target_id: 'target', role: 'Codex' },
-        { session_id: 'session', target_id: 'old-target', role: 'Old Agent' }] })
-    : defaultResponse(path));
-  canvasBridgeStatus.value = { connected: true, sessionId: 'session', targetId: 'target' };
-  const container = openSidebar();
-  try {
-    const agent = [...container.querySelectorAll<HTMLButtonElement>('header .ap-status-trigger')]
-      .find(button => button.textContent?.includes('Agent'))!;
-    agent.focus();
-    agent.click();
-    await expect.poll(() => document.querySelector('.ap-canvas-details-panel')?.textContent).toContain('Codex');
-    expect(document.querySelector('.ap-canvas-details-panel')?.textContent).not.toContain('Old Agent');
-  } finally {
-    tabs[0].destroy?.();
-    container.remove();
-    canvasBridgeStatus.value = { connected: false };
   }
 });

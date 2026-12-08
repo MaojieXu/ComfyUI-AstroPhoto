@@ -1,5 +1,7 @@
 {
   "mcp": {
+    "connectAI": "连接 AI",
+    "connectDescription": "连接外部 AI 客户端，让 AI 协助操作 AstroPhoto。",
     "title": "MCP 服务",
     "details": "MCP 服务详情",
     "ready": "MCP 可用",
@@ -17,6 +19,7 @@
     "prompt": "请帮我配置 AstroPhoto MCP，以便协助我使用 ComfyUI 和 AstroPhoto。\n\n客户端：{client}\n传输方式：Streamable HTTP\n服务地址：{url}\n\n参考配置：\n{config}\n\n请核对当前客户端和版本支持的配置方式，将服务加入配置并保留已有设置。如果需要重启客户端或开启新会话才能加载 MCP，请告诉我如何操作并等待完成；之后验证 AstroPhoto MCP 连接和工具是否可用。",
     "agentDetails": "Agent 登记详情",
     "registered": "Agent 已登记",
+    "registeredAgents": "已登记的 Agent",
     "notRegistered": "尚无 Agent 登记",
     "registrationUnknown": "Agent 已尝试登记，但无法确认身份关联。",
     "lastAgent": "最近操作当前画布",

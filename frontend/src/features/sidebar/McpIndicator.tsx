@@ -20,8 +20,7 @@ function config(client: Exclude<Client, 'general'>, url: string): string {
   }
 }
 export const McpIndicator = defineComponent({
-  props: { onStatus: { type: Function, default: undefined } },
-  setup(props) {
+  setup() {
     const { t } = useI18n();
     const state = shallowRef<McpStatus | null>(null);
     const failed = shallowRef(false);
@@ -38,8 +37,8 @@ export const McpIndicator = defineComponent({
       clearTimeout(timer);
       controller?.abort();
       const current = controller = new AbortController();
-      try { state.value = await fetchMcp(current.signal); failed.value = false; props.onStatus?.(state.value); }
-      catch { if (!current.signal.aborted) { failed.value = true; props.onStatus?.(null); } }
+      try { state.value = await fetchMcp(current.signal); failed.value = false; }
+      catch { if (!current.signal.aborted) { failed.value = true; } }
       finally { if (!disposed && visible && !current.signal.aborted) timer = setTimeout(() => { void poll(); }, 2000); }
     }
     function pause() {
@@ -91,19 +90,24 @@ export const McpIndicator = defineComponent({
       return t('mcp.prompt', { client: client.value, url: state.value?.url ?? '', config: config(client.value, state.value?.url ?? '') });
     }
     return () => {
-      const status = failed.value || !state.value || ['starting', 'stopping'].includes(state.value.status) ? 'unknown' : state.value.status === 'running' ? 'ready' : 'unavailable';
-      const description = t(`mcp.${status}`);
       return <PopoverRoot open={details.open.value} onUpdate:open={details.setOpen}>
         <PopoverTrigger asChild>
-          <Button class="ap-native-button ap-status-trigger ap-mcp-trigger" {...{ type: 'button', onPointerenter: details.enter, onPointerleave: details.leave, onFocus: details.focus, onBlur: details.blur, onClick: details.click }} variant="muted-textonly" size="sm" aria-label={t('mcp.details') + ': ' + description}>
-            <span>MCP</span>
-            <span class={['ap-mcp-dot', `ap-mcp-dot-${status}`]} aria-hidden="true" />
+          <Button class="ap-native-button ap-status-trigger ap-mcp-trigger" {...{ type: 'button', onPointerenter: details.enter, onPointerleave: details.leave, onFocus: details.focus, onBlur: details.blur, onClick: details.click }} variant="secondary" size="sm" aria-label={t('mcp.connectAI')}>
+            <span>{t('mcp.connectAI')}</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent class="ap-mcp-detail" side="bottom" align="end" sideOffset={4} onOpenAutoFocus={(event: Event) => event.preventDefault()}
           onEscapeKeyDown={details.escape} onCloseAutoFocus={(event: Event) => details.closeAutoFocus(event, '.ap-mcp-detail')}>
           <div onPointerenter={details.enter} onPointerleave={details.leave} onFocusin={details.focusIn} onFocusout={details.blur}>
-          <strong>{t('mcp.title')}</strong>
+          <strong>{t('mcp.connectAI')}</strong>
+          <div>{t('mcp.connectDescription')}</div>
+          <div class="ap-mcp-section">
+            <span>{t('mcp.registeredAgents')}</span>
+            {!state.value || failed.value || state.value.status !== 'running' ? <span>{t('mcp.unknown')}</span>
+              : state.value.registrations.length ? state.value.registrations.map((role, index) => <span class="ap-mcp-role" key={index}>{role || t('mcp.unknownAgent')}</span>)
+                : !state.value.unassociated_registration && <span>{t('mcp.notRegistered')}</span>}
+            {state.value?.status === 'running' && !failed.value && state.value.unassociated_registration && <span>{t('mcp.registrationUnknown')}</span>}
+          </div>
           {state.value?.url && <div class="ap-mcp-section"><label for="ap-mcp-client">{t('mcp.configuration')}</label>
             <div onPointerdown={details.pin} onKeydown={(event: KeyboardEvent) => {
               if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) details.pin();

@@ -1,4 +1,3 @@
-import { shallowRef } from 'vue';
 import { isRecord } from '../api/client';
 import { applyEdits, describeNode, editFingerprint, errorCode, inputLink } from './canvasActions';
 import { canvasFactory } from './canvas';
@@ -7,10 +6,6 @@ import type { LGraph, SubgraphNode } from '@comfyorg/comfyui-frontend-types';
 import type { FrontendBundle } from '../bundles/types';
 import { runCanvas } from './canvasRun';
 import { workflowAction } from './workflowActions';
-
-export const canvasBridgeStatus = shallowRef<{
-  connected: boolean; workflow?: string; modified?: boolean; scope?: string; editable?: boolean; sessionId?: string; targetId?: string;
-}>({ connected: false });
 
 export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[]) {
   if (typeof host.api.apiURL !== 'function') return;
@@ -45,13 +40,6 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       scope: graph === host.rootGraph ? 'root' : 'subgraph',
       editable: Boolean(!canvas.read_only && !canvas.selectOnly && canvas.allow_interaction),
     };
-  }
-
-  function updateStatus() {
-    const target = current();
-    const next = { connected: Boolean(session), workflow: target?.name, modified: target?.modified,
-      scope: target?.scope, editable: target?.editable, sessionId: session || undefined, targetId: target?.identity.target };
-    if (JSON.stringify(canvasBridgeStatus.value) !== JSON.stringify(next)) canvasBridgeStatus.value = next;
   }
 
   function revision(target: NonNullable<ReturnType<typeof current>>) {
@@ -209,7 +197,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       try {
         const request: unknown = JSON.parse(event.data);
         if (!isRecord(request)) return;
-        if (typeof request.session_id === 'string') { session = request.session_id; updateStatus(); return; }
+        if (typeof request.session_id === 'string') { session = request.session_id; return; }
         if (!session || typeof request.command_id !== 'string' || connection.readyState !== WebSocket.OPEN) return;
         const command_id = request.command_id;
         let result;
@@ -230,13 +218,11 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         const limit = request.action === 'workflow_get' ? 4 * 1024 * 1024 - 1 : 240 * 1024;
         connection.send(new TextEncoder().encode(response).length <= limit ? response
           : JSON.stringify({ command_id, state: 'rejected', error: 'CANVAS_RESULT_TOO_LARGE' }));
-        updateStatus();
       } catch { /* The broker expires commands without a valid reply. */ }
     };
     connection.onclose = () => {
       session = '';
       invalidate();
-      updateStatus();
       reconnect = window.setTimeout(connect, 2000);
     };
   }
@@ -245,11 +231,9 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     if (socket) { socket.onclose = null; socket.close(); }
     session = '';
     invalidate();
-    updateStatus();
   });
   window.addEventListener('pageshow', () => {
     if (!socket || socket.readyState >= WebSocket.CLOSING) connect();
   });
-  window.setInterval(updateStatus, 1000);
   connect();
 }

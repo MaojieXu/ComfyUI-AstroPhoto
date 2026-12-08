@@ -1,5 +1,7 @@
 {
   "mcp": {
+    "connectAI": "Connect AI",
+    "connectDescription": "Connect an external AI client to help you use AstroPhoto.",
     "title": "MCP service",
     "details": "MCP service details",
     "ready": "MCP available",
@@ -17,6 +19,7 @@
     "prompt": "Please configure AstroPhoto MCP so you can help me use ComfyUI and AstroPhoto.\n\nClient: {client}\nTransport: Streamable HTTP\nServer URL: {url}\n\nReference configuration:\n{config}\n\nCheck the configuration method supported by this client and version, add the server, and preserve existing settings. If the client must restart or open a new session to load MCP, tell me what to do and wait until that is complete; then verify the AstroPhoto MCP connection and tools.",
     "agentDetails": "Agent registration details",
     "registered": "Agent registered",
+    "registeredAgents": "Registered agents",
     "notRegistered": "No agent registered",
     "registrationUnknown": "An agent attempted to register, but its identity could not be associated.",
     "lastAgent": "Last agent to edit the current canvas",
