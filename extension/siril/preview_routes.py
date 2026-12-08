@@ -42,9 +42,9 @@ def start_preview(bundle, _service, _runtime, request, body):
         raise errors.StorageError("INVALID_REQUEST")
     values = command_parameters(preview.parameters, (parameter.name for parameter in command.parameters))
     if pilot:
-        return bundle.previews.start(preview.owner, preview.asset_id or preview.image_path, values, command=command,
+        return bundle.start_preview(preview.owner, preview.asset_id or preview.image_path, values, command=command,
                                      display_factor=preview.display_factor, display_linked=preview.display_linked)
-    return bundle.previews.start(preview.owner, preview.asset_id or preview.image_path, values, preview.formal_id,
+    return bundle.start_preview(preview.owner, preview.asset_id or preview.image_path, values, preview.formal_id,
                                  command=command, input_factor=preview.input_factor)
 
 
@@ -52,7 +52,7 @@ def start_result_preview(bundle, _service, _runtime, _request, body):
     preview = parse_request(ResultPreview, body)
     command = command_for("autostretch")
     values = {parameter.name: parameter.default for parameter in command.parameters}
-    return bundle.previews.start(preview.owner, preview.image_path, values, command=command, display_only=True,
+    return bundle.start_preview(preview.owner, preview.image_path, values, command=command, display_only=True,
                                  input_factor=preview.input_factor, display_auto_stretch=preview.display_auto_stretch,
                                  display_linked=preview.display_linked)
 
@@ -88,10 +88,10 @@ def start_single_image_preview(bundle, _service, _runtime, request, body):
 
     def start(values, operation):
         if kind == "asinh":
-            return bundle.previews.start(preview.owner, preview.image_path, values, display_only=True,
+            return bundle.start_preview(preview.owner, preview.image_path, values, display_only=True,
                                          operation=operation, display_factor=preview.display_factor,
                                          display_linked=preview.display_linked)
-        return bundle.previews.start(preview.owner, preview.image_path, values, display_only=True,
+        return bundle.start_preview(preview.owner, preview.image_path, values, display_only=True,
                                      operation=operation, input_factor=preview.input_factor)
 
     if kind == "linear_match":
@@ -171,25 +171,26 @@ def start_single_image_preview(bundle, _service, _runtime, request, body):
 
 def preview_status(bundle, _service, _runtime, request, _body):
     job_id = preview_id(request.match_info["id"])
-    result = (bundle.previews.wait_status(job_id, display=request.query.get("display") == "1") if request.query.get("wait") == "1"
-              else bundle.previews.status(job_id))
+    previews = bundle.require_previews()
+    result = (previews.wait_status(job_id, display=request.query.get("display") == "1") if request.query.get("wait") == "1"
+              else previews.status(job_id))
     result.pop("cache_key", None)
     return result
 
 
 def cancel_preview(bundle, _service, _runtime, request, _body):
-    return bundle.previews.cancel(preview_id(request.match_info["id"]))
+    return bundle.require_previews().cancel(preview_id(request.match_info["id"]))
 
 
 def validate_preview(bundle, _service, _runtime, request, _body):
-    return bundle.previews.validate(preview_id(request.match_info["id"]))
+    return bundle.require_previews().validate(preview_id(request.match_info["id"]))
 
 
 def image(bundle, _service, _runtime, request, _body):
     side = request.match_info["side"]
     if side not in {"before", "after"}:
         raise errors.StorageError("PREVIEW_NOT_FOUND")
-    data = bundle.previews.read(preview_id(request.match_info["id"]), side)
+    data = bundle.require_previews().read(preview_id(request.match_info["id"]), side)
     return web.Response(body=data, content_type="image/png",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 

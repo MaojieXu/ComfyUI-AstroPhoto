@@ -836,6 +836,8 @@ def storage(tmp_path, sample, bundle):
     runtime = AstroPhotoRuntime.initialize(
         tmp_path / "data", {}, processing_bundle=bundle,
     )
+    # These tests exercise the processing services with the CLI replaced or supplied by the test.
+    bundle.lifecycle.set_enabled(True, lambda: None, busy=bundle.busy)
     yield runtime
     runtime.close()
 
@@ -1740,7 +1742,7 @@ def test_real_cli_immutable_source_and_formal_output(storage, bundle, sample, tm
     assert bundle.software.set_enabled(False)["enabled"] is False
     assert bundle.processing_state() == "SIRIL_DISABLED"
     with pytest.raises(StorageError, match="SIRIL_DISABLED"):
-        bundle.previews.start(str(uuid4()), str(sample), PARAMS)
+        bundle.start_preview(str(uuid4()), str(sample), PARAMS)
     assert bundle.software.set_enabled(True)["enabled"] is True
     assert bundle.processing_state() == "ready"
     workspace = storage.workspaces.register(str(tmp_path / "secondary workspace"), "Secondary")

@@ -16,6 +16,7 @@ from ...host.canvas_bridge import CanvasBridge
 from ...host.workflow_files import create_workflow_file
 from ..execution.artifacts import registered_output
 from ..execution.routes import workflow_routes
+from ..preview import cache_sync
 from ..preview.inspection import NodeTuning
 from ..preview.schemas import CompareInput
 from .schemas import CanvasEnvelope, CanvasReceipt, CreateWorkflow, valid_id
@@ -66,6 +67,9 @@ async def socket(request, *, runtime, broker, tuning):
         return fail("CANVAS_BUSY", 503)
 
     async def on_reply(session, result, size):
+        if isinstance(result, dict) and "cache_snapshot" in result:
+            await reconcile_cache(runtime, broker.bridge.pages[session], session, result["cache_snapshot"], size)
+            return
         try:
             receipt = CanvasReceipt.model_validate(result)
         except ValidationError:
@@ -94,14 +98,38 @@ async def socket(request, *, runtime, broker, tuning):
                 result = {"state": "rejected", "error": "INTERNAL_STORAGE_ERROR"}
         broker.finish(session, command_id, result)
 
-    def disconnected(session):
+    async def disconnected(session):
         broker.disconnect(session)
         mcp = getattr(runtime, "mcp", None)
         connections = getattr(mcp, "connections", None)
         if connections is not None:
             connections.forget_canvas(session)
+        try:
+            await asyncio.to_thread(cache_sync.close, runtime, session)
+        except (OSError, StorageError):
+            logger.exception("Could not retire cache for canvas session %s", session)
 
     return await broker.bridge.connect(request, on_reply, disconnected, max_message=MAX_WORKFLOW_MESSAGE)
+
+
+async def reconcile_cache(runtime, page, session: str, value, size: int) -> None:
+    if size > MAX_MESSAGE:
+        await page.send_json({"cache_result": {"error": "CANVAS_REQUEST_TOO_LARGE"}})
+        return
+    try:
+        snapshot = cache_sync.OpenTabs.model_validate(value)
+    except ValidationError:
+        await page.send_json({"cache_result": {"error": "INVALID_REQUEST"}})
+        return
+    error = None
+    try:
+        await asyncio.to_thread(cache_sync.sync, runtime, session, snapshot)
+    except StorageError as exc:
+        error = exc.code
+    except OSError:
+        logger.exception("Could not synchronize cache for canvas session %s", session)
+        error = "INTERNAL_STORAGE_ERROR"
+    await page.send_json({"cache_result": {"revision": snapshot.revision, "error": error}})
 
 
 async def agent(request, *, runtime, broker, tuning, action):

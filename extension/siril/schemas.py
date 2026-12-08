@@ -12,7 +12,7 @@ PreviewFactor = Annotated[int, BeforeValidator(config.validate_preview_input_fac
 
 
 def _display_factor(value):
-    if type(value) is not int or value not in (1, 2, 4, 8):
+    if type(value) is not int or value not in config.PREVIEW_INPUT_FACTORS:
         raise errors.StorageError("INVALID_PREVIEW_RESOLUTION")
     return value
 

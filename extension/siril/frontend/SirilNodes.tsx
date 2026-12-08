@@ -8,15 +8,14 @@ import { normalizeLocale } from '../../../frontend/src/i18n';
 import { watchLocale } from '../../../frontend/src/host/locale';
 import { attachNodeResultScope } from '../../../frontend/src/host/nodeResultScope';
 import { mountSingleImagePreview } from './SingleImagePreview';
-import { mountCommonNodePreview } from './CommonNodePreview';
 import { sirilOptionLabel } from './optionLabels';
-import { previewFields, updateNodeParameters, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
+import { previewFields, updateNodeParameters, type PreviewField } from '../../node_components/frontend/preview/nodeParameters';
 import { cropRegionWidget } from './CropRegion';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { displayError, isRecord, requestJson } from '../../../frontend/src/api/client';
 import { errorText } from '../../../frontend/src/i18n/errorText';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
-import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
+import { canvasPreviewWidth, previewFactorLabels } from '../../node_components/frontend/preview/settings';
 import { useStorageAction } from '../../../frontend/src/features/storage/useStorageAction';
 import {
     collectFormalOutput,
@@ -27,10 +26,10 @@ import {
     type Parameters as SirilParameters,
     type Preview,
 } from './api';
-import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
-import { usePreviewFactor } from './previewFactor';
-import { useDisplaySettings } from '../../../frontend/src/features/nodes/preview/sessionSettings';
-import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
+import { InfoTip, Inspector } from '../../node_components/frontend/preview/Inspector';
+import { usePreviewFactor } from '../../node_components/frontend/preview/previewFactor';
+import { useDisplaySettings } from '../../node_components/frontend/preview/sessionSettings';
+import { NodePreview } from '../../node_components/frontend/preview/NodePreview';
 import { Button, Input, Switch } from '../../../frontend/src/shared/designSystem';
 
 type Extension = Parameters<ComfyApp['registerExtension']>[0];
@@ -906,10 +905,10 @@ function mountRGBCompositionControls(host: ComfyApp, node: Node) {
 }
 
 const singleImagePreviews: Partial<Record<string, string>> = {
+    AstroPhotoSiril_asinh: 'asinh',
     AstroPhotoSiril_rmgreen: 'rmgreen',
     AstroPhotoSiril_satu: 'satu',
     AstroPhotoSiril_ccm: 'ccm',
-    AstroPhotoSiril_asinh: 'asinh',
     AstroPhotoSiril_autoghs: 'autoghs',
     AstroPhotoSiril_clahe: 'clahe',
     AstroPhotoSiril_ght: 'ght',
@@ -1035,7 +1034,7 @@ function mountFourierControls(host: ComfyApp, node: Node) {
     const refresh = () => {
         const inverse = node.widgets?.find(widget => widget.name === 'direction')?.value === 'inverse';
         const suffix = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const inputs = locale === 'zh' ? ['图像 · 文件路径', '幅值 · 文件路径', '相位 · 文件路径'] : ['Image · File path', 'Modulus · File path', 'Phase · File path'];
+        const inputs = locale === 'zh' ? ['原图 · 文件路径', '幅值 · 文件路径', '相位 · 文件路径'] : ['Image · File path', 'Modulus · File path', 'Phase · File path'];
         const outputs = locale === 'zh' ? ['幅值 · 文件路径', '相位 · 文件路径', '重建结果 · 文件路径'] : ['Modulus · File path', 'Phase · File path', 'Reconstructed · File path'];
         inputs.forEach((label, i) => { if (node.inputs?.[i]) node.inputs[i].label = label + ((i === 0 ? inverse : !inverse) ? suffix : ''); });
         outputs.forEach((label, i) => { if (node.outputs?.[i]) node.outputs[i].label = label + ((i < 2 ? inverse : !inverse) ? suffix : ''); });
@@ -1198,9 +1197,6 @@ export function registerSirilNodes(host: ComfyApp, bundles: readonly FrontendBun
         },
         async nodeCreated(node) {
             const id = node.comfyClass;
-            if (['AstroPhotoFileSource', 'AstroPhotoFolderSource', 'AstroPhotoAggregate', 'AstroPhotoExtractFiles', 'AstroPhotoCollectResult'].includes(id ?? '')) {
-                mountCommonNodePreview(host, node, bundles);
-            }
             if (!id?.startsWith('AstroPhotoSiril')) return;
             const combos = (node.widgets ?? []).filter(widget => widget.type === 'combo');
             if (combos.length) {

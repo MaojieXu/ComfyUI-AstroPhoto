@@ -1,0 +1,211 @@
+import asyncio
+from base64 import b64decode
+from importlib import import_module
+from io import BytesIO
+from types import SimpleNamespace
+from uuid import uuid4
+
+import numpy as np
+from aiohttp import WSMsgType, web
+from aiohttp.test_utils import TestClient, TestServer
+from astropy.io import fits
+from PIL import Image
+
+
+def test_average_node_registers_executes_and_exposes_one_line_preview(extension, monkeypatch):
+    from comfy_api import latest
+
+    package = extension.module.__name__
+    components = import_module(f"{package}.extension.node_components")
+    widgets = import_module(f"{package}.extension.node_components.preview")
+
+    class Output:
+        def __init__(self, *args, ui=None, expand=None):
+            self.args, self.ui, self.expand = args, ui, expand
+            self.block_execution = None
+
+    seen = []
+    file = {"filename": "preview.png", "subfolder": "", "type": "temp"}
+
+    def preview(image):
+        seen.append(image)
+        return SimpleNamespace(as_dict=lambda: {"images": [file]})
+
+    monkeypatch.setattr(latest.io, "NodeOutput", Output)
+    monkeypatch.setattr(latest, "ui", SimpleNamespace(PreviewImage=preview), raising=False)
+
+    def average_images(a, b, c):
+        return (a + b + c) / 3
+
+    declaration = components.NodeDefinition(
+        node_id="AstroPhotoAverageImages",
+        inputs=tuple(components.Input(name, "IMAGE") for name in ("a", "b", "c")),
+        outputs=(components.Output("image", "IMAGE"),),
+        backend=average_images,
+        preview=components.Preview.output("image"),
+    )
+    node = declaration.load()
+    schema = node.define_schema()
+    assert schema.node_id == declaration.node_id
+    assert schema.is_output_node
+    assert [port.id for port in schema.inputs] == ["a", "b", "c"]
+    assert [port.io_type for port in schema.inputs] == ["IMAGE"] * 3
+    assert schema.outputs[0].io_type == "IMAGE"
+    assert list(widgets.registered_widgets((node,))) == [declaration.node_id]
+    values = tuple(np.full((1, 4, 4, 3), level) for level in (0, 0.5, 1))
+    result = node.execute(*values)
+    np.testing.assert_array_equal(result.args[0], values[1])
+    assert seen[0] is result.args[0]
+    assert result.ui == {"astrophoto_preview_images": [file]}
+
+
+def test_display_preview_loads_fits_and_returns_original_coordinates(extension, tmp_path):
+    package = extension.module.__name__
+    api = import_module(f"{package}.astrophoto.api.routes")
+    boot = import_module(f"{package}.astrophoto.host.bootstrap")
+    components = import_module(f"{package}.extension.node_components")
+    widgets = import_module(f"{package}.extension.node_components.preview")
+    declaration = components.NodeDefinition(
+        node_id="SelectRegion",
+        inputs=(components.Input("frame", "IMAGE_PATH"), components.Input("region", "String"),
+                components.Input("position", "String")),
+        backend=lambda **_inputs: None,
+        preview=components.Preview.input("frame", rectangle="region", point="position"),
+    )
+    runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
+    runtime.preview_widgets = widgets.registered_widgets((declaration.load(),))
+    runtime.trusted_local = True
+    api.register_routes(extension.routes, runtime)
+    app = web.Application()
+    app.add_routes(extension.routes)
+    source = tmp_path / "source.fits"
+    data = np.linspace(0.12, 0.21, 2048 * 1024, dtype=np.float32).reshape(1024, 2048)
+    fits.writeto(source, data)
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            headers = {"X-AstroPhoto-Local": "1"}
+            root = api.BASE + "/node-components"
+            response = await client.get(root + "/widgets", headers=headers)
+            assert response.status == 200
+            assert (await response.json())["nodes"] == [
+                {"node_type": "SelectRegion", "mode": "input", "port": "frame",
+                 "rectangle": "region", "point": "position"},
+            ]
+            boot.initialize_storage_runtime(runtime)
+            response = await client.post(root + "/fits-preview", headers=headers, json={"image_path": str(source)})
+            assert response.status == 200, await response.text()
+            frame = await response.json()
+            assert (frame["width"], frame["height"]) == (2048, 1024)
+            with Image.open(BytesIO(b64decode(frame["png"]))) as image:
+                assert image.width < frame["width"]
+                assert image.width == image.height * 2
+            options = {"image_path": str(source), "display_factor": 16, "display_linked": False}
+            previews = []
+            for enabled in (True, False):
+                response = await client.post(root + "/fits-preview", headers=headers,
+                                             json={**options, "display_auto_stretch": enabled})
+                assert response.status == 200, await response.text()
+                frame = await response.json()
+                assert frame["channels"] == 1
+                with Image.open(BytesIO(b64decode(frame["png"]))) as image:
+                    assert image.size == (128, 64)
+                    previews.append(image.tobytes())
+            assert previews[0] != previews[1]
+            np.testing.assert_array_equal(fits.getdata(source), data)
+
+    asyncio.run(exercise())
+
+
+def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tmp_path, monkeypatch):
+    package = extension.module.__name__
+    api = import_module(f"{package}.astrophoto.api.routes")
+    boot = import_module(f"{package}.astrophoto.host.bootstrap")
+    source_node = import_module(f"{package}.extension.core.nodes.file_source").FILE_SOURCE
+    runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
+    runtime.trusted_local = True
+    runtime.file_previews = {source_node.node_id: (source_node.preview, ("source",), source_node.load())}
+    boot.initialize_storage_runtime(runtime)
+    store = runtime.storage.node_results
+    api.register_routes(extension.routes, runtime)
+    app = web.Application()
+    app.add_routes(extension.routes)
+    websocket_response = web.WebSocketResponse
+
+    def fast_heartbeat(**options):
+        return websocket_response(**{**options, "heartbeat": 0.5})
+
+    source = tmp_path / "source.fits"
+    pixels = np.linspace(0.1, 0.25, 131 * 75, dtype=np.float32).reshape(75, 131)
+    fits.writeto(source, pixels)
+    tab, other = str(uuid4()), str(uuid4())
+    root, keep = (store.root / f"tab-{key}" for key in (tab, other))
+    node = root / "node-1"
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            origin = {"Origin": str(client.make_url("/").origin())}
+            async with client.ws_connect(api.BASE + "/canvas/socket", headers=origin) as page:
+                await page.receive_json(timeout=3)
+
+                async def snapshot(revision, tabs):
+                    await page.send_json({"cache_snapshot": {"revision": revision, "tabs": tabs}})
+                    assert (await page.receive_json(timeout=3)) == {"cache_result": {"revision": revision, "error": None}}
+
+                await snapshot(1, {tab: ["1", "2"], other: ["9"]})
+                assert node.is_dir()
+                unused = root / "node-2"
+                assert unused.is_dir()
+                assert not (unused / "preview").exists()
+                options = {"image_path": str(source), "cache_node": {"tab_id": tab, "node_id": "1",
+                           "node_type": source_node.node_id}}
+                variants = []
+                for factor in (1, 2, 4, 8, 16):
+                    for mode in (("none", "normal", "strong") if factor == 16 else ("normal",)):
+                        response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin,
+                                                     json={**options, "display_factor": factor, "display_stretch_mode": mode})
+                        assert response.status == 200, await response.text()
+                        frame = await response.json()
+                        with Image.open(BytesIO(b64decode(frame["png"]))) as image:
+                            assert image.size == (frame["width"], frame["height"])
+                            assert abs(image.width - 131 / factor) < 1 and abs(image.height - 75 / factor) < 1
+                            if factor == 16:
+                                variants.append(image.tobytes())
+                        paths = (node / "preview/input/source/image.fit", node / "preview/output/file_path/image.fit")
+                        revisions = [path.stat().st_mtime_ns for path in paths]
+                        if mode == "none":
+                            first = revisions
+                        elif factor == 16:
+                            assert revisions == first
+                assert len(set(variants)) == 3
+                assert not (node / "outputs").exists()
+                np.testing.assert_array_equal(fits.getdata(source), pixels)
+
+                await snapshot(2, {tab: ["1"], other: ["9"]})
+                assert not unused.exists()
+                with store.use(f"tab-{tab}/node-1"):
+                    await snapshot(3, {other: ["9"]})
+                    assert node.is_dir()
+                    assert keep.is_dir()
+                assert not root.exists()
+                assert keep.is_dir()
+            async with asyncio.timeout(3):
+                while keep.exists():
+                    await asyncio.sleep(0.01)
+            monkeypatch.setattr(web, "WebSocketResponse", fast_heartbeat)
+            expired = str(uuid4())
+            hung = store.root / f"tab-{expired}"
+            async with client.ws_connect(api.BASE + "/canvas/socket", headers=origin, autoping=False) as page:
+                await page.receive_json(timeout=3)
+                await page.send_json({"cache_snapshot": {"revision": 1, "tabs": {expired: ["1"]}}})
+                assert (await page.receive_json(timeout=3))["cache_result"]["error"] is None
+                assert hung.is_dir()
+                assert (await page.receive(timeout=3)).type == WSMsgType.PING
+                async with asyncio.timeout(3):
+                    while hung.exists():
+                        await asyncio.sleep(0.01)
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()

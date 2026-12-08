@@ -99,7 +99,7 @@ def test_built_frontend_external_urls_preserve_proxy_prefix():
 # filter and the public/bundle direction need a regression check.
 
 
-def test_registry_archive_ships_only_the_siril_runtime(tmp_path):
+def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path):
     from extension.siril.registry import NODE_DEFINITIONS
 
     files = registry_files()
@@ -107,6 +107,20 @@ def test_registry_archive_ships_only_the_siril_runtime(tmp_path):
     shipped = {name for name in files if name.startswith("extension/")}
     expected = {
         "extension/__init__.py",
+        "extension/node_components/__init__.py",
+        "extension/node_components/definition.py",
+        "extension/node_components/ports.py",
+        "extension/node_components/preview.py",
+        "extension/node_components/scientific.py",
+        "extension/core/__init__.py",
+        "extension/core/bundle.py",
+        "extension/core/nodes/__init__.py",
+        "extension/core/nodes/registry.py",
+        "extension/core/nodes/file_source.py",
+        "extension/core/nodes/folder_source.py",
+        "extension/core/nodes/aggregate.py",
+        "extension/core/nodes/extract_files.py",
+        "extension/core/nodes/collect_result.py",
         "extension/siril/__init__.py",
         "extension/siril/_dependencies.py",
         "extension/siril/bundle.py",
@@ -127,15 +141,17 @@ def test_registry_archive_ships_only_the_siril_runtime(tmp_path):
     }
     expected.update(definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
     assert expected <= shipped
-    for filename in shipped - {"extension/__init__.py"}:
+    for filename in shipped - {name for name in expected if not name.startswith("extension/siril/")}:
         assert filename.startswith("extension/siril/"), filename
         module = filename.removeprefix("extension/siril/")
         assert ("/" not in module or module.startswith("nodes/") and module.count("/") == 1) and module.endswith(".py") and not module.rsplit("/", 1)[-1].startswith("test_"), filename
     assert not [name for name in files if name.startswith("extension/siril/frontend")]
+    assert not [name for name in files if name.startswith("extension/node_components/frontend")]
 
     archive = build_registry(tmp_path / "registry.zip")
     names = set(check_registry(archive, check_versions()))
     assert expected <= names
+    assert not any(name.startswith("nodes/") for name in names)
     with zipfile.ZipFile(archive, "a") as package:
         package.writestr("extension/siril/frontend/AutoStretch.tsx", "")
     with pytest.raises(ValueError, match="Unexpected Registry content"):
@@ -154,7 +170,8 @@ def test_public_sources_stay_independent_of_the_processing_bundle():
     assert len(frontend) > 30
     for path, text in frontend:
         assert "siril" not in text.lower(), f"Siril-specific public frontend source: {path}"
-        assert "extension/" not in text and "from 'extension" not in text, f"public frontend imports a bundle: {path}"
+        public = text.replace("extension/node_components/", "")
+        assert "extension/" not in public and "from 'extension" not in public, f"public frontend imports a bundle: {path}"
 
     # The public backend keeps the bundle protocol, never a concrete bundle.
     forbidden = (
@@ -167,7 +184,7 @@ def test_public_sources_stay_independent_of_the_processing_bundle():
         "formal_run",
         "renderCandidate",
     )
-    backend = list(sources("astrophoto", "nodes", suffixes={".py"}))
+    backend = list(sources("astrophoto", "extension/core", "extension/node_components", suffixes={".py"}))
     assert len(backend) > 30
     for path, text in backend:
         for token in forbidden:

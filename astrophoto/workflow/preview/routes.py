@@ -1,11 +1,91 @@
-"""Public contracts for workflow preview settings and result retirement."""
+"""Public contracts for workflow previews and result retirement."""
 
+from base64 import b64encode
+from dataclasses import asdict
 from functools import partial
+from typing import Annotated, Literal
 
-from ...api.contract import Empty, RouteSpec
+from pydantic import Field, StrictBool, field_validator
+
+from ...api.contract import Empty, InputModel, OutputModel, RouteSpec
+from ...assets.fits import inspect_fits
+from ...core.config import DEFAULT_PREVIEW_LONGEST_EDGE
 from ...core.errors import StorageError
-from . import candidates, settings
+from ..execution.inputs import resolve_file
+from . import candidates, file_chain, settings
+from .definition import FilePreview
 from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
+from .stretch import render_preview_png
+
+
+class NodeWidget(OutputModel):
+    node_type: str
+    mode: Literal["input", "output"]
+    port: str
+    rectangle: str | None
+    point: str | None
+
+
+class NodeWidgets(OutputModel):
+    nodes: list[NodeWidget]
+
+
+class FitsPreviewInput(InputModel):
+    image_path: Annotated[str, Field(min_length=1, max_length=32767)]
+    display_factor: Literal[1, 2, 4, 8, 16] | None = None
+    display_linked: StrictBool = True
+    display_auto_stretch: StrictBool = True
+    display_stretch_mode: Literal["none", "normal", "strong"] | None = None
+    cache_node: file_chain.CacheNode | None = None
+
+    @field_validator("display_factor", mode="before")
+    @classmethod
+    def _strict_display_factor(cls, value):
+        if value is not None and type(value) is not int:
+            raise ValueError("Display factor must be an integer")
+        return value
+
+
+class FitsPreview(OutputModel):
+    width: int
+    height: int
+    channels: int
+    png: str
+
+
+def get_node_widgets(_lifecycle, _call, *, widgets):
+    return {"nodes": [{"node_type": node_type, **asdict(preview)} for node_type, preview in widgets.items()]}
+
+
+def display_fits_preview(storage, call, *, file_previews=None, widgets=None):
+    body = call.body
+    if body.cache_node is not None:
+        node_type = body.cache_node.node_type
+        declaration = (file_previews or {}).get(node_type)
+        widget = (widgets or {}).get(node_type)
+        if declaration is not None:
+            preview, _, _ = declaration
+        elif widget is not None and widget.mode == "input":
+            preview = FilePreview((widget.port,))
+        else:
+            raise StorageError("PREVIEW_NOT_FOUND")
+        if preview.processor is not None or not preview.inputs:
+            raise StorageError("PREVIEW_NOT_FOUND")
+        mode = body.display_stretch_mode or ("normal" if body.display_auto_stretch else "none")
+        return file_chain.display_cached(storage, body.image_path, body.cache_node, preview,
+                                         body.display_factor or 1, body.display_linked, mode)
+    path = resolve_file(storage, body.image_path)
+    info, _ = inspect_fits(path)
+    png, _ = render_preview_png(
+        path, resize_factor=body.display_factor or 1,
+        longest_edge=DEFAULT_PREVIEW_LONGEST_EDGE if body.display_factor is None else None,
+        linked=body.display_linked,
+        auto_stretch=body.display_auto_stretch if body.display_stretch_mode is None else body.display_stretch_mode != "none",
+        background_target=0.45 if body.display_stretch_mode == "strong" else 0.25,
+        resize_before_stretch=True,
+    )
+    return {"width": info.width, "height": info.height, "channels": info.channels,
+            "png": b64encode(png).decode("ascii")}
 
 
 def get_preview_settings(storage, _call):
@@ -13,7 +93,8 @@ def get_preview_settings(storage, _call):
 
 
 def set_preview_settings(storage, call):
-    return settings.update_canvas_settings(storage, call.body.expected_revision, call.body.canvas.model_dump())
+    return settings.update_canvas_settings(storage, call.body.expected_revision, call.body.canvas.model_dump(),
+                                           call.body.default_factor)
 
 
 def retire_node_result(storage, call, bundle):
@@ -29,7 +110,7 @@ def _settings_error(exc, _location):
     errors = exc.errors(include_input=False, include_url=False)
     if any(len(error["loc"]) == 1 and error["type"] in {"missing", "extra_forbidden"} for error in errors):
         return StorageError("INVALID_REQUEST")
-    if any(error["loc"] and error["loc"][0] == "canvas" for error in errors):
+    if any(error["loc"] and error["loc"][0] in {"canvas", "default_factor"} for error in errors):
         return StorageError("INVALID_PREVIEW_RESOLUTION")
     if all(error["loc"] == ("expected_revision",) for error in errors):
         return StorageError("REVISION_CONFLICT")
@@ -39,9 +120,17 @@ def _settings_error(exc, _location):
 def routes(runtime):
     policy = {"group": "workflow_preview", "auth": "storage"}
     declarations = getattr(runtime, "preview_candidates", {})
+    file_previews = getattr(runtime, "file_previews", {})
+    widgets = getattr(runtime, "preview_widgets", {})
     # The host runtime owns the optional bundle; the storage runtime never sees it.
     bundle = runtime.processing_bundle
     return [
+        RouteSpec("GET", "/node-components/widgets",
+                  partial(get_node_widgets, widgets=widgets),
+                  response_model=NodeWidgets, requires_storage=False, **policy),
+        RouteSpec("POST", "/node-components/fits-preview",
+                  partial(display_fits_preview, file_previews=file_previews, widgets=widgets),
+                  body_model=FitsPreviewInput, response_model=FitsPreview, body_required=True, **policy),
         RouteSpec("GET", "/previews/nodes", partial(candidates.discover, candidates=declarations),
                   response_model=candidates.PreviewNodes, requires_storage=False, **policy),
         RouteSpec("POST", "/previews/nodes/{node_type}", partial(candidates.run, candidates=declarations),

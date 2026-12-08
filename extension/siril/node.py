@@ -4,7 +4,7 @@ from comfy_api.latest import io
 from comfy_execution.graph_utils import ExecutionBlocker
 
 from ...astrophoto.workflow.execution.inputs import result_scope as execution_scope
-from ...nodes.scientific import FolderPath, ImagePath, ScientificNode
+from ..node_components.scientific import FolderPath, ImagePath, ScientificNode
 from ._dependencies import errors
 
 StorageError = errors.StorageError

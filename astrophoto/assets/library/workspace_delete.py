@@ -4,12 +4,12 @@ import hashlib
 import json
 from pathlib import Path
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select
 
 from ...core.config import read_json
 from ...core.errors import StorageError
 from ...database.catalog_models import CalibrationBinding, CalibrationMaster, CollectionDirectory, Subframe, SubframeCollection
-from ...database.library_models import AssetImportFrame, FormalOutput, LibraryRecord
+from ...database.library_models import FormalOutput
 from ...database.models import Asset, AssetLocation
 from ...storage.config import load_storage_settings, write_storage_settings
 from ...storage.locations import formal_receipt_key
@@ -39,18 +39,13 @@ def remove_workspace(runtime, workspace, revision, approval):
             for key, candidate in candidates:
                 registry.verify_location(workspace, root)
                 files.remove(key, candidate)
-        _remove_asset_records(session, ids)
+        writes.remove_workspace_assets(session, ids)
         _remove_groups(session, groups)
-        session.execute(delete(CollectionDirectory).where(CollectionDirectory.workspace_id == workspace))
-        for output in outputs:
-            session.execute(delete(FormalOutput).where(FormalOutput.id == output.id))
-        for start in range(0, len(ids), 500):
-            session.execute(update(FormalOutput).where(FormalOutput.source_id.in_(ids[start:start + 500]))
-                            .values(source_id=None))
+        writes.remove_workspace_dependents(session, workspace, outputs, ids)
         # Keep the surviving default valid if the database commit is interrupted.
         if settings is not None:
             write_storage_settings(runtime.root, settings, settings["revision"])
-        session.delete(row)
+        writes.remove_workspace_row(session, row)
     registry.forget_evidence(workspace)
     return {"removed": True}
 
@@ -121,18 +116,6 @@ def _remove_groups(session, groups):
             touch_collection(session, group)
         else:
             managed_writes.remove_collection(session, group, [])
-
-
-def _remove_asset_records(session, ids):
-    import_groups = set()
-    for start in range(0, len(ids), 500):
-        import_groups.update(session.scalars(select(AssetImportFrame.group_id)
-                             .where(AssetImportFrame.asset_id.in_(ids[start:start + 500]))))
-    writes.remove_assets(session, ids)
-    for group_id in import_groups:
-        if not session.scalar(select(AssetImportFrame.asset_id).where(AssetImportFrame.group_id == group_id).limit(1)):
-            session.execute(delete(LibraryRecord).where(LibraryRecord.id == group_id,
-                                                        LibraryRecord.kind == "import_group"))
 
 
 def _remaining_settings(registry, workspace):

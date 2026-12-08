@@ -172,6 +172,36 @@ def test_workspace_deletion_can_finish_after_partial_file_failure(service, tmp_p
     assert all(path.exists() for path in sources)
 
 
+def test_workspace_deletion_rolls_back_database_after_writer_failure(service, tmp_path, monkeypatch):
+    from astrophoto.assets.library import writes
+
+    archive = service.workspaces.register(str(tmp_path / "archive"), "Archive")
+    source = file_at(tmp_path / "capture" / "rollback.fit")
+    job = service.imports.import_assets(ImportSubmission(
+        sources=[str(source)], workspace_id=archive["id"], attributes={"role": "raw"},
+        idempotency_key="workspace-db-rollback",
+    ))
+    assert receipt(service, job)["receipt"]["copied"] == 1
+    impact = service.workspace_removal_impact(archive["id"], archive["revision"])
+    asset_id = impact["asset_ids"][0]
+    original = writes.remove_workspace_dependents
+
+    def fail_after_mutations(session, workspace, outputs, record_ids):
+        original(session, workspace, outputs, record_ids)
+        session.flush()
+        raise RuntimeError("injected failure after workspace database mutations")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(writes, "remove_workspace_dependents", fail_after_mutations)
+        with pytest.raises(StorageError) as error:
+            service.remove_workspace(archive["id"], archive["revision"], impact["impact_revision"])
+        assert error.value.code == "INTERNAL_STORAGE_ERROR"
+    assert service.workspaces.get(archive["id"])
+    assert any(asset["id"] == asset_id for asset in service.assets.list()["assets"])
+    assert source.exists()
+    assert remove_workspace(service, archive["id"], archive["revision"])["removed"]
+
+
 def test_subframe_import_accepts_multiple_sources_in_one_workspace(service, tmp_path):
     first = tmp_path / "first"
     second = tmp_path / "second"

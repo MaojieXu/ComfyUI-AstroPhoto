@@ -1,0 +1,42 @@
+.ap-node-component-preview {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  width: 100%;
+}
+
+.ap-node-component-image {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.ap-node-component-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  height: auto;
+  width: auto;
+}
+
+.ap-node-selection {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.ap-node-selection-rectangle,
+.ap-node-selection-point {
+  position: absolute;
+  outline: 1px solid var(--fg-color, white);
+  box-shadow: 0 0 0 2px #0009;
+  pointer-events: none;
+}
+
+.ap-node-selection-point {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}

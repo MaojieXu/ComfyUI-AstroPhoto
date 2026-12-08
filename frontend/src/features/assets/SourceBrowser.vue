@@ -74,6 +74,7 @@ function choose(path: string) { emit('choose', path); emit('close'); }
       <StorageError v-if="error" :code="error" />
       <Button v-if="current !== null" type="button" class="ap-native-button" variant="textonly" size="md" :disabled="pending" @click="browse(parent)">{{ t('storage.directoryUp') }}</Button>
       <p v-if="pending" role="status">{{ t('states.loading') }}</p>
+      <p v-else-if="current && !directories.length && !files.length" class="ap-storage-path" role="status">{{ t('fits.emptyFolder') }}</p>
       <ul v-else class="ap-directory-list">
         <li v-for="directory in directories" :key="directory.path">
           <Button type="button" class="ap-native-button ap-directory-entry" variant="textonly" size="md" @click="browse(directory.path)"><i class="icon-[lucide--folder] size-4" aria-hidden="true" />{{ directory.name }}</Button>

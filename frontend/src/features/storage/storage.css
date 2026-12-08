@@ -126,9 +126,9 @@
 .astrophoto-ui .ap-operation [role="status"] > p { margin: 4px 0; }
 .astrophoto-ui .ap-operation button { margin: 4px 8px 0 0; }
 .astrophoto-ui .ap-location-trigger { margin-inline-start: auto; }
-.ap-location-popover {
+.ap-location-popover[data-slot="popover-content"] {
   z-index: 1000;
-  width: min(210px, 75vw);
+  width: min(112px, 75vw);
   max-height: min(420px, var(--reka-popover-content-available-height), calc(100vh - 16px));
   overflow: auto;
   padding: 8px;

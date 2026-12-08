@@ -17,7 +17,7 @@ export const CompatibilitySection = defineComponent((props: Props) => {
             <dl class="ap-software-metadata">
                 {props.compatibility.components.map(component => (
                     <div key={component.component}>
-                        <dt>{component.label}</dt>
+                        <dt>{t(`compatibility.component.${component.component}`, component.label)}</dt>
                         <dd>
                             {component.detected || t('compatibility.unverified')}
                             {' · '}

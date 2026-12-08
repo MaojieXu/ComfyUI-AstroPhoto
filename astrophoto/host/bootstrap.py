@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from .bundles import ProcessingBundle
     from ..app import AstroPhotoRuntime
     from ..workflow.node_definition import NodeDefinition
+    from ..workflow.preview.definition import FilePreview
+    from ...extension.node_components.preview import Preview
 
 
 @dataclass
@@ -32,6 +34,8 @@ class Runtime:
     trusted_local: bool = False
     processing_bundle: ProcessingBundle | None = None
     preview_candidates: dict[str, NodeDefinition] = field(default_factory=dict)
+    preview_widgets: dict[str, Preview] = field(default_factory=dict)
+    file_previews: dict[str, tuple[FilePreview, tuple[str, ...], type]] = field(default_factory=dict)
     workflow_root: Path | None = None
     runlog: RunLog = field(default_factory=RunLog)
 

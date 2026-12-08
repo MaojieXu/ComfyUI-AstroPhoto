@@ -4,6 +4,8 @@ import { expect, test, vi } from 'vitest';
 import TaskPanel from '../../src/features/tasks/TaskPanel.vue';
 import { clearTaskError, reportTaskError, stopTaskTracking, taskReceipts } from '../../src/features/tasks/taskState';
 import { createFrontendI18n } from '../../src/i18n';
+import enSidebar from '../../src/i18n/locales/en/sidebar.json';
+import zhSidebar from '../../src/i18n/locales/zh/sidebar.json';
 import { app } from '../host';
 
 test('tracks imports across views, restores state and clears only finished entries', async () => {
@@ -338,4 +340,91 @@ test('agent success is only announced after the open panel observed the task cha
     expect(success).toHaveBeenCalledTimes(1);
     reopened.unmount();
   } finally { stopTaskTracking(); sessionStorage.clear(); }
+});
+
+test('a resident task failure notification is rebuilt in the current language', async () => {
+  sessionStorage.clear();
+  const error = vi.fn().mockReturnValue(91);
+  const dismiss = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success: vi.fn(), error, warning: vi.fn(), dismiss } });
+  const running = { operation_id: 'locale-task', kind: 'import', phase: 'importing', status: 'running',
+    error: null, receipt: { processed: 1, total: 2 } };
+  const failed = { ...running, phase: 'failed', status: 'failed', error: { code: 'SOURCE_CHANGED' } };
+  let operations = [running];
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
+  const i18n = createFrontendI18n();
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [i18n] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item').length).toBe(1);
+    operations = [failed];
+    await expect.poll(() => error.mock.calls.length, { timeout: 5000 }).toBe(1);
+    expect(error.mock.calls[0][0])
+      .toBe(enSidebar.taskPanel.failedTitle.replace('{name}', enSidebar.taskPanel.import));
+    expect(error.mock.calls[0][1].description).toBe(enSidebar.errors.SOURCE_CHANGED);
+    i18n.global.locale.value = 'zh';
+    await nextTick();
+    expect(dismiss).toHaveBeenCalledWith(91);
+    expect(error.mock.calls.length).toBe(2);
+    expect(error.mock.calls[1][0])
+      .toBe(zhSidebar.taskPanel.failedTitle.replace('{name}', zhSidebar.taskPanel.import));
+    expect(error.mock.calls[1][1].description).toBe(zhSidebar.errors.SOURCE_CHANGED);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    taskReceipts.value = [];
+    sessionStorage.clear();
+  }
+});
+
+test('an unrecognized receipt code uses the generic error text', async () => {
+  sessionStorage.clear();
+  const error = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success: vi.fn(), error, warning: vi.fn() } });
+  const running = { operation_id: 'unknown-code', kind: 'import', phase: 'importing', status: 'running',
+    error: null, receipt: { processed: 1, total: 2 } };
+  const failed = { ...running, phase: 'failed', status: 'failed', error: { code: 'SOMETHING_NEW' } };
+  let operations = [running];
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item').length).toBe(1);
+    operations = [failed];
+    await expect.poll(() => error.mock.calls.length, { timeout: 5000 }).toBe(1);
+    expect(error.mock.calls[0][1].description).toBe(enSidebar.errors.unknown);
+    expect(error.mock.calls[0][1].description).not.toContain('SOMETHING_NEW');
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    taskReceipts.value = [];
+    sessionStorage.clear();
+  }
+});
+
+test('a client-side task failure keeps one notification in the new language', async () => {
+  sessionStorage.clear();
+  const error = vi.fn().mockReturnValue(95);
+  const dismiss = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success: vi.fn(), error, warning: vi.fn(), dismiss } });
+  const running = { operation_id: 'local-error', kind: 'import', phase: 'importing', status: 'running',
+    error: null, receipt: { processed: 1, total: 2 } };
+  app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [running] }));
+  const i18n = createFrontendI18n();
+  const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [i18n] } });
+  try {
+    await expect.poll(() => panel.findAll('.ap-task-item').length).toBe(1);
+    reportTaskError('local-error', 'SOURCE_CHANGED',
+      enSidebar.taskPanel.failedTitle.replace('{name}', enSidebar.taskPanel.import), enSidebar.taskPanel.failedHint);
+    await nextTick();
+    expect(error).toHaveBeenCalledTimes(1);
+    i18n.global.locale.value = 'zh';
+    await nextTick();
+    expect(dismiss).toHaveBeenCalledWith(95);
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(error.mock.calls[1][1].description).toBe(zhSidebar.taskPanel.failedHint);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    taskReceipts.value = [];
+    sessionStorage.clear();
+  }
 });

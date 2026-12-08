@@ -13,7 +13,7 @@ from ...core.errors import StorageError
 from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path
 from ..execution.inputs import resolve_file
-from ..node_definition import NodeDefinition
+from ..node_definition import NodeDefinition, PreviewConfig
 from .stretch import render_preview_png
 
 
@@ -24,7 +24,7 @@ class PreviewNodePath(InputModel):
 class PreviewCandidateInput(InputModel):
     image_path: Annotated[str, Field(min_length=1, max_length=32767)]
     parameters: dict[str, bool | int | Annotated[float, Field(allow_inf_nan=False)] | str]
-    display_factor: Literal[1, 2, 4, 8]
+    display_factor: Literal[1, 2, 4, 8, 16]
     display_linked: StrictBool
 
     @field_validator("display_factor", mode="before")
@@ -58,7 +58,7 @@ def registered_candidates(node_types):
         if not isinstance(declaration, NodeDefinition):
             continue
         preview = declaration.preview
-        if preview is None or preview.candidate is None:
+        if not isinstance(preview, PreviewConfig) or preview.candidate is None:
             continue
         if preview.trigger != "parameter_change":
             raise ValueError(f"{declaration.node_id} candidate requires the parameter_change trigger")

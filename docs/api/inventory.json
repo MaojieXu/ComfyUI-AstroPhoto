@@ -2291,6 +2291,38 @@
     "workflow_preview": [
       {
         "auth": "storage",
+        "handler": "get_node_widgets",
+        "method": "GET",
+        "path": "/node-components/widgets",
+        "request_body": "none",
+        "schemas": {
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.routes.NodeWidgets"
+          }
+        },
+        "source": "astrophoto/workflow/preview/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
+        "handler": "display_fits_preview",
+        "json_limit": 65536,
+        "method": "POST",
+        "path": "/node-components/fits-preview",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.routes.FitsPreviewInput"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.routes.FitsPreview"
+          }
+        },
+        "source": "astrophoto/workflow/preview/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
         "handler": "discover",
         "method": "GET",
         "path": "/previews/nodes",
@@ -4343,6 +4375,38 @@
           "max_size_gb"
         ],
         "title": "CacheLimit",
+        "type": "object"
+      },
+      "CacheNode": {
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_type": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Node Type",
+            "type": "string"
+          },
+          "tab_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Tab Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tab_id",
+          "node_id",
+          "node_type"
+        ],
+        "title": "CacheNode",
         "type": "object"
       },
       "CalibrationCandidates": {
@@ -9306,6 +9370,108 @@
         "title": "FitsPage",
         "type": "object"
       },
+      "FitsPreview": {
+        "additionalProperties": true,
+        "properties": {
+          "channels": {
+            "title": "Channels",
+            "type": "integer"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "png": {
+            "title": "Png",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "channels",
+          "png"
+        ],
+        "title": "FitsPreview",
+        "type": "object"
+      },
+      "FitsPreviewInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_node": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/CacheNode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "display_auto_stretch": {
+            "default": true,
+            "title": "Display Auto Stretch",
+            "type": "boolean"
+          },
+          "display_factor": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  16,
+                  2,
+                  4,
+                  8
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Factor"
+          },
+          "display_linked": {
+            "default": true,
+            "title": "Display Linked",
+            "type": "boolean"
+          },
+          "display_stretch_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "normal",
+                  "strong"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Stretch Mode"
+          },
+          "image_path": {
+            "maxLength": 32767,
+            "minLength": 1,
+            "title": "Image Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_path"
+        ],
+        "title": "FitsPreviewInput",
+        "type": "object"
+      },
       "FitsQuery": {
         "properties": {
           "after": {
@@ -12231,6 +12397,75 @@
         "title": "NodePath",
         "type": "object"
       },
+      "NodeWidget": {
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "enum": [
+              "input",
+              "output"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "point": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Point"
+          },
+          "port": {
+            "title": "Port",
+            "type": "string"
+          },
+          "rectangle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rectangle"
+          }
+        },
+        "required": [
+          "node_type",
+          "mode",
+          "port",
+          "rectangle",
+          "point"
+        ],
+        "title": "NodeWidget",
+        "type": "object"
+      },
+      "NodeWidgets": {
+        "additionalProperties": true,
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/NodeWidget"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "title": "NodeWidgets",
+        "type": "object"
+      },
       "Nodes": {
         "additionalProperties": false,
         "properties": {
@@ -13420,6 +13655,7 @@
           "display_factor": {
             "enum": [
               1,
+              16,
               2,
               4,
               8
@@ -13765,6 +14001,17 @@
             "title": "Canvas Min",
             "type": "integer"
           },
+          "default_factor": {
+            "enum": [
+              1,
+              16,
+              2,
+              4,
+              8
+            ],
+            "title": "Default Factor",
+            "type": "integer"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -13774,7 +14021,8 @@
           "canvas",
           "canvas_min",
           "canvas_max",
-          "revision"
+          "revision",
+          "default_factor"
         ],
         "title": "PreviewSettings",
         "type": "object"
@@ -17452,6 +17700,25 @@
           "canvas": {
             "$ref": "#/http_schemas/$defs/CanvasDimensions"
           },
+          "default_factor": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  16,
+                  2,
+                  4,
+                  8
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Factor"
+          },
           "expected_revision": {
             "title": "Expected Revision",
             "type": "integer"
@@ -18645,6 +18912,12 @@
       "serialization.astrophoto.workflow.preview.candidates.PreviewNodes": {
         "$ref": "#/http_schemas/$defs/PreviewNodes"
       },
+      "serialization.astrophoto.workflow.preview.routes.FitsPreview": {
+        "$ref": "#/http_schemas/$defs/FitsPreview"
+      },
+      "serialization.astrophoto.workflow.preview.routes.NodeWidgets": {
+        "$ref": "#/http_schemas/$defs/NodeWidgets"
+      },
       "serialization.astrophoto.workflow.preview.schemas.PreviewSettings": {
         "$ref": "#/http_schemas/$defs/PreviewSettings"
       },
@@ -18932,6 +19205,9 @@
       },
       "validation.astrophoto.workflow.preview.candidates.PreviewNodePath": {
         "$ref": "#/http_schemas/$defs/PreviewNodePath"
+      },
+      "validation.astrophoto.workflow.preview.routes.FitsPreviewInput": {
+        "$ref": "#/http_schemas/$defs/FitsPreviewInput"
       },
       "validation.astrophoto.workflow.preview.schemas.ResultOwner": {
         "$ref": "#/http_schemas/$defs/ResultOwner"

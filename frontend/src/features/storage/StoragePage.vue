@@ -23,6 +23,9 @@ import { nativePicker } from './nativePicker';
 import { browseDirectory, mutate, removalPreview, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
 import StorageError from './StorageError.vue';
+import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
+import { defaultPreviewFactor, getPreviewSettings, isDisplayFactor, previewFactors, previewFactorLabels,
+  setDefaultPreviewFactor } from '../../../../extension/node_components/frontend/preview/settings';
 import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 import './storage.css';
@@ -48,6 +51,22 @@ const addId = useId();
 const { pending, error, details, run } = useStorageAction();
 const storage = computed(() => props.resource.state === 'ready' ? props.resource.data : undefined);
 const disabled = computed(() => pending.value || !storage.value?.capabilities.write);
+const previewOptions = computed(() => previewFactors.map(value => ({ value: String(value), label: t(previewFactorLabels[value]) })));
+watch(() => !!storage.value, (ready, _, cleanup) => {
+  if (!ready) return;
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  void getPreviewSettings(controller.signal).catch(() => undefined);
+}, { immediate: true });
+
+function savePreviewFactor(value: string) {
+  const factor = Number(value);
+  if (disabled.value || !isDisplayFactor(factor) || factor === defaultPreviewFactor.value) return;
+  void run(async signal => {
+    await setDefaultPreviewFactor(factor, signal);
+    if (!signal.aborted) props.refresh();
+  });
+}
 const cacheLimit = ref('');
 const cacheLimitTouched = ref(false);
 const cacheLimitValue = computed(() => Number(cacheLimit.value));
@@ -176,7 +195,7 @@ function saveLocationLimit(row: Workspace) {
   const draft = locationLimit(row).trim();
   const quota = draft ? Number(draft) * 1073741824 : null;
   if (quota !== null && (!Number.isSafeInteger(quota) || quota < 0)) {
-    locationLimitError.value = t('storage.invalidLimit');
+    locationLimitError.value = 'storage.invalidLimit';
     return;
   }
   locationLimitError.value = '';
@@ -289,7 +308,7 @@ function drop(event: DragEvent, target: Workspace) {
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
   <div v-else class="ap-storage">
     <p v-if="storage.pending_deletion_cleanup" role="status">{{ t('storage.pendingDeletionCleanup', { count: storage.pending_deletion_cleanup }) }}</p>
-    <p v-if="locationLimitError" role="alert">{{ locationLimitError }}</p>
+    <p v-if="locationLimitError" role="alert">{{ t(locationLimitError) }}</p>
     <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" />
     <StorageError v-if="error && !removalOpen" :code="error" :notify="typeof details?.operation_id !== 'string'" />
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
@@ -427,7 +446,7 @@ function drop(event: DragEvent, target: Workspace) {
             <small v-if="workspace.missing_count">{{ t('storage.missingFiles', { count: workspace.missing_count }) }}</small>
           </p>
           <div class="ap-cache-row">
-            <label :for="'location-limit-' + workspace.id">{{ t('storage.locationLimit') }} (GiB)</label>
+            <label :for="'location-limit-' + workspace.id">{{ t('storage.locationLimitUnit') }}</label>
             <Slider class="ap-cache-slider" :min="0" :max="locationSliderMax(workspace)" :step="1"
               :disabled="disabled || workspace.free_bytes == null || workspace.status === 'offline'"
               :aria-label="t('storage.locationLimit')"
@@ -484,6 +503,16 @@ function drop(event: DragEvent, target: Workspace) {
           </NumberField>
         </div>
         <p v-if="cacheLimitTouched && !cacheLimitValid" role="alert">{{ t('storage.invalidCacheLimit') }}</p>
+      </div>
+    </section>
+    <section class="ap-storage-group ap-cache-group">
+      <h3>{{ t('storage.previewSettings') }}</h3>
+      <div class="ap-cache-row">
+        <div class="ap-cache-label">
+          <label :for="`${addId}-preview-factor`">{{ t('storage.defaultPreviewResolution') }}</label>
+        </div>
+        <ComfySingleSelect :id="`${addId}-preview-factor`" :label="t('storage.defaultPreviewResolution')"
+          :value="String(defaultPreviewFactor)" :options="previewOptions" :disabled="disabled" @change="savePreviewFactor" />
       </div>
     </section>
   </div>

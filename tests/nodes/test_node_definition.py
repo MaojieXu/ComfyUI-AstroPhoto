@@ -5,7 +5,6 @@ def test_declaration_builds_schema_and_locale_and_forwards_execution(extension):
     from comfy_api.latest import io
 
     definition = import_module(f"{extension.module.__name__}.astrophoto.workflow.node_definition")
-    registry = import_module(f"{extension.module.__name__}.nodes.registry")
     text = definition.LocalizedText
 
     def backend(cls, image_path, strength, scope=""):
@@ -34,11 +33,8 @@ def test_declaration_builds_schema_and_locale_and_forwards_execution(extension):
         "outputs": {"0": {"name": "输出"}},
     }
 
-    (node_type,) = registry.registered_nodes((node,))
-    class NativeNode(io.ComfyNode):
-        pass
-
-    assert registry.registered_nodes((NativeNode,), (), (node,)) == (NativeNode, node_type)
+    node_type = node.load()
+    assert node.load() is node_type
     assert issubclass(node_type, io.ComfyNode)
     schema = node_type.define_schema()
     assert schema.node_id == node.node_id

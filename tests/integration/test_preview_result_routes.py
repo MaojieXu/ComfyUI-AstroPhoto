@@ -22,6 +22,7 @@ def test_removing_a_node_revokes_its_preview_and_result_scope(tmp_path, monkeypa
     bundle = SirilBundle()
     runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"), processing_bundle=bundle)
     initialize_storage_runtime(runtime)
+    bundle.lifecycle.set_enabled(True, lambda: None, busy=bundle.busy)
     forgotten = []
     monkeypatch.setattr(bundle.previews, "forget_current", forgotten.append)
     routes = web.RouteTableDef()

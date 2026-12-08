@@ -83,8 +83,8 @@ export const OpticalTrainEditor = defineComponent((props: {
                   value={data[key] ?? ''} options={options(kind, data[key])} disabled={pending} invalid={invalid}
                   onChange={value => editDraft({ ...data, [key]: value || null })} />} />;
             })}
-            <Field label={t('equipment.fields.accessory_ids')} name="accessory_id" error={error} action={quickAdd('optical_accessory')}
-              control={(id, invalid) => <ComfySingleSelect id={id} label={t('equipment.fields.accessory_ids')} value={data.accessory_id ?? ''}
+            <Field label={t('equipment.fields.accessory_id')} name="accessory_id" error={error} action={quickAdd('optical_accessory')}
+              control={(id, invalid) => <ComfySingleSelect id={id} label={t('equipment.fields.accessory_id')} value={data.accessory_id ?? ''}
                 options={options('optical_accessory', data.accessory_id)} disabled={pending} invalid={invalid}
                 onChange={value => editDraft({ ...data, accessory_id: value || null })} />} />
             <div class="ap-equipment-field">

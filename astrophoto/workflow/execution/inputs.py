@@ -7,7 +7,7 @@ from uuid import UUID
 from ...core.errors import StorageError
 from ...storage.aggregation import aggregate
 from ...storage.manager import source_stat
-from ...storage.node_results import node_scope
+from ...storage.node_results import node_scope, tab_node_scope
 from ...storage.paths import canonicalize_root, checked_path
 
 
@@ -42,6 +42,8 @@ def resolve_folder(storage, source):
 def result_scope(owner, metadata, node_id):
     """Resolve the cache scope one node execution publishes into."""
     if owner:
+        if isinstance(owner, str) and owner.startswith("tab:"):
+            return tab_node_scope(owner.removeprefix("tab:"), node_id)
         try:
             return str(UUID(owner))
         except (TypeError, ValueError) as exc:

@@ -13,7 +13,7 @@ from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from filelock import Timeout
 from sqlalchemy import or_, select
 
-from ..core.config import validate_canvas_preview, write_json_atomically
+from ..core.config import validate_canvas_preview, validate_preview_input_factor, write_json_atomically
 from ..core.errors import StorageError
 from ..database.manager import DatabaseManager
 from ..database.models import StorageOperation
@@ -291,7 +291,7 @@ class StorageRuntime:
             return {"status": "ready", "data_root": str(self.root), "created": list(directories),
                     "checks": dict.fromkeys(("config", "database", "storage", "runtime"), "ready")}
 
-    def update_settings(self, revision, workspace=None, cache=None, *, preview_canvas=None):
+    def update_settings(self, revision, workspace=None, cache=None, *, preview_canvas=None, preview_default_factor=None):
         with self.workspaces.lock():
             settings = load_storage_settings(self.root)
             if type(revision) is not int or settings["revision"] != revision:
@@ -303,6 +303,8 @@ class StorageRuntime:
                 settings["cache"]["max_size_gb"] = validate_limit(cache)
             if preview_canvas is not None:
                 settings.setdefault("preview", {})["canvas"] = validate_canvas_preview(preview_canvas)
+            if preview_default_factor is not None:
+                settings.setdefault("preview", {})["default_factor"] = validate_preview_input_factor(preview_default_factor)
             write_storage_settings(self.root, settings, revision)
             settings.pop("settings_restore_event_id", None)
             return settings

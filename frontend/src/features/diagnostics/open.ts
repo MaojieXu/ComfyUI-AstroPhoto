@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { app } from '../../host/comfy';
-import { createFrontendI18n, normalizeLocale } from '../../i18n';
+import { createFrontendI18n } from '../../i18n';
+import { watchLocale } from '../../host/locale';
 import DiagnosticsDialog from './DiagnosticsDialog.vue';
 
 let active: { root: ReturnType<typeof createApp>; element: HTMLElement } | undefined;
@@ -11,17 +12,18 @@ export function openDiagnostics(options: { operationId?: string; runId?: string;
   const element = document.createElement('div');
   element.className = 'astrophoto-ui';
   document.body.append(element);
-  const close = () => {
-    root.unmount();
-    element.remove();
-    if (active?.element === element) active = undefined;
-  };
+  const i18n = createFrontendI18n();
+  const stopLocale = watchLocale(app, element, value => { i18n.global.locale.value = value; });
   const root = createApp(DiagnosticsDialog, {
     open: true, operationId: options.operationId, runId: options.runId, since: options.since, until: options.until, title: options.title,
     'onUpdate:open': (value: boolean) => { if (!value) close(); },
   });
-  const i18n = createFrontendI18n();
-  i18n.global.locale.value = normalizeLocale(app.extensionManager.setting.get('Comfy.Locale') || navigator.language);
+  const close = () => {
+    stopLocale();
+    root.unmount();
+    element.remove();
+    if (active?.element === element) active = undefined;
+  };
   root.use(i18n);
   root.mount(element);
   active = { root, element };

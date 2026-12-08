@@ -64,7 +64,8 @@ export const EquipmentDetails = defineComponent((props: {
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/equipment/${encodeURIComponent(device.id)}`, signal);
             const entries = Object.values(impact.references).flat();
             const names = entries.map(item => item.name || '').filter(Boolean);
-            if (!await confirmAction(t('equipment.deleteDevice'), t('equipment.deletionImpact', { count: entries.length }), names, 'delete')) return;
+            if (!await confirmAction(t('equipment.deleteDevice'), t('equipment.deleteDeviceConfirm'),
+              [t('equipment.deletionImpact', { count: entries.length }), ...names], 'delete')) return;
             await deleteEquipment(device, signal, impact.token);
             if (!signal.aborted) deleted();
           })} />

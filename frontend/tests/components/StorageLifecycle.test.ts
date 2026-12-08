@@ -1,9 +1,11 @@
 import { mount } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, nextTick } from 'vue';
 import { expect, test, vi } from 'vitest';
 import { useStorageLifecycle, type StorageLifecycleController } from '../../src/features/storage/useStorageLifecycle';
 import StorageLifecyclePanel from '../../src/features/storage/StorageLifecyclePanel.vue';
 import { createFrontendI18n } from '../../src/i18n';
+import enSidebar from '../../src/i18n/locales/en/sidebar.json';
+import zhSidebar from '../../src/i18n/locales/zh/sidebar.json';
 import { app } from '../host';
 import { storageStatus } from '../host/fixtures';
 
@@ -583,4 +585,120 @@ test('the completed rebuild receipt opens diagnostics without a rebuild entry', 
   expect(details.findAll('button')).toHaveLength(0);
   details.unmount();
   wrapper.unmount();
+});
+
+test('a background rebuild failure shows the localized reason instead of the backend message', async () => {
+  let state: Record<string, unknown> = lifecycle('ready');
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/User backups' });
+    if (path.endsWith('/reset')) {
+      state = { ...lifecycle('resetting'),
+        reset: { step: 'backing_up', backup_path: 'D:/backups/localized', moved: [], copied_bytes: 5, total_bytes: 10 } };
+      return Response.json(state);
+    }
+    return Response.json(state);
+  });
+  const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
+  dialog.mockReturnValue({ closeDialog: vi.fn() });
+  const wrapper = mountPanel();
+  try {
+    await expect.poll(() => wrapper.find('.ap-storage-actions button').exists()).toBe(true);
+    await wrapper.get('.ap-storage-actions button').trigger('click');
+    await expect.poll(() => dialog.mock.calls.length).toBe(1);
+    const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
+    await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
+    await expect.poll(() => rebuild.text()).toContain('Backing up settings and the database…');
+    state = { ...lifecycle('ready'), reset: { step: 'failed', backup_path: 'D:/backups/localized', moved: [],
+      error: { code: 'RECOVERY_REQUIRED', message: 'The original backup location is unavailable' } } };
+    await expect.poll(() => rebuild.find('[role="alert"]').exists(), { timeout: 4000 }).toBe(true);
+    expect(rebuild.get('[role="alert"]').text()).toBe(enSidebar.errors.RECOVERY_REQUIRED);
+    expect(rebuild.text()).not.toContain('The original backup location is unavailable');
+    rebuild.unmount();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+test('the resident open failure notification is rebuilt in the current language', async () => {
+  vi.useFakeTimers();
+  app.api.fetchApi.mockImplementation(async () => Response.json(lifecycle('waiting_user',
+    { code: 'DATABASE_INVALID', message: 'Restore the database.', details: { path: 'C:/language' }, diagnostic_id: 'one' })));
+  const error = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
+  const dismiss = app.extensionManager.toast.dismiss as ReturnType<typeof vi.fn>;
+  error.mockReturnValue(83);
+  const i18n = createFrontendI18n();
+  const Host = defineComponent(() => {
+    const current = useStorageLifecycle();
+    return () => h('div', current.phase.value);
+  });
+  const wrapper = mount(Host, { global: { plugins: [i18n] } });
+  try {
+    await flushRequest();
+    expect(error).toHaveBeenCalledTimes(1);
+    i18n.global.locale.value = 'zh';
+    await nextTick();
+    expect(dismiss).toHaveBeenCalledWith(83);
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(error.mock.calls[1][0]).not.toBe(error.mock.calls[0][0]);
+    expect(error.mock.calls[1][1].description).not.toBe(error.mock.calls[0][1].description);
+  } finally {
+    wrapper.unmount();
+    vi.useRealTimers();
+  }
+});
+
+test('a resident data directory notice is rebuilt in the current language', async () => {
+  vi.useFakeTimers();
+  const notices = [{ id: 'notice-locale', type: 'created' }];
+  app.api.fetchApi.mockImplementation(async () => Response.json(lifecycle('ready', null, notices)));
+  const info = app.extensionManager.toast.info as ReturnType<typeof vi.fn>;
+  const dismiss = app.extensionManager.toast.dismiss as ReturnType<typeof vi.fn>;
+  info.mockReturnValueOnce(78).mockReturnValue(79);
+  const i18n = createFrontendI18n();
+  const Host = defineComponent(() => {
+    const current = useStorageLifecycle();
+    return () => h('div', current.phase.value);
+  });
+  const wrapper = mount(Host, { global: { plugins: [i18n] } });
+  try {
+    await flushRequest();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info.mock.calls[0][1].description).toBe(enSidebar.storageLifecycle.created);
+    i18n.global.locale.value = 'zh';
+    await nextTick();
+    expect(dismiss).toHaveBeenCalledWith(78);
+    expect(info).toHaveBeenCalledTimes(2);
+    expect(info.mock.calls[1][1].description).toBe(zhSidebar.storageLifecycle.created);
+  } finally {
+    wrapper.unmount();
+    vi.useRealTimers();
+  }
+});
+
+test('a failed refresh keeps its resident notification after a language switch', async () => {
+  vi.useFakeTimers();
+  app.api.fetchApi.mockImplementation(async () => { throw new TypeError('offline'); });
+  const error = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
+  const dismiss = app.extensionManager.toast.dismiss as ReturnType<typeof vi.fn>;
+  error.mockReturnValueOnce(84).mockReturnValue(85);
+  const i18n = createFrontendI18n();
+  const Host = defineComponent(() => {
+    const current = useStorageLifecycle();
+    return () => h('div', current.phase.value);
+  });
+  const wrapper = mount(Host, { global: { plugins: [i18n] } });
+  try {
+    await flushRequest();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0][1].description).toBe(enSidebar.errors.network);
+    i18n.global.locale.value = 'zh';
+    await nextTick();
+    expect(dismiss).toHaveBeenCalledWith(84);
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(error.mock.calls[1][0]).toBe(zhSidebar.storageLifecycle.error);
+    expect(error.mock.calls[1][1].description).toBe(zhSidebar.errors.network);
+  } finally {
+    wrapper.unmount();
+    vi.useRealTimers();
+  }
 });

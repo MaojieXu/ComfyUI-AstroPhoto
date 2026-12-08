@@ -196,7 +196,15 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /workflow/jobs/{id}/cancel` | 仅取消指定任务；根据宿主回执报告结果。 |
 | `GET /workflow/artifacts/{id}` | 按任务及产物引用查询实际可用的输出，校验其所属宿主与文件位置。 |
 
+页面在画布 WebSocket 上发送 `{"cache_snapshot":{"revision":整数,"tabs":{标签实例 UUID: [节点执行 ID]}}}`。节点列表为 `null` 时保留该标签已知的节点。服务端用 `cache_result` 返回当前请求的修订号和 `error`，成功时 `error` 为 `null`。超限或无法解析的快照返回仅含错误码的 `cache_result`。标签快照与缓存归属由连接确定，连接结束后服务端清理该连接拥有的缓存。
+
 ## Siril 与科学预览
+
+| 方法和路由 | 请求、结果与副作用 |
+| --- | --- |
+| `GET /node-components/widgets` | 列出已注册节点的公共显示组件，包括节点类型、模式、端口及可选的框选和选点参数。查询无需打开素材库。 |
+| `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。返回尺寸、通道数和 Base64 PNG。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
+| `GET /previews/settings`、`PUT /previews/settings` | 读取或保存默认倍率 `default_factor`。档位为 1、2、4、8、16。 |
 
 以下路径相对于 `/astrophoto/v1`。信任边界和错误封装见[通用约定](../README.md#http-通用约定)，处理结果及资源生命周期见[Siril 领域](../../modules/siril.md)。
 

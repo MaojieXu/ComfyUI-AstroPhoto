@@ -43,7 +43,7 @@ Siril 命令参考官方 1.4.5 发布包；已公开节点及端口见[节点清
 
 数字前缀用于目录排序，不限制工作流的执行顺序。
 
-`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt` 七个命令保留为候选，当前不公开：归档记录中为「暂不公开」，没有对应节点。候选范围、现状证据与待决问题见 [Siril 候选能力](../../.agents/features/2026-12-06_Siril候选能力/log.md)。
+`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt` 七个命令保留为候选，当前不公开：归档记录中为「暂不公开」，没有对应节点。候选范围、现状证据与待决问题见 [Siril 候选能力](../../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md)。
 
 ## 使用路径连接节点
 
@@ -66,7 +66,7 @@ Siril 图像结果可请求只读自动拉伸预览：预览使用独立临时�
 
 AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节点；停用或未就绪时同时从目录、搜索和收藏视图隐藏，已保存的收藏不删除。进入节点页或刷新时重新读取状态；读取失败时提示并保留上次确认的可见性，尚无确认状态时隐藏相关节点。
 
-1. 在 AstroPhoto → Settings → 软件管理中打开对应服务器操作系统的安装指引。点击“检测并连接 Siril”：唯一可用的 CLI 将在再次验证后自动连接；有多个可用程序时选择一个连接。也可以手动指定 ComfyUI 服务器上的 CLI 路径并连接。
+1. 在 AstroPhoto → 设置 → 软件管理 → Siril 验证并保存 CLI。可自动检测后选择候选，也可指定宿主上的程序。验证通过后返回软件管理，打开「启用」开关。首次启用初始化 `~/.astrophoto/extensions/siril/` 下的 `logs/`、`settings/` 和 `resources/`。关闭后保留已保存的工作流节点及扩展目录。清除配置会同时关闭 Siril，正在处理时提示稍后重试。
 2. 在画布加入文件来源，选择已登记的单帧 FITS 或浏览选择本地文件，并把输出文件路径连接到 Siril · AutoStretch 的输入文件路径。自动拉伸、高斯模糊和负片接收 `.fit`、`.fits` 或 `.fts` 图像，输出结果文件路径。默认 Shadows clip 为 −2.8 σ、Target background 为 0.25，RGB 联动开启。
 3. 展开节点预览或打开图像对比窗口后，修改输入或参数会自动刷新预览。连续调整时，短暂停下后提交最后一组有效参数，并在等待期间保留上一张画面。两处都关闭时停止自动刷新，重新打开工作流时节点预览默认收起。节点工具栏提供预览开关、图像对比和参数重置。图像对比窗口支持左右并排、滑动分割、单图切换、同步平移和缩放。可在右侧直接编辑当前画布节点的参数，也可拖动分隔线调整图像区宽度以及分析区和参数区的高度。若 WCS 或方向不足以确认一致，滑动分割禁用。
 
@@ -84,7 +84,7 @@ AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节�
 
 参考帧策略包括默认、手动和自动：手动策略依据 Siril 转换报告与序列记录定位文件后调用 `setref`；自动策略通过 `register -2pass` 计算配准并用 `seqapplyreg` 导出，两个阶段分别核对数量。普通结果也保留输出序列。输入与转换帧无法可靠映射或结果无法核对时不发布结果。
 
-图像处理节点可复用 `frontend/src/features/nodes/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
+图像处理节点可复用 `extension/node_components/frontend/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
 4. 预览就绪后更新节点当前结果。运行 ComfyUI 队列时，若输入版本、参数和 Siril 未变化，节点复用同一份 FITS；否则生成新结果再交给下游。工作流保存输入、参数和连线。
 
 自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域的 `versions/<版本>` 下发布 FITS 和 PNG。正式队列可以复用全分辨率且符合当前输入与参数的候选结果。交付给队列的版本保留到作用域清理，已被当前队列借用的版本保留到队列结束。下游处理和导出通过 `IMAGE_PATH` 接收结果文件绝对路径，结果入库通过 `ASTROPHOTO_FORMAL_RESULT` 接收本次队列确认的版本。
@@ -109,8 +109,8 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 | `extension/siril/processing.py`、`previews.py` | 独立正式 FITS 与候选 PNG 生命周期。 |
 | `extension/siril/bundle.py`、`registry.py`、`node.py`、`nodes/` | 装配 Siril 服务，注册 V3 节点并定义科学路径端口。 |
 | `extension/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
-| `astrophoto/assets/fits.py`、`astrophoto/api/scientific.py`、`nodes/scientific.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
-| `extension/siril/frontend/`、`frontend/src/features/nodes/sources/fitsSource.tsx` | Bundle 提供软件设置、参数与候选界面；通用来源单独挂载。 |
+| `astrophoto/assets/fits.py`、`astrophoto/workflow/preview/`、`extension/core/nodes/`、`extension/node_components/scientific.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
+| `extension/siril/frontend/`、`extension/core/frontend/` | Bundle 提供软件设置、参数与候选界面；Core 负责基础节点前端。 |
 | `tests/backend/test_siril.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` | 后端、真实 HTTP、Vue Widget 交互和 ComfyUI 端到端证据。 |
 
 路径端口复用 ComfyUI Backend 0.46.0 V3 的 `io.Custom` 和 `NodeOutput`。宿主将上游输出值直接交给下游，AstroPhoto 为 `IMAGE_PATH` 定义路径校验。UI 复用 Frontend 1.59.6 的 `registerExtension`、`nodeCreated`、`addDOMWidget`、`onWidgetChanged` 和 `fetchApi`，并沿用宿主主题与本地化。生命周期对齐官方 `uploadAudio.ts` 和 `previewAny.ts`。滑动分割的指针和键盘交互适配官方 `VideoCompareSlider.vue`。Siril 执行沿用 AstroPhoto 的受控目录及官方 CLI。
@@ -127,7 +127,7 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 
 节点正式处理的失败使用稳定错误码和简短摘要；原始 Siril 输出不进入默认异常消息或宿主首屏。可用的原始输出写入 `runtime/logs/siril/<run_id>.log`，只在用户显式选择并确认的诊断导出中包含。节点记录 `node.execute` 和 `siril.run` 事件；宿主自身错误报告可能继续展示其收集的服务器日志和工作流，不属于 AstroPhoto 的脱敏导出。
 
-在节点预览工具栏选择「原图」「1/2」「1/4」，文件与文件夹来源、汇集、提取、收集结果节点另提供「1/8」。切换倍率时，当前节点已打开的预览刷新，上一张图及其倍率和尺寸保留到新图就绪。文件类预览节点与其他 Siril 处理节点把倍率写入节点属性并随工作流保存；AutoStretch 与反双曲正弦拉伸仍按会话记录，重开工作流后回到 1/2。新节点和没有保存倍率的节点默认 1/2。1/16 档位与统一倍率设置是已确认目标，尚未实现。快速预览由节点内触发，正式处理由宿主队列执行，单节点内单独触发正式处理的控件尚未实现（已确认目标）；正式处理始终使用全分辨率，快速预览不生成正式结果文件。调整参数后自动刷新快速预览，参数再次变化时只显示最新结果，较早任务晚完成不得覆盖新结果。
+预览工具栏提供原图、1/2、1/4、1/8 和 1/16。未单独设置倍率的节点采用「设置 → 配置 → 预览设置」保存的默认值。文件类预览节点与其他 Siril 处理节点的单独倍率随工作流保存，AutoStretch 与反双曲正弦拉伸按会话记录。快速预览由节点内触发，正式处理由宿主队列以全分辨率执行。调整参数后自动刷新快速预览并显示最新结果。
 
 AutoStretch 和反双曲正弦拉伸在所选尺寸下处理 float32 FITS。其他处理保留原图尺寸和参数含义，按所选倍率缩放显示图。裁剪框的坐标始终对应原图。正式队列使用完整输入。
 
@@ -159,9 +159,9 @@ Siril 命令会话的结果已发布但恢复标记清理失败时，结果路�
 
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
-| 统一预览倍率、1/16 档位、单节点触发正式处理 | 已确认未实现 | [预览倍率与快速预览](../../.agents/features/2026-12-06_预览倍率与快速预览/log.md) |
-| 七个候选命令（`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt`） | 候选、暂不公开 | [Siril 候选能力](../../.agents/features/2026-12-06_Siril候选能力/log.md) |
-| 49 个节点级场景（Asinh、卷积、小波、PCC、WCS 等） | 候选、待决定：实现与用例存在，但需求只有历史评审结论；其中 28 条仅替身 CLI 证据 | 对应 `2026-11-28_*` 活动 Feature，索引见 [report-06-siril.md](../../.agents/features/2026-12-06_历史归档与项目文档重建调研/report-06-siril.md) |
+| Siril 节点预览及单节点正式处理 | 后续承接待确定 | [预览倍率与快速预览](../../.agents/features/completed/feature/2026-12-06_预览倍率与快速预览/log.md) |
+| 七个候选命令（`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt`） | 候选、暂不公开 | [Siril 候选能力](../../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md) |
+| 49 个节点级场景（Asinh、卷积、小波、PCC、WCS 等） | 候选、待决定：实现与用例存在，但需求只有历史评审结论；其中 28 条仅替身 CLI 证据 | 对应 `2026-11-28_*` 活动 Feature，索引见 [report-06-siril.md](../../.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-06-siril.md) |
 | 其他 Siril 节点的统一收录与追溯 | 后续独立工作，未建 Feature | 待确认范围 |
 | 真实 Siril CLI 与界面验收、性能与内存上限 | 部分执行：本机 1.4.5 CLI 已跑后端用例；界面、全部节点效果与性能未验收 | 自动化与替身覆盖见下方入口 |
 

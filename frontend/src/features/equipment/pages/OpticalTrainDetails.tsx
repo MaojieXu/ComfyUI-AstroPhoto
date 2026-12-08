@@ -39,7 +39,8 @@ export const OpticalTrainDetails = defineComponent((props: {
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/optical-trains/${encodeURIComponent(current.id)}`, signal);
             const entries = Object.values(impact.references).flat();
             const names = entries.map(item => item.name || '').filter(Boolean);
-            if (!await confirmAction(t('equipment.deleteAction'), t('equipment.deletionImpact', { count: entries.length }), names, 'delete')) return;
+            if (!await confirmAction(t('equipment.deleteTrain'), t('equipment.deleteTrainConfirm'),
+              [t('equipment.deletionImpact', { count: entries.length }), ...names], 'delete')) return;
             await deleteTrain(current, signal, impact.token);
             if (!signal.aborted) deleted();
           })} />}
@@ -61,7 +62,7 @@ const CurrentConfiguration = defineComponent((props: { train: Train; openDevice:
       <dl class="ap-equipment-definitions">
         <div><dt>{t('equipment.fields.camera_id')}</dt><dd>{label(configuration.camera_id)}</dd></div>
         <div><dt>{t('equipment.fields.primary_optics_id')}</dt><dd>{label(configuration.primary_optics_id)}</dd></div>
-        <div><dt>{t('equipment.fields.accessory_ids')}</dt><dd>{label(configuration.accessory_id)}</dd></div>
+        <div><dt>{t('equipment.fields.accessory_id')}</dt><dd>{label(configuration.accessory_id)}</dd></div>
         <div><dt>{t('equipment.fields.filter_ids')}</dt><dd>{configuration.filter_ids.map(label).join(', ') || t('equipment.unspecified')}</dd></div>
         <div><dt>{t('equipment.fields.other_ids')}</dt><dd>{configuration.other_ids.map(label).join(', ') || t('equipment.unspecified')}</dd></div>
       </dl>

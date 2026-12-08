@@ -74,6 +74,7 @@ class _PreviewSettings(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     canvas: _CanvasSettings = Field(default_factory=lambda: _CanvasSettings(**DEFAULT_CANVAS_PREVIEW))
+    default_factor: Literal[1, 2, 4, 8, 16] = 2
 
 
 class _StorageSettings(BaseModel):

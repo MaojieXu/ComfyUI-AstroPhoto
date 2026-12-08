@@ -132,7 +132,10 @@
       "temperature_c": "温度（°C）",
       "camera_id": "相机",
       "filter": "滤镜",
-      "optical_state": "光路状态"
+      "optical_state": "光路状态",
+      "dimensions": "尺寸",
+      "channels": "通道",
+      "optical_members": "光学配件"
     },
     "otherSourceOptions": "其他路径选择方式",
     "projects": "项目",
@@ -274,7 +277,7 @@
       "bound": "已绑定 {count} 项",
       "hasNotes": "已填写"
     },
-    "pendingCount": "待导入文件与文件夹（{count} 项）",
+    "missingSelection": "仍需重新选择的文件（{count} 项）",
     "previous": "上一页",
     "next": "下一页",
     "previewImport": "预检导入",
@@ -372,7 +375,7 @@
       "mosaiced": "拼接",
       "postprocessed": "后期处理",
       "finished": "完成",
-      "managed": "存储位置副本",
+      "managed": "受管副本",
       "online": "在线",
       "offline": "离线"
     },

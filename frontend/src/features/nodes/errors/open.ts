@@ -1,7 +1,8 @@
 import { createApp, defineComponent, h } from 'vue';
 import type { FrontendBundle } from '../../../bundles/types';
 import { app } from '../../../host/comfy';
-import { createFrontendI18n, normalizeLocale } from '../../../i18n';
+import { createFrontendI18n } from '../../../i18n';
+import { watchLocale } from '../../../host/locale';
 import { openDiagnostics } from '../../diagnostics/open';
 import { NodeErrorDialog } from './NodeErrorDialog';
 import type { NodeErrorRecord } from './state';
@@ -12,7 +13,7 @@ export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly Fr
   const trigger = document.activeElement;
   let closeDialog = () => {};
   const i18n = createFrontendI18n(bundles);
-  i18n.global.locale.value = normalizeLocale(app.extensionManager.setting.get('Comfy.Locale') || navigator.language);
+  let stopLocale: (() => void) | undefined;
   const content = createApp(NodeErrorDialog, {
     error,
     onClose: () => closeDialog(),
@@ -27,8 +28,14 @@ export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly Fr
     key: 'extension-astrophoto.node-error.' + crypto.randomUUID(),
     title: i18n.global.t('nodeErrors.title'),
     component: defineComponent(() => () => h('div', {
-      onVnodeMounted: vnode => { content.mount(vnode.el as Element); },
+      onVnodeMounted: vnode => {
+        const element = vnode.el as Element;
+        stopLocale = watchLocale(app, element as HTMLElement, value => { i18n.global.locale.value = value; });
+        content.mount(element);
+      },
       onVnodeBeforeUnmount: () => {
+        stopLocale?.();
+        stopLocale = undefined;
         content.unmount();
         if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
       },

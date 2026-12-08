@@ -26,5 +26,5 @@ class CanvasBridge:
                 await read_reply(session, result, len(message.data.encode()))
         finally:
             self.pages.pop(session, None)
-            disconnect(session)
+            await disconnect(session)
         return page

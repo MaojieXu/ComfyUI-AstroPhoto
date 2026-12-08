@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { getPreviewSettings } from '../../src/features/nodes/preview/settings';
+import { getPreviewSettings } from '../../../extension/node_components/frontend/preview/settings';
 import { fetchOperations, fetchStorage, isPartialReceipt, type Storage } from '../../src/api/storage';
 import StoragePage from '../../src/features/storage/StoragePage.vue';
 import { createFrontendI18n } from '../../src/i18n';
@@ -41,8 +41,33 @@ function mountStorage() {
 }
 
 function settings(revision: number, width = 460) {
-  return { revision, canvas: { width, max_height: 390 }, canvas_min: 220, canvas_max: 1400 };
+  return { revision, canvas: { width, max_height: 390 }, canvas_min: 220, canvas_max: 1400, default_factor: 2 };
 }
+
+test('configuration saves the 1/16 default preview resolution', async () => {
+  let preview = { ...settings(1), default_factor: 2 };
+  const saves: unknown[] = [];
+  app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === `${api}/storage`) return response(storageSnapshot());
+    expect(path).toBe(`${api}/previews/settings`);
+    if (init.method === 'PUT') {
+      const body = JSON.parse(String(init.body));
+      saves.push(body);
+      preview = { ...preview, revision: 2, default_factor: body.default_factor };
+    }
+    return response(preview);
+  });
+  const view = mountStorage();
+  try {
+    const select = page.getByRole('combobox', { name: 'Default preview resolution' });
+    await select.click();
+    await page.getByRole('option', { name: '1/16', exact: true }).click();
+    await expect.element(select).toHaveTextContent('1/16');
+    expect(saves).toEqual([{ expected_revision: 1, canvas: preview.canvas, default_factor: 16 }]);
+  } finally {
+    view.unmount();
+  }
+});
 
 test('ordinary import partial status comes from the server, including skipped files', async () => {
   const job = { operation_id: 'job', kind: 'import', phase: 'completed', status: 'partial',

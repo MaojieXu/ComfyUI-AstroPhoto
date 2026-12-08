@@ -312,6 +312,7 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
     bundle = SirilBundle()
     runtime = SimpleNamespace(trusted_local=True, processing_bundle=bundle)
     runtime.storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
+    bundle.lifecycle.set_enabled(True, lambda: None, busy=bundle.busy)
     config = {"version": "test", "fingerprint": [1]}
     monkeypatch.setattr(bundle.software, "current", lambda: config)
     monkeypatch.setattr(bundle.previews._memory, "available", lambda *_: nullcontext(None))

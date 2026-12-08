@@ -132,7 +132,10 @@
       "temperature_c": "Temperature (°C)",
       "camera_id": "Camera",
       "filter": "Filter",
-      "optical_state": "Optical State"
+      "optical_state": "Optical State",
+      "dimensions": "Dimensions",
+      "channels": "Channels",
+      "optical_members": "Optical accessories"
     },
     "otherSourceOptions": "Other path options",
     "projects": "Projects",
@@ -274,7 +277,7 @@
       "bound": "{count} bound",
       "hasNotes": "Filled"
     },
-    "pendingCount": "Selected files and folders ({count})",
+    "missingSelection": "Files that still need re-selection ({count})",
     "previous": "Previous",
     "next": "Next",
     "previewImport": "Check selection",
@@ -360,7 +363,7 @@
       "bias": "Bias",
       "dark_flat": "Dark Flat",
       "raw": "Raw",
-      "master_frame": "MasterFrame",
+      "master_frame": "Master Frame",
       "calibration_master": "Calibration Master",
       "processed": "Processed result",
       "uncalibrated": "Uncalibrated",

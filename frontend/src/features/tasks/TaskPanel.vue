@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { PopoverRoot, PopoverTrigger, PopoverContent } from 'reka-ui';
 import { useIssueNotice } from '../../shared/IssueNotice';
+import { displayError } from '../../api/client';
 import { isPartialReceipt, mutate, operationPath, type Receipt } from '../../api/storage';
 import { cancelDirectImport } from '../assets/imports/api';
 import { confirmAction } from '../../host/dialog';
@@ -11,7 +12,7 @@ import { errorText } from '../../i18n/errorText';
 import { formatBytes } from '../storage/format';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import {
-  canCancelTask, canRetryTask, hasBindingFailure, notifyTask, retryTask, setTaskPanelOpen,
+  canCancelTask, canRetryTask, hasBindingFailure, notifyTask, refreshTaskNotifications, retryTask, setTaskPanelOpen,
   startTaskTracking, taskLocalErrors, taskPollError, taskReceipts,
 } from './taskState';
 import type { StorageLifecycleController } from '../storage/useStorageLifecycle';
@@ -27,7 +28,8 @@ type PanelTask = {
 };
 const props = withDefaults(defineProps<{ lifecycle?: StorageLifecycleController; enabled?: boolean }>(), { enabled: true });
 const emit = defineEmits<{ resume: [id: string]; settings: [] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+watch(locale, refreshTaskNotifications);
 useIssueNotice(() => taskPollError.value ? { title: t('taskPanel.updateFailed'), details: [taskPollError.value] } : undefined);
 const terminalPhases = new Set(['completed', 'failed', 'cancelled']);
 const pending = ref('');
@@ -186,7 +188,7 @@ async function cancel(task: PanelTask) {
   } catch (cause) {
     if (!lifetime.signal.aborted) {
       const code = (cause as { code?: string }).code || 'unknown';
-      notifyTask(task.key, `cancel:${code}`, 'error', t('taskPanel.cancelFailed'), errorText(t, code));
+      notifyTask(task.key, `cancel:${code}`, 'error', t('taskPanel.cancelFailed'), errorText(t, displayError(cause)));
     }
   } finally { pending.value = ''; }
 }

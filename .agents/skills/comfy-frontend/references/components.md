@@ -17,13 +17,13 @@
 | 导航标签 | `tab` | [SidebarTabs.tsx](../../../../frontend/src/shared/SidebarTabs.tsx) |
 | 对话框、确认操作 | `dialog` | [StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
 | 弹出面板 | `popover` | [AssetFilterPopover.vue](../../../../frontend/src/features/assets/AssetFilterPopover.vue) |
-| 悬停帮助 | `tooltip` | [Inspector.tsx](../../../../frontend/src/features/nodes/preview/Inspector.tsx) |
+| 悬停帮助 | `tooltip` | [Inspector.tsx](../../../../extension/node_components/frontend/preview/Inspector.tsx) |
 | 页面错误与重试 | `message` | [Feedback.tsx](../../../../frontend/src/shared/Feedback.tsx) |
 | 状态标识、加载中 | `badge`、`spinner`、`skeleton` | [TaskPanel.vue](../../../../frontend/src/features/tasks/TaskPanel.vue)、[StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
-| 可调整大小的面板 | `splitter` | [Inspector.tsx](../../../../frontend/src/features/nodes/preview/Inspector.tsx) |
+| 可调整大小的面板 | `splitter` | [Inspector.tsx](../../../../extension/node_components/frontend/preview/Inspector.tsx) |
 | 可展开分区 | `accordion` | [DetailAccordion.tsx](../../../../frontend/src/shared/DetailAccordion.tsx) |
 | 表格、分页、滑块、图表 | `table`、`pagination`、`slider`、`chart` | 按需求搜索项目调用 |
-| 图标操作组、互斥工具和视图切换 | `button-group`、`toggle-group` | [图像比较器](../../../../frontend/src/features/nodes/preview/Inspector.tsx) |
+| 图标操作组、互斥工具和视图切换 | `button-group`、`toggle-group` | [图像比较器](../../../../extension/node_components/frontend/preview/Inspector.tsx) |
 | 数字步进、旋钮、带单位的输入组 | `number-field`、`knob`、`input-group` | [设备表单](../../../../frontend/src/features/equipment/components/equipmentFields.tsx)；节点普通数值优先宿主 Widget |
 | 标签、帮助与错误关联 | `field`、`label` | [设备表单](../../../../frontend/src/features/equipment/components/equipmentFields.tsx)；保留输入与错误描述关联 |
 | 异步搜索、自动补全 | `search-input` 中 `AsyncSearchInput`、`SearchAutocomplete` | [SearchField.tsx](../../../../frontend/src/shared/SearchField.tsx)；按需处理请求取消、空值与输入法 |
@@ -35,8 +35,8 @@
 | 颜色选择 | 官方宿主内部 `src/components/ui/color-picker/ColorPicker.vue`；当前已安装组件包 `dist` 中无独立 `color-picker` 导出 | 内部源码仅作行为参考 |
 | 名称行内编辑 | `EditableText` | [CatalogProjects.vue](../../../../frontend/src/features/assets/CatalogProjects.vue)；核对 Enter、Escape、输入法和失焦行为 |
 | 整块内容加载遮罩 | `LoadingOverlay` | 导入或存储场景仍保留状态文字及取消能力 |
-| 节点或画布中的状态横幅 | `CanvasBanner` | [NodePreview.tsx](../../../../frontend/src/features/nodes/preview/NodePreview.tsx)；区分页面错误和事件通知 |
-| 单图平移缩放 | `ZoomPane` | [Inspector.tsx](../../../../frontend/src/features/nodes/preview/Inspector.tsx)；前后图同步和对比仍由现有业务实现 |
+| 节点或画布中的状态横幅 | `CanvasBanner` | [NodePreview.tsx](../../../../extension/node_components/frontend/preview/NodePreview.tsx)；区分页面错误和事件通知 |
+| 单图平移缩放 | `ZoomPane` | [Inspector.tsx](../../../../extension/node_components/frontend/preview/Inspector.tsx)；前后图同步和对比仍由现有业务实现 |
 | Markdown 说明内容 | `MarkdownText` | 先核对内容来源、链接及净化，不把任意 HTML 当作安全内容 |
 
 具体组件的键盘、焦点恢复、禁用项和输入法行为，查看对应组件测试与项目调用；跨筛选保留多选等业务状态由调用方管理。

@@ -20,6 +20,66 @@ BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
+def test_siril_extension_configure_enable_and_clear(tmp_path, monkeypatch):
+    from extension.siril import software
+
+    data = tmp_path / "data"
+    cli = tmp_path / "siril-cli.exe"
+    identity = [1, 2, 3]
+    monkeypatch.setattr(software, "executable", lambda _: (cli, identity))
+    monkeypatch.setattr(
+        software.SoftwareService, "probe",
+        lambda self, path: {"path": path, "version": "1.4.5", "fingerprint": identity, "verified_at": "test"},
+    )
+    bundle = SirilBundle()
+    runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", data), processing_bundle=bundle)
+    initialize_storage_runtime(runtime)
+    runtime.trusted_local = True
+    routes = web.RouteTableDef()
+    register_routes(routes, runtime)
+    app = web.Application()
+    app.add_routes(routes)
+    directory = data / "extensions/siril"
+    siril = BASE + "/software/siril"
+
+    async def exercise():
+        async with TestClient(TestServer(app), headers=LOCAL) as client:
+            assert not directory.exists() and bundle.previews is None
+            rejected = await client.put(siril + "/enabled", json={"enabled": True})
+            assert (await rejected.json())["error"]["code"] == "SIRIL_NOT_CONFIGURED"
+            configured = await client.put(siril, json={"path": str(cli)})
+            assert configured.status == 200
+            state = await configured.json()
+            assert state["state"] == "ready" and not state["enabled"]
+            assert not directory.exists() and bundle.previews is None
+
+            enabled = await client.put(siril + "/enabled", json={"enabled": True})
+            assert enabled.status == 200 and (await enabled.json())["enabled"]
+            assert all((directory / name).is_dir() for name in ("logs", "settings", "resources"))
+            previews = bundle.previews
+            assert previews is not None
+            repeated = await client.put(siril + "/enabled", json={"enabled": True})
+            assert repeated.status == 200 and bundle.previews is previews
+
+            with runtime.storage.formal_processing:
+                busy = await client.delete(siril)
+                assert busy.status == 423 and (await busy.json())["error"]["code"] == "SIRIL_BUSY"
+                assert bundle.previews is previews
+            still_configured = await client.get(siril)
+            assert (await still_configured.json())["enabled"]
+
+            cleared = await client.delete(siril)
+            assert cleared.status == 200
+            state = await cleared.json()
+            assert state["state"] == "SIRIL_NOT_CONFIGURED" and not state["enabled"]
+            assert bundle.previews is None and directory.is_dir()
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()
+
+
 def test_scientific_api_access_source_and_cache(tmp_path):
     app = web.Application()
     bundle = SirilBundle()
@@ -31,8 +91,6 @@ def test_scientific_api_access_source_and_cache(tmp_path):
     sample = runtime.storage.root / "storage/objects/images/sample/external frame.fit"
     sample.parent.mkdir(parents=True)
     fits.writeto(sample, np.arange(100, dtype=np.uint16).reshape(10, 10))
-    direct = tmp_path / "direct frame.fit"
-    fits.writeto(direct, np.arange(100, dtype=np.uint16).reshape(10, 10))
     asset_id = str(uuid4())
     with runtime.storage.db.session() as db:
         db.add(Asset(id=asset_id, name=sample.name, size_bytes=sample.stat().st_size, mtime_ns=sample.stat().st_mtime_ns))
@@ -80,35 +138,8 @@ def test_scientific_api_access_source_and_cache(tmp_path):
             assert (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
             assert (await client.post(BASE + "/previews/autostretch", headers=LOCAL, json=body)).status == 404
             result = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL, json=body)
-            assert result.status == 202
-            path = BASE + "/previews/jobs/" + (await result.json())["job_id"]
-            for _ in range(100):
-                row = await (await client.get(path, headers=LOCAL)).json()
-                if row["state"] == "failed":
-                    break
-                await asyncio.sleep(.025)
-            assert row["before"] and row["error"] == "SIRIL_NOT_CONFIGURED" and row["channels"] == 1
-            assert (await client.get(path + "/before")).status == 403
-            image = await client.get(path + "/before", headers=LOCAL)
-            assert image.content_type == "image/png" and (await image.read()).startswith(b"\x89PNG")
-            assert (await client.get(path + "/after", headers=LOCAL)).status == 404
-            direct_body = {"image_path": str(direct), "owner": str(uuid4()), "parameters": body["parameters"]}
-            direct_response = await client.post(BASE + "/previews/siril/autostretch", headers=LOCAL,
-                                                json={**direct_body, "display_factor": 8, "display_linked": False})
-            assert direct_response.status == 202
-            direct_job = BASE + "/previews/jobs/" + (await direct_response.json())["job_id"]
-            for _ in range(100):
-                direct_row = await (await client.get(direct_job, headers=LOCAL)).json()
-                if direct_row["state"] == "failed":
-                    break
-                await asyncio.sleep(.025)
-            assert direct_row["before"] and direct_row["error"] == "SIRIL_NOT_CONFIGURED"
-            assert (direct_row["display_factor"], direct_row["display_linked"]) == (8, False)
-            assert (direct_row["width"], direct_row["height"]) == (1, 1)
-            assert (await client.get(direct_job + "/before", headers=LOCAL)).status == 200
-            sample.unlink()
-            lost = await client.get(path + "/before", headers=LOCAL)
-            assert lost.status == 404
+            assert result.status == 422
+            assert (await result.json())["error"]["code"] == "SIRIL_NOT_CONFIGURED"
 
     try:
         asyncio.run(exercise())
@@ -156,13 +187,14 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, tmp_path):
                 before = await response.json()
                 assert "input_factor" not in before
                 change = {"expected_revision": before["revision"],
-                          "canvas": {"width": 600, "max_height": 400}}
+                          "canvas": {"width": 600, "max_height": 400}, "default_factor": 16}
                 assert (await client.put(settings, json=change)).status == 403
                 saved = await client.put(settings, headers=LOCAL, json=change)
                 assert saved.status == 200 and (await saved.json())["revision"] == before["revision"] + 1
                 assert (await client.put(settings, headers=LOCAL, json=change)).status == 409
                 after = await (await client.get(settings, headers=LOCAL)).json()
                 assert after["canvas"] == change["canvas"]
+                assert after["default_factor"] == 16
                 invalid = {"expected_revision": after["revision"],
                            "canvas": {"width": 1, "max_height": 400}}
                 assert (await client.put(settings, headers=LOCAL, json=invalid)).status == 422
@@ -193,7 +225,8 @@ def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp
         copyfile(path, output)
         return output, "test-source-digest"
 
-    monkeypatch.setattr(bundle.software, "current", lambda: {"verified_at": "test", "fingerprint": [], "version": "1.4.5"})
+    monkeypatch.setattr(bundle.software, "current", lambda **_: {"verified_at": "test", "fingerprint": [], "version": "1.4.5"})
+    bundle.lifecycle.set_enabled(True, lambda: None, busy=bundle.busy)
     monkeypatch.setattr(processing, "stretch", copy_frame)
     monkeypatch.setattr(previews, "stretch", copy_frame)
     source = tmp_path / "source.fit"
@@ -273,6 +306,7 @@ def test_autostretch_v3_shares_full_size_result_with_collection_and_export(exten
         plugin.runtime.lifecycle.open()
         await asyncio.to_thread(plugin.runtime.lifecycle.wait)
         plugin.processing_bundle.software.save(cli)
+        plugin.processing_bundle.software.set_enabled(True)
         nodes = {node.define_schema().node_id: node for node in await plugin.get_node_list()}
         stretch = nodes["AstroPhotoSirilAutoStretch"]
         collect = nodes["AstroPhotoCollectResult"]

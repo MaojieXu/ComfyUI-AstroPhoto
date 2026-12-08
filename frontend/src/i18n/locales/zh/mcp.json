@@ -29,6 +29,7 @@
     "storageNeedsAttention": "数据目录需要处理，请查看面板中的状态和提示。",
     "configHint": "配置格式可能随客户端版本变化；请核对对应客户端的配置入口。",
     "copyFailed": "复制提示词失败。",
+    "statusFailed": "MCP 状态查询失败",
     "repairHint": "依赖缺失。请在安装了 pip 的 ComfyUI Python 环境中运行以下命令，或复制给 Agent 协助修复。",
     "copyRepair": "复制修复命令",
     "uninstallHint": "卸载 AstroPhoto 后，请在客户端中删除这项 MCP 配置。"
@@ -36,6 +37,9 @@
   "errors": {
     "PORT_IN_USE": "固定端口已被占用。关闭占用它的程序后点击重试。",
     "DEPENDENCY_MISSING": "缺少 MCP 所需的依赖。请在诊断详情中查看修复命令。",
-    "START_FAILED": "MCP 服务无法启动。请在诊断详情中查看原因。"
+    "CODE_MISSING": "MCP 代码包不完整。重新安装 AstroPhoto 可恢复。",
+    "START_FAILED": "MCP 服务无法启动。请在诊断详情中查看原因。",
+    "HOST_NOT_LOCAL": "MCP 需要本机单用户、未启用 TLS 或 CORS 的 ComfyUI 宿主。",
+    "SERVER_STOPPED": "MCP 监听器意外停止。点击重试可重新启动。"
   }
 }

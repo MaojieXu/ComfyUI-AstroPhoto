@@ -92,7 +92,8 @@ async function search(element: HTMLElement, term: string) {
   await expect.poll(() => rows(element).length > 0).toBe(true);
 }
 
-test('tree keyboard navigation opens details and restores focus', async () => {
+test('tree keyboard navigation creates the focused node', async () => {
+  const { created } = canvasFixture();
   const { wrapper, element } = mountCatalog();
   await search(element, 'a');
   const folder = page.getByRole('treeitem', { name: 'Science' });
@@ -101,8 +102,7 @@ test('tree keyboard navigation opens details and restores focus', async () => {
   await userEvent.keyboard('{ArrowDown}');
   await expect.element(betaRow).toHaveFocus();
   await userEvent.keyboard('{Enter}');
-  await expect.element(page.getByRole('heading', { name: 'Beta' })).toBeVisible();
-  await page.getByRole('button', { name: 'Back' }).click();
+  await expect.poll(() => created).toEqual(['BetaNode']);
   await expect.element(betaRow).toHaveFocus();
   wrapper.unmount();
 });
@@ -164,23 +164,19 @@ test('02-A: the sort preference is stored locally and reorders the rendered tree
   expect(rows(second.element)).toEqual(['Alpha', 'Beta']);
 });
 
-test('CASE-02/04: equally named nodes retain their identities and descriptions render as text', async () => {
-  const text = '<em data-test-description>Image metadata</em>';
+test('equally named nodes create the selected node identity', async () => {
+  const { created } = canvasFixture();
   const { wrapper, element } = mountCatalog([
-    { ...alpha, title: 'Shared name', category: 'AstroPhoto/Science/Deep', description: text },
-    { ...beta, title: 'Shared name', category: '', description: '' },
+    { ...alpha, title: 'Shared name', category: 'AstroPhoto/Science/Deep' },
+    { ...beta, title: 'Shared name', category: '' },
   ]);
   await search(element, 'Shared name');
   await expect.poll(() => rows(element)).toEqual(['Shared name', 'Shared name']);
-  const row = (index: number) => wrapper.findAll('.ap-node-drag')[index];
-  await row(0).trigger('click');
-  expect(wrapper.get('code').text()).toBe(alpha.id);
-  expect(wrapper.text()).toContain(text);
-  expect(wrapper.find('[data-test-description]').exists()).toBe(false);
-  await wrapper.get('.ap-scroll:not([hidden]) button').trigger('click');
-  await row(1).trigger('click');
-  expect(wrapper.get('code').text()).toBe(beta.id);
-  expect(wrapper.text()).toContain('No description provided by this node.');
+  const buttons = element.querySelectorAll<HTMLButtonElement>('.ap-node-drag');
+  buttons[0].click();
+  buttons[1].click();
+  expect(created).toEqual(['AlphaNode', 'BetaNode']);
+  wrapper.unmount();
 });
 
 test('02-A: bookmarking writes the host setting and a rejected write keeps the stored value', async () => {
@@ -422,39 +418,34 @@ test('CASE-07: an in-flight drag cannot survive a graph change, refresh or tab c
   expect(created).toEqual([]);
 });
 
-test('02-C: the node detail adds through the host canvas and reports a rejected insertion', async () => {
+test('clicking a node creates it and reports a rejected insertion', async () => {
   const { created, graph } = canvasFixture();
-  const { element } = mountCatalog();
+  const { wrapper, element } = mountCatalog();
   await search(element, 'a');
-  [...element.querySelectorAll<HTMLButtonElement>('.ap-node-drag')][0].click();
-  await expect.element(page.getByRole('heading', { name: 'Beta', exact: true })).toBeVisible();
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('Back');
-  await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
+  const button = element.querySelector<HTMLButtonElement>('.ap-node-drag')!;
+  button.click();
   expect(created).toEqual(['BetaNode']);
   expect(app.extensionManager.toast.success).toHaveBeenCalledWith(expect.stringContaining('Node created.'), expect.anything());
-
   graph.add = () => null;
-  await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
+  button.click();
   expect(created).toEqual(['BetaNode', 'BetaNode']);
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Back' }).click();
-  expect(document.activeElement?.textContent?.trim()).toBe('Beta');
+  wrapper.unmount();
 });
 
-
-test('node canvas actions use host notifications when available', async () => {
+test('direct node creation uses host notifications', async () => {
   const toast = { success: vi.fn(), error: vi.fn() };
   Object.assign(app.extensionManager, { toast });
   try {
     const { graph } = canvasFixture();
-    const { element } = mountCatalog();
+    const { wrapper, element } = mountCatalog();
     await search(element, 'a');
-    [...element.querySelectorAll<HTMLButtonElement>('.ap-node-drag')][0].click();
-    await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
+    const button = element.querySelector<HTMLButtonElement>('.ap-node-drag')!;
+    button.click();
     expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Node created.'), expect.anything());
     graph.add = () => null;
-    await page.getByRole('button', { name: 'Add to canvas', exact: true }).click();
+    button.click();
     expect(toast.error).toHaveBeenCalled();
-    await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
+    wrapper.unmount();
   } finally { Reflect.deleteProperty(app.extensionManager, 'toast'); }
 });

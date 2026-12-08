@@ -15,8 +15,8 @@
 
 | 口径 | 数量 | 说明 |
 | --- | --- | --- |
-| 宿主注册的 HTTP 路由 | 146 | 含标准 Siril Bundle 的 15 条；未挂载 Bundle 时 116 条 |
-| 其中 astrophoto 声明 | 131 | 11 组：storage 26、catalog 28、equipment 26、library 21、canvas 7、assets 6、direct-import 5、workflow_preview 5、workflow 3、mcp 2、status 2 |
+| 宿主注册的 HTTP 路由 | 143 | 包含 Siril 的 15 条。未挂载 Bundle 时为 128 条。 |
+| 其中 AstroPhoto 公共路由 | 128 | 11 组：storage 21、catalog 28、equipment 26、library 21、canvas 7、assets 6、direct-import 5、workflow_preview 7、workflow 3、mcp 2、status 2 |
 | MCP 注册工具 | 75 | 71 个分类工具加 4 个入口工具 |
 | MCP 分类工具 | 71 | 7 个分类，`inventory.json` 与分类页只收这一类 |
 | MCP 入口工具 | 4 | `connect`、`list_tool_categories`、`list_category_tools`、`call_tool`，见 [MCP 契约](mcp/contracts.md) |

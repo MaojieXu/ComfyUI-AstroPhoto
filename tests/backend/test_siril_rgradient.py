@@ -58,6 +58,7 @@ def test_real_gradient_preview_matches_formal_for_both_row_orders(tmp_path, orde
     runtime = AstroPhotoRuntime.initialize(tmp_path / 'data', {}, processing_bundle=bundle)
     try:
         bundle.software.save(cli)
+        bundle.software.set_enabled(True)
         source = tmp_path / 'source.fit'
         y, x = np.mgrid[:32, :40]
         visible = (.03 + .35 * np.exp(-((x - 12) ** 2 + (y - 9) ** 2) / 30)

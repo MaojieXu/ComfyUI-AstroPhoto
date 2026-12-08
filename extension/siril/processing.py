@@ -397,7 +397,6 @@ def formal_run(runtime, software, image_path: str, values, checkpoint, event, *,
     source_id, input_path = locations.resolve_fits_path(runtime, image_path)
     source, _ = frame_io.inspect_fits(input_path)
     params = command.values(values, source.channels)
-    configuration = software.current()
     estimate = source.width * source.height * source.channels * 4 + 2 * 2880
     workspace = runtime.capacity.select_workspace(source.scratch_bytes, managed=estimate)
     run_id = str(uuid4())
@@ -411,6 +410,7 @@ def formal_run(runtime, software, image_path: str, values, checkpoint, event, *,
     with runtime.formal_processing, runtime.workspaces.lease(workspace), ExitStack() as resources:
         if runtime.closing.is_set():
             raise errors.StorageError("OPERATION_CANCELLED")
+        configuration = software.current()
         root = runtime.workspaces.require(workspace)
         reservation = resources.enter_context(runtime.capacity.reserve(root, source.scratch_bytes, managed=estimate))
         key = f"outputs/{run_id}"

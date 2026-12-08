@@ -14,6 +14,47 @@ from astrophoto.storage import cache
 from astrophoto.storage.runtime import StorageRuntime
 
 
+def test_tab_cache_creates_output_ports_on_publication_and_clears_on_shutdown(tmp_path):
+    store = NodeResultStore(tmp_path)
+    page, tab = str(uuid4()), str(uuid4())
+    store.sync_page(page, 1, {tab: ["1"]})
+    scope = store.for_scope(f"tab-{tab}/node-1")
+    assert scope.root.is_dir()
+    assert list(scope.root.iterdir()) == []
+    with scope.prepare() as temporary:
+        stage = Path(temporary)
+        result = scope.output(stage, "image", "result.fit")
+        result.parent.mkdir(parents=True)
+        result.write_bytes(b"result")
+        scope.publish_outputs(stage, files=(result,), folders=())
+    assert (scope.root / "outputs/image/result.fit").read_bytes() == b"result"
+    assert not (scope.root / "outputs/report").exists()
+    store.close()
+    assert not scope.root.parent.exists()
+
+
+def test_closed_tab_metadata_is_released_and_late_producers_are_rejected(tmp_path):
+    store = NodeResultStore(tmp_path)
+    for _ in range(100):
+        page, tab = str(uuid4()), str(uuid4())
+        scope = f"tab-{tab}/node-1"
+        store.sync_page(page, 1, {tab: ["1"]})
+        with store.use(scope):
+            store.close_page(page)
+            assert scope in store.retired
+            with pytest.raises(StorageError, match="OPERATION_CANCELLED"):
+                store.check_active(scope)
+            with pytest.raises(StorageError, match="OPERATION_CANCELLED"):
+                store.sync_page(str(uuid4()), 1, {tab: ["1"]})
+        assert scope not in store.retired
+        with pytest.raises(StorageError, match="OPERATION_CANCELLED"):
+            store.check_active(scope)
+    assert not store._tab_owners
+    assert not store._tab_nodes
+    assert not store._page_revisions
+    assert not store.retired
+
+
 def test_failed_preview_publish_preserves_previous_output_set(tmp_path, monkeypatch):
     scope = NodeResultStore(tmp_path).for_scope(str(uuid4()))
 

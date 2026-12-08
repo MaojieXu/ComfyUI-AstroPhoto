@@ -67,7 +67,7 @@ export const McpIndicator = defineComponent({
       window.removeEventListener('pageshow', pageshow);
     });
     useIssueNotice(() => {
-      if (failed.value) return { title: t('mcp.unknown'), retry: poll };
+      if (failed.value) return { title: t('mcp.statusFailed'), retry: poll };
       const error = state.value?.error;
       if (!error) return;
       const description = errorText(t, error.code);

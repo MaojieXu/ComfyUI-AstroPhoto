@@ -51,7 +51,7 @@ interface TreeProps {
     label: string;
     isExpanded: (path: string) => boolean;
     setExpanded: (path: string, open: boolean) => void;
-    selectNode: (id: string, trigger: HTMLElement) => void;
+    addNode: (id: string) => void;
     startDrag: (data: DataTransfer, id: string) => boolean;
     previewEnabled: boolean;
     isBookmarked: (path: string) => boolean;
@@ -88,7 +88,7 @@ const NodeRow = defineComponent((props: TreeProps & { entry: Leaf }) => {
             {props.previewEnabled && anchor.value && <NodeHoverPreview anchor={anchor.value} node={entry.node} dismiss={() => { anchor.value = null; }} />}
         </div>;
     };
-}, { props: ['entry', 'entries', 'label', 'isExpanded', 'setExpanded', 'selectNode', 'startDrag', 'previewEnabled', 'isBookmarked', 'toggleBookmark', 'bookmarkPending', 'bookmarkLabel'] });
+}, { props: ['entry', 'entries', 'label', 'isExpanded', 'setExpanded', 'addNode', 'startDrag', 'previewEnabled', 'isBookmarked', 'toggleBookmark', 'bookmarkPending', 'bookmarkLabel'] });
 
 export function NodeTree(props: TreeProps) {
     const folders: Folder[] = [];
@@ -109,8 +109,7 @@ export function NodeTree(props: TreeProps) {
                 class={entry.kind === 'folder' ? 'ap-tree-folder' : 'ap-tree-item-leaf'}
                 onSelect={(event: Event) => {
                     if (entry.kind === 'node') {
-                        const target = event.currentTarget as HTMLElement;
-                        props.selectNode(entry.node.id, target.closest<HTMLElement>('[role=treeitem]') ?? target);
+                        props.addNode(entry.node.id);
                     } else if ((event as CustomEvent).detail?.originalEvent instanceof KeyboardEvent) {
                         props.setExpanded(entry.key, !props.isExpanded(entry.key));
                     }

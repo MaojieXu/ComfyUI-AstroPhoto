@@ -39,8 +39,10 @@ try {
     page.on('response', response => responses.set(new URL(response.url()).pathname, response.status()));
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}${prefix}/`);
-    await page.waitForFunction(() => window.testApp?.extensions.length === 5);
-    assert.deepEqual(await page.evaluate(() => window.testApp.extensions), ['AstroPhoto.ScientificNodes', 'AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril', 'AstroPhoto.NodeErrors']);
+    const extensions = ['AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril', 'AstroPhoto.NodeErrors',
+      'AstroPhoto.NodeComponents', 'AstroPhoto.ScientificNodes', 'AstroPhoto.CoreNodes'];
+    await page.waitForFunction(count => window.testApp?.extensions.length >= count, extensions.length);
+    assert.deepEqual(await page.evaluate(() => window.testApp.extensions), extensions);
     for (const path of resources.keys()) assert.equal(responses.get(prefix + path), 200, path);
     assert(await page.evaluate(() => Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/assets/main.css'))));
     assert.deepEqual(errors, []);

@@ -13,6 +13,12 @@ def test_business_node_descriptions_and_output_tooltips_are_bilingual(extension)
         schema = node.define_schema()
         translation = translations[schema.node_id]
         assert schema.description and translation.get("description"), schema.node_id
+        assert translation.get("display_name"), f"{schema.node_id}: Chinese display name"
+        tooltips = {item.id: item.options.get("tooltip") for item in schema.inputs}
+        for input_id, entry in translation.get("inputs", {}).items():
+            assert entry.get("name"), f"{schema.node_id} input {input_id}: Chinese name"
+            if tooltips.get(input_id):
+                assert entry.get("tooltip"), f"{schema.node_id} input {input_id}: Chinese tooltip"
         for index, output in enumerate(schema.outputs):
             assert getattr(output, "tooltip", None), f"{schema.node_id} output {index}: English tooltip"
             assert translation.get("outputs", {}).get(str(index), {}).get("tooltip"), f"{schema.node_id} output {index}: Chinese tooltip"

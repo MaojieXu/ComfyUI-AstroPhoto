@@ -218,8 +218,8 @@ try {
     assert.equal(await input('Notes').inputValue(), 'Draft note');
     await choose('Imaging camera', names.camera);
     await choose('Primary optics', names.optics);
-    await choose('Optical accessories', names.reducer);
-    await choose('Optical accessories', names.barlow);
+    await choose('Optical accessory', names.reducer);
+    await choose('Optical accessory', names.barlow);
     await filters().click();
     const filterOption = page.getByRole('option', { name: names.filter, exact: true });
     await filterOption.click();

@@ -5,14 +5,14 @@ import type { FrontendBundle } from '../../../frontend/src/bundles/types';
 import { mountWidget } from '../../../frontend/src/host/mountWidget';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
 import { sourcePath } from '../../../frontend/src/host/runFileNode';
-import { canvasPreviewWidth, previewFactorLabels } from '../../../frontend/src/features/nodes/preview/settings';
+import { canvasPreviewWidth, previewFactorLabels } from '../../node_components/frontend/preview/settings';
 import { ApiError, displayError } from '../../../frontend/src/api/client';
-import { NodePreview } from '../../../frontend/src/features/nodes/preview/NodePreview';
-import { useDisplaySettings } from '../../../frontend/src/features/nodes/preview/sessionSettings';
-import { InfoTip, Inspector } from '../../../frontend/src/features/nodes/preview/Inspector';
-import { updateNodeParameters, type ParameterValue, type PreviewField } from '../../../frontend/src/features/nodes/preview/nodeParameters';
+import { NodePreview } from '../../node_components/frontend/preview/NodePreview';
+import { useDisplaySettings } from '../../node_components/frontend/preview/sessionSettings';
+import { InfoTip, Inspector } from '../../node_components/frontend/preview/Inspector';
+import { updateNodeParameters, type ParameterValue, type PreviewField } from '../../node_components/frontend/preview/nodeParameters';
 import { nodeInputLabel, nodeInputTooltip } from '../../../frontend/src/i18n/nodeDefinitions';
-import { usePreviewFactor } from './previewFactor';
+import { usePreviewFactor } from '../../node_components/frontend/preview/previewFactor';
 import { sirilOptionLabel } from './optionLabels';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { Input, Switch } from '../../../frontend/src/shared/designSystem';
@@ -186,7 +186,7 @@ export function mountSingleImagePreview(
             } catch (error) {
                 if (!controller.signal.aborted) {
                     cancelling.value = false;
-                    notifyHost('warning', t('nodePreview.cancelUnconfirmed'), { description: errorText(t, displayError(error).code) });
+                    notifyHost('warning', t('nodePreview.cancelUnconfirmed'), { description: errorText(t, displayError(error)) });
                 }
             } finally {
                 if (cancelRequest === controller) cancelRequest = undefined;
@@ -202,17 +202,17 @@ export function mountSingleImagePreview(
 
         return () => {
             const lang = locale.value === 'zh' ? 1 : 0;
-            const tr = (en: string, zh: string) => lang ? zh : en;
-            const message = status.value === 'loading' ? tr('Generating preview', '正在生成预览')
+            const tr = (zh: string, en: string) => lang ? zh : en;
+            const message = status.value === 'loading' ? tr('正在生成预览', 'Generating preview')
                 : status.value === 'cancelled' ? t('nodePreview.cancelled')
-                    : status.value === 'failed' ? tr('Preview failed. Check the upstream result.', '预览失败，请检查上游结果。')
+                    : status.value === 'failed' ? tr('预览失败，请检查上游结果。', 'Preview failed. Check the upstream result.')
                     : status.value === 'invalid' ? errorText(t, 'INVALID_SIRIL_PARAMETERS')
-                    : status.value === 'empty' ? tr('Connect an available upstream image.', '请连接可用的上游图像。')
-                        : stale.value ? tr('Updating preview', '正在更新预览') : '';
+                    : status.value === 'empty' ? tr('请连接可用的上游图像。', 'Connect an available upstream image.')
+                        : stale.value ? tr('正在更新预览', 'Updating preview') : '';
             const result = preview.value;
             const dimensions = result?.inputFactor && result.width && result.height
                 ? `${t(previewFactorLabels[result.inputFactor])} · ${result.width} × ${result.height}` : '';
-            const badge = [preview.value && status.value !== 'ready' ? tr('Previous preview', '上次预览') : message, dimensions]
+            const badge = [preview.value && status.value !== 'ready' ? tr('上次预览', 'Previous preview') : message, dimensions]
                 .filter(Boolean).join(' · ');
             const parameters = fields.length ? <div class="ap-inspector-fields">{fields.map(field => {
                 const fieldLocked = locked() || (operation === 'background' && ((field.name === 'degree' && values.value.model !== 'Polynomial') || (field.name === 'smooth' && values.value.model !== 'RBF'))) ||

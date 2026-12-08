@@ -136,6 +136,7 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 | `database/` | `assets.db` 保存业务记录、工作区登记及文件位置。 |
 | `storage/` | 初始工作区，包含身份标记 `.astrophoto-workspace.json`、`objects/` 和 `.staging/`。节点输出由收录节点写入素材库。新增或外置工作区以数据库登记的路径为准。 |
 | `runtime/` | 首建 `locks/` 供宿主和存储操作协调，`logs/` 保存宿主、MCP 与 Siril 日志。存储初始化时由 Cache 所有者登记 `runtime/cache/` 的归属；节点结果位于 `runtime/cache/<工作流身份>/<完整节点执行身份>/`，显式结果令牌位于 `runtime/cache/explicit/<令牌>/`。预览与处理子目录按需建立。宿主提供的会话 Cache 使用其 temp 目录。 |
+| `extensions/` | 首次启用软件扩展时按需创建，重新开库时保留。目录内由各扩展管理自己的日志、设置和资源。 |
 
 固定目录由 `astrophoto/storage/layout.py` 的 `DirectorySpec`/`ComponentSpec` 声明：每个目录有唯一所有者、相对路径、创建时机（开库、组件启用或存储重建）和生命周期类别。导入或组合声明不产生 I/O；开库按声明创建开库阶段目录并校验路径冲突，动态的工作流、节点和工作区路径仍由各自所有者解析。一个阶段的目录准备完成后，再复查该阶段的必需目录；先前检查过或本次创建的目录在此期间消失时报 `STORAGE_INITIALIZATION_FAILED` 并附 `path`，保留已创建内容，由现有生命周期自动重试。允许缺失的目录（如离线工作区的 `storage/`）不参与该复查，也不会被重新创建。
 

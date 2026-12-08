@@ -25,7 +25,7 @@ const id = useId();
 const scope = ref<'error' | 'task' | 'recent'>(props.operationId ? 'task' : props.runId || props.since ? 'error' : 'recent');
 const raw = ref(false);
 const busy = ref(false);
-const problem = ref('');
+const problem = ref<ReturnType<typeof displayError> | null>(null);
 const downloaded = ref(false);
 const hasErrorScope = computed(() => Boolean(props.operationId || props.runId || props.since || props.until));
 const hasTaskScope = computed(() => Boolean(props.operationId));
@@ -47,7 +47,7 @@ const windowText = computed(() => {
 function reset() {
   scope.value = hasTaskScope.value ? 'task' : hasErrorScope.value ? 'error' : 'recent';
   raw.value = false;
-  problem.value = '';
+  problem.value = null;
   downloaded.value = false;
   busy.value = false;
 }
@@ -59,7 +59,7 @@ async function run() {
     if (!confirmed) return;
   }
   busy.value = true;
-  problem.value = '';
+  problem.value = null;
   downloaded.value = false;
   try {
     const body: Record<string, unknown> = { include_raw_output: raw.value, raw_acknowledged: raw.value };
@@ -75,7 +75,7 @@ async function run() {
     saveArchive(archive);
     downloaded.value = true;
   } catch (cause) {
-    problem.value = errorText(t, displayError(cause).code);
+    problem.value = displayError(cause);
   } finally {
     busy.value = false;
   }
@@ -108,7 +108,7 @@ async function run() {
               <span>{{ t('diagnostics.raw') }}</span>
             </label>
             <p v-if="raw" class="ap-diagnostics-warning" role="warning">{{ t('diagnostics.rawWarning') }}</p>
-            <p v-if="problem" class="ap-task-error" role="alert">{{ problem }}</p>
+            <p v-if="problem" class="ap-task-error" role="alert">{{ errorText(t, problem) }}</p>
             <p v-if="downloaded" class="ap-diagnostics-ok" role="status">{{ t('diagnostics.downloaded') }}</p>
             <div class="ap-diagnostics-actions">
               <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="close">{{ t('diagnostics.cancel') }}</Button>

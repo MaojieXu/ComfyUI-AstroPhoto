@@ -10,6 +10,7 @@ import zhCommon from '../../../locales/zh/main.json';
 import enSiril from '../../../extension/siril/frontend/locales/en/siril.json';
 import zhSiril from '../../../extension/siril/frontend/locales/zh/siril.json';
 import { createFrontendI18n } from '../../src/i18n';
+import { errorText } from '../../src/i18n/errorText';
 import { sirilBundle } from '../../../extension/siril/frontend';
 
 // Supplement to CASE-07/10-A: the migration moved the sidebar dictionary into
@@ -32,6 +33,12 @@ function leaves(value: Catalog): Map<string, string> {
   return result;
 }
 
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+function placeholders(value: string) {
+  return [...value.matchAll(PLACEHOLDER)].map(match => match[1]).sort().join(',');
+}
+
 function parity(name: string, en: Catalog, zh: Catalog) {
   const english = leaves(en);
   const chinese = leaves(zh);
@@ -39,7 +46,10 @@ function parity(name: string, en: Catalog, zh: Catalog) {
     missing: [...english.keys()].filter(key => !chinese.has(key)),
     extra: [...chinese.keys()].filter(key => !english.has(key)),
     empty: [...chinese.entries()].filter(([, value]) => !value.trim()).map(([key]) => key),
-  }).toEqual({ missing: [], extra: [], empty: [] });
+    blankEnglish: [...english.entries()].filter(([, value]) => !value.trim()).map(([key]) => key),
+    placeholders: [...english.entries()].filter(([key, value]) => chinese.has(key) && placeholders(value) !== placeholders(chinese.get(key)!))
+      .map(([key]) => `${name}.${key}`),
+  }).toEqual({ missing: [], extra: [], empty: [], blankEnglish: [], placeholders: [] });
   return english;
 }
 
@@ -80,4 +90,38 @@ test('07: every literal t() key in the public sources resolves in both locales',
   const missing = [...used].filter(key => !en.has(key)).sort();
   const untranslated = [...used].filter(key => !zh.has(key)).sort();
   expect({ missing, untranslated }).toEqual({ missing: [], untranslated: [] });
+});
+
+// Technical abbreviations are the only values both dictionaries may share; anything
+// else means one side was shipped untranslated.
+const SHARED_VALUES = new Set([
+  '1/2', '1/4', '1/8', '1/16', 'APASS', 'B', 'CFA', 'ComfyUI', 'Drizzle', 'FWHM', 'G', 'Gaia', 'Hα', 'ISO', 'L',
+  'Lanczos2', 'Lanczos3', 'Lanczos4', 'NOMAD', 'OIII', 'R', 'RBF', 'Rec. 2020', 'SII', 'Siril', 'Turbo',
+  'k-MAD', 'sRGB', '{scope} · {name}',
+]);
+
+test('07: dictionaries share values only for technical abbreviations', () => {
+  const catalogs: [string, Catalog, Catalog][] = [
+    ['sidebar', enSidebar, zhSidebar], ['assets', enAssets, zhAssets], ['mcp', enMcp, zhMcp],
+    ['siril', enSiril, zhSiril], ['main', enCommon, zhCommon],
+  ];
+  const shared: string[] = [];
+  for (const [name, en, zh] of catalogs) {
+    const chinese = leaves(zh);
+    for (const [key, value] of leaves(en))
+      if (chinese.get(key) === value && value.trim() && !SHARED_VALUES.has(value)) shared.push(`${name}.${key}=${value}`);
+  }
+  expect(shared).toEqual([]);
+});
+
+test('07: error summaries resolve stable codes, keep the HTTP status and fall back once', () => {
+  const i18n = createFrontendI18n();
+  const t = i18n.global.t as (key: string, values?: Record<string, unknown>, fallback?: string) => string;
+  i18n.global.locale.value = 'zh';
+  expect(errorText(t, { code: 'http', status: 403 })).toBe(zhSidebar.errors.http.replace('{status}', '403'));
+  expect(errorText(t, 'NOT_A_CODE')).toBe(zhSidebar.errors.unknown);
+  expect(errorText(t, null)).toBe(zhSidebar.errors.unknown);
+  i18n.global.locale.value = 'en';
+  expect(errorText(t, { code: 'http', status: 500 })).toBe(enSidebar.errors.http.replace('{status}', '500'));
+  expect(errorText(t, 'NOT_A_CODE')).toBe(enSidebar.errors.unknown);
 });

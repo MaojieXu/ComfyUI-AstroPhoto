@@ -6,9 +6,11 @@ import type { LGraph, SubgraphNode } from '@comfyorg/comfyui-frontend-types';
 import type { FrontendBundle } from '../bundles/types';
 import { runCanvas } from './canvasRun';
 import { workflowAction } from './workflowActions';
+import { workflowCache } from './workflowCache';
 
 export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[]) {
   if (typeof host.api.apiURL !== 'function') return;
+  const cache = workflowCache(host);
   const url = new URL(host.api.apiURL('/astrophoto/v1/canvas/socket'), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   let socket: WebSocket | undefined;
@@ -196,8 +198,16 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     connection.onmessage = async event => {
       try {
         const request: unknown = JSON.parse(event.data);
-        if (!isRecord(request)) return;
-        if (typeof request.session_id === 'string') { session = request.session_id; return; }
+        if (socket !== connection || !isRecord(request)) return;
+        if (typeof request.session_id === 'string') {
+          session = request.session_id;
+          cache?.setConnection(connection);
+          return;
+        }
+        if (isRecord(request.cache_result)) {
+          cache?.acknowledge(connection, request.cache_result);
+          return;
+        }
         if (!session || typeof request.command_id !== 'string' || connection.readyState !== WebSocket.OPEN) return;
         const command_id = request.command_id;
         let result;
@@ -222,6 +232,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     };
     connection.onclose = () => {
       session = '';
+      cache?.setConnection();
       invalidate();
       reconnect = window.setTimeout(connect, 2000);
     };
@@ -230,6 +241,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     clearTimeout(reconnect);
     if (socket) { socket.onclose = null; socket.close(); }
     session = '';
+    cache?.setConnection();
     invalidate();
   });
   window.addEventListener('pageshow', () => {

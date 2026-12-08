@@ -13,6 +13,10 @@
     "resolveJsonModule": true,
     "paths": {
       "@/*": ["./src/*"],
+      "@comfyorg/design-system/*": ["./node_modules/@comfyorg/design-system/dist/*.vue.d.ts"],
+      "@comfyorg/comfyui-frontend-types": ["./node_modules/@comfyorg/comfyui-frontend-types"],
+      "@vueuse/core": ["./node_modules/@vueuse/core"],
+      "reka-ui": ["./node_modules/reka-ui"],
       "vue": ["./node_modules/vue"],
       "vue/*": ["./node_modules/vue/*"],
       "vue-i18n": ["./node_modules/vue-i18n"]

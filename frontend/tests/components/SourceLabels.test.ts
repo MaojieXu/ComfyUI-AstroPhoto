@@ -1,19 +1,20 @@
 import { expect, test, vi } from 'vitest';
-import { registerFitsSource } from '../../src/features/nodes/sources/fitsSource';
+import { registerFileWidgets } from '../../../extension/core/frontend/fileWidgets';
+import { configureResultScope } from '../../src/host/nodeResultScope';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 import { runFileNode } from '../../src/host/runFileNode';
 
 vi.mock('../../src/host/runFileNode', () => ({ runFileNode: vi.fn().mockResolvedValue(undefined) }));
 
-test('collection input labels follow newly added inputs and language without changing their keys', () => {
+test('collection input labels follow newly added inputs and language without changing their keys', async () => {
   settings.set('Comfy.Locale', 'zh');
   const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
   const queuePrompt = vi.fn().mockResolvedValue(true);
   const host = { ...app, registerExtension, queuePrompt } as unknown as ComfyApp;
   const first = { name: 'files.file0', label: '', localized_name: '' };
   const widget = { onRemove: vi.fn(), serialize: true };
-  const scope: { name: string; value: string; hidden?: boolean; serialize?: boolean; serializeValue?: () => string } =
+  const scope: { name: string; value: string; hidden?: boolean; serialize?: boolean; serializeValue?: () => Promise<string> } =
     { name: 'astrophoto_result_scope', value: '' };
   let start: (() => void) | undefined;
   const node = {
@@ -24,10 +25,11 @@ test('collection input labels follow newly added inputs and language without cha
       return Object.assign(widget, { node, element, name: _name });
     },
   };
-  registerFitsSource(host);
+  registerFileWidgets(host);
+  configureResultScope(node as never);
   const extension = registerExtension.mock.calls[0][0];
   extension.nodeCreated?.(node as never, host);
-  expect(scope.serializeValue?.()).toBe('');
+  expect(await scope.serializeValue?.()).toBe('');
   expect(scope.hidden).toBe(true);
   expect(first).toEqual({ name: 'files.file0', label: '文件 1 · 路径', localized_name: '文件 1 · 路径' });
   start?.();

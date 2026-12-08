@@ -3,6 +3,8 @@ import { mount } from '@vue/test-utils';
 import { expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { createFrontendI18n } from '../../src/i18n';
+import enMcp from '../../src/i18n/locales/en/mcp.json';
+import zhMcp from '../../src/i18n/locales/zh/mcp.json';
 import { McpIndicator } from '../../src/features/sidebar/McpIndicator';
 import '../../src/styles/theme.css';
 
@@ -236,4 +238,43 @@ test('hover previews MCP details while a click pins them until an outside click'
     await page.getByRole('button', { name: 'Outside' }).click();
     await expect.poll(() => document.querySelector('.ap-mcp-detail')).toBeNull();
   } finally { wrapper.unmount(); container.remove(); outside.remove(); }
+});
+
+test('localizes the host restriction failure and keeps the reason in diagnostics', async () => {
+  const message = 'Use a local, single-user ComfyUI host without TLS or CORS.';
+  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp',
+    error: { code: 'HOST_NOT_LOCAL', message }, connections: [], registrations: [], unassociated_registration: false });
+  const toast = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
+  const dismiss = app.extensionManager.toast.dismiss as ReturnType<typeof vi.fn>;
+  toast.mockReturnValue(72).mockReturnValueOnce(71);
+  const container = document.createElement('div'); document.body.append(container);
+  const i18n = createFrontendI18n();
+  const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [i18n] } });
+  try {
+    await expect.poll(() => toast.mock.calls.at(-1)?.[0]).toBe('MCP unavailable');
+    expect(toast.mock.calls.at(-1)![1].description).toBe(enMcp.errors.HOST_NOT_LOCAL);
+    i18n.global.locale.value = 'zh';
+    await expect.poll(() => toast.mock.calls.at(-1)?.[0]).toBe('MCP 不可用');
+    expect(dismiss).toHaveBeenCalledWith(71);
+    const [, notice] = toast.mock.calls.at(-1)!;
+    expect(notice.description).toBe(zhMcp.errors.HOST_NOT_LOCAL);
+    notice.action.onClick();
+    const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
+    const details = mount(dialog.component);
+    expect(details.text()).toContain('HOST_NOT_LOCAL');
+    expect(details.text()).toContain(message);
+    details.unmount();
+  } finally { wrapper.unmount(); container.remove(); }
+});
+
+test('a failed status query reports its own title instead of the neutral status label', async () => {
+  api.fetchMcp.mockRejectedValue(new Error('host restarted'));
+  const toast = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
+  const container = document.createElement('div'); document.body.append(container);
+  const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => toast.mock.calls.length).toBeGreaterThan(0);
+    expect(toast.mock.calls.at(-1)![0]).toBe(enMcp.mcp.statusFailed);
+    expect(toast.mock.calls.at(-1)![0]).not.toBe(enMcp.mcp.unknown);
+  } finally { wrapper.unmount(); container.remove(); }
 });

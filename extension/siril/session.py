@@ -251,8 +251,6 @@ def _outputs(work, staged, checkpoint, keep_file_inputs):
 
 
 def execute_session(runtime, software, steps, interrupted, *, source_revisions=None, output_records=None):
-    configuration = software.current()
-    cli = Path(configuration["path"])
     workspace = runtime.capacity.select_workspace()
     run_id = str(uuid4())
 
@@ -264,6 +262,8 @@ def execute_session(runtime, software, steps, interrupted, *, source_revisions=N
             raise errors.StorageError("SIRIL_REVALIDATION_REQUIRED")
 
     with runtime.formal_processing, runtime.workspaces.lease(workspace):
+        configuration = software.current()
+        cli = Path(configuration["path"])
         root = runtime.workspaces.require(workspace)
         key = f"outputs/{run_id}"
         destination = paths.safe_join_workspace(root, key)

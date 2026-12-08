@@ -164,7 +164,6 @@ export const SirilSettings = defineComponent(() => {
         const installKey = status?.os === 'Windows' ? 'siril.installWindows' : status?.os === 'Darwin'
             ? 'siril.installMac' : status?.os === 'Linux' ? 'siril.installLinux' : 'siril.installUnknown';
         return <>
-            <p class="ap-software-muted">{t('siril.purpose')}</p>
             <section class="ap-software-section ap-siril-connect">
                 <h3>{t('siril.connect')}</h3>
                 <dl class="ap-siril-fields">
@@ -181,7 +180,7 @@ export const SirilSettings = defineComponent(() => {
                         <dt>{t('siril.targetVersion')}</dt><dd>{status?.target_version ?? '1.4.5'}</dd>
                     </div>
                     {status?.verified_at && <div class="ap-siril-field">
-                        <dt>{t('siril.verified')}</dt><dd>{new Date(status.verified_at).toLocaleString()}</dd>
+                        <dt>{t('siril.verified')}</dt><dd>{new Intl.DateTimeFormat(locale.value === 'zh' ? 'zh-CN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(status.verified_at))}</dd>
                     </div>}
                     {status?.path && <div class="ap-siril-field ap-siril-active-path">
                         <dt>{t('siril.activePath')}</dt><dd><code>{status.path}</code></dd>

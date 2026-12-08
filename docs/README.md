@@ -9,7 +9,7 @@
 | 修改素材、导入、项目或校准 | [素材模块](modules/assets.md) | `astrophoto/assets/`；`tests/integration/test_photography_library.py`、`test_direct_import.py` |
 | 修改设备、设备组合或拍摄预设 | [设备模块](modules/equipment.md) | `astrophoto/equipment/`；`tests/integration/test_equipment_api.py` |
 | 修改数据根、工作区或任务 | [存储模块](modules/storage.md) | `astrophoto/storage/`；`tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` |
-| 新增或修改节点、路径端口、预览倍率 | [工作流模块](modules/workflow.md)、[节点清单](modules/nodes.md) | `nodes/`、`extension/siril/nodes/`；`tests/nodes/`、`frontend/tests/components/` |
+| 新增或修改节点、路径端口、预览倍率 | [工作流模块](modules/workflow.md)、[节点清单](modules/nodes.md) | `extension/core/nodes/`、`extension/siril/nodes/`、`extension/node_components/`；`tests/nodes/`、`frontend/tests/components/` |
 | 修改 Siril 处理、预览或结果收录 | [Siril 模块](modules/siril.md) | `extension/siril/`；`tests/backend/test_siril*.py`、`tests/integration/test_siril_api.py` |
 | 修改前端界面、宿主适配或交互 | [前端模块](modules/frontend.md) | `frontend/src/`；方案先确认，按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 复核 |
 | 修改错误码、日志、诊断或版本提示 | [诊断模块](modules/diagnostics.md) | `astrophoto/core/error_catalog.py`、`astrophoto/system/`；`tests/backend/test_runlog.py`、`tests/integration/test_diagnostics.py` |
@@ -48,23 +48,23 @@
 
 ## Feature 与证据
 
-- 活动 Feature 在 `.agents/features/2026-*-*-*_*/log.md`，按主题或验收场景记录需求、决策与验证；归档按 `completed`、`abandoned`、`paused` 保存在 `.agents/features/archive/`。生命周期按 [feature-lifespan](../.agents/skills/feature-lifespan/SKILL.md) 管理。
-- 下表只列产品级主题入口，用于串联跨领域场景；完整清单以目录为准。主题 Feature 可包含多个候选场景，验收仍按场景拆分。
+- Feature 按状态保存在 `.agents/features/{active|abandoned|completed|paused}/{工作性质}/{日期_名称}/log.md`，记录需求、决策与验证。工作性质为 `feature`、`bugfix`、`refactor` 或 `research`。生命周期按 [feature-lifespan](../.agents/skills/feature-lifespan/SKILL.md) 管理。
+- 下表只列产品级主题入口，用于串联跨领域场景；完整清单以目录为准。表中的业务进度与目录中的活动、暂缓或归档状态分别记录。主题 Feature 可包含多个候选场景，验收仍按场景拆分。
 
 | 主题 | 状态 | 入口 |
 | --- | --- | --- |
-| 预览倍率与快速预览 | 1/16 与统一倍率已确认未实现 | [log](../.agents/features/2026-12-06_预览倍率与快速预览/log.md) |
-| Siril 候选能力 | 候选、待决定 | [log](../.agents/features/2026-12-06_Siril候选能力/log.md) |
-| 节点双语与命令面 | 候选、待决定 | [log](../.agents/features/2026-12-06_节点双语与命令面/log.md) |
-| 节点接口单轨迁移 | 已确认目标、未实施 | [log](../.agents/features/2026-12-06_节点接口单轨迁移/log.md) |
-| 契约治理索引 | 索引；仍有偏差 | [log](../.agents/features/2026-12-06_契约治理索引/log.md) |
-| 拍摄组合与设备预设 | 已确认目标、未实现 | [log](../.agents/features/2026-12-06_拍摄组合与设备预设/log.md) |
-| 素材导入与设备表单 | 已确认未实现 | [log](../.agents/features/2026-12-06_素材导入与设备表单/log.md) |
-| 错误码与契约一致性 | 已确认未实现 | [log](../.agents/features/2026-12-06_错误码与契约一致性/log.md) |
-| 知识检索 | 候选、待决定 | [log](../.agents/features/2026-12-06_知识检索/log.md) |
-| 用户记忆与个性化 | 方向已确认、未授权实施 | [log](../.agents/features/2026-12-06_用户记忆与个性化/log.md) |
-| 工作流历史版本 | 候选、待决定 | [log](../.agents/features/2026-12-06_工作流历史版本/log.md) |
-| V1 遗留收尾 | 1 项已确认未实现 + 4 项候选 | [log](../.agents/features/2026-12-06_V1遗留收尾/log.md) |
+| 预览倍率与快速预览 | Core 导入文件阶段已归档；跨节点预览链待后续承接 | [log](../.agents/features/completed/feature/2026-12-06_预览倍率与快速预览/log.md) |
+| Siril 候选能力 | 候选、待决定 | [log](../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md) |
+| 节点双语与命令面 | 候选、待决定 | [log](../.agents/features/paused/feature/2026-12-06_节点双语与命令面/log.md) |
+| 节点接口单轨迁移 | 已确认目标、未实施 | [log](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md) |
+| 契约治理索引 | 索引；仍有偏差 | [log](../.agents/features/paused/research/2026-12-06_契约治理索引/log.md) |
+| 拍摄组合与设备预设 | 已确认目标、未实现 | [log](../.agents/features/paused/feature/2026-12-06_拍摄组合与设备预设/log.md) |
+| 素材导入与设备表单 | 已确认未实现 | [log](../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) |
+| 错误码与契约一致性 | 已确认未实现 | [log](../.agents/features/paused/refactor/2026-12-06_错误码与契约一致性/log.md) |
+| 知识检索 | 候选、待决定 | [log](../.agents/features/paused/feature/2026-12-06_知识检索/log.md) |
+| 用户记忆与个性化 | 方向已确认、未授权实施 | [log](../.agents/features/paused/feature/2026-12-06_用户记忆与个性化/log.md) |
+| 工作流历史版本 | 候选、待决定 | [log](../.agents/features/paused/feature/2026-12-06_工作流历史版本/log.md) |
+| V1 遗留收尾 | 1 项已确认未实现 + 4 项候选 | [log](../.agents/features/paused/refactor/2026-12-06_V1遗留收尾/log.md) |
 
 ## 接口
 
@@ -93,7 +93,7 @@ AstroPhoto 是面向 ComfyUI 的本地优先天文摄影工作台，服务于深
 
 | 差异 | 当前依据 | 待确认事项 |
 | --- | --- | --- |
-| 素材属性接口允许主帧与图像结果互转，界面只提供用途下拉 | [素材模块](modules/assets.md#状态与未完成项) · [素材导入与设备表单](../.agents/features/2026-12-06_素材导入与设备表单/log.md) | 用户已确认入库后类型固定；接口改为拒绝互转需单独实施。 |
+| 素材属性接口允许主帧与图像结果互转，界面只提供用途下拉 | [素材模块](modules/assets.md#状态与未完成项) · [素材导入与设备表单](../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) | 用户已确认入库后类型固定；接口改为拒绝互转需单独实施。 |
 | 离线或浏览器不可用时经 MCP 直接提交已保存工作流 | 已放弃（2026-12-06 第二批决定 6） | 不需要独立于在线画布的提交入口；在线画布提交能力另行验收。 |
 | 自动校准推荐、知识检索、用户记忆、通用参数实验、PixInsight | 对应主题 Feature 与模块状态表 | 目标行为与依赖未确认，不写成已实现。 |
 | 任务级就绪预检与统一的中断后任务回查 | 现有状态、存储和 MCP 诊断入口 | 规划，尚未形成统一结果与阻断说明。 |

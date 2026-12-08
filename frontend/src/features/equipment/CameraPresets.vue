@@ -36,7 +36,7 @@ async function create() {
   try {
     const result = await createCameraPreset(props.cameraId, values);
     duplicate.value = !result.created;
-    notice.value = t(result.created ? 'assetLibrary.presetSaved' : 'assetLibrary.presets.duplicate');
+    notice.value = result.created ? 'assetLibrary.presetSaved' : 'assetLibrary.presets.duplicate';
     if (result.created) { adding.value = false; draft.value = {}; }
     items.value = await listCameraPresets(props.cameraId);
   } catch (cause) { error.value = cause; }
@@ -49,7 +49,7 @@ async function remove(preset: CameraPreset) {
     const base = `/astrophoto/v1/equipment/${encodeURIComponent(props.cameraId)}/presets/${encodeURIComponent(preset.id)}`;
     const impact = await equipmentDeletionImpact(base);
     if (!await confirmAction(t('assetLibrary.presets.remove'), t('assetLibrary.presets.removeConfirm'), undefined, 'delete')) return;
-    await deleteCameraPreset(props.cameraId, preset.id, impact.token); notice.value = t('assetLibrary.presetRemoved'); items.value = await listCameraPresets(props.cameraId);
+    await deleteCameraPreset(props.cameraId, preset.id, impact.token); notice.value = 'assetLibrary.presetRemoved'; items.value = await listCameraPresets(props.cameraId);
   }
   catch (cause) { error.value = cause; }
   finally { busy.value = false; }
@@ -59,7 +59,7 @@ async function remove(preset: CameraPreset) {
 <template>
   <section class="ap-equipment-detail-section ap-camera-presets" :aria-busy="busy">
     <h3>{{ t('assetLibrary.presets.title') }}</h3>
-    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="notice" role="status">{{ t(notice) }}</p>
     <p v-if="!items.length && !busy">{{ t('assetLibrary.presets.empty') }}</p>
     <ul v-else>
       <li v-for="preset in items" :key="preset.id">

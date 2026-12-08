@@ -19,7 +19,7 @@ def test_declarations_do_not_touch_the_filesystem(tmp_path):
     root = tmp_path / "data"
     layout = DataRootLayout((ComponentSpec("runtime", (spec("runtime", "runtime"),)),))
     assert [directory.relative_path for directory in layout.directories("open")] == [PurePosixPath("runtime")]
-    assert [d.relative_path.name for d in DEFAULT_LAYOUT.directories("component_enable")] == ["cache"]
+    assert [d.relative_path.name for d in DEFAULT_LAYOUT.directories("component_enable")] == ["extensions", "cache"]
     assert not root.exists()
 
 
@@ -197,12 +197,13 @@ def test_ensure_data_root_creates_the_declared_layout(tmp_path):
     assert not (root / "storage/Local").exists()
 
 
-def test_every_open_directory_is_created_and_cache_is_owned_by_its_component(tmp_path):
+def test_open_creates_only_directories_declared_for_open(tmp_path):
     root = tmp_path / "data"
     ensure_data_root(root)
     for directory in DEFAULT_LAYOUT.directories("open"):
         assert (root / directory.relative_path).is_dir()
-    assert [directory.relative_path.name for directory in DEFAULT_LAYOUT.directories("component_enable")] == ["cache"]
+    for directory in DEFAULT_LAYOUT.directories("component_enable"):
+        assert not (root / directory.relative_path).exists()
 
 
 def test_runtime_initialize_prepares_the_declared_root_and_owns_the_cache(tmp_path):

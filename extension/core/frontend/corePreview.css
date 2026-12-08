@@ -1,0 +1,3 @@
+.astrophoto-ui.ap-core-preview-widget { display: block; height: auto; padding: 0; }
+.ap-core-preview-widget :is(p, details) { margin: 4px 0; }
+.ap-core-preview-widget summary { cursor: pointer; }

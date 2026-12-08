@@ -10,7 +10,6 @@ import { NodesPage } from './NodesPage';
 type Props = {
   active: boolean;
   bundles: readonly FrontendBundle[];
-  homeActivation?: number;
   onRefreshReady: (refresh: () => void) => void;
 };
 
@@ -56,6 +55,6 @@ export const NodeCatalogView = defineComponent((props: Props) => {
 
   return () => <>
     {statusError.value && <Feedback title={t('nodes.softwareStatusError')} error={statusError.value} retry={refreshAvailability} />}
-    <NodesPage active={props.active} resource={visible.value} refresh={refresh} homeActivation={props.homeActivation} />
+    <NodesPage active={props.active} resource={visible.value} refresh={refresh} />
   </>;
-}, { props: ['active', 'bundles', 'homeActivation', 'onRefreshReady'] });
+}, { props: ['active', 'bundles', 'onRefreshReady'] });

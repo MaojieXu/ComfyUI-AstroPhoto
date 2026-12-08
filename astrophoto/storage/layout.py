@@ -128,6 +128,9 @@ DEFAULT_LAYOUT = DataRootLayout((
         DirectorySpec("storage", PurePosixPath("storage"), "open", "persistent"),
         DirectorySpec("storage", PurePosixPath("storage-recovery"), "storage_recovery", "persistent"),
     )),
+    ComponentSpec("extensions", (
+        DirectorySpec("extensions", PurePosixPath("extensions"), "component_enable", "persistent"),
+    )),
     ComponentSpec("runtime", (
         DirectorySpec("runtime", PurePosixPath("runtime"), "open", "runtime"),
         DirectorySpec("runtime", PurePosixPath("runtime/locks"), "open", "runtime"),

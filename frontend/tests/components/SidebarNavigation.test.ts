@@ -345,8 +345,9 @@ test('one Vue sidebar starts on Assets, loads its library, follows host locale a
   expect(tab(a, 'assets').getAttribute('aria-selected')).toBe('true');
   await expect.poll(() => a.querySelector('#ap-asset-tab-projects')?.textContent).toBe('Projects');
   expect(app.api.fetchApi).toHaveBeenCalled();
-  expect(app.api.fetchApi.mock.calls.every(([path]) => path.startsWith('/astrophoto/v1/library/') ||
-    path === statusPath || path === lifecyclePath || path === '/astrophoto/v1/mcp' || path === '/astrophoto/v1/storage/operations' || path === '/astrophoto/v1/storage')).toBe(true);
+  expect(app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => !path.startsWith('/astrophoto/v1/library/') &&
+    path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' &&
+    path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage')).toEqual(['/astrophoto/v1/previews/settings']);
   expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(false);
 
   tab(a, 'assets').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
@@ -385,14 +386,6 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   input.value = 'Infrared';
   input.dispatchEvent(new InputEvent('input', { bubbles: true }));
   await expect.poll(() => [...container.querySelectorAll('.ap-node-drag')].map(node => node.textContent?.trim())).toEqual(['Frame Alpha']);
-  container.querySelector<HTMLButtonElement>('.ap-node-drag')!.click();
-  await nextTick();
-  expect(container.querySelector('#ap-panel-nodes h2')?.textContent).toBe('Frame Alpha');
-  tab(container, 'nodes').click();
-  await nextTick();
-  expect(container.querySelector('#ap-panel-nodes h2')).toBeNull();
-  container.querySelector<HTMLButtonElement>('.ap-node-drag')!.click();
-  await nextTick();
   tab(container, 'assets').click();
   await nextTick();
   tab(container, 'nodes').click();
@@ -401,7 +394,7 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   expect(input.value).toBe('Infrared');
   expect(container.querySelectorAll('.ap-node-drag')).toHaveLength(1);
   expect(app.api.fetchApi.mock.calls.filter(([path]) => !path.startsWith('/astrophoto/v1/library/') &&
-    path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info']);
+    path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info', '/astrophoto/v1/previews/settings']);
 });
 
 test('IME defers debounced search, clear focuses the input and unmount cancels pending updates', async () => {
@@ -441,10 +434,6 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   await expect.poll(() => requests.length).toBe(1);
   requests[0].resolve(catalog('Initial'));
   await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Initial');
-  container.querySelector<HTMLButtonElement>('.ap-node-drag')!.click();
-  await nextTick();
-  expect(container.querySelector('#ap-panel-nodes h2')?.textContent).toBe('Initial');
-
   refresh();
   await expect.poll(() => requests.length).toBe(2);
   expect(container.querySelector('#ap-panel-nodes h2')).toBeNull();

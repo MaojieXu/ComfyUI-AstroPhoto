@@ -6,7 +6,7 @@
 
 `extension/frontend-entry.ts` 装配公共 Vue 前端和 Siril Bundle，宿主注册侧栏并通过 DOM Widget 挂载节点界面；扩展负责移除时释放自己的资源。工作流、画布及宿主设置归 ComfyUI；素材、设备和任务的持久状态归扩展服务，浏览器维护当前交互、草稿和可重建视图。共享资源刷新取消旧请求并避免迟到结果覆盖新状态；项目树按项目管理请求。服务端通知提交后触发刷新，重连时重新读取。详细业务规则见对应领域。
 
-前端 JSON 与文件流共享错误封装；已知 API 错误保留状态、错误码、详情及请求 ID，意外异常记录诊断并显示通用错误。用户文案统一通过 `errors.<CODE>` 解析，中英文键保持对称；后端 `message` 只作短诊断，不作为前端主文案。页面级错误和警告使用宿主通知，字段校验仍关联到对应输入。节点书签使用宿主设置：合并服务器当前列表并回读，回读失败保留最后确认值并提示结果未知。
+前端 JSON 与文件流共享错误封装；已知 API 错误保留状态、错误码、详情及请求 ID，意外异常记录诊断并显示通用错误。用户文案统一通过 `errors.<CODE>` 解析，中英文键保持对称；后端 `message` 只作短诊断，不作为前端主文案。错误摘要只按错误码取词条，`errors.http` 使用同一封装保留的 HTTP 状态；原始异常、系统错误与 Siril 原文只出现在诊断详情。页面级错误和警告使用宿主通知，字段校验仍关联到对应输入。节点书签使用宿主设置：合并服务器当前列表并回读，回读失败保留最后确认值并提示结果未知。
 
 打开 AstroPhoto 侧栏时，前端先查询宿主状态，需要时发起开库。依赖存储的页面在开库就绪后请求业务数据。打开失败时，宿主通知提供诊断详情与恢复入口；诊断对话在等待用户处理且后端确认数据库可恢复时提供选择原数据库入口。自动重试同一失败不重复提示。生命周期查询在页面隐藏时暂停，重新显示或用户操作时立即刷新；就绪和等待用户处理时采用低频检查。前端和 MCP 使用同一套扩展业务 API。业务客户端随能力组织，基础请求、系统状态和存储调用位于 `frontend/src/api/`。
 
@@ -38,7 +38,7 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 主要操作 | 素材导入与设备新增、编辑、保存使用设计系统 Button 的 primary 变体；设备的取消、归档、删除及快捷新增使用相应 Button 变体与宿主图标。表单提交类型与加载禁用条件由各业务页面维护。 |
 | 展开指示 | [DisclosureChevron](../../frontend/src/shared/DisclosureChevron.tsx) 使用宿主 Lucide chevron-down 图标；具体展开状态和内容保留由页面管理。 |
 | 任务操作 | [任务面板](../../frontend/src/features/tasks/TaskPanel.vue)的清除、取消、重试、继续、清理和诊断使用设计系统 Button；次要操作在窄侧栏进入“更多”菜单，清除图标使用宿主 Lucide x。 |
-| 错误反馈 | 页面级错误和警告使用宿主通知。需要处理的错误持续显示，同一失败不因轮询重复出现，恢复后移除。多个节点或控件报告同一种失败时共用一条通知，最后一个报告者清除后才移除。通知的主操作优先使用真实可执行的重试；带关联编号或阻塞详情的错误先打开宿主详情，在详情中提供重试和导出诊断。字段校验仍关联到具体输入，任务回执和进度同时留在业务页面与侧栏任务面板。 |
+| 错误反馈 | 页面级错误和警告使用宿主通知。需要处理的错误持续显示，同一失败不因轮询重复出现，恢复后移除。切换界面语言时，仍显示的持续通知、已打开的诊断与节点错误对话框内容按新语言重建，不因换语言新增条目；宿主对话框标题栏与宿主确认弹窗由宿主维护。多个节点或控件报告同一种失败时共用一条通知，最后一个报告者清除后才移除。通知的主操作优先使用真实可执行的重试；带关联编号或阻塞详情的错误先打开宿主详情，在详情中提供重试和导出诊断。字段校验仍关联到具体输入，任务回执和进度同时留在业务页面与侧栏任务面板。 |
 | 直传恢复 | [DirectImportProgress](../../frontend/src/features/assets/DirectImportProgress.vue)的重新选择、重试、取消和返回使用设计系统 Button，待处理及失败列表使用项目统一折叠控件；保留文件重选和恢复语义。 |
 | 设备表单输入 | [Field](../../frontend/src/features/equipment/components/equipmentFields.tsx) 的文本、数值及多行字段使用设计系统 Input 和 Textarea，保留必填、范围、长度及错误描述关联。 |
 | 素材属性输入 | [AssetAttributes](../../frontend/src/features/assets/AssetAttributes.vue) 的文本与数值字段使用设计系统 Input，保留数值解析及空值处理。 |
@@ -61,13 +61,13 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | 项目素材选择 | 项目中添加已有素材的列表使用设计系统 Checkbox；保留整行选择、已添加项禁用、跨筛选保留选择和最多 100 项的业务规则。 |
 | 项目树菜单 | 项目、文件夹、素材及空白区域操作使用设计系统 Menu 与 usePointMenu，保留右键、键盘触发和 Escape 焦点恢复。 |
 | 项目树行内编辑 | 新建和重命名输入使用设计系统 Input，并保留 Enter、Escape、输入法及失焦保存行为。 |
-| 节点控件 | 先检查原生 Widget。[文件和文件夹来源控件](../../frontend/src/features/nodes/sources/fitsSource.tsx)通过 `getCustomWidgets` 和 `addDOMWidget` 挂载 Vue，以项目单选适配、设计系统 Input 和 Button 呈现异步素材及路径，并处理控件尺寸与释放。 |
+| 节点控件 | 先检查原生 Widget。[文件和文件夹来源控件](../../extension/core/frontend/fileWidgets.tsx)通过 `getCustomWidgets` 和 `addDOMWidget` 挂载 Vue，以项目单选适配、设计系统 Input 和 Button 呈现异步素材及路径，并处理控件尺寸与释放。 |
 | Siril 比较参数 | 比较面板的数值、布尔参数和结果收录操作分别使用设计系统 Input、Switch 和 Button；参数边界、单色禁用和画布变更仍由节点业务逻辑管理。 |
 | 图像比较操作 | 比较模式、缩放、重置和关闭使用设计系统 Button，可调整面板使用设计系统 Splitter；非模态比较、图像平移及擦除分割保留业务实现。 |
 | 比较帮助 | 标题及参数帮助使用设计系统 Tooltip 和宿主 Lucide 图标，portal 层级限定在比较面板之上，保留键盘可达和说明文字。 |
-| 节点预览操作 | [NodePreview](../../frontend/src/features/nodes/preview/NodePreview.tsx)使用设计系统 Button 承载展开、比较、刷新、重置及排队/运行中的取消；窄节点隐藏取消文字但保留图标、tooltip 和可访问名称。 |
+| 节点预览操作 | [NodePreview](../../extension/node_components/frontend/preview/NodePreview.tsx)使用设计系统 Button 承载展开、比较、刷新、重置及排队/运行中的取消；窄节点隐藏取消文字但保留图标、tooltip 和可访问名称。 |
 | 节点执行错误 | 宿主错误面板保留短原因；[节点错误详情](../../frontend/src/features/nodes/errors/NodeErrorDetails.tsx)在 AstroPhoto 节点底部挂载可隐藏 DOM Widget，使用当前工作流 `lastExecutionError` 关联，窄节点保留图标、tooltip 和可访问名称。 |
-| 节点目录 | 分类和节点行使用设计系统 Tree / TreeItem；书签使用 Button 和目标宿主节点库的空心/实心书签图标。扩展管理分类和搜索展开状态、书签持久化、节点详情及从节点主体到画布的拖放。 |
+| 节点目录 | 分类和节点行使用设计系统 Tree / TreeItem。点击节点行直接在当前画布创建节点，也可以拖放到指定位置。书签使用 Button 和目标宿主节点库的空心/实心书签图标。 |
 | Siril 命令用法 | 节点内的命令用法沿用项目统一的线条箭头折叠控件，命令文本及前置条件由 Siril Bundle 提供。 |
 | 通用选择框 | [ComfyMultiSelect](../../frontend/src/shared/ComfyMultiSelect.tsx) 使用设计系统 MultiSelect。[ComfySingleSelect](../../frontend/src/shared/ComfySingleSelect.tsx) 暂使用 [Frontend 1.59.1 适配版本](../../frontend/src/vendor/comfyui/README.md)：已安装的设计系统单选组件不支持禁用单个选项，而设备历史数据需要此行为。 |
 | 可展开分区 | [DetailAccordion](../../frontend/src/shared/DetailAccordion.tsx)使用 Reka Collapsible，保留内容挂载、默认展开状态及项目统一的线条箭头。 |
@@ -118,7 +118,7 @@ AstroPhoto 的节点和扩展界面沿用目标 ComfyUI 版本的交互习惯。
 | --- | --- | --- |
 | 真实宿主界面预览：主题、窄侧栏、中英文、键盘与可到达状态 | 未验收，由用户预览 | 按 [comfy-frontend](../../.agents/skills/comfy-frontend/SKILL.md) 与 [用户可见前端改动流程](../../AGENTS.md#用户可见前端改动) |
 | 节点错误详情、任务面板与诊断入口 | 已实现，真实宿主未预览 | 见下方测试入口 |
-| 设备表单与非子帧多文件导入交互 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/2026-12-06_素材导入与设备表单/log.md) |
+| 设备表单与非子帧多文件导入交互 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) |
 
 ## 代码与测试入口
 

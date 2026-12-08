@@ -15,18 +15,21 @@ VERSION_LINE = re.compile(r"(?im)^\s*siril(?:[- ]cli)?(?:\s+version)?\s+v?(\d+\.
 
 
 class SoftwareService:
-    def __init__(self, runtime):
+    def __init__(self, runtime, lifecycle, busy):
         self.runtime = runtime
         self.root = runtime.root
+        self.lifecycle = lifecycle
+        self.busy = busy
 
     def current(self, *, check_enabled=True):
         try:
-            software = storage_config.load_storage_settings(self.root).get("software", {})
-            if check_enabled and software.get("siril_enabled", True) is not True:
-                raise errors.StorageError("SIRIL_DISABLED")
+            settings = storage_config.load_storage_settings(self.root)
+            software = settings.get("software", {})
             row = software.get("siril")
             if row is None:
                 raise errors.StorageError("SIRIL_NOT_CONFIGURED")
+            if check_enabled and not self.lifecycle.enabled(settings):
+                raise errors.StorageError("SIRIL_DISABLED")
             path, identity = executable(row["path"])
             if identity != row["fingerprint"] or row["version"] != VERSION:
                 raise errors.StorageError("SIRIL_REVALIDATION_REQUIRED")
@@ -37,15 +40,16 @@ class SoftwareService:
     def status(self):
         try:
             settings = storage_config.load_storage_settings(self.root)
-            enabled = settings.get("software", {}).get("siril_enabled", True) is True
+            enabled = self.lifecycle.enabled(settings)
             config = self.current(check_enabled=False)
             return {"os": platform.system(), "target_version": VERSION, "state": "ready",
                     "enabled": enabled, **{k: config[k] for k in ("path", "version", "verified_at")}}
         except errors.StorageError as exc:
             body = {"os": platform.system(), "target_version": VERSION, "state": exc.code, "enabled": False}
             try:
-                software = storage_config.load_storage_settings(self.root).get("software", {})
-                body["enabled"] = software.get("siril_enabled", True) is True
+                settings = storage_config.load_storage_settings(self.root)
+                software = settings.get("software", {})
+                body["enabled"] = self.lifecycle.enabled(settings)
                 saved = software.get("siril")
                 if isinstance(saved, dict) and isinstance(saved.get("path"), str):
                     body["path"] = saved["path"]
@@ -56,12 +60,11 @@ class SoftwareService:
     def set_enabled(self, enabled):
         if type(enabled) is not bool:
             raise errors.StorageError("INVALID_REQUEST")
-        with self.runtime.workspaces.lock():
-            if enabled:
-                self.current(check_enabled=False)
-            settings = storage_config.load_storage_settings(self.root)
-            settings.setdefault("software", {})["siril_enabled"] = enabled
-            storage_config.write_storage_settings(self.root, settings, settings["revision"])
+        if enabled:
+            self.lifecycle.set_enabled(True, lambda: self.current(check_enabled=False),
+                                       busy=self.busy, busy_code="SIRIL_BUSY")
+        else:
+            self._disable()
         return self.status()
 
     def probe(self, value):
@@ -88,22 +91,27 @@ class SoftwareService:
 
     def save(self, value):
         row = self.probe(value)
-        with self.runtime.workspaces.lock():
+        with self.lifecycle.lock, self.runtime.workspaces.lock():
             if executable(row["path"])[1] != row["fingerprint"]:
                 raise errors.StorageError("SIRIL_REVALIDATION_REQUIRED")
             settings = storage_config.load_storage_settings(self.root)
             software = settings.setdefault("software", {})
             software["siril"] = row
-            software["siril_enabled"] = True
             storage_config.write_storage_settings(self.root, settings, settings["revision"])
         return self.status()
 
     def clear(self):
-        with self.runtime.workspaces.lock():
-            settings = storage_config.load_storage_settings(self.root)
-            settings.get("software", {}).pop("siril", None)
-            storage_config.write_storage_settings(self.root, settings, settings["revision"])
+        self._disable(clear=lambda software: software.pop("siril", None))
         return self.status()
+
+    def _disable(self, *, clear=None):
+        lock = self.runtime.formal_processing
+        if not lock.acquire(blocking=False):
+            raise errors.StorageError("SIRIL_BUSY")
+        try:
+            self.lifecycle.set_enabled(False, self.current, clear=clear, busy=self.busy, busy_code="SIRIL_BUSY")
+        finally:
+            lock.release()
 
     def discover(self):
         environ = {key.upper(): value for key, value in self.runtime.environ.items()} if os.name == "nt" else self.runtime.environ

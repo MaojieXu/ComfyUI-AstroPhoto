@@ -355,7 +355,7 @@ class PreviewService:
             if self._closing or self.runtime.closing.is_set():
                 raise errors.StorageError("PREVIEW_UNAVAILABLE")
             settings = storage_config.load_storage_settings(self.runtime.root)
-            if settings.get("software", {}).get("siril_enabled", True) is not True:
+            if not self.software.lifecycle.enabled(settings):
                 raise errors.StorageError("SIRIL_DISABLED")
             factor = 1 if queue else input_factor
             current = self.current.get(owner)

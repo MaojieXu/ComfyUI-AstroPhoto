@@ -6,6 +6,9 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINTS = (ROOT / 'README.md', ROOT / 'AGENTS.md', ROOT / 'mcp/README.md', ROOT / 'benchmark/README.md')
+FEATURE_ROOT = ROOT / '.agents/features'
+FEATURE_STATES = {'active', 'abandoned', 'completed', 'paused'}
+FEATURE_KINDS = {'feature', 'bugfix', 'refactor', 'research'}
 
 
 def slug(text):
@@ -15,12 +18,9 @@ def slug(text):
 
 def test_maintained_markdown_links_resolve():
     errors = []
-    feature_root = ROOT / '.agents/features'
-    active_features = sorted(path for path in feature_root.iterdir() if path.is_dir() and path.name != 'archive')
     maintained = sorted((ROOT / 'docs').rglob('*.md'))
     maintained.extend(sorted((ROOT / '.agents/skills').rglob('*.md')))
-    for directory in active_features:
-        maintained.extend(sorted(directory.rglob('*.md')))
+    maintained.extend(sorted((FEATURE_ROOT / 'active').rglob('*.md')))
     for source in (*ENTRYPOINTS, *maintained):
         assert source.is_file(), source
         for link in re.findall(r'\]\(([^)]+)\)', source.read_text(encoding='utf-8-sig')):
@@ -46,15 +46,22 @@ def test_maintained_markdown_links_resolve():
 LOG_SECTIONS = ('## 当前状态', '## 当前需求', '## 方案与决策', '## 验收场景', '## 影响文件', '## 关键变化')
 
 
-def test_feature_lifespan_skill_and_archive_logs_available():
+def test_feature_lifespan_skill_and_state_logs_available():
     skill = ROOT / '.agents/skills/feature-lifespan/SKILL.md'
     assert skill.is_file(), skill
     contents = skill.read_text(encoding='utf-8-sig')
     assert all(section in contents for section in LOG_SECTIONS), skill
-    archive = ROOT / '.agents/features/archive'
-    assert archive.is_dir(), archive
-    logs = sorted(path for state in ('completed', 'abandoned', 'paused') for path in (archive / state).glob('**/log.md'))
-    assert logs, 'no archived feature logs follow the state/kind/name layout'
+    assert {path.name for path in FEATURE_ROOT.iterdir() if path.is_dir()} == FEATURE_STATES
+    logs = []
+    for state in sorted(FEATURE_STATES):
+        state_root = FEATURE_ROOT / state
+        for kind in sorted(path for path in state_root.iterdir() if path.is_dir()):
+            assert kind.name in FEATURE_KINDS, kind
+            for directory in sorted(path for path in kind.iterdir() if path.is_dir()):
+                log = directory / 'log.md'
+                assert log.is_file(), log
+                logs.append(log)
+    assert logs, 'no feature logs follow the state/kind/name layout'
     incomplete = []
     for log in logs:
         text = log.read_text(encoding='utf-8-sig')

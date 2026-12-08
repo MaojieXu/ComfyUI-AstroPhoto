@@ -208,14 +208,14 @@ function guardComposition(event: KeyboardEvent) { if (event.isComposing || event
 function nameKey(value: string) { return value.trim().normalize('NFC').toLocaleLowerCase(); }
 function nameError(value: string, editing: NonNullable<typeof edit.value>) {
   if (!value) return '';
-  if ([...value].length > 120 || value === '.' || value === '..' || /[/\\]/.test(value) || [...value].some(char => char.charCodeAt(0) < 32)) return t('assetLibrary.projectUi.invalidName');
+  if ([...value].length > 120 || value === '.' || value === '..' || /[/\\]/.test(value) || [...value].some(char => char.charCodeAt(0) < 32)) return 'assetLibrary.projectUi.invalidName';
   const key = nameKey(value);
   if (editing.type === 'create-project' || editing.type === 'rename-project') {
-    return projectRows.value.some(row => row.id !== editing.projectId && nameKey(row.name) === key) ? t('assetLibrary.projectUi.nameConflict') : '';
+    return projectRows.value.some(row => row.id !== editing.projectId && nameKey(row.name) === key) ? 'assetLibrary.projectUi.nameConflict' : '';
   }
   const rows = projectData.value[editing.projectId || '']?.items || [];
   const parent = editing.type === 'rename-node' ? rows.find(row => row.id === editing.nodeId)?.parent_id : editing.parentId;
-  return rows.some(row => row.id !== editing.nodeId && row.parent_id === (parent ?? null) && nameKey(row.name) === key) ? t('assetLibrary.projectUi.nameConflict') : '';
+  return rows.some(row => row.id !== editing.nodeId && row.parent_id === (parent ?? null) && nameKey(row.name) === key) ? 'assetLibrary.projectUi.nameConflict' : '';
 }
 async function saveInline() {
   const editing = edit.value;
@@ -256,7 +256,7 @@ async function saveInline() {
       error.value = cause;
     } else if (cause instanceof ApiError && (cause.code === 'INVALID_REQUEST' || (cause.code === 'REVISION_CONFLICT' && (cause.details?.name || cause.details?.path || cause.details?.existing_path)))) {
       edit.value = null;
-      message.value = t(cause.code === 'INVALID_REQUEST' ? 'assetLibrary.projectUi.invalidName' : 'assetLibrary.projectUi.nameConflict');
+      message.value = cause.code === 'INVALID_REQUEST' ? 'assetLibrary.projectUi.invalidName' : 'assetLibrary.projectUi.nameConflict';
     } else if (cause instanceof ApiError && cause.code === 'REVISION_CONFLICT') {
       editError.value = cause;
       if (editing.projectId) await loadProject(editing.projectId).catch(refreshError => { error.value = refreshError; });
@@ -543,8 +543,9 @@ function dismissPointMenu() {
         :busy="busy" :refresh-token="pickerRefresh" @close="closePicker" @add="addAssets" />
       <LibraryError v-if="projects.state === 'error'" :error="projects.error" :retry="refreshProjects" />
       <LibraryError v-if="error" :error="error" />
-      <p v-if="message" class="ap-project-message" role="status">{{ message }}</p>
+      <p v-if="message" class="ap-project-message" role="status">{{ t(message) }}</p>
       <p v-if="projects.state === 'ready' && !projectRows.length && !edit" class="ap-project-empty">{{ t('assetLibrary.projectEmptyContext') }}</p>
+      <p v-else-if="projects.state === 'loading'" class="ap-project-empty" role="status">{{ t('states.loading') }}</p>
       <p v-else-if="query.trim() && projectRows.length && !projectRows.some(projectVisible)" class="ap-project-empty">{{ t('assetLibrary.projectUi.noResults') }}</p>
       <ul class="ap-project-tree" @click.self="selected = null" @focusin="revealTreeFocus">
         <li v-if="edit?.type === 'create-project'" class="ap-project-inline"><form @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>

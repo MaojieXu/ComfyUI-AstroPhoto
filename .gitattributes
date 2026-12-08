@@ -5,7 +5,11 @@ js/** linguist-generated=true -whitespace
 # Preserve handoff evidence and skill manifests byte for byte.
 .agents/archive/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
 .agents/handoff/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
-.agents/features/archive/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
-.agents/features/archive/**/evidence/*.txt -whitespace
+.agents/features/abandoned/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+.agents/features/abandoned/**/evidence/*.txt -whitespace
+.agents/features/completed/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+.agents/features/completed/**/evidence/*.txt -whitespace
+.agents/features/paused/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+.agents/features/paused/**/evidence/*.txt -whitespace
 .agents/notes/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
 .agents/skills/astrophoto-sop/** -text

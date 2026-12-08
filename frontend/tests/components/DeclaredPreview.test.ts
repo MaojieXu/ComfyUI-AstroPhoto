@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { registerDeclaredPreviews } from '../../src/features/nodes/preview/declaredPreview';
+import { registerDeclaredPreviews } from '../../../extension/node_components/frontend/preview/declaredPreview';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 

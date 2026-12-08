@@ -346,7 +346,7 @@ test('04-A/C: real Reka options support keyboard selection and Escape in a narro
   await button('Save').click();
   await expect.element(nameField()).toHaveValue(train.name);
   await expect.element(page.getByRole('combobox', { name: 'Primary optics', exact: true })).toHaveTextContent(optics.name);
-  const accessoryPicker = page.getByRole('combobox', { name: 'Optical accessories', exact: true });
+  const accessoryPicker = page.getByRole('combobox', { name: 'Optical accessory', exact: true });
   await accessoryPicker.click();
   await page.getByRole('option', { name: accessory.name, exact: true }).click();
   await expect.element(accessoryPicker).toHaveTextContent(accessory.name);

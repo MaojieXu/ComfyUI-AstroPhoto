@@ -137,6 +137,27 @@ function reportOutcome(job: Receipt) {
   }
 }
 
+/** Rebuild open task notifications in the current language without stacking a second one. */
+export function refreshTaskNotifications() {
+  if (!translate) return;
+  const open = [...openNotices.keys()];
+  if (!open.length) return;
+  for (const id of open) dismissNotification(openNotices.get(id));
+  openNotices.clear();
+  notifications.clear();
+  for (const id of open) {
+    const code = taskLocalErrors.value[id];
+    if (code) {
+      // A client-side failure is more specific than the receipt it belongs to.
+      reportTaskError(id, code, translate('taskPanel.failedTitle', { name: translate('taskPanel.import') }),
+        translate('taskPanel.failedHint'));
+      continue;
+    }
+    const receipt = taskReceipts.value.find(job => job.operation_id === id);
+    if (receipt) reportOutcome(receipt);
+  }
+}
+
 export function startTaskTracking(t: Translate) {
   translate = t;
   if (controller || suspended) return;

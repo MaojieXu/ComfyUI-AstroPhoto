@@ -35,7 +35,7 @@ def _physical(pixels, scale, zero, blank):
     return values
 
 
-def _curve(values):
+def _curve(values, target):
     import numpy as np
 
     finite = values[np.isfinite(values)]
@@ -51,20 +51,19 @@ def _curve(values):
     # A quantized background can have zero MAD despite non-uniform samples. Use one display code.
     black = median - (2.8 * deviation if deviation else 1 / 255)
     background = np.clip((median - black) / (white - black), 0.0, 1.0)
-    target = 0.25
     midtone = background * (1 - target) / (target + background * (1 - 2 * target))
     epsilon = np.finfo(np.float64).eps
     return ChannelStretch(float(black), float(white), float(np.clip(midtone, epsilon, 1 - epsilon)))
 
 
-def _statistics(planes, scale, zero, blank, linked):
+def _statistics(planes, scale, zero, blank, linked, target):
     # Use an odd stride so the sample includes all phases of a 2x2 CFA when downsampling.
     height, width = planes.shape[-2:]
     row_step = ((height - 1) // 256) | 1
     column_step = ((width - 1) // 256) | 1
     sample = _physical(planes[:, ::row_step, ::column_step], scale, zero, blank)
     del planes
-    curves = (_curve(sample),) if linked else tuple(_curve(plane) for plane in sample)
+    curves = (_curve(sample, target),) if linked else tuple(_curve(plane, target) for plane in sample)
     return DisplayStretch(len(sample), curves)
 
 
@@ -100,12 +99,32 @@ def _render_plane(plane, curve, size, top_down, scale, zero, blank, checkpoint):
     return image if image.size == size else image.resize(size, Image.Resampling.BILINEAR)
 
 
+def resize_linear_plane(plane, size, scale, zero, blank):
+    """Resize finite linear samples and leave pixels without data blank."""
+    import numpy as np
+    from PIL import Image
+
+    values = _physical(plane, scale, zero, blank).astype(np.float32)
+    valid = np.isfinite(values)
+    values[~valid] = 0
+    resized = np.array(Image.fromarray(values).resize(size, Image.Resampling.BILINEAR))
+    if valid.all():
+        return resized
+    weights = np.asarray(Image.fromarray(valid.astype(np.float32)).resize(size, Image.Resampling.BILINEAR))
+    np.divide(resized, weights, out=resized, where=weights > 0)
+    resized[weights <= 0] = np.nan
+    return resized
+
+
 def render_preview_png(
     path: Path,
     *,
     resize_factor: int = 1,
+    longest_edge: int | None = None,
     linked: bool = True,
     auto_stretch: bool = True,
+    background_target: float = 0.25,
+    resize_before_stretch: bool = False,
     stretch: DisplayStretch | None = None,
     checkpoint: Callable[[], None] | None = None,
 ) -> tuple[bytes, DisplayStretch]:
@@ -116,8 +135,8 @@ def render_preview_png(
     except ImportError as exc:
         raise StorageError("FITS_DEPENDENCY_UNAVAILABLE") from exc
 
-    if resize_factor not in (1, 2, 4, 8):
-        raise ValueError("Preview resize factor must be 1, 2, 4, or 8")
+    if resize_factor not in (1, 2, 4, 8, 16):
+        raise ValueError("Invalid preview resize factor")
     if path.suffix.lower() not in frame_io.SUFFIXES:
         raise StorageError("FITS_INVALID")
     initial = fingerprint(source_stat(path))
@@ -129,7 +148,8 @@ def render_preview_png(
             hdu.verify("exception")
             header = hdu.header
             height, width = hdu.shape[-2:]
-            size = frame_io.preview_dimensions(width, height, 0, resize_factor=resize_factor)
+            size = (frame_io.preview_dimensions(width, height, longest_edge) if longest_edge is not None
+                    else frame_io.preview_dimensions(width, height, 0, resize_factor=resize_factor))
             top_down = str(header.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
             bitpix = header["BITPIX"]
             divisor = (1 << bitpix) - 1 if bitpix > 0 else 1
@@ -139,8 +159,19 @@ def render_preview_png(
             planes = hdu.data if len(hdu.shape) == 3 else hdu.data[None, ...]
             images = []
             try:
+                if resize_before_stretch and size != (width, height):
+                    import numpy as np
+
+                    reduced = []
+                    for plane in planes:
+                        if checkpoint is not None:
+                            checkpoint()
+                        reduced.append(resize_linear_plane(plane, size, scale, zero, blank))
+                    del plane
+                    planes = np.stack(reduced)
+                    scale, zero, blank = 1, 0, None
                 if stretch is None:
-                    stretch = (_statistics(planes, scale, zero, blank, linked) if auto_stretch else
+                    stretch = (_statistics(planes, scale, zero, blank, linked, background_target) if auto_stretch else
                                DisplayStretch(len(planes), (ChannelStretch(0.0, 1.0, 0.5),)))
                 if stretch.channels != len(planes):
                     raise StorageError("FITS_INVALID", "Preview image channel count changed")

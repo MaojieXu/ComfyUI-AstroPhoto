@@ -1,14 +1,26 @@
 import { fileURLToPath, URL } from 'node:url'
+import { createRequire } from 'node:module'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 
+const resolveFrontendDependency = createRequire(import.meta.url).resolve
+
 export default defineConfig({
     // Library mode otherwise leaves Vue's environment checks for the consumer.
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    plugins: [vue(), vueJsx()],
+    plugins: [{
+        name: 'resolve-extension-dependencies',
+        enforce: 'pre',
+        resolveId(source, importer) {
+            if (importer?.includes('/extension/') &&
+                (source.startsWith('@comfyorg/design-system/') || source === '@vueuse/core' || source === 'reka-ui')) {
+                return resolveFrontendDependency(source)
+            }
+        },
+    }, vue(), vueJsx()],
     resolve: {
-        dedupe: ['vue', 'vue-i18n'],
+        dedupe: ['vue', 'vue-i18n', '@comfyorg/design-system', '@vueuse/core', 'reka-ui'],
         alias: {
             '@': fileURLToPath(new URL('./src', import.meta.url))
         },

@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { registerFitsSource } from '../../src/features/nodes/sources/fitsSource';
+import { registerFileWidgets as registerFitsSource } from '../../../extension/core/frontend/fileWidgets';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 
@@ -153,7 +153,7 @@ test('a missing file clears its old displayed path while a network error is not 
   };
   registerFitsSource(host);
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FILE_SOURCE(node as never, 'source', {} as never, host).widget;
-  await vi.waitFor(() => expect(element!.textContent).toContain('暂无素材文件'));
+  expect(element!.querySelector('[role=combobox]')).toBeNull();
   options!.setValue(id);
   await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/image.fit'));
   expect(element!.textContent).not.toContain('暂无素材文件');

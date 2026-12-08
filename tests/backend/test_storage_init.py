@@ -725,6 +725,23 @@ def test_concurrent_init_converges_and_retry_preserves_completed_steps(storage, 
     assert storage.ensure_layout()["created"] == []
 
 
+def test_reopening_library_preserves_extension_directory(tmp_path):
+    root = tmp_path / "data"
+    roots = DataRoots(root)
+
+    def start(path):
+        return AstroPhotoRuntime.initialize(path, {})
+
+    roots.open(root, start).close()
+    directory = root / "extensions" / "siril"
+    assert not directory.parent.exists()
+    directory.mkdir(parents=True)
+    record = directory / "extension.txt"
+    record.write_text("preserve", encoding="utf-8")
+    roots.open(root, start).close()
+    assert record.read_text(encoding="utf-8") == "preserve"
+
+
 def test_registered_root_never_reenters_creation_after_manifest_regression(tmp_path):
     root = tmp_path / "data"
     roots = DataRoots(root)

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from ..core.errors import StorageError
+from .preview.definition import FilePreview
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Port:
     factory: Callable
     display_name: LocalizedText | None = None
     tooltip: LocalizedText | None = None
+    type_name: str | None = None
 
     def build(self):
         text = {}
@@ -74,12 +76,12 @@ def _port_factory(type_name, direction, options):
 
 def Input(id, type_name, *, display_name=None, tooltip=None, **options):
     """Declare a native input or widget by its V3 class name or custom socket type."""
-    return Port(id, _port_factory(type_name, "Input", options), display_name, tooltip)
+    return Port(id, _port_factory(type_name, "Input", options), display_name, tooltip, type_name)
 
 
 def Output(id, type_name, *, display_name=None, tooltip=None, **options):
     """Declare a native output by its V3 class name or custom socket type."""
-    return Port(id, _port_factory(type_name, "Output", options), display_name, tooltip)
+    return Port(id, _port_factory(type_name, "Output", options), display_name, tooltip, type_name)
 
 
 @dataclass(frozen=True, eq=False)
@@ -100,11 +102,27 @@ class NodeDefinition:
     outputs: tuple[Port, ...] = ()
     parameters: tuple[Port, ...] = ()
     extra_inputs: tuple[Port, ...] = ()
-    preview: PreviewConfig | None = None
+    preview: PreviewConfig | FilePreview | None = None
     hidden: Callable | None = None
     is_output_node: bool = False
     search_aliases: tuple[str, ...] = ()
     with_node_context: bool = False
+    not_idempotent: bool = False
+
+    def node_output(self, result):
+        """Normalize the backend result to native ComfyUI output."""
+        from comfy_api.latest import io
+
+        if isinstance(result, io.NodeOutput):
+            return result
+        output_count = len(self.outputs)
+        if output_count == 1:
+            return io.NodeOutput(result)
+        if output_count == 0 and result is None:
+            return io.NodeOutput()
+        if isinstance(result, tuple) and len(result) == output_count:
+            return io.NodeOutput(*result)
+        raise TypeError(f"{self.node_id} must return {output_count} outputs")
 
     @property
     def locale(self):
@@ -141,6 +159,7 @@ class NodeDefinition:
                     hidden=list(declaration.hidden()) if declaration.hidden is not None else [],
                     search_aliases=list(declaration.search_aliases),
                     is_output_node=declaration.is_output_node,
+                    not_idempotent=declaration.not_idempotent,
                 )
 
             @classmethod
@@ -154,7 +173,7 @@ class NodeDefinition:
                 if declaration.with_node_context:
                     args = (cls, *args)
                 try:
-                    result = declaration.backend(*args, **inputs)
+                    result = declaration.node_output(declaration.backend(*args, **inputs))
                 except BaseException as exc:
                     runlog.record("node.execute", "finished",
                                   outcome="cancelled" if type(exc).__name__ == "InterruptProcessingException" else "failed",
@@ -173,15 +192,6 @@ class NodeDefinition:
                 runlog.record("node.execute", "finished", outcome="succeeded",
                               duration_ms=(monotonic() - started) * 1000,
                               source="host.node", node_id=node_id)
-                if isinstance(result, io.NodeOutput):
-                    return result
-                output_count = len(declaration.outputs)
-                if output_count == 1:
-                    return io.NodeOutput(result)
-                if output_count == 0 and result is None:
-                    return io.NodeOutput()
-                if isinstance(result, tuple) and len(result) == output_count:
-                    return io.NodeOutput(*result)
-                raise TypeError(f"{declaration.node_id} must return {output_count} outputs")
+                return result
 
         return DeclaredNode

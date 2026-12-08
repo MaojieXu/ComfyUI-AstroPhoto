@@ -1,4 +1,4 @@
-import { computed, h, onScopeDispose, shallowRef, type ShallowRef } from 'vue';
+import { computed, h, onScopeDispose, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToastId } from '@comfyorg/comfyui-frontend-types';
 import {
@@ -15,6 +15,9 @@ import { buttonVariants } from '@comfyorg/design-system/button.variants';
 import Input from '@comfyorg/design-system/input/Input';
 import { dismissNotification, notifyHost } from '../../host/notify';
 import { nativePicker } from './nativePicker';
+import { getPreviewSettings } from '../../../../extension/node_components/frontend/preview/settings';
+import { workflowCache } from '../../host/workflowCache';
+import { app } from '../../host/comfy';
 import { formatBytes } from './format';
 import { errorText as resolveErrorText } from '../../i18n/errorText';
 
@@ -31,6 +34,7 @@ let noticesToast: ToastId | undefined;
 let noticesShown: string[] = [];
 const shownNotices = new Set<string>();
 let currentRecovery: ((chooseAnother?: boolean, diagnostics?: string[]) => void) | undefined;
+let pollFailure: { titleKey: string; code: string } | undefined;
 
 function joinHostPath(directory: string, name: string) {
   const separator = directory.includes('\\') ? '\\' : '/';
@@ -48,7 +52,7 @@ function intervalFor(phase: string): number | undefined {
 
 /** Owns the storage lifecycle query, retry loop, recovery, notices and failure notification. */
 export function useStorageLifecycle() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const lifecycle = shallowRef<StorageLifecycle | null>(null);
   const recoveryBusy = shallowRef(false);
   const confirmingReset = shallowRef(false);
@@ -98,6 +102,23 @@ export function useStorageLifecycle() {
     failureToast = undefined;
     notifiedFailure = '';
   }
+
+  // Resident notifications are rebuilt in the new language; a transient success toast keeps its wording.
+  function refreshNotifications() {
+    for (const toast of [failureToast, resetProgress, noticesToast]) dismissNotification(toast);
+    failureToast = undefined;
+    resetProgress = undefined;
+    noticesToast = undefined;
+    for (const id of noticesShown) shownNotices.delete(id);
+    noticesShown = [];
+    notifiedFailure = '';
+    if (lifecycle.value) syncNotifications(lifecycle.value);
+    // A failed refresh has no state to rebuild from; keep its resident notice in the new language.
+    if (pollFailure) notifyFailure(t(pollFailure.titleKey), errorText(pollFailure.code),
+      [errorText(pollFailure.code), pollFailure.code], 'poll');
+  }
+
+  watch(locale, refreshNotifications);
 
   function errorText(code: string) {
     return resolveErrorText(t, code);
@@ -189,14 +210,20 @@ export function useStorageLifecycle() {
         state = await fetchStorageLifecycle(current.signal);
       }
       if (current.signal.aborted || disposed) return;
+      if (state.lifecycle_status === 'ready' && lifecycle.value?.lifecycle_status !== 'ready') {
+        void getPreviewSettings(current.signal).catch(() => undefined);
+        workflowCache(app)?.resync();
+      }
       lifecycle.value = state;
+      pollFailure = undefined;
       syncNotifications(state);
       schedule(state.lifecycle_status);
     } catch (error) {
       if (current.signal.aborted || disposed) return;
-      const reason = t(lifecycle.value ? 'storageLifecycle.stale' : 'storageLifecycle.error');
+      const titleKey = lifecycle.value ? 'storageLifecycle.stale' : 'storageLifecycle.error';
       const code = displayError(error).code;
-      notifyFailure(reason, code, [reason, code], 'poll');
+      pollFailure = { titleKey, code };
+      notifyFailure(t(titleKey), errorText(code), [errorText(code), code], 'poll');
       schedule(undefined);
     }
   }
@@ -253,7 +280,7 @@ export function useStorageLifecycle() {
     } catch (error) {
       const code = displayError(error).code;
       notifyFailure(t('storageLifecycle.resetSteps.failed'), errorText(code), [code], 'reset-request:' + code, true);
-      return errorText(code);
+      return code;
     } finally {
       recoveryBusy.value = false;
     }
@@ -354,8 +381,8 @@ export function useStorageLifecycle() {
             ...(measured ? { value: copied, max: total } : {}) }),
           measured && h('p', `${formatBytes(copied)} / ${formatBytes(total)}`),
           h('p', { style: { overflowWrap: 'anywhere' } }, t('storageLifecycle.backupPath') + ': ' + (receipt?.backup_path ?? destination.value)),
-          step === 'failed' && h('p', { role: 'alert' }, submissionError.value ??
-            receipt?.error?.message ?? title),
+          step === 'failed' && h('p', { role: 'alert' }, submissionError.value ? errorText(submissionError.value)
+            : receipt?.error ? errorText(receipt.error.code) : title),
           step === 'failed' && needsDirectory && !receipt?.pending && action(t('storageLifecycle.changeBackupLocation'), () => {
             previous = lifecycle.value?.reset;
             backupId.value = crypto.randomUUID();

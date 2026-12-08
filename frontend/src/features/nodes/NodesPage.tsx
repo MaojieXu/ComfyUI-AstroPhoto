@@ -1,6 +1,5 @@
 import { computed, defineComponent, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import Button from '@comfyorg/design-system/button/Button';
 import type { NodeCatalog } from './api';
 import { ApiError } from '../../api/client';
 import type { Resource } from '../../shared/useResource';
@@ -8,9 +7,9 @@ import { SearchField } from '../../shared/SearchField';
 import { SearchOptions } from '../../shared/SearchOptions';
 import { useStoredChoice } from '../../shared/useStoredChoice';
 import { Feedback } from '../../shared/Feedback';
-import { BackButton } from '../../shared/BackButton';
 import { createCanvasNode } from '../../host/canvas';
 import { notifyHost } from '../../host/notify';
+import { errorText } from '../../i18n/errorText';
 import { attachCanvasDrop } from '../../host/dragDrop';
 import { buildNodeTree, NodeTree } from './NodeTree';
 import { bookmarkSetting, readNodeBookmarks, readPersistedNodeBookmarks, setNodeBookmark } from '../../host/nodeBookmarks';
@@ -20,7 +19,7 @@ import { localizeNodeCard, nodeCategoryLabel } from '../../i18n/nodeDefinitions'
 
 const sortOrders = ['original', 'alphabetical'] as const;
 
-type Props = { active: boolean; resource: Resource<NodeCatalog>; refresh: () => void; homeActivation?: number };
+type Props = { active: boolean; resource: Resource<NodeCatalog>; refresh: () => void };
 
 export const NodesPage = defineComponent(
     (props: Props) => {
@@ -30,7 +29,6 @@ export const NodesPage = defineComponent(
         const collapsedMatches = shallowRef(new Set<string>());
         const selectedCategories = shallowRef<string[]>([]);
         const [order, setOrder] = useStoredChoice('AstroPhoto.Nodes.Sort', sortOrders);
-        const selected = ref<string | null>(null);
         const bookmarks = shallowRef(readNodeBookmarks());
         const bookmarkPending = ref(false);
         let bookmarkRead = 0;
@@ -45,14 +43,7 @@ export const NodesPage = defineComponent(
         };
         const drag = attachCanvasDrop(allows, showNodeFeedback);
         onScopeDispose(() => { disposed = true; drag.dispose(); });
-        const detailBack = shallowRef<HTMLDivElement | null>(null);
         const searchField = shallowRef<{ focus: () => void } | null>(null);
-        let detailTrigger: HTMLElement | undefined;
-        let listScroll = 0;
-        watch(() => props.homeActivation, () => {
-            selected.value = null;
-            detailTrigger = undefined;
-        });
         const handleSearch = (value: string) => {
             query.value = value;
             collapsedMatches.value = new Set();
@@ -91,30 +82,9 @@ export const NodesPage = defineComponent(
         );
         watch(
             [() => props.active, () => props.resource],
-            ([, resource]) => {
-                drag.cancel();
-                if (resource.state === 'ready' && selected.value && !byId.value.has(selected.value)) {
-                    selected.value = null;
-                    detailTrigger = undefined;
-                }
-            },
+            () => drag.cancel(),
             { flush: 'sync' },
         );
-        async function selectNode(id: string, trigger: HTMLElement) {
-            if (!allows(id)) return;
-            detailTrigger = trigger;
-            selected.value = id;
-            await nextTick();
-            if (allows(id) && selected.value === id) detailBack.value?.querySelector('button')?.focus();
-        }
-        async function closeDetail() {
-            selected.value = null;
-            await nextTick();
-            if (disposed || !props.active || selected.value) return;
-            if (detailTrigger?.isConnected) detailTrigger.focus({ preventScroll: true });
-            else searchField.value?.focus();
-            detailTrigger = undefined;
-        }
         async function toggleBookmark(id: string, path: string, trigger: HTMLElement) {
             if (!allows(id) || bookmarkPending.value) return;
             bookmarkRead++;
@@ -127,7 +97,7 @@ export const NodesPage = defineComponent(
             } catch (error) {
                 const code = error instanceof ApiError &&
                     (error.code === 'bookmarkUnsupported' || error.code === 'bookmarkUnverified') ? error.code : 'bookmark';
-                notifyHost('error', t(`errors.${code}`), { description: code });
+                notifyHost('error', errorText(t, code));
             } finally {
                 bookmarkPending.value = false;
                 await nextTick();
@@ -185,7 +155,6 @@ export const NodesPage = defineComponent(
                 else next.delete(path);
                 target.value = next;
             };
-            const detail = selected.value ? byId.value.get(selected.value) : undefined;
             const add = (id: string) => {
                 if (!allows(id)) return;
                 try {
@@ -198,9 +167,9 @@ export const NodesPage = defineComponent(
             const treeActions = {
                 isExpanded: (path: string) => search ? !collapsedMatches.value.has(path) : expanded.value.has(path),
                 setExpanded: updateExpansion,
-                selectNode,
+                addNode: add,
                 startDrag: drag.start,
-                previewEnabled: active && !detail,
+                previewEnabled: active,
                 isBookmarked: (path: string) => bookmarks.value.includes(path),
                 toggleBookmark,
                 bookmarkPending: bookmarkPending.value,
@@ -254,13 +223,7 @@ export const NodesPage = defineComponent(
                     {resource.state === 'error' && <Feedback error={resource.error} retry={refresh} />}
                     {resource.state === 'ready' && (
                         <>
-                            <div hidden={!!detail} class="ap-scroll"
-                                ref={element => {
-                                    if (element instanceof HTMLElement && !detail && active) element.scrollTop = listScroll;
-                                }}
-                                onScroll={event => {
-                                    if (active && !detail) listScroll = (event.currentTarget as HTMLElement).scrollTop;
-                                }}>
+                            <div class="ap-scroll">
                                 {resource.data.partial && <p role="status">{t('nodes.partial')}</p>}
                                 <h3 class="ap-bookmarks-heading">{t('nodes.bookmarks')}</h3>
                                 {favoriteNodes.length === 0 ? (
@@ -284,38 +247,6 @@ export const NodesPage = defineComponent(
                                     />
                                 ) : null}
                             </div>
-                            {detail && (
-                                <div class="ap-scroll">
-                                    <div ref={detailBack} class="ap-detail-heading">
-                                        <BackButton onBack={closeDetail} />
-                                        <h2>{detail.title}</h2>
-                                    </div>
-                                    <code>{detail.id}</code>
-                                    <p>{detail.description || t('nodes.noDescription')}</p>
-                                    <p>{t('nodes.registered')}</p>
-                                    <h3>{t('nodes.inputs')}</h3>
-                                    <dl>
-                                        {detail.inputs.map(([name, type]) => (
-                                            <div key={name}>
-                                                <dt>{name}</dt>
-                                                <dd>{type}</dd>
-                                            </div>
-                                        ))}
-                                    </dl>
-                                    <h3>{t('nodes.outputs')}</h3>
-                                    <dl>
-                                        {detail.outputs.map(([name, type]) => (
-                                            <div key={name}>
-                                                <dt>{name}</dt>
-                                                <dd>{type}</dd>
-                                            </div>
-                                        ))}
-                                    </dl>
-                                    <p>{t('nodes.dependencies')}</p>
-                                    <p>{t('nodes.helpUnavailable')}</p>
-                                    <Button class="ap-native-button" variant="primary" size="md" {...{ type: 'button', onClick: () => add(detail.id) }}>{t('nodes.add')}</Button>
-                                </div>
-                            )}
                         </>
                     )}
 
@@ -323,5 +254,5 @@ export const NodesPage = defineComponent(
             );
         };
     },
-    { props: ['active', 'resource', 'refresh', 'homeActivation'] },
+    { props: ['active', 'resource', 'refresh'] },
 );

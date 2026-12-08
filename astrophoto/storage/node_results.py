@@ -19,16 +19,18 @@ from .manager import fingerprint
 from .paths import checked_path, retry_windows_file_operation, safe_join_workspace
 
 logger = logging.getLogger(__name__)
-RESULT_DIRECTORIES = ("outputs", "previews")
+OUTPUT_DIRECTORY = "outputs"
+RESULT_DIRECTORIES = (OUTPUT_DIRECTORY, "previews")
 # Caller-supplied per-instance tokens carry no workflow identity, so they get a namespace of their
 # own that can never collide with the wf-* workflow directories.
 EXPLICIT_SCOPES = "explicit"
 WORKFLOW_PREFIX = "wf-"
+TAB_PREFIX = "tab-"
 NODE_PREFIX = "node-"
 EXECUTION_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ENCODED_NAME_LENGTH = 66
 LITERAL_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
-WORKFLOW_NAME = re.compile(rf"{WORKFLOW_PREFIX}[a-z0-9%._-]{{1,{ENCODED_NAME_LENGTH}}}")
+WORKFLOW_NAME = re.compile(rf"(?:{WORKFLOW_PREFIX}|{TAB_PREFIX})[a-z0-9%._-]{{1,{ENCODED_NAME_LENGTH}}}")
 NODE_NAME = re.compile(rf"{NODE_PREFIX}[a-z0-9%._-]{{1,{ENCODED_NAME_LENGTH}}}")
 
 
@@ -43,6 +45,14 @@ def node_scope(workflow_id, node_execution_id) -> str:
     workflow = _encoded_identity(workflow_id, "workflow id")
     node = _encoded_identity(node_execution_id, "node execution id")
     return f"{WORKFLOW_PREFIX}{workflow}/{NODE_PREFIX}{node}"
+
+
+def tab_node_scope(tab_id: str, node_execution_id: str | int) -> str:
+    """Locate one node within the lifetime of a ComfyUI workflow tab."""
+    if not EXECUTION_TOKEN.fullmatch(tab_id):
+        raise StorageError("INVALID_REQUEST", "Invalid workflow tab identity")
+    node = _encoded_identity(node_execution_id, "node execution id")
+    return f"{TAB_PREFIX}{tab_id}/{NODE_PREFIX}{node}"
 
 
 def _encoded_identity(value, label: str) -> str:
@@ -117,6 +127,11 @@ class NodeResultStore:
         self._formal = {}
         self._readers = {}
         self._pending_deletion = {}
+        self._tab_owners: dict[str, str] = {}
+        self._tab_nodes: dict[str, set[str]] = {}
+        self._page_revisions: dict[str, int] = {}
+        self._users: dict[str, int] = {}
+        self.preview_entries: dict[tuple[str, str], tuple] = {}
         self._closing = False
 
     def _relative_scope(self, scope):
@@ -134,17 +149,104 @@ class NodeResultStore:
         relative = self._relative_scope(scope)
         return NodeResults(checked_path(self.root.joinpath(*relative.split("/"))), self, relative)
 
+    def sync_page(self, page: str, revision: int, tabs: dict[str, list[str] | None]) -> None:
+        """Reconcile open tabs and loaded node identities for one browser document."""
+        with self.lock:
+            if self._closing:
+                raise StorageError("OPERATION_CANCELLED")
+            if revision <= self._page_revisions.get(page, -1):
+                return
+            prefixes = {TAB_PREFIX + tab_id for tab_id in tabs}
+            for prefix in prefixes:
+                existing = self._tab_owners.get(prefix)
+                if existing is not None and (existing != page or prefix not in self._tab_nodes):
+                    raise StorageError("INVALID_REQUEST", "Workflow tab identity is already assigned")
+            for tab_id, node_ids in tabs.items():
+                previous = self._tab_nodes.get(TAB_PREFIX + tab_id, set())
+                nodes = previous if node_ids is None else {tab_node_scope(tab_id, node_id) for node_id in node_ids}
+                if any(scope in self.retired and (self._users.get(scope) or
+                       any(owner == scope for owner, _ in self._readers)) for scope in nodes - previous):
+                    raise StorageError("OPERATION_CANCELLED")
+            for prefix, owner in list(self._tab_owners.items()):
+                if owner == page and prefix not in prefixes:
+                    self._retire_tab(prefix)
+            for tab_id, node_ids in tabs.items():
+                prefix = TAB_PREFIX + tab_id
+                self._tab_owners[prefix] = page
+                previous = self._tab_nodes.get(prefix, set())
+                nodes = previous if node_ids is None else {tab_node_scope(tab_id, node_id) for node_id in node_ids}
+                # Keep the tab directory even when its canvas is empty.
+                checked_path(self.root / prefix).mkdir(parents=True, exist_ok=True)
+                self._tab_nodes[prefix] = nodes
+                for scope in previous - nodes:
+                    self.retire(scope)
+                for scope in nodes:
+                    if scope in self.retired:
+                        self._finish_retirement(scope)
+                    else:
+                        self.for_scope(scope).root.mkdir(exist_ok=True)
+            self._page_revisions[page] = revision
+
+    def close_page(self, page: str) -> None:
+        """Retire only the tabs registered to the previous browser document."""
+        with self.lock:
+            self._page_revisions.pop(page, None)
+            for prefix, owner in list(self._tab_owners.items()):
+                if owner == page:
+                    self._retire_tab(prefix)
+
+    def _retire_tab(self, prefix: str) -> None:
+        self._tab_owners.pop(prefix, None)
+        for scope in self._tab_nodes.pop(prefix, ()):
+            self.retire(scope)
+        directory = checked_path(self.root / prefix)
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+
     def retire(self, scope):
         scope = self._relative_scope(scope)
-        results = self.for_scope(scope)
         with self.lock:
             self.retired.add(scope)
-            results.clear()
-            results.remove_empty()
+            self._finish_retirement(scope)
+
+    def _finish_retirement(self, scope: str) -> None:
+        if self._users.get(scope) or any(owner == scope for owner, _ in self._readers):
+            return
+        results = self.for_scope(scope)
+        for key in tuple(self.preview_entries):
+            if key[0] == scope:
+                del self.preview_entries[key]
+        results.clear()
+        results.remove_empty()
+        if scope in self._tab_nodes.get(scope.split("/", 1)[0], ()):
+            results.root.mkdir(parents=True, exist_ok=True)
+            self.retired.remove(scope)
+        elif scope.startswith(TAB_PREFIX):
+            self.retired.discard(scope)
 
     def check_active(self, scope):
-        if self._closing or self._relative_scope(scope) in self.retired:
+        scope = self._relative_scope(scope)
+        if self._closing or scope in self.retired:
             raise StorageError("OPERATION_CANCELLED")
+        if scope.startswith(TAB_PREFIX) and scope not in self._tab_nodes.get(scope.split("/", 1)[0], ()):
+            raise StorageError("OPERATION_CANCELLED")
+
+    @contextmanager
+    def use(self, scope: str) -> Iterator[None]:
+        """Defer deletion while a producer or consumer holds this node directory."""
+        scope = self._relative_scope(scope)
+        with self.lock:
+            self.check_active(scope)
+            self._users[scope] = self._users.get(scope, 0) + 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._users[scope] -= 1
+                if self._users[scope] == 0:
+                    del self._users[scope]
+                    if scope in self.retired:
+                        self._finish_retirement(scope)
 
     @contextmanager
     def lease_version(self, scope: str, version: str, relative_key: str) -> Iterator[NodeResultLease]:
@@ -171,10 +273,13 @@ class NodeResultStore:
                     self._readers[identity] = remaining
                 else:
                     del self._readers[identity]
-                    if identity in self._pending_deletion:
+                    if scope in self.retired or identity in self._pending_deletion:
                         try:
-                            results.discard_version(version)
-                            results.remove_empty()
+                            if scope in self.retired:
+                                self._finish_retirement(scope)
+                            else:
+                                results.discard_version(version)
+                                results.remove_empty()
                         except (OSError, StorageError):
                             # Cleanup can retry this owned cache at the next shutdown.
                             logger.warning("Deferred node output cleanup failed for %s/%s",
@@ -183,7 +288,7 @@ class NodeResultStore:
     def close(self):
         with self.lock:
             self._closing = True
-            if self._readers:
+            if self._readers or self._users:
                 raise StorageError("STORAGE_BUSY", "Formal workflow results are still in use")
             self.recover()
 
@@ -211,6 +316,8 @@ class NodeResultStore:
                             results.remove_empty()
                     except (OSError, StorageError):
                         logger.warning("Could not recover node cache %s", scope, exc_info=True)
+                if workflow.is_dir() and not any(workflow.iterdir()):
+                    workflow.rmdir()
 
 
 class NodeResults:
@@ -221,17 +328,13 @@ class NodeResults:
 
     @contextmanager
     def prepare(self, *, temporary_directory=TemporaryDirectory):
-        with self.store.lock, self.store.budget(1):
-            self.store.check_active(self.scope)
-            self.root.mkdir(parents=True, exist_ok=True)
-            temporary = temporary_directory(prefix="working-", dir=self.root)
-        try:
+        with self.store.use(self.scope):
+            with self.store.lock, self.store.budget(1):
+                self.store.check_active(self.scope)
+                self.root.mkdir(parents=True, exist_ok=True)
+                temporary = temporary_directory(prefix="working-", dir=self.root)
             with temporary as path:
                 yield path
-        finally:
-            with self.store.lock:
-                if self.scope in self.store.retired:
-                    self.remove_empty()
 
     def remove_empty(self):
         try:
@@ -242,6 +345,8 @@ class NodeResults:
             if self.root.exists() and not any(self.root.iterdir()):
                 raise
         else:
+            if self.root.parent.name in self.store._tab_nodes:
+                return
             try:
                 self.root.parent.rmdir()
             except OSError:
@@ -252,7 +357,7 @@ class NodeResults:
     def output(root: Path, port: str, filename: str | None = None):
         if "/" in port or (filename is not None and "/" in filename):
             raise StorageError("INVALID_RELATIVE_KEY")
-        folder = safe_join_workspace(root, f"outputs/{port}")
+        folder = safe_join_workspace(root, f"{OUTPUT_DIRECTORY}/{port}")
         return safe_join_workspace(folder, filename) if filename is not None else folder
 
     @staticmethod
@@ -272,6 +377,19 @@ class NodeResults:
             self.store.check_active(self.scope)
             return self._publish(staging, files=files, names=("previews",))
 
+    def publish_outputs(self, staging: Path, *, files, folders):
+        """Replace the formal output ports without touching displayed previews."""
+        with self.store.lock, self.store.budget(0):
+            self.store.check_active(self.scope)
+            return self._publish(staging, files=files, folders=folders, names=(OUTPUT_DIRECTORY,))
+
+    def publish_preview_output(self, staging: Path, *, files):
+        """Replace all preview outputs together once the declared ports are ready."""
+        with self.store.lock, self.store.budget(0):
+            self.store.check_active(self.scope)
+            (self.root / "preview").mkdir(exist_ok=True)
+            return self._publish(staging, files=files, names=("preview/output",))
+
     def publish_version(self, staging: Path, version: str):
         """Install a complete result whose path stays valid until its owner releases it."""
         with self.store.lock, self.store.budget(0):
@@ -289,7 +407,7 @@ class NodeResults:
             return destination
 
     def _output_file(self, version: str, relative_key: str, directory_info: os.stat_result):
-        if not relative_key.startswith("outputs/"):
+        if not relative_key.startswith(OUTPUT_DIRECTORY + "/"):
             raise StorageError("INVALID_RELATIVE_KEY")
         version_root = safe_join_workspace(self.root, f"versions/{version}")
         path = safe_join_workspace(version_root, relative_key)
@@ -365,15 +483,15 @@ class NodeResults:
                 name = current.name
                 if current.exists():
                     retry_windows_file_operation(lambda: current.rename(retired / name))
-                    moved.append(name)
+                    moved.append((current, name))
                 if prepared.exists():
                     retry_windows_file_operation(lambda: prepared.rename(current))
-                    installed.append(name)
+                    installed.append((current, prepared))
         except OSError:
-            for name in reversed(installed):
-                retry_windows_file_operation(lambda: (self.root / name).rename(staging / name))
-            for name in reversed(moved):
-                retry_windows_file_operation(lambda: (retired / name).rename(self.root / name))
+            for current, prepared in reversed(installed):
+                retry_windows_file_operation(lambda: current.rename(prepared))
+            for current, name in reversed(moved):
+                retry_windows_file_operation(lambda: (retired / name).rename(current))
             retired.rmdir()
             raise
         self._discard_retired(retired)
@@ -387,7 +505,7 @@ class NodeResults:
 
     def clear(self):
         with self.store.lock:
-            for name in RESULT_DIRECTORIES:
+            for name in (*RESULT_DIRECTORIES, "preview", "outputs"):
                 path = checked_path(self.root / name)
                 if path.is_dir():
                     rmtree(path)

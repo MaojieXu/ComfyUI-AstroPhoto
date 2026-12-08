@@ -1,6 +1,6 @@
 """Input contract for reading and comparing a live node preview."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,11 +29,13 @@ class PreviewSettings(OutputModel):
     canvas_min: int
     canvas_max: int
     revision: int
+    default_factor: Literal[1, 2, 4, 8, 16]
 
 
 class UpdatePreviewSettings(InputModel):
     expected_revision: int
     canvas: CanvasDimensions
+    default_factor: Literal[1, 2, 4, 8, 16] | None = None
 
 
 class ResultOwner(InputModel):

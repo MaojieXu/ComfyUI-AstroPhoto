@@ -8,11 +8,11 @@
 
 | 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
 | --- | --- | --- | --- | --- | --- |
-| 导入文件 | `AstroPhotoFileSource` | 选择素材或本地文件，将路径交给下游。 | 无连线输入 | 来源文件 `IMAGE_PATH` | [nodes/scientific.py](../../nodes/scientific.py) |
-| 导入文件夹 | `AstroPhotoFolderSource` | 选择登记的子帧组或本地文件夹，将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [nodes/scientific.py](../../nodes/scientific.py) |
-| 汇集文件 | `AstroPhotoAggregate` | 将文件和所选目录第一层的文件复制到同一结果目录。 | 文件 `IMAGE_PATH`（可扩展），文件夹 `FOLDER_PATH`（可扩展） | 汇集结果文件夹 `FOLDER_PATH` | [nodes/scientific.py](../../nodes/scientific.py) |
-| 提取文件 | `AstroPhotoExtractFiles` | 从目录中选择并复制所需文件。 | 来源文件夹 `FOLDER_PATH` | 提取结果文件 `IMAGE_PATH`（仅选一项时），提取结果文件夹 `FOLDER_PATH` | [nodes/scientific.py](../../nodes/scientific.py) |
-| 结果入库 | `AstroPhotoCollectResult` | 将本次工作流的正式结果添加到素材库。 | 正式结果 `ASTROPHOTO_FORMAL_RESULT` | 素材 ID `STRING` | [nodes/collect_result.py](../../nodes/collect_result.py) |
+| 导入文件 | `AstroPhotoFileSource` | 选择素材或本地文件，将路径交给下游。 | 无连线输入 | 来源文件 `IMAGE_PATH` | [file_source.py](../../extension/core/nodes/file_source.py) |
+| 导入文件夹 | `AstroPhotoFolderSource` | 选择登记的子帧组或本地文件夹，将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../extension/core/nodes/folder_source.py) |
+| 汇集文件 | `AstroPhotoAggregate` | 将文件和所选目录第一层的文件复制到同一结果目录。 | 文件 `IMAGE_PATH`（可扩展），文件夹 `FOLDER_PATH`（可扩展） | 汇集结果文件夹 `FOLDER_PATH` | [aggregate.py](../../extension/core/nodes/aggregate.py) |
+| 提取文件 | `AstroPhotoExtractFiles` | 从目录中选择并复制所需文件。 | 来源文件夹 `FOLDER_PATH` | 提取结果文件 `IMAGE_PATH`（仅选一项时），提取结果文件夹 `FOLDER_PATH` | [extract_files.py](../../extension/core/nodes/extract_files.py) |
+| 结果入库 | `AstroPhotoCollectResult` | 将本次工作流的正式结果添加到素材库。 | 正式结果 `ASTROPHOTO_FORMAL_RESULT` | 素材 ID `STRING` | [collect_result.py](../../extension/core/nodes/collect_result.py) |
 
 ## Siril
 
@@ -166,13 +166,13 @@
 
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
-| 全部节点迁移到公共声明、不保留长期双轨 | 已确认目标、未实施；当前 2 个 Siril 节点用公共声明，64 个仍用 `NodeDefinition` | [节点接口单轨迁移](../../.agents/features/2026-12-06_节点接口单轨迁移/log.md) |
-| 高斯模糊与图像反相节点保留 | 已确认保留（2026-12-07）；参数面与真实界面未验收，历史「暂缓」为历史评审 | [高斯模糊](../../.agents/features/2026-11-28_高斯模糊/log.md) · [图像反相](../../.agents/features/2026-11-28_图像反相/log.md) |
+| 全部节点迁移到公共声明、不保留长期双轨 | 已确认目标、未实施；当前 2 个 Siril 节点用公共声明，64 个仍用 `NodeDefinition` | [节点接口单轨迁移](../../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md) |
+| 高斯模糊与图像反相节点保留 | 已确认保留（2026-12-07）；参数面与真实界面未验收，历史「暂缓」为历史评审 | [高斯模糊](../../.agents/features/paused/feature/2026-11-28_高斯模糊/log.md) · [图像反相](../../.agents/features/paused/feature/2026-11-28_图像反相/log.md) |
 | 新增、移除或移动节点后的宿主验收 | 每次按变更执行，历史记录不代表当前版本 | 见[开发指南](../development.md#宿主验证) |
 
 ## 代码与测试入口
 
 | 范围 | 入口 |
 | --- | --- |
-| 注册表 | `nodes/registry.py`、`extension/siril/registry.py`、`extension/siril/command_presentation.py` |
+| 注册表 | `extension/core/nodes/registry.py`、`extension/siril/registry.py`、`extension/siril/command_presentation.py` |
 | 测试 | `tests/nodes/test_registration.py`、`tests/nodes/`、`frontend/tests/components/ScientificNodes.test.ts` |

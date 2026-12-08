@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
 import Button from '@comfyorg/design-system/button/Button';
-import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
+import { ApiError, displayError, getJson, isRecord, requestJson } from '../../api/client';
 import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Device, type Train } from '../equipment/api';
 import { fetchStorage } from '../../api/storage';
 import { useResource } from '../../shared/useResource';
@@ -390,6 +390,10 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
     <input ref="copyFilesPicker" type="file" multiple hidden @change="selectFileList">
     <input ref="directoryPicker" type="file" multiple webkitdirectory hidden @change="selectFileList">
     <LibraryError v-if="storage.state === 'error'" :error="storage.error" :retry="refresh" />
+    <div v-if="storage.state === 'error'" class="ap-assets-form" role="alert">
+      <p>{{ errorText(t, displayError(storage.error)) }}</p>
+      <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh">{{ t('actions.retry') }}</Button>
+    </div>
     <p v-else-if="!policy" role="status">{{ t('states.loading') }}</p>
     <template v-else>
       <IssueNotice v-if="!canImport" kind="warning" :title="t('assetLibrary.storageUnavailable')" />

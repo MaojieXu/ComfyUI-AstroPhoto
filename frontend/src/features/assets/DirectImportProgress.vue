@@ -23,7 +23,7 @@ watch(job, value => {
   const key = `${value.id}:${value.project_error.code}`;
   if (key === notifiedProjectError) return;
   notifiedProjectError = key;
-  notifyHost('warning', t('assetLibrary.importProjectFailed'), { description: value.project_error.code });
+  notifyHost('warning', t('assetLibrary.importProjectFailed'), { description: errorText(t, value.project_error.code) });
 });
 const sources = shallowReactive(new Map<number, File>(props.files.map((file, index) => [index, file])));
 const recoveryPicker = ref<HTMLInputElement>();
@@ -189,7 +189,7 @@ onMounted(() => void synchronize(!!props.files.length));
         <input ref="folderPicker" type="file" multiple webkitdirectory hidden @change="recover">
         <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="pickRecovery()">{{ t('assetLibrary.pickFiles') }}</Button>
         <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="recoveryIndex = undefined; folderPicker?.click()">{{ t('assetLibrary.pickDirectory') }}</Button>
-        <DetailAccordion :title="t('assetLibrary.pendingCount', { count: missing.length })">
+        <DetailAccordion :title="t('assetLibrary.missingSelection', { count: missing.length })">
           <Button v-for="entry in missing" :key="entry.id" type="button" class="ap-native-button ap-recovery-entry" variant="textonly" size="md" @click="pickRecovery(entry.index)">
             #{{ entry.index + 1 }} {{ entry.name }}
           </Button>

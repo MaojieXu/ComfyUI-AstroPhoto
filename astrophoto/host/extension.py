@@ -7,12 +7,12 @@ from pathlib import Path
 
 from comfy_api.latest import ComfyAPI, ComfyExtension, io
 
-from ...nodes.registry import registered_nodes
-from ...nodes.collect_result import AstroPhotoCollectResult
-from ...nodes.scientific import SOURCE_NODES
+from ...extension.core.bundle import node_types as core_node_types
+from ...extension.node_components.preview import registered_widgets
 from ..api.routes import existing_runtime, register_routes
 from ..api.security import trusted_deployment
 from ..workflow.preview.candidates import registered_candidates
+from ..workflow.preview.definition import registered_file_previews
 from ..workflow.results import prompt_result_cache_provider
 from .bootstrap import Runtime, bootstrap
 from .bundles import ProcessingBundle
@@ -20,21 +20,24 @@ from .events import bind_library_events
 from .mcp_runtime import McpRuntime
 
 logger = logging.getLogger(__name__)
-SCIENTIFIC_NODES = (*SOURCE_NODES, AstroPhotoCollectResult)
 
 
 class AstroPhotoExtension(ComfyExtension):
-    def __init__(self, processing_bundle: ProcessingBundle | None = None):
+    def __init__(self, *, extensions: tuple[ProcessingBundle, ...] = ()):
         super().__init__()
-        self.processing_bundle = processing_bundle
+        if len(extensions) > 1:
+            raise ValueError("Only one processing extension is supported")
+        self.extensions = extensions
+        self.processing_bundle = extensions[0] if extensions else None
 
     def _bind_runtime(self, runtime: Runtime) -> None:
         self.runtime = runtime
         self.processing_bundle = runtime.processing_bundle
-        for node in SCIENTIFIC_NODES:
+        self.extensions = (self.processing_bundle,) if self.processing_bundle is not None else ()
+        for node in core_node_types():
             node.runtime = runtime
-        if self.processing_bundle is not None:
-            for node in self.processing_bundle.node_types():
+        for extension in self.extensions:
+            for node in extension.node_types():
                 node.runtime = runtime
 
     async def on_load(self) -> None:
@@ -49,12 +52,16 @@ class AstroPhotoExtension(ComfyExtension):
             return
 
         def registered() -> bool:
-            return host_nodes.NODE_CLASS_MAPPINGS.get("AstroPhotoFileSource") is SCIENTIFIC_NODES[0]
+            file_source, *_ = core_node_types()
+            return host_nodes.NODE_CLASS_MAPPINGS.get(file_source.astrophoto_definition.node_id) is file_source
 
         runtime = bootstrap(registered, processing_bundle=self.processing_bundle,
                             host_temp=folder_paths.get_temp_directory(),
                             on_ready=lambda storage: bind_library_events(storage.db, host))
-        runtime.preview_candidates = registered_candidates(await self.get_node_list())
+        node_types = await self.get_node_list()
+        runtime.preview_candidates = registered_candidates(node_types)
+        runtime.preview_widgets = registered_widgets(node_types)
+        runtime.file_previews = registered_file_previews(node_types)
         runtime.runlog.record("host.startup", "started", source="host.lifecycle")
         try:
             from comfy.cli_args import args
@@ -94,8 +101,7 @@ class AstroPhotoExtension(ComfyExtension):
         self._bind_runtime(registered_runtime)
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        bundle_nodes = () if self.processing_bundle is None else self.processing_bundle.node_types()
-        return list(registered_nodes(SCIENTIFIC_NODES, bundle_nodes))
+        return [*core_node_types(), *(node for extension in self.extensions for node in extension.node_types())]
 
 
 def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:

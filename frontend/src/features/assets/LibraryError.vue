@@ -37,7 +37,7 @@ const detail = computed(() => {
   }).filter(Boolean).join(' · ');
 });
 useIssueNotice(() => props.error && props.notify !== false ? {
-  title: errorText(t, code.value),
+  title: errorText(t, displayError(props.error)),
   code: code.value,
   details: [detail.value, ...locations.value.map(entry =>
     entry.workspace_id + ' · ' + errorText(t, String(entry.code)))].filter(Boolean),

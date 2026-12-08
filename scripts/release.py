@@ -73,7 +73,7 @@ def registry_files(root: Path = ROOT) -> list[str]:
 def check_registry(path: Path, version: str) -> list[str]:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
-        required = {"__init__.py", "nodes/__init__.py",
+        required = {"__init__.py",
                     "astrophoto/host/bootstrap.py", "astrophoto/api/routes.py", "astrophoto/system/status.py",
                      "astrophoto/core/config.py", "astrophoto/core/paths.py", "astrophoto/core/errors.py",
                     "astrophoto/database/manager.py", "astrophoto/database/models.py",
@@ -87,7 +87,15 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "astrophoto/assets/library/workspace_delete.py",
                     "astrophoto/assets/fits.py", "astrophoto/assets/library/fits_routes.py",
                     "astrophoto/workflow/preview/routes.py", "astrophoto/host/bundles.py",
-                    "nodes/scientific.py", "extension/__init__.py", "extension/siril/__init__.py",
+                    "extension/__init__.py", "extension/siril/__init__.py",
+                    "extension/core/__init__.py", "extension/core/bundle.py",
+                    "extension/core/nodes/__init__.py", "extension/core/nodes/registry.py",
+                    "extension/core/nodes/file_source.py", "extension/core/nodes/folder_source.py",
+                    "extension/core/nodes/aggregate.py", "extension/core/nodes/extract_files.py",
+                    "extension/core/nodes/collect_result.py",
+                    "extension/node_components/__init__.py", "extension/node_components/definition.py",
+                    "extension/node_components/ports.py", "extension/node_components/preview.py",
+                    "extension/node_components/scientific.py",
                     "extension/siril/_dependencies.py", "extension/siril/bundle.py", "extension/siril/node.py",
                     "extension/siril/routes.py", "extension/siril/processing.py", "extension/siril/previews.py",
                     "extension/siril/resident_preview.py", "extension/siril/memory_preview.py", "extension/siril/preview_worker.py",
@@ -107,7 +115,7 @@ def check_registry(path: Path, version: str) -> list[str]:
             raise ValueError(f"Missing Registry files: {required - set(names)}")
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
             raise ValueError("Registry must ship exactly one AstroPhoto JavaScript entry")
-        allowed_roots = {"nodes", "astrophoto", "extension", "js", "locales", "mcp"}
+        allowed_roots = {"astrophoto", "extension", "js", "locales", "mcp"}
         allowed_files = {"__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
         for name in names:
             parts = Path(name).parts
@@ -116,12 +124,14 @@ def check_registry(path: Path, version: str) -> list[str]:
             suffix = Path(name).suffix
             if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if parts[0] == "mcp" else set()))
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
-                    or (parts[0] in {"astrophoto", "nodes"} and suffix != ".py")
+                    or (parts[0] == "astrophoto" and suffix != ".py")
                     or (parts[0] == "mcp" and not (name.startswith("mcp/src/astrophoto_mcp/") and
                         (suffix == ".py" or name.startswith("mcp/src/astrophoto_mcp/skills/"))))
                     or (parts[0] == "extension" and name != "extension/__init__.py"
-                        and not (parts[1:2] == ("siril",) and suffix == ".py" and
-                                 (len(parts) == 3 or len(parts) == 4 and parts[2] == "nodes")))
+                        and not (suffix == ".py" and (
+                            parts[1:2] in {("core",), ("siril",)}
+                            and (len(parts) == 3 or len(parts) == 4 and parts[2] == "nodes")
+                            or parts[1:2] == ("node_components",) and len(parts) == 3)))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]

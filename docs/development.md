@@ -68,7 +68,7 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 uv sync --frozen
 uv run python --version
 uv lock --check
-uv run ruff check astrophoto extension nodes mcp/src mcp/tests scripts tests __init__.py
+uv run ruff check astrophoto extension mcp/src mcp/tests scripts tests __init__.py
 pnpm -C frontend install --frozen-lockfile
 pnpm -C frontend exec playwright install chromium
 pnpm -C frontend typecheck
@@ -212,7 +212,7 @@ pnpm -C frontend test:host --nodes-2
 ### 门禁与人工审查
 
 ```sh
-uv run ruff check astrophoto extension nodes mcp/src mcp/tests scripts tests __init__.py
+uv run ruff check astrophoto extension mcp/src mcp/tests scripts tests __init__.py
 uv run pytest tests/nodes tests/backend
 uv run pytest tests/integration -m "not host"
 uv run pytest tests/packaging
@@ -234,7 +234,7 @@ pnpm -C frontend check:proxy
 
 ## 节点接口
 
-公共声明位于 `astrophoto/workflow/node_definition.py`，显式注册入口位于 `nodes/registry.py`；节点所属模块维护自己的列表，Siril 入口是 `extension/siril/registry.py`。示例见 `extension/siril/nodes/asinh.py` 和 `autostretch.py`；Siril 目前只有这两个节点使用公共声明，其余 64 个节点按 `extension/siril/node_definition.py` 的 `NodeDefinition` 声明，由注册表统一成同一元数据类型。已确认目标是全部迁移到公共声明、不保留长期双轨；迁移方向与待处理项见[节点接口单轨迁移](../.agents/features/2026-12-06_节点接口单轨迁移/log.md)。
+公共组件入口为 `extension/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md)。
 
 `NodeDefinition` 将节点 ID、分组、中英文名称和说明、输入输出、参数、预览配置与 Python `backend` 放在一处。`Input`、`Output` 使用 V3 类型名或自定义类型，`LocalizedText` 提供英文与中文；声明生成 V3 Schema 和中文节点翻译。普通后端接收声明的输入和参数；单输出直接返回值，多输出按顺序返回元组。需要宿主上下文的节点可声明 `with_node_context=True`，由后端接收节点类，并可返回原生 `NodeOutput`。目前自动同步中文资源的脚本只消费 Siril 注册表，其他能力模块的声明尚未接入该流程。
 
