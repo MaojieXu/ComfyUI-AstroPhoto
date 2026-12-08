@@ -150,7 +150,7 @@ def test_ambiguous_original_workspace_creates_empty_location_after_backup(storag
 
     rebuilt = Path(result["workspace"]["path"])
     assert result["workspace"]["new"] is True
-    assert rebuilt.parent == workspace.parent and rebuilt != workspace
+    assert rebuilt.parent == root / "storage-recovery" and not rebuilt.is_relative_to(workspace)
     assert not list((rebuilt / "objects").iterdir())
     assert media.read_bytes() == b"frame bytes"
     assert (Path(result["backup_path"]) / "config/settings.json").read_bytes() == original
@@ -176,7 +176,7 @@ def test_interrupted_new_workspace_reset_reuses_the_recorded_directory(storage, 
     result = reset_storage(root)
     assert result["workspace"] == journal["workspace"]
     assert result["backup_path"] == journal["backup"]
-    assert len(list((root / "storage").glob("Local-*"))) == 1
+    assert len(list((root / "storage-recovery").glob("Local-*"))) == 1
 
 def test_reset_moves_database_sidecars(storage):
     root = storage.root
@@ -311,6 +311,33 @@ def test_reset_copies_bytes_to_a_second_volume(storage):
         total = sum((backup / name).stat().st_size for name in result["moved"])
         assert ("backing_up", {"copied_bytes": total, "total_bytes": total}) in events
         assert committed_reset(root) is not None
+
+
+def test_reset_cross_volume_failure_keeps_originals(storage, monkeypatch):
+    target = os.environ.get("ASTROPHOTO_TEST_BACKUP_VOLUME")
+    if not target:
+        pytest.skip("Set ASTROPHOTO_TEST_BACKUP_VOLUME to a writable directory on another volume")
+    root = storage.root
+    storage.close()
+    originals = {relative: (root / relative).read_bytes() for relative in reset_module._reset_files(root)}
+    with TemporaryDirectory(prefix="astrophoto-reset-test-", dir=target) as directory:
+        backup_root = Path(directory).resolve()
+        assert root.stat().st_dev != backup_root.stat().st_dev
+        digest = reset_module._check_digest
+
+        def corrupt_backup_copy(path, expected):
+            if Path(path).resolve().is_relative_to(backup_root):
+                raise StorageError("RECOVERY_REQUIRED", "The reset file does not match its saved checksum",
+                                   details={"path": str(path)})
+            return digest(path, expected)
+
+        monkeypatch.setattr(reset_module, "_check_digest", corrupt_backup_copy)
+        with pytest.raises(StorageError, match="does not match its saved checksum"):
+            rebuild_storage(root, backup_directory=directory)
+        assert all((root / relative).read_bytes() == data for relative, data in originals.items())
+        journal = load_reset(root)
+        assert journal["stage"] == "copying" and journal["moved"] == []
+        assert committed_reset(root) is None
 
 
 def test_interrupted_rebuild_is_not_resumed_by_open_but_resumes_on_request(storage, monkeypatch):
@@ -505,13 +532,13 @@ def test_recovery_hints_follow_the_actual_cause(storage):
 
 
 def test_reset_refuses_active_storage_work(storage):
-    operation = storage.operations.create("migration", "blocking", {}, {"workspace_id": storage.initial_workspace_id})
+    operation = storage.operations.create("import", "blocking", {}, {"workspace_id": storage.initial_workspace_id})
     try:
         with pytest.raises(StorageError) as rejected:
             require_idle(storage)
         assert rejected.value.code == "STORAGE_BUSY"
         assert rejected.value.details["active_operations"] == [
-            {"id": operation.id, "kind": "migration", "phase": "queued"}]
+            {"id": operation.id, "kind": "import", "phase": "queued"}]
     finally:
         storage.operations.advance(operation.id, phase="cancelled")
 
@@ -535,7 +562,7 @@ def test_rebuild_missing_workspace_directory_keeps_the_journal(storage):
     workspace = workspace_of(storage)
     storage.close()
     reset_storage(root)
-    (workspace / "outputs").rmdir()
+    (workspace / ".staging").rmdir()
 
     assert committed_reset(root) is None
     with pytest.raises(StorageError) as caught:
@@ -544,7 +571,7 @@ def test_rebuild_missing_workspace_directory_keeps_the_journal(storage):
     assert load_reset(root) is not None
 
     reset_storage(root)
-    assert (workspace / "outputs").is_dir()
+    assert (workspace / ".staging").is_dir()
     assert committed_reset(root) is not None
     service = open_storage_resources(root, {}, coordinate=False)
     try:
@@ -560,7 +587,7 @@ def test_layout_check_accepts_the_workspace_the_reset_created(storage, tmp_path)
     storage.close()
     corrupt_settings(root)
     rebuilt = reset_storage(root)["workspace"]
-    assert rebuilt["new"] is True and Path(rebuilt["path"]).parent == root / "storage"
+    assert rebuilt["new"] is True and Path(rebuilt["path"]).parent == root / "storage-recovery"
 
     service = open_storage_resources(root, {}, coordinate=False)
     try:

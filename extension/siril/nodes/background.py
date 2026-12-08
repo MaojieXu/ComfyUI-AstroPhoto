@@ -85,7 +85,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = extract_background(storage, cls.runtime.processing_bundle.software, image_path, folder_path,
-                    cls.result_scope(astrophoto_result_scope, "background"), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     model=model, degree=degree, samples=samples, tolerance=tolerance, smooth=smooth, dither=dither)
             if folder_path:
                 path, report = result

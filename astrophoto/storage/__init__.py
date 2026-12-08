@@ -1,4 +1,4 @@
-"""Data root, workspaces, cache, capacity, jobs and migrations."""
+"""Data root, workspaces, cache, capacity and import jobs."""
 
 from .runtime import StorageRuntime
 

@@ -28,13 +28,31 @@ class StorageFailure(BaseModel):
 
 
 class StorageStatus(BaseModel):
-    status: Literal["not_open", "opening", "waiting_retry", "waiting_user", "ready", "relocating", "resetting", "degraded", "closing", "closed"]
+    status: Literal["not_open", "opening", "waiting_retry", "waiting_user", "ready", "resetting", "degraded", "closing", "closed"]
     reason: Annotated[StrictStr, Field(pattern=r"^[A-Z][A-Z0-9_]{0,79}$")] | None = None
     error: StorageFailure | None = None
 
     @property
     def error_code(self):
         return self.error.code if self.error is not None else self.reason
+
+
+# Guidance follows the lifecycle phase so automatic retries are not reported as a manual action.
+NEXT_ACTION = {
+    "not_open": "Open the AstroPhoto panel in ComfyUI.",
+    "opening": "Wait for the AstroPhoto library to finish opening, then check connection status again.",
+    "waiting_retry": "AstroPhoto retries opening the library automatically; wait, then check connection status again.",
+    "waiting_user": "Open the AstroPhoto panel in ComfyUI and follow the storage error and recovery actions there.",
+    "resetting": "Wait for the AstroPhoto data reset to finish, then check connection status again.",
+    "degraded": "Open the AstroPhoto panel in ComfyUI and check the storage error.",
+    "closing": "The ComfyUI host is shutting down; check connection status after it restarts.",
+    "closed": "The ComfyUI host closed the AstroPhoto library; restart ComfyUI and open the AstroPhoto panel.",
+}
+
+
+def next_action(status):
+    """Return the actionable step for a storage lifecycle status, if one applies."""
+    return NEXT_ACTION.get(status)
 
 
 class HostStatus(BaseModel):
@@ -85,7 +103,17 @@ async def inspect_host(url, transport=None, *, session=None):
 async def target_binding(api):
     """Bind handles to the actual selected instance, not merely its URL."""
     base = str(api.base_url)
-    _, status = await inspect_host(base, api.transport, session=getattr(api, "session", None))
-    if status is None or not status.has_library:
-        raise ToolError('INSTANCE_UNAVAILABLE: open the AstroPhoto panel to check the library')
-    return [base, status.storage_instance_id]
+    reachable, status = await inspect_host(base, api.transport, session=getattr(api, "session", None))
+    if status is not None and status.has_library:
+        return [base, status.storage_instance_id]
+    if not reachable:
+        reason = "the ComfyUI host could not be reached; check that it is running and use connection_status"
+    elif status is None:
+        reason = "the ComfyUI host did not report a valid AstroPhoto status; use connection_status"
+    elif not status.registered:
+        reason = "the AstroPhoto extension is not registered on this ComfyUI host; check the extension and use connection_status"
+    elif status.library_status == "unknown":
+        reason = "the AstroPhoto library status is unknown; use connection_status"
+    else:
+        reason = next_action(status.library_status) or "the AstroPhoto library is not ready; use connection_status"
+    raise ToolError(f"INSTANCE_UNAVAILABLE: {reason}")

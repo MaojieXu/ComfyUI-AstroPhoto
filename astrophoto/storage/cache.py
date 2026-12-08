@@ -17,6 +17,7 @@ from ..core.errors import StorageError
 from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import CACHE_MARKER, DEFAULT_CACHE, claim_directory, marker_matches
 from .manager import choose_space, remove_stage
+from .node_results import node_cache_bytes
 from .paths import checked_path, retry_windows_file_operation, validate_no_overlap
 
 BUCKETS = ("thumbnails", "previews", "processing", "tmp")
@@ -105,10 +106,25 @@ class CacheManager:
             return entry
 
     def _check_budget(self, path, settings, required):
-        if (sum(size for _, size in self._entries(path, BUCKETS)) + self._scratch_bytes + required
+        if (self._used_bytes(path) + self._scratch_bytes + required
                 > settings["cache"]["max_size_gb"] * 1024**3):
             raise StorageError("CACHE_LIMIT_EXCEEDED")
         choose_space(path, required)
+
+    def _used_bytes(self, path):
+        node_root = checked_path(self.root / DEFAULT_CACHE)
+        return sum(size for _, size in self._entries(path, BUCKETS)) + node_cache_bytes(node_root)
+
+    @contextmanager
+    def node_budget(self, required: int):
+        """Check the shared budget before node staging or publication."""
+        with self.registry.lock():
+            settings = load_storage_settings(self.root)
+            path = self._open(settings)
+            self._check_budget(path, settings, required)
+            if path != self.root / DEFAULT_CACHE:
+                choose_space(self.root / DEFAULT_CACHE, required)
+            yield
 
     def _recover_processing_scratch(self, bucket, prefix, files, tree=None):
         for folder in bucket.iterdir():
@@ -157,14 +173,13 @@ class CacheManager:
                 self._check_budget(path, settings, budget)
                 scratch = TemporaryDirectory(dir=bucket, prefix=prefix)
                 folder = Path(scratch.name)
+                self._scratch_bytes += budget
+                cleanup.callback(self._release_scratch, budget)
                 lock = self._scratch_lock(folder, shared=shared)
                 cleanup.callback(remove_stage, Path(lock.lock_file))
                 cleanup.enter_context(lock)
                 cleanup.callback(retry_windows_file_operation, scratch.cleanup)
                 write_json_atomically(folder / "owner.json", {"instance_id": self.registry.instance_id, "scratch": folder.name})
-                if tree or shared:
-                    self._scratch_bytes += budget
-                    cleanup.callback(self._release_scratch, budget)
             yield folder
         except BaseException:
             try:
@@ -219,14 +234,14 @@ class CacheManager:
         try:
             checked_path(path)
             if path in (self.session_path, self.root / DEFAULT_CACHE) and not path.exists():
-                status, used = "online", 0
+                status, used = "online", self._used_bytes(path)
             elif not path.is_dir():
                 status = "offline"
             elif not marker_matches(path, CACHE_MARKER, self.identity):
                 status = "identity_mismatch"
             else:
                 status = "online" if os.access(path, os.W_OK) and path.stat().st_mode & 0o222 else "read_only"
-                used = sum(size for _, size in self._entries(path, BUCKETS))
+                used = self._used_bytes(path)
         except StorageError as exc:
             if exc.code != "INVALID_STORAGE_PATH":
                 raise

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -11,6 +12,15 @@ if TYPE_CHECKING:
     from ..app import AstroPhotoRuntime
 
 Route = tuple[str, str, Callable, int]
+
+
+@dataclass(frozen=True, slots=True)
+class StorageHooks:
+    """Storage lifecycle callbacks owned by one processing bundle."""
+
+    initialize: Callable[[AstroPhotoRuntime], None]
+    close: Callable[[], None]
+    recover: Callable[[AstroPhotoRuntime], None] | None = None
 
 
 class PreviewCapability(Protocol):
@@ -24,12 +34,11 @@ class ProcessingBundle(Protocol):
     # The capability is optional, but its presence or absence is explicit.
     previews: PreviewCapability | None
 
-    def initialize_storage(self, storage: AstroPhotoRuntime) -> None: ...
+    @property
+    def storage_hooks(self) -> StorageHooks: ...
 
     def routes(self) -> Sequence[Route | RouteSpec]: ...
 
     def node_types(self) -> Sequence[type[ScientificNode]]: ...
 
     def processing_state(self) -> str: ...
-
-    def shutdown(self) -> None: ...

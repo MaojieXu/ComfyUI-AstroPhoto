@@ -21,7 +21,11 @@ from .initializer import DEFAULT_CACHE, WORKSPACE_MARKER, acquire_bootstrap_lock
 from .paths import canonicalize_root, checked_path, safe_join_workspace, validate_no_overlap, volume_identity
 
 TERMINAL = ("completed", "failed", "cancelled")
-WORKSPACE_DIRS = ("objects", "outputs", ".staging")
+WORKSPACE_DIRS = ("objects", ".staging")
+
+
+def _is_volume_root(path: Path) -> bool:
+    return path.is_absolute() and path == path.parent
 
 
 def check_idle_workspace_writes(session, workspace_ids=None):
@@ -61,6 +65,11 @@ class WorkspaceRegistry:
 
     def _evidence_path(self, workspace_id):
         return checked_path(self.root / "runtime" / f"workspace-{workspace_id}.json")
+
+    def forget_evidence(self, workspace_id):
+        """Discard local identity evidence for an unregistered location."""
+        self._evidence_path(workspace_id).unlink(missing_ok=True)
+        self._known_evidence.pop(workspace_id, None)
 
     def _evidence(self, workspace_id):
         path = self._evidence_path(workspace_id)
@@ -116,12 +125,14 @@ class WorkspaceRegistry:
 
     def verify_location(self, workspace_id, path):
         current = {**self.directory_identity(path), "path": str(path)}
+        details = {"workspace_id": workspace_id, "path": str(path)}
         evidence = self._evidence(workspace_id)
         if evidence and any(evidence[k] != v for k, v in current.items()):
-            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace location record conflicts with its directory")
+            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace location record conflicts with its directory",
+                               details=details)
         previous = self._known_evidence.get(workspace_id)
         if previous and any(previous.get(k) != v for k, v in current.items()):
-            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace directory identity changed")
+            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace directory identity changed", details=details)
 
     def verify_restored_bindings(self):
         """Check snapshot paths against the current root's independent location records."""
@@ -134,12 +145,13 @@ class WorkspaceRegistry:
 
     def require_default_workspace(self, workspace_id):
         location = self.get(workspace_id)
-        status = self.check_status(location, probe_migration=False, inspect_contents=False)["status"]
+        status = self.check_status(location, inspect_contents=False)["status"]
         if status not in {"online", "read_only"}:
             raise StorageError(
                 f"WORKSPACE_{status.upper()}", "Default Workspace location cannot be verified",
                 details={"path": location.root_path, "workspace_id": workspace_id},
             )
+        self.verify_location(workspace_id, Path(location.root_path))
 
     def audit_files(self, workspace_id, root):
         with self.db.session() as session:
@@ -217,11 +229,6 @@ class WorkspaceRegistry:
     def reserved(self, exclude=None):
         with self.db.session() as session:
             paths = [Path(r.root_path) for r in session.scalars(select(StorageLocation)) if r.id != exclude]
-            migrations = session.scalars(select(StorageOperation).where(
-                StorageOperation.kind == "migration", StorageOperation.phase.not_in(TERMINAL)
-            ))
-            paths.extend(Path(row.plan["target"]) for row in migrations
-                         if row.id != exclude and "target_workspace_id" not in row.plan)
         return paths
 
     def candidate(self, path, *, exclude=None, cache=False):
@@ -263,9 +270,9 @@ class WorkspaceRegistry:
                 raise StorageError("RECOVERY_REQUIRED")
             existing = self.list()
             if not existing:
-                self._create(self.root / "storage" / "Local", "Local", initial_id)
+                self._create(self.root / "storage", "Local", initial_id)
             elif (len(existing) != 1 or existing[0].id != initial_id
-                  or Path(existing[0].root_path) != self.root / "storage" / "Local"):
+                  or Path(existing[0].root_path) != self.root / "storage"):
                 raise StorageError("RECOVERY_REQUIRED")
             if self.check_status(self.get(initial_id))["status"] != "online":
                 raise StorageError("RECOVERY_REQUIRED", "Default Workspace identity or permissions are invalid")
@@ -274,11 +281,15 @@ class WorkspaceRegistry:
     def register(self, path, name):
         name = validate_name(name)
         with self.lock():
-            target = self.candidate(path)
+            workspace_id = str(uuid4())
+            selected = Path(path)
+            volume_root = _is_volume_root(selected)
+            target = self.candidate(selected / f"AstroPhoto-{workspace_id}" if volume_root else selected)
+            if volume_root:
+                target.mkdir(exist_ok=False)
             if target.is_dir() and any(target.iterdir()) and not (target / WORKSPACE_MARKER).exists():
                 raise StorageError("TARGET_NOT_EMPTY")
             marker = checked_path(target / WORKSPACE_MARKER)
-            workspace_id = str(uuid4())
             if marker.exists():
                 # Reconcile an interrupted registration only while the directory has no business data.
                 try:
@@ -299,7 +310,7 @@ class WorkspaceRegistry:
             self.record_evidence(workspace_id, target)
             return self.check_status(location)
 
-    def check_status(self, location, *, probe_migration=True, inspect_contents=True, include_missing=False, for_read=False):
+    def check_status(self, location, *, inspect_contents=True, include_missing=False):
         path = Path(location.root_path)
         status = "offline"
         total = free = None
@@ -330,26 +341,9 @@ class WorkspaceRegistry:
         underlying_status = status
         if not location.enabled:
             status = "disabled"
-        removal_target = None
-        if probe_migration:
-            with self.db.session() as session:
-                active = session.scalars(select(StorageOperation).where(
-                    StorageOperation.kind == "migration", StorageOperation.phase.not_in(TERMINAL)
-                ))
-                for row in active:
-                    if location.id not in (row.plan.get("workspace_id"), row.plan.get("target_workspace_id")):
-                        continue
-                    if row.plan.get("remove_workspace") and for_read:
-                        continue
-                    if row.phase != "committed" or row.plan.get("remove_workspace"):
-                        status = "migrating"
-                    if row.plan.get("remove_workspace") and location.id == row.plan["workspace_id"] and row.error:
-                        removal_target = row.plan["target_workspace_id"]
         result = {"id": location.id, "name": location.name, "root_path": str(path), "enabled": location.enabled,
                 "revision": location.revision, "status": status, "underlying_status": underlying_status,
                 "missing_count": len(missing), "total_bytes": total, "free_bytes": free}
-        if removal_target:
-            result["removal_target_id"] = removal_target
         if include_missing:
             result["missing"] = missing[:100]
         return result
@@ -368,11 +362,11 @@ class WorkspaceRegistry:
                     view["status"] = "error"
             return view
 
-    def require(self, workspace_id, *, write=True, migrating=False):
+    def require(self, workspace_id, *, write=True):
         location = self.get(workspace_id)
-        status = self.check_status(location, probe_migration=not migrating, inspect_contents=False, for_read=not write)["status"]
+        status = self.check_status(location, inspect_contents=False)["status"]
         if status != "online" and (write or status != "read_only"):
-            code = "STORAGE_BUSY" if status == "migrating" else f"WORKSPACE_{status.upper()}"
+            code = f"WORKSPACE_{status.upper()}"
             raise StorageError(code)
         return Path(location.root_path)
 
@@ -394,8 +388,6 @@ class WorkspaceRegistry:
                 settings["workspace"]["default_workspace_id"] = workspace_id
                 write_storage_settings(self.root, settings, settings["revision"])
             else:
-                if self.check_status(location)["status"] == "migrating":
-                    raise StorageError("STORAGE_BUSY")
                 with self.db.session() as session:
                     row = session.get(StorageLocation, workspace_id)
                     if name is not None:
@@ -405,35 +397,7 @@ class WorkspaceRegistry:
                     row.revision += 1
             return self.check_status(self.get(workspace_id))
 
-    def relocate(self, workspace_id, path, *, allow_partial=False):
-        self.get(workspace_id)
-        with self.lease(workspace_id), self.lock():
-            location = self.get(workspace_id)
-            info = self.check_status(location)
-            if info["status"] == "migrating":
-                raise StorageError("STORAGE_BUSY")
-            if info["underlying_status"] in {"online", "partial", "read_only"}:
-                raise StorageError("WORKSPACE_NOT_OFFLINE")
-            target = self.candidate(path, exclude=workspace_id)
-            if not marker_matches(target, WORKSPACE_MARKER, self.identity(workspace_id)):
-                raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
-            missing, corroborated = self.audit_files(workspace_id, target)
-            evidence = self._evidence(workspace_id)
-            identity = self.directory_identity(target)
-            same_directory = all(evidence.get(key) == value for key, value in identity.items())
-            if not same_directory and not corroborated:
-                raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
-            if missing and not allow_partial:
-                raise StorageError("WORKSPACE_REBIND_PARTIAL", details={
-                    "missing_count": len(missing), "missing": missing[:100],
-                })
-            with self.db.session() as session:
-                check_idle_workspace_writes(session, {workspace_id})
-                rebind_workspace(session, workspace_id, target)
-            self.record_evidence(workspace_id, target, partial=bool(missing))
-            return self.check_status(self.get(workspace_id))
-
-    def check_removal(self, session, workspace_id, revision, target=None, operation=None):
+    def check_removal(self, session, workspace_id, revision):
         row = session.get(StorageLocation, workspace_id)
         if row is None:
             raise StorageError("WORKSPACE_NOT_FOUND")
@@ -441,57 +405,12 @@ class WorkspaceRegistry:
             raise StorageError("REVISION_CONFLICT")
         if not session.scalar(select(StorageLocation.id).where(StorageLocation.id != workspace_id).limit(1)):
             raise StorageError("DEFAULT_WORKSPACE_REQUIRED")
-        if target == workspace_id:
-            raise StorageError("STORAGE_PATH_CONFLICT")
-        if target is not None and session.get(StorageLocation, target) is None:
-            raise StorageError("WORKSPACE_NOT_FOUND")
-        involved = {workspace_id, target} - {None}
-        check_idle_workspace_writes(session, involved)
-        active = session.scalars(select(StorageOperation).where(or_(
+        check_idle_workspace_writes(session, {workspace_id})
+        active = session.scalars(select(StorageOperation).where(StorageOperation.kind == "import", or_(
             StorageOperation.phase.not_in(TERMINAL), StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True))))
-        if any(op.id != operation and involved.intersection((op.plan.get("workspace_id"), op.plan.get("target_workspace_id")))
-               for op in active):
+        if any(op.plan.get("workspace_id") == workspace_id for op in active):
             raise StorageError("STORAGE_BUSY")
         return row
-
-    def unregister_empty(self, session, workspace_id, revision, *, target=None, operation=None):
-        """Called under both the workspace lease and configuration lock."""
-        row = self.check_removal(session, workspace_id, revision, target, operation)
-        if (session.scalar(select(AssetLocation.id).where(AssetLocation.workspace_id == workspace_id).limit(1))
-                or session.scalar(select(FormalOutput.id).where(FormalOutput.workspace_id == workspace_id).limit(1))):
-            raise StorageError("WORKSPACE_HAS_ASSETS")
-        settings = load_storage_settings(self.root)
-        changed = False
-        if settings["workspace"]["default_workspace_id"] == workspace_id:
-            if target is None:
-                raise StorageError("DEFAULT_WORKSPACE_REQUIRED")
-            settings["workspace"]["default_workspace_id"] = target
-            changed = True
-        if "workspace_order" in settings:
-            order = [key for key in settings["workspace_order"] if key != workspace_id]
-            if order != settings["workspace_order"]:
-                settings["workspace_order"] = order
-                changed = True
-        if settings.get("location_quotas", {}).pop(workspace_id, None) is not None:
-            changed = True
-        # Publish a valid surviving default before deleting the old row. A crash between
-        # the two commits leaves both registered, and a removal job can finish on restart.
-        # Unrelated removals must not bump the settings revision and invalidate open forms.
-        if changed:
-            write_storage_settings(self.root, settings, settings["revision"])
-        session.delete(row)
-
-    def remove(self, workspace_id, revision):
-        with self.lease(workspace_id), self.lock(), self.db.session() as session:
-            self.unregister_empty(session, workspace_id, revision)
-        return {"removed": True}
-
-
-def rebind_workspace(session, workspace_id, target):
-    location = session.get(StorageLocation, workspace_id)
-    location.root_path = str(target)
-    location.canonical_root = os.path.normcase(str(target))
-    location.revision += 1
 
 
 def validate_name(name):

@@ -157,7 +157,7 @@ class PhotographyLibrary:
         self.record_outputs(workspace_id, ((output_id, relative_key, source_id, provenance),))
 
     def record_outputs(self, workspace_id, outputs):
-        root = self.runtime.workspaces.require(workspace_id, migrating=True)
+        root = self.runtime.workspaces.require(workspace_id)
         records = list(outputs)
         for output_id, relative_key, _, _ in records:
             identifier(output_id)
@@ -178,7 +178,7 @@ class PhotographyLibrary:
             output = queries.formal_output(session, identifier(output_id))
             if output is None:
                 raise StorageError("OUTPUT_NOT_FOUND")
-            root = self.runtime.workspaces.require(output.workspace_id, write=False, migrating=True)
+            root = self.runtime.workspaces.require(output.workspace_id, write=False)
             path = safe_join_workspace(root, output.relative_key)
         source_stat(path)
         return path

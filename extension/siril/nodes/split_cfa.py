@@ -116,11 +116,11 @@ def load_node():
             with storage.formal_processing:
                 if folder_path:
                     result, report = split_folder(storage, cls.runtime.processing_bundle.software, folder_path,
-                                                  cls.result_scope(astrophoto_result_scope, "split_cfa"),
+                                                  cls.result_scope(astrophoto_result_scope),
                                                   throw_exception_if_processing_interrupted)
                     return cls.path_output(None, None, None, None, *result, ui={"astrophoto_batch": [report]})
                 result = split_image(storage, cls.runtime.processing_bundle.software, image_path,
-                                     cls.result_scope(astrophoto_result_scope, "split_cfa"),
+                                     cls.result_scope(astrophoto_result_scope),
                                      throw_exception_if_processing_interrupted)
             return cls.path_output(*result, None, None, None, None)
 

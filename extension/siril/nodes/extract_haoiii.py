@@ -50,7 +50,7 @@ def load_node():
                 raise errors.StorageError("INVALID_SIRIL_ARGUMENTS", "Connect exactly one file or folder")
             if resample not in RESAMPLE_OPTIONS:
                 raise errors.StorageError("INVALID_SIRIL_PARAMETERS", "Invalid output size matching option")
-            owner = cls.result_scope(astrophoto_result_scope, "extract-haoiii")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result = extract_channels(

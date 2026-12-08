@@ -144,7 +144,7 @@ class ManagedDeletion:
         self.removed = []
         self.cleanup_pending = False
 
-    def _prepare(self, session, record_id, location):
+    def _prepare(self, session, record_id, location, *, root=None):
         asset = library_queries.asset(session, record_id)
         parts = location.relative_key.split("/")
         imported = (len(parts) == 4 and parts[0] == "objects" and parts[3] == asset.name
@@ -153,7 +153,8 @@ class ManagedDeletion:
         if not imported and not (formal and formal.workspace_id == location.workspace_id
                                  and formal.relative_key == location.relative_key and parts[-1] == asset.name):
             raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN")
-        root = self.runtime.workspaces.require(location.workspace_id)
+        if root is None:
+            root = self.runtime.workspaces.require(location.workspace_id)
         path = safe_join_workspace(root, location.relative_key)
         marker = checked_path(self.runtime.root / "runtime" / f"catalog-delete-{record_id}.json")
         expected = dict(location=location.id, workspace=location.workspace_id, key=location.relative_key,

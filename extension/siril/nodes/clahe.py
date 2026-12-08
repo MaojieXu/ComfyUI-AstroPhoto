@@ -60,7 +60,7 @@ def load_node():
         def execute(cls, image_path, clip_limit=DEFAULT_CLIP, grid_size=DEFAULT_GRID, astrophoto_result_scope=""):
             from comfy.model_management import throw_exception_if_processing_interrupted
             storage = cls.storage()
-            scope = cls.result_scope(astrophoto_result_scope, "clahe")
+            scope = cls.result_scope(astrophoto_result_scope)
             with storage.formal_processing:
                 result = clahe_image(storage, cls.runtime.processing_bundle.software, image_path, scope,
                                      clip_limit, grid_size, throw_exception_if_processing_interrupted)

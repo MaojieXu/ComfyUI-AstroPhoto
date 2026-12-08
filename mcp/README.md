@@ -4,4 +4,4 @@ MCP 随 AstroPhoto Extension 一起安装和更新，使用 ComfyUI 宿主 Pytho
 
 Agent 可调用 `connect` 提供可选的角色名称，名称用于显示而非认证。客户端无法可靠关联会话时，以未知 Agent 继续使用；可通过 `list_tool_categories`、`list_category_tools` 和 `call_tool` 发现和调用业务能力。
 
-安装、连接、配置和验证范围见 [MCP 集成](../docs/integrations/mcp.md)，工具行为见 [MCP 契约](../docs/api/mcp/contracts.md)。从仓库根目录执行 `uv run pytest mcp/tests` 运行 MCP 回归；真实宿主与具体 Agent 客户端需要单独验证。
+安装、连接、配置和验证范围见 [MCP 集成](../docs/modules/mcp.md)，工具行为见 [MCP 契约](../docs/api/mcp/contracts.md)。从仓库根目录执行 `uv run pytest mcp/tests` 运行 MCP 回归；真实宿主与具体 Agent 客户端需要单独验证。

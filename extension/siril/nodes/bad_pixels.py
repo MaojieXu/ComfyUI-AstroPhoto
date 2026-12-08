@@ -130,7 +130,7 @@ def load_node():
 
             if bool(image_path) == bool(folder_path):
                 raise StorageError("INVALID_SIRIL_ARGUMENTS", "Connect exactly one single file or batch folder")
-            owner = cls.result_scope(astrophoto_result_scope, "bad-pixel")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result = repair_pixels(

@@ -36,7 +36,7 @@ def load_node():
                     storage,
                     cls.runtime.processing_bundle.software,
                     image_path,
-                    cls.result_scope(astrophoto_result_scope, "grey-flat"),
+                    cls.result_scope(astrophoto_result_scope),
                     "grey_flat",
                     throw_exception_if_processing_interrupted,
                 )

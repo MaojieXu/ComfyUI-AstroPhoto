@@ -29,10 +29,12 @@ function tab(container: HTMLElement, id: string) {
 }
 
 const assetList = () => Response.json({ items: [], next: null });
+const businessPaths = () => app.api.fetchApi.mock.calls.map(([path]) => path)
+  .filter(path => path.startsWith('/astrophoto/v1/library/') || path.startsWith('/astrophoto/v1/catalog/'));
 const statusPath = '/astrophoto/v1/status';
 const openPath = '/astrophoto/v1/storage/open';
 const lifecyclePath = '/astrophoto/v1/storage/lifecycle';
-const lifecycle = (phase: 'not_open' | 'opening' | 'waiting_retry' | 'ready') => ({
+const lifecycle = (phase: 'not_open' | 'opening' | 'waiting_retry' | 'waiting_user' | 'ready') => ({
   ...storageStatus(phase), step: phase === 'opening' ? 'preparing_database' : null,
   next_retry_at: null, notices: [],
 });
@@ -48,12 +50,36 @@ test('first visit waits for the library to open before loading assets', async ()
     return defaultResponse(path);
   });
   const container = openSidebar();
-  await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/status')).toEqual([lifecyclePath, openPath]);
-  expect(container.querySelector('#ap-panel-assets')?.textContent).toContain('once the data directory is ready');
-  state = 'ready';
-  opening.resolve(Response.json(lifecycle('opening'), { status: 202 }));
-  await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
-  await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.startsWith('/astrophoto/v1/library/'))).toBe(true);
+  try {
+    await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/status')).toEqual([lifecyclePath, openPath]);
+    expect(container.querySelector('#ap-panel-assets')?.textContent).toContain('once the data directory is ready');
+    state = 'ready';
+    opening.resolve(Response.json(lifecycle('opening'), { status: 202 }));
+    await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
+    await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.startsWith('/astrophoto/v1/library/'))).toBe(true);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
+});
+
+test('opening steps appear in the sidebar task area before business data loads', async () => {
+  let state: 'not_open' | 'opening' = 'not_open';
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json(lifecycle(state));
+    if (path === openPath) { state = 'opening'; return Response.json(lifecycle('opening'), { status: 202 }); }
+    return defaultResponse(path);
+  });
+  const container = openSidebar();
+  try {
+    await expect.poll(() => container.querySelector('.ap-task-panel')?.textContent).toContain('Preparing database…');
+    expect(container.querySelector('.ap-task-panel')?.textContent).toContain('Opening data directory');
+    expect(container.querySelector('.ap-task-panel progress')).toBeNull();
+    expect(businessPaths()).toEqual([]);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
 });
 
 test('a failed open remains visible until the background check succeeds', async () => {
@@ -65,12 +91,135 @@ test('a failed open remains visible until the background check succeeds', async 
     return defaultResponse(path);
   });
   const container = openSidebar();
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([title]) => title === 'The AstroPhoto data directory could not be opened.')).toBe(true);
-  await expect.element(page.getByText('RECOVERY_REQUIRED', { exact: true })).not.toBeInTheDocument();
-  state = 'ready';
-  container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
-  await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
-  expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(true);
+  try {
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([title]) => title === 'The AstroPhoto data directory could not be opened.')).toBe(true);
+    await expect.element(page.getByText('RECOVERY_REQUIRED', { exact: true })).not.toBeInTheDocument();
+    expect(businessPaths()).toEqual([]);
+    state = 'ready';
+    container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
+    await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
+    await expect.poll(() => businessPaths().length).toBeGreaterThan(0);
+    expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(true);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
+});
+
+test('waiting for the user keeps asset requests back until the library opens', async () => {
+  vi.useFakeTimers();
+  let state: 'waiting_user' | 'ready' = 'waiting_user';
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json({ ...lifecycle(state),
+      error: state === 'waiting_user' ? { code: 'RECOVERY_REQUIRED', message: 'Restore the database.' } : null });
+    if (path === openPath) return Response.json({}, { status: 202 });
+    return defaultResponse(path);
+  });
+  const container = openSidebar();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(container.querySelector('#ap-panel-assets')?.textContent).toContain('once the data directory is ready');
+    expect(businessPaths()).toEqual([]);
+    state = 'ready';
+    container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    await nextTick();
+    expect(businessPaths().length).toBeGreaterThan(0);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+    vi.useRealTimers();
+  }
+});
+
+test('a periodic check after waiting for the user updates settings and reopens assets', async () => {
+  vi.useFakeTimers();
+  let state: 'waiting_user' | 'ready' = 'waiting_user';
+  const snapshot = { ...lifecycle('ready'), data_root: { path: 'C:/fixture', source: 'default' },
+    database: { assets: 'ready' }, settings_revision: 0, default_workspace_id: 'workspace',
+    pending_deletion_cleanup: 0,
+    workspaces: [{ id: 'workspace', name: 'Local', root_path: 'C:/fixture/workspace', status: 'online',
+      enabled: true, revision: 0, is_default: true, free_bytes: 100 }],
+    cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },
+    capabilities: { write: true, import: true }, operations: [] };
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json({ ...lifecycle(state),
+      error: state === 'waiting_user' ? { code: 'RECOVERY_REQUIRED', message: 'Restore the database.' } : null });
+    if (path === openPath) return Response.json({}, { status: 202 });
+    if (path === '/astrophoto/v1/storage') return Response.json(snapshot);
+    return defaultResponse(path);
+  });
+  const lifecycleCalls = () => app.api.fetchApi.mock.calls.filter(([path]) => path === lifecyclePath).length;
+  const storageCalls = () => app.api.fetchApi.mock.calls.filter(([path]) => path === '/astrophoto/v1/storage').length;
+  const container = openSidebar();
+  try {
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(1);
+    tab(container, 'settings').click();
+    await nextTick();
+    const panel = container.querySelector<HTMLElement>('#ap-panel-settings')!;
+    [...panel.querySelectorAll<HTMLButtonElement>('.ap-module')]
+      .find(button => button.textContent?.includes('Configuration'))!.click();
+    await nextTick();
+    expect(lifecycleCalls()).toBe(2);
+    expect(panel.textContent).not.toContain('Rebuild AstroPhoto data…');
+    expect(panel.textContent).not.toContain('Current path:');
+    expect(businessPaths()).toEqual([]);
+    const storageBefore = storageCalls();
+
+    state = 'ready';
+    await vi.advanceTimersByTimeAsync(9980);
+    expect(lifecycleCalls()).toBe(2);
+    expect(panel.textContent).not.toContain('Rebuild AstroPhoto data…');
+    await vi.advanceTimersByTimeAsync(30);
+    await nextTick();
+    expect(lifecycleCalls()).toBe(3);
+    expect(storageCalls()).toBeGreaterThan(storageBefore);
+    expect(panel.textContent).toContain('Storage locations');
+    expect(panel.textContent).not.toContain('Current path:');
+    expect(container.querySelector('#ap-panel-assets')?.textContent ?? '')
+      .not.toContain('once the data directory is ready');
+    tab(container, 'assets').click();
+    await nextTick();
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(1);
+    expect(businessPaths().length).toBeGreaterThan(0);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+    vi.useRealTimers();
+  }
+});
+
+test('refresh checks the lifecycle immediately when ready and keeps the other refreshes', async () => {
+  let notices: { id: string; type: string }[] = [];
+  const counts = () => ({
+    lifecycle: app.api.fetchApi.mock.calls.filter(([path]) => path === lifecyclePath).length,
+    status: app.api.fetchApi.mock.calls.filter(([path]) => path === statusPath).length,
+    library: businessPaths().length,
+    catalog: app.api.fetchApi.mock.calls.filter(([path]) => path === '/object_info').length,
+  });
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json({ ...lifecycle('ready'), notices });
+    if (path === '/object_info') return Response.json({});
+    return defaultResponse(path);
+  });
+  const container = openSidebar();
+  try {
+    await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
+    tab(container, 'nodes').click();
+    await expect.poll(() => counts().catalog).toBe(1);
+    const before = counts();
+    notices = [{ id: 'other-page-notice', type: 'recovered' }];
+    container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
+    await expect.poll(() => counts().lifecycle).toBe(before.lifecycle + 1);
+    await expect.poll(() => counts().status).toBe(before.status + 1);
+    await expect.poll(() => counts().library).toBeGreaterThan(before.library);
+    await expect.poll(() => counts().catalog).toBeGreaterThan(before.catalog);
+    await expect.poll(() => app.extensionManager.toast.info.mock.calls.some(([title]) => title === 'Data directory notices')).toBe(true);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+  }
 });
 
 test.each(['status', 'open'])('retries opening after the first %s request fails', async failedRequest => {
@@ -135,7 +284,7 @@ test('returning to settings refreshes the persisted storage status', async () =>
 });
 
 
-test('settings only offers confirmed rebuild and native notifications show diagnostics and the result', async () => {
+test('settings hides the rebuild entry while failure notifications retain diagnostics', async () => {
   const resetPath = '/astrophoto/v1/storage/reset';
   let rebuilt = false;
   app.api.fetchApi.mockImplementation(async (path: string) => {
@@ -165,24 +314,8 @@ test('settings only offers confirmed rebuild and native notifications show diagn
     for (const action of ['Choose original database', 'Choose original media folder…', 'Retry']) {
       await expect.element(page.getByRole('button', { name: action, exact: true })).not.toBeInTheDocument();
     }
-    const rebuild = page.getByRole('button', { name: 'Rebuild AstroPhoto data…' });
-    const dialogs = app.extensionManager.dialog.showExtensionDialog;
-    const openRebuild = async () => {
-      const count = dialogs.mock.calls.length;
-      await rebuild.click();
-      await expect.poll(() => dialogs.mock.calls.length).toBe(count + 1);
-      return mount(dialogs.mock.calls.at(-1)![0].component);
-    };
-    const cancelled = await openRebuild();
-    await cancelled.findAll('button').find(button => button.text() === 'Cancel')!.trigger('click');
-    cancelled.unmount();
+    await expect.element(page.getByRole('button', { name: 'Rebuild AstroPhoto data…' })).not.toBeInTheDocument();
     expect(app.api.fetchApi.mock.calls.some(([path]) => path === resetPath)).toBe(false);
-    const accepted = await openRebuild();
-    await accepted.findAll('button').find(button => button.text() === 'Start rebuild')!.trigger('click');
-    await expect.poll(() => app.api.fetchApi.mock.calls.filter(([path]) => path === resetPath)
-      .map(([, request]) => JSON.parse(String(request?.body)))).toEqual([{ backup_directory: 'D:/User backups', backup_id: expect.any(String) }]);
-    await expect.poll(() => accepted.text()).toContain('AstroPhoto data rebuilt.');
-    accepted.unmount();
   } finally {
     tabs[0].destroy?.();
     container.remove();
@@ -396,6 +529,50 @@ test('agent details show unknown rather than no action when MCP or canvas is una
     tabs[0].destroy?.();
     container.remove();
     canvasBridgeStatus.value = { connected: false };
+  }
+});
+
+test('settings storage reuses the sidebar lifecycle poll and shares its state', async () => {
+  vi.useFakeTimers();
+  let state: 'ready' | 'waiting_user' = 'ready';
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === lifecyclePath) return Response.json(state === 'ready'
+      ? { ...lifecycle('ready'), reset: { step: 'completed', backup_path: 'D:/shared-backup', moved: [] } }
+      : { ...lifecycle('waiting_user'), error: { code: 'RECOVERY_REQUIRED', message: 'Restore the database.' } });
+    if (path === openPath) return Response.json({}, { status: 202 });
+    return defaultResponse(path);
+  });
+  const lifecycleCalls = () => app.api.fetchApi.mock.calls.filter(([path]) => path === lifecyclePath).length;
+  const container = openSidebar();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lifecycleCalls()).toBe(1);
+    tab(container, 'settings').click();
+    await vi.advanceTimersByTimeAsync(0);
+    const panel = container.querySelector<HTMLElement>('#ap-panel-settings')!;
+    [...panel.querySelectorAll<HTMLButtonElement>('.ap-module')]
+      .find(button => button.textContent?.includes('Configuration'))!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(panel.textContent).toContain('D:/shared-backup');
+    // The mounted settings panel only consumes the sidebar controller.
+    expect(lifecycleCalls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(lifecycleCalls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lifecycleCalls()).toBe(2);
+    state = 'waiting_user';
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(lifecycleCalls()).toBe(3);
+    expect(panel.textContent).not.toContain('Rebuild AstroPhoto data…');
+    expect(container.querySelector('#ap-panel-assets')?.textContent)
+      .toContain('once the data directory is ready');
+    tabs[0].destroy?.();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(lifecycleCalls()).toBe(3);
+  } finally {
+    tabs[0].destroy?.();
+    container.remove();
+    vi.useRealTimers();
   }
 });
 

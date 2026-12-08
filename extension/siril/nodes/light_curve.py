@@ -356,7 +356,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result, report = measure_light_curve(storage, cls.runtime.processing_bundle.software, folder_path,
-                    cls.result_scope(astrophoto_result_scope, "light_curve"), options, throw_exception_if_processing_interrupted)
+                    cls.result_scope(astrophoto_result_scope), options, throw_exception_if_processing_interrupted)
             return cls.path_output(result, ui={"astrophoto_batch": [report]})
 
     return LightCurveNode

@@ -164,7 +164,7 @@ def load_node():
             storage = cls.storage()
             values = {**DEFAULTS, **kwargs}
             with storage.formal_processing:
-                result = calibrate(storage, cls.runtime.processing_bundle.software, image_path, cls.result_scope(astrophoto_result_scope, "spcc"), throw_exception_if_processing_interrupted, values, catalog_folder)
+                result = calibrate(storage, cls.runtime.processing_bundle.software, image_path, cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted, values, catalog_folder)
             return cls.path_output(result)
 
     return SirilSPCCNode

@@ -1,6 +1,6 @@
 # MCP 工具契约
 
-本文负责 MCP 跨边界工具行为、返回、错误及副作用；输入和已声明输出结构见[生成 Schema](README.md)，业务不变量见[领域文档](../../README.md#领域)。工具行为变化时同步实现、消费者、示例、清单及测试。
+本文负责 MCP 跨边界工具行为、返回、错误及副作用；输入和已声明输出结构见[生成 Schema](../README.md#按需生成)，业务不变量见[领域文档](../../README.md)。工具行为变化时同步实现、消费者、示例、清单及测试。
 
 字段名、类型、默认值和枚举以运行时 Schema 为准。以下 HTTP 路径相对于 `/astrophoto/v1`。客户端也可以直接调用已知工具；分类披露不是权限控制。
 
@@ -12,10 +12,10 @@
 | `list_tool_categories` | 返回当前注册的工具分类。 |
 | `list_category_tools(category)` | 返回分类下的工具、说明和输入 Schema。 |
 | `call_tool(name,arguments)` | 按该业务工具的正常规则执行；未知名称或无效参数返回工具错误。 |
-| `version` | 返回 Extension 单一版本。 |
-| `connection_status` | 诊断启动本服务的宿主与存储状态；目录未就绪时提示打开 AstroPhoto 面板。 |
+| `version` | 返回 MCP 包名与版本；扩展版本见 `GET /status` 的 `extension.version`。 |
+| `connection_status` | 诊断启动本服务的宿主与存储状态；未就绪时按 `storage_status` 返回 `next_action`：未开库引导打开 AstroPhoto 面板，开库中或自动重试提示等待，需要用户处理时引导查看面板错误与恢复操作，就绪时不返回 `next_action`。 |
 
-服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。已关联会话的 role 与活跃操作互相隔离，仅确认 DELETE 成功后移除连接；不可靠断开显示未知。对无法关联的协议请求 `connect` 返回 `associated=false`；普通业务调用可继续；对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../integrations/mcp.md)。
+服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。依赖素材库绑定的工具在实例身份无法确认时返回 `INSTANCE_UNAVAILABLE`，并按宿主不可达、状态未知、扩展未注册或已知未就绪阶段分别说明，不统一提示打开面板。已关联会话的 role 与活跃操作互相隔离，仅确认 DELETE 成功后移除连接；不可靠断开显示未知。对无法关联的协议请求 `connect` 返回 `associated=false`；普通业务调用可继续；对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../modules/mcp.md)。
 
 [披露测试](../../../mcp/tests/protocol/discovery/test_disclosure.py)
 
@@ -103,12 +103,12 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | 解析组后 `GET /catalog/subframe_collection/{id}/files`。 |
 | `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `POST /catalog/source-folder`。只列授权文件名，使用短续读编号翻页。 |
 | `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,status` | 调用 `POST /library/catalog-import`，可指定主帧 Bias 校准状态。复制到受管存储并保留来源文件。非组只接收一个文件。 |
-| `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{task}`。作业已归属某实例时回到该实例查询。 |
+| `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{id}`，`id` 接受操作 UUID 或 `IMP-…` 短任务号。作业已归属某实例时回到该实例查询。 |
 | `library_add_subframes` | `collection_name,source_paths`，返回 `task,status,collection_name` | 解析组后 `POST /catalog/subframe_collection/{id}/files`。保留现有拍摄数据和成员顺序。 |
 | `library_update` | 名称和本次编辑的字段，返回更新摘要 | 解析素材、设备或来源组后 `PATCH /catalog/{resource}/{id}`。受管改名会同步磁盘目录。 |
 | `library_remove` | `name,confirmation?,confirmed?` | 删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |
 | `library_remove_subframe` | `collection_name,file_path?/file_name?,confirmation?,confirmed?` | 指定路径或组内精确唯一文件名；有歧义时需完整路径。删除受管副本并保留外部原件；有关联时须先获得用户明确同意。 |
-| `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及逐字段比较 | 查组并列出相关候选。未知组帧类型返回 `FRAME_TYPE_REQUIRED`。 |
+| `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及逐字段比较 | 查组并列出相关候选。 |
 | `library_bind_calibration` | 组名称和 1–100 个主帧名称 | 先预检比较与替换影响，用户确认后提交绑定。 |
 | `library_unbind_calibration` | 组名称和主帧名称 | 先预检并确认后解除绑定；主帧及文件保留。 |
 | `library_batch_calibration` | 1–100 个组名称、主帧名称及绑定或解除操作 | 先逐项预检，用户确认后提交，返回逐项结果。 |

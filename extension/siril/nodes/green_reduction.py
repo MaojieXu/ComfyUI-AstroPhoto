@@ -81,7 +81,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = green_reduction_image(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "rmgreen"), method, amount, preserve, throw_exception_if_processing_interrupted)
+                    cls.result_scope(astrophoto_result_scope), method, amount, preserve, throw_exception_if_processing_interrupted)
             return cls.path_output(result)
 
     return SirilGreenReductionNode

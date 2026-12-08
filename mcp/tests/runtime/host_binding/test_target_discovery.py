@@ -7,7 +7,7 @@ from fastmcp import Client
 from astrophoto_mcp.server import create_server
 
 
-@pytest.mark.parametrize("phase", ["waiting_retry", "waiting_user", "relocating"])
+@pytest.mark.parametrize("phase", ["waiting_retry", "waiting_user"])
 def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
     requests = []
@@ -31,8 +31,13 @@ def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
             status = (await client.call_tool("connection_status", {})).data
             assert status["storage_status"] == phase
             assert status["storage_error"] == "DATABASE_MISSING"
-            with pytest.raises(Exception, match="INSTANCE_UNAVAILABLE"):
+            with pytest.raises(Exception, match="INSTANCE_UNAVAILABLE") as failure:
                 await client.call_tool("project_list", {})
+            if phase == "waiting_retry":
+                assert "retries opening the library automatically" in str(failure.value)
+                assert "panel" not in str(failure.value)
+            else:
+                assert "Open the AstroPhoto panel" in str(failure.value)
             assert all(method == "GET" for method, _ in requests)
             assert all(path != "/astrophoto/v1/storage/open" for _, path in requests)
 

@@ -284,7 +284,7 @@ def load_node():
         ):
             from comfy.model_management import throw_exception_if_processing_interrupted
 
-            owner = cls.result_scope(astrophoto_result_scope, "stack")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             options = StackOptions(
                 method=method,

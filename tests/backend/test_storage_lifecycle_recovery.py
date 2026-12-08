@@ -6,7 +6,7 @@ from threading import Event
 
 import pytest
 
-from astrophoto.core.config import read_json
+from astrophoto.core.config import read_json, write_json_atomically
 from astrophoto.core.errors import StorageError
 from astrophoto.database.manager import DatabaseManager
 from astrophoto.storage.initializer import DATABASE_FILE, DATABASE_RECOVERY_GUARD
@@ -162,7 +162,7 @@ def test_restore_rejects_invalid_or_foreign_database_without_publishing(library,
     assert source.read_bytes() == original
 
 
-@pytest.mark.parametrize("external_state", ["offline", "relocated", "missing_evidence"])
+@pytest.mark.parametrize("external_state", ["offline", "missing_evidence"])
 def test_restore_validates_non_default_external_workspace(library, tmp_path, external_state):
     from astrophoto.storage.recovery import recover_database
 
@@ -179,8 +179,6 @@ def test_restore_validates_non_default_external_workspace(library, tmp_path, ext
             (root / "runtime" / f"workspace-{workspace_id}.json").unlink()
         else:
             external.rename(alternate)
-            if external_state == "relocated":
-                storage.workspaces.relocate(workspace_id, str(alternate))
     finally:
         storage.close()
 
@@ -203,6 +201,25 @@ def test_restore_validates_non_default_external_workspace(library, tmp_path, ext
         assert caught.value.details == {"workspace_id": workspace_id, "path": str(external)}
         assert not target.exists()
     assert backup.read_bytes() == original
+
+
+def test_restore_rejects_conflicting_default_location_record(library):
+    from astrophoto.storage.recovery import recover_database
+
+    root, backup = library
+    workspace_id = read_json(root / "config/manifest.json")["initial_workspace_id"]
+    record = root / f"runtime/workspace-{workspace_id}.json"
+    conflicting = read_json(record) | {"path": str(root.parent / "other-workspace")}
+    write_json_atomically(record, conflicting)
+    target = root / DATABASE_FILE
+    target.unlink()
+
+    with pytest.raises(StorageError) as caught:
+        recover_database(root, backup)
+    assert caught.value.code == "RECOVERY_REQUIRED"
+    assert caught.value.details["workspace_id"] == workspace_id
+    assert read_json(record) == conflicting
+    assert not target.exists()
 
 
 def test_restore_rejects_backup_missing_current_default_before_allowing_reselection(library, tmp_path):
@@ -248,7 +265,7 @@ def test_restore_can_use_initial_workspace_when_settings_are_missing(library):
     try:
         initial_id = load_manifest(root)["initial_workspace_id"]
         assert load_storage_settings(root)["workspace"]["default_workspace_id"] == initial_id
-        assert storage.workspaces.require(initial_id) == root / "storage/Local"
+        assert storage.workspaces.require(initial_id) == root / "storage"
     finally:
         storage.close()
 

@@ -8,7 +8,6 @@ import { browseDirectory } from '../../../api/storage';
 import type { ComfyApp } from '../../../host/comfy';
 import { notifyHost } from '../../../host/notify';
 import { runFileNode, sourcePath } from '../../../host/runFileNode';
-import { attachNodeResultScope } from '../../../host/nodeResultScope';
 import { mountWidget } from '../../../host/mountWidget';
 import { trackDomWidget } from '../../../host/domWidgetMounts';
 import { watchLocale } from '../../../host/locale';
@@ -121,7 +120,12 @@ export function registerFitsSource(host: ComfyApp) {
     name: 'AstroPhoto.ScientificNodes',
     nodeCreated(node) {
       if (node.comfyClass !== 'AstroPhotoAggregate' && node.comfyClass !== 'AstroPhotoExtractFiles') return;
-      attachNodeResultScope(node);
+      const scope = node.widgets?.find(widget => widget.name === 'astrophoto_result_scope');
+      if (scope) {
+        scope.hidden = true;
+        scope.serialize = false;
+        scope.serializeValue = () => '';
+      }
       let locale: 'zh' | 'en' = 'en';
       const button = node.addWidget('button', 'Start copying', undefined, () => {
         if (host.canvas?.read_only || host.canvas?.selectOnly) return;

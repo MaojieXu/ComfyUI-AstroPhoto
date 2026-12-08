@@ -1,12 +1,12 @@
 # HTTP 操作契约
 
-本文负责公开 HTTP 操作的使用条件、结果、错误和副作用。素材与设备接口的字段结构从运行时 Pydantic 模型生成，选择输入、解释回执和恢复失败时按本文操作。操作语义变化时同步更新实现、消费者、测试、清单和示例。[注册路由及字段模型](routes.md) · [信任边界](README.md) · [领域不变量](../../README.md#领域)
+本文负责公开 HTTP 操作的使用条件、结果、错误和副作用。素材与设备接口的字段结构从运行时 Pydantic 模型生成，选择输入、解释回执和恢复失败时按本文操作。操作语义变化时同步更新实现、消费者、测试、清单和示例。[生成的路由与字段模型](../README.md#按需生成) · [信任边界](../README.md#http-通用约定) · [模块规则](../../README.md)
 
-以下路径均相对于 `/astrophoto/v1`。成功状态和处理器见[注册清单](routes.md)，鉴权、请求上限和错误封装见[通用约定](README.md)。带 `?` 的字段可省略。ID 是小写规范 UUID，另有说明的任务号或游标除外。列表通常通过响应的 `next` 继续，`null` 表示到末页。写操作遇到结果不确定时先按 ID、名称或任务号查询。只有明确接收幂等键的提交可用相同请求和键重放。
+以下路径均相对于 `/astrophoto/v1`。成功状态和处理器见[按需生成的路由清单](../README.md#按需生成)，鉴权、请求上限和错误封装见[通用约定](../README.md#http-通用约定)。带 `?` 的字段可省略。ID 是小写规范 UUID，另有说明的任务号或游标除外。列表通常通过响应的 `next` 继续，`null` 表示到末页。写操作遇到结果不确定时先按 ID、名称或任务号查询。只有明确接收幂等键的提交可用相同请求和键重放。
 
 ## 状态与存储
 
-存储状态包含 `status`、`data_root`、数据库就绪信息、导入及缓存设置、工作区及容量信息；搬迁中另包含 `relocation`。异步操作回读包含 `operation_id`、`kind`、`phase`、`workspace_id`、`receipt`、`error` 和 `cancel_requested`。导入回执记录处理总数、登记、复制、跳过、失败及分项错误。迁移回执包含迁移、校验和清理的进度信息。受理状态只表示任务已提交。
+存储状态包含 `status`、`data_root`、数据库就绪信息、导入及缓存设置、工作区及容量信息。生命周期最近错误包含 `code`、`message`、`details` 和 `diagnostic_id`；数据根顶层存在声明之外的项时拒绝开库，`details` 给出 `path` 和按名称排序、最多 100 个的 `entries`。异步操作回读包含 `operation_id`、`kind`、`phase`、`workspace_id`、`receipt`、`error` 和 `cancel_requested`。导入回执记录处理总数、登记、复制、跳过、失败及分项错误。受理状态只表示任务已提交。
 
 `GET /storage/operations` 中，导入完成但校准绑定失败的任务在 `receipt.binding_error` 中保留错误码；直传任务公开错误码，宿主路径导入保留其原有绑定回执。文件登记成功和绑定失败是同一次任务中的不同结果，不能据此重复导入文件。
 
@@ -28,31 +28,23 @@
 | `PUT /storage/location-policy` | `expected_revision`，`order` 为全部位置 ID 各一次，`quotas` 为位置 ID 到字节数或 null 的映射 | `updated:true`。改变自动分配顺序与每位置限额，提交后回读状态。旧配置版本返回冲突。 |
 | `POST /storage/locations` | `path`、`name`、`request_id?` | 返回工作区记录。需要可写空目录，会写入身份标记。非空或路径重合返回 `TARGET_NOT_EMPTY` 或 `STORAGE_PATH_CONFLICT`。 |
 | `GET /storage/directories` | `path?`、`files=1?` | 返回 `path`、`parent`、`directories`；提供路径时返回 `files`，`files=1` 时包含普通文件，否则为空数组。条目有 `name,path`。省略路径列宿主根入口，`files` 可缺省。无效路径为 `INVALID_STORAGE_PATH`。 |
+| `POST /storage/directories` | `parent`、`name` | 浏览器在本机已有目录下创建一个空文件夹并返回 `path`；名称只能是一层目录，已存在时拒绝覆盖。 |
 | `GET /storage/collection-folder/{id}` | 子帧组 UUID | 返回 `path`，用于解析素材库子帧组的实际文件夹。 |
 | `POST /storage/native-picker` | `kind` 为 `file,files,folder`，可选 `language` 为 `zh,en` | 返回 `status` 和单值 `path` 或数组 `paths`。状态包括 `selected,cancelled,unavailable,busy`；进程失败或响应格式无效时为 `unavailable`，明确的空选择为 `cancelled`，非交互环境使用目录浏览。内部程序异常按 500 报告。 |
 | `PATCH /storage/locations/{id}` | `expected_revision`，至少一项 `name`、`enabled` 或 `default:true` | 返回位置记录。默认位置保护或版本冲突会拒绝变更。 |
-| `DELETE /storage/locations/{id}` | `expected_revision`、`target_workspace_id?` | 空位置返回 `removed`，有目标时可返回迁移任务。保留未登记文件。最后位置、任务占用、目标容量不足会阻断。 |
+| `POST /storage/locations/{id}/removal-impact` | `expected_revision` | 返回物理路径、离线状态、受影响的文件、项目、校准关联和 `impact_revision`，不删除文件或登记。 |
+| `DELETE /storage/locations/{id}` | `expected_revision`、`impact_revision` | 确认影响未变更后删除位置登记和相关记录；在线时删除受管文件，离线时保留磁盘文件。最后一个位置和在途写入受保护。 |
 | `POST /storage/locations/{id}/validate` | ID，无 JSON 参数 | 返回位置的验证状态。离线、身份或登记文件异常分别报告。 |
-| `POST /storage/locations/{id}/relocate` | `new_path`、`allow_partial?:false` | 重新绑定离线位置，返回位置及验证信息。只改登记，部分缺失需显式允许。错误包括 `WORKSPACE_NOT_OFFLINE` 和 `WORKSPACE_REBIND_PARTIAL`。 |
 | `PATCH /storage/locations/{id}/volume` | `quota_bytes`（非负整数或 null）、`expected_revision` | 返回所在物理卷的额度和使用量，影响共享该卷的工作区。与逐位置额度分别计算。 |
-| `POST /storage/cache/configure` | `path`、`max_size_gb`、`expected_revision` | 返回缓存设置。宿主管理的会话缓存、冲突路径和配置版本有独立保护。 |
 | `POST /storage/cache/clear` | `scope` 为 `all,thumbnails,previews,processing,tmp` | 返回 `removed`、`removed_bytes`、`skipped`、`failed`。只清理可验证归属且未被占用的缓存。 |
-| `POST /storage/migrations/preflight` | `workspace_id` 加 `target_path`，或加 `target_workspace_id,amount,unit` | 返回全量或部分迁移计划。部分计划包含可提交方案及 `plan_id`。检查目标容量、冲突及对象分组。 |
-| `POST /storage/migrations` | `workspace_id,target_path,idempotency_key`，或 `plan_id,option_id,idempotency_key` | 返回 `operation_id`。计划过期或目标变化报冲突。任务持久登记后若计划清理或调度失败，返回 `503 MIGRATION_SCHEDULING_FAILED` 和已登记的 `operation_id`；先查询任务，同一幂等请求或任务重试可重新清理计划并调度。任务取消及启动恢复同样先清理计划；启动时仍无法清理会保留排队任务，不阻止存储服务启动，并尽力记录错误；状态写入也失败时依赖服务端日志诊断。任务校验后切换位置并清理已验证源副本。 |
-| `POST /storage/data-root/preflight` | `target_path` | 返回有效根、候选目标、复制量、可用空间及阻断项。存在活动任务、目标非空或工作区文件异常时拒绝。 |
-| `POST /storage/data-root/move` | `target_path` | 可信同源浏览器在数据目录就绪时发起界面内整库搬迁。受理返回 202，生命周期进入 `relocating`，`relocation` 返回阶段、已处理/总文件数和复制字节；完成后重新打开目标并返回 `ready` 与 `data_root_receipt`。旧目录保留为副本，不自动删除。失败时进入等待重试/用户处理状态，保留错误和当前有效位置；生效位置无法确认时不报告成功。 |
-| `GET /storage/migrations/{id}` | 迁移任务 ID | 返回异步操作状态及回执。未知任务为 `OPERATION_NOT_FOUND`。 |
-| `POST /storage/migrations/{id}/cancel` | 迁移任务 ID | 返回取消请求后的状态。提交切换阶段可能已无法取消；调用方必须等到终态 `cancelled` 才能报告取消成功。 |
-| `POST /storage/migrations/{id}/retry` | 迁移任务 ID | 返回重新排队后的操作状态。先查询迁移阶段及清理状态。 |
-| `POST /storage/migrations/{id}/discard-target` | `confirm?:false` | 清理失败迁移的已验证目标文件。首次以空体检查，实际清理使用 `confirm:true`。 |
 
 前端的两个目录浏览入口共用响应解析：根入口请求必须得到 `path: null`，指定路径请求必须得到非 null 路径；文件浏览还要求指定路径的响应包含有效 `files`。
 
-[存储规则](../../domains/storage.md) · [存储 API 测试](../../../tests/integration/test_storage_api.py) · [初始化测试](../../../tests/integration/test_storage_init.py)
+[存储规则](../../modules/storage.md) · [存储 API 测试](../../../tests/integration/test_storage_api.py) · [初始化测试](../../../tests/integration/test_storage_init.py)
 
 ## 设备与设备组合
 
-设备详情的 `usage_summary` 列出引用设备的组合 ID 和名称，空列表表示没有引用。组合的单选成员用显式空值清除，多选成员用空数组清除。设备与组合的归档和恢复接受空请求体或空对象；删除先查询影响，再提交确认令牌。[设备与组合字段模型](routes.md#设备和设备组合)
+设备详情的 `usage_summary` 列出引用设备的组合 ID 和名称，空列表表示没有引用。组合的单选成员用显式空值清除，多选成员用空数组清除。设备与组合的归档和恢复接受空请求体或空对象；删除先查询影响，再提交确认令牌。[设备与组合字段模型](../README.md#按需生成)
 
 | 操作 | 结果、失败与副作用 |
 | --- | --- |
@@ -75,7 +67,7 @@
 | `POST /optical-trains/{id}/archive` | 返回归档后详情。 |
 | `POST /optical-trains/{id}/restore` | 返回恢复后详情，已删除对象返回 `TRAIN_NOT_FOUND`。 |
 
-有排序时使用返回的原始游标。字段校验错误的 `error.details.fields` 给出字段及原因。服务端以当前记录版本执行原子写入。[设备规则](../../domains/equipment.md) · [设备 HTTP 测试](../../../tests/integration/test_equipment_api.py)
+有排序时使用返回的原始游标。字段校验错误的 `error.details.fields` 给出字段及原因。服务端以当前记录版本执行原子写入。[设备规则](../../modules/equipment.md) · [设备 HTTP 测试](../../../tests/integration/test_equipment_api.py)
 
 排序游标无法解码、结构无效或 JSON 嵌套过深时，返回 `EQUIPMENT_VALIDATION_FAILED`，`after` 字段原因为 `invalid_cursor`。
 
@@ -113,7 +105,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 直传作业 ID 与创建它的 `preview_id` 相同；`group_id` 可为 null，`binding_error` 为 null 或包含错误码及主帧 ID 的对象。条目 ID 和序号在作业内唯一，状态为 `pending`、`copied` 或 `failed`；失败条目有错误码，其他状态的 `error` 为 null，`last_modified_ms` 可缺省。
 
-[素材与文件规则](../../domains/assets.md) · [直传实现](../../../astrophoto/assets/direct_imports/) · [直传测试](../../../tests/integration/test_direct_import.py) · [素材测试](../../../tests/integration/test_photography_library.py)
+[素材与文件规则](../../modules/assets.md) · [直传实现](../../../astrophoto/assets/direct_imports/) · [直传测试](../../../tests/integration/test_direct_import.py) · [素材测试](../../../tests/integration/test_photography_library.py)
 
 ## 素材目录、校准与项目
 
@@ -206,7 +198,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 ## Siril 与科学预览
 
-以下路径相对于 `/astrophoto/v1`。信任边界和错误封装见[通用约定](README.md)，处理结果及资源生命周期见[Siril 领域](../../domains/siril.md)。
+以下路径相对于 `/astrophoto/v1`。信任边界和错误封装见[通用约定](../README.md#http-通用约定)，处理结果及资源生命周期见[Siril 领域](../../modules/siril.md)。
 
 | 方法和路由 | 请求、结果与副作用 |
 |---|---|
@@ -225,7 +217,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `GET /fits/assets` | 可选 `after` 游标，分页列出已登记 FITS 名称和资产 ID；像素有效性在读取时检查。 |
 | `GET /previews/settings` | 返回画布预览尺寸与范围及设置修订号。 |
 | `PUT /previews/settings` | 接收 `expected_revision` 和 `canvas`，校验并保存画布预览尺寸。 |
-| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。AutoStretch 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），前后 PNG 使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他命令的 `input_factor` 可为 1、2、4，默认 2。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
+| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。AutoStretch 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），前后 PNG 使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他命令的 `input_factor` 可为 1、2、4、8，默认 2。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
 | `GET /previews/jobs/{id}` | 返回作业状态、图像、尺寸、输入 revision、参数和错误。就绪结果返回实际 `input_factor` 及显示尺寸；上述两个试点还返回 `display_factor` 和 `display_linked`。`?wait=1&display=1` 可等到显示图就绪，内存路径通过 `display_ready` 提示 PNG 可读。只有可供正式执行的 FITS 发布后才提供 `image_path`。最终响应若含 `replace_display`，应重新获取结果 PNG。 |
 | `DELETE /node-results/{owner}` | 撤销节点结果作用域，停止对应 AutoStretch 预览并清理当前结果；正在准备的结果不能再发布。 |
 | `POST /previews/jobs/{id}/cancel` | 请求取消候选；不能仅据请求发出认定任务已停止。 |

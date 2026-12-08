@@ -65,7 +65,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 values = measure(storage, cls.runtime.processing_bundle.software, image_path,
-                                 cls.result_scope(astrophoto_result_scope, "background_statistics"), throw_exception_if_processing_interrupted)
+                                 cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted)
             return io.NodeOutput(*(value if value is not None else ExecutionBlocker(None) for value in values))
 
     return BackgroundStatisticsNode

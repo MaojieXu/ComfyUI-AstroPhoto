@@ -17,13 +17,13 @@ import {
 import type { StorageLifecycleController } from '../storage/useStorageLifecycle';
 import './tasks.css';
 
-type LifecycleTask = { kind: 'relocation' | 'reset'; phase: string; progress: { value: number; max: number } | null;
+type LifecycleTask = { kind: 'opening' | 'reset'; phase: string; progress: { value: number; max: number } | null;
   text: string; error: string; terminal: boolean; dismissKey: string };
 type PanelTask = {
-  key: string; kind: 'import' | 'migration' | 'relocation' | 'reset'; name: string; phase: string;
+  key: string; kind: 'import' | 'opening' | 'reset'; name: string; phase: string;
   status: string; progress: { value: number; max: number } | null; progressText: string;
   errors: string[]; job?: Receipt; lifecycle?: LifecycleTask; terminal: boolean;
-  cancellable: boolean; retryable: boolean; resumable: boolean; cleanup: boolean; dismissible: boolean;
+  cancellable: boolean; retryable: boolean; resumable: boolean; dismissible: boolean;
 };
 const props = withDefaults(defineProps<{ lifecycle?: StorageLifecycleController; enabled?: boolean }>(), { enabled: true });
 const emit = defineEmits<{ resume: [id: string]; settings: [] }>();
@@ -51,9 +51,6 @@ function dismissKey(key: string) {
   dismissed.value = [...new Set([...dismissed.value, key])];
   writeSession('astrophoto.tasks.dismissed', JSON.stringify(dismissed.value));
 }
-function taskName(job: Receipt) {
-  return t(job.kind === 'import' ? 'taskPanel.import' : 'taskPanel.migration');
-}
 function jobProgress(job: Receipt) {
   const processed = job.receipt.processed;
   const total = job.receipt.total;
@@ -74,7 +71,7 @@ function jobTask(job: Receipt): PanelTask {
       `#${item.entry} · ${errorText(t, item.code)}`) : []),
   ].filter(Boolean);
   return {
-    key: job.operation_id, kind: job.kind, name: taskName(job), phase: job.phase,
+    key: job.operation_id, kind: job.kind, name: t('taskPanel.import'), phase: job.phase,
     status: uncertain ? t('taskPanel.unconfirmed')
       : hasBindingFailure(job) ? t('taskPanel.bindingPartial') : t('storage.phases.' + (partial ? 'partial' : job.phase), job.phase),
     progress, progressText: progress ? t('taskPanel.count', { processed: progress.value, total: progress.max }) : '',
@@ -82,7 +79,6 @@ function jobTask(job: Receipt): PanelTask {
     cancellable: canCancelTask(job),
     retryable: canRetryTask(job),
     resumable: job.receipt.direct_import === true && job.phase === 'paused',
-    cleanup: job.kind === 'migration' && job.receipt.target_cleanup_available === true && terminal,
     dismissible: terminal,
   };
 }
@@ -90,21 +86,19 @@ function lifecycleTasks(): PanelTask[] {
   const controller = props.lifecycle;
   if (!controller) return [];
   const tasks: PanelTask[] = [];
-  const relocation = controller.lifecycle.value?.relocation;
-  if (relocation) {
-    const progress = relocation.total > 0 ? { value: relocation.processed, max: relocation.total } : null;
+  const state = controller.lifecycle.value;
+  if (state?.lifecycle_status === 'opening') {
     tasks.push({
-      key: 'lifecycle-relocation', kind: 'relocation', name: t('taskPanel.relocation'), phase: relocation.step,
-      status: t('storage.dataRoot.relocating', { step: t('storage.dataRoot.steps.' + relocation.step, relocation.step) }),
-      progress, progressText: relocation.total ? t('taskPanel.count', { processed: relocation.processed, total: relocation.total })
-        : t('storage.dataRoot.progress', { processed: relocation.processed, total: relocation.total,
-          size: formatBytes(relocation.copy_bytes) }),
-      errors: [], terminal: false, cancellable: false, retryable: false, resumable: false, cleanup: false, dismissible: false,
-      lifecycle: { kind: 'relocation', phase: relocation.step, progress, text: '', error: '', terminal: false,
-        dismissKey: 'lifecycle-relocation' },
+      key: 'lifecycle-opening', kind: 'opening', name: t('taskPanel.opening'), phase: 'opening',
+      status: state.step ? t('storageLifecycle.' + state.step, t('storageLifecycle.opening'))
+        : t('storageLifecycle.opening'),
+      progress: null, progressText: '', errors: [], terminal: false,
+      cancellable: false, retryable: false, resumable: false, dismissible: false,
+      lifecycle: { kind: 'opening', phase: 'opening', progress: null, text: '', error: '', terminal: false,
+        dismissKey: 'lifecycle-opening' },
     });
   }
-  const reset = controller.lifecycle.value?.reset;
+  const reset = state?.reset;
   if (reset?.step) {
     const total = reset.total_bytes ?? 0;
     const copied = Math.min(reset.copied_bytes ?? 0, total);
@@ -115,7 +109,7 @@ function lifecycleTasks(): PanelTask[] {
       status: t('storageLifecycle.resetSteps.' + reset.step, t('storageLifecycle.resetting')),
       progress, progressText: progress ? `${formatBytes(copied)} / ${formatBytes(total)}` : '',
       errors: reset.error?.code ? [errorText(t, reset.error.code)] : [],
-      terminal, cancellable: false, retryable: false, resumable: false, cleanup: false, dismissible: terminal,
+      terminal, cancellable: false, retryable: false, resumable: false, dismissible: terminal,
       lifecycle: { kind: 'reset', phase: reset.step, progress, text: '', error: reset.error?.code ?? '', terminal,
         dismissKey: 'lifecycle-reset' },
     });
@@ -146,6 +140,9 @@ function taskStatus(task: PanelTask) {
   if (task.job?.cancel_requested && !task.terminal) return t('taskPanel.cancelling');
   if (task.lifecycle?.error) return errorText(t, task.lifecycle.error);
   return task.status;
+}
+function hasMore(task: PanelTask) {
+  return Boolean(task.job) || (task.resumable && task.cancellable) || task.dismissible;
 }
 function toggle() {
   expanded.value = !expanded.value;
@@ -190,22 +187,6 @@ async function cancel(task: PanelTask) {
     if (!lifetime.signal.aborted) {
       const code = (cause as { code?: string }).code || 'unknown';
       notifyTask(task.key, `cancel:${code}`, 'error', t('taskPanel.cancelFailed'), errorText(t, code));
-    }
-  } finally { pending.value = ''; }
-}
-async function cleanup(task: PanelTask) {
-  if (!task.job || pending.value || !task.cleanup) return;
-  pending.value = task.key;
-  try {
-    const path = operationPath(task.job) + '/discard-target';
-    const preview = await mutate(path, {}, lifetime.signal);
-    const files = Array.isArray(preview.files) ? preview.files.filter((file): file is string => typeof file === 'string') : [];
-    if (!await confirmAction(t('taskPanel.cleanupConfirmTitle'), t('taskPanel.cleanupConfirmMessage'), files)) return;
-    await mutate(path, { confirm: true }, lifetime.signal);
-  } catch (cause) {
-    if (!lifetime.signal.aborted) {
-      const code = (cause as { code?: string }).code || 'unknown';
-      notifyTask(task.key, `cleanup:${code}`, 'error', t('taskPanel.cleanupFailed'), errorText(t, code));
     }
   } finally { pending.value = ''; }
 }
@@ -262,11 +243,9 @@ onScopeDispose(() => {
             :disabled="!!pending || task.job?.cancel_requested" @click="cancel(task)">{{ t('storage.cancel') }}</Button>
           <Button v-else-if="task.retryable" type="button" class="ap-native-button ap-task-primary" variant="secondary" size="md"
             :disabled="!!pending" @click="retry(task)">{{ t('storage.retry') }}</Button>
-          <Button v-else-if="task.cleanup" type="button" class="ap-native-button ap-task-primary" variant="secondary" size="md"
-            :disabled="!!pending" @click="cleanup(task)">{{ t('taskPanel.cleanupTarget') }}</Button>
-          <Button v-else-if="task.kind === 'relocation' || task.kind === 'reset'" type="button"
+          <Button v-else-if="task.kind === 'reset'" type="button"
             class="ap-native-button ap-task-primary" variant="secondary" size="md" @click="openSettings">{{ t('taskPanel.openSettings') }}</Button>
-          <PopoverRoot>
+          <PopoverRoot v-if="hasMore(task)">
             <PopoverTrigger as-child>
               <Button type="button" class="ap-native-button ap-task-more" variant="muted-textonly" size="icon"
                 :aria-label="t('taskPanel.more')" :title="t('taskPanel.more')">

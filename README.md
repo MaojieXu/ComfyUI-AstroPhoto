@@ -7,8 +7,8 @@ AstroPhoto 是为天文摄影打造的 ComfyUI 工作台。你可以在侧栏整
 ## 你可以用它做什么
 
 - **整理拍摄素材**。按项目组织照片和校准主帧，记录对应的设备、光路和拍摄信息。
-- **在画布上处理照片**。把 Siril 校准、配准、叠加或拉伸接入 ComfyUI 工作流，在支持的节点上比较预览，并按需收录结果。[节点清单](docs/domains/node-list.md)
-- **让 Agent 协助操作**。通过可选的 MCP 连接查询素材、设备和节点，编辑选定的在线画布、提交工作流并查看结果。[MCP 接入指南](docs/integrations/mcp.md)
+- **在画布上处理照片**。把 Siril 校准、配准、叠加或拉伸接入 ComfyUI 工作流，在支持的节点上比较预览，并按需收录结果。[节点清单](docs/modules/nodes.md)
+- **让 Agent 协助操作**。通过可选的 MCP 连接查询素材、设备和节点，编辑选定的在线画布、提交工作流并查看结果。[MCP 接入指南](docs/modules/mcp.md)
 
 项目目前处于 `0.0.1` 开发阶段，FITS 单图从导入到成果收录的完整流程仍待端到端验收。
 
@@ -32,27 +32,28 @@ cd ComfyUI_AstroPhoto
 uv pip install --python ..\..\.venv -r requirements.txt
 pnpm -C frontend install --frozen-lockfile
 pnpm -C frontend build
-New-Item -ItemType Directory -Force .artifact\.astrophoto | Out-Null
+New-Item -ItemType Directory -Force .artifact\dev-home | Out-Null
 ```
 
 ### 启动并打开侧栏
 
-回到 ComfyUI 根目录启动宿主。首次运行时，AstroPhoto 在下方指定的 `.artifact\.astrophoto` 目录里初始化数据。
+回到 ComfyUI 根目录启动宿主。数据根固定为当前用户目录的 `.astrophoto`，开发时把宿主用户目录重定向到 `.artifact\dev-home`，首次开库即在 `.artifact\dev-home\.astrophoto` 初始化数据。
 
 ```powershell
 cd ..\..
-$env:ASTROPHOTO_HOME = "$PWD\custom_nodes\ComfyUI_AstroPhoto\.artifact\.astrophoto"
+$env:USERPROFILE = "$PWD\custom_nodes\ComfyUI_AstroPhoto\.artifact\dev-home"
+$env:HOME = $env:USERPROFILE
 uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 ```
 
-打开 [http://127.0.0.1:8188](http://127.0.0.1:8188)，在侧栏选择 **AstroPhoto**。如果 `8188` 已被占用，可换一个空闲端口，并使用相同端口打开浏览器。运行 Siril 节点前需要单独安装并配置 Siril。[Siril 接入指南](docs/integrations/siril.md)
+打开 [http://127.0.0.1:8188](http://127.0.0.1:8188)，在侧栏选择 **AstroPhoto**。如果 `8188` 已被占用，可换一个空闲端口，并使用相同端口打开浏览器。运行 Siril 节点前需要单独安装并配置 Siril。[Siril 接入指南](docs/modules/siril.md#软件与进程集成边界)
 
 ## 了解更多
 
-- [产品范围与规划](docs/product/requirements.md)
-- [开发与验证指南](docs/development/setup-and-testing.md)
+- [产品范围与规划](docs/README.md)
+- [开发与验证指南](docs/development.md)
 - [完整文档索引](docs/README.md)
 
 ## 许可证与致谢
 
-本项目采用 [GNU GPL v3](LICENSE)。Vue 绘图板示例来自 [ComfyUI_frontend_vue_basic](https://github.com/jtydhr88/ComfyUI_frontend_vue_basic)。
+本项目采用 [GNU GPL v3](LICENSE)。

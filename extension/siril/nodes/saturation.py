@@ -110,7 +110,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = adjust_saturation(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "satu"), amount, background, hue,
+                    cls.result_scope(astrophoto_result_scope), amount, background, hue,
                     throw_exception_if_processing_interrupted)
             return cls.path_output(result)
 

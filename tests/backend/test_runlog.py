@@ -59,11 +59,11 @@ def test_attach_follows_the_data_root_when_it_moves(tmp_path):
     writer = runlog.RunLog()
     source, target = tmp_path / "source", tmp_path / "target"
     writer.attach(source)
-    writer.record("storage.relocate", "started")
+    writer.record("storage.reset", "started")
     try:
         assert eventually(lambda: [row["phase"] for row in entries(source)] == ["started"])
         writer.attach(target)
-        writer.record("storage.relocate", "finished")
+        writer.record("storage.reset", "finished")
         assert eventually(lambda: [row["phase"] for row in entries(target)] == ["finished"])
     finally:
         writer.close()

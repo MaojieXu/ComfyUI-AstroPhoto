@@ -41,7 +41,7 @@ def load_node():
         def execute(cls, image_path="", astrophoto_result_scope=""):
             from comfy.model_management import throw_exception_if_processing_interrupted
 
-            owner = cls.result_scope(astrophoto_result_scope, "fix-xtrans")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result = edit_single_frame(

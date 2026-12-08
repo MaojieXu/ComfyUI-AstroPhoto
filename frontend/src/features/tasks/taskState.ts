@@ -99,7 +99,7 @@ export async function retryTask(job: Receipt, signal?: AbortSignal) {
 
 function reportOutcome(job: Receipt) {
   if (!translate) return;
-  const name = translate(job.kind === 'import' ? 'taskPanel.import' : 'taskPanel.migration');
+  const name = translate('taskPanel.import');
   const firstError = Array.isArray(job.receipt.errors) ? job.receipt.errors[0] : undefined;
   const issueDetails = Array.isArray(job.receipt.errors)
     ? job.receipt.errors.map(item => [item.entry, errorText(translate!, item.code)].filter(Boolean).join(' · ')) : [];

@@ -28,7 +28,7 @@ def test_scientific_api_access_source_and_cache(tmp_path):
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
     app.add_routes(routes)
-    sample = runtime.storage.root / "storage/Local/objects/images/sample/external frame.fit"
+    sample = runtime.storage.root / "storage/objects/images/sample/external frame.fit"
     sample.parent.mkdir(parents=True)
     fits.writeto(sample, np.arange(100, dtype=np.uint16).reshape(10, 10))
     direct = tmp_path / "direct frame.fit"
@@ -116,8 +116,7 @@ def test_scientific_api_access_source_and_cache(tmp_path):
         runtime.storage.close()
 
 
-def test_generic_scientific_nodes_and_routes_without_siril(extension, monkeypatch, tmp_path):
-    monkeypatch.setenv("ASTROPHOTO_HOME", str(tmp_path / "data"))
+def test_generic_scientific_nodes_and_routes_without_siril(extension, tmp_path):
     frame = tmp_path / "generic.fit"
     fits.writeto(frame, np.arange(100, dtype=np.uint16).reshape(10, 10))
 
@@ -253,7 +252,6 @@ def test_autostretch_v3_shares_full_size_result_with_collection_and_export(exten
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
         pytest.skip("Set ASTROPHOTO_SIRIL_TEST_CLI to an official Siril 1.4.5 executable")
-    monkeypatch.setenv("ASTROPHOTO_HOME", str(tmp_path / "data"))
     comfy = ModuleType("comfy")
     comfy.__path__ = []
     management = ModuleType("comfy.model_management")

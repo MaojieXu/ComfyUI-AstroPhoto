@@ -110,7 +110,7 @@ def load_node():
                 raise errors.StorageError("INVALID_SIRIL_ARGUMENTS", "Connect exactly one file or folder")
             values = {"blackpoint": blackpoint, "channels": channels, "saturation": saturation}
             storage = cls.storage()
-            owner = cls.result_scope(astrophoto_result_scope, "linear-stretch")
+            owner = cls.result_scope(astrophoto_result_scope)
             with storage.formal_processing:
                 if folder_path:
                     result, report = stretch_batch(storage, cls.runtime.processing_bundle.software, folder_path,

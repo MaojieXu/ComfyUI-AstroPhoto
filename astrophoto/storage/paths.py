@@ -93,6 +93,21 @@ def safe_join_workspace(root: Path, key: str) -> Path:
     return candidate
 
 
+def create_local_directory(parent: str, name: str) -> Path:
+    """Create one new local directory without replacing an existing entry."""
+    if not name or name in {".", ".."} or "/" in name or "\\" in name:
+        raise StorageError("INVALID_STORAGE_PATH")
+    selected_parent = Path(parent)
+    if not selected_parent.is_absolute() or not selected_parent.is_dir():
+        raise StorageError("INVALID_STORAGE_PATH")
+    target = canonicalize_root(selected_parent / name)
+    try:
+        target.mkdir()
+    except FileExistsError as exc:
+        raise StorageError("TARGET_NOT_EMPTY", "A file or folder with this name already exists") from exc
+    return target
+
+
 def list_local_directory(raw: str | None, *, include_files: bool = False) -> dict:
     """List direct entries in a validated local directory or enumerate its roots."""
     if raw is None:

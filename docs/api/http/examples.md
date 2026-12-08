@@ -4,6 +4,8 @@
 
 示例使用临时 Data Root 及自建测试文件。路径、端口、修订号和返回的 ID 均取自同一次隔离运行。实际操作、错误和返回字段见 [HTTP 操作契约](contracts.md)。
 
+失败响应沿用通用错误封装：`error.code` 是稳定错误码，`error.message` 是 `str(exc)` 的短英文诊断，`error.details` 在领域给出结构化细节时出现，`request_id` 与响应头一致。领域异常只携带 `code` 和 `details`，`message` 只出现在响应里。
+
 ## 状态、设备和项目
 
 在测试客户端里设置 `X-AstroPhoto-Local: 1` 与 `Sec-Fetch-Site: same-origin`，写入发送 `Content-Type: application/json`。在真实浏览器应用中由宿主请求上下文提供 Fetch Metadata。

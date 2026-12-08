@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-StoragePhase = Literal["not_open", "opening", "waiting_retry", "waiting_user", "ready", "relocating", "resetting",
+StoragePhase = Literal["not_open", "opening", "waiting_retry", "waiting_user", "ready", "resetting",
                         "closing", "closed"]
 StorageStep = Literal["checking_directory", "preparing_config", "preparing_database", "preparing_storage", "finalizing"]
 
@@ -62,7 +62,7 @@ def open_storage_resources(
 
     if progress is not None:
         progress("checking_directory")
-    storage = (DataRoots(root).open(root, initialize) if coordinate else initialize(root))
+    storage = (DataRoots(root, expected_root=root).open(root, initialize) if coordinate else initialize(root))
     try:
         load_storage_settings(storage.root)
     except BaseException as exc:
@@ -94,7 +94,7 @@ def _public_failure(exc: Exception, diagnostic_id: str) -> StorageError:
             message = str(exc)
         if exc.details:
             for key in ("path", "missing_config", "workspace_id", "schema", "expected_schema", "reason",
-                        "config_invalid", "database_recovery_available"):
+                        "config_invalid", "database_recovery_available", "entries"):
                 if key in exc.details:
                     details[key] = exc.details[key]
     elif isinstance(exc, Timeout):
@@ -117,7 +117,7 @@ def _failure_envelope(error: StorageError) -> dict:
 class StorageLifecycle:
     RETRY_SECONDS = 30
     USER_ERRORS = {"DATABASE_INVALID", "DEV_SCHEMA_RESET_REQUIRED", "RECOVERY_REQUIRED", "TARGET_NOT_EMPTY",
-                   "INVALID_STORAGE_PATH"}
+                   "INVALID_STORAGE_PATH", "WORKSPACE_IDENTITY_MISMATCH"}
 
     def __init__(self, root: Path, open_resources: Callable[[], AstroPhotoRuntime], *,
                  on_ready: Callable[[AstroPhotoRuntime], None] | None = None, source: str = "default",
@@ -139,7 +139,6 @@ class StorageLifecycle:
         self._retry_source: str | None = None
         self._timer: Timer | None = None
         self._next_retry_at: str | None = None
-        self._relocation: dict | None = None
         self._reset: dict | None = None
 
     @property
@@ -167,15 +166,13 @@ class StorageLifecycle:
         storage = self._storage if ready else self._cleanup
         error = None if self._error is None else _failure_envelope(self._error)
         active_path = self._root
-        if self._relocation is not None:
-            active_path = Path(self._relocation["source"])
-        elif storage is not None:
+        if storage is not None:
             active_path = storage.root
         return {"status": self._phase, "lifecycle_status": self._phase, "step": self._step,
                 "data_root": {"path": str(active_path), "source": self._source},
                 "storage_instance_id": storage.workspaces.instance_id if ready else None,
                 "capabilities": {"write": ready, "import": ready}, "error": error,
-                "next_retry_at": self._next_retry_at, "relocation": self._relocation, "reset": self._reset}
+                "next_retry_at": self._next_retry_at, "reset": self._reset}
 
     def _with_notices(self, result: dict) -> dict:
         from .notices import list_notices
@@ -210,14 +207,14 @@ class StorageLifecycle:
             return self._root
         from .data_root import DataRoots
 
-        return DataRoots(self._root).active_root()
+        return DataRoots(self._root, expected_root=self._root).active_root()
 
     def _lock_active_root(self):
         if not self._coordinate:
             return nullcontext(self._root)
         from .data_root import DataRoots
 
-        return DataRoots(self._root).lock_active_root()
+        return DataRoots(self._root, expected_root=self._root).lock_active_root()
 
     def status(self) -> dict:
         return self.view()[0]
@@ -232,7 +229,6 @@ class StorageLifecycle:
             self._timer.cancel()
             self._timer = None
         self._next_retry_at = None
-        self._relocation = None
         self._phase, self._step = "opening", "checking_directory"
         self._recovery_source = source
         attempt = self._attempt = Future()
@@ -248,116 +244,6 @@ class StorageLifecycle:
                 self._start_locked(self._retry_source)
             result = self._status_locked()
         return self._with_notices(result)
-
-    def relocate(self, target: str) -> dict:
-        """Move the active Data Root in the background and reopen it at the target."""
-        from .data_root import DataRoots
-        from .paths import checked_path
-
-        target = str(checked_path(target))
-        with self._lock:
-            if self._phase in {"closing", "closed"}:
-                raise StorageError("STORAGE_UNAVAILABLE")
-            if self._phase != "ready" or self._storage is None or self._attempt is not None:
-                raise StorageError("STORAGE_BUSY")
-            storage = self._storage
-            source = str(storage.root)
-        plan = DataRoots(source).plan(source, target)
-        with self._lock:
-            if self._phase != "ready" or self._storage is not storage or self._attempt is not None:
-                raise StorageError("STORAGE_BUSY")
-            self._relocation = {"source": source, "target": target, "step": "preparing",
-                                "processed": 0, "total": plan["files"], "copy_bytes": plan["copy_bytes"],
-                                "files": plan["files"], "free_bytes": plan["free_bytes"],
-                                "external_workspaces": plan["external_workspaces"]}
-            self._phase, self._step, self._error = "relocating", None, None
-            self._next_retry_at = None
-            if self._timer is not None:
-                self._timer.cancel()
-                self._timer = None
-            attempt = self._attempt = Future()
-        Thread(target=self._finish_relocate, args=(attempt, source, target), daemon=True,
-               name="astrophoto-storage-relocate").start()
-        result = self._status_locked()
-        return self._with_notices(result)
-
-    def _finish_relocate(self, attempt: Future, source: str, target: str) -> None:
-        from .data_root import DataRoots
-
-        storage = self._storage
-        replacement = None
-        failure = None
-        started = monotonic()
-        record("storage.relocate", "started")
-        try:
-            if storage is None:
-                raise StorageError("STORAGE_BUSY")
-            with self._lock:
-                self._storage = None
-                self._cleanup = storage
-                # New requests are already fenced by the relocating phase; let the
-                # accepted ones finish before the database snapshot is taken.
-                self._lock.wait_for(lambda: self._requests == 0)
-            storage.close()
-            with self._lock:
-                self._cleanup = None
-                if self._relocation is not None:
-                    self._relocation["step"] = "copying"
-
-            def progress(processed: int, _relative) -> None:
-                with self._lock:
-                    if self._relocation is not None:
-                        self._relocation["step"] = "verifying" if processed > self._relocation["total"] else "copying"
-                        self._relocation["processed"] = min(processed, self._relocation["total"])
-
-            DataRoots(source).move(source, target, progress=progress)
-            with self._lock:
-                if self._relocation is not None:
-                    self._relocation.update({"step": "switching", "source": target, "processed": self._relocation["total"]})
-                if self._phase != "closing":
-                    self._phase, self._step = "opening", "finalizing"
-            replacement = self._open_resources()
-            if self._on_ready is not None:
-                self._on_ready(replacement)
-            with self._lock:
-                if self._phase == "closing":
-                    replacement.close()
-                    replacement = None
-                else:
-                    self._storage = replacement
-                    self._phase, self._step, self._error = "ready", None, None
-                    self._relocation = None
-                    replacement = None
-        except BaseException as exc:
-            if replacement is not None:
-                try:
-                    replacement.close(startup_failure=True)
-                except Exception:
-                    logger.exception("Could not close storage after a failed Data Root move")
-            diagnostic_id = str(uuid4())
-            logger.exception("AstroPhoto Data Root move failed (%s)", diagnostic_id)
-            failure = _public_failure(exc, diagnostic_id)
-        finally:
-            if failure is not None:
-                try:
-                    active = str(DataRoots(self._root).active_root())
-                except Exception:
-                    active = None
-                failure.details = {**(failure.details or {}), **({"active": active} if active else {})}
-            with self._lock:
-                if failure is not None and self._phase != "closing":
-                    self._storage = None
-                    self._phase = "waiting_user" if failure.code in self.USER_ERRORS else "waiting_retry"
-                    self._error = failure
-                    if self._relocation is not None:
-                        self._relocation["step"] = "failed"
-                        if failure.details.get("active"):
-                            self._relocation["source"] = failure.details["active"]
-                    self._schedule_locked()
-                self._attempt = None
-                attempt.set_result(None)
-            record("storage.relocate", "finished", outcome="failed" if failure else "ready",
-                   error_code=failure.code if failure else None, duration_ms=(monotonic() - started) * 1000)
 
     def reset(self, backup_directory: str | None = None, backup_id: str | None = None) -> dict:
         """Back up the settings and database in the background, then rebuild and reopen them."""
@@ -563,8 +449,6 @@ class StorageLifecycle:
         with self._lock:
             if self._phase in {"closing", "closed"}:
                 raise StorageError("STORAGE_UNAVAILABLE")
-            if self._phase == "relocating":
-                raise StorageError("STORAGE_BUSY")
             if self._attempt is not None:
                 if self._recovery_source != source:
                     raise StorageError("STORAGE_BUSY")
@@ -584,7 +468,7 @@ class StorageLifecycle:
         with self._lock:
             if self._phase in {"closing", "closed"}:
                 raise StorageError("STORAGE_UNAVAILABLE")
-            if self._phase in {"relocating", "resetting"}:
+            if self._phase == "resetting":
                 raise StorageError("STORAGE_BUSY")
             if self._config_error is not None:
                 raise self._config_error
@@ -714,7 +598,6 @@ class StorageLifecycle:
                     publish_notices(storage.root)
                     self._storage = storage
                     self._phase, self._step, self._error = "ready", None, None
-                    self._relocation = None
                     self._retry_source = None
         except BaseException as exc:
             if storage is not None:
@@ -762,5 +645,4 @@ class StorageLifecycle:
             with self._lock:
                 self._storage = self._cleanup = None
                 self._error = None
-                self._relocation = None
                 self._phase = "closed"

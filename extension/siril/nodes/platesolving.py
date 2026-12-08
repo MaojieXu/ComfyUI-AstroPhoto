@@ -316,7 +316,7 @@ def load_node():
                           order=order, radius=radius, force=force, downscale=downscale, blind_position=blind_position,
                           blind_resolution=blind_resolution)
             storage = cls.storage()
-            scope = cls.result_scope(astrophoto_result_scope, "platesolve")
+            scope = cls.result_scope(astrophoto_result_scope)
             with storage.formal_processing:
                 if folder_path:
                     result, report = solve_batch(storage, cls.runtime.processing_bundle.software, folder_path,

@@ -81,7 +81,7 @@ def test_collect_node_passes_file_and_folder_paths(extension, monkeypatch, tmp_p
     output = Path(node.execute({"file0": str(file)}, {"folder0": str(folder)}).result[0])
     assert (output / "one.fit").read_bytes() == b"first"
     assert (output / "two.fit").read_bytes() == b"second"
-    assert "runtime/cache/nodes" in output.as_posix()
+    assert "runtime/cache/wf-wf/node-4" in output.as_posix()
     output2 = Path(node.execute({"file0": str(file)}, {}).result[0])
     assert output2 == output
     assert sorted(p.name for p in output.iterdir()) == ["one.fit"]

@@ -1,0 +1,1424 @@
+[
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/00_FEATURE_INDEX.md",
+  "bytes": 2369,
+  "lines": 25,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/01_PRD.md",
+  "bytes": 6485,
+  "lines": 79,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/03_TECH.md",
+  "bytes": 11517,
+  "lines": 77,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/04_DEV_LOG.md",
+  "bytes": 13311,
+  "lines": 108,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/05_TEST_PLAN.md",
+  "bytes": 1442,
+  "lines": 17,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/06_TEST_REPORT.md",
+  "bytes": 2059,
+  "lines": 22,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/07_CLOSE.md",
+  "bytes": 3852,
+  "lines": 35,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/dev/host-init.json",
+  "bytes": 2297,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/reviews/REVIEW-001_code_state.md",
+  "bytes": 2598,
+  "lines": 41,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/reviews/REVIEW-001_diff.patch",
+  "bytes": 111391,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/reviews/REVIEW-001_postfix_code_state.md",
+  "bytes": 2604,
+  "lines": 29,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/reviews/REVIEW-001_report.txt",
+  "bytes": 25766,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/reviews/REVIEW-002_report.txt",
+  "bytes": 27556,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/before-install.json",
+  "bytes": 768,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/candidate-python.json",
+  "bytes": 6552,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/head.txt",
+  "bytes": 42,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/d/01-first-command.json",
+  "bytes": 1868,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/d/after-install-before-start.json",
+  "bytes": 420,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/d/result.json",
+  "bytes": 264,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/d/traceback.txt",
+  "bytes": 789,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/o/01-first-command.json",
+  "bytes": 3422,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/o/after-first.json",
+  "bytes": 973,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/o/after-install-before-start.json",
+  "bytes": 407,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/o/first-readers.json",
+  "bytes": 648,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host/o/result.json",
+  "bytes": 168,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host-acceptance.py",
+  "bytes": 19591,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/host-child.py",
+  "bytes": 1262,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/pytest.xml",
+  "bytes": 974,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-001/source-status.txt",
+  "bytes": 2436,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-002/host-acceptance.py",
+  "bytes": 19591,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-002/host-child.py",
+  "bytes": 1262,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-003/baseline.json",
+  "bytes": 8196,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-003/execution.txt",
+  "bytes": 247,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-003/pytest.xml",
+  "bytes": 404,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-01-mcp-storage-init/assets/test-runs/RUN-003/test_first_load.py",
+  "bytes": 2034,
+  "lines": null,
+  "dir": "2026-11-22-01-mcp-storage-init"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/00_FEATURE_INDEX.md",
+  "bytes": 7525,
+  "lines": 47,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/01_PRD.md",
+  "bytes": 29511,
+  "lines": 213,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/02_UXUI.md",
+  "bytes": 3905,
+  "lines": 23,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/03_TECH.md",
+  "bytes": 17623,
+  "lines": 132,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/04_DEV_LOG.md",
+  "bytes": 53732,
+  "lines": 489,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/05_TEST_PLAN.md",
+  "bytes": 61715,
+  "lines": 751,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/06_TEST_REPORT.md",
+  "bytes": 20150,
+  "lines": 234,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/07_CLOSE.md",
+  "bytes": 4014,
+  "lines": 36,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/observations/storage-drive-root.png",
+  "bytes": 77967,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/observations/storage-path-conflict.png",
+  "bytes": 125621,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/reviews/REVIEW-001.txt",
+  "bytes": 37108,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-001/backend-integration.xml",
+  "bytes": 30519,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-001/environment.md",
+  "bytes": 1478,
+  "lines": 25,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-001/frontend.xml",
+  "bytes": 39153,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-001/mcp.xml",
+  "bytes": 11249,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-002/backend-integration.xml",
+  "bytes": 30665,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-002/frontend.xml",
+  "bytes": 39072,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-002/mcp.xml",
+  "bytes": 11249,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-003/backend-integration.xml",
+  "bytes": 30804,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-003/environment.md",
+  "bytes": 1731,
+  "lines": 34,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-003/host-pytest.xml",
+  "bytes": 366,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/assets/test-runs/RUN-003/host-restart.md",
+  "bytes": 90,
+  "lines": 1,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/DEV_117_REVIEW_INPUTS.json",
+  "bytes": 37192,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/DEV_118_FIX_INPUTS.json",
+  "bytes": 5237,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/REMEDIATION_INPUTS.json",
+  "bytes": 22704,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-22-02-equipment-image-data-integration/REVIEW_INPUTS.json",
+  "bytes": 24707,
+  "lines": null,
+  "dir": "2026-11-22-02-equipment-image-data-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/00_FEATURE_INDEX.md",
+  "bytes": 8345,
+  "lines": 46,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/01_PRD.md",
+  "bytes": 33534,
+  "lines": 213,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/02_UXUI.md",
+  "bytes": 2879,
+  "lines": 17,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/03_TECH.md",
+  "bytes": 24614,
+  "lines": 163,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/04_DEV_LOG.md",
+  "bytes": 84638,
+  "lines": 692,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/05_TEST_PLAN.md",
+  "bytes": 45207,
+  "lines": 261,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/06_TEST_REPORT.md",
+  "bytes": 7566,
+  "lines": 64,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/07_CLOSE.md",
+  "bytes": 767,
+  "lines": 7,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/DEEPSEEK-2026-11-24-TC-018-current.md",
+  "bytes": 3857,
+  "lines": 37,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/DEEPSEEK-2026-11-24-TC-018.md",
+  "bytes": 9451,
+  "lines": 83,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/DEV-111/backend.xml",
+  "bytes": 15598,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/DEV-111/mcp.xml",
+  "bytes": 8123,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/asset-action-menu-closes-outside-and-with-Escape.png",
+  "bytes": 12517,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/asset-edits-preserve-a-deleted-equipment-group-by-its-historical-ID.png",
+  "bytes": 23388,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/asset-type-filter-offers-four-types-and-image-results-filter-processed-records.png",
+  "bytes": 19064,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/asset-view-settings-use-a-keyboard-dismissible-popover-and-update-sorting.png",
+  "bytes": 16629,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/copy-previews-file-metadata--writes-on-confirmation-and-resumes-only-the-missing-original-after-reopening.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/detailed-library-errors-notify-the-host-and-retain-their-retry-control.png",
+  "bytes": 5136,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/environment.txt",
+  "bytes": 105,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/filter-menu-offers-only-values-found-across-all-asset-pages-and-preserves-search-on-clear.png",
+  "bytes": 17899,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/filter-popover-is-keyboard-dismissible-and-view-settings-are-removed.png",
+  "bytes": 18608,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/head.txt",
+  "bytes": 42,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/Image-Result-saves-the-same-image-result-model.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/Master-Frame-saves-the-same-image-result-model.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/media-check-script.sha256",
+  "bytes": 66,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/new-projects-create-folders-and-reference-an-imported-catalog-record.png",
+  "bytes": 10869,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/one-subframe-group-opens-independently-selectable-frames-from-both-storage-locations.png",
+  "bytes": 13626,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/parallel-copy-is-opt-in-and-preflights-only-the-selected-online-locations.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/project-adds-selected-existing-assets-and-keeps-already-linked-items-disabled.png",
+  "bytes": 15572,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/project-folder-context-menu-and-drag-moves-preserve-hierarchy.png",
+  "bytes": 14360,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/project-folders-can-be-created--nested--renamed-and-removed-inline.png",
+  "bytes": 14360,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/project-roots-expand-independently-and-search-reveals-nested-matching-paths.png",
+  "bytes": 14360,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/reference-import-adds-the-path-returned-by-the-native-picker.png",
+  "bytes": 18878,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/reference-import-browses-server-files-and-directories-as-absolute-paths.png",
+  "bytes": 18017,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/reference-import-falls-back-to-the-browser-and-keeps-a-single-selected-file.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/reference-import-offers-four-types-and-returns-to-the-type-choices-on-cancel.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/reference-subframe-import-appends-folders--removes-frames-and-submits-the-retained-files.png",
+  "bytes": 15244,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/snapshot-before.sha256",
+  "bytes": 27796,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/subframe-group-displays-shared-parameters-and-read-only-frame-details.png",
+  "bytes": 18593,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/top-level-tabs-return-to-Projects-and-the-settings-list-while-the-import-shortcut-opens-Storage.png",
+  "bytes": 18017,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-01-02--preserves-the-Assets-filters-and-retains-three-host-tabs-in-a-narrow-sidebar.png",
+  "bytes": 11079,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-03-04-08--selected-files-and-relative-folder-entries-stage-as-File-bodies--and-abandoned-staging-is-released.png",
+  "bytes": 18373,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-05-06-07-09--Reference-uses-authorized-paths--requires-current-policy-and-sends-the-preflight-receipt.png",
+  "bytes": 39640,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-14-20-23--revision-conflict-preserves-modified-metadata--Reference-delete-keeps-only-unregister-action.png",
+  "bytes": 39640,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-15-18--changing-a-draft-invalidates-the-original-confirmation.png",
+  "bytes": 39640,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-16-17--Calibration-Library-renders-eligible-subframe-collections-in-the-persisted-virtual-folder.png",
+  "bytes": 39640,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/UX-18--new-calibration-assignment-submits-one-atomic-batch-across-selected-usages.png",
+  "bytes": 39640,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-001/worktree.txt",
+  "bytes": 4820,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-002/head.txt",
+  "bytes": 42,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-002/retest-scripts.json",
+  "bytes": 716,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-003/equipment-integration-script.json",
+  "bytes": 224,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-003/pagination-script.json",
+  "bytes": 229,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-24-03-asset-equipment-storage-integration/assets/test-runs/RUN-003/retest-scripts.json",
+  "bytes": 233,
+  "lines": null,
+  "dir": "2026-11-24-03-asset-equipment-storage-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/00_FEATURE_INDEX.md",
+  "bytes": 2911,
+  "lines": 40,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/01_PRD.md",
+  "bytes": 12856,
+  "lines": 119,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/03_TECH.md",
+  "bytes": 2473,
+  "lines": 15,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/04_DEV_LOG.md",
+  "bytes": 15018,
+  "lines": 117,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/05_TEST_PLAN.md",
+  "bytes": 7194,
+  "lines": 64,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/06_TEST_REPORT.md",
+  "bytes": 3963,
+  "lines": 19,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/07_CLOSE.md",
+  "bytes": 1459,
+  "lines": 14,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature-close-baseline.json",
+  "bytes": 9246,
+  "lines": null,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature-close-host.txt",
+  "bytes": 1028,
+  "lines": null,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature-close-mcp.txt",
+  "bytes": 183,
+  "lines": null,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature-close-verified-agent.json",
+  "bytes": 4530,
+  "lines": null,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature_acceptance_agent.py",
+  "bytes": 5593,
+  "lines": null,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/retest-hashes.json",
+  "bytes": 491,
+  "lines": null,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-04-agent-asset-management/DEV.md",
+  "bytes": 946,
+  "lines": 12,
+  "dir": "2026-11-25-04-agent-asset-management"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/CONTENT_AUDIT.md",
+  "bytes": 4132,
+  "lines": 29,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/DEV.md",
+  "bytes": 12744,
+  "lines": 140,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/DEV_LOG.md",
+  "bytes": 35475,
+  "lines": 293,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/PRD.md",
+  "bytes": 6820,
+  "lines": 64,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/REVIEW.md",
+  "bytes": 14994,
+  "lines": 91,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/TEST_PLAN.md",
+  "bytes": 15000,
+  "lines": 143,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-05-docs-reorganization/TEST_REPORT.md",
+  "bytes": 7434,
+  "lines": 54,
+  "dir": "2026-11-25-05-docs-reorganization"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/AUDIT.md",
+  "bytes": 186025,
+  "lines": 1205,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/CLOSE.md",
+  "bytes": 2729,
+  "lines": 23,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/DEV.md",
+  "bytes": 11095,
+  "lines": 139,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/DEV_LOG.md",
+  "bytes": 25216,
+  "lines": 261,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/PRD.md",
+  "bytes": 5694,
+  "lines": 74,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/REVIEW.md",
+  "bytes": 27115,
+  "lines": 113,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/TEST_PLAN.md",
+  "bytes": 17567,
+  "lines": 178,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-06-v1-legacy-remediation/TEST_REPORT.md",
+  "bytes": 8147,
+  "lines": 53,
+  "dir": "2026-11-25-06-v1-legacy-remediation"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/CLOSE.md",
+  "bytes": 1156,
+  "lines": 16,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/DEV.md",
+  "bytes": 24574,
+  "lines": 196,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/DEV_LOG.md",
+  "bytes": 67121,
+  "lines": 407,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/PRD.md",
+  "bytes": 21072,
+  "lines": 142,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/REVIEW.md",
+  "bytes": 2139,
+  "lines": 20,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/TECH.md",
+  "bytes": 23582,
+  "lines": 154,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-25-07-agent-knowledge-software/TEST_PLAN.md",
+  "bytes": 21813,
+  "lines": 172,
+  "dir": "2026-11-25-07-agent-knowledge-software"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/architecture-investigations/boundaries-contracts-assessment-2026-11-27.md",
+  "bytes": 42911,
+  "lines": 254,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/architecture-investigations/document-architecture-agent-context-investigation-2026-11-27.md",
+  "bytes": 31186,
+  "lines": 339,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/architecture-investigations/ownership-contracts-governance-2026-11-27.md",
+  "bytes": 135526,
+  "lines": 564,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/architecture-investigations/review-2026-11-27.md",
+  "bytes": 32276,
+  "lines": 423,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/drawing-upload-failure-dark-en.png",
+  "bytes": 85079,
+  "lines": null,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/drawing-upload-failure-light-zh.png",
+  "bytes": 88028,
+  "lines": null,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/task-binding-dark-en.png",
+  "bytes": 23830,
+  "lines": null,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/assets/task-binding-light-zh.png",
+  "bytes": 34987,
+  "lines": null,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/DEV.md",
+  "bytes": 60865,
+  "lines": 562,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/PRD.md",
+  "bytes": 2921,
+  "lines": 33,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-01-contract-governance/TEST.md",
+  "bytes": 65157,
+  "lines": 640,
+  "dir": "2026-11-27-01-contract-governance"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-02-frontend-host-alignment/assets/DESIGN_SYSTEM.md",
+  "bytes": 14425,
+  "lines": 89,
+  "dir": "2026-11-27-02-frontend-host-alignment"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-02-frontend-host-alignment/DEV.md",
+  "bytes": 12033,
+  "lines": 83,
+  "dir": "2026-11-27-02-frontend-host-alignment"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-02-frontend-host-alignment/PRD.md",
+  "bytes": 1682,
+  "lines": 15,
+  "dir": "2026-11-27-02-frontend-host-alignment"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-27-02-frontend-host-alignment/TEST.md",
+  "bytes": 15080,
+  "lines": 93,
+  "dir": "2026-11-27-02-frontend-host-alignment"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/DEV.md",
+  "bytes": 33051,
+  "lines": 251,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/GOAL.md",
+  "bytes": 287326,
+  "lines": 2430,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/PRD.md",
+  "bytes": 15997,
+  "lines": 178,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/SIRIL-CALIBRATION-PROPOSAL.md",
+  "bytes": 4161,
+  "lines": 36,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/SIRIL-CLI-AUDIT.md",
+  "bytes": 4771,
+  "lines": 170,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/SIRIL-NODE-INVENTORY.md",
+  "bytes": 24980,
+  "lines": 264,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-28-02-autostretch-node/TEST.md",
+  "bytes": 35443,
+  "lines": 290,
+  "dir": "2026-11-28-02-autostretch-node"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-29-01-node-localization-follow-up/COMMANDS.md",
+  "bytes": 7570,
+  "lines": 132,
+  "dir": "2026-11-29-01-node-localization-follow-up"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-29-01-node-localization-follow-up/DECISIONS.md",
+  "bytes": 10532,
+  "lines": 51,
+  "dir": "2026-11-29-01-node-localization-follow-up"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-29-01-node-localization-follow-up/DEV.md",
+  "bytes": 23629,
+  "lines": 160,
+  "dir": "2026-11-29-01-node-localization-follow-up"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-29-01-node-localization-follow-up/PRD.md",
+  "bytes": 7544,
+  "lines": 98,
+  "dir": "2026-11-29-01-node-localization-follow-up"
+ },
+ {
+  "path": ".agents/features/archive/2026-11-29-01-node-localization-follow-up/TEST.md",
+  "bytes": 22383,
+  "lines": 171,
+  "dir": "2026-11-29-01-node-localization-follow-up"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-01-library-equipment-http/assets/http-behavior.md",
+  "bytes": 15571,
+  "lines": 75,
+  "dir": "2026-12-01-01-library-equipment-http"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-01-library-equipment-http/DEV.md",
+  "bytes": 4990,
+  "lines": 44,
+  "dir": "2026-12-01-01-library-equipment-http"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-01-library-equipment-http/PRD.md",
+  "bytes": 1795,
+  "lines": 16,
+  "dir": "2026-12-01-01-library-equipment-http"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-01-library-equipment-http/TEST.md",
+  "bytes": 11470,
+  "lines": 62,
+  "dir": "2026-12-01-01-library-equipment-http"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-02-preview-optimization/DEV.md",
+  "bytes": 4712,
+  "lines": 41,
+  "dir": "2026-12-01-02-preview-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-02-preview-optimization/PRD.md",
+  "bytes": 1470,
+  "lines": 19,
+  "dir": "2026-12-01-02-preview-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-01-02-preview-optimization/TEST.md",
+  "bytes": 1156,
+  "lines": 15,
+  "dir": "2026-12-01-02-preview-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/DEV.md",
+  "bytes": 8660,
+  "lines": 58,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/architecture.md",
+  "bytes": 2336,
+  "lines": 52,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/first-acceptance-story.md",
+  "bytes": 8806,
+  "lines": 113,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/logging-design.md",
+  "bytes": 9420,
+  "lines": 79,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/migration-00-coordination.md",
+  "bytes": 258814,
+  "lines": 1302,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/module-architecture.md",
+  "bytes": 5026,
+  "lines": 75,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/repository-structure-plan.md",
+  "bytes": 28841,
+  "lines": 272,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/requirements.md",
+  "bytes": 3950,
+  "lines": 34,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/storage-design.md",
+  "bytes": 13190,
+  "lines": 146,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/docs/tech-stack.md",
+  "bytes": 13115,
+  "lines": 73,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/PRD.md",
+  "bytes": 3104,
+  "lines": 34,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/REVIEW.md",
+  "bytes": 3726,
+  "lines": 52,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-04-01-architecture-redesign/TEST.md",
+  "bytes": 7210,
+  "lines": 60,
+  "dir": "2026-12-04-01-architecture-redesign"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/DEV.md",
+  "bytes": 7180,
+  "lines": 66,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/docs/current-implementation.md",
+  "bytes": 5467,
+  "lines": 60,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/docs/first-initialization-api-design.md",
+  "bytes": 10877,
+  "lines": 127,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/docs/first-initialization-plan.md",
+  "bytes": 8734,
+  "lines": 90,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/PRD.md",
+  "bytes": 4805,
+  "lines": 55,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/REVIEW.md",
+  "bytes": 6035,
+  "lines": 74,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-data-directory-optimization/TEST.md",
+  "bytes": 5085,
+  "lines": 59,
+  "dir": "2026-12-05-01-data-directory-optimization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-standardization/DEV.md",
+  "bytes": 14989,
+  "lines": 151,
+  "dir": "2026-12-05-01-standardization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-standardization/NODE-ERRORS.md",
+  "bytes": 4509,
+  "lines": 51,
+  "dir": "2026-12-05-01-standardization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-standardization/PI-REVIEW.md",
+  "bytes": 1954,
+  "lines": 16,
+  "dir": "2026-12-05-01-standardization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-standardization/PRD.md",
+  "bytes": 6457,
+  "lines": 72,
+  "dir": "2026-12-05-01-standardization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-standardization/TEST.md",
+  "bytes": 8786,
+  "lines": 92,
+  "dir": "2026-12-05-01-standardization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-01-standardization/UI.md",
+  "bytes": 14558,
+  "lines": 225,
+  "dir": "2026-12-05-01-standardization"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-02-mcp-lifecycle/DEV.md",
+  "bytes": 11371,
+  "lines": 111,
+  "dir": "2026-12-05-02-mcp-lifecycle"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-02-mcp-lifecycle/PLAN.md",
+  "bytes": 4161,
+  "lines": 24,
+  "dir": "2026-12-05-02-mcp-lifecycle"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-02-mcp-lifecycle/PRD.md",
+  "bytes": 5115,
+  "lines": 43,
+  "dir": "2026-12-05-02-mcp-lifecycle"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-02-mcp-lifecycle/TEST.md",
+  "bytes": 3704,
+  "lines": 31,
+  "dir": "2026-12-05-02-mcp-lifecycle"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/DEV.md",
+  "bytes": 18254,
+  "lines": 132,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/assets-projects.md",
+  "bytes": 3177,
+  "lines": 31,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/calibration.md",
+  "bytes": 2351,
+  "lines": 28,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/equipment-presets.md",
+  "bytes": 2932,
+  "lines": 20,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/frontend-design.md",
+  "bytes": 2514,
+  "lines": 23,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/inventory-equipment-presets.md",
+  "bytes": 3463,
+  "lines": 28,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/inventory-fits-import.md",
+  "bytes": 4028,
+  "lines": 31,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/inventory-library-calibration-projects.md",
+  "bytes": 6688,
+  "lines": 42,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/mcp-integration.md",
+  "bytes": 1401,
+  "lines": 13,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/seven-step-inventory.md",
+  "bytes": 7423,
+  "lines": 51,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/docs/staged-recommendation.md",
+  "bytes": 6985,
+  "lines": 73,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/PRD.md",
+  "bytes": 3945,
+  "lines": 40,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-03-library-integration/TEST.md",
+  "bytes": 8709,
+  "lines": 55,
+  "dir": "2026-12-05-03-library-integration"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-04-modular-node-interface/DEV.md",
+  "bytes": 5848,
+  "lines": 54,
+  "dir": "2026-12-05-04-modular-node-interface"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-04-modular-node-interface/PRD.md",
+  "bytes": 3020,
+  "lines": 34,
+  "dir": "2026-12-05-04-modular-node-interface"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-04-modular-node-interface/TEST.md",
+  "bytes": 2562,
+  "lines": 29,
+  "dir": "2026-12-05-04-modular-node-interface"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-05-backend-architecture/DEV.md",
+  "bytes": 10332,
+  "lines": 118,
+  "dir": "2026-12-05-05-backend-architecture"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-05-backend-architecture/PRD.md",
+  "bytes": 3426,
+  "lines": 52,
+  "dir": "2026-12-05-05-backend-architecture"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-05-backend-architecture/TEST.md",
+  "bytes": 2540,
+  "lines": 27,
+  "dir": "2026-12-05-05-backend-architecture"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-06-frontend-architecture/DEV.md",
+  "bytes": 14933,
+  "lines": 156,
+  "dir": "2026-12-05-06-frontend-architecture"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-06-frontend-architecture/PRD.md",
+  "bytes": 5137,
+  "lines": 85,
+  "dir": "2026-12-05-06-frontend-architecture"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-06-frontend-architecture/REVIEW.md",
+  "bytes": 2396,
+  "lines": 21,
+  "dir": "2026-12-05-06-frontend-architecture"
+ },
+ {
+  "path": ".agents/features/archive/2026-12-05-06-frontend-architecture/TEST.md",
+  "bytes": 6637,
+  "lines": 75,
+  "dir": "2026-12-05-06-frontend-architecture"
+ }
+]

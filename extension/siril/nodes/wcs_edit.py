@@ -125,7 +125,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = edit_wcs(storage, cls.runtime.processing_bundle.software, image_path, reference_path,
-                    cls.result_scope(astrophoto_result_scope, "wcs-edit"), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     mode=mode, flip=flip)
             return cls.path_output(result)
 

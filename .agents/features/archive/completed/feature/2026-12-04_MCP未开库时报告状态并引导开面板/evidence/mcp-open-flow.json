@@ -1,0 +1,55 @@
+{
+  "connect": {
+    "associated": false,
+    "role": null
+  },
+  "status_before": {
+    "source": "bound",
+    "address": "http://127.0.0.1:8188/",
+    "reachable": true,
+    "extension_registered": true,
+    "astrophoto_loaded": true,
+    "storage_status": "not_open",
+    "next_action": "Open the AstroPhoto panel in ComfyUI."
+  },
+  "open_response": {
+    "status": 202,
+    "body": {
+      "status": "opening",
+      "lifecycle_status": "opening",
+      "step": "checking_directory",
+      "next_retry_at": null,
+      "notices": [],
+      "notice_error": null,
+      "data_root": {
+        "path": "C:\\Users\\Administrator\\Desktop\\WorkSpace\\ComfyUI-0.46.0\\custom_nodes\\ComfyUI_AstroPhoto\\.artifact\\dev-home\\.astrophoto",
+        "source": "default"
+      },
+      "storage_instance_id": null,
+      "capabilities": {
+        "write": false,
+        "import": false
+      },
+      "error": null,
+      "reset": null,
+      "request_id": "3b279d5c-a72e-4361-ae66-a82048a2bd98"
+    }
+  },
+  "lifecycle_after_open": "ready",
+  "status_after": {
+    "source": "bound",
+    "address": "http://127.0.0.1:8188/",
+    "reachable": true,
+    "extension_registered": true,
+    "astrophoto_loaded": true,
+    "storage_status": "ready"
+  },
+  "library_list": {
+    "items": [],
+    "total": 0,
+    "request_id": "54036beb-2188-4476-af28-eb8a07a25b15",
+    "returned": 0,
+    "has_more": false,
+    "continue_with": null
+  }
+}

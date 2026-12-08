@@ -1,4 +1,8 @@
-"""Bounded, process-local JSONL logging for MCP tools and their HTTP requests."""
+"""Bounded, process-local JSONL logging for MCP tools and their HTTP requests.
+
+Events wait in a bounded in-memory buffer until the host reports the AstroPhoto data root as
+opened. Nothing touches the file system before that handover, so logging never creates the root.
+"""
 
 import asyncio
 import json
@@ -7,6 +11,7 @@ import re
 import stat
 import sys
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -21,6 +26,8 @@ from filelock import FileLock, Timeout
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_BYTES = 100 * 1024 * 1024
 RETENTION_SECONDS = 7 * 24 * 60 * 60
+MAX_BUFFERED_RECORDS = 1024
+MAX_BUFFERED_BYTES = 1024 * 1024
 LOG_FILE = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active)?")
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,79}")
 SAFE_ID = re.compile(r"[0-9a-fA-F-]{32,36}")
@@ -29,8 +36,14 @@ _dispatch_target = ContextVar("astrophoto_mcp_dispatch_target", default=None)
 
 
 def log_root():
-    configured = os.environ.get("ASTROPHOTO_MCP_LOG_DATA_ROOT") or os.environ.get("ASTROPHOTO_HOME")
+    """Fallback root for a standalone server without a host-provided ready root."""
+    configured = os.environ.get("ASTROPHOTO_MCP_LOG_DATA_ROOT")
     return Path(configured).expanduser() if configured else Path.home() / ".astrophoto"
+
+
+def encode(record):
+    """Encode one event as a JSONL line."""
+    return (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
 
 
 def valid_id(value):
@@ -165,10 +178,16 @@ class LogFiles:
 
 
 class RunLog:
+    """Write events from a worker thread, buffering them until the host opens the data root."""
+
     def __init__(self, root, *, root_provider=None):
         self.root_provider = root_provider
         self.files = LogFiles(root)
         self.queue = Queue(maxsize=1024)
+        self.buffer = deque()
+        self.buffer_bytes = 0
+        self.buffered_dropped = 0
+        self.overflowed = False
         self.stopping = Event()
         self.diagnostic_lock = Lock()
         self.last_diagnostic = float("-inf")
@@ -207,38 +226,19 @@ class RunLog:
 
     def write(self):
         try:
-            while not self.stopping.is_set() or not self.queue.empty():
-                try:
-                    records = [self.queue.get(timeout=0.1)]
-                except Empty:
-                    continue
-                while len(records) < 32:
-                    try:
-                        records.append(self.queue.get_nowait())
-                    except Empty:
+            while not self.stopping.is_set() or not self.queue.empty() or self.buffer:
+                root = self.ready_root()
+                if root is None:
+                    if self.stopping.is_set():
+                        self.diagnose("the data root is not ready; pending events were not written")
                         break
-                with self.diagnostic_lock:
-                    losses = self.losses
-                    self.losses = 0
-                if losses:
-                    records.insert(0, self.event("mcp.log", "events.dropped", "finished",
-                                                 outcome="partial", dropped=losses))
-                data = "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records).encode("utf-8")
-                try:
-                    if self.root_provider is not None:
-                        root = self.root_provider()
-                        if root is None:
-                            print(data.decode('utf-8'), end='', file=sys.stderr)
-                            continue
-                        root = Path(root)
-                        if self.files.root != root:
-                            self.files.close()
-                            self.files = LogFiles(root)
-                    self.files.append(data)
-                except (OSError, Timeout):
-                    with self.diagnostic_lock:
-                        self.losses += losses + len(records) - bool(losses)
-                    self.diagnose("cannot write events to the configured data directory")
+                    self.stash()
+                elif self.buffer:
+                    if not self.hand_over(root) and self.stopping.is_set():
+                        self.diagnose("shutdown ended before buffered events were written")
+                        break
+                else:
+                    self.flush(root)
         finally:
             if self.files.lease is not None:
                 try:
@@ -248,6 +248,97 @@ class RunLog:
                     if self.files.lease is not None:
                         self.files.lease.release()
                     self.diagnose("cannot close the active log file")
+
+    def ready_root(self):
+        """Return the data root the host reports as opened, or None before storage is ready."""
+        if self.root_provider is None:
+            return self.files.root
+        root = self.root_provider()
+        return None if root is None else Path(root)
+
+    def take(self):
+        """Collect up to 32 queued events, or None when the queue is idle."""
+        try:
+            records = [self.queue.get(timeout=0.1)]
+        except Empty:
+            return None
+        while len(records) < 32:
+            try:
+                records.append(self.queue.get_nowait())
+            except Empty:
+                break
+        return records
+
+    def add(self, line):
+        """Buffer one encoded event, discarding the oldest events beyond the buffer capacity."""
+        self.buffer.append(line)
+        self.buffer_bytes += len(line)
+        while len(self.buffer) > MAX_BUFFERED_RECORDS or self.buffer_bytes > MAX_BUFFERED_BYTES:
+            self.buffer_bytes -= len(self.buffer.popleft())
+            with self.diagnostic_lock:
+                self.buffered_dropped += 1
+                first = not self.overflowed
+                self.overflowed = True
+            if first:
+                self.diagnose("log buffer is full before the data root is ready; the oldest events were discarded")
+
+    def stash(self):
+        """Keep newly queued events in memory while the data root is not ready."""
+        records = self.take()
+        if records is not None:
+            for record in records:
+                self.add(encode(record))
+
+    def flush(self, root):
+        """Write queued events to the ready data root in order."""
+        records = self.take()
+        if records is None:
+            return
+        with self.diagnostic_lock:
+            losses = self.losses
+        if losses:
+            records.insert(0, self.event("mcp.log", "events.dropped", "finished", outcome="partial", dropped=losses))
+        try:
+            self.write_data(root, b"".join(encode(record) for record in records))
+        except (OSError, Timeout):
+            with self.diagnostic_lock:
+                self.losses += len(records) - bool(losses)
+            self.diagnose("cannot write events to the configured data directory")
+            return
+        with self.diagnostic_lock:
+            self.losses -= losses
+
+    def hand_over(self, root):
+        """Write every buffered event in order to the ready root, keeping them when the write fails.
+
+        Returns whether the whole buffer was written, so shutdown stops retrying instead of spinning.
+        """
+        with self.diagnostic_lock:
+            losses, buffered = self.losses, self.buffered_dropped
+        dropped = losses + buffered
+        lines = [] if not dropped else [encode(self.event(
+            "mcp.log", "events.dropped", "finished", outcome="partial", dropped=dropped))]
+        lines.extend(self.buffer)
+        try:
+            self.write_data(root, b"".join(lines))
+        except (OSError, Timeout):
+            self.diagnose("cannot hand over buffered events to the configured data directory")
+            self.stopping.wait(0.5)
+            return False
+        with self.diagnostic_lock:
+            self.losses -= losses
+            self.buffered_dropped -= buffered
+            self.overflowed = False
+        self.buffer.clear()
+        self.buffer_bytes = 0
+        return True
+
+    def write_data(self, root, data):
+        """Write one encoded batch under the data root the host reports as opened."""
+        if self.files.root != root:
+            self.files.close()
+            self.files = LogFiles(root)
+        self.files.append(data)
 
     @asynccontextmanager
     async def lifespan(self):

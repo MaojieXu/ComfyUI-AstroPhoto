@@ -359,10 +359,10 @@ class AssetImportService:
         plan = operation.plan
         workspace = plan["workspace_id"]
         checkpoint = lambda: self.ops.checkpoint(operation.id)
-        root = self.registry.require(workspace, migrating=True)
+        root = self.registry.require(workspace)
         with self.runtime.direct_imports.writers.claim(root, checkpoint=checkpoint):
             with self.registry.lease(workspace, checkpoint=checkpoint):
-                if self.registry.require(workspace, migrating=True) != root:
+                if self.registry.require(workspace) != root:
                     raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
                 self._run_files(operation, plan, root)
 
@@ -497,7 +497,7 @@ class AssetImportService:
         workspace = plan["workspace_id"]
         if workspace and "files" in plan:
             with self.registry.lease(workspace):
-                root = self.registry.require(workspace, migrating=True)
+                root = self.registry.require(workspace)
                 staging = safe_join_workspace(root, f".staging/{operation.id}")
                 ownership = {"instance_id": self.registry.instance_id, "operation_id": operation.id}
                 if staging.exists() and not marker_matches(staging, ".operation.json", ownership):
@@ -559,7 +559,7 @@ class AssetImportService:
                 source = self.validate_selected_source_path(item["source"])
                 stage_copy(source, temporary, item["stat"], lambda: self.ops.checkpoint(operation_id))
                 os.utime(temporary, ns=(temporary.stat().st_atime_ns, item["stat"][1]))
-                if self.registry.require(workspace, migrating=True) != root:
+                if self.registry.require(workspace) != root:
                     raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
                 self.ops.checkpoint(operation_id)
             except StorageError as exc:
@@ -607,7 +607,7 @@ class AssetImportService:
             if staged:
                 if fingerprint(source_stat(temporary)) != expected:
                     raise StorageError("COPY_VERIFY_FAILED")
-                if self.registry.require(workspace, migrating=True) != root:
+                if self.registry.require(workspace) != root:
                     raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 publish_object(temporary, destination)

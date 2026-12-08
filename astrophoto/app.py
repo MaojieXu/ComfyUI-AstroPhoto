@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from filelock import Timeout
 
@@ -11,10 +12,10 @@ from .assets.imports.service import AssetImportService
 from .assets.library.locations import AssetService
 from .assets.library.managed_rename import recover_managed_renames
 from .assets.library.service import PhotographyLibrary
+from .assets.library.workspace_delete import removal_impact, remove_workspace
 from .equipment.devices.service import EquipmentService
 from .equipment.trains.service import OpticalTrainService
 from .storage.history import compact_tasks
-from .storage.migration import WorkspaceMigrationService
 from .storage.runtime import StorageRuntime, busy_error
 
 logger = logging.getLogger(__name__)
@@ -36,8 +37,15 @@ class AstroPhotoRuntime(StorageRuntime):
         self.optical_trains = OpticalTrainService(database)
         self.imports = AssetImportService(self)
         self.direct_imports = DirectImportService(self)
-        self.migrations = WorkspaceMigrationService(self)
         self.business_stops = [("direct imports", lambda: self.direct_imports.close())]
+
+    def workspace_removal_impact(self, workspace, revision):
+        """Describe the current impact of deleting a storage location."""
+        return removal_impact(self, workspace, revision)
+
+    def remove_workspace(self, workspace, revision, approval):
+        """Apply an approved storage location deletion."""
+        return remove_workspace(self, workspace, revision, approval)
 
     @classmethod
     def initialize(cls, root, environ, *, processing_bundle=None, recover_cache=False, host_temp=None,
@@ -45,18 +53,11 @@ class AstroPhotoRuntime(StorageRuntime):
         runtime = super().initialize(root, environ, recover_cache=recover_cache, host_temp=host_temp,
                                      validate_default=validate_default, progress=progress)
         try:
-            if processing_bundle is not None:
-                runtime.business_stops.insert(0, ("processing bundle", lambda: processing_bundle.shutdown()))
-                processing_bundle.initialize_storage(runtime)
-            with runtime.workspaces.lock():
-                recover_managed_renames(runtime)
-            runtime.library.recover_node_results()
-            runtime.direct_imports.recover()
-            runtime.operations.recover()
-            try:
-                compact_tasks(runtime)
-            except Exception:
-                logger.warning("Could not compact AstroPhoto task history", exc_info=True)
+            hooks = processing_bundle.storage_hooks if processing_bundle is not None else None
+            if hooks is not None:
+                runtime.business_stops.insert(0, ("processing bundle", hooks.close))
+                hooks.initialize(runtime)
+            runtime._recover_business_storage(hooks.recover if hooks is not None else None)
         except BaseException as exc:
             try:
                 runtime.close(startup_failure=True)
@@ -68,3 +69,17 @@ class AstroPhotoRuntime(StorageRuntime):
                 raise busy_error(exc) from exc
             raise
         return runtime
+
+    def _recover_business_storage(self, recover_bundle: Callable[[AstroPhotoRuntime], None] | None):
+        """Reconcile persisted work before the runtime is published as ready."""
+        if recover_bundle is not None:
+            recover_bundle(self)
+        with self.workspaces.lock():
+            recover_managed_renames(self)
+        self.library.recover_node_results()
+        self.direct_imports.recover()
+        self.operations.recover()
+        try:
+            compact_tasks(self)
+        except Exception:
+            logger.warning("Could not compact AstroPhoto task history", exc_info=True)

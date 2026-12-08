@@ -105,7 +105,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = adjust_image(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "wavelet-adjust"), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     layers=layers, method=method, weights=weights)
             return cls.path_output(result)
 

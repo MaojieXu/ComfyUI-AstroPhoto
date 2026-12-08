@@ -59,7 +59,7 @@ def execute(cls, image_path, strength=DEFAULT_STRENGTH, offset=DEFAULT_OFFSET, h
     with storage.formal_processing:
         result = stretch_asinh(
             storage, cls.runtime.processing_bundle.software, image_path,
-            cls.result_scope(astrophoto_result_scope, "asinh"), strength, offset, human, clip,
+            cls.result_scope(astrophoto_result_scope), strength, offset, human, clip,
             throw_exception_if_processing_interrupted,
         )
     return cls.path_output(result)

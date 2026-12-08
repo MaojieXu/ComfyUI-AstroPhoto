@@ -49,7 +49,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = replace_pixels(storage, cls.runtime.processing_bundle.software, image_path,
-                                        cls.result_scope(astrophoto_result_scope, "nozero"), value, throw_exception_if_processing_interrupted)
+                                        cls.result_scope(astrophoto_result_scope), value, throw_exception_if_processing_interrupted)
             return cls.path_output(result)
 
     return ReplaceNonpositiveNode

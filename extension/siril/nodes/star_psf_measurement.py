@@ -90,7 +90,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = measure(storage, cls.runtime.processing_bundle.software, image_path,
-                                 cls.result_scope(astrophoto_result_scope, "star_psf"), selection, layer, throw_exception_if_processing_interrupted)
+                                 cls.result_scope(astrophoto_result_scope), selection, layer, throw_exception_if_processing_interrupted)
             return io.NodeOutput(*result)
 
     return StarPSFMeasurementNode

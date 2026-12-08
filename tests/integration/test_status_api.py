@@ -14,9 +14,8 @@ from astrophoto.core.config import AppConfig
 from astrophoto.host.bootstrap import bootstrap
 
 
-def test_route_conflict_leaves_unopened_data_root_intact(extension, monkeypatch, tmp_path):
-    root = tmp_path / "data"
-    monkeypatch.setenv("ASTROPHOTO_HOME", str(root))
+def test_route_conflict_leaves_unopened_data_root_intact(extension):
+    root = extension.home / ".astrophoto"
 
     @extension.routes.get("/astrophoto/v1/storage")
     async def unrelated(_request):
@@ -30,8 +29,7 @@ def test_route_conflict_leaves_unopened_data_root_intact(extension, monkeypatch,
 
 
 def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeypatch, tmp_path):
-    root = tmp_path / "data"
-    monkeypatch.setenv("ASTROPHOTO_HOME", str(root))
+    root = extension.home / ".astrophoto"
     cli = ModuleType("comfy.cli_args")
     cli.args = SimpleNamespace(listen="127.0.0.1", multi_user=False, enable_cors_header=None)
     monkeypatch.setitem(sys.modules, "comfy.cli_args", cli)

@@ -24,9 +24,11 @@ from ..database.manager import SIDECAR_SUFFIXES, DatabaseManager, require_empty_
 from ..database.models import StorageLocation, StorageOperation
 from .config import load_storage_settings
 from .initializer import (
-    DATABASE_FILE, DATABASE_RECOVERY_GUARD, DEFAULT_CACHE, WORKSPACE_MARKER, claim_directory, load_manifest, marker_matches,
+    DATABASE_FILE, DATABASE_RECOVERY_GUARD, DEFAULT_CACHE, DEFAULT_CACHE_LIMIT_GIB, WORKSPACE_MARKER,
+    claim_directory, load_manifest, marker_matches,
     require_no_database_recovery_guard,
 )
+from .layout import DEFAULT_LAYOUT
 from .locations import TERMINAL, WORKSPACE_DIRS, WorkspaceRegistry, check_idle_workspace_writes
 from .paths import canonicalize_root, checked_path, ensure_local_volume, rename_noreplace, system_roots
 
@@ -47,7 +49,7 @@ def require_idle(storage) -> None:
     with storage.db.session() as session:
         check_idle_workspace_writes(session)
         active = list(session.scalars(select(StorageOperation)
-                                      .where(StorageOperation.phase.not_in(TERMINAL))
+                                      .where(StorageOperation.kind == "import", StorageOperation.phase.not_in(TERMINAL))
                                       .order_by(StorageOperation.id).limit(100)))
     if active:
         raise StorageError("STORAGE_BUSY", "Finish or recover active storage jobs before resetting",
@@ -303,7 +305,7 @@ def _database_state(root: Path, instance: str) -> tuple[str, list]:
 
 
 def _new_workspace_path(root: Path, workspace_id: str) -> Path:
-    return checked_path(root / "storage" / f"Local-{workspace_id}")
+    return checked_path(root / "storage-recovery" / f"Local-{workspace_id}")
 
 
 def _resolve_workspace(root, instance, settings, locations, database_state) -> dict:
@@ -354,7 +356,7 @@ def _workspace_evidence(root, workspace_id) -> Path | None:
 
 
 def _workspace_name(root: Path, path: Path) -> str:
-    return "Local" if path == root / "storage" / "Local" else path.name
+    return "Local" if path == root / "storage" else path.name
 
 
 def _reset_files(root: Path) -> list[str]:
@@ -644,7 +646,7 @@ def _rebuild(root: Path, manifest: dict, workspace: dict, marker: dict) -> None:
     instance = manifest["instance_id"]
     path = Path(workspace["path"])
     if workspace.get("new"):
-        checked_path(path.parent).mkdir(exist_ok=True)
+        DEFAULT_LAYOUT.prepare(root, "storage_recovery")
         claim_directory(path, WORKSPACE_MARKER,
                         {"format_version": 1, "instance_id": instance, "workspace_id": workspace["id"]})
     if not _workspace_matches(instance, workspace["id"], path):
@@ -668,7 +670,7 @@ def _rebuild_settings(root: Path, workspace: dict, marker: dict) -> None:
         settings = {
             "schema_version": 1, "revision": 0,
             "workspace": {"default_workspace_id": workspace["id"], "write_policy": "default"},
-            "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": 20},
+            "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": DEFAULT_CACHE_LIMIT_GIB},
         }
         write_json_atomically(settings_path, settings, replace=False)
         info = _file_state(settings_path)

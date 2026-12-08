@@ -16,7 +16,7 @@ def test_rgb_composition_input_combinations(extension, monkeypatch):
     node = next(item for item in asyncio.run(plugin.get_node_list()) if item.define_schema().node_id == 'AstroPhotoSiril_rgbcomp')
     monkeypatch.setattr(node, 'runtime', SimpleNamespace(storage=SimpleNamespace(formal_processing=Lock()), trusted_local=True,
                         processing_bundle=SimpleNamespace(software=object())))
-    monkeypatch.setattr(node, 'hidden', SimpleNamespace(extra_pnginfo={}, unique_id='1'), raising=False)
+    monkeypatch.setattr(node, 'hidden', SimpleNamespace(extra_pnginfo={"workflow": {"id": "test-workflow"}}, unique_id='1'), raising=False)
     schema = node.define_schema()
     actual = {'inputs': [[item.id, item.io_type, {k: v for k, v in item.options.items() if k not in {'display_name', 'tooltip'}}] for item in schema.inputs],
               'outputs': [[item.id, item.io_type] for item in schema.outputs]}

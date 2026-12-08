@@ -122,7 +122,7 @@ def load_node():
             if bool(image_path) == bool(folder_path):
                 raise errors.StorageError("INVALID_SIRIL_ARGUMENTS", "Connect exactly one file or folder")
             storage = cls.storage()
-            scope = cls.result_scope(astrophoto_result_scope, "resample")
+            scope = cls.result_scope(astrophoto_result_scope)
             with storage.formal_processing:
                 if folder_path:
                     result, report = resize_batch(storage, cls.runtime.processing_bundle.software, folder_path, scope, scale, interpolation, throw_exception_if_processing_interrupted)

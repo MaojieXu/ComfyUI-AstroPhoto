@@ -55,7 +55,7 @@ def load_node():
             with storage.formal_processing:
                 result = flip_image(
                     storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "flip"), direction,
+                    cls.result_scope(astrophoto_result_scope), direction,
                     throw_exception_if_processing_interrupted,
                 )
             return cls.path_output(result)

@@ -111,9 +111,15 @@ def test_mcp_tool_names_and_input_schemas_match_inventory(monkeypatch):
                 assert actual[mode][category][name] == expected[mode][category][name], (mode, category, name)
 
 
-def test_rendered_reference_contains_every_inventory_entry():
+def test_rendered_reference_contains_every_inventory_entry(tmp_path, monkeypatch):
+    import sys
+
+    from scripts import render_api_reference
+
+    monkeypatch.setattr(sys, 'argv', ['render_api_reference', '--output', str(tmp_path)])
+    render_api_reference.main()
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))
-    routes_page = (ROOT / 'docs/api/http/routes.md').read_text(encoding='utf-8')
+    routes_page = (tmp_path / 'http/routes.md').read_text(encoding='utf-8')
     contracts = (ROOT / 'docs/api/http/contracts.md').read_text(encoding='utf-8')
     for group, rows in snapshot['http'].items():
         for row in rows:
@@ -121,23 +127,38 @@ def test_rendered_reference_contains_every_inventory_entry():
             assert f"| `{row['method']} {row['path']}` |" in contracts
     mcp_contracts = (ROOT / 'docs/api/mcp/contracts.md').read_text(encoding='utf-8')
     for category, tools in snapshot['mcp']['local'].items():
-        page = (ROOT / 'docs/api/mcp' / f'{category}.md').read_text(encoding='utf-8')
+        page = (tmp_path / 'mcp' / f'{category}.md').read_text(encoding='utf-8')
         for tool in tools:
             assert f"## `{tool['name']}`" in page
             assert json.dumps(tool['inputSchema'], ensure_ascii=False, indent=2, sort_keys=True) in page
             assert f"| `{tool['name']}` |" in mcp_contracts
-            assert f"(examples.md#{tool['name'].replace('_', '-')})" in page
+            assert f"#{tool['name'].replace('_', '-')}" in page
 
 
-def test_rendered_reference_is_up_to_date(tmp_path, monkeypatch):
+def test_rendered_reference_is_stable_and_stays_out_of_docs(tmp_path, monkeypatch):
+    import sys
+    from urllib.parse import unquote
+
     from scripts import render_api_reference
 
-    monkeypatch.setattr(render_api_reference, 'ROOT', tmp_path)
-    render_api_reference.main()
-    generated = sorted((tmp_path / 'docs/api').rglob('*.md'))
-    assert generated
-    for path in generated:
-        assert path.read_bytes() == (ROOT / path.relative_to(tmp_path)).read_bytes(), path
+    outputs = []
+    for name in ('first', 'second'):
+        output = tmp_path / name
+        monkeypatch.setattr(sys, 'argv', ['render_api_reference', '--output', str(output)])
+        render_api_reference.main()
+        outputs.append(output)
+    generated = sorted(path.relative_to(outputs[0]) for path in outputs[0].rglob('*.md'))
+    assert generated == sorted(path.relative_to(outputs[1]) for path in outputs[1].rglob('*.md'))
+    for relative in generated:
+        assert (outputs[0] / relative).read_bytes() == (outputs[1] / relative).read_bytes(), relative
+    assert not (ROOT / 'docs/api/http/routes.md').exists()
+    for name in ('canvas', 'connection', 'equipment', 'equipment_groups', 'library', 'node', 'projects', 'workflow'):
+        assert not (ROOT / 'docs/api/mcp' / f'{name}.md').exists(), name
+    for page in outputs[0].rglob('*.md'):
+        for target in re.findall(r'\]\(([^)#]+)(?:#[^)]*)?\)', page.read_text(encoding='utf-8')):
+            if re.match(r'^(?:https?:|mailto:)', target):
+                continue
+            assert (page.parent / unquote(target)).exists(), (page.name, target)
 
 
 def test_every_mcp_tool_has_an_example_validated_against_its_schema(monkeypatch):

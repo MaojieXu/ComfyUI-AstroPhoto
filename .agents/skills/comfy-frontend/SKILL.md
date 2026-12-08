@@ -5,7 +5,7 @@ description: 设计、实现或验收 AstroPhoto 的用户可见前端；优先�
 
 # ComfyUI 前端开发
 
-仅讨论时不改代码。沿用用户已确认的方案；新界面或实质变化先提交方案并取得确认。主 Agent 负责前端设计、文案与实现；用户自行预览真实宿主界面。遵循 [AGENTS.md](../../../AGENTS.md) 和[前端架构](../../../docs/architecture/frontend.md)。
+仅讨论时不改代码。沿用用户已确认的方案；新界面或实质变化先提交方案并取得确认。主 Agent 负责前端设计、文案与实现；用户自行预览真实宿主界面。遵循 [AGENTS.md](../../../AGENTS.md) 和[前端架构](../../../docs/modules/frontend.md)。
 
 ## 按场景查找
 
@@ -24,7 +24,7 @@ description: 设计、实现或验收 AstroPhoto 的用户可见前端；优先�
 
 ## 构建与验证
 
-前端开发先检查当前工作树是否已有监听构建：有则复用，否则启动 `pnpm -C frontend watch`；确认构建成功。监听产物已更新时不重复 build。启动和重启步骤见[开发与验证](../../../docs/development/setup-and-testing.md)。
+前端开发先检查当前工作树是否已有监听构建：有则复用，否则启动 `pnpm -C frontend watch`；确认构建成功。监听产物已更新时不重复 build。启动和重启步骤见[开发与验证](../../../docs/development.md)。
 
 ```powershell
 pnpm -C frontend typecheck

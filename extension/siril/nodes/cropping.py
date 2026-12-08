@@ -110,7 +110,7 @@ def load_node():
                     raise ValueError()
             except (ValueError, TypeError) as exc:
                 raise errors.StorageError("INVALID_SIRIL_PARAMETERS", "Select a crop region before running") from exc
-            owner = cls.result_scope(astrophoto_result_scope, "crop")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result = crop_images(storage, cls.runtime.processing_bundle.software, image_path, folder_path,

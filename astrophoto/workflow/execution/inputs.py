@@ -2,11 +2,12 @@
 
 import json
 from pathlib import Path
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 from ...core.errors import StorageError
 from ...storage.aggregation import aggregate
 from ...storage.manager import source_stat
+from ...storage.node_results import node_scope
 from ...storage.paths import canonicalize_root, checked_path
 
 
@@ -38,12 +39,16 @@ def resolve_folder(storage, source):
     return path
 
 
-def result_scope(owner, operation, metadata, node_id):
+def result_scope(owner, metadata, node_id):
+    """Resolve the cache scope one node execution publishes into."""
     if owner:
-        return owner
+        try:
+            return str(UUID(owner))
+        except (TypeError, ValueError) as exc:
+            raise StorageError("INVALID_REQUEST", "Invalid node result scope") from exc
     workflow = metadata.get("workflow") if isinstance(metadata, dict) else None
     workflow_id = workflow.get("id") if isinstance(workflow, dict) else None
-    return str(uuid5(NAMESPACE_URL, f"astrophoto:{operation}:{workflow_id}:{node_id}"))
+    return node_scope(workflow_id, node_id)
 
 
 def collect_files(storage, entries, owner, checkpoint, progress):

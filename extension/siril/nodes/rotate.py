@@ -72,7 +72,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = rotate_image(storage, cls.runtime.processing_bundle.software, image_path,
-                                      cls.result_scope(astrophoto_result_scope, "rotate"), angle, expand,
+                                      cls.result_scope(astrophoto_result_scope), angle, expand,
                                       interpolation, clamp, throw_exception_if_processing_interrupted)
             return cls.path_output(result)
 

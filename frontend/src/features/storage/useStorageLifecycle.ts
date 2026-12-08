@@ -24,8 +24,6 @@ const READY_MS = 10000;
 let notifiedFailure = '';
 let failureToast: ToastId | undefined;
 let notifiedReset = '';
-let wasRelocating = false;
-let relocationFailed = false;
 let resetProgress: ToastId | undefined;
 let resetSuccess: ToastId | undefined;
 let noticesToast: ToastId | undefined;
@@ -37,7 +35,7 @@ function intervalFor(phase: string): number | undefined {
   if (phase === 'opening' || phase === 'not_open' || phase === 'closing') return OPENING_MS;
   if (phase === 'waiting_retry') return RETRY_MS;
   if (phase === 'waiting_user') return WAITING_USER_MS;
-  if (phase === 'relocating' || phase === 'resetting') return OPENING_MS;
+  if (phase === 'resetting') return OPENING_MS;
   if (phase === 'ready') return READY_MS;
   return undefined;
 }
@@ -65,7 +63,11 @@ export function useStorageLifecycle() {
       description: reason, duration: Infinity,
       action: { label: t(recovery ? 'storageLifecycle.recoveryOptions' : 'storageLifecycle.diagnostics'), onClick: () => {
         const pending = lifecycle.value?.reset;
-        const close = showDetails(title, lines, recovery ? {
+        const currentError = lifecycle.value?.error;
+        const entries = currentError?.code === 'TARGET_NOT_EMPTY' ? currentError.details?.entries : undefined;
+        const names = Array.isArray(entries) ? entries.filter((entry): entry is string => typeof entry === 'string') : [];
+        const detailLines = names.length ? [...lines, t('storageLifecycle.unknownEntries'), ...names] : lines;
+        const close = showDetails(title, detailLines, recovery ? {
           label: t(pending?.pending ? 'storageLifecycle.resumeReset' : 'storageLifecycle.reset'), run: () => {
           close?.();
           currentRecovery?.();
@@ -90,25 +92,6 @@ export function useStorageLifecycle() {
   }
 
   function syncNotifications(state: StorageLifecycle) {
-    if (state.relocation) {
-      wasRelocating = true;
-      if (state.relocation.step === 'failed') {
-        relocationFailed = true;
-        const reason = state.error ? errorText(state.error.code) : t('storage.dataRoot.moveFailed');
-        notifyFailure(t('storage.dataRoot.moveFailed'), reason,
-          [reason, state.error?.code, state.error?.message].filter((line): line is string => Boolean(line)),
-          'relocation-failed', false);
-      } else {
-        relocationFailed = false;
-      }
-    } else if (wasRelocating && state.lifecycle_status === 'ready') {
-      wasRelocating = false;
-      if (!relocationFailed) {
-        clearFailure();
-        notifyHost('success', t('storage.dataRoot.relocated'), { duration: 4000 });
-      }
-      relocationFailed = false;
-    }
     const reset = state.reset;
     if (state.lifecycle_status === 'resetting' && !confirmingReset.value) {
       if (resetSuccess !== undefined) {
@@ -136,8 +119,11 @@ export function useStorageLifecycle() {
           ? 'storageLifecycle.backupReselectHint' : 'storageLifecycle.backupReconnectHint'),
         reset?.moved.length && t('storageLifecycle.backupFiles') + ': ' + reset.moved.join(', '),
       ].filter((line): line is string => typeof line === 'string' && Boolean(line));
-      notifyFailure(title, reason, lines, JSON.stringify([resetFailed, error?.code, error?.details?.path, reset?.backup_path,
-        reset?.backup_available, reset?.backup_reselect, error?.details?.database_recovery_available]), true);
+      // The signature follows the shown title, reason and recovery actions; attempt messages and
+      // diagnostic ids change on every retry and must not create a second notification.
+      notifyFailure(title, reason, lines, JSON.stringify([resetFailed, error?.code, reason, error?.details?.path,
+        reset?.backup_path, reset?.backup_available, reset?.backup_reselect,
+        error?.details?.database_recovery_available]), true);
     } else if (state.lifecycle_status === 'ready') {
       clearFailure();
     }

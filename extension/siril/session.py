@@ -304,6 +304,7 @@ def execute_session(runtime, software, steps, interrupted, *, source_revisions=N
                 }))
             config.write_json_atomically(work / PENDING, identity)
             checkpoint()
+            destination.parent.mkdir(exist_ok=True)
             paths.retry_windows_file_operation(lambda: work.rename(destination))
             try:
                 runtime.library.record_outputs(workspace, records)
@@ -350,7 +351,10 @@ def recover_sessions(runtime):
                 for folder in paths.safe_join_workspace(root, ".staging").glob("siril-session-*"):
                     if _pending_run(folder, row.id, instance):
                         shutil.rmtree(folder)
-                for folder in paths.safe_join_workspace(root, "outputs").iterdir():
+                output_root = paths.safe_join_workspace(root, "outputs")
+                if not output_root.is_dir():
+                    continue
+                for folder in output_root.iterdir():
                     if folder.name != _pending_run(folder, row.id, instance):
                         continue
                     if runtime.library.has_session_outputs(row.id, folder.name):

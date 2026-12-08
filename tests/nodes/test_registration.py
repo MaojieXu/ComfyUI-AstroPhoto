@@ -34,7 +34,7 @@ def test_bad_pixel_repair_routes_inputs_and_outputs(extension, monkeypatch):
                 if item.define_schema().node_id == "AstroPhotoSirilBadPixelRepair")
     monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=SimpleNamespace(formal_processing=Lock()), trusted_local=True,
                         processing_bundle=SimpleNamespace(software=object())))
-    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={}, unique_id="1"), raising=False)
+    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={"workflow": {"id": "test-workflow"}}, unique_id="1"), raising=False)
     calls = []
     implementation = sys.modules[node.__module__]
     monkeypatch.setattr(implementation, "repair_pixels", lambda *args, **kwargs: calls.append((args, kwargs)) or (("result", {"total": 3, "failed": 1}) if args[4] else "result"))
@@ -69,7 +69,7 @@ def test_cfa_operation_uses_single_file_result_scope(extension, monkeypatch, ope
                 if item.define_schema().node_id == f"AstroPhotoSiril_{operation}")
     monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=SimpleNamespace(formal_processing=Lock()),
                         trusted_local=True, processing_bundle=SimpleNamespace(software=object())))
-    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={}, unique_id="1"), raising=False)
+    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={"workflow": {"id": "test-workflow"}}, unique_id="1"), raising=False)
     calls = []
     implementation = sys.modules[node.__module__]
     runner = "edit_single_frame"
@@ -99,7 +99,7 @@ def test_calibration_routes_options_and_input(extension, monkeypatch):
                 if item.define_schema().node_id == "AstroPhotoSirilCalibration")
     monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=SimpleNamespace(formal_processing=Lock()),
                         trusted_local=True, processing_bundle=SimpleNamespace(software=object())))
-    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={}, unique_id="1"), raising=False)
+    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={"workflow": {"id": "test-workflow"}}, unique_id="1"), raising=False)
     implementation = sys.modules[node.__module__]
     calls = []
     monkeypatch.setattr(implementation, "calibrate_images", lambda *args, **kwargs: calls.append((args, kwargs)) or (("result", {"total": 3, "failed": 1}) if args[4] else "result"))

@@ -96,7 +96,7 @@ class Operations:
     def get(self, operation_id, kind=None):
         with self.db.session() as session:
             operation = session.get(StorageOperation, operation_id)
-            if operation is None or kind is not None and operation.kind != kind:
+            if operation is None or operation.kind != "import" or kind not in (None, "import"):
                 raise StorageError("OPERATION_NOT_FOUND")
             return operation
 
@@ -123,10 +123,7 @@ class Operations:
         receipt = {key: value for key, value in row.receipt.items() if not key.startswith("_")}
         if row.kind == "import" and row.phase in TERMINAL:
             receipt["retryable"] = len(self.runtime.imports.retryable(row))
-        if row.kind == "migration" and row.phase in {"failed", "cancelled"} and "target_workspace_id" not in row.plan:
-            receipt["target_cleanup_available"] = "files" in row.plan
-        cancellable = (row.phase not in TERMINAL and row.phase != "committed"
-                       and not (row.kind == "migration" and row.plan.get("remove_workspace")))
+        cancellable = row.phase not in TERMINAL and row.phase != "committed"
         result = {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
                   "uncertain": row.error in {"EXPORT_COMMIT_UNCERTAIN", "SIRIL_RESULT_UNCONFIRMED"},
                   "workspace_id": row.plan.get("workspace_id"), "receipt": receipt,
@@ -134,13 +131,13 @@ class Operations:
                   "origin": row.request.get("origin", "browser") if isinstance(row.request, dict) else "browser",
                   "cancel_requested": row.cancel_requested, "cancellable": cancellable,
                   "error": {"code": row.error} if row.error else None}
-        return classify_status(result) if row.kind == "import" else result
+        return classify_status(result)
 
     def recent(self):
         with self.db.session() as session:
-            active = session.scalars(select(StorageOperation).where(StorageOperation.phase.not_in(TERMINAL))
+            active = session.scalars(select(StorageOperation).where(StorageOperation.kind == "import", StorageOperation.phase.not_in(TERMINAL))
                                      .order_by(StorageOperation.created_ns.desc())).all()
-            finished = session.scalars(select(StorageOperation).where(StorageOperation.phase.in_(TERMINAL))
+            finished = session.scalars(select(StorageOperation).where(StorageOperation.kind == "import", StorageOperation.phase.in_(TERMINAL))
                                        .order_by(StorageOperation.created_ns.desc()).limit(16)).all()
             rows = [*active, *finished]
             return [{"operation_id": row.id, "kind": row.kind, "phase": row.phase} for row in rows]
@@ -156,7 +153,7 @@ class Operations:
         inactive = (*TERMINAL, "paused")
         sources = union_all(
             select(StorageOperation.id.label("id"), StorageOperation.kind.label("kind"),
-                   StorageOperation.phase.label("phase"), StorageOperation.created_ns.label("created")),
+                   StorageOperation.phase.label("phase"), StorageOperation.created_ns.label("created")).where(StorageOperation.kind == "import"),
             select(LibraryRecord.id, literal("direct_import"), displayed_phase,
                    LibraryRecord.data["created_ns"].as_integer()).where(LibraryRecord.kind == "direct_import"),
         ).subquery()
@@ -214,14 +211,9 @@ class Operations:
 
     def cancel(self, operation_id, kind):
         row = self.get(operation_id, kind)
-        if row.plan.get("remove_workspace") and row.phase not in TERMINAL:
-            raise StorageError("STORAGE_BUSY")
         if row.phase not in TERMINAL and row.phase != "committed":
             self.advance(operation_id, cancel_requested=True)
-            if row.kind == "migration":
-                self.runtime.migrations.schedule(row)
-            else:
-                self.submit(operation_id)
+            self.submit(operation_id)
         return self.status(operation_id, kind)
 
     def retry(self, operation_id, kind):
@@ -230,10 +222,7 @@ class Operations:
             self._recover_import(row)
         elif row.phase not in TERMINAL:
             self.advance(operation_id, error=None)
-            if row.kind == "migration":
-                self.runtime.migrations.schedule(row, retry=True)
-            else:
-                self.submit(operation_id, retry=True)
+            self.submit(operation_id, retry=True)
         return self.status(operation_id, kind)
 
     def checkpoint(self, operation_id):
@@ -246,16 +235,9 @@ class Operations:
     def recover(self):
         with self.db.session() as session:
             operations = list(session.scalars(select(StorageOperation).where(
-                or_(StorageOperation.phase.not_in(TERMINAL),
+                StorageOperation.kind == "import", or_(StorageOperation.phase.not_in(TERMINAL),
                     StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True)))))
         for operation in operations:
-            if operation.kind == "migration":
-                try:
-                    self.runtime.migrations.schedule(operation)
-                except StorageError as exc:
-                    if exc.code != "MIGRATION_SCHEDULING_FAILED":
-                        raise
-                continue
             self._recover_import(operation)
 
     def _recover_import(self, operation):
@@ -313,7 +295,7 @@ class Operations:
         started = monotonic()
         runlog.record(event, "started", operation_id=operation_id)
         outcome, code = "pending", None
-        worker = self.runtime.imports if row.kind == "import" else self.runtime.migrations
+        worker = self.runtime.imports
         try:
             try:
                 worker.run(row)

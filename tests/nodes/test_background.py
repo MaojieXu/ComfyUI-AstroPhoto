@@ -33,7 +33,7 @@ def test_background_node_routes_modes_and_rejects_conflicting_inputs(extension, 
     assert actual == expected[schema.node_id]
     monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=SimpleNamespace(formal_processing=Lock()), trusted_local=True,
                         processing_bundle=SimpleNamespace(software=object())))
-    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={}, unique_id="1"), raising=False)
+    monkeypatch.setattr(node, "hidden", SimpleNamespace(extra_pnginfo={"workflow": {"id": "test-workflow"}}, unique_id="1"), raising=False)
     implementation = sys.modules[node.__module__]
     monkeypatch.setattr(implementation, "extract_background", lambda *args, **kwargs: ("result", {"total": 3, "failed": 1}) if args[3] else "result")
     assert node.execute(image_path="one.fit").result[0] == "result"

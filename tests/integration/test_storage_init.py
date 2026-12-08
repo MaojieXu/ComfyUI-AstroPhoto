@@ -2,9 +2,14 @@
 
 import asyncio
 from contextlib import contextmanager
+import errno
 import json
+from pathlib import Path
+import shutil
 import subprocess
 import sys
+import time
+from threading import Event
 from uuid import UUID
 
 from aiohttp import web
@@ -13,8 +18,14 @@ import pytest
 
 from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
-from astrophoto.core.config import AppConfig
+from astrophoto.core.config import AppConfig, read_json, write_json_atomically
 from astrophoto.app import AstroPhotoRuntime
+from astrophoto.database.manager import DatabaseManager
+from astrophoto.database.models import StorageLocation
+from astrophoto.storage.config import load_storage_settings
+from astrophoto.storage import initializer as initializer_module
+from astrophoto.storage import runtime as runtime_module
+from astrophoto.storage.initializer import DATABASE_FILE, WORKSPACE_MARKER, load_manifest
 
 INIT = "/astrophoto/v1/storage/init"
 STATUS = "/astrophoto/v1/storage"
@@ -56,6 +67,59 @@ def ready_app(root):
     with storage_app(root) as (app, runtime):
         assert runtime.storage is not None, runtime.storage_error
         yield app
+
+
+def test_first_open_creates_declared_directories_and_identity_configs(root):
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(OPEN, headers=BROWSER, json={})
+            assert response.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            assert runtime.lifecycle.status()["status"] == "ready"
+
+    assert not root.exists()
+    with storage_app(root, opened=False) as (app, runtime):
+        asyncio.run(exercise(app, runtime))
+
+    assert {path.name for path in root.iterdir()} == {"config", "database", "storage", "runtime"}
+    manifest = load_manifest(root)
+    settings = load_storage_settings(root)
+    initial_workspace = UUID(manifest["initial_workspace_id"])
+    default_workspace = UUID(settings["workspace"]["default_workspace_id"])
+    assert str(initial_workspace) == manifest["initial_workspace_id"]
+    assert str(default_workspace) == settings["workspace"]["default_workspace_id"]
+    assert initial_workspace == default_workspace
+    assert (manifest["format_version"], manifest["initialized"]) == (1, True)
+    assert (settings["schema_version"], settings["revision"]) == (1, 0)
+    assert settings["workspace"]["write_policy"] == "default"
+    assert settings["cache"]["max_size_gb"] == 200
+
+
+def test_custom_cache_limit_survives_reopen_and_reset_uses_factory_default(root):
+    with storage_app(root) as (_app, runtime):
+        assert runtime.storage is not None, runtime.storage_error
+        settings = load_storage_settings(root)
+        assert settings["cache"]["max_size_gb"] == 200
+        settings["cache"]["max_size_gb"] = 37
+        write_json_atomically(root / "config/settings.json", settings)
+
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            snapshot = await (await client.get(STATUS, headers=LOCAL)).json()
+            assert snapshot["cache"]["max_size_gb"] == 37
+            accepted = await client.post(
+                "/astrophoto/v1/storage/reset", headers=BROWSER,
+                json={"backup_directory": str(root.parent)},
+            )
+            assert accepted.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            assert runtime.lifecycle.status()["status"] == "ready"
+            rebuilt = await (await client.get(STATUS, headers=LOCAL)).json()
+            assert rebuilt["cache"]["max_size_gb"] == 200
+
+    with storage_app(root) as (app, runtime):
+        assert load_storage_settings(root)["cache"]["max_size_gb"] == 37
+        asyncio.run(exercise(app, runtime))
 
 
 def test_startup_closes_storage_if_final_settings_check_fails(root, monkeypatch):
@@ -158,22 +222,22 @@ def test_http_init_repairs_and_rechecks_the_host_root(root, ready_app):
     manifest = root / "config" / "manifest.json"
     settings = root / "config" / "settings.json"
     workspace_id = json.loads(settings.read_bytes())["workspace"]["default_workspace_id"]
-    workspace = root / "storage" / "Local"
+    workspace = root / "storage"
     source = workspace / "objects" / "user-file.fit"
     source.write_bytes(b"existing object")
     workspace_marker = workspace / ".astrophoto-workspace.json"
     original = {path: path.read_bytes() for path in (source, manifest, settings, workspace_marker)}
-    outputs = workspace / "outputs"
+    staging = workspace / ".staging"
     migrations = root / "runtime" / "migrations"
     assert {path.name for path in root.iterdir()} == {"config", "database", "storage", "runtime"}
-    assert outputs.is_dir() and not migrations.exists()
+    assert staging.is_dir() and not migrations.exists()
 
     async def exercise():
         async with TestClient(TestServer(ready_app)) as client:
             request_ids = set()
-            for expected_created in ([], [f"storage/{workspace_id}/outputs/"], []):
+            for expected_created in ([], [f"storage/{workspace_id}/.staging/"], []):
                 if expected_created:
-                    outputs.rmdir()
+                    staging.rmdir()
                 async with client.post(INIT, json={}, headers=LOCAL) as response:
                     assert response.status == 200
                     receipt = await response.json()
@@ -182,7 +246,7 @@ def test_http_init_repairs_and_rechecks_the_host_root(root, ready_app):
                 assert receipt["checks"] == dict.fromkeys(("config", "database", "storage", "runtime"), "ready")
                 assert "workspaces" not in receipt
                 request_ids.add(UUID(receipt["request_id"]))
-                assert outputs.is_dir() and not migrations.exists()
+                assert staging.is_dir() and not migrations.exists()
             assert len(request_ids) == 3
 
     asyncio.run(exercise())
@@ -198,7 +262,7 @@ def test_http_open_preserves_missing_or_invalid_settings_then_retries(root, file
         assert runtime.storage is not None, runtime.storage_error
         config = root / "config" / filename
         original = config.read_bytes()
-        source = root / "storage" / "Local" / "outputs" / "user-data.fit"
+        source = root / "storage" / "objects" / "user-data.fit"
         source.write_bytes(b"retained")
 
     database = root / "database" / "assets.db"
@@ -287,7 +351,7 @@ def test_http_open_waits_for_browser_and_shares_an_attempt(root):
 def test_open_reports_missing_database_or_default_workspace(root, missing, missing_settings):
     with storage_app(root) as (_app, ready):
         instance_id = ready.storage.workspaces.instance_id
-    workspace = root / "storage/Local"
+    workspace = root / "storage"
     original_photo = workspace / "objects/kept.fit"
     original_photo.write_bytes(b"retained")
     database = root / "database/assets.db"
@@ -323,6 +387,45 @@ def test_open_reports_missing_database_or_default_workspace(root, missing, missi
     with storage_app(root, opened=False) as (app, runtime):
         asyncio.run(exercise(app, runtime))
         assert original_photo.read_bytes() == b"retained"
+
+
+def test_open_reports_conflicting_default_location_record(root):
+    with storage_app(root) as (_app, runtime):
+        workspace_id = runtime.lifecycle.storage.initial_workspace_id
+        workspace = root / "storage"
+        photo = workspace / "objects/kept.fit"
+        photo.write_bytes(b"retained")
+    record = root / f"runtime/workspace-{workspace_id}.json"
+    conflicting = read_json(record) | {"path": str(root.parent / "other-workspace")}
+    write_json_atomically(record, conflicting)
+    marker = workspace / WORKSPACE_MARKER
+    marker_bytes = marker.read_bytes()
+
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(OPEN, headers=BROWSER, json={})
+            assert response.status == 202
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            assert runtime.storage is None
+            status = await (await client.get(STATUS, headers=LOCAL)).json()
+            assert status["status"] == "waiting_user"
+            error = status["error"]
+            assert error["code"] == "WORKSPACE_IDENTITY_MISMATCH"
+            assert {key: error["details"][key] for key in ("workspace_id", "path")} == {
+                "workspace_id": workspace_id, "path": str(workspace)}
+
+    with storage_app(root, opened=False) as (app, runtime):
+        asyncio.run(exercise(app, runtime))
+
+    assert read_json(record) == conflicting
+    assert marker.read_bytes() == marker_bytes
+    assert photo.read_bytes() == b"retained"
+    database = DatabaseManager(root / "database/assets.db", read_only=True)
+    try:
+        with database.session() as session:
+            assert session.get(StorageLocation, workspace_id).root_path == str(workspace)
+    finally:
+        database.engine.dispose()
 
 
 @pytest.mark.parametrize(("revision", "wal"), [
@@ -382,6 +485,7 @@ def test_missing_settings_are_rebuilt_with_persistent_notice(root):
             snapshot = await (await client.get(STATUS, headers=LOCAL)).json()
             assert snapshot["status"] == "ready"
             assert snapshot["storage_instance_id"] == instance_id
+            assert snapshot["cache"]["max_size_gb"] == 200
             notice = next(item for item in snapshot["notices"] if item["type"] == "settings_restored")
             assert notice["details"]["defaults"]
             return notice["id"]
@@ -390,3 +494,130 @@ def test_missing_settings_are_rebuilt_with_persistent_notice(root):
         notice_id = asyncio.run(exercise(app, runtime))
     with storage_app(root) as (_, reopened):
         assert notice_id in [notice["id"] for notice in reopened.lifecycle.status()["notices"]]
+
+
+def _wait_for_phase(lifecycle, phase, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and lifecycle.phase != phase:
+        time.sleep(0.01)
+    assert lifecycle.phase == phase
+
+
+# Production retries every 30 seconds; these tests shorten the interval and check that
+# the scheduled retry completes without another open request.
+@pytest.mark.parametrize("failure", ["denied", "insufficient_space", "insufficient_space_winerror"])
+@pytest.mark.parametrize("stage", ["settings", "final_manifest"])
+def test_failed_initialization_write_keeps_state_and_recovers_without_another_open(
+        root, monkeypatch, stage, failure):
+    module, denied = {"settings": (initializer_module, "settings.json"),
+                      "final_manifest": (runtime_module, "manifest.json")}[stage]
+    write = module.write_json_atomically
+    retrying = {"active": True}
+    expected = "STORAGE_PATH_UNWRITABLE" if failure == "denied" else "INSUFFICIENT_DISK_SPACE"
+
+    def write_failure():
+        if failure == "insufficient_space":
+            return OSError(errno.ENOSPC, "No space left on device", str(denied))
+        if failure == "insufficient_space_winerror":
+            error = OSError(errno.EIO, "There is not enough space on the disk", str(denied))
+            error.winerror = 112
+            return error
+        return PermissionError(errno.EACCES, "Access is denied", str(denied))
+
+    def fail_while_retrying(path, data, **kwargs):
+        if retrying["active"] and path.name == denied:
+            raise write_failure()
+        return write(path, data, **kwargs)
+
+    ready = Event()
+
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            opened = await client.post(OPEN, headers=BROWSER, json={})
+            assert opened.status == 202
+            await asyncio.to_thread(_wait_for_phase, runtime.lifecycle, "waiting_retry")
+            failed = await (await client.get(STATUS + "/lifecycle", headers=LOCAL)).json()
+            assert failed["status"] == "waiting_retry"
+            assert failed["error"]["code"] == expected
+            assert failed["error"]["diagnostic_id"]
+            assert failed["next_retry_at"]
+            assert failed["storage_instance_id"] is None
+            assert failed["capabilities"] == {"write": False, "import": False}
+            assert failed["notices"] == []
+            assert runtime.storage is None
+
+            manifest = read_json(root / "config/manifest.json")
+            assert manifest["initialized"] is False
+            assert {path.name for path in root.iterdir()} == {"config", "database", "storage", "runtime"}
+            assert read_json(root / "config/roots.json")[manifest["instance_id"]]["opened"] is False
+            if stage == "settings":
+                assert not (root / "config/settings.json").exists()
+                assert not (root / DATABASE_FILE).exists()
+            else:
+                assert load_storage_settings(root)["revision"] == 0
+                identity = (root / DATABASE_FILE).stat()
+                assert manifest["bootstrap_database"] == {"device": identity.st_dev, "inode": identity.st_ino}
+
+            retrying["active"] = False
+            assert await asyncio.to_thread(ready.wait, 10)
+            recovered = await (await client.get(STATUS + "/lifecycle", headers=LOCAL)).json()
+            assert recovered["status"] == "ready"
+            assert recovered["error"] is None and recovered["next_retry_at"] is None
+            assert recovered["capabilities"] == {"write": True, "import": True}
+            assert [notice["type"] for notice in recovered["notices"]] == ["storage_created"]
+            final_manifest = load_manifest(root)
+            assert final_manifest["initialized"] is True and "bootstrap_database" not in final_manifest
+            assert final_manifest["instance_id"] == manifest["instance_id"] == recovered["storage_instance_id"]
+            settings = load_storage_settings(root)
+            assert settings["workspace"]["default_workspace_id"] == final_manifest["initial_workspace_id"]
+            assert read_json(root / "config/roots.json")[manifest["instance_id"]]["opened"] is True
+
+    with storage_app(root, opened=False, on_ready=lambda _storage: ready.set()) as (app, runtime):
+        runtime.lifecycle.RETRY_SECONDS = 0.2
+        monkeypatch.setattr(module, "write_json_atomically", fail_while_retrying)
+        asyncio.run(exercise(app, runtime))
+
+
+def test_required_directory_missing_after_preparation_retries_and_recovers_without_another_open(root, monkeypatch):
+    with storage_app(root) as (_app, initial):
+        instance_id = initial.storage.workspaces.instance_id
+    vanished = root / "runtime/locks"
+    shutil.rmtree(root / "runtime/logs")
+    mkdir = Path.mkdir
+    racing = {"active": True}
+
+    def racing_mkdir(self, *args, **kwargs):
+        if racing["active"] and self == root / "runtime/logs":
+            racing["active"] = False
+            shutil.rmtree(vanished)
+        return mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", racing_mkdir)
+    ready = Event()
+
+    async def exercise(app, runtime):
+        async with TestClient(TestServer(app)) as client:
+            opened = await client.post(OPEN, headers=BROWSER, json={})
+            assert opened.status == 202
+            await asyncio.to_thread(_wait_for_phase, runtime.lifecycle, "waiting_retry")
+            failed = await (await client.get(STATUS + "/lifecycle", headers=LOCAL)).json()
+            assert failed["status"] == "waiting_retry"
+            assert failed["error"]["code"] == "STORAGE_INITIALIZATION_FAILED"
+            assert failed["error"]["details"]["path"] == str(vanished)
+            assert failed["next_retry_at"]
+            assert failed["storage_instance_id"] is None
+            assert runtime.storage is None
+            # Only the externally removed directory is missing; the prepared phase is kept.
+            assert (root / "runtime/logs").is_dir()
+            assert (root / "config/manifest.json").is_file()
+
+            assert await asyncio.to_thread(ready.wait, 10)
+            recovered = await (await client.get(STATUS + "/lifecycle", headers=LOCAL)).json()
+            assert recovered["status"] == "ready" and recovered["error"] is None
+            assert recovered["storage_instance_id"] == instance_id
+            assert (vanished / "host.lock").is_file()
+            assert (root / "storage").is_dir()
+
+    with storage_app(root, opened=False, on_ready=lambda _storage: ready.set()) as (app, runtime):
+        runtime.lifecycle.RETRY_SECONDS = 0.2
+        asyncio.run(exercise(app, runtime))

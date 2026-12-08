@@ -44,7 +44,7 @@ def load_node():
             with storage.formal_processing:
                 result = extract_channels(storage, cls.runtime.processing_bundle.software,
                                              image_path or folder_path,
-                                             cls.result_scope(astrophoto_result_scope, "extract-green"),
+                                             cls.result_scope(astrophoto_result_scope),
                                              bool(folder_path), throw_exception_if_processing_interrupted,
                                              kind="green")
             if folder_path:

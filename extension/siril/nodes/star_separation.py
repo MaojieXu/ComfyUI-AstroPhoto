@@ -158,7 +158,7 @@ def load_node():
                 raise errors.StorageError("INVALID_SIRIL_ARGUMENTS", "Connect exactly one file or folder.")
             values = dict(stretch=stretch, upscale=upscale, starmask=starmask, stride=stride)
             storage = cls.storage()
-            owner = cls.result_scope(astrophoto_result_scope, "star-separation")
+            owner = cls.result_scope(astrophoto_result_scope)
             with storage.formal_processing:
                 if folder_path:
                     (starless, stars), report = separate_batch(storage, cls.runtime.processing_bundle.software,

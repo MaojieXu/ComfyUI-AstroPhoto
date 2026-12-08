@@ -108,7 +108,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = filter_image(storage, cls.runtime.processing_bundle.software, image_path, guide_path,
-                    cls.result_scope(astrophoto_result_scope, "edge-preserving"), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     mode=mode, diameter=diameter, intensity=intensity, spatial=spatial, modulation=modulation)
             return cls.path_output(result)
 

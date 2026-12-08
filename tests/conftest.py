@@ -91,7 +91,8 @@ def extension(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, name, module)
     try:
         spec.loader.exec_module(module)
-        yield SimpleNamespace(module=module, host=state, root=root, routes=routes, registry=host_nodes.NODE_CLASS_MAPPINGS)
+        yield SimpleNamespace(module=module, host=state, root=root, routes=routes, registry=host_nodes.NODE_CLASS_MAPPINGS,
+                              home=home)
     finally:
         for route in routes:
             runtime = getattr(route.handler, "astrophoto_runtime", None)

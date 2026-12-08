@@ -59,7 +59,7 @@ def load_node():
 
             if bool(image_path) == bool(folder_path):
                 raise StorageError("INVALID_SIRIL_ARGUMENTS", "Connect exactly one file or folder")
-            owner = cls.result_scope(astrophoto_result_scope, "extract-ha")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result = extract_channels(

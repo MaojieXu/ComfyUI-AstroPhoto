@@ -1,12 +1,17 @@
+import subprocess
+import sys
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
 
-from astrophoto.storage.node_results import NodeResultStore
+from astrophoto.app import AstroPhotoRuntime
+from astrophoto.storage.node_results import NodeResultStore, node_scope
 from astrophoto.storage.manager import fingerprint
 from astrophoto.core.errors import StorageError
+from astrophoto.storage import cache
+from astrophoto.storage.runtime import StorageRuntime
 
 
 def test_failed_preview_publish_preserves_previous_output_set(tmp_path, monkeypatch):
@@ -60,6 +65,30 @@ def test_retired_scope_cannot_publish_after_removal(tmp_path):
         with scope.prepare():
             pass
     assert not (scope.root / "outputs").exists()
+
+
+def test_retiring_a_scope_removes_its_empty_workflow_directory(tmp_path):
+    from astrophoto.storage.node_results import node_scope
+
+    store = NodeResultStore(tmp_path)
+    owner = node_scope("workflow-a", "9")
+    scope = store.for_scope(owner)
+    with scope.prepare() as temporary:
+        work = Path(temporary)
+        image = scope.output(work, "image", "result.fit")
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"result")
+        scope.publish(work, files=(image,))
+    sibling = store.for_scope(node_scope("workflow-a", "10"))
+    with sibling.prepare():
+        pass
+
+    store.retire(owner)
+
+    assert not scope.root.exists()
+    assert sibling.root.parent.is_dir()
+    store.retire(sibling.scope)
+    assert not sibling.root.parent.exists()
 
 
 def test_result_publication_retries_transient_windows_access_denied(tmp_path, monkeypatch):
@@ -155,3 +184,198 @@ def test_formal_lease_rejects_content_replaced_after_publication(tmp_path):
     with pytest.raises(StorageError, match="SOURCE_CHANGED"):
         with store.lease_version(owner, version, key):
             pass
+
+
+def _publish_result(scope, contents):
+    with scope.prepare() as temporary:
+        output = scope.output(Path(temporary), "image", "result.fit")
+        output.parent.mkdir(parents=True)
+        output.write_bytes(contents)
+        scope.publish(Path(temporary), files=(output,))
+    return scope.output(scope.root, "image", "result.fit")
+
+
+def test_normal_close_clears_every_node_result_and_next_open_starts_empty(tmp_path):
+    data = tmp_path / "data"
+    original = tmp_path / "originals" / "source.fit"
+    original.parent.mkdir()
+    original.write_bytes(b"source frame")
+    runtime = AstroPhotoRuntime.initialize(data, {})
+    managed = []
+    try:
+        scopes = [runtime.node_results.for_scope(node_scope("workflow-a", "1")),
+                  runtime.node_results.for_scope(node_scope("workflow-b", "2")),
+                  runtime.node_results.for_scope(str(uuid4()))]
+        for index, scope in enumerate(scopes):
+            result = _publish_result(scope, f"result {index}".encode())
+            result_id = str(uuid4())
+            runtime.library.collect_node_result(result, result_id=result_id,
+                                                expected_fingerprint=fingerprint(result.stat()),
+                                                checkpoint=lambda: None)
+            managed.append((result_id, runtime.assets.resolve_asset(result_id), f"result {index}".encode()))
+        cache_root = data / "runtime/cache"
+        unrelated = cache_root / "notes.txt"
+        unrelated.write_bytes(b"unrelated content")
+    finally:
+        runtime.close()
+
+    for name in ("wf-workflow-a", "wf-workflow-b", "explicit"):
+        assert not (cache_root / name).exists()
+    assert (cache_root / ".astrophoto-cache.json").is_file()
+    assert unrelated.read_bytes() == b"unrelated content"
+    assert original.read_bytes() == b"source frame"
+    for _, asset, contents in managed:
+        assert asset.read_bytes() == contents
+
+    reopened = AstroPhotoRuntime.initialize(data, {}, recover_cache=True)
+    try:
+        assert not (cache_root / "wf-workflow-a").exists()
+        for result_id, asset, contents in managed:
+            assert reopened.assets.resolve_asset(result_id) == asset
+            assert asset.read_bytes() == contents
+        rerun = reopened.node_results.for_scope(node_scope("workflow-a", "1"))
+        assert _publish_result(rerun, b"rerun result").read_bytes() == b"rerun result"
+    finally:
+        reopened.close()
+    assert not (cache_root / "wf-workflow-a").exists()
+
+
+def test_close_refuses_to_clear_a_node_result_that_is_still_being_read(tmp_path):
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
+    owner, version = str(uuid4()), str(uuid4())
+    scope = runtime.node_results.for_scope(owner)
+    with scope.prepare() as temporary:
+        output = scope.output(Path(temporary) / "version", "result", "image.fit")
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"full-size data")
+        installed = scope.publish_version(Path(temporary), version)
+    key = "outputs/result/image.fit"
+    path = installed / key
+    scope.mark_formal_version(version, key, expected_fingerprint=fingerprint(path.stat()))
+
+    with runtime.node_results.lease_version(owner, version, key) as leased:
+        with pytest.raises(StorageError) as busy:
+            runtime.close()
+        assert busy.value.code == "STORAGE_BUSY"
+        assert leased.path.read_bytes() == b"full-size data"
+    runtime.close()
+    assert not scope.root.exists()
+
+
+def test_open_clears_node_results_left_by_an_abnormal_exit(tmp_path):
+    root = tmp_path / "data"
+    child = """
+import os
+import sys
+from pathlib import Path
+from uuid import uuid4
+from astrophoto.app import AstroPhotoRuntime
+from astrophoto.storage.node_results import node_scope
+
+root = Path(sys.argv[1])
+runtime = AstroPhotoRuntime.initialize(root, {})
+
+def publish(scope):
+    with scope.prepare() as temporary:
+        output = scope.output(Path(temporary), "image", "result.fit")
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"abandoned result")
+        scope.publish(Path(temporary), files=(output,))
+
+for workflow, node in (("workflow-a", "1"), ("workflow-b", "2")):
+    publish(runtime.node_results.for_scope(node_scope(workflow, node)))
+publish(runtime.node_results.for_scope(str(uuid4())))
+staged = runtime.node_results.for_scope(node_scope("workflow-a", "1")).root / "working-abandoned"
+staged.mkdir()
+(staged / "partial.fit").write_bytes(b"partial staging")
+(root / "runtime/cache/notes.txt").write_bytes(b"unrelated content")
+os._exit(77)
+"""
+    # The host process dies without shutdown, so only the cached files remain.
+    crashed = subprocess.run([sys.executable, "-c", child, str(root)], timeout=60)
+    assert crashed.returncode == 77
+
+    cache_root = root / "runtime/cache"
+    assert (cache_root / "wf-workflow-a").is_dir() and (cache_root / "wf-workflow-b").is_dir()
+    assert any((cache_root / "explicit").iterdir())
+    reopened = AstroPhotoRuntime.initialize(root, {}, recover_cache=True)
+    try:
+        assert not (cache_root / "wf-workflow-a").exists()
+        assert not (cache_root / "wf-workflow-b").exists()
+        assert not (cache_root / "explicit").exists()
+        assert (cache_root / "notes.txt").read_bytes() == b"unrelated content"
+        assert _publish_result(reopened.node_results.for_scope(node_scope("workflow-a", "1")),
+                               b"new result").read_bytes() == b"new result"
+    finally:
+        reopened.close()
+
+
+def test_node_cache_budget_preserves_previous_result_and_releases_failed_staging(tmp_path, monkeypatch):
+    runtime = StorageRuntime.initialize(tmp_path, {})
+    load_settings = cache.load_storage_settings
+
+    def small_budget(root):
+        settings = load_settings(root)
+        settings["cache"]["max_size_gb"] = 8 / 1024**3
+        return settings
+
+    monkeypatch.setattr(cache, "load_storage_settings", small_budget)
+    scope = runtime.node_results.for_scope(str(uuid4()))
+
+    def write_result(work, data):
+        result = scope.output(Path(work), "image", "result.fit")
+        result.parent.mkdir(parents=True)
+        result.write_bytes(data)
+        return result
+
+    try:
+        runtime.cache.store("previews", b"abc")
+        with scope.prepare() as temporary:
+            result = write_result(temporary, b"old")
+            scope.publish(Path(temporary), files=(result,))
+        with scope.prepare() as temporary:
+            result = write_result(temporary, b"new")
+            assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 9
+            with pytest.raises(StorageError, match="CACHE_LIMIT_EXCEEDED"):
+                scope.publish(Path(temporary), files=(result,))
+        assert scope.output(scope.root, "image", "result.fit").read_bytes() == b"old"
+        assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 6
+        with scope.prepare() as temporary:
+            result = write_result(temporary, b"ok")
+            scope.publish(Path(temporary), files=(result,))
+        assert scope.output(scope.root, "image", "result.fit").read_bytes() == b"ok"
+        assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 5
+    finally:
+        runtime.close()
+
+
+def test_external_writer_exceeding_cache_budget_fails_at_publish_and_keeps_old_result(tmp_path, monkeypatch):
+    runtime = StorageRuntime.initialize(tmp_path, {})
+    load_settings = cache.load_storage_settings
+
+    def small_budget(root):
+        settings = load_settings(root)
+        settings["cache"]["max_size_gb"] = 8 / 1024**3
+        return settings
+
+    monkeypatch.setattr(cache, "load_storage_settings", small_budget)
+    scope = runtime.node_results.for_scope(str(uuid4()))
+    try:
+        old = _publish_result(scope, b"old")
+        with scope.prepare() as temporary:
+            output = scope.output(Path(temporary), "image", "result.fit")
+            output.parent.mkdir(parents=True)
+            subprocess.run(
+                [sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'x' * 6)",
+                 str(output)],
+                check=True,
+                timeout=30,
+            )
+            assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 9
+            with pytest.raises(StorageError) as failure:
+                scope.publish(Path(temporary), files=(output,))
+            assert failure.value.code == "CACHE_LIMIT_EXCEEDED"
+        assert old.read_bytes() == b"old"
+        assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 3
+    finally:
+        runtime.close()

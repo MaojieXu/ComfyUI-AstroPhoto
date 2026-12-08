@@ -1,6 +1,7 @@
 """Protocol boundaries common to the library and equipment route declarations."""
 
 import asyncio
+import errno
 from contextlib import nullcontext
 from threading import Event
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from uuid import UUID
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import ConfigDict
+import pytest
 
 from astrophoto.api.contract import IdPath, InputModel, OutputModel, QueryModel, RouteSpec
 from astrophoto.api.dispatch import handler
@@ -242,3 +244,25 @@ def test_storage_status_and_open_are_available_before_storage_resolves(tmp_path)
 
     asyncio.run(exercise())
     lifecycle.close()
+
+
+@pytest.mark.parametrize("winerror", [None, 112])
+def test_direct_request_maps_a_full_disk_to_insufficient_space(winerror):
+    def full_disk(_lifecycle, _call):
+        if winerror is not None:
+            error = OSError(errno.EIO, "There is not enough space on the disk")
+            error.winerror = winerror
+            raise error
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    spec = RouteSpec("GET", "/entry", full_disk, group="library", auth="library",
+                     requires_storage=False, response_model=Receipt)
+    runtime = SimpleNamespace(trusted_local=True, storage=None, runlog=None)
+
+    async def exercise():
+        async with client_for(runtime, spec) as client:
+            response = await client.get("/entry", headers=BROWSER)
+            assert response.status == 507
+            assert (await response.json())["error"]["code"] == "INSUFFICIENT_DISK_SPACE"
+
+    asyncio.run(exercise())

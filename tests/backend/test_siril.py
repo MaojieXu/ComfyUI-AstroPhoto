@@ -1417,14 +1417,14 @@ def test_current_result_reused_by_queue_without_replacing_its_output(storage, bu
     first_job = service.start(owner, str(sample), PARAMS)
     first, first_id = service.execute_current(owner, str(sample), PARAMS, lambda: None)
     assert first_id == first_job["job_id"]
-    assert first.is_relative_to(storage.root / "runtime/cache/nodes")
+    assert first.is_relative_to(storage.root / "runtime/cache/explicit")
     assert service.read(first_id, "after").startswith(b"\x89PNG")
     assert len(calls) == 1
 
     next_params = {**PARAMS, "targetbg": .4}
     second, second_id = service.execute_current(owner, str(sample), next_params, lambda: None)
     assert second.is_file() and second != first
-    scope = storage.root / "runtime/cache/nodes" / owner
+    scope = storage.root / "runtime/cache/explicit" / owner
     assert second == scope / "versions" / second_id / "outputs/image/result.fit"
     assert (scope / "versions" / second_id / "previews/image.png").is_file()
     assert second_id != first_id and len(calls) == 2
@@ -1520,7 +1520,7 @@ def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, 
     assert obsolete.ready.wait(5)
     assert obsolete.state == ("ready" if queue_waiting else "cancelled")
     assert service.current_job(owner, str(sample), params).id == version
-    scope = storage.root / "runtime/cache/nodes" / owner
+    scope = storage.root / "runtime/cache/explicit" / owner
     assert {entry.name for entry in (scope / "versions").iterdir()} == ({version, obsolete.id} if queue_waiting else {version})
     assert output == scope / "versions" / version / "outputs/image/result.fit"
 
@@ -1701,7 +1701,7 @@ def test_restart_reconciles_only_owned_unregistered_run(storage):
     workspace = load_storage_settings(storage.root)["workspace"]["default_workspace_id"]
     outputs = storage.workspaces.require(workspace) / "outputs"
     folder = outputs / str(uuid4())
-    folder.mkdir()
+    folder.mkdir(parents=True)
     write_json_atomically(folder / "manifest.json", {
         "producer": "siril-autostretch-v1", "instance_id": storage.workspaces.instance_id,
         "workspace_id": workspace, "run_id": folder.name, "command_id": "autostretch", "state": "completed",
@@ -1716,11 +1716,10 @@ def test_restart_reconciles_only_owned_unregistered_run(storage):
     assert (outputs / "user-file.fit").read_bytes() == b"user file"
 
 
-
 def test_recovery_ignores_receipt_without_command_id(storage):
     workspace = load_storage_settings(storage.root)["workspace"]["default_workspace_id"]
     folder = storage.workspaces.require(workspace) / "outputs" / str(uuid4())
-    folder.mkdir()
+    folder.mkdir(parents=True)
     manifest = folder / "manifest.json"
     write_json_atomically(manifest, {"producer": "siril-autostretch-v1", "instance_id": storage.workspaces.instance_id,
                                      "workspace_id": workspace, "run_id": folder.name, "state": "completed"})
@@ -1815,60 +1814,8 @@ def test_real_cli_direct_path_and_chained_output(storage, bundle, sample):
     replacement, version = service.execute_current(owner, str(sample), {**PARAMS, "targetbg": .4}, lambda: None)
     assert replacement != first_path and replacement.read_bytes() != first_bytes
     assert first_path.read_bytes() == first_bytes
-    assert (storage.root / "runtime/cache/nodes" / owner / "versions" / version / "previews/image.png").is_file()
+    assert (storage.root / "runtime/cache/explicit" / owner / "versions" / version / "previews/image.png").is_file()
     assert sample.read_bytes() == before
-
-
-@pytest.mark.parametrize("partial", [False, True])
-@pytest.mark.parametrize(("producer", "filename"), [
-    ("siril-autostretch-v1", "stretched.fit"), ("siril-single-fits-v1", "result.fit"),
-])
-def test_migrate_workspace_with_uncollected_formal_output(storage, tmp_path, partial, producer, filename):
-    workspace = load_storage_settings(storage.root)["workspace"]["default_workspace_id"]
-    root = storage.workspaces.require(workspace)
-    result_id = str(uuid4())
-    relative = f"outputs/{result_id}/{filename}"
-    source = root / relative
-    source.parent.mkdir()
-    source.write_bytes(b"mocked science result")
-    size = source.stat().st_size
-    provenance = {"producer": producer, "size_bytes": size,
-                  "command_id": "autostretch" if producer == "siril-autostretch-v1" else "gauss"}
-    storage.library.record_output(result_id, workspace, relative, None, provenance)
-    write_json_atomically(source.with_name("manifest.json"), {
-        "producer": provenance["producer"], "instance_id": storage.workspaces.instance_id,
-        "workspace_id": workspace, "run_id": result_id, "state": "completed",
-        "command_id": "gauss" if producer == "siril-single-fits-v1" else "autostretch",
-    })
-    assert storage.capacity.snapshot(storage.snapshot("test")["workspaces"])[0]["used_bytes"] == size
-    new_root = tmp_path / "migrated"
-    payload = {"workspace_id": workspace, "idempotency_key": str(uuid4())}
-    target_workspace = workspace
-    if partial:
-        target_workspace = storage.workspaces.register(str(new_root), "Target")["id"]
-        plan = storage.migrations.preflight({"workspace_id": workspace, "target_workspace_id": target_workspace,
-                                             "amount": 100, "unit": "%"})
-        payload.update(plan_id=plan["plan_id"], option_id=plan["options"][0]["id"])
-    else:
-        payload["target_path"] = str(new_root)
-    job = storage.migrations.start(payload)
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline:
-        result = storage.operations.status(job, "migration")
-        if result["phase"] in {"completed", "cancelled", "failed"}:
-            break
-        time.sleep(.025)
-    assert result["phase"] == "completed", result
-    assert not source.exists()
-    assert storage.library.resolve_output(result_id) == new_root / relative
-    manifest = read_json((new_root / relative).with_name("manifest.json"))
-    assert manifest["workspace_id"] == target_workspace
-    recover_runs(storage)
-    assert (new_root / relative).is_file()
-    with pytest.raises(StorageError, match="ASSET_NOT_FOUND"):
-        storage.assets.resolve_asset(result_id)
-    storage.library.collect_output(result_id)
-    assert storage.capacity.snapshot(storage.snapshot("test")["workspaces"])[0]["used_bytes"] == size
 
 
 def test_generic_siril_arguments_are_tokens_not_script_lines():
@@ -2014,62 +1961,3 @@ def test_siril_session_reports_cleanup_failure_without_losing_published_results(
     assert result.read_text(encoding="utf-8") == "result" and marker.exists()
     session.recover_sessions(storage)
     assert result.exists() and not marker.exists()
-
-
-def test_siril_session_directory_moves_as_one_group(storage, tmp_path):
-    from astrophoto.storage.migration import managed_groups
-    from extension.siril.session import PENDING, PRODUCER, recover_sessions
-
-    workspace = load_storage_settings(storage.root)["workspace"]["default_workspace_id"]
-    root = storage.workspaces.require(workspace)
-    run_id = str(uuid4())
-    folder = root / "outputs" / run_id
-    folder.mkdir()
-    records = []
-    for filename, data in (("frame00001.fit", b"frame"), ("seq.seq", b"sequence"), ("manifest.json", b"external sidecar")):
-        (folder / filename).write_bytes(data)
-        records.append((str(uuid4()), f"outputs/{run_id}/{filename}", None, {
-            "producer": PRODUCER, "run_id": run_id, "size_bytes": len(data),
-        }))
-    storage.library.record_outputs(workspace, records)
-    identity = {"producer": PRODUCER, "instance_id": storage.workspaces.instance_id,
-                "workspace_id": workspace, "run_id": run_id}
-    write_json_atomically(folder / PENDING, identity)
-    abandoned = root / ".staging" / "siril-session-abandoned"
-    abandoned.mkdir()
-    write_json_atomically(abandoned / PENDING, {**identity, "run_id": str(uuid4())})
-    untracked = root / ".staging" / "siril-session-untracked"
-    untracked.mkdir()
-    recovered_run = str(uuid4())
-    unpublished = root / "outputs" / recovered_run
-    unpublished.mkdir()
-    write_json_atomically(unpublished / PENDING, {**identity, "run_id": recovered_run})
-    recover_sessions(storage)
-    assert not (folder / PENDING).exists()
-    assert folder.is_dir()
-    assert not abandoned.exists() and not unpublished.exists()
-    assert untracked.is_dir()
-    untracked.rmdir()
-    with storage.db.session() as session:
-        groups = list(managed_groups(session, root, workspace, storage.workspaces.instance_id))
-    assert len(groups) == 1 and groups[0]["id"] == run_id
-    assert set(groups[0]["members"]) == {key for _, key, _, _ in records}
-
-    target = tmp_path / "session migration"
-    target_id = storage.workspaces.register(str(target), "Target")["id"]
-    plan = storage.migrations.preflight({"workspace_id": workspace, "target_workspace_id": target_id,
-                                         "amount": 100, "unit": "%"})
-    operation = storage.migrations.start({
-        "workspace_id": workspace, "plan_id": plan["plan_id"], "option_id": plan["options"][0]["id"],
-        "idempotency_key": str(uuid4()),
-    })
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        result = storage.operations.status(operation, "migration")
-        if result["phase"] in {"completed", "cancelled", "failed"}:
-            break
-        time.sleep(.025)
-    assert result["phase"] == "completed", result
-    for output_id, key, _, _ in records:
-        assert storage.library.resolve_output(output_id) == target / key
-    assert (target / "outputs" / run_id / "manifest.json").read_bytes() == b"external sidecar"

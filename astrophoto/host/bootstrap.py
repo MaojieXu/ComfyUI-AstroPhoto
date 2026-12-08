@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..core.config import AppConfig, load_config
-from ..core.errors import ConfigurationError, StorageError
+from ..core.errors import StorageError
 from ..storage.lifecycle import StorageLifecycle, open_storage_resources
 from ..system.runlog import RunLog
 
@@ -44,17 +44,11 @@ class Runtime:
         error = self.lifecycle.error
         return error.code if error is not None else None
 
-    @property
-    def storage_source(self) -> str:
-        return self.lifecycle.status()["data_root"]["source"]
 
-
-def _lifecycle(config, processing_bundle, *, coordinate, host_temp=None, on_ready=None,
-               source="default", config_error=None):
+def _lifecycle(config, processing_bundle, *, coordinate, host_temp=None, on_ready=None):
     lifecycle = StorageLifecycle(config.data_home, lambda: open_storage_resources(
         config.data_home, os.environ.copy(), processing_bundle=processing_bundle, host_temp=host_temp,
-        coordinate=coordinate, progress=lifecycle.set_step), on_ready=on_ready, source=source,
-        config_error=config_error, coordinate=coordinate)
+        coordinate=coordinate, progress=lifecycle.set_step), on_ready=on_ready, coordinate=coordinate)
     return lifecycle
 
 
@@ -63,16 +57,8 @@ def bootstrap(
     processing_bundle: ProcessingBundle | None = None, coordinate: bool = True, host_temp=None,
     on_ready: Callable[[AstroPhotoRuntime], None] | None = None,
 ) -> Runtime:
-    config_error = None
-    source = "default"
     if config is None:
-        if "ASTROPHOTO_HOME" in os.environ:
-            source = "ASTROPHOTO_HOME"
-        try:
-            config = load_config()
-        except ConfigurationError:
-            config = load_config({})
-            config_error = StorageError("INVALID_STORAGE_PATH", "ASTROPHOTO_HOME must be a valid absolute directory path")
+        config = load_config()
     runlog = RunLog()
 
     def storage_ready(storage: AstroPhotoRuntime) -> None:
@@ -80,8 +66,7 @@ def bootstrap(
             on_ready(storage)
             runlog.attach(storage.root)
 
-    lifecycle = _lifecycle(config, processing_bundle, coordinate=coordinate, host_temp=host_temp, on_ready=storage_ready,
-                           source=source, config_error=config_error)
+    lifecycle = _lifecycle(config, processing_bundle, coordinate=coordinate, host_temp=host_temp, on_ready=storage_ready)
     return Runtime(config, node_registered, lifecycle, processing_bundle=processing_bundle, runlog=runlog)
 
 
@@ -89,7 +74,7 @@ def initialize_storage_runtime(runtime: Runtime, *, coordinate=False, host_temp=
     """Open an isolated test runtime configured independently of ComfyUI."""
     if runtime.lifecycle.phase == "not_open":
         runtime.lifecycle = _lifecycle(runtime.config, runtime.processing_bundle, coordinate=coordinate,
-                                       host_temp=host_temp, source=runtime.storage_source)
+                                       host_temp=host_temp)
     try:
         runtime.lifecycle.open()
         runtime.lifecycle.wait()

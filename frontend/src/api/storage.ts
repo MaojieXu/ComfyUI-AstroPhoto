@@ -3,9 +3,9 @@ import { ApiError, isRecord, requestJson } from './client';
 export type Workspace = {
   id: string; name: string; root_path: string; status: string; enabled: boolean;
   revision: number; is_default: boolean; free_bytes: number | null; missing_count?: number; underlying_status?: string;
-  quota_bytes?: number | null; used_bytes?: number; reserved_bytes?: number; removal_target_id?: string;
+  quota_bytes?: number | null; used_bytes?: number; reserved_bytes?: number;
 };
-export type Operation = { operation_id: string; kind: 'import' | 'migration'; phase: string };
+export type Operation = { operation_id: string; kind: 'import'; phase: string };
 export type Volume = {
   id: string; workspace_ids: string[]; quota_bytes: number | null; used_bytes: number;
   reserved_bytes: number; remaining_quota_bytes: number | null; free_bytes: number; available_bytes: number;
@@ -17,7 +17,6 @@ export type Storage = {
   cache: { path: string; status: string; max_size_gb: number; used_bytes: number | null; session_managed?: boolean };
   capabilities: { write: boolean; import: boolean }; operations: Operation[];
   volumes?: Volume[];
-  data_root_receipt?: { source: string; target: string; copy_bytes: number } | null;
 };
 export type Receipt = Operation & {
   status?: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
@@ -56,7 +55,7 @@ const strings = (object: Record<string, unknown>, keys: string[]) => keys.every(
 
 function operation(value: unknown): value is Operation {
   return isRecord(value) && strings(value, ['operation_id', 'phase']) && typeof value.phase === 'string' && phases.includes(value.phase) &&
-    (value.kind === 'migration' || value.kind === 'import');
+    value.kind === 'import';
 }
 
 export async function fetchStorage(signal?: AbortSignal): Promise<Storage> {
@@ -86,15 +85,19 @@ export async function mutate(path: string, body: Record<string, unknown>, signal
   return data;
 }
 
-export async function startOperation(kind: Operation['kind'], body: Record<string, unknown>, signal: AbortSignal): Promise<Operation> {
-  const path = kind === 'import' ? '/assets/import' : '/storage/migrations';
-  const data = await mutate(path, body, signal);
-  if (typeof data.operation_id !== 'string') throw new ApiError('schema');
-  return { operation_id: data.operation_id, kind, phase: 'queued' };
+export async function removalPreview(id: string, revision: number, signal: AbortSignal) {
+  const data = await mutate('/storage/locations/' + encodeURIComponent(id) + '/removal-impact',
+    { expected_revision: revision }, signal);
+  const { path, offline, impact_revision, files, projects, calibrations } = data;
+  const entries = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.every(entry => typeof entry === 'string');
+  if (typeof path !== 'string' || typeof offline !== 'boolean' || typeof impact_revision !== 'string' ||
+      !entries(files) || !entries(projects) || !entries(calibrations)) throw new ApiError('schema');
+  return { path, offline, impact_revision, files, projects, calibrations };
 }
 
 export function operationPath(job: Operation) {
-  const path = job.kind === 'import' ? '/assets/imports' : '/storage/migrations';
+  const path = '/assets/imports';
   return path + '/' + encodeURIComponent(job.operation_id);
 }
 

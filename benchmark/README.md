@@ -4,7 +4,7 @@
 
 `pi_hello.py` 检查 Pi 是否返回 Hello。`pi_astrophoto.py` 生成合成 FITS，要求 Pi 使用 MCP 导入，然后通过 AstroPhoto 公开接口检查任务和素材并清理。结果、事件及诊断位于 `.artifact/pi-astrophoto-smoke/<运行编号>/`。
 
-运行导入检查前，启动一个专用 ComfyUI 测试宿主，并在启动前把其 `ASTROPHOTO_HOME` 设为本仓库 `.artifact/pi-test-data/` 下的新空目录。设置工作目录及启动方式见[开发与验证](../docs/development/setup-and-testing.md)。在该宿主打开 AstroPhoto 面板并等待数据目录就绪；默认工作区及缓存也必须位于 `.artifact/pi-test-data/` 内。无需迁移现有数据。就绪后，在该测试数据根创建 `.pi-test-root` 标记文件，然后从仓库根目录运行：
+运行导入检查前，启动一个专用 ComfyUI 测试宿主，并在启动前把其用户目录（`USERPROFILE`/`HOME`）重定向到本仓库 `.artifact/pi-test-data/` 下的新空目录；数据根固定为该用户目录下的 `.astrophoto`。设置工作目录及启动方式见[开发与验证](../docs/development.md)。在该宿主打开 AstroPhoto 面板并等待数据目录就绪；默认工作区及缓存也必须位于该隔离目录内。无需迁移现有数据。就绪后，在该测试数据根创建 `.pi-test-root` 标记文件，然后从仓库根目录运行：
 
 ```powershell
 New-Item -ItemType File -Path '.artifact/pi-test-data/<测试根>/.pi-test-root'

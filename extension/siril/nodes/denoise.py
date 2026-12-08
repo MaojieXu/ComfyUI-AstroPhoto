@@ -91,7 +91,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = denoise_image(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "denoise"), cosmetic, modulation, mode, iterations, rho,
+                    cls.result_scope(astrophoto_result_scope), cosmetic, modulation, mode, iterations, rho,
                     independent, throw_exception_if_processing_interrupted)
             return cls.path_output(result)
 

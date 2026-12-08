@@ -152,7 +152,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = fourier_image(storage, cls.runtime.processing_bundle.software,
-                    cls.result_scope(astrophoto_result_scope, "fft"), direction,
+                    cls.result_scope(astrophoto_result_scope), direction,
                     image_path, modulus_path, phase_path, throw_exception_if_processing_interrupted)
             return cls.path_output(*result)
 

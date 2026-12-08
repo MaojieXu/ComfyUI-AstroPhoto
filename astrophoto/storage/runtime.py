@@ -21,7 +21,8 @@ from .cache import CacheManager
 from .capacity import VolumeCapacity
 from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import (
-    CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, TRANSFER_MARKER, WORKSPACE_MARKER, acquire_bootstrap_lock, check_data_root,
+    CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, DEFAULT_CACHE_LIMIT_GIB, TRANSFER_MARKER, WORKSPACE_MARKER,
+    acquire_bootstrap_lock, check_data_root,
     ensure_data_root, load_manifest, load_or_create_manifest, load_or_create_settings,
     marker_matches, require_initialized_database,
 )
@@ -61,7 +62,7 @@ def _restore_settings(root, manifest, database_path):
         registry.verify_location(workspace.id, workspace_path)
         settings = {"schema_version": 1, "revision": 0,
                     "workspace": {"default_workspace_id": workspace.id, "write_policy": "default"},
-                    "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": 20},
+                    "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": DEFAULT_CACHE_LIMIT_GIB},
                     "settings_restore_event_id": str(uuid4())}
         # Commit the event ID with the replacement so startup can record it after an interruption.
         write_json_atomically(path, settings, replace=False)
@@ -81,7 +82,6 @@ class StorageRuntime:
         self.root = root
         self.instance_lock = None
         self.root_lock = None
-        self.data_root_receipt = None
         self.closing = Event()
         self._close_lock = Lock()
         self._closed = False
@@ -97,7 +97,7 @@ class StorageRuntime:
         self.lock_directory_id = (root / "runtime/locks").stat()
         self.capacity = VolumeCapacity(self.workspaces)
         self.cache = CacheManager(self.workspaces)
-        self.node_results = NodeResultStore(root)
+        self.node_results = NodeResultStore(root, budget=self.cache.node_budget)
         self.environ = dict(environ)
         self.operations = Operations(self)
 
@@ -249,14 +249,14 @@ class StorageRuntime:
                 raise StorageError(exc.code, str(exc), details=details) from exc
         if directories:
             with self.db.session() as session:
-                pending = session.scalars(select(StorageOperation).where(or_(
+                pending = session.scalars(select(StorageOperation).where(StorageOperation.kind == "import", or_(
                     StorageOperation.phase.not_in(TERMINAL),
                     StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True),
                 )))
                 affected = {key.split("/")[1] for key in directories}
                 check_idle_workspace_writes(session, affected)
                 for operation in pending:
-                    if affected.intersection((operation.plan.get("workspace_id"), operation.plan.get("target_workspace_id"))):
+                    if operation.plan.get("workspace_id") in affected:
                         raise StorageError("STORAGE_BUSY")
         return directories
 
@@ -324,8 +324,7 @@ class StorageRuntime:
                 "database": database, "settings_revision": settings["revision"],
                 "default_workspace_id": default_id, "workspaces": workspaces,
                 "pending_deletion_cleanup": pending_deletion_cleanup(self),
-                "volumes": self.capacity.snapshot(workspaces), "cache": cache,
-                "data_root_receipt": self.data_root_receipt}
+                "volumes": self.capacity.snapshot(workspaces), "cache": cache}
 
     @property
     def cache_path(self):

@@ -12,7 +12,6 @@ import StorageLifecyclePanel from '../storage/StorageLifecyclePanel.vue';
 import type { StorageLifecycleController } from '../storage/useStorageLifecycle';
 import type { FrontendBundle } from '../../bundles/types';
 import { SoftwarePage } from './SoftwarePage';
-import { CompatibilitySection } from './CompatibilitySection';
 import { EquipmentPage, type EquipmentSession, type LeaveGuard } from '../equipment/pages/EquipmentPage';
 type Props = {
     equipmentGuard: LeaveGuard;
@@ -115,11 +114,9 @@ export const SettingsPage = defineComponent(
                             )}
                             {activeModule === 'storage' && (
                                 <>
-                                    {statusResource.state === 'ready' && <CompatibilitySection compatibility={statusResource.data.compatibility} />}
-                                    <StorageLifecyclePanel controller={props.storageLifecycle} />
+                                    <StorageLifecyclePanel controller={props.storageLifecycle} showReset={false} />
                                     {props.storageLifecycle.phase.value === 'ready' &&
-                                        <StoragePage resource={storageResource} refresh={refreshStorage}
-                                            onRelocationStarted={() => { void props.storageLifecycle.refresh(); }} />}
+                                        <StoragePage resource={storageResource} refresh={refreshStorage} />}
                                 </>
                             )}
                             {activeModule === 'software' && <SoftwarePage bundles={bundles} />}

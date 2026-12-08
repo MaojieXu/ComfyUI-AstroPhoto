@@ -5,9 +5,9 @@ description: 开发和验证 ComfyUI 内 AstroPhoto 的业务 HTTP 接口及其�
 
 # 业务 HTTP 开发
 
-用于接入或修改设备、素材、项目、导入等业务操作。以用户确认的行为为依据，从当前注册的方法和路径追踪实际消费者和持久副作用。对照 HTTP 参考与长期契约定位代码。 [HTTP 接口参考](../../../docs/api/http/routes.md) · [架构职责](../../../docs/architecture/ownership.md) · [领域文档](../../../docs/README.md#领域)
+用于接入或修改设备、素材、项目、导入等业务操作。以用户确认的行为为依据，从当前注册的方法和路径追踪实际消费者和持久副作用。对照 HTTP 参考与长期契约定位代码。 [HTTP 接口参考](../../../docs/api/README.md#按需生成) · [架构职责](../../../docs/architecture.md) · [领域文档](../../../docs/README.md#按任务进入)
 
-用户可见交互沿用 comfy-frontend 的设计确认和用户预览流程。节点端口和执行沿用 node-develop。MCP 消费相关接口时，一并核对其公开 HTTP 调用及测试。 [前端流程](../comfy-frontend/SKILL.md) · [节点开发](../node-develop/SKILL.md) · [MCP 工具开发](../mcp-develop/SKILL.md)
+用户可见交互沿用 comfy-frontend 的设计确认和用户预览流程。节点端口和执行沿用 comfyui 参考。MCP 消费相关接口时，一并核对其公开 HTTP 调用及测试。 [前端流程](../comfy-frontend/SKILL.md) · [节点与宿主参考](../comfyui/SKILL.md) · [MCP 工具开发](../mcp-develop/SKILL.md)
 
 ## 开发流程
 

@@ -191,7 +191,7 @@ def load_node():
                     raise StorageError("INVALID_SIRIL_PARAMETERS") from exc
             if dark_optimization != "Off" and (not dark or not (bias or bias_level)):
                 raise StorageError("INVALID_SIRIL_ARGUMENTS", "Dark optimization requires bias and dark")
-            owner = cls.result_scope(astrophoto_result_scope, "calibration")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             options = {
                 "correction": correction,

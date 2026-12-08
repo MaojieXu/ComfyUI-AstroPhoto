@@ -43,24 +43,44 @@ def test_maintained_markdown_links_resolve():
     assert not errors, '\n'.join(errors)
 
 
-def test_feature_pipeline_entrypoints_available():
-    skill = ROOT / '.agents/skills/feature-pipeline'
-    for name in ('PRD', 'DEV', 'TEST', 'REVIEW'):
-        assert (skill / 'templates' / f'{name}.md').is_file()
+LOG_SECTIONS = ('## 当前状态', '## 当前需求', '## 方案与决策', '## 验收场景', '## 影响文件', '## 关键变化')
+
+
+def test_feature_lifespan_skill_and_archive_logs_available():
+    skill = ROOT / '.agents/skills/feature-lifespan/SKILL.md'
+    assert skill.is_file(), skill
+    contents = skill.read_text(encoding='utf-8-sig')
+    assert all(section in contents for section in LOG_SECTIONS), skill
+    archive = ROOT / '.agents/features/archive'
+    assert archive.is_dir(), archive
+    logs = sorted(path for state in ('completed', 'abandoned', 'paused') for path in (archive / state).glob('**/log.md'))
+    assert logs, 'no archived feature logs follow the state/kind/name layout'
+    incomplete = []
+    for log in logs:
+        text = log.read_text(encoding='utf-8-sig')
+        missing = [section for section in LOG_SECTIONS if section not in text]
+        if missing:
+            incomplete.append(f'{log.relative_to(ROOT)}: {", ".join(missing)}')
+    assert not incomplete, '\n'.join(incomplete)
 
 
 def test_document_ownership_entrypoints_and_retired_paths():
     owned = (
-        'architecture/overview.md', 'architecture/ownership.md', 'architecture/frontend.md',
-        'domains/storage.md', 'domains/assets.md', 'domains/equipment.md', 'domains/siril.md',
-        'domains/workflow.md', 'api/http/contracts.md', 'api/http/examples.md',
-        'api/mcp/contracts.md', 'integrations/comfyui.md', 'integrations/mcp.md',
-        'integrations/siril.md', 'development/testing.md',
+        'README.md', 'architecture.md', 'development.md', 'api/README.md',
+        'modules/assets.md', 'modules/equipment.md', 'modules/storage.md', 'modules/workflow.md',
+        'modules/nodes.md', 'modules/siril.md', 'modules/frontend.md', 'modules/diagnostics.md',
+        'modules/mcp.md', 'api/http/contracts.md', 'api/http/examples.md',
+        'api/mcp/contracts.md', 'api/mcp/examples.md',
     )
     for name in owned:
         path = ROOT / 'docs' / name
         assert path.is_file() and path.stat().st_size > 0, path
     assert not (ROOT / 'DESIGN_SYSTEM.md').exists()
+    for retired in ('architecture/overview.md', 'architecture/ownership.md', 'architecture/frontend.md',
+                    'domains/storage.md', 'development/setup-and-testing.md', 'development/testing.md',
+                    'integrations/mcp.md', 'product/requirements.md', 'api/http/routes.md',
+                    'api/mcp/canvas.md', 'api/mcp/library.md'):
+        assert not (ROOT / 'docs' / retired).exists(), retired
     assert not (ROOT / 'docs/api/http/catalog-contracts.md').exists()
     assert not list((ROOT / 'docs/architecture').glob('*2026-11-27.md'))
 

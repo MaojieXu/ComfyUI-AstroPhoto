@@ -2,13 +2,16 @@
 
 import asyncio
 from pathlib import Path
+from threading import Event
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from astrophoto.api.routes import register_routes
 from astrophoto.core.config import AppConfig
+from astrophoto.host import bootstrap as bootstrap_module
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.storage import reset as reset_module
 from astrophoto.storage.initializer import DATABASE_FILE
 
 BASE = "/astrophoto/v1"
@@ -128,7 +131,7 @@ def test_http_reset_uses_new_workspace_when_original_is_ambiguous(tmp_path, monk
             assert lifecycle["status"] == "ready"
             receipt = lifecycle["reset"]
             assert receipt["step"] == "completed" and receipt["workspace_created"] is True
-            assert Path(receipt["workspace_path"]).parent == workspace.parent
+            assert Path(receipt["workspace_path"]).parent == root / "storage-recovery"
             assert Path(receipt["workspace_path"]) != workspace
             assert (Path(receipt["backup_path"]) / DATABASE_FILE).is_file()
             assert workspace.is_dir() and second.is_dir()
@@ -142,7 +145,7 @@ def test_http_reset_uses_new_workspace_when_original_is_ambiguous(tmp_path, monk
 def test_http_reset_refuses_active_work_and_keeps_the_runtime_ready(tmp_path, monkeypatch):
     runtime, app = storage_app(tmp_path, monkeypatch)
     root = runtime.storage.root
-    operation = runtime.storage.operations.create("migration", "blocking", {},
+    operation = runtime.storage.operations.create("import", "blocking", {},
                                                   {"workspace_id": runtime.storage.initial_workspace_id})
 
     async def exercise():
@@ -152,7 +155,7 @@ def test_http_reset_refuses_active_work_and_keeps_the_runtime_ready(tmp_path, mo
             error = (await response.json())["error"]
             assert error["code"] == "STORAGE_BUSY"
             assert error["details"]["active_operations"] == [
-                {"id": operation.id, "kind": "migration", "phase": "queued"}]
+                {"id": operation.id, "kind": "import", "phase": "queued"}]
             lifecycle = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()
             assert lifecycle["status"] == "ready"
             assert lifecycle["reset"] is None
@@ -183,4 +186,59 @@ def test_http_reset_rejects_untrusted_and_agent_callers(tmp_path, monkeypatch):
     try:
         asyncio.run(exercise())
     finally:
+        runtime.lifecycle.close()
+
+
+def test_http_open_is_busy_while_a_reset_is_running(tmp_path, monkeypatch):
+    entering, release = Event(), Event()
+    rebuild = reset_module.reset_storage
+    open_resources = bootstrap_module.open_storage_resources
+    opens = []
+
+    def blocked_rebuild(root, **options):
+        entering.set()
+        assert release.wait(30)
+        return rebuild(root, **options)
+
+    def counting_open(*args, **options):
+        opens.append(args[0])
+        return open_resources(*args, **options)
+
+    monkeypatch.setattr(reset_module, "reset_storage", blocked_rebuild)
+    monkeypatch.setattr(bootstrap_module, "open_storage_resources", counting_open)
+    runtime, app = storage_app(tmp_path, monkeypatch)
+    assert len(opens) == 1
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL,
+                                         json={"backup_directory": str(tmp_path)})
+            assert accepted.status == 202
+            assert await asyncio.to_thread(entering.wait, 30)
+            during = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()
+            assert during["status"] == "resetting"
+            step = during["reset"]["step"]
+
+            refused = await client.post(BASE + "/storage/open", headers=LOCAL)
+            assert refused.status == 423
+            assert (await refused.json())["error"]["code"] == "STORAGE_BUSY"
+            unchanged = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()
+            assert unchanged["status"] == "resetting"
+            assert unchanged["reset"]["step"] == step
+            assert len(opens) == 1
+
+            release.set()
+            await asyncio.to_thread(runtime.lifecycle.wait)
+            ready = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()
+            assert ready["status"] == "ready"
+            assert ready["reset"]["step"] == "completed"
+            reopened = await client.post(BASE + "/storage/open", headers=LOCAL)
+            assert reopened.status == 200
+            assert (await reopened.json())["status"] == "ready"
+            assert len(opens) == 2
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        release.set()
         runtime.lifecycle.close()

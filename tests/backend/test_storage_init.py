@@ -1,5 +1,9 @@
 """Live layout reconciliation against isolated roots and real SQLite instances."""
 
+import json
+import subprocess
+import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,8 +15,16 @@ from astrophoto.core.config import read_json, write_json_atomically
 from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
+from astrophoto.host.bundles import StorageHooks
 from astrophoto.storage.data_root import DataRoots
+from astrophoto.storage.initializer import WORKSPACE_MARKER
 from astrophoto.app import AstroPhotoRuntime
+
+
+class _Bundle:
+    @property
+    def storage_hooks(self):
+        return StorageHooks(self.initialize_storage, self.shutdown)
 
 
 @pytest.fixture
@@ -23,7 +35,7 @@ def storage(tmp_path):
 
 
 def initial_root(storage):
-    return storage.root / "storage" / "Local"
+    return storage.root / "storage"
 
 
 def _mcp_logs(root):
@@ -58,7 +70,7 @@ def test_mcp_log_only_root_can_initialize_a_library(tmp_path, coordinate):
     "runtime/logs/host",
     "runtime/logs/mcp/unknown.jsonl",
     "database/assets.db",
-    "storage/Local/objects/preserved.fit",
+    "storage/objects/preserved.fit",
 ])
 def test_mcp_logs_do_not_allow_reinitialization_over_unverified_data(tmp_path, library_evidence):
     root = tmp_path / "data"
@@ -147,7 +159,7 @@ def test_atomic_json_create_never_overwrites_existing_destination(tmp_path):
 
 
 def test_close_stops_the_configured_processing_bundle(tmp_path):
-    class Bundle:
+    class Bundle(_Bundle):
         stopped = False
 
         def initialize_storage(self, _storage):
@@ -163,7 +175,7 @@ def test_close_stops_the_configured_processing_bundle(tmp_path):
 
 
 def test_close_continues_stopping_independent_services_after_bundle_failure(tmp_path, monkeypatch):
-    class BrokenBundle:
+    class BrokenBundle(_Bundle):
         fail = True
 
         def initialize_storage(self, _storage):
@@ -202,7 +214,7 @@ def test_close_continues_stopping_independent_services_after_bundle_failure(tmp_
 
 
 def test_close_preserves_first_stop_error_and_logs_later_errors(tmp_path, monkeypatch, caplog):
-    class BrokenBundle:
+    class BrokenBundle(_Bundle):
         fail = True
 
         def initialize_storage(self, _storage):
@@ -240,7 +252,7 @@ def test_failed_stop_keeps_instance_locked_until_worker_stops_and_close_retries(
         started.set()
         release.wait()
 
-    class Bundle:
+    class Bundle(_Bundle):
         def initialize_storage(self, _storage):
             pass
 
@@ -285,7 +297,7 @@ def test_failed_initialization_and_cleanup_keep_root_locked_until_worker_stops(t
     captured = []
     worker = Thread(target=release.wait)
 
-    class BrokenBundle:
+    class BrokenBundle(_Bundle):
         def initialize_storage(self, storage):
             captured.append(storage)
             worker.start()
@@ -368,7 +380,7 @@ def test_catalog_write_and_cleanup_failure_keep_root_locked(tmp_path, monkeypatc
     captured = []
     write = data_root.write_json_atomically
 
-    class Bundle:
+    class Bundle(_Bundle):
         def initialize_storage(self, _storage):
             pass
 
@@ -495,18 +507,18 @@ def test_init_confirms_default_and_repairs_only_safe_gaps(storage):
     assert {child.name for child in root.iterdir()} == {"config", "database", "storage", "runtime"}
     assert {item.name for item in (root / "runtime/cache").iterdir()} == {".astrophoto-cache.json"}
     evidence.unlink()
-    outputs = initial_root(storage) / "outputs"
-    outputs.rmdir()
+    staging = initial_root(storage) / ".staging"
+    staging.rmdir()
     result = storage.ensure_layout()
-    assert result["created"] == [f"storage/{storage.initial_workspace_id}/outputs/"]
-    assert outputs.is_dir() and not (root / "runtime/migrations").exists()
+    assert result["created"] == [f"storage/{storage.initial_workspace_id}/.staging/"]
+    assert staging.is_dir() and not (root / "runtime/migrations").exists()
     assert not evidence.exists()
     assert storage.ensure_layout()["created"] == []
     assert all((root / key).read_bytes() == data for key, data in original.items())
 
 
 @pytest.mark.parametrize("key", ["config/manifest.json", "config/settings.json", "runtime/cache/.astrophoto-cache.json",
-                                 "storage/Local/.astrophoto-workspace.json", "database/assets.db"])
+                                 "storage/.astrophoto-workspace.json", "database/assets.db"])
 def test_init_preserves_missing_identity_or_data(storage, key):
     if key.startswith("runtime/cache"):
         storage.cache.store("tmp", b"cache")
@@ -561,6 +573,56 @@ def test_reentry_preserves_conflicting_evidence_and_accepts_absent_record(tmp_pa
             service.close()
 
 
+def test_missing_record_opens_ready_and_reconciles_asset_free_root(tmp_path):
+    root = tmp_path / "data"
+    service = AstroPhotoRuntime.initialize(root, {})
+    workspace_id = service.initial_workspace_id
+    service.close()
+    record = root / f"runtime/workspace-{workspace_id}.json"
+    record.unlink()
+    configs = {name: (root / "config" / name).read_bytes() for name in ("manifest.json", "settings.json")}
+
+    service = AstroPhotoRuntime.initialize(root, {}, validate_default=True)
+    try:
+        snapshot = service.snapshot("host")
+        assert snapshot["status"] == "ready"
+        assert [(row["id"], row["status"]) for row in snapshot["workspaces"]] == [(workspace_id, "online")]
+        assert service.ensure_layout()["created"] == []
+        assert not record.exists()
+    finally:
+        service.close()
+    assert all((root / "config" / name).read_bytes() == data for name, data in configs.items())
+    assert (root / "storage/objects").is_dir() and (root / "storage/.staging").is_dir()
+
+
+def test_missing_record_and_marker_keeps_site_and_reports_identity_mismatch(tmp_path):
+    root = tmp_path / "data"
+    service = AstroPhotoRuntime.initialize(root, {})
+    workspace_id = service.initial_workspace_id
+    service.close()
+    record = root / f"runtime/workspace-{workspace_id}.json"
+    record.unlink()
+    workspace = root / "storage"
+    marker = workspace / WORKSPACE_MARKER
+    marker.unlink()
+    staging = workspace / ".staging"
+    staging.rmdir()
+    payload = workspace / "objects/unregistered.fit"
+    payload.write_bytes(b"preserve")
+
+    service = AstroPhotoRuntime.initialize(root, {})
+    try:
+        assert service.snapshot("host")["status"] == "degraded"
+        with pytest.raises(StorageError) as exc:
+            service.ensure_layout()
+        assert exc.value.code == "WORKSPACE_IDENTITY_MISMATCH"
+        assert exc.value.details == {"workspace_id": workspace_id, "path": str(workspace)}
+    finally:
+        service.close()
+    assert not marker.exists() and not staging.exists() and not record.exists()
+    assert payload.read_bytes() == b"preserve"
+
+
 def test_init_uses_effective_workspace_and_persistent_cache(storage, tmp_path):
     location = storage.workspaces.register(str(tmp_path / "external"), "External")
     settings = storage.update_settings(0, workspace=location["id"])
@@ -569,11 +631,11 @@ def test_init_uses_effective_workspace_and_persistent_cache(storage, tmp_path):
     storage.cache.use_host_temp(tmp_path / "host-temp")
     external = Path(location["root_path"])
     (external / "objects").rmdir()
-    (initial_root(storage) / "outputs").rmdir()
+    (initial_root(storage) / ".staging").rmdir()
     assert set(storage.ensure_layout()["created"]) == {
-        f"storage/{location['id']}/objects/", f"storage/{storage.initial_workspace_id}/outputs/",
+        f"storage/{location['id']}/objects/", f"storage/{storage.initial_workspace_id}/.staging/",
     }
-    assert (external / "objects").is_dir() and (initial_root(storage) / "outputs").is_dir()
+    assert (external / "objects").is_dir() and (initial_root(storage) / ".staging").is_dir()
     offline = external.with_name("removed-volume")
     external.rename(offline)
     with pytest.raises(StorageError) as exc:
@@ -620,33 +682,33 @@ def test_init_rechecks_lock_directory_after_acquiring_locks(storage, monkeypatch
 
 def test_init_defers_repair_while_workspace_lease_is_held(storage):
     workspace_id = load_storage_settings(storage.root)["workspace"]["default_workspace_id"]
-    outputs = initial_root(storage) / "outputs"
-    outputs.rmdir()
+    staging = initial_root(storage) / ".staging"
+    staging.rmdir()
     with storage.workspaces.lease(workspace_id):
         with pytest.raises(StorageError) as exc:
             storage.ensure_layout()
         assert exc.value.code == "STORAGE_BUSY"
-        assert not outputs.exists()
-    assert storage.ensure_layout()["created"] == [f"storage/{workspace_id}/outputs/"]
+        assert not staging.exists()
+    assert storage.ensure_layout()["created"] == [f"storage/{workspace_id}/.staging/"]
 
 
 def test_concurrent_init_converges_and_retry_preserves_completed_steps(storage, monkeypatch):
-    outputs = initial_root(storage) / "outputs"
+    staging = initial_root(storage) / ".staging"
     objects = initial_root(storage) / "objects"
-    outputs.rmdir()
+    staging.rmdir()
     objects.rmdir()
     original_mkdir = Path.mkdir
 
-    def fail_outputs(path, *args, **kwargs):
-        if path == outputs:
+    def fail_staging(path, *args, **kwargs):
+        if path == staging:
             raise PermissionError("injected mkdir failure")
         return original_mkdir(path, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "mkdir", fail_outputs)
+        patch.setattr(Path, "mkdir", fail_staging)
         with pytest.raises(PermissionError):
             storage.ensure_layout()
-    assert objects.is_dir() and not outputs.exists()
+    assert objects.is_dir() and not staging.exists()
     barrier = Barrier(2)
 
     def invoke():
@@ -659,360 +721,8 @@ def test_concurrent_init_converges_and_retry_preserves_completed_steps(storage, 
 
     with ThreadPoolExecutor(2) as pool:
         futures = [pool.submit(invoke) for _ in range(2)]
-    assert sorted(key for f in futures for key in f.result()) == [f"storage/{storage.initial_workspace_id}/outputs/"]
+    assert sorted(key for f in futures for key in f.result()) == [f"storage/{storage.initial_workspace_id}/.staging/"]
     assert storage.ensure_layout()["created"] == []
-
-
-@pytest.mark.parametrize("external_default", [False, True])
-def test_init_after_offline_root_move_preserves_location_identity(tmp_path, external_default):
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-
-    def start(path):
-        return AstroPhotoRuntime.initialize(path, {})
-
-    service = roots.open(old, start)
-    if external_default:
-        location = service.workspaces.register(str(tmp_path / "external"), "External")
-        service.update_settings(0, workspace=location["id"])
-    service.close()
-    roots.move(old, new)
-    service = roots.open(old, start)
-    try:
-        assert service.ensure_layout()["data_root"] == str(new)
-        assert service.ensure_layout()["created"] == []
-    finally:
-        service.close()
-
-
-@pytest.mark.parametrize("operation", ["plan", "move", "rollback"])
-def test_offline_root_operations_respect_database_recovery_guard(tmp_path, monkeypatch, operation):
-    from astrophoto.storage import data_root
-    from astrophoto.storage.initializer import DATABASE_RECOVERY_GUARD
-
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    if operation == "rollback":
-        roots.move(old, new)
-    guard = old / DATABASE_RECOVERY_GUARD
-    guard.write_text("{}", encoding="utf-8")
-    catalog = roots.catalog.read_bytes()
-
-    def unexpected_database(*args, **kwargs):
-        pytest.fail("Offline operations must check the recovery guard before opening SQLite")
-
-    monkeypatch.setattr(data_root, "DatabaseManager", unexpected_database)
-    with pytest.raises(StorageError) as caught:
-        if operation == "rollback":
-            roots.rollback(new)
-        else:
-            getattr(roots, operation)(old, new)
-    assert caught.value.code == "RECOVERY_REQUIRED"
-    assert caught.value.details == {"path": str(guard)}
-    assert roots.catalog.read_bytes() == catalog
-    assert guard.read_text(encoding="utf-8") == "{}"
-    assert new.exists() == (operation == "rollback")
-
-
-@pytest.mark.parametrize("phase", ["acquire", "inspect", "committed"])
-def test_offline_move_preserves_outcome_and_releases_both_locks_on_cleanup_failure(tmp_path, monkeypatch, caplog, phase):
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    real_write_lock = roots._write_lock
-    released = []
-
-    class FailingRelease:
-        def __init__(self, lock, name):
-            self.lock, self.name = lock, name
-
-        def release(self):
-            self.lock.release()
-            released.append(self.name)
-            raise OSError(self.name + " release failed")
-
-    def instance_lock(instance):
-        return FailingRelease(real_write_lock(roots.anchor / "config" / f"{instance}.lock"), "instance")
-
-    def root_lock(path):
-        if phase == "acquire":
-            raise StorageError("STORAGE_BUSY")
-        return FailingRelease(real_write_lock(path), "root")
-
-    def fail_inspect(*_args):
-        raise StorageError("SOURCE_CHANGED")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(roots, "_instance_lock", instance_lock)
-        patch.setattr(roots, "_write_lock", root_lock)
-        if phase == "inspect":
-            patch.setattr(roots, "_inspect_move", fail_inspect)
-        with pytest.raises(StorageError) as caught:
-            roots.move(old, new)
-    assert caught.value.code == {"acquire": "STORAGE_BUSY", "inspect": "SOURCE_CHANGED", "committed": "RECOVERY_REQUIRED"}[phase]
-    assert released == (["instance"] if phase == "acquire" else ["root", "instance"])
-    assert "instance release failed" in caplog.text
-    if phase == "committed":
-        assert caught.value.details == {"active": str(new), "activated": True}
-        assert "root release failed" in caplog.text
-    service = roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        assert service.root == (new if phase == "committed" else old)
-    finally:
-        service.close()
-
-
-@pytest.mark.parametrize("phase", ["copy", "published"])
-def test_offline_move_staging_cleanup_failure_preserves_original_or_published_state(tmp_path, monkeypatch, caplog, phase):
-    from tempfile import TemporaryDirectory
-
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    leases = []
-
-    class FailedCleanup(TemporaryDirectory):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            leases.append(self)
-
-        def cleanup(self):
-            raise OSError("staging cleanup failed")
-
-    def fail_copy(*_args):
-        raise StorageError("COPY_VERIFY_FAILED")
-
-    try:
-        with monkeypatch.context() as patch:
-            patch.setattr("astrophoto.storage.data_root.TemporaryDirectory", FailedCleanup)
-            if phase == "copy":
-                patch.setattr(roots, "_copy", fail_copy)
-            with pytest.raises(StorageError) as caught:
-                roots.move(old, new)
-        assert "staging cleanup failed" in caplog.text
-        if phase == "copy":
-            assert caught.value.code == "COPY_VERIFY_FAILED" and not new.exists()
-        else:
-            assert caught.value.code == "RECOVERY_REQUIRED"
-            assert caught.value.details == {"active": str(old), "target": str(new),
-                                            "staging": leases[0].name, "activated": False}
-            assert (new / "config/manifest.json").is_file()
-        service = roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {}))
-        try:
-            assert service.root == old
-        finally:
-            service.close()
-    finally:
-        for lease in leases:
-            TemporaryDirectory.cleanup(lease)
-
-
-@pytest.mark.parametrize("committed", [False, True])
-def test_offline_move_catalog_write_failure_reports_unconfirmed_activation(tmp_path, monkeypatch, caplog, committed):
-    from astrophoto.storage import data_root
-
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    write = data_root.write_json_atomically
-
-    def fail_catalog(path, data, **kwargs):
-        if path == roots.catalog:
-            if committed:
-                write(path, data, **kwargs)
-            raise OSError("catalog write interrupted")
-        return write(path, data, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(data_root, "write_json_atomically", fail_catalog)
-        with pytest.raises(StorageError) as caught:
-            roots.move(old, new)
-    assert caught.value.code == "RECOVERY_REQUIRED"
-    assert caught.value.details == {"source": str(old), "target": str(new), "activated": None}
-    assert "catalog write interrupted" in caplog.text
-    assert (new / "config/manifest.json").is_file()
-    service = roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        assert service.root == (new if committed else old)
-    finally:
-        service.close()
-
-
-@pytest.mark.parametrize("written", [False, True])
-def test_offline_move_transfer_marker_failure_reports_unactivated_published_copy(tmp_path, monkeypatch, written):
-    from astrophoto.storage import data_root
-
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    write = data_root.write_json_atomically
-
-    def fail_marker(path, data, **kwargs):
-        if path == old / data_root.TRANSFER_MARKER:
-            if written:
-                write(path, data, **kwargs)
-            raise OSError("marker write interrupted")
-        return write(path, data, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(data_root, "write_json_atomically", fail_marker)
-        with pytest.raises(StorageError) as caught:
-            roots.move(old, new)
-    assert caught.value.code == "RECOVERY_REQUIRED"
-    assert caught.value.details == {"active": str(old), "target": str(new), "activated": False}
-    assert (new / "config/manifest.json").is_file()
-    service = roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        assert service.root == old
-    finally:
-        service.close()
-
-
-@pytest.mark.parametrize("committed", [False, True])
-def test_offline_rollback_catalog_failure_is_unconfirmed(tmp_path, monkeypatch, committed):
-    from astrophoto.storage import data_root
-
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    roots.move(old, new)
-    write = data_root.write_json_atomically
-
-    def fail_catalog(path, data, **kwargs):
-        if path == roots.catalog:
-            if committed:
-                write(path, data, **kwargs)
-            raise OSError("rollback write interrupted")
-        return write(path, data, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(data_root, "write_json_atomically", fail_catalog)
-        with pytest.raises(StorageError) as caught:
-            roots.rollback(new)
-    assert caught.value.code == "RECOVERY_REQUIRED"
-    assert caught.value.details == {"source": str(new), "target": str(old), "rolled_back": None}
-    service = roots.open(new, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        assert service.root == (old if committed else new)
-    finally:
-        service.close()
-
-
-@pytest.mark.parametrize("written", [False, True])
-def test_offline_rollback_marker_failure_is_not_committed(tmp_path, monkeypatch, written):
-    from astrophoto.storage import data_root
-
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    roots.move(old, new)
-    write = data_root.write_json_atomically
-
-    def fail_marker(path, data, **kwargs):
-        if path == new / data_root.TRANSFER_MARKER:
-            if written:
-                write(path, data, **kwargs)
-            raise OSError("rollback marker interrupted")
-        return write(path, data, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(data_root, "write_json_atomically", fail_marker)
-        with pytest.raises(StorageError) as caught:
-            roots.rollback(new)
-    assert caught.value.code == "RECOVERY_REQUIRED"
-    assert caught.value.details == {"active": str(new), "target": str(old), "rolled_back": False}
-    service = roots.open(new, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        assert service.root == new
-    finally:
-        service.close()
-
-
-@pytest.mark.parametrize("phase", ["precondition", "committed"])
-def test_offline_rollback_lock_cleanup_preserves_actual_outcome(tmp_path, monkeypatch, phase):
-    old, new = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(old)
-    roots.open(old, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
-    roots.move(old, new)
-    acquire = roots._instance_lock
-
-    class FailedRelease:
-        def __init__(self, lock):
-            self.lock = lock
-
-        def release(self):
-            self.lock.release()
-            raise OSError("lock release failed")
-
-    def fail_manifest(_path):
-        raise StorageError("SOURCE_CHANGED")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(roots, "_instance_lock", lambda instance: FailedRelease(acquire(instance)))
-        if phase == "precondition":
-            patch.setattr(roots, "_require_manifest", fail_manifest)
-        with pytest.raises(StorageError) as caught:
-            roots.rollback(new)
-    assert caught.value.code == ("SOURCE_CHANGED" if phase == "precondition" else "RECOVERY_REQUIRED")
-    if phase == "committed":
-        assert caught.value.details == {"active": str(old), "rolled_back": True}
-    service = roots.open(new, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        assert service.root == (old if phase == "committed" else new)
-    finally:
-        service.close()
-
-
-def test_migration_plan_directory_created_only_on_first_plan(tmp_path):
-    root = tmp_path / "data"
-    AstroPhotoRuntime.initialize(root, {}).close()
-    service = AstroPhotoRuntime.initialize(root, {})
-    plans = root / "runtime/migrations"
-    try:
-        assert not plans.exists() and not service.ensure_layout()["created"]
-        plan = service.migrations.preflight({"workspace_id": service.initial_workspace_id,
-                                             "target_path": str(tmp_path / "destination")})
-        path = plans / f"{plan['plan_id']}.json"
-        assert path.is_file()
-        path.unlink()
-        plans.rmdir()
-        with pytest.raises(StorageError, match="MIGRATION_PLAN_STALE"):
-            service.migrations.start({"plan_id": plan["plan_id"], "option_id": "complete", "idempotency_key": "stale"})
-        assert not plans.exists()
-    finally:
-        service.close()
-
-
-def test_restart_retains_migration_when_plan_cleanup_still_fails(tmp_path, monkeypatch):
-    from uuid import uuid4
-    from astrophoto.storage.migration import WorkspaceMigrationService
-    from astrophoto.storage.operations import Operations
-
-    root = tmp_path / "data"
-    service = AstroPhotoRuntime.initialize(root, {})
-    payload = {"plan_id": str(uuid4()), "option_id": "complete", "idempotency_key": str(uuid4())}
-    operation = service.operations.create("migration", payload["idempotency_key"], payload,
-                                          {"workspace_id": service.initial_workspace_id, "target": str(tmp_path / "destination")})
-    service.close()
-    submitted = []
-
-    class PlanFile:
-        def unlink(self, *, missing_ok):
-            assert missing_ok
-            raise PermissionError("private plan cleanup failure")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(WorkspaceMigrationService, "_plan_path", lambda _self, _id: PlanFile())
-        patch.setattr(Operations, "submit", lambda _self, operation_id, **_kwargs: submitted.append(operation_id))
-        restarted = AstroPhotoRuntime.initialize(root, {})
-        try:
-            status = restarted.operations.status(operation.id, "migration")
-            assert status["phase"] == "queued"
-            assert status["error"] == {"code": "MIGRATION_SCHEDULING_FAILED"}
-            assert submitted == []
-        finally:
-            restarted.close()
 
 
 def test_registered_root_never_reenters_creation_after_manifest_regression(tmp_path):
@@ -1051,7 +761,8 @@ def test_host_startup_checks_and_repairs_top_level_directories(tmp_path, missing
 
     def factory(path):
         assert path == root
-        assert all((root / name).is_dir() for name in ("config", "database", "storage", "runtime"))
+        assert all((root / name).is_dir() for name in ("config", "database", "runtime"))
+        assert (root / "storage").exists() == ("storage" not in missing)
         raise ReachedBusinessFactory
 
     if conflict:
@@ -1098,11 +809,11 @@ def test_unreadable_or_unsafe_evidence_blocks_repairs(storage, tmp_path, change)
         record.hardlink_to(second)
     else:
         record.write_text("{", encoding="utf-8")
-    outputs = initial_root(storage) / "outputs"
-    outputs.rmdir()
+    staging = initial_root(storage) / ".staging"
+    staging.rmdir()
     with pytest.raises(StorageError) as exc:
         storage.ensure_layout()
-    assert exc.value.code == "RECOVERY_REQUIRED" and not outputs.exists()
+    assert exc.value.code == "RECOVERY_REQUIRED" and not staging.exists()
 
 
 def test_bootstrap_lock_timeout_and_restart_reuse_identity(tmp_path, monkeypatch):
@@ -1133,6 +844,157 @@ def test_bootstrap_lock_timeout_and_restart_reuse_identity(tmp_path, monkeypatch
         again.close()
 
 
+_COORDINATION_CHILD = r"""
+import json
+import sys
+import time
+from pathlib import Path
+
+from astrophoto.app import AstroPhotoRuntime
+from astrophoto.core.errors import StorageError
+from astrophoto.storage.data_root import DataRoots
+
+mode, root_value, receipt_value = sys.argv[1:]
+root, receipt = Path(root_value), Path(receipt_value)
+
+
+def record(payload):
+    temporary = receipt.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload), encoding="utf-8")
+    temporary.replace(receipt)
+
+
+def open_root():
+    return DataRoots(root, expected_root=root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
+
+
+service = None
+try:
+    if mode == "hold":
+        service = open_root()
+        record({"instance_id": service.workspaces.instance_id})
+        release = receipt.with_name("release")
+        deadline = time.monotonic() + 120
+        while not release.exists():
+            if time.monotonic() > deadline:
+                raise SystemExit("timed out waiting for the release signal")
+            time.sleep(0.02)
+    elif mode == "contend":
+        try:
+            service = open_root()
+        except StorageError as exc:
+            record({"code": exc.code})
+        else:
+            record({"code": None})
+    else:
+        service = open_root()
+        record({"instance_id": service.workspaces.instance_id})
+finally:
+    if service is not None:
+        service.close()
+"""
+
+
+def _coordination_child(mode, root, receipt):
+    return subprocess.Popen([sys.executable, "-c", _COORDINATION_CHILD, mode, str(root), str(receipt)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def _wait_for_receipt(path, process, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8"))
+        if process.poll() is not None:
+            break
+        time.sleep(0.02)
+    _out, error = process.communicate(timeout=10)
+    raise AssertionError(f"coordination child {process.returncode} did not report: {error.decode()}")
+
+
+def test_coordination_records_and_locks_live_inside_the_data_root(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    roots = DataRoots(root, expected_root=root)
+    held = {}
+
+    def start(path):
+        catalog = read_json(path / "config/roots.json")
+        held.update(instance=next(iter(catalog)), config=sorted(child.name for child in (path / "config").iterdir()),
+                    locks=sorted(child.name for child in (path / "runtime/locks").iterdir()))
+        return AstroPhotoRuntime.initialize(path, {})
+
+    service = roots.open(root, start)
+    try:
+        instance = service.workspaces.instance_id
+        assert roots.catalog == root / "config/roots.json"
+        assert roots.lock_path == root / "config/root-catalog.lock"
+        assert held["instance"] == instance
+        assert {"roots.json", "root-catalog.lock", f"{instance}.lock"} <= set(held["config"])
+        assert held["locks"] == ["host.lock"]
+        catalog = read_json(root / "config/roots.json")
+        assert catalog[instance]["active"] == str(root) and catalog[instance]["opened"] is True
+        assert (root / "config" / f"{instance}.lock").exists()
+        assert (root / "runtime/locks/host.lock").exists()
+    finally:
+        service.close()
+    assert list(home.iterdir()) == []
+    reopened = roots.open(root, start)
+    try:
+        assert reopened.workspaces.instance_id == instance
+        assert (root / "config" / f"{instance}.lock").exists()
+    finally:
+        reopened.close()
+    assert list(home.iterdir()) == []
+
+
+def test_second_process_cannot_open_a_held_root_and_reopens_after_release(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    receipt = tmp_path / "holder.json"
+    holder = _coordination_child("hold", root, receipt)
+    try:
+        instance = _wait_for_receipt(receipt, holder)["instance_id"]
+        catalog = (root / "config/roots.json").read_bytes()
+        manifest = (root / "config/manifest.json").read_bytes()
+        assert (root / "config" / f"{instance}.lock").exists()
+        assert (root / "runtime/locks/host.lock").exists()
+        assert list(home.iterdir()) == []
+
+        contender_receipt = tmp_path / "contender.json"
+        contender = subprocess.run([sys.executable, "-c", _COORDINATION_CHILD, "contend", str(root), str(contender_receipt)],
+                                   capture_output=True, timeout=120)
+        assert contender.returncode == 0, contender.stderr.decode()
+        assert json.loads(contender_receipt.read_text(encoding="utf-8"))["code"] == "STORAGE_BUSY"
+        assert holder.poll() is None
+        assert (root / "config/roots.json").read_bytes() == catalog
+        assert (root / "config/manifest.json").read_bytes() == manifest
+        with pytest.raises(StorageError) as busy:
+            DataRoots(root, expected_root=root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
+        assert busy.value.code == "STORAGE_BUSY"
+
+        (tmp_path / "release").write_text("", encoding="utf-8")
+        _out, error = holder.communicate(timeout=120)
+        assert holder.returncode == 0, error.decode()
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.communicate()
+
+    reopened_receipt = tmp_path / "reopened.json"
+    reopened = subprocess.run([sys.executable, "-c", _COORDINATION_CHILD, "open", str(root), str(reopened_receipt)],
+                              capture_output=True, timeout=120)
+    assert reopened.returncode == 0, reopened.stderr.decode()
+    assert json.loads(reopened_receipt.read_text(encoding="utf-8"))["instance_id"] == instance
+    assert list(home.iterdir()) == []
+
+
 def test_schema_revision_and_triggers_are_initialized(tmp_path):
     import sqlite3
 
@@ -1150,46 +1012,3 @@ def test_schema_revision_and_triggers_are_initialized(tmp_path):
     with pytest.raises(StorageError) as error:
         database.initialize("instance", creating=False)
     assert error.value.code == "DEV_SCHEMA_RESET_REQUIRED"
-def test_migration_plan_read_failure_is_not_reported_as_stale(tmp_path, monkeypatch):
-    from astrophoto.storage.migration import WorkspaceMigrationService
-
-    service = WorkspaceMigrationService.__new__(WorkspaceMigrationService)
-    path = tmp_path / 'plan.json'
-    monkeypatch.setattr(service, '_plan_path', lambda _id: path)
-    with pytest.raises(StorageError, match='MIGRATION_PLAN_STALE'):
-        service._load_plan('plan', 'complete')
-
-    path.write_text('{invalid', encoding='utf-8')
-    with pytest.raises(StorageError) as error:
-        service._load_plan('plan', 'complete')
-    assert error.value.code == 'RECOVERY_REQUIRED'
-
-    def denied(*_args, **_kwargs):
-        raise PermissionError('injected')
-    monkeypatch.setattr(Path, 'read_text', denied)
-    with pytest.raises(PermissionError, match='injected'):
-        service._load_plan('plan', 'complete')
-
-
-@pytest.mark.parametrize(('phase', 'error', 'expected'), [
-    ('copying', None, 'STORAGE_BUSY'),
-    ('failed', None, 'RECOVERY_REQUIRED'),
-    ('cancelled', None, 'RECOVERY_REQUIRED'),
-    ('failed', 'SOURCE_CHANGED', 'SOURCE_CHANGED'),
-])
-def test_workspace_removal_does_not_hide_missing_terminal_error(phase, error, expected):
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    from astrophoto.storage.migration import WorkspaceMigrationService
-
-    request = {'remove_workspace': 'source', 'expected_revision': 1, 'target_workspace_id': 'target'}
-    job = SimpleNamespace(id='operation', phase='copying', request=request)
-    session = SimpleNamespace(scalar=lambda _query: job)
-    service = WorkspaceMigrationService.__new__(WorkspaceMigrationService)
-    service.registry = SimpleNamespace(lock=lambda: nullcontext(), check_removal=lambda *_args: None)
-    service.db = SimpleNamespace(session=lambda: nullcontext(session))
-    service.ops = SimpleNamespace(run=lambda _id: None, get=lambda _id: SimpleNamespace(phase=phase, error=error))
-    with pytest.raises(StorageError) as failure:
-        service.remove_location('source', 1, 'target')
-    assert failure.value.code == expected
-    assert failure.value.details['operation_id'] == 'operation'

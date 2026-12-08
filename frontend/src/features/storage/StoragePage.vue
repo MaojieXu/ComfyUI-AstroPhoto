@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
+import NumberField from '@comfyorg/design-system/number-field/NumberField';
+import NumberFieldInput from '@comfyorg/design-system/number-field/NumberFieldInput';
+import NumberFieldDecrement from '@comfyorg/design-system/number-field/NumberFieldDecrement';
+import NumberFieldIncrement from '@comfyorg/design-system/number-field/NumberFieldIncrement';
+import Slider from '@comfyorg/design-system/slider/Slider';
 import Button from '@comfyorg/design-system/button/Button';
 import Badge from '@comfyorg/design-system/badge/Badge';
 import PopoverContent from '@comfyorg/design-system/popover/PopoverContent';
@@ -15,17 +20,14 @@ import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
 import { PopoverRoot, PopoverTrigger, TooltipProvider } from 'reka-ui';
 import { ApiError } from '../../api/client';
 import { nativePicker } from './nativePicker';
-import { notifyHost } from '../../host/notify';
-import { browseDirectory, mutate, type Storage, type Workspace } from '../../api/storage';
+import { browseDirectory, mutate, removalPreview, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
-import DataRootSection from './DataRootSection.vue';
-import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import StorageError from './StorageError.vue';
 import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 import './storage.css';
 
-const props = defineProps<{ resource: Resource<Storage>; refresh: () => void; onRelocationStarted?: () => void }>();
+const props = defineProps<{ resource: Resource<Storage>; refresh: () => void }>();
 const { t } = useI18n();
 const name = ref('');
 const path = ref('');
@@ -33,27 +35,28 @@ const adding = ref(false);
 const browsing = ref(false);
 const removalOpen = ref(false);
 const removalSource = ref<Workspace>();
-const targetId = ref('');
-const movingFrom = ref('');
+const removalImpact = ref<{ impact_revision: string; path: string; offline: boolean;
+  files: string[]; projects: string[]; calibrations: string[] }>();
 const directoryPath = ref<string | null>(null);
 const directoryParent = ref<string | null>(null);
 const directories = ref<{ name: string; path: string }[]>([]);
+const creatingDirectory = ref(false);
+const directoryName = ref('');
 const dragging = ref<string | null>(null);
 const dragTarget = ref<string | null>(null);
 const addId = useId();
 const { pending, error, details, run } = useStorageAction();
 const storage = computed(() => props.resource.state === 'ready' ? props.resource.data : undefined);
 const disabled = computed(() => pending.value || !storage.value?.capabilities.write);
-const removalTargets = computed(() => {
-  const source = removalSource.value;
-  return storage.value?.workspaces.filter(row => {
-    if (row.id === source?.id || !row.enabled) return false;
-    if (source?.removal_target_id) {
-      return row.id === source.removal_target_id && ['online', 'migrating'].includes(row.status);
-    }
-    return row.status === 'online';
-  }) ?? [];
-});
+const cacheLimit = ref('');
+const cacheLimitTouched = ref(false);
+const cacheLimitValue = computed(() => Number(cacheLimit.value));
+const cacheLimitValid = computed(() => cacheLimitValue.value > 0 && cacheLimitValue.value <= 100000);
+const cacheSliderMax = 200;
+const cacheSliderValue = computed(() => [
+  Math.min(cacheSliderMax, Math.max(1, Math.round(cacheLimitValue.value || 1))),
+]);
+watch(() => storage.value?.cache.max_size_gb, limit => { cacheLimit.value = limit?.toString() ?? ''; }, { immediate: true });
 const configuredVolumes = computed(() => storage.value?.volumes?.filter(volume => volume.quota_bytes !== null) ?? []);
 const breadcrumbs = computed(() => {
   const current = directoryPath.value;
@@ -81,6 +84,27 @@ function add() {
     adding.value = false;
     props.refresh();
   });
+}
+
+function saveCacheLimit() {
+  cacheLimitTouched.value = true;
+  const current = storage.value;
+  if (!current || disabled.value || !cacheLimitValid.value || cacheLimitValue.value === current.cache.max_size_gb) return;
+  void run(async signal => {
+    await mutate('/storage/settings', {
+      expected_revision: current.settings_revision, cache: { max_size_gb: cacheLimitValue.value },
+    }, signal, 'PATCH');
+    if (!signal.aborted) props.refresh();
+  });
+}
+
+function updateCacheLimit(value: number) {
+  cacheLimit.value = String(value);
+}
+
+function commitCacheSlider(values: number[]) {
+  updateCacheLimit(values[0]);
+  saveCacheLimit();
 }
 
 function browseDirectories(target: string | null = null) {
@@ -112,99 +136,87 @@ function chooseDirectory() {
   browsing.value = false;
 }
 
+function createDirectory() {
+  const parent = directoryPath.value;
+  const folderName = directoryName.value.trim();
+  if (!parent || !folderName) return;
+  void run(async signal => {
+    const result = await mutate('/storage/directories', { parent, name: folderName }, signal);
+    if (signal.aborted) return;
+    if (typeof result.path !== 'string') throw new ApiError('schema');
+    const listing = await browseDirectory(result.path, false, signal);
+    if (signal.aborted) return;
+    directoryPath.value = listing.path;
+    directoryParent.value = listing.parent;
+    directories.value = listing.directories;
+    creatingDirectory.value = false;
+    directoryName.value = '';
+  });
+}
+
 const editing = ref<Workspace>();
 const locationOpen = ref(false);
-const editName = ref('');
-const editLimit = ref('');
-const panelError = ref('');
-const partialSaved = ref(false);
-const savedMessage = ref('');
-const limitReference = computed(() => {
-  const row = editing.value;
-  if (!row || row.status === 'offline' || row.underlying_status === 'offline' || row.free_bytes == null || row.used_bytes == null || row.reserved_bytes == null) return null;
-  const volume = storage.value?.volumes?.find(item => item.workspace_ids.includes(row.id));
-  if (!volume || !Number.isFinite(volume.available_bytes)) return null;
-  const available = volume.remaining_quota_bytes == null ? volume.available_bytes : Math.min(volume.available_bytes, volume.remaining_quota_bytes);
-  const total = row.used_bytes + row.reserved_bytes + Math.max(0, available);
-  return Math.floor(total / 1073741824 * 100) / 100;
-});
-const panelChanged = computed(() => {
-  const row = editing.value;
-  if (!row) return false;
-  const quota = editLimit.value.trim() ? Number(editLimit.value) * 1073741824 : null;
-  return editName.value.trim() !== row.name || quota !== (row.quota_bytes ?? null);
-});
+const locationLimits = ref<Record<string, string>>({});
+const locationLimitError = ref('');
+watch(() => storage.value?.settings_revision, () => { locationLimits.value = {}; });
+
+function locationLimit(row: Workspace) {
+  return locationLimits.value[row.id] ?? (row.quota_bytes == null ? '' : String(row.quota_bytes / 1073741824));
+}
+
+function locationSliderMax(row: Workspace) {
+  return Math.max(1, Math.ceil(((row.free_bytes ?? 0) + (row.used_bytes ?? 0) + (row.reserved_bytes ?? 0)) / 1073741824), Math.ceil((row.quota_bytes ?? 0) / 1073741824));
+}
+
+function updateLocationLimit(row: Workspace, value: string) {
+  locationLimits.value[row.id] = value;
+}
+
+function saveLocationLimit(row: Workspace) {
+  const draft = locationLimit(row).trim();
+  const quota = draft ? Number(draft) * 1073741824 : null;
+  if (quota !== null && (!Number.isSafeInteger(quota) || quota < 0)) {
+    locationLimitError.value = t('storage.invalidLimit');
+    return;
+  }
+  locationLimitError.value = '';
+  if (quota === (row.quota_bytes ?? null)) return;
+  void updatePolicy(storage.value?.workspaces ?? [], { ...currentQuotas(), [row.id]: quota });
+}
 
 function setLocationOpen(open: boolean, workspace: Workspace) {
   if (pending.value) return;
   if (open) {
-    if (partialSaved.value) { partialSaved.value = false; props.refresh(); }
-    savedMessage.value = '';
     editing.value = { ...workspace };
-    editName.value = workspace.name;
-    editLimit.value = workspace.quota_bytes == null ? '' : String(workspace.quota_bytes / 1073741824);
-    panelError.value = '';
     error.value = '';
-  } else if (partialSaved.value) { partialSaved.value = false; props.refresh(); }
+  }
   locationOpen.value = open;
 }
 
-async function saveLocation() {
-  const row = editing.value;
-  const current = storage.value;
-  if (!row || !current || disabled.value || !panelChanged.value) return;
-  const nextName = editName.value.trim();
-  const quota = editLimit.value.trim() ? Number(editLimit.value) * 1073741824 : null;
-  if (!nextName) { panelError.value = t('storage.nameRequired'); return; }
-  if (quota !== null && (!Number.isSafeInteger(quota) || quota < 0)) { panelError.value = t('storage.invalidLimit'); return; }
-  panelError.value = '';
-  await run(async signal => {
-    if (quota !== (row.quota_bytes ?? null)) {
-      await mutate('/storage/location-policy', { expected_revision: current.settings_revision,
-        order: current.workspaces.map(item => item.id), quotas: { ...currentQuotas(), [row.id]: quota } }, signal, 'PUT');
-      row.quota_bytes = quota;
-      partialSaved.value = true;
-    }
-    if (nextName !== row.name) {
-      await mutate('/storage/locations/' + encodeURIComponent(row.id),
-        { expected_revision: row.revision, name: nextName }, signal, 'PATCH');
-      row.name = nextName;
-      partialSaved.value = true;
-    }
-    if (!signal.aborted) {
-      locationOpen.value = false;
-      partialSaved.value = false;
-      savedMessage.value = t('storage.locationSaved');
-      props.refresh();
-    }
-  });
-}
-
-function chooseRemovalTarget(workspace: Workspace) {
+function previewRemoval(workspace: Workspace) {
   if (disabled.value || (storage.value?.workspaces.length ?? 0) < 2) return;
+  setLocationOpen(false, workspace);
   removalSource.value = workspace;
-  targetId.value = workspace.removal_target_id ?? '';
+  removalImpact.value = undefined;
   removalOpen.value = true;
+  void run(async signal => {
+    const data = await removalPreview(workspace.id, workspace.revision, signal);
+    if (!signal.aborted) removalImpact.value = data;
+  });
 }
 
 function confirmRemoval() {
   const source = removalSource.value;
-  const target = removalTargets.value.find(row => row.id === targetId.value);
-  if (disabled.value || !source || !target) return;
-  removalOpen.value = false;
-  movingFrom.value = source.id;
+  const impact = removalImpact.value;
+  if (disabled.value || !source || !impact) return;
+  removalImpact.value = undefined;
   void run(async signal => {
-    try {
-      // The response follows verified file copies, which can take minutes.
-      const result = await mutate('/storage/locations/' + encodeURIComponent(source.id),
-        { expected_revision: source.revision, target_workspace_id: target.id }, signal, 'DELETE', null);
-      if (!signal.aborted) {
-        const message = t('storage.removedLocation', { source: source.name, target: target.name });
-        if (typeof result.operation_id !== 'string') notifyHost('success', message);
-      }
-    } finally {
-      movingFrom.value = '';
-      if (!signal.aborted) props.refresh();
+    await mutate('/storage/locations/' + encodeURIComponent(source.id), {
+      expected_revision: source.revision, impact_revision: impact.impact_revision,
+    }, signal, 'DELETE', null);
+    if (!signal.aborted) {
+      removalOpen.value = false;
+      props.refresh();
     }
   });
 }
@@ -277,13 +289,12 @@ function drop(event: DragEvent, target: Workspace) {
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
   <div v-else class="ap-storage">
     <p v-if="storage.pending_deletion_cleanup" role="status">{{ t('storage.pendingDeletionCleanup', { count: storage.pending_deletion_cleanup }) }}</p>
-    <p v-if="savedMessage" role="status">{{ savedMessage }}</p>
+    <p v-if="locationLimitError" role="alert">{{ locationLimitError }}</p>
     <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" />
-    <StorageError v-if="error" :code="error" :notify="typeof details?.operation_id !== 'string'" />
+    <StorageError v-if="error && !removalOpen" :code="error" :notify="typeof details?.operation_id !== 'string'" />
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
       {{ t('actions.refresh') }}
     </Button>
-    <DataRootSection :storage="storage" :on-started="props.onRelocationStarted" />
     <section class="ap-storage-group ap-storage-first-group">
       <div class="ap-storage-group-heading">
         <h3>{{ t('storage.workspaces') }}</h3>
@@ -293,11 +304,11 @@ function drop(event: DragEvent, target: Workspace) {
         </Button>
       </div>
       <form :id="addId" :hidden="!adding" @submit.prevent="add">
-        <fieldset class="ap-storage-fields" :disabled="disabled">
+        <fieldset class="ap-storage-fields ap-location-form-fields" :disabled="disabled">
           <label>{{ t('storage.name') }}<Input v-model="name" class="ap-native-input" required /></label>
           <label>{{ t('storage.path') }}<Input v-model="path" class="ap-native-input" required /></label>
           <div class="ap-storage-actions ap-location-form-actions">
-            <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="pickNativeDirectory">{{ t('storage.browseDirectories') }}</Button>
+            <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="pickNativeDirectory">{{ t('storage.browseDirectories') }}</Button>
             <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="!name.trim() || !path.trim()">
               {{ t('storage.save') }}
             </Button>
@@ -330,6 +341,14 @@ function drop(event: DragEvent, target: Workspace) {
             </li>
           </ul>
           <p v-if="directoryPath" class="ap-storage-path">{{ directoryPath }}</p>
+          <div v-if="directoryPath !== null" class="ap-storage-actions">
+            <Button v-if="!creatingDirectory" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="creatingDirectory = true">{{ t('storage.newFolder') }}</Button>
+            <template v-else>
+              <label>{{ t('storage.folderName') }} <Input v-model="directoryName" class="ap-native-input" :disabled="pending" /></label>
+              <Button type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="creatingDirectory = false">{{ t('storage.cancelDirectory') }}</Button>
+              <Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="pending || !directoryName.trim()" @click="createDirectory">{{ t('storage.createFolder') }}</Button>
+            </template>
+          </div>
           <div class="ap-storage-actions">
             <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="browsing = false">{{ t('storage.cancelDirectory') }}</Button>
             <Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="pending || directoryPath === null"
@@ -347,18 +366,24 @@ function drop(event: DragEvent, target: Workspace) {
             <div class="astrophoto-ui ap-dialog-scope">
             <DialogHeader><DialogTitle>{{ t('storage.removeLocationTitle') }}</DialogTitle></DialogHeader>
             <div class="ap-directory-dialog-body ap-storage-fields">
-          <DialogDescription>{{ t(removalSource.removal_target_id ? 'storage.resumeRemoveHelp' : 'storage.removeHelp', { name: removalSource.name }) }}</DialogDescription>
-          <label v-if="removalTargets.length" :for="addId + '-target'">{{ t('storage.removalTarget') }}
-            <ComfySingleSelect :id="addId + '-target'" :label="t('storage.removalTarget')" :value="targetId"
-              :disabled="!!removalSource.removal_target_id" :options="[{ value: '', label: t('storage.chooseTarget'), disabled: true }, ...removalTargets.map(target => ({ value: target.id, label: target.name + ' · ' + target.root_path }))]"
-              @change="targetId = $event" />
-          </label>
-          <p v-else role="status">{{ t(removalSource.removal_target_id ? 'storage.reconnectTarget' : 'storage.noRemovalTarget') }}</p>
+          <DialogDescription>{{ t('storage.removeHelp', { name: removalSource.name }) }}</DialogDescription>
+          <StorageError v-if="error" :code="error" :notify="false" />
+          <p v-if="pending" role="status">{{ t('states.loading') }}</p>
+          <template v-if="removalImpact">
+            <p class="ap-storage-path">{{ removalImpact.path }}</p>
+            <p>{{ t(removalImpact.offline ? 'storage.removeOffline' : 'storage.removeOnline') }}</p>
+            <details v-for="part in (['files', 'projects', 'calibrations'] as const)" :key="part" v-show="removalImpact[part].length">
+              <summary>{{ t('storage.removalImpact.' + part, { count: removalImpact[part].length }) }}</summary>
+              <ul class="ap-directory-list">
+                <li v-for="entry in removalImpact[part]" :key="entry">{{ entry }}</li>
+              </ul>
+            </details>
+          </template>
           <div class="ap-storage-actions">
             <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="removalOpen = false">{{ t('storage.cancelDirectory') }}</Button>
             <Button type="button" class="ap-native-button" variant="primary" size="md"
-              :disabled="disabled || !removalTargets.some(row => row.id === targetId)" @click="confirmRemoval">
-              {{ t(removalSource.removal_target_id ? 'storage.resumeRemove' : 'storage.confirmRemove') }}
+              :disabled="disabled || !removalImpact" @click="confirmRemoval">
+              {{ t('storage.confirmRemove') }}
             </Button>
           </div>
             </div>
@@ -379,32 +404,15 @@ function drop(event: DragEvent, target: Workspace) {
             </Button>
             <strong>{{ workspace.name }}</strong>
             <Badge v-if="index === 0" variant="square" severity="secondary">{{ t('storage.preferred') }}</Badge>
+            <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
+              <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon-sm"
+                icon="icon-[lucide--info]" :aria-label="t('storage.path')" :tooltip="workspace.root_path" />
+            </TooltipProvider>
             <PopoverRoot :open="locationOpen && editing?.id === workspace.id" @update:open="setLocationOpen($event, workspace)">
               <PopoverTrigger as-child><Button type="button" class="ap-native-button ap-location-trigger" variant="muted-textonly" size="icon" icon="icon-[lucide--ellipsis]" :aria-label="t('storage.workspaceActions', { name: workspace.name })" /></PopoverTrigger>
               <PopoverContent class="ap-location-popover" align="end" :side-offset="4" @interact-outside="pending && $event.preventDefault()" @escape-key-down="pending && $event.preventDefault()">
               <div class="astrophoto-ui ap-dialog-scope ap-location-popover-scope">
-              <form v-if="editing?.id === workspace.id" class="ap-location-editor" @submit.prevent="saveLocation">
-                <label>{{ t('storage.name') }}<Input v-model="editName" class="ap-native-input" :disabled="disabled" required /></label>
-                <div class="ap-location-info"><strong>{{ t('storage.path') }}</strong><p class="ap-storage-path" :title="workspace.root_path">{{ workspace.root_path }}</p></div>
-                <div class="ap-location-limit-heading">
-                  <label :for="'location-limit-' + workspace.id">{{ t('storage.locationLimit') }} (GiB)</label>
-                  <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
-                    <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon-sm"
-                      icon="icon-[lucide--info]" :aria-label="t('storage.locationLimitHelpTitle')"
-                      :tooltip="t('storage.locationLimitHelp')" />
-                  </TooltipProvider>
-                </div>
-                <Input :id="'location-limit-' + workspace.id" v-model="editLimit" class="ap-native-input" inputmode="decimal" :disabled="disabled" />
-                <small>{{ limitReference == null ? t('storage.limitReferenceUnavailable') : t('storage.limitReference', { amount: limitReference.toFixed(2) }) }}</small>
-                <p v-if="panelError" role="alert">{{ panelError }}</p>
-                <p v-if="error && partialSaved" role="status">{{ t('storage.partialSaved') }}</p>
-                <StorageError v-if="error" :code="error" />
-                <div class="ap-storage-actions ap-location-editor-actions">
-                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="disabled || storage.workspaces.length <= 1" :title="storage.workspaces.length <= 1 ? t('storage.lastLocation') : undefined" @click="chooseRemovalTarget(workspace); setLocationOpen(false, workspace)">{{ t(workspace.removal_target_id ? 'storage.resumeRemove' : 'storage.remove') }}</Button>
-                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="pending" @click="setLocationOpen(false, workspace)">{{ t('storage.cancelDirectory') }}</Button>
-                  <Button type="submit" class="ap-native-button" variant="secondary" size="sm" :disabled="disabled || !panelChanged">{{ t('storage.save') }}</Button>
-                </div>
-              </form>
+                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="disabled || storage.workspaces.length <= 1" :title="storage.workspaces.length <= 1 ? t('storage.lastLocation') : undefined" @click="previewRemoval(workspace)">{{ t('storage.remove') }}</Button>
               </div>
               </PopoverContent>
             </PopoverRoot>
@@ -414,14 +422,30 @@ function drop(event: DragEvent, target: Workspace) {
               <template v-if="['online', 'offline'].includes(workspace.status)" #icon><span class="ap-storage-status-dot" :data-state="workspace.status" aria-hidden="true" /></template>
               {{ t('storage.states.' + workspace.status) }}
             </Badge>
-            <small v-if="workspace.status === 'migrating' && workspace.underlying_status && workspace.underlying_status !== 'online'">
-              {{ t('storage.states.' + workspace.underlying_status) }}
-            </small>
             <small :class="{ 'ap-capacity-warning': workspace.status !== 'offline' && workspace.underlying_status !== 'offline' && workspace.free_bytes != null && workspace.free_bytes <= 1073741824 }">{{ workspace.status === 'offline' || workspace.underlying_status === 'offline' || workspace.free_bytes == null ? t('storage.spaceUnavailable') : t('storage.free') + ' ' + formatBytes(workspace.free_bytes) }}</small>
             <small v-if="workspace.quota_bytes != null" :class="{ 'ap-capacity-warning': workspace.used_bytes != null && workspace.used_bytes >= workspace.quota_bytes * 0.9 }">{{ t('storage.locationUsage', { used: workspace.used_bytes == null ? t('storage.spaceUnavailable') : formatBytes(workspace.used_bytes), limit: formatBytes(workspace.quota_bytes) }) }}</small>
             <small v-if="workspace.missing_count">{{ t('storage.missingFiles', { count: workspace.missing_count }) }}</small>
           </p>
-          <p v-if="movingFrom === workspace.id" role="status">{{ t('storage.removalPending') }}</p>
+          <div class="ap-cache-row">
+            <label :for="'location-limit-' + workspace.id">{{ t('storage.locationLimit') }} (GiB)</label>
+            <Slider class="ap-cache-slider" :min="0" :max="locationSliderMax(workspace)" :step="1"
+              :disabled="disabled || workspace.free_bytes == null || workspace.status === 'offline'"
+              :aria-label="t('storage.locationLimit')"
+              :model-value="[Math.min(locationSliderMax(workspace), Number(locationLimit(workspace) || ((workspace.free_bytes ?? 0) / 1073741824)))]"
+              @update:model-value="values => values?.length && updateLocationLimit(workspace, String(values[0]))"
+              @value-commit="values => { updateLocationLimit(workspace, String(values[0])); saveLocationLimit(workspace); }" />
+            <NumberField :id="'location-limit-' + workspace.id" class="ap-cache-number"
+              :model-value="locationLimit(workspace) ? Number(locationLimit(workspace)) : undefined"
+              :min="0" :step="1" :allow-invalid="true" :focus-on-change="false" :disabled="disabled"
+              @update:model-value="value => updateLocationLimit(workspace, String(value))">
+              <NumberFieldDecrement class="ap-native-button" :aria-label="t('storage.decrement')" @click="saveLocationLimit(workspace)" />
+              <NumberFieldInput class="ap-native-input" :aria-label="t('storage.locationLimit')"
+                :placeholder="workspace.free_bytes == null ? '—' : (workspace.free_bytes / 1073741824).toFixed(2)"
+                @input="updateLocationLimit(workspace, ($event.target as HTMLInputElement).value)"
+                @blur="saveLocationLimit(workspace)" @keydown.enter.prevent="saveLocationLimit(workspace)" />
+              <NumberFieldIncrement class="ap-native-button" :aria-label="t('storage.increment')" @click="saveLocationLimit(workspace)" />
+            </NumberField>
+          </div>
         </li>
       </ul>
     </section>
@@ -432,6 +456,34 @@ function drop(event: DragEvent, target: Workspace) {
         <p>{{ t('storage.quotaBalance', {
           quota: formatBytes(volume.quota_bytes), remaining: formatBytes(volume.remaining_quota_bytes),
         }) }}</p>
+      </div>
+    </section>
+    <section class="ap-storage-group ap-cache-group">
+      <h3>{{ t('storage.cacheSettings') }}</h3>
+      <div>
+        <div class="ap-cache-row">
+          <div class="ap-cache-label">
+            <label :id="`${addId}-cache-label`" :for="`${addId}-cache`">{{ t('storage.limit') }}</label>
+            <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
+              <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon-sm"
+                icon="icon-[lucide--info]" :aria-label="t('storage.cacheLimitHelpTitle')"
+                :tooltip="t('storage.cacheLimitHelp')" />
+            </TooltipProvider>
+          </div>
+          <Slider class="ap-cache-slider" :model-value="cacheSliderValue" :min="1" :max="cacheSliderMax" :step="1"
+            :disabled="disabled" :aria-labelledby="`${addId}-cache-label`"
+            @update:model-value="values => values?.length && updateCacheLimit(values[0])"
+            @value-commit="commitCacheSlider" />
+          <NumberField :id="`${addId}-cache`" class="ap-cache-number" :model-value="cacheLimitValue"
+            :disabled="disabled" :step="1" :allow-invalid="true" :focus-on-change="false" @update:model-value="updateCacheLimit">
+            <NumberFieldDecrement class="ap-native-button" :aria-label="t('storage.decrement')" @click="saveCacheLimit" />
+            <NumberFieldInput class="ap-native-input" :aria-invalid="cacheLimitTouched && !cacheLimitValid"
+              @input="cacheLimit = ($event.target as HTMLInputElement).value"
+              @blur="saveCacheLimit" @keydown.enter.prevent="saveCacheLimit" />
+            <NumberFieldIncrement class="ap-native-button" :aria-label="t('storage.increment')" @click="saveCacheLimit" />
+          </NumberField>
+        </div>
+        <p v-if="cacheLimitTouched && !cacheLimitValid" role="alert">{{ t('storage.invalidCacheLimit') }}</p>
       </div>
     </section>
   </div>

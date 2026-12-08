@@ -91,7 +91,7 @@ class AstroPhotoAggregate(ScientificNode, io.ComfyNode):
         from comfy_api.latest import ComfyAPISync
         entries = [value for group in (files or {}, folders or {}) for _, value in
                    sorted(group.items(), key=lambda item: int(''.join(filter(str.isdigit, item[0]))))]
-        owner = result_scope(astrophoto_result_scope, "aggregate", cls.hidden.extra_pnginfo, cls.hidden.unique_id)
+        owner = result_scope(astrophoto_result_scope, cls.hidden.extra_pnginfo, cls.hidden.unique_id)
         directory, count = collect_files(
             cls.storage(), entries, owner, throw_exception_if_processing_interrupted,
             ComfyAPISync().execution.set_progress,
@@ -119,7 +119,7 @@ class AstroPhotoExtractFiles(ScientificNode, io.ComfyNode):
         from comfy.model_management import throw_exception_if_processing_interrupted
         from comfy_api.latest import ComfyAPISync
 
-        owner = result_scope(astrophoto_result_scope, "extract", cls.hidden.extra_pnginfo, cls.hidden.unique_id)
+        owner = result_scope(astrophoto_result_scope, cls.hidden.extra_pnginfo, cls.hidden.unique_id)
         directory, single_file = extract_files(
             cls.storage(), folder_path, selection, owner, throw_exception_if_processing_interrupted,
             ComfyAPISync().execution.set_progress,

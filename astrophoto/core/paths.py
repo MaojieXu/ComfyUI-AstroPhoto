@@ -5,23 +5,13 @@ import os
 import stat
 import sys
 import time
-from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
 
-from .errors import ConfigurationError, StorageError
+from .errors import StorageError
 
 
-def data_home(environ: Mapping[str, str] | None = None) -> Path:
-    values = os.environ if environ is None else environ
-    override = values.get("ASTROPHOTO_HOME")
-    if override is None:
-        return Path.home() / ".astrophoto"
-    if not override.strip() or "\0" in override:
-        raise ConfigurationError("ASTROPHOTO_HOME must be a nonempty absolute directory path")
-    path = Path(override)
-    if not path.is_absolute():
-        raise ConfigurationError("ASTROPHOTO_HOME must be an absolute directory path")
-    return path  # No exists(), mkdir(), scans or database creation.
+def data_home() -> Path:
+    return Path.home() / ".astrophoto"  # Fixed user root; no exists(), mkdir(), scans or database creation.
 
 
 def retry_windows_file_operation(operation, *, winerrors=(5, 32, 33)):

@@ -1,8 +1,6 @@
 """Regression coverage for storage review findings R-01 through R-05."""
 
-import shutil
 import time
-from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -10,10 +8,6 @@ import pytest
 from astrophoto.assets.imports.schemas import ImportSubmission
 from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
-from astrophoto.database.models import StorageOperation
-from astrophoto.storage import data_root
-from astrophoto.storage.data_root import DataRoots
-from astrophoto.storage.initializer import TRANSFER_MARKER
 from astrophoto.app import AstroPhotoRuntime
 
 
@@ -56,7 +50,7 @@ def test_workspace_status_propagates_corrupt_location_evidence(tmp_path, monkeyp
     monkeypatch.setattr(registry, "_evidence", fail_evidence)
     location = SimpleNamespace(id="workspace", root_path=str(tmp_path), enabled=True)
     with pytest.raises(StorageError) as error:
-        registry.check_status(location, probe_migration=False)
+        registry.check_status(location)
     assert error.value.code == "RECOVERY_REQUIRED"
 
 
@@ -94,7 +88,7 @@ def test_workspace_status_reports_unavailable_filesystem(tmp_path, monkeypatch):
         raise PermissionError("workspace unreadable")
     monkeypatch.setattr(registry, "_evidence", fail_evidence)
     location = SimpleNamespace(id="workspace", name="Workspace", root_path=str(tmp_path), enabled=True, revision=1)
-    assert registry.check_status(location, probe_migration=False)["status"] == "error"
+    assert registry.check_status(location)["status"] == "error"
 
 
 def test_workspace_startup_propagates_corrupt_identity_evidence(tmp_path, monkeypatch):
@@ -254,69 +248,6 @@ def test_volume_snapshot_skips_unavailable_volume(monkeypatch):
     assert service.snapshot([{"root_path": "workspace", "free_bytes": 1}]) == []
 
 
-@pytest.mark.parametrize("code", ["SOURCE_CHANGED", "COPY_VERIFY_FAILED", "INTERNAL_STORAGE_ERROR"])
-def test_discard_target_only_skips_verified_file_mismatch(tmp_path, monkeypatch, code):
-    from astrophoto.storage import migration
-
-    source, target = tmp_path / "source", tmp_path / "target"
-    source.mkdir()
-    target.mkdir()
-    (source / "file.fit").write_bytes(b"source")
-    (target / "file.fit").write_bytes(b"target")
-    operation = SimpleNamespace(phase="failed", plan={"source": str(source), "target": str(target),
-        "workspace_id": "workspace", "files": {"file.fit": [6, 0]}}, receipt={})
-    registry = SimpleNamespace(instance_id="instance", lease=lambda _workspace: nullcontext(),
-                               require=lambda _workspace: source)
-    runtime = SimpleNamespace(workspaces=registry, operations=SimpleNamespace(get=lambda *_args: operation),
-                              db=None, capacity=None)
-    service = migration.WorkspaceMigrationService(runtime)
-    monkeypatch.setattr(migration, "marker_matches", lambda *_args: True)
-    def fail(*_args):
-        raise StorageError(code)
-    monkeypatch.setattr(service, "_matches", fail)
-    if code == "INTERNAL_STORAGE_ERROR":
-        with pytest.raises(StorageError) as caught:
-            service.discard_target("operation")
-        assert caught.value.code == code
-    else:
-        assert service.discard_target("operation")["files"] == []
-    assert (target / "file.fit").exists()
-
-
-@pytest.mark.parametrize("requested", [5, 10])
-@pytest.mark.parametrize("code", ["OBJECT_CONFLICT", "MANAGED_PATH_TOO_LONG", "INSUFFICIENT_DISK_SPACE", "INTERNAL_STORAGE_ERROR"])
-def test_partial_preflight_only_turns_option_conflicts_into_reasons(monkeypatch, requested, code):
-    from astrophoto.storage import migration
-
-    service = migration.WorkspaceMigrationService(SimpleNamespace(workspaces=None, operations=None, db=None, capacity=None))
-    def fail(*_args):
-        raise StorageError(code)
-    monkeypatch.setattr(migration, "_check_target_keys", fail)
-    groups = [{"id": "one", "bytes": 10, "members": ["file.fit"]}]
-    if code == "INTERNAL_STORAGE_ERROR":
-        with pytest.raises(StorageError) as caught:
-            service._partial_options(None, None, groups, requested, [])
-        assert caught.value.code == code
-    else:
-        options, reason = service._partial_options(None, None, groups, requested, [])
-        assert options == [] and reason == code
-
-
-def test_partial_preflight_checks_next_group_after_path_too_long(monkeypatch):
-    from astrophoto.storage import migration
-
-    service = migration.WorkspaceMigrationService(SimpleNamespace(workspaces=None, operations=None, db=None, capacity=None))
-    def check(_target, members, *_args):
-        if list(members) == ["long.fit"]:
-            raise StorageError("MANAGED_PATH_TOO_LONG")
-    monkeypatch.setattr(migration, "_check_target_keys", check)
-    monkeypatch.setattr(service, "_check_capacity", lambda *_args: None)
-    groups = [{"id": "long", "bytes": 10, "members": ["long.fit"]},
-              {"id": "short", "bytes": 11, "members": ["short.fit"]}]
-    options, reason = service._partial_options(None, None, groups, 5, [])
-    assert options[0]["groups"] == ["short"] and reason is None
-
-
 def wait(service, operation_id, kind="import"):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -337,47 +268,6 @@ def copied_asset(service, tmp_path, name="a.fit"):
     assert wait(service, job)["phase"] == "completed"
     asset = next(row for row in service.assets.list()["assets"] if row["name"] == name)
     return asset["id"], service.assets.resolve_asset(asset["id"])
-
-
-def test_r01_cleanup_verifies_target_before_reporting_cleared(tmp_path, monkeypatch):
-    service = AstroPhotoRuntime.initialize(tmp_path / "data", {})
-    try:
-        workspace = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
-        asset, managed = copied_asset(service, tmp_path)
-        content = managed.read_bytes()
-        source_root = service.workspaces.require(workspace)
-        relative = managed.relative_to(source_root)
-        target = tmp_path / "target"
-        def interrupt_cleanup(*_args):
-            raise StorageError("RECOVERY_REQUIRED")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(service.migrations, "_complete", interrupt_cleanup)
-            operation = service.migrations.start({"workspace_id": workspace, "target_path": str(target),
-                                                  "idempotency_key": "r01"})
-            interrupted = wait(service, operation, "migration")
-            assert interrupted["phase"] == "committed" and interrupted["error"]["code"] == "RECOVERY_REQUIRED"
-
-        shutil.rmtree(source_root)
-        migrated = target / relative
-        migrated.unlink()
-        for damaged in (None, b"x" * len(content)):
-            if damaged is not None:
-                migrated.write_bytes(damaged)
-            service.operations.retry(operation, "migration")
-            result = wait(service, operation, "migration")
-            assert result["phase"] == "committed" and result["error"]["code"] == "SOURCE_CLEANUP_PENDING"
-            assert result["receipt"]["cleanup_remaining"] == [relative.as_posix()]
-            assert result["receipt"]["cleared"] == 0
-            assert service.workspaces.get(workspace).root_path == str(target)
-        migrated.write_bytes(content)
-        service.operations.retry(operation, "migration")
-        result = wait(service, operation, "migration")
-        assert result["phase"] == "completed" and result["error"] is None
-        assert result["receipt"]["cleared"] == 1 and result["receipt"]["cleanup_remaining"] == []
-        assert service.assets.resolve_asset(asset).read_bytes() == content and not source_root.exists()
-    finally:
-        service.close()
 
 
 def test_r02_validate_reports_registered_files_that_are_missing(tmp_path):
@@ -401,98 +291,3 @@ def test_r02_validate_reports_registered_files_that_are_missing(tmp_path):
         assert view["status"] == "online" and view["missing_count"] == 0 and view["missing"] == []
     finally:
         service.close()
-
-
-def test_r05_remove_blocks_the_target_of_an_active_migration(tmp_path):
-    service = AstroPhotoRuntime.initialize(tmp_path / "data", {})
-    try:
-        source = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
-        target = service.workspaces.register(str(tmp_path / "target"), "Target")
-        with service.db.session() as session:
-            session.add(StorageOperation(id="active-migration", kind="migration", key="synthetic", phase="copying",
-                                         request={}, plan={"workspace_id": source, "target_workspace_id": target["id"]},
-                                         receipt={}))
-        with pytest.raises(StorageError, match="STORAGE_BUSY"):
-            service.workspaces.remove(target["id"], target["revision"])
-    finally:
-        service.close()
-
-
-def test_r04_data_root_preflight_reports_missing_registered_files(tmp_path):
-    source, target = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(source)
-    service = roots.open(source, lambda path: AstroPhotoRuntime.initialize(path, {}))
-    try:
-        asset, managed = copied_asset(service, tmp_path)
-        workspace = load_storage_settings(service.root)["workspace"]["default_workspace_id"]
-        workspace_root = service.workspaces.require(workspace)
-    finally:
-        service.close()
-    managed.unlink()
-    expected = {"workspace_id": workspace, "path": str(workspace_root), "missing_count": 1,
-                "missing": [{"asset_id": asset, "relative_key": managed.relative_to(workspace_root).as_posix()}]}
-    before = roots.catalog.read_bytes()
-    for action in (roots.plan, roots.move):
-        with pytest.raises(StorageError) as error:
-            action(source, target)
-        assert error.value.code == "WORKSPACE_FILES_MISSING" and error.value.details == expected
-        assert not target.exists() and roots.catalog.read_bytes() == before
-
-
-def test_r03_offline_move_crash_before_catalog_update_stays_recoverable(tmp_path, monkeypatch):
-    source, target = tmp_path / "old", tmp_path / "new"
-    roots = DataRoots(source)
-    def factory(path):
-        return AstroPhotoRuntime.initialize(path, {})
-
-    service = roots.open(source, factory)
-    try:
-        asset, managed = copied_asset(service, tmp_path)
-        relative = managed.relative_to(source)
-        content = managed.read_bytes()
-    finally:
-        service.close()
-    before = roots.catalog.read_bytes()
-    write = data_root.write_json_atomically
-
-    def interrupt_switch(path, value, **options):
-        if path == roots.catalog:
-            assert (source / TRANSFER_MARKER).is_file() and (target / relative).read_bytes() == content
-            raise OSError("interrupted before catalog replace")
-        write(path, value, **options)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(data_root, "write_json_atomically", interrupt_switch)
-        with pytest.raises(StorageError) as failed_move:
-            roots.move(source, target)
-        assert failed_move.value.code == "RECOVERY_REQUIRED"
-        assert failed_move.value.details == {"source": str(source), "target": str(target), "activated": None}
-    assert roots.catalog.read_bytes() == before
-    with pytest.raises(StorageError, match="does not match its active instance"):
-        DataRoots(target).open(target, factory)
-    recovered = roots.open(source, factory)
-    try:
-        assert recovered.root == source and recovered.assets.resolve_asset(asset) == managed
-        assert not (source / TRANSFER_MARKER).exists() and managed.read_bytes() == content
-    finally:
-        recovered.close()
-
-    target = tmp_path / "rolled-back"
-    roots.move(source, target)
-
-    def interrupt_rollback(path):
-        assert path == source and (source / TRANSFER_MARKER).is_file()
-        raise OSError("interrupted after rollback catalog replace")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(roots, "_clear_active_transfer_marker", interrupt_rollback)
-        with pytest.raises(StorageError) as failed_rollback:
-            roots.rollback(target)
-        assert failed_rollback.value.code == "RECOVERY_REQUIRED"
-        assert failed_rollback.value.details == {"active": str(source), "rolled_back": True}
-    restored = roots.open(target, factory)
-    try:
-        assert restored.root == source and restored.data_root_receipt["rolled_back"]
-        assert restored.assets.resolve_asset(asset).read_bytes() == content and (target / TRANSFER_MARKER).is_file()
-    finally:
-        restored.close()

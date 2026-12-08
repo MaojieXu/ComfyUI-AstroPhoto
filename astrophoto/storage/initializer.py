@@ -2,7 +2,7 @@
 
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
 from filelock import FileLock
@@ -10,6 +10,7 @@ from filelock import FileLock
 from ..core.config import read_json, write_json_atomically
 from ..core.errors import StorageError
 from .config import load_storage_settings
+from .layout import DEFAULT_LAYOUT
 from .paths import checked_path
 
 WORKSPACE_MARKER = ".astrophoto-workspace.json"
@@ -18,6 +19,7 @@ TRANSFER_MARKER = "runtime/root-transfer.json"
 DATABASE_FILE = Path("database/assets.db")
 DATABASE_RECOVERY_GUARD = Path("database/.assets-recovery.json")
 DEFAULT_CACHE = Path("runtime/cache")
+DEFAULT_CACHE_LIMIT_GIB = 200
 INITIAL_MARKERS = {WORKSPACE_MARKER, CACHE_MARKER}
 _MCP_LOG_ARTIFACT = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active(?:\.lock)?)?")
 
@@ -55,7 +57,8 @@ def acquire_bootstrap_lock(root: Path) -> FileLock:
 
 
 def check_data_root(root: Path) -> None:
-    known = {"config", "database", "storage", "runtime"}
+    known = {directory.relative_path.parts[0] for component in DEFAULT_LAYOUT.components
+             for directory in component.directories}
     if root.exists() and (unknown := sorted(child.name for child in root.iterdir() if child.name not in known)):
         raise StorageError("TARGET_NOT_EMPTY", details={"path": str(root), "entries": unknown[:100]})
 
@@ -97,34 +100,16 @@ def is_initial_mcp_logs(directory: Path) -> bool:
     return True
 
 
-def _ensure_directories(paths: tuple[Path, ...]) -> None:
-    missing = [path for path in paths if not storage_directory_exists(path)]
-    for path in missing:
-        try:
-            path.mkdir()
-        except FileExistsError as exc:
-            if not storage_directory_exists(path):
-                raise StorageError(
-                    "STORAGE_INITIALIZATION_FAILED",
-                    "Storage directory disappeared after concurrent creation",
-                    details={"path": str(path)},
-                ) from exc
-    for path in paths:
-        if not storage_directory_exists(path):
-            raise StorageError("INVALID_STORAGE_PATH", "Storage directory is missing", details={"path": str(path)})
-
-
 def ensure_top_level_directories(root: Path) -> None:
-    """Complete the top-level layout of a configured Data Root during host startup."""
-    _ensure_directories(tuple(root / name for name in ("database", "storage", "runtime")))
+    """Complete structural directories without recreating an offline workspace."""
+    DEFAULT_LAYOUT.prepare(root, preserve_missing=frozenset({PurePosixPath("storage")}))
 
 
 def ensure_data_root(root: Path) -> Path:
     root = checked_path(root)
     check_data_root(root)
     root.mkdir(parents=True, exist_ok=True)
-    _ensure_directories(tuple(root / name for name in ("config", "database", "storage", "runtime")))
-    _ensure_directories((root / "runtime/locks",))
+    DEFAULT_LAYOUT.prepare(root)
     return root
 
 
@@ -176,7 +161,7 @@ def load_or_create_settings(root: Path, manifest: dict) -> dict:
     settings = {
         "schema_version": 1, "revision": 0,
         "workspace": {"default_workspace_id": manifest["initial_workspace_id"], "write_policy": "default"},
-        "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": 20},
+        "cache": {"path": str(root / DEFAULT_CACHE), "max_size_gb": DEFAULT_CACHE_LIMIT_GIB},
     }
     write_json_atomically(path, settings)
     return settings

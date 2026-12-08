@@ -84,7 +84,7 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "astrophoto/database/library_models.py", "astrophoto/database/equipment_models.py",
                     "astrophoto/equipment/snapshots.py",
                     "astrophoto/storage/runtime.py",
-                    "astrophoto/storage/migration.py",
+                    "astrophoto/assets/library/workspace_delete.py",
                     "astrophoto/assets/fits.py", "astrophoto/assets/library/fits_routes.py",
                     "astrophoto/workflow/preview/routes.py", "astrophoto/host/bundles.py",
                     "nodes/scientific.py", "extension/__init__.py", "extension/siril/__init__.py",

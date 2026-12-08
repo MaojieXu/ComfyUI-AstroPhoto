@@ -415,6 +415,7 @@ def formal_run(runtime, software, image_path: str, values, checkpoint, event, *,
         reservation = resources.enter_context(runtime.capacity.reserve(root, source.scratch_bytes, managed=estimate))
         key = f"outputs/{run_id}"
         folder = paths.safe_join_workspace(root, key)
+        folder.parent.mkdir(exist_ok=True)
         folder.mkdir()
         receipt = {"run_id": run_id, "producer": command.producer, "instance_id": runtime.workspaces.instance_id,
                    "source": {"asset_id": source_id, **asdict(source)}, "parameters": params, "siril_version": VERSION,
@@ -499,7 +500,10 @@ def recover_runs(runtime):
         try:
             with runtime.workspaces.lease(row.id):
                 root = runtime.workspaces.require(row.id)
-                for folder in paths.safe_join_workspace(root, "outputs").iterdir():
+                output_root = paths.safe_join_workspace(root, "outputs")
+                if not output_root.is_dir():
+                    continue
+                for folder in output_root.iterdir():
                     try:
                         if str(UUID(folder.name)) != folder.name:
                             continue

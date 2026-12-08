@@ -171,7 +171,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = generate_psf(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "makepsf"), throw_exception_if_processing_interrupted, **values)
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted, **values)
             return cls.path_output(result)
 
     return GeneratePSFNode

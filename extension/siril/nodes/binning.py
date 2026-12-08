@@ -50,7 +50,7 @@ def load_node():
                 or method not in {"Average", "Sum"}
             ):
                 raise StorageError("INVALID_SIRIL_ARGUMENTS")
-            owner = cls.result_scope(astrophoto_result_scope, "binxy")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result = edit_single_frame(

@@ -66,7 +66,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 x, y = measure_center(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "cdg"), throw_exception_if_processing_interrupted)
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted)
             return io.NodeOutput(x, y)
 
     return CenterOfGravityNode

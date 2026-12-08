@@ -154,7 +154,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result, report = deconvolve(storage, cls.runtime.processing_bundle.software, image_path, folder_path, psf_path,
-                    cls.result_scope(astrophoto_result_scope, "rl"), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     iterations=iterations, method=method, step=step, regularization=regularization, alpha=alpha, stop_enabled=stop_enabled, stop=stop)
             return cls.path_output(None, result, ui={"astrophoto_batch": [report]}) if folder_path else cls.path_output(result, None)
 

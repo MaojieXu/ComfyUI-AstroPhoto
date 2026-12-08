@@ -100,7 +100,7 @@ test.each([
   { phase: 'copying', receipt: { processed: 0.5 } },
   { phase: 'copying', receipt: { errors: [{ entry: 1.5, code: 'SOURCE_CHANGED' }] } },
 ])('task list rejects unsupported phases and fractional counters', async value => {
-  app.api.fetchApi.mockResolvedValue(response({ operations: [{ operation_id: 'job', kind: 'migration',
+  app.api.fetchApi.mockResolvedValue(response({ operations: [{ operation_id: 'job', kind: 'import',
     error: null, ...value }] }));
   await expect(fetchOperations(new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
 });
@@ -112,10 +112,9 @@ test('storage page does not offer an import mode', async () => {
   await expect.element(page.getByRole('radio', { name: /Index original files|Copy to storage/ })).not.toBeInTheDocument();
 });
 
-test('03-A the storage page shows only workspace registration and existing quotas are read-only', async () => {
+test('03-A the storage page registers workspaces while keeping the data root fixed', async () => {
   const snapshot = storageSnapshot();
-  snapshot.data_root_receipt = { source: 'C:/old', target: 'C:/fixture', copy_bytes: 12 };
-  snapshot.operations = [{ operation_id: 'job', kind: 'migration', phase: 'copying' }];
+  snapshot.operations = [{ operation_id: 'job', kind: 'import', phase: 'importing' }];
   snapshot.volumes = [{
     id: 'configured-volume', workspace_ids: [workspace.id], quota_bytes: 1000000000, used_bytes: 0,
     reserved_bytes: 0, remaining_quota_bytes: 1000000000, free_bytes: 2000000000, available_bytes: 1000000000,
@@ -139,9 +138,12 @@ test('03-A the storage page shows only workspace registration and existing quota
   await expect.element(rows.nth(0).getByText(workspace.root_path, { exact: true })).not.toBeInTheDocument();
   await rows.nth(0).getByLabelText(/Actions for/).click();
   await expect.element(page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true })).toBeDisabled();
-  await expect.element(page.getByRole('dialog').getByText(workspace.root_path, { exact: true })).toBeVisible();
+  await expect.element(page.getByRole('dialog').getByRole('textbox', { name: 'Location name' })).not.toBeInTheDocument();
   await page.getByRole('heading', { name: 'Storage locations' }).click();
-  await expect.element(page.getByRole('dialog').getByText(workspace.root_path, { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+  await userEvent.hover(rows.nth(0).getByRole('button', { name: 'Local absolute path' }));
+  await expect.element(page.getByTestId('tooltip-text')).toHaveTextContent(workspace.root_path);
+  await userEvent.unhover(rows.nth(0).getByRole('button', { name: 'Local absolute path' }));
   for (const name of ['Z archive', 'A archive']) {
     await add.click();
     await page.getByRole('textbox', { name: 'Location name' }).fill(` ${name} `);
@@ -156,92 +158,83 @@ test('03-A the storage page shows only workspace registration and existing quota
 
   await expect.element(page.getByRole('heading', { name: 'Shared volume quota' })).toBeVisible();
   await expect.element(page.getByRole('button', { name: /Move AstroPhoto data|Edit quota|Migrate workspace|Clear cache/ })).not.toBeInTheDocument();
-  await expect.element(page.getByRole('heading', { name: 'Cache', exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole('heading', { name: 'Cache settings' })).toBeVisible();
+  await expect.element(page.getByRole('spinbutton', { name: 'Limit (GiB)' })).toBeVisible();
   await expect.element(page.getByText(/clears AstroPhoto Cache on exit/)).not.toBeInTheDocument();
-  await expect.element(page.getByText('C:/old', { exact: false })).toBeVisible();
+  await expect.element(page.getByText('C:/fixture', { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText('C:/old', { exact: false })).not.toBeInTheDocument();
   await expect.element(page.getByRole('region', { name: 'Storage operation' })).not.toBeInTheDocument();
 });
 
-test('removing the preferred location requires an explicit target and confirmation', async () => {
+test('changing the cache limit saves only the quota and current settings revision', async () => {
   const snapshot = storageSnapshot();
-  snapshot.workspaces.push(
-    { ...workspace, id: 'archive', name: 'Archive', root_path: 'D:/archive', is_default: false },
-    { ...workspace, id: 'offline', name: 'Offline', status: 'offline', is_default: false },
-  );
-  const remove = vi.fn();
+  const requests: unknown[] = [];
   app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
-    if (path === api + '/storage') return response(snapshot);
-    expect(path).toBe(api + '/storage/locations/workspace');
-    expect(init.method).toBe('DELETE');
-    remove(JSON.parse(String(init.body)));
-    if (remove.mock.calls.length === 1) return response({ error: { code: 'INSUFFICIENT_DISK_SPACE' } }, 409);
-    snapshot.workspaces.shift();
-    return response({ request_id: 'removed' });
+    if (path === `${api}/storage`) return response(snapshot);
+    expect(path).toBe(`${api}/storage/settings`);
+    expect(init.method).toBe('PATCH');
+    const input = JSON.parse(String(init.body));
+    requests.push(input);
+    snapshot.cache.max_size_gb = input.cache.max_size_gb;
+    snapshot.settings_revision += 1;
+    return response({ request_id: 'cache-limit' });
   });
+
   mountStorage();
-  const row = page.getByRole('listitem').nth(0);
-  await row.getByLabelText(/Actions for/).click();
-  const action = page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true });
-  await action.click();
-  const dialog = page.getByRole('dialog', { name: 'Remove storage location' });
-  const confirm = dialog.getByRole('button', { name: 'Move and remove' });
-  const picker = dialog.getByRole('combobox', { name: 'Move files to' });
-  await expect.element(confirm).toBeDisabled();
-  await picker.click();
-  await expect.element(page.getByRole('option', { name: 'Choose a storage location' })).toHaveAttribute('data-disabled');
-  await expect.element(page.getByRole('option', { name: 'Offline' })).not.toBeInTheDocument();
-  await page.getByRole('option', { name: 'Archive · D:/archive' }).click();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  expect(remove).not.toHaveBeenCalled();
-  await row.getByLabelText(/Actions for/).click();
-  await action.click();
-  await expect.element(confirm).toBeDisabled();
-  await picker.click();
-  await page.getByRole('option', { name: 'Archive · D:/archive' }).click();
-  await confirm.click();
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('INSUFFICIENT_DISK_SPACE');
-  await expect.element(row.getByText('Local', { exact: true })).toBeVisible();
-  await row.getByLabelText(/Actions for/).click();
-  await action.click();
-  await picker.click();
-  await page.getByRole('option', { name: 'Archive · D:/archive' }).click();
-  await confirm.click();
-  await expect.element(row.getByText('Archive', { exact: true })).toBeVisible();
-  expect(remove.mock.calls).toEqual(Array(2).fill([{ expected_revision: 0, target_workspace_id: 'archive' }]));
-  await row.getByLabelText(/Actions for/).click();
-  await action.click();
-  await expect.element(dialog.getByText('Bring another storage location online to move these files.', { exact: true })).toBeVisible();
-  await expect.element(confirm).toBeDisabled();
+  const field = page.getByRole('spinbutton', { name: 'Limit (GiB)' });
+  await expect.element(page.getByRole('button', { name: 'Save cache limit' })).not.toBeInTheDocument();
+  await expect.element(field).toHaveValue('20');
+  await field.fill('0');
+  await field.element().blur();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('Enter a value greater than 0 and no more than 100000.');
+  expect(requests).toEqual([]);
+  await field.fill('8');
+  await userEvent.keyboard('{Enter}');
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests).toEqual([{ expected_revision: 1, cache: { max_size_gb: 8 } }]);
+  await expect.element(field).toHaveValue('8');
+  await field.fill('9');
+  await field.element().blur();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).toEqual({ expected_revision: 2, cache: { max_size_gb: 9 } });
+  await page.getByRole('group').last().getByRole('button', { name: 'Increase limit' }).click();
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests[2]).toEqual({ expected_revision: 3, cache: { max_size_gb: 10 } });
 });
 
-test('a refreshed removal resumes only against its recorded destination', async () => {
+test.each([false, true])('confirms location removal and distinguishes offline files (%s)', async offline => {
   const snapshot = storageSnapshot();
-  snapshot.workspaces[0] = { ...workspace, removal_target_id: 'target', status: 'migrating' };
-  snapshot.workspaces.push(
-    { ...workspace, id: 'target', name: 'Destination', is_default: false, status: 'migrating' },
-    { ...workspace, id: 'other', name: 'Alternate', is_default: false },
-  );
-  const writes = vi.fn();
+  snapshot.workspaces.push({ ...workspace, id: 'archive', name: 'Archive', is_default: false });
+  const removal = vi.fn();
   app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === api + '/storage') return response(snapshot);
-    writes(path, init.method, JSON.parse(String(init.body)));
+    if (path.endsWith('/removal-impact')) return response({
+      path: 'D:/photos', offline, files: ['objects/a.fit'], projects: ['Project / A'],
+      calibrations: [], impact_revision: 'approval', request_id: 'preview',
+    });
+    expect(path).toBe(api + '/storage/locations/workspace');
+    expect(init.method).toBe('DELETE');
+    removal(JSON.parse(String(init.body)));
     snapshot.workspaces.shift();
-    return response({ request_id: 'resumed' });
+    return response({ removed: true, request_id: 'removed' });
   });
   mountStorage();
-  const row = page.getByRole('listitem').nth(0);
-  await row.getByLabelText(/Actions for/).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Resume removal' }).click();
+  const row = page.getByRole('listitem').first();
   const dialog = page.getByRole('dialog', { name: 'Remove storage location' });
-  const picker = dialog.getByRole('combobox');
-  await expect.element(picker).toBeDisabled();
-  await expect.element(picker).toHaveTextContent('Destination · C:/fixture/workspace');
-  expect(writes).not.toHaveBeenCalled();
-  await dialog.getByRole('button', { name: 'Resume removal' }).click();
-  await expect.element(row.getByText('Destination', { exact: true })).toBeVisible();
-  expect(writes).toHaveBeenCalledExactlyOnceWith(api + '/storage/locations/workspace', 'DELETE', {
-    expected_revision: 0, target_workspace_id: 'target',
-  });
+  async function open() {
+    await row.getByLabelText(/Actions for/).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect.element(dialog.getByText('D:/photos', { exact: true })).toBeVisible();
+  }
+  await open();
+  await expect.element(dialog.getByText(offline ? /Files will remain/ : /Other files will be kept/)).toBeVisible();
+  await expect.element(dialog.getByRole('combobox')).not.toBeInTheDocument();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(removal).not.toHaveBeenCalled();
+  await open();
+  await dialog.getByRole('button', { name: 'Confirm deletion' }).click();
+  await expect.element(row.getByText('Archive', { exact: true })).toBeVisible();
+  expect(removal.mock.calls).toEqual([[{ expected_revision: 0, impact_revision: 'approval' }]]);
 });
 
 test('folder browser fills the storage location path and can cancel', async () => {
@@ -275,6 +268,40 @@ test('folder browser fills the storage location path and can cancel', async () =
   await page.getByRole('button', { name: 'Choose folder' }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect.element(input).toHaveValue('C:/Images');
+});
+
+test('folder browser creates and selects a new empty folder', async () => {
+  let created = false;
+  app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === `${api}/storage`) return response(storageSnapshot());
+    if (path === `${api}/storage/native-picker`) return response({ status: 'unavailable', path: null });
+    if (path === `${api}/storage/directories` && init?.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({ parent: 'C:/', name: 'New folder' });
+      created = true;
+      return response({ path: 'C:/New folder', request_id: 'created' }, 201);
+    }
+    if (path === `${api}/storage/directories`) return response({
+      path: null, parent: null, directories: [{ name: 'Drive C', path: 'C:/' }],
+    });
+    if (path === `${api}/storage/directories?path=C%3A%2F`) return response({
+      path: 'C:/', parent: null, directories: [],
+    });
+    if (path === `${api}/storage/directories?path=C%3A%2FNew+folder`) return response({
+      path: 'C:/New folder', parent: 'C:/', directories: [],
+    });
+    throw new Error('Unexpected request ' + path);
+  });
+  mountStorage();
+  await page.getByRole('button', { name: 'Add storage location' }).click();
+  await page.getByRole('button', { name: 'Choose folder' }).click();
+  await page.getByRole('button', { name: 'Drive C' }).click();
+  await page.getByRole('button', { name: 'New folder' }).click();
+  await page.getByRole('textbox', { name: 'Folder name' }).fill('New folder');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect.poll(() => created).toBe(true);
+  await expect.element(page.getByText('C:/New folder', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Select this folder' }).click();
+  await expect.element(page.getByRole('textbox', { name: 'Local absolute path' })).toHaveValue('C:/New folder');
 });
 
 test('storage location order is saved through the policy API', async () => {
@@ -365,96 +392,75 @@ test('canvas layout settings apply and reject older or malformed responses', asy
   await expect(getPreviewSettings()).rejects.toMatchObject({ code: 'schema' });
 });
 
-test('location panel saves name and limit, and cancel discards changes', async () => {
+test('location limit saves from the row and the menu only offers removal', async () => {
   const snapshot = storageSnapshot();
-  const writes: string[] = [];
+  const writes: unknown[] = [];
   app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === `${api}/storage`) return response(snapshot);
-    writes.push(path);
+    expect(path).toBe(`${api}/storage/location-policy`);
+    expect(init.method).toBe('PUT');
     const body = JSON.parse(String(init.body));
-    if (path.endsWith('/location-policy')) {
-      expect(body.quotas.workspace).toBe(2 * 1073741824);
-      snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: body.quotas.workspace };
-      snapshot.settings_revision++;
-    } else {
-      expect(body.name).toBe('Renamed');
-      snapshot.workspaces[0] = { ...snapshot.workspaces[0], name: body.name };
-    }
+    writes.push(body);
+    snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: body.quotas.workspace };
+    snapshot.settings_revision++;
     return response({ request_id: 'saved' });
   });
   mountStorage();
   const row = page.getByRole('listitem').nth(0);
   await row.getByLabelText(/Actions for/).click();
-  await expect.element(page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Location name' }).fill('discarded');
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await row.getByLabelText(/Actions for/).click();
-  await expect.element(page.getByRole('dialog').getByRole('textbox', { name: 'Location name' })).toHaveValue('Local');
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Location name' }).fill('outside');
+  const panel = page.getByRole('dialog', { name: 'Actions for Local' });
+  await expect.element(panel.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+  await expect.element(panel.getByRole('textbox')).not.toBeInTheDocument();
+  await expect.element(panel.getByRole('button', { name: 'Save', exact: true })).not.toBeInTheDocument();
   await page.getByRole('heading', { name: 'Storage locations' }).click();
   expect(writes).toEqual([]);
-  await row.getByLabelText(/Actions for/).click();
-  await expect.element(page.getByRole('dialog').getByRole('textbox', { name: 'Location name' })).toHaveValue('Local');
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Location name' }).fill('Renamed');
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Capacity limit (GiB)' }).fill('2');
-  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.element(page.getByText('Renamed', { exact: true })).toBeVisible();
-  expect(writes).toEqual([`${api}/storage/location-policy`, `${api}/storage/locations/workspace`]);
+  const limit = row.getByRole('spinbutton', { name: 'Capacity limit' });
+  await limit.fill('2');
+  await limit.element().blur();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes).toEqual([{ expected_revision: 1, order: ['workspace'], quotas: { workspace: 2 * 1073741824 } }]);
+  await expect.element(row.getByText('Local', { exact: true })).toBeVisible();
 });
 
-test('location editor stays open during save and restores focus after cancellation', async () => {
+test('location menu restores focus after Escape', async () => {
   const snapshot = storageSnapshot();
-  let finish!: (value: Response) => void;
-  app.api.fetchApi.mockImplementation(async (path: string) => path === `${api}/storage`
-    ? response(snapshot) : new Promise<Response>(resolve => { finish = resolve; }));
+  app.api.fetchApi.mockResolvedValue(response(snapshot));
   const view = mountStorage();
   const trigger = page.getByRole('button', { name: 'Actions for Local' });
   await trigger.click();
   const panel = page.getByRole('dialog');
-  await panel.getByRole('textbox', { name: 'Location name' }).fill('New name');
-  await panel.getByRole('button', { name: 'Save', exact: true }).click();
   await userEvent.keyboard('{Escape}');
-  await expect.element(panel).toBeVisible();
-  await page.getByRole('heading', { name: 'Storage locations' }).click();
-  await expect.element(panel).toBeVisible();
-  finish(response({ request_id: 'saved' }));
   await expect.element(panel).not.toBeInTheDocument();
-  await trigger.click();
-  await userEvent.keyboard('{Escape}');
   await expect.element(trigger).toHaveFocus();
   view.unmount();
 });
 
-test('location panel reports a partially saved limit and retries only the name', async () => {
+test('location limit reports an error and can be retried', async () => {
   const snapshot = storageSnapshot();
-  const calls: string[] = [];
-  let nameAttempts = 0;
+  let attempts = 0;
   app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
     if (path === `${api}/storage`) return response(snapshot);
-    calls.push(path);
-    if (path.endsWith('/location-policy')) {
-      snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: 1073741824 };
-      snapshot.settings_revision++;
-    } else if (++nameAttempts === 1) {
-      return response({ error: { code: 'TEMPORARY_FAILURE' } }, 500);
-    } else {
-      snapshot.workspaces[0] = { ...snapshot.workspaces[0], name: JSON.parse(String(init.body)).name };
-    }
+    expect(path).toBe(`${api}/storage/location-policy`);
+    if (++attempts === 1) return response({ error: { code: 'TEMPORARY_FAILURE' } }, 500);
+    const body = JSON.parse(String(init.body));
+    snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: body.quotas.workspace };
+    snapshot.settings_revision++;
     return response({ request_id: 'saved' });
   });
   mountStorage();
   const row = page.getByRole('listitem').nth(0);
-  await row.getByLabelText(/Actions for/).click();
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Location name' }).fill('Renamed');
-  await page.getByRole('dialog').getByRole('textbox', { name: 'Capacity limit (GiB)' }).fill('1');
-  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.element(page.getByRole('dialog').getByText('The limit was saved but the name was not; retry or close to review.')).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.element(page.getByText('Renamed', { exact: true })).toBeVisible();
-  expect(calls).toEqual([`${api}/storage/location-policy`, `${api}/storage/locations/workspace`, `${api}/storage/locations/workspace`]);
+  const limit = row.getByRole('spinbutton', { name: 'Capacity limit' });
+  await limit.fill('1');
+  await limit.element().blur();
+  await expect.poll(() => attempts).toBe(1);
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('TEMPORARY_FAILURE');
+  await limit.fill('1');
+  await limit.element().blur();
+  await expect.poll(() => attempts).toBe(2);
+  await expect.element(row.getByText(/1 GiB/)).toBeVisible();
 });
 
-test('location panel displays the current capacity reference and help, not used space', async () => {
+test('unconfigured location limit shows free disk space as a placeholder', async () => {
   const snapshot = storageSnapshot();
   const gib = 1073741824;
   snapshot.workspaces[0] = { ...workspace, free_bytes: 60 * gib, used_bytes: 5 * gib, reserved_bytes: gib };
@@ -464,13 +470,37 @@ test('location panel displays the current capacity reference and help, not used 
   app.api.fetchApi.mockImplementation(async () => response(snapshot));
   mountStorage();
   const row = page.getByRole('listitem').nth(0);
-  await row.getByLabelText(/Actions for/).click();
-  await expect.element(page.getByRole('dialog').getByText('Current limit reference: 34.00 GiB')).toBeVisible();
-  await expect.element(page.getByRole('dialog').getByText(/Location used:/)).not.toBeInTheDocument();
-  const help = page.getByRole('dialog').getByRole('button', { name: 'About capacity limit' });
-  await userEvent.hover(help);
-  await expect.element(page.getByTestId('tooltip-text')).toBeVisible();
-  expect(page.getByTestId('tooltip-text').element().textContent).toContain('availability can change');
-  await userEvent.unhover(help);
-  await expect.element(page.getByTestId('tooltip-text')).not.toBeInTheDocument();
+  const limit = row.getByRole('spinbutton', { name: 'Capacity limit' });
+  await expect.element(limit).toHaveAttribute('placeholder', '60.00');
+  await expect.element(limit).toHaveValue('');
+  await expect.element(row.getByRole('slider')).toHaveAttribute('aria-valuenow', '60');
+  expect(app.api.fetchApi.mock.calls.filter(([path]) => path === `${api}/storage/location-policy`)).toHaveLength(0);
+});
+
+test('location slider commits a limit without changing other locations', async () => {
+  const snapshot = storageSnapshot();
+  const gib = 1073741824;
+  snapshot.workspaces[0] = { ...workspace, free_bytes: 60 * gib, used_bytes: 5 * gib, reserved_bytes: gib };
+  snapshot.workspaces.push({ ...workspace, id: 'second', name: 'Second', is_default: false, quota_bytes: 9 * gib });
+  const writes: unknown[] = [];
+  app.api.fetchApi.mockImplementation(async (path: string, init: RequestInit) => {
+    if (path === `${api}/storage`) return response(snapshot);
+    expect(path).toBe(`${api}/storage/location-policy`);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    snapshot.workspaces[0] = { ...snapshot.workspaces[0], quota_bytes: body.quotas.workspace };
+    snapshot.settings_revision++;
+    return response({ request_id: 'slider' });
+  });
+  const view = mountStorage();
+  const row = page.getByRole('listitem').first();
+  const slider = row.getByRole('slider');
+  await expect.element(slider).toHaveAttribute('aria-valuemax', '66');
+  (slider.element() as HTMLElement).focus();
+  await userEvent.keyboard('{End}');
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes).toEqual([{ expected_revision: 1, order: ['workspace', 'second'],
+    quotas: { workspace: 66 * gib, second: 9 * gib } }]);
+  await expect.element(row.getByRole('spinbutton', { name: 'Capacity limit' })).toHaveValue('66');
+  view.unmount();
 });

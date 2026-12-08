@@ -968,8 +968,9 @@ def test_paused_failure_releases_location_and_preserves_cancelled_errors(host, t
     assert receipt["phase"] == "paused"
     assert receipt["receipt"]["errors"] == [{"entry": 1, "code": "SOURCE_CHANGED"}]
     previous = storage.workspaces.get(entry["workspace_id"])
-    target = storage.workspaces.register(str(tmp_path / "other"), "Other")
-    assert storage.migrations.remove_location(previous.id, previous.revision, target["id"]) == {"removed": True}
+    storage.workspaces.register(str(tmp_path / "other"), "Other")
+    impact = storage.workspace_removal_impact(previous.id, previous.revision)
+    assert storage.remove_workspace(previous.id, previous.revision, impact["impact_revision"]) == {"removed": True}
     with pytest.raises(StorageError, match="DIRECT_IMPORT_REPLAN_REQUIRED"):
         service.put(job["id"], entry["id"], 3, BytesIO(b"abc").read)
     service.cancel(job["id"])

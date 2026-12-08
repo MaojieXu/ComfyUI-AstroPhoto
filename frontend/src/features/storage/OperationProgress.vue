@@ -6,9 +6,7 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { ApiError, displayError } from '../../api/client';
 import { fetchReceipt, isPartialReceipt, mutate, operationPath, type Operation, type Receipt } from '../../api/storage';
-import { app } from '../../host/comfy';
 import StorageError from './StorageError.vue';
-import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 
 const props = defineProps<{ job: Operation; onTerminal: () => void; onRetryRemaining?: (operationId: string) => void }>();
@@ -71,23 +69,6 @@ function retryRemaining() {
   });
 }
 
-function discardTarget() {
-  const path = operationPath(props.job) + '/discard-target';
-  void run(async signal => {
-    const preview = await mutate(path, {}, signal);
-    if (!Array.isArray(preview.files) || !preview.files.every(file => typeof file === 'string')) {
-      throw new ApiError('schema');
-    }
-    const confirmed = await app.extensionManager.dialog.confirm({
-      key: 'astrophoto.discard-migration-target', type: 'delete',
-      title: t('storage.discardTarget'), message: t('storage.discardTargetHelp'),
-      itemList: preview.files.slice(0, 50),
-    });
-    if (signal.aborted || confirmed !== true) return;
-    await mutate(path, { confirm: true }, signal);
-    if (!signal.aborted) restart.value++;
-  });
-}
 </script>
 
 <template>
@@ -107,13 +88,6 @@ function discardTarget() {
           {{ t('storage.' + field) }} {{ totals[field] }}
         </p>
       </template>
-      <p v-if="typeof totals?.completed_bytes === 'number'">{{ t('storage.movedBytes') }} {{ formatBytes(totals.completed_bytes) }}</p>
-      <p v-if="typeof totals?.target_path === 'string'" class="ap-storage-path">
-        {{ t('storage.migrationTarget') }} {{ totals.target_path }}
-      </p>
-      <p v-if="Array.isArray(totals?.cleanup_remaining) && totals.cleanup_remaining.length">
-        {{ t('storage.cleanupCount') }} {{ totals.cleanup_remaining.length }}
-      </p>
     </div>
     <StorageError v-if="reportedError" :code="reportedError" :notify="!!code || !!error" />
     <template v-if="Array.isArray(totals?.errors)">
@@ -128,7 +102,5 @@ function discardTarget() {
       type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="retryRemaining">
       {{ t('assetLibrary.retryRemaining', { count: retryable }) }}
     </Button>
-    <Button v-if="job.kind === 'migration' && totals?.target_cleanup_available === true && !totals?.target_cleanup"
-      type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="discardTarget">{{ t('storage.discardTarget') }}</Button>
   </section>
 </template>

@@ -5,7 +5,7 @@ from aiohttp import web
 from ..api.contract import Empty, IdPath, RouteSpec
 from ..host.native_dialog import pick
 from . import schemas
-from .paths import list_local_directory
+from .paths import create_local_directory, list_local_directory
 
 
 BASE = "/astrophoto/v1"
@@ -79,6 +79,10 @@ def browse_directories(_service, call):
     return list_local_directory(call.query.path, include_files=call.query.files == "1")
 
 
+def create_directory(_service, call):
+    return {"path": str(create_local_directory(call.body.parent, call.body.name))}
+
+
 def update_location(service, call):
     changes = call.body.model_dump(exclude={"expected_revision"}, exclude_unset=True)
     return service.workspaces.update(call.path.id, call.body.expected_revision, **changes)
@@ -88,19 +92,12 @@ def validate_location(service, call):
     return service.workspaces.validate(call.path.id)
 
 
-def relocate(service, call):
-    return service.workspaces.relocate(call.path.id, call.body.new_path, allow_partial=call.body.allow_partial)
+def removal_impact(service, call):
+    return service.workspace_removal_impact(call.path.id, call.body.expected_revision)
 
 
 def remove_location(service, call):
-    fields_set = call.body.model_fields_set
-    if "target_workspace_id" not in fields_set:
-        return service.workspaces.remove(call.path.id, call.body.expected_revision)
-    return service.migrations.remove_location(call.path.id, call.body.expected_revision, call.body.target_workspace_id)
-
-
-def configure_cache(service, call):
-    return service.cache.configure(call.body.path, call.body.max_size_gb, call.body.expected_revision)
+    return service.remove_workspace(call.path.id, call.body.expected_revision, call.body.impact_revision)
 
 
 def clear_cache(service, call):
@@ -114,40 +111,6 @@ def update_volume(service, call):
 def update_location_policy(service, call):
     return service.capacity.update_location_policy(order=call.body.order, quotas=call.body.quotas,
                                                    revision=call.body.expected_revision)
-
-
-def start_migration(service, call):
-    return {"operation_id": service.migrations.start(call.body.model_dump())}
-
-
-def migration_preflight(service, call):
-    return service.migrations.preflight(call.body.model_dump())
-
-
-def data_root_preflight(service, call):
-    from .data_root import DataRoots
-
-    return DataRoots(service.root).plan(service.root, call.body.target_path)
-
-
-def data_root_move(lifecycle, call):
-    return lifecycle.relocate(call.body.target_path)
-
-
-def discard_migration_target(service, call):
-    return service.migrations.discard_target(call.path.id, confirm=call.body.confirm)
-
-
-def migration_status(service, call):
-    return service.operations.status(call.path.id, "migration")
-
-
-def cancel_migration(service, call):
-    return service.operations.cancel(call.path.id, "migration")
-
-
-def retry_migration(service, call):
-    return service.operations.retry(call.path.id, "migration")
 
 
 def storage_routes():
@@ -180,6 +143,8 @@ def storage_routes():
                   response_model=schemas.LocationReceipt, **storage),
         RouteSpec("GET", "/storage/directories", browse_directories, query_model=schemas.DirectoryQuery,
                   response_model=schemas.DirectoryListing, **storage),
+        RouteSpec("POST", "/storage/directories", create_directory, 201, body_model=schemas.CreateDirectory,
+                  response_model=schemas.PathReceipt, caller="browser", **storage),
         RouteSpec("GET", "/storage/collection-folder/{id}", collection_folder, path_model=IdPath,
                   response_model=schemas.PathReceipt, **storage),
         RouteSpec("POST", "/storage/native-picker", native_picker, body_model=schemas.NativePickerRequest,
@@ -187,35 +152,15 @@ def storage_routes():
                   caller="browser", **storage),
         RouteSpec("PATCH", "/storage/locations/{id}", update_location, path_model=IdPath, body_model=schemas.UpdateLocation,
                   response_model=schemas.LocationReceipt, **storage),
+        RouteSpec("POST", "/storage/locations/{id}/removal-impact", removal_impact, path_model=IdPath,
+                  body_model=schemas.LocationRemovalRequest, response_model=schemas.LocationRemovalImpact,
+                  caller="browser", **storage),
         RouteSpec("DELETE", "/storage/locations/{id}", remove_location, path_model=IdPath, body_model=schemas.RemoveLocation,
-                  response_model=schemas.LocationRemoval, **storage),
+                  response_model=schemas.LocationRemoval, caller="browser", **storage),
         RouteSpec("POST", "/storage/locations/{id}/validate", validate_location, path_model=IdPath,
-                  response_model=schemas.LocationReceipt, **storage),
-        RouteSpec("POST", "/storage/locations/{id}/relocate", relocate, path_model=IdPath, body_model=schemas.RelocateLocation,
                   response_model=schemas.LocationReceipt, **storage),
         RouteSpec("PATCH", "/storage/locations/{id}/volume", update_volume, path_model=IdPath,
                   body_model=schemas.VolumeUpdate, response_model=schemas.VolumeStatus, **storage),
-        RouteSpec("POST", "/storage/cache/configure", configure_cache, body_model=schemas.CacheConfigure,
-                  response_model=schemas.CacheStatus, **storage),
         RouteSpec("POST", "/storage/cache/clear", clear_cache, body_model=schemas.CacheClear,
                   response_model=schemas.CacheClearReceipt, **storage),
-        RouteSpec("POST", "/storage/migrations/preflight", migration_preflight,
-                  body_model=schemas.MigrationToPath | schemas.MigrationBetweenWorkspaces,
-                  response_model=schemas.MigrationPreflight, **storage),
-        RouteSpec("POST", "/storage/data-root/preflight", data_root_preflight, body_model=schemas.MigrationRootTarget,
-                  response_model=schemas.RootPreflight, **storage),
-        RouteSpec("POST", "/storage/data-root/move", data_root_move, 202,
-                  body_model=schemas.MigrationRootTarget, response_model=schemas.StorageStatus,
-                  requires_storage=False, caller="browser", **storage),
-        RouteSpec("POST", "/storage/migrations", start_migration, 202,
-                  body_model=schemas.MigrationStartToPath | schemas.MigrationStartFromPlan,
-                  response_model=schemas.OperationId, **storage),
-        RouteSpec("GET", "/storage/migrations/{id}", migration_status, path_model=IdPath,
-                  response_model=schemas.OperationStatus, **storage),
-        RouteSpec("POST", "/storage/migrations/{id}/cancel", cancel_migration, path_model=IdPath,
-                  response_model=schemas.OperationStatus, **storage),
-        RouteSpec("POST", "/storage/migrations/{id}/retry", retry_migration, 202, path_model=IdPath,
-                  response_model=schemas.OperationStatus, **storage),
-        RouteSpec("POST", "/storage/migrations/{id}/discard-target", discard_migration_target, path_model=IdPath,
-                  body_model=schemas.DiscardMigration, response_model=schemas.DiscardReceipt, **storage),
     ]

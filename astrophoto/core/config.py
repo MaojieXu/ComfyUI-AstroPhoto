@@ -4,7 +4,6 @@ import json
 import os
 import tempfile
 import tomllib
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,7 +25,7 @@ class AppConfig:
     data_home: Path
 
 
-def load_config(environ: Mapping[str, str] | None = None) -> AppConfig:
+def load_config() -> AppConfig:
     metadata_path = Path(__file__).resolve().parents[2] / "pyproject.toml"
     try:
         project = tomllib.loads(metadata_path.read_text(encoding="utf-8"))["project"]
@@ -35,7 +34,7 @@ def load_config(environ: Mapping[str, str] | None = None) -> AppConfig:
             raise ValueError("missing identity")
     except (OSError, ValueError, KeyError) as exc:
         raise ConfigurationError("Cannot read Extension identity from pyproject.toml") from exc
-    return AppConfig(name, version, data_home(environ))
+    return AppConfig(name, version, data_home())
 
 
 def read_json(path: Path) -> dict:

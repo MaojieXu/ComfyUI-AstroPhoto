@@ -521,7 +521,7 @@ class DirectImportService:
                         raise StorageError("OPERATION_CANCELLED")
                     if self.runtime.closing.is_set():
                         raise StorageError("STORAGE_BUSY")
-                root = self.registry.require(target, migrating=True)
+                root = self.registry.require(target)
                 locks.enter_context(self.writers.claim(root, checkpoint=checkpoint))
                 locks.enter_context(self.registry.lease(target, checkpoint=checkpoint))
                 _, latest = self._file(job_id, entry_id)

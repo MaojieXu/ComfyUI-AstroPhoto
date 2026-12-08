@@ -80,7 +80,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 output = extract_layers(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "wavelet-extract"), layers,
+                    cls.result_scope(astrophoto_result_scope), layers,
                     throw_exception_if_processing_interrupted)
             return cls.path_output(output)
 

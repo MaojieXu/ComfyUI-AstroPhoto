@@ -18,8 +18,8 @@ DAY_NS = 24 * 60 * 60 * 1_000_000_000
 SUCCESS_DETAILS_NS = 30 * DAY_NS
 FAILED_DETAILS_NS = 90 * DAY_NS
 UNCERTAIN = {"EXPORT_COMMIT_UNCERTAIN", "RECOVERY_REQUIRED", "SIRIL_RESULT_UNCONFIRMED"}
-_OPERATION_REQUEST = ("workspace_id", "target_workspace_id", "remove_workspace", "idempotency_key", "origin")
-_OPERATION_PLAN = ("workspace_id", "target_workspace_id", "remove_workspace", "group_id", "_trace_id")
+_OPERATION_REQUEST = ("workspace_id", "idempotency_key", "origin")
+_OPERATION_PLAN = ("workspace_id", "group_id", "_trace_id")
 _RECEIPT = ("processed", "total", "copied", "skipped", "failed", "verification",
             "completed_bytes", "started_ns", "finished_ns", "error")
 
@@ -30,9 +30,7 @@ def _row_needs_details(operation):
         return True
     if operation.error in UNCERTAIN:
         return True
-    if operation.kind == "migration" and operation.phase in {"failed", "cancelled"} and "files" in (operation.plan or {}):
-        return True
-    for key in ("retryable", "target_cleanup_available", "cleanup_pending", "binding_error", "project_error"):
+    for key in ("retryable", "cleanup_pending", "binding_error", "project_error"):
         if receipt.get(key):
             return True
     return False
@@ -117,7 +115,7 @@ def compact_tasks(runtime, *, now=None, dry_run=False):
     counts = {"compacted": 0, "protected": 0, "young": 0, "dry_run": bool(dry_run)}
     try:
         with runtime.db.session(transaction="read" if dry_run else "write") as session:
-            for operation in session.scalars(select(StorageOperation)).all():
+            for operation in session.scalars(select(StorageOperation).where(StorageOperation.kind == "import")).all():
                 receipt = operation.receipt if isinstance(operation.receipt, dict) else {}
                 needs_retry_check = operation.phase in {"failed", "cancelled"} or bool(receipt.get("failed") or receipt.get("skipped"))
                 if (operation.kind == "import" and needs_retry_check

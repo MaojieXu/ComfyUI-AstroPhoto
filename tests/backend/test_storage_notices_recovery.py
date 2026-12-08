@@ -89,61 +89,30 @@ def test_notices_size_limit_preserves_readable_file(tmp_path):
     assert list_notices(root) == before
 
 
-@pytest.mark.parametrize("backup_before_move", [True, False])
-def test_moved_library_recovers_and_acknowledges_at_the_active_root(tmp_path, backup_before_move):
-    from astrophoto.storage.lifecycle import StorageLifecycle, open_storage_resources
+def test_fixed_user_root_refuses_old_relocation_without_opening_either_database(tmp_path):
+    import shutil
 
-    old_root, new_root = tmp_path / "old", tmp_path / "new"
-    backup = tmp_path / "backup.db"
-    storage = open_root(old_root)
-    try:
-        workspace_id = storage.initial_workspace_id
-        if backup_before_move:
-            storage.db.backup(backup)
-    finally:
-        storage.close()
-    DataRoots(old_root).move(old_root, new_root)
-    if not backup_before_move:
-        storage = open_root(old_root)
-        try:
-            storage.db.backup(backup)
-        finally:
-            storage.close()
-    notice = list_notices(old_root)[0]
-    old_database = old_root / "database/assets.db"
-    old_contents = old_database.read_bytes()
-    new_database = new_root / "database/assets.db"
-    new_database.unlink()
-    original_backup = backup.read_bytes()
-    old_workspace = old_root / "storage/Local"
+    from astrophoto.core.config import read_json, write_json_atomically
+    from astrophoto.storage.data_root import ROOT_LINK
+    from astrophoto.storage.lifecycle import open_storage_resources
 
-    lifecycle = StorageLifecycle(old_root, lambda: open_storage_resources(old_root, {}), coordinate=True)
-    try:
-        initial = lifecycle.status()
-        assert initial["data_root"]["path"] == str(new_root)
-        assert initial["notices"] == [notice]
-        assert lifecycle.acknowledge_notices([notice["id"]]) == {"acknowledged": [notice["id"]]}
-        assert list_notices(new_root) == []
-        assert list_notices(old_root) == [notice]
-        assert lifecycle.recover_database(str(backup))["status"] == "opening"
-        result = lifecycle.wait()
-        assert result["data_root"]["path"] == str(new_root)
-        assert result["notices"] == []
-        if backup_before_move:
-            assert result["status"] == "waiting_user"
-            assert result["error"]["code"] == "RECOVERY_REQUIRED"
-            assert result["error"]["details"]["workspace_id"] == workspace_id
-            assert result["error"]["details"]["path"] == str(old_workspace)
-            assert lifecycle.storage is None
-            assert not new_database.exists()
-        else:
-            assert result["status"] == "ready", result["error"]
-            assert lifecycle.storage.workspaces.require(workspace_id) == new_root / "storage/Local"
-            assert new_database.is_file()
-        assert backup.read_bytes() == original_backup
-        assert old_database.read_bytes() == old_contents
-    finally:
-        lifecycle.close()
+    fixed, moved = tmp_path / "data", tmp_path / "moved"
+    open_root(fixed).close()
+    catalog = read_json(fixed / "config/roots.json")
+    instance, entry = next(iter(catalog.items()))
+    shutil.copytree(fixed, moved)
+    write_json_atomically(moved / ROOT_LINK, {"anchor": str(fixed), "instance_id": instance})
+    catalog[instance] = {**entry, "active": str(moved), "aliases": [str(fixed), str(moved)], "opened": False}
+    write_json_atomically(fixed / "config/roots.json", catalog)
+    databases = (fixed / "database/assets.db", moved / "database/assets.db")
+    before = [database.read_bytes() for database in databases]
+
+    for root in (fixed, moved):
+        with pytest.raises(StorageError) as error:
+            open_storage_resources(root, {})
+        assert error.value.code == "RECOVERY_REQUIRED"
+
+    assert [database.read_bytes() for database in databases] == before
 
 
 def test_settings_recovery_reports_reset_quotas_and_workspace_order(tmp_path):
@@ -271,7 +240,7 @@ def test_missing_settings_with_conflicting_workspace_is_not_recreated(tmp_path):
     open_root(root).close()
     settings = root / "config/settings.json"
     settings.unlink()
-    marker = root / "storage/Local/.astrophoto-workspace.json"
+    marker = root / "storage/.astrophoto-workspace.json"
     marker.write_text("{}", encoding="utf-8")
     with pytest.raises(StorageError):
         open_root(root)

@@ -154,7 +154,7 @@ def load_node():
             with storage.formal_processing:
                 result = apply_icc(
                     storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "icc"), operation, profile, intent, profile_path,
+                    cls.result_scope(astrophoto_result_scope), operation, profile, intent, profile_path,
                     throw_exception_if_processing_interrupted,
                 )
             return cls.path_output(result)

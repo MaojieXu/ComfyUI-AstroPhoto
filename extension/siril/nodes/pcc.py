@@ -72,7 +72,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = calibrate(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "pcc"), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     catalog=catalog, mag_mode=mag_mode, magnitude=magnitude, low=low, high=high)
             return cls.path_output(result)
 

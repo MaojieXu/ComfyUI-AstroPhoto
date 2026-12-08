@@ -94,7 +94,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 outputs = split_color(storage, cls.runtime.processing_bundle.software, image_path,
-                                      cls.result_scope(astrophoto_result_scope, "color-split"),
+                                      cls.result_scope(astrophoto_result_scope),
                                       throw_exception_if_processing_interrupted, model=model)
             return cls.path_output(*outputs)
 

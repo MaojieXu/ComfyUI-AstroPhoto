@@ -1,11 +1,13 @@
 """Current file and folder outputs owned by one workflow node scope."""
 
+import hashlib
 import logging
 import os
+import re
 import stat
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import rmtree
@@ -18,6 +20,16 @@ from .paths import checked_path, retry_windows_file_operation, safe_join_workspa
 
 logger = logging.getLogger(__name__)
 RESULT_DIRECTORIES = ("outputs", "previews")
+# Caller-supplied per-instance tokens carry no workflow identity, so they get a namespace of their
+# own that can never collide with the wf-* workflow directories.
+EXPLICIT_SCOPES = "explicit"
+WORKFLOW_PREFIX = "wf-"
+NODE_PREFIX = "node-"
+EXECUTION_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+ENCODED_NAME_LENGTH = 66
+LITERAL_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_")
+WORKFLOW_NAME = re.compile(rf"{WORKFLOW_PREFIX}[a-z0-9%._-]{{1,{ENCODED_NAME_LENGTH}}}")
+NODE_NAME = re.compile(rf"{NODE_PREFIX}[a-z0-9%._-]{{1,{ENCODED_NAME_LENGTH}}}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,9 +38,79 @@ class NodeResultLease:
     fingerprint: tuple[int, ...]
 
 
+def node_scope(workflow_id, node_execution_id) -> str:
+    """Cache scope of one node execution, keyed by workflow and complete execution identity."""
+    workflow = _encoded_identity(workflow_id, "workflow id")
+    node = _encoded_identity(node_execution_id, "node execution id")
+    return f"{WORKFLOW_PREFIX}{workflow}/{NODE_PREFIX}{node}"
+
+
+def _encoded_identity(value, label: str) -> str:
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str) or not value:
+        raise StorageError("INVALID_REQUEST", f"A node result scope needs a {label}")
+    return _encoded_name(value)
+
+
+def _encoded_name(value: str) -> str:
+    """Encode one identity as a Windows-safe directory name that survives case folding."""
+    last = len(value) - 1
+    encoded = "".join(
+        char if char in LITERAL_NAME_CHARS or (char == "." and 0 < index < last)
+        else "".join(f"%{byte:02x}" for byte in char.encode("utf-8", "surrogatepass"))
+        for index, char in enumerate(value)
+    )
+    if len(encoded) <= ENCODED_NAME_LENGTH:
+        return encoded
+    # Percent escapes always start with a hex digit, so literal IDs cannot produce %h.
+    return "%h" + hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def node_cache_bytes(root: Path) -> int:
+    """Count files in the node namespace, including staging and leased versions."""
+    total = 0
+    try:
+        workflows = list(root.iterdir())
+    except FileNotFoundError:
+        return 0
+    for workflow in workflows:
+        explicit = workflow.name == EXPLICIT_SCOPES
+        if not explicit and not WORKFLOW_NAME.fullmatch(workflow.name):
+            continue
+        try:
+            if not checked_path(workflow).is_dir():
+                continue
+            for node in workflow.iterdir():
+                pattern = EXECUTION_TOKEN if explicit else NODE_NAME
+                if pattern.fullmatch(node.name):
+                    total += _directory_bytes(node)
+        except FileNotFoundError:
+            continue
+        except StorageError as exc:
+            if exc.code != "INVALID_STORAGE_PATH":
+                raise
+    return total
+
+
+def _directory_bytes(path: Path) -> int:
+    try:
+        info = path.lstat()
+        if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return 0
+        if stat.S_ISDIR(info.st_mode):
+            return sum(_directory_bytes(child) for child in path.iterdir())
+        if stat.S_ISREG(info.st_mode):
+            return info.st_size
+    except FileNotFoundError:
+        pass
+    return 0
+
+
 class NodeResultStore:
-    def __init__(self, data_root):
-        self.root = checked_path(data_root / "runtime/cache/nodes")
+    def __init__(self, data_root, *, budget=None):
+        self.root = checked_path(data_root / "runtime/cache")
+        self.budget = budget or (lambda _required: nullcontext())
         self.lock = threading.RLock()
         self.retired = set()
         self._published = {}
@@ -37,15 +119,23 @@ class NodeResultStore:
         self._pending_deletion = {}
         self._closing = False
 
-    def for_scope(self, scope):
-        try:
-            if str(UUID(scope)) == scope:
-                return NodeResults(checked_path(self.root / scope), self, scope)
-        except (TypeError, ValueError, AttributeError):
-            pass
+    def _relative_scope(self, scope):
+        """Normalize a scope token to the cache-relative path that owns it."""
+        parts = scope.split("/") if isinstance(scope, str) else ()
+        if len(parts) == 2 and WORKFLOW_NAME.fullmatch(parts[0]) and NODE_NAME.fullmatch(parts[1]):
+            return scope
+        if len(parts) == 2 and parts[0] == EXPLICIT_SCOPES and EXECUTION_TOKEN.fullmatch(parts[1]):
+            return scope
+        if len(parts) == 1 and EXECUTION_TOKEN.fullmatch(parts[0]):
+            return f"{EXPLICIT_SCOPES}/{parts[0]}"
         raise StorageError("INVALID_REQUEST", "Invalid node result scope")
 
+    def for_scope(self, scope):
+        relative = self._relative_scope(scope)
+        return NodeResults(checked_path(self.root.joinpath(*relative.split("/"))), self, relative)
+
     def retire(self, scope):
+        scope = self._relative_scope(scope)
         results = self.for_scope(scope)
         with self.lock:
             self.retired.add(scope)
@@ -53,12 +143,13 @@ class NodeResultStore:
             results.remove_empty()
 
     def check_active(self, scope):
-        if self._closing or scope in self.retired:
+        if self._closing or self._relative_scope(scope) in self.retired:
             raise StorageError("OPERATION_CANCELLED")
 
     @contextmanager
     def lease_version(self, scope: str, version: str, relative_key: str) -> Iterator[NodeResultLease]:
         """Hold a verified immutable output until its run owner releases it."""
+        scope = self._relative_scope(scope)
         results = self.for_scope(scope)
         identity = (scope, version)
         with self.lock:
@@ -100,20 +191,26 @@ class NodeResultStore:
         with self.lock:
             if not self.root.is_dir():
                 return
-            for entry in self.root.iterdir():
-                try:
-                    results = self.for_scope(entry.name)
-                except StorageError:
+            for workflow in list(self.root.iterdir()):
+                if not (WORKFLOW_NAME.fullmatch(workflow.name) or workflow.name == EXPLICIT_SCOPES):
                     continue
-                try:
-                    if results.root.is_dir():
-                        results.clear()
-                        for child in results.root.iterdir():
-                            if child.name.startswith(("working-", "retired-")):
-                                rmtree(checked_path(child))
-                        results.remove_empty()
-                except (OSError, StorageError):
-                    logger.warning("Could not recover node cache %s", entry.name, exc_info=True)
+                if not workflow.is_dir():
+                    continue
+                for entry in list(workflow.iterdir()):
+                    scope = f"{workflow.name}/{entry.name}"
+                    try:
+                        results = self.for_scope(scope)
+                    except StorageError:
+                        continue
+                    try:
+                        if results.root.is_dir():
+                            results.clear()
+                            for child in list(results.root.iterdir()):
+                                if child.name.startswith(("working-", "retired-")):
+                                    rmtree(checked_path(child))
+                            results.remove_empty()
+                    except (OSError, StorageError):
+                        logger.warning("Could not recover node cache %s", scope, exc_info=True)
 
 
 class NodeResults:
@@ -124,7 +221,7 @@ class NodeResults:
 
     @contextmanager
     def prepare(self, *, temporary_directory=TemporaryDirectory):
-        with self.store.lock:
+        with self.store.lock, self.store.budget(1):
             self.store.check_active(self.scope)
             self.root.mkdir(parents=True, exist_ok=True)
             temporary = temporary_directory(prefix="working-", dir=self.root)
@@ -144,6 +241,12 @@ class NodeResults:
         except OSError:
             if self.root.exists() and not any(self.root.iterdir()):
                 raise
+        else:
+            try:
+                self.root.parent.rmdir()
+            except OSError:
+                # Other node results still keep the workflow directory.
+                pass
 
     @staticmethod
     def output(root: Path, port: str, filename: str | None = None):
@@ -160,18 +263,18 @@ class NodeResults:
 
     def publish(self, staging: Path, *, files=(), folders=()):
         """Replace the complete set. The caller serializes publication and reads."""
-        with self.store.lock:
+        with self.store.lock, self.store.budget(0):
             self.store.check_active(self.scope)
             return self._publish(staging, files=files, folders=folders, names=RESULT_DIRECTORIES)
 
     def publish_previews(self, staging: Path, *, files):
-        with self.store.lock:
+        with self.store.lock, self.store.budget(0):
             self.store.check_active(self.scope)
             return self._publish(staging, files=files, names=("previews",))
 
     def publish_version(self, staging: Path, version: str):
         """Install a complete result whose path stays valid until its owner releases it."""
-        with self.store.lock:
+        with self.store.lock, self.store.budget(0):
             self.store.check_active(self.scope)
             staging = checked_path(staging)
             if staging.parent != self.root or not staging.name.startswith("working-"):

@@ -1,14 +1,13 @@
 """Shared AstroPhoto V3 adapter for Siril business nodes."""
 
-from uuid import NAMESPACE_URL, UUID, uuid5
-
 from comfy_api.latest import io
 from comfy_execution.graph_utils import ExecutionBlocker
 
+from ...astrophoto.workflow.execution.inputs import result_scope as execution_scope
+from ...nodes.scientific import FolderPath, ImagePath, ScientificNode
 from ._dependencies import errors
 
 StorageError = errors.StorageError
-from ...nodes.scientific import FolderPath, ImagePath, ScientificNode
 
 __all__ = ["FolderPath", "ImagePath", "SirilNode", "StorageError"]
 
@@ -20,16 +19,8 @@ class SirilNode(ScientificNode, io.ComfyNode):
         return float("nan")
 
     @classmethod
-    def result_scope(cls, value, operation=""):
-        metadata = cls.hidden.extra_pnginfo
-        workflow = metadata.get("workflow") if isinstance(metadata, dict) else None
-        workflow_id = workflow.get("id") if isinstance(workflow, dict) else None
-        prefix = f"{operation}:" if operation else ""
-        try:
-            return (str(UUID(value)) if value else
-                    str(uuid5(NAMESPACE_URL, f"astrophoto:{prefix}{workflow_id}:{cls.hidden.unique_id}")))
-        except ValueError as exc:
-            raise StorageError("INVALID_REQUEST") from exc
+    def result_scope(cls, value):
+        return execution_scope(value, cls.hidden.extra_pnginfo, cls.hidden.unique_id)
 
     @staticmethod
     def scope_input():

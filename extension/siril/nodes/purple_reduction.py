@@ -102,7 +102,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = reduce_purple(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "purple-reduction"),
+                    cls.result_scope(astrophoto_result_scope),
                     throw_exception_if_processing_interrupted, blue=blue, threshold=threshold)
             return cls.path_output(result)
 

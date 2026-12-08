@@ -211,12 +211,12 @@ def load_node():
             with storage.formal_processing:
                 if all(folders):
                     result, report = reconstruct_folders(storage, cls.runtime.processing_bundle.software, folders,
-                                                         cls.result_scope(astrophoto_result_scope, "merge_cfa"), pattern,
+                                                         cls.result_scope(astrophoto_result_scope), pattern,
                                                          throw_exception_if_processing_interrupted)
                     return cls.path_output(None, result, ui={"astrophoto_batch": [report]})
                 result = reconstruct(
                     storage, cls.runtime.processing_bundle.software, files,
-                    cls.result_scope(astrophoto_result_scope, "merge_cfa"), pattern,
+                    cls.result_scope(astrophoto_result_scope), pattern,
                     throw_exception_if_processing_interrupted,
                 )
             return cls.path_output(result, None)

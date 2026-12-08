@@ -72,7 +72,7 @@ def load_node():
             values = dict(direction=direction, strength=strength, shadows=shadows, pivot=pivot,
                           highlights=highlights, color=color, channels=channels, clip=clip)
             storage = cls.storage()
-            scope = cls.result_scope(astrophoto_result_scope, "modasinh")
+            scope = cls.result_scope(astrophoto_result_scope)
             with storage.formal_processing:
                 if folder_path:
                     result, report = stretch_batch(storage, cls.runtime.processing_bundle.software, folder_path,

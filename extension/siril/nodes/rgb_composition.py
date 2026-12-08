@@ -79,7 +79,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = compose_rgb(storage, cls.runtime.processing_bundle.software,
-                    cls.result_scope(astrophoto_result_scope, 'rgb-composition'), throw_exception_if_processing_interrupted,
+                    cls.result_scope(astrophoto_result_scope), throw_exception_if_processing_interrupted,
                     red=red, green=green, blue=blue, rgb=rgb, luminance=luminance, sum_exposure=sum_exposure)
             return cls.path_output(result)
     return RGBCompositionNode

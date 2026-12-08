@@ -139,11 +139,10 @@ try {
   if (testWorkspaces.length) {
     const latest = await api('/storage');
     for (const record of latest.workspaces.filter(workspace => testWorkspaces.includes(workspace.id))) {
-      const target = latest.workspaces.find(row => !testWorkspaces.includes(row.id) && row.enabled && row.status === 'online');
-      assert.ok(target, 'Cleanup needs an online destination in this isolated fixture.');
-      await writeApi('/storage/locations/' + record.id, 'DELETE', {
-        expected_revision: record.revision, target_workspace_id: target.id,
-      });
+      const path = '/storage/locations/' + record.id;
+      const revision = { expected_revision: record.revision };
+      const impact = await writeApi(path + '/removal-impact', 'POST', revision);
+      await writeApi(path, 'DELETE', { ...revision, impact_revision: impact.impact_revision });
     }
     assert.ok(!(await api('/storage')).workspaces.some(workspace => testWorkspaces.includes(workspace.id)));
   }

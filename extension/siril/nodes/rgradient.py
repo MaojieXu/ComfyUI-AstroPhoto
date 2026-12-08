@@ -83,7 +83,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = gradient_image(storage, cls.runtime.processing_bundle.software, image_path,
-                    cls.result_scope(astrophoto_result_scope, "rgradient"), x, y, radial, angle,
+                    cls.result_scope(astrophoto_result_scope), x, y, radial, angle,
                     throw_exception_if_processing_interrupted)
             return cls.path_output(result)
 

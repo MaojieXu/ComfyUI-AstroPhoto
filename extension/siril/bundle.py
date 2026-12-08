@@ -1,5 +1,6 @@
 """Siril's contributions to AstroPhoto's native host extension."""
 
+from ._dependencies import StorageHooks
 from .previews import PreviewService
 from .processing import recover_runs
 from .routes import siril_routes
@@ -11,9 +12,18 @@ class SirilBundle:
     def __init__(self):
         self.previews = None
 
+    @property
+    def storage_hooks(self) -> StorageHooks:
+        """Declare the bundle's participation in storage lifecycle stages."""
+        return StorageHooks(self.initialize_storage, self.shutdown, self.recover_storage)
+
     def initialize_storage(self, storage) -> None:
         self.software = SoftwareService(storage)
         self.previews = PreviewService(storage, self.software)
+
+    @staticmethod
+    def recover_storage(storage) -> None:
+        """Recover formal runs and sessions created by this bundle."""
         recover_runs(storage)
         recover_sessions(storage)
 

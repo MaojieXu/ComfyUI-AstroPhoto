@@ -314,7 +314,7 @@ def load_node():
         ):
             from comfy.model_management import throw_exception_if_processing_interrupted
 
-            owner = cls.result_scope(astrophoto_result_scope, "register")
+            owner = cls.result_scope(astrophoto_result_scope)
             storage = cls.storage()
             with storage.formal_processing:
                 result, report = register_folder(

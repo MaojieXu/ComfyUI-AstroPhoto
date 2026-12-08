@@ -51,16 +51,6 @@ class NoticeAcknowledged(OutputModel):
     acknowledged: list[str]
 
 
-class DataRootRelocation(OutputModel):
-    source: str
-    target: str
-    step: str
-    processed: int
-    total: int
-    copy_bytes: int
-    files: int
-
-
 class StorageReset(OutputModel):
     step: ResetStep
     backup_path: str | None
@@ -87,7 +77,6 @@ class StorageStatus(OutputModel):
     capabilities: StorageCapabilities
     reason: str | None = None
     error: StorageFailure | None = None
-    relocation: DataRootRelocation | None = None
     reset: StorageReset | None = None
 
 
@@ -141,19 +130,33 @@ class UpdateLocation(InputModel):
         return self
 
 
-class RelocateLocation(InputModel):
-    new_path: HostPath
-    allow_partial: bool = False
-
-
-class RemoveLocation(InputModel):
+class LocationRemovalRequest(InputModel):
     expected_revision: ExpectedRevision
-    target_workspace_id: CanonicalId | MISSING = MISSING
+
+
+class RemoveLocation(LocationRemovalRequest):
+    impact_revision: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class LocationRemovalImpact(OutputModel):
+    name: str
+    path: str
+    offline: bool
+    asset_ids: list[str]
+    files: list[str]
+    projects: list[str]
+    calibrations: list[str]
+    impact_revision: str
 
 
 class DirectoryQuery(QueryModel):
     path: str | None = None
     files: str | None = None
+
+
+class CreateDirectory(InputModel):
+    parent: HostPath
+    name: str
 
 
 class PathReceipt(OutputModel):
@@ -198,11 +201,6 @@ class LocationRemoval(OutputModel):
     removed: bool
 
 
-class CacheConfigure(CacheLimit):
-    path: HostPath
-    expected_revision: ExpectedRevision
-
-
 class CacheStatus(OutputModel):
     path: str
     status: str
@@ -242,43 +240,6 @@ class Updated(OutputModel):
     updated: bool
 
 
-class MigrationToPath(InputModel):
-    workspace_id: CanonicalId
-    target_path: HostPath
-
-
-class MigrationBetweenWorkspaces(InputModel):
-    workspace_id: CanonicalId
-    target_workspace_id: CanonicalId
-    amount: int | float
-    unit: Literal["GB", "%"]
-
-
-class MigrationRootTarget(InputModel):
-    target_path: HostPath
-
-
-class MigrationStartToPath(MigrationToPath):
-    idempotency_key: str
-
-
-class MigrationStartFromPlan(InputModel):
-    plan_id: CanonicalId
-    option_id: str
-    idempotency_key: str
-
-
-class MigrationPreflight(OutputModel):
-    plan_id: CanonicalId
-    source: str
-    target: str
-
-
-class RootPreflight(OutputModel):
-    source: str
-    target: str
-
-
 class OperationId(OutputModel):
     operation_id: CanonicalId
 
@@ -291,12 +252,3 @@ class OperationStatus(OperationId):
 
 class OperationList(OutputModel):
     operations: list[OperationStatus]
-
-
-class DiscardMigration(InputModel):
-    confirm: bool = False
-
-
-class DiscardReceipt(OutputModel):
-    files: list[str]
-    removed: int

@@ -6,16 +6,16 @@ import { clearTaskError, reportTaskError, stopTaskTracking, taskReceipts } from 
 import { createFrontendI18n } from '../../src/i18n';
 import { app } from '../host';
 
-test('tracks import and migration across views, restores state and clears only finished entries', async () => {
+test('tracks imports across views, restores state and clears only finished entries', async () => {
   sessionStorage.clear();
   const success = vi.fn();
   const error = vi.fn();
   Object.assign(app.extensionManager, { toast: { success, error, warning: vi.fn() } });
-  const migration = { operation_id: 'migration-test', kind: 'migration', phase: 'copying',
+  const backgroundImport = { operation_id: 'other-import', kind: 'import', phase: 'importing', status: 'running',
     error: null, receipt: { processed: 1, total: 3 } };
   const imported = { operation_id: 'import-test', kind: 'import', phase: 'paused',
     error: null, receipt: { processed: 2, total: 4, direct_import: true } };
-  let operations = [migration, imported];
+  let operations = [backgroundImport, imported];
   app.api.fetchApi.mockImplementation(async (path: string) => {
     expect(path).toBe('/astrophoto/v1/storage/operations');
     return Response.json({ operations });
@@ -35,12 +35,12 @@ test('tracks import and migration across views, restores state and clears only f
   expect(error).toHaveBeenCalledTimes(1);
   clearTaskError('import-test');
   panel.unmount();
-  operations = [{ ...migration, phase: 'completed', receipt: { processed: 3, total: 3 } }, imported];
+  operations = [{ ...backgroundImport, status: 'completed', phase: 'completed', receipt: { processed: 3, total: 3 } }, imported];
   await expect.poll(() => success.mock.calls.length, { timeout: 5000 }).toBe(1);
   const reopened = mount(TaskPanel, options);
   await nextTick();
   expect(reopened.get('.ap-task-toggle').attributes('aria-expanded')).toBe('true');
-  expect(reopened.text()).toContain('Data migration');
+  expect(reopened.text()).toContain('Asset import');
   await reopened.get('.ap-task-dismiss').trigger('click');
   expect(reopened.findAll('.ap-task-item')).toHaveLength(1);
   reopened.unmount();
@@ -214,18 +214,12 @@ test('page suspension aborts polling and restores one tracker without stale resp
   }
 });
 
-test('shows relocation progress without hiding it behind storage readiness', async () => {
-  sessionStorage.clear();
-  const lifecycle = shallowRef({
-    status: 'relocating', lifecycle_status: 'relocating', step: 'moving', data_root: { path: 'C:/data' },
-    error: null, next_retry_at: null, notices: [],
-    relocation: { source: 'C:/data', target: 'D:/data', step: 'copying', processed: 3, total: 8,
-      copy_bytes: 2048, files: 8 },
-  });
+function lifecycleController(state: Record<string, unknown>) {
+  const lifecycle = shallowRef(state);
   const controller = {
     lifecycle,
     recoveryBusy: ref(false),
-    phase: shallowRef('relocating'),
+    phase: shallowRef(state.lifecycle_status),
     canReset: shallowRef(false),
     canRecoverDatabase: shallowRef(false),
     confirmingReset: shallowRef(false),
@@ -233,14 +227,72 @@ test('shows relocation progress without hiding it behind storage readiness', asy
     confirmReset: vi.fn(),
     stop: vi.fn(),
   };
-  app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [] }));
+  return { lifecycle, controller };
+}
+
+test('opening steps appear in the task list without loading business tasks', async () => {
+  sessionStorage.clear();
+  const { lifecycle, controller } = lifecycleController({
+    status: 'opening', lifecycle_status: 'opening', step: 'preparing_database',
+    data_root: { path: 'C:/data' }, error: null, next_retry_at: null, notices: [],
+  });
   const panel = mount(TaskPanel, { props: { lifecycle: controller as never, enabled: false },
     attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
   try {
     await panel.get('.ap-task-toggle').trigger('click');
-    expect(panel.text()).toContain('Moving data directory');
-    expect(panel.text()).toContain('3 / 8');
-    expect(panel.find('.ap-task-dismiss').exists()).toBe(false);
+    expect(panel.text()).toContain('Opening data directory');
+    expect(panel.text()).toContain('Preparing database…');
+    expect(panel.find('progress').exists()).toBe(false);
+    lifecycle.value = { ...lifecycle.value, step: 'finalizing' };
+    await nextTick();
+    expect(panel.text()).toContain('Finishing initialization…');
+    lifecycle.value = { ...lifecycle.value, step: null };
+    await nextTick();
+    expect(panel.text()).toContain('Initializing data directory…');
+    expect(panel.text()).not.toContain('Finishing initialization');
+    expect(app.api.fetchApi).not.toHaveBeenCalled();
+  } finally { panel.unmount(); sessionStorage.clear(); }
+});
+
+test('opening ends the task entry when storage becomes ready or the attempt fails', async () => {
+  sessionStorage.clear();
+  const { lifecycle, controller } = lifecycleController({
+    status: 'opening', lifecycle_status: 'opening', step: 'checking_directory',
+    data_root: { path: 'C:/data' }, error: null, next_retry_at: null, notices: [],
+  });
+  const panel = mount(TaskPanel, { props: { lifecycle: controller as never, enabled: false },
+    attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await panel.get('.ap-task-toggle').trigger('click');
+    expect(panel.text()).toContain('Checking data directory…');
+    expect(panel.find('.ap-task-primary').exists()).toBe(false);
+    expect(panel.find('.ap-task-more').exists()).toBe(false);
+    lifecycle.value = { ...lifecycle.value, status: 'ready', lifecycle_status: 'ready', step: null };
+    await nextTick();
+    expect(panel.findAll('.ap-task-item')).toHaveLength(0);
+    lifecycle.value = { ...lifecycle.value, status: 'waiting_user', lifecycle_status: 'waiting_user',
+      step: 'preparing_database', error: { code: 'DATABASE_INVALID', message: 'DATABASE_INVALID' } };
+    await nextTick();
+    expect(panel.findAll('.ap-task-item')).toHaveLength(0);
+    expect(app.api.fetchApi).not.toHaveBeenCalled();
+  } finally { panel.unmount(); sessionStorage.clear(); }
+});
+
+test('data reset still reports its own step and progress in the shared list', async () => {
+  sessionStorage.clear();
+  const { controller } = lifecycleController({
+    status: 'resetting', lifecycle_status: 'resetting', step: null, data_root: { path: 'C:/data' },
+    error: null, next_retry_at: null, notices: [],
+    reset: { step: 'backing_up', backup_path: 'D:/backup', moved: [], copied_bytes: 512, total_bytes: 2048 },
+  });
+  const panel = mount(TaskPanel, { props: { lifecycle: controller as never, enabled: false },
+    attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
+  try {
+    await panel.get('.ap-task-toggle').trigger('click');
+    expect(panel.text()).toContain('Rebuilding AstroPhoto data');
+    expect(panel.text()).toContain('Backing up settings and the database…');
+    expect(panel.get('progress').attributes('value')).toBe('512');
+    expect(app.api.fetchApi).not.toHaveBeenCalled();
   } finally { panel.unmount(); sessionStorage.clear(); }
 });
 

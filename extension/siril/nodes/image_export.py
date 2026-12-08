@@ -184,7 +184,7 @@ def load_node():
             storage = cls.storage()
             with storage.formal_processing:
                 result = export_image(storage, cls.runtime.processing_bundle.software, image_path,
-                    folder_paths.get_output_directory(), filename, cls.result_scope(astrophoto_result_scope, "export"),
+                    folder_paths.get_output_directory(), filename, cls.result_scope(astrophoto_result_scope),
                     throw_exception_if_processing_interrupted, **values)
             return io.NodeOutput(result, ui={"text": [result]})
 

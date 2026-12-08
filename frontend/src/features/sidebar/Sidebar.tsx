@@ -154,7 +154,16 @@ export const Sidebar = defineComponent(
                             </PopoverRoot>
                             <Button
                                 class="ap-native-button ap-refresh-button"
-                                {...{ type: 'button', title: refreshLabel, onClick: () => { canvasDetails.setOpen(false); if (storageLifecycle.phase.value !== 'ready') void storageLifecycle.refresh(true); else { refreshNodes.value?.(); assetsPanel.value?.refresh(); settingsRefresh.value += 1; void refreshStatus(); } } }}
+                                {...{ type: 'button', title: refreshLabel, onClick: () => {
+                                    canvasDetails.setOpen(false);
+                                    const ready = storageLifecycle.phase.value === 'ready';
+                                    void storageLifecycle.refresh(true);
+                                    if (!ready) return;
+                                    refreshNodes.value?.();
+                                    assetsPanel.value?.refresh();
+                                    settingsRefresh.value += 1;
+                                    void refreshStatus();
+                                } }}
                                 variant="muted-textonly"
                                 size="icon"
                                 aria-label={refreshLabel}
@@ -196,7 +205,7 @@ export const Sidebar = defineComponent(
                             )}
                         </section>
                     ))}
-                    <TaskPanel lifecycle={storageLifecycle} enabled={storageReady || ['relocating', 'resetting'].includes(storageLifecycle.phase.value)}
+                    <TaskPanel lifecycle={storageLifecycle} enabled={storageReady || storageLifecycle.phase.value === 'resetting'}
                         onResume={async (id: string) => {
                             await select('assets', null, true);
                             await nextTick();
