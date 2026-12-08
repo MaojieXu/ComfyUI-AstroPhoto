@@ -5,7 +5,7 @@ import Switch from '@comfyorg/design-system/switch/Switch';
 import type { FrontendBundle } from '../../bundles/types';
 import './software.css';
 
-type Props = { bundles: readonly FrontendBundle[] };
+type Props = { bundles: readonly FrontendBundle[]; onBack: () => void };
 
 export const SoftwarePage = defineComponent(
     (props: Props) => {
@@ -16,23 +16,25 @@ export const SoftwarePage = defineComponent(
             if (selected.value)
                 return (
                     <div class="ap-software">
-                        <BackButton
-                            onBack={() => {
-                                selected.value = undefined;
-                            }}
-                        />
+                        <header class="ap-software-heading">
+                            <BackButton onBack={() => { selected.value = undefined; }} />
+                            <h2>{bundle?.name ?? 'PixInsight'}</h2>
+                        </header>
                         {bundle ? (
                             h(bundle.settings)
                         ) : (
                             <section class="ap-software-section">
-                                <h3>PixInsight</h3>
                                 <p>{t('software.plannedDetails')}</p>
                             </section>
                         )}
                     </div>
                 );
 
-            return (
+            return (<>
+                <div class="ap-equipment-heading ap-settings-heading">
+                    <BackButton onBack={props.onBack} />
+                    <h2>{t('modules.software.title')}</h2>
+                </div>
                 <div class="ap-software-list">
                     {props.bundles.map((entry) =>
                         h(entry.summary, {
@@ -72,8 +74,8 @@ export const SoftwarePage = defineComponent(
                         </div>
                     </div>
                 </div>
-            );
+            </>);
         };
     },
-    { props: ['bundles'] },
+    { props: ['bundles', 'onBack'] },
 );

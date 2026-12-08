@@ -9,7 +9,8 @@ export function showReactiveDialog(title: string, render: () => VNodeChild, onCl
   const trigger = document.activeElement;
   const content = createApp({ render });
   const dialog = app.extensionManager.dialog.showExtensionDialog({
-    key: 'astrophoto.rebuild.' + crypto.randomUUID(),
+    // Match the host's stored key so its close callback can find this dialog.
+    key: 'extension-astrophoto.rebuild.' + crypto.randomUUID(),
     title,
     component: defineComponent(() => () => h('div', {
       onVnodeMounted: vnode => { content.mount(vnode.el as Element); },

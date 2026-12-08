@@ -233,12 +233,16 @@ test('reopening the panel does not repeat the same open failure', async () => {
 test('failure recovery opens diagnostics and requires confirmation before rebuilding', async () => {
   const state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Restore the database.', details: null });
   let submitted = false;
+  let completed = false;
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/User backups' });
+    if (path.endsWith('/native-picker')) return Response.json({ status: 'unavailable', path: null });
     if (path.endsWith('/reset')) {
       submitted = true;
       return Response.json({});
     }
+    if (completed) return Response.json({ ...lifecycle('ready'),
+      reset: { step: 'completed', backup_path: 'D:/User backups/backup', moved: [] },
+    });
     return Response.json(submitted ? {
       ...lifecycle('resetting'),
       reset: { step: 'backing_up', backup_path: 'D:/User backups/backup', moved: [], copied_bytes: 25, total_bytes: 100 },
@@ -246,7 +250,11 @@ test('failure recovery opens diagnostics and requires confirmation before rebuil
   });
   const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
   const close = vi.fn();
-  dialog.mockReturnValue({ closeDialog: close });
+  dialog.mockImplementation(({ key }: { key: string }) => {
+    // ComfyUI stores a prefixed key but closes using the key supplied by the extension.
+    const stored = key.startsWith('extension-') ? key : `extension-${key}`;
+    return { closeDialog: () => { if (key === stored) close(key); } };
+  });
   const wrapper = mountLifecycle();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   const options = app.extensionManager.toast.error.mock.calls.at(-1)![1];
@@ -259,21 +267,56 @@ test('failure recovery opens diagnostics and requires confirmation before rebuil
   const render = dialog.mock.calls.at(-1)![0].component.setup();
   const button = render().children[1].children[0];
   expect(button.type).toBe('button');
-  expect(button.children).toBe('Rebuild AstroPhoto data…');
+  expect(button.children).toBe('Clean up and rebuild…');
   await recovery.get('button').trigger('click');
   await expect.poll(() => dialog.mock.calls.length).toBe(2);
   expect(close).toHaveBeenCalled();
   const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
-  expect(rebuild.text()).toContain('D:/User backups/AstroPhoto-backup-');
   expect(rebuild.text()).not.toContain('Delete');
-  const start = rebuild.findAll('button').find(button => button.text() === 'Start rebuild')!;
+  const start = rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!;
+  expect(start.attributes('disabled')).toBeUndefined();
+  expect(app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/native-picker'))).toBe(false);
+  await rebuild.findAll('button').find(item => item.text() === 'Change backup location…')!.trigger('click');
+  await rebuild.findAll('button').find(item => item.text() === 'Choose folder')!.trigger('click');
+  await expect.poll(() => rebuild.text()).toContain('Enter a folder path on the host computer.');
+  await rebuild.get('input').setValue('D:/User backups');
+  expect(rebuild.text()).toContain('D:/User backups/AstroPhoto-backup-');
   expect(app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(false);
   await start.trigger('click');
   await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(true);
   await expect.poll(() => rebuild.get('progress').attributes('value')).toBe('25');
   expect(rebuild.get('progress').attributes('max')).toBe('100');
+  completed = true;
+  await expect.poll(() => rebuild.text(), { timeout: 4000 }).toContain('AstroPhoto data rebuilt.');
+  await rebuild.findAll('button').find(item => item.text() === 'Close')!.trigger('click');
+  expect(close).toHaveBeenLastCalledWith(dialog.mock.calls.at(-1)![0].key);
   rebuild.unmount();
   recovery.unmount();
+  wrapper.unmount();
+});
+
+test('a configuration error opens one confirmation with the default backup location', async () => {
+  const state = lifecycle('waiting_user', { code: 'RECOVERY_REQUIRED', message: 'Invalid settings.', details: { config_invalid: true } });
+  app.api.fetchApi.mockImplementation(async (path: string) => Response.json(path.endsWith('/reset') ? {} : state));
+  const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
+  dialog.mockReturnValue({ closeDialog: vi.fn() });
+  const wrapper = mountLifecycle();
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
+  const notice = app.extensionManager.toast.error.mock.calls.at(-1)![1];
+  expect(notice.action.label).toBe('Clean up and rebuild…');
+  notice.action.onClick();
+  expect(dialog.mock.calls).toHaveLength(1);
+  const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
+  const preview = rebuild.text().match(/C:\/AstroPhoto Backups\/AstroPhoto-backup-([a-f0-9-]+)/);
+  expect(preview).not.toBeNull();
+  expect(rebuild.get('summary').text()).toBe('Diagnostics');
+  expect(rebuild.find('input').exists()).toBe(false);
+  expect(app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(false);
+  await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
+  await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(true);
+  const [, request] = app.api.fetchApi.mock.calls.find(([path]) => path.endsWith('/reset'))!;
+  expect(JSON.parse(String(request.body))).toEqual({ backup_id: preview?.[1] });
+  rebuild.unmount();
   wrapper.unmount();
 });
 
@@ -296,7 +339,9 @@ test('open failure details list the latest unrecognized names on separate lines'
     error.mock.calls.at(-1)![1].action.onClick();
     const details = mount(dialog.mock.calls.at(-1)![0].component);
     const lines = details.findAll('li').map(line => line.text());
-    expect(lines.slice(-3)).toEqual(['Unrecognized files and folders', 'new.fit', '目录']);
+    const heading = lines.indexOf('Unrecognized files and folders');
+    expect(heading).toBeGreaterThanOrEqual(0);
+    expect(lines.slice(heading, heading + 3)).toEqual(['Unrecognized files and folders', 'new.fit', '目录']);
     expect(lines).toContain('Diagnostic ID: entries-test');
     expect(lines).not.toContain('first.fit');
     details.unmount();
@@ -461,10 +506,12 @@ test('the settings entry shares the rebuild confirmation and reports a refused r
   await wrapper.get('.ap-storage-actions button').trigger('click');
   await expect.poll(() => dialog.mock.calls.length).toBe(1);
   const confirm = mount(dialog.mock.calls.at(-1)![0].component);
-  expect(confirm.text()).toContain('AstroPhoto copies the current settings and database');
+  expect(confirm.text()).toContain('AstroPhoto backs up and verifies the current settings and database');
   expect(confirm.text()).toContain('Keeps stored media and original import files.');
+  await confirm.findAll('button').find(button => button.text() === 'Change backup location…')!.trigger('click');
+  await confirm.get('input').setValue('D:/User backups');
   expect(confirm.text()).toContain('D:/User backups/AstroPhoto-backup-');
-  await confirm.findAll('button').find(button => button.text() === 'Start rebuild')!.trigger('click');
+  await confirm.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
   await expect.poll(() => app.api.fetchApi.mock.calls.filter(([path]) => path.endsWith('/reset')).length).toBe(1);
   const [, request] = app.api.fetchApi.mock.calls.find(([path]) => path.endsWith('/reset'))!;
   expect(JSON.parse(String(request.body))).toEqual({ backup_directory: 'D:/User backups', backup_id: expect.any(String) });
@@ -473,6 +520,9 @@ test('the settings entry shares the rebuild confirmation and reports a refused r
   expect(failure.description).toBe('Another storage operation is active.');
   expect(failure.action.label).toBe('View recovery options');
   expect(confirm.text()).toContain('Another storage operation is active.');
+  await confirm.findAll('button').find(button => button.text() === 'Change backup location…')!.trigger('click');
+  expect(confirm.find('input').exists()).toBe(true);
+  expect(app.api.fetchApi.mock.calls.filter(([path]) => path.endsWith('/reset'))).toHaveLength(1);
   confirm.unmount();
   wrapper.unmount();
 });
@@ -498,7 +548,7 @@ test('a running rebuild disables the entry and keeps one resident progress notif
   await wrapper.get('.ap-storage-actions button').trigger('click');
   await expect.poll(() => dialog.mock.calls.length).toBe(1);
   const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
-  await rebuild.findAll('button').find(button => button.text() === 'Start rebuild')!.trigger('click');
+  await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
   await expect.poll(() => rebuild.text()).toContain('Backing up settings and the database…');
   expect(rebuild.get('progress').attributes('value')).toBe('10');
   expect(rebuild.get('progress').attributes('max')).toBe('40');

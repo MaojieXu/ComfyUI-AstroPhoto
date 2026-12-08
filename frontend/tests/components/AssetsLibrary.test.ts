@@ -8,7 +8,6 @@ import CatalogDetails from '../../src/features/assets/CatalogDetails.vue';
 import CatalogCalibration from '../../src/features/assets/CatalogCalibration.vue';
 import CatalogEditor from '../../src/features/assets/CatalogEditor.vue';
 import CaptureFields from '../../src/features/assets/CaptureFields.vue';
-import BatchActions from '../../src/features/assets/BatchActions.vue';
 import { applyCapturePreset } from '../../src/features/equipment/presets';
 import CatalogOpticalBinding from '../../src/features/assets/CatalogOpticalBinding.vue';
 import CatalogProjects from '../../src/features/assets/CatalogProjects.vue';
@@ -134,64 +133,6 @@ test('applying a preset keeps values missing from the preset', () => {
   expect(capture).toEqual({ gain: 200, offset: 20 });
 });
 
-test('batch deletion confirms each preview and reports partial failures', async () => {
-  const deleted = vi.fn();
-  const toast = { warning: vi.fn() };
-  Object.assign(app.extensionManager, { toast });
-  cleanups.push(() => { Reflect.deleteProperty(app.extensionManager, 'toast'); });
-  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
-  serve((path, request) => {
-    if (path === prefix + '/library/batch-deletion-impact') return Response.json({ items: [
-      { kind: 'subframe_collection', id: 'a', status: 'succeeded', result: { impact_revision: 'rev', projects: [], calibration_bindings: [] } },
-      { kind: 'subframe_collection', id: 'b', status: 'failed', error: { code: 'NOT_FOUND' } },
-    ] });
-    if (path === prefix + '/library/batch-delete') {
-      deleted(JSON.parse(String(request.body)));
-      return Response.json({ items: [{ kind: 'subframe_collection', id: 'a', status: 'succeeded' }] });
-    }
-  });
-  const element = document.createElement('div'); document.body.append(element);
-  const wrapper = mount(BatchActions, { attachTo: element, props: { items: [
-    { kind: 'subframe_collection', id: 'a', name: 'A' }, { kind: 'subframe_collection', id: 'b', name: 'B' },
-  ] }, global: { plugins: [createFrontendI18n()] } });
-  cleanups.push(() => { wrapper.unmount(); element.remove(); });
-  await page.getByRole('button', { name: 'Batch delete' }).click();
-  await vi.waitFor(() => expect(deleted).toHaveBeenCalledWith({ items: [{ kind: 'subframe_collection', id: 'a', impact_revision: 'rev' }] }));
-  await expect.element(page.getByText(/B · Failed · NOT_FOUND/)).toBeVisible();
-  await vi.waitFor(() => expect(toast.warning).toHaveBeenCalledOnce());
-});
-
-test('batch calibration unbind only submits collections with an existing binding', async () => {
-  const submitted = vi.fn();
-  app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
-  serve((path, request) => {
-    if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [
-      { id: 'master', name: 'Dark', master_type: 'dark' },
-    ], next: null });
-    if (path === prefix + '/catalog/calibration-bindings/batch') {
-      const body = JSON.parse(String(request.body));
-      if (body.preview) return Response.json({ items: [
-        { collection_id: 'a', bound: true, confirmation_token: 'token-a' },
-        { collection_id: 'b', bound: false, confirmation_token: 'token-b' },
-      ] });
-      submitted(body);
-      return Response.json({ items: [{ collection_id: 'a', bound: true }] });
-    }
-  });
-  const element = document.createElement('div'); document.body.append(element);
-  const wrapper = mount(BatchActions, { attachTo: element, props: { items: [
-    { kind: 'subframe_collection', id: 'a', name: 'A' }, { kind: 'subframe_collection', id: 'b', name: 'B' },
-  ] }, global: { plugins: [createFrontendI18n()] } });
-  cleanups.push(() => { wrapper.unmount(); element.remove(); });
-  await page.getByRole('button', { name: 'Batch calibration' }).click();
-  await page.getByRole('combobox', { name: 'Calibration master' }).click();
-  await page.getByRole('option', { name: /Dark/ }).click();
-  await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await vi.waitFor(() => expect(submitted).toHaveBeenCalledWith({ collection_ids: ['a'], master_id: 'master',
-    action: 'unbind', preview: false, confirmation_tokens: { a: 'token-a' } }));
-  await expect.element(page.getByText(/B · This master is not bound/)).toBeVisible();
-});
-
 test('asset type filter offers only types found in the catalog', async () => {
   serve(path => {
     if (path.startsWith(prefix + '/catalog/assets?')) return Response.json({ items: [
@@ -273,7 +214,7 @@ test.each([
   await expect.element(page.getByText('C:/test/workspace/objects/images/result.fit')).toBeVisible();
   await expect.element(page.getByText('Test note')).toBeVisible();
   expect(wrapper.find('.ap-catalog-subtitle').text()).toBe(endpoint === 'video' ? 'Video' : 'Image Result');
-  await button('Equipment and filter').click();
+  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
   expect(page.getByText('Imaging train').elements().length).toBe(train ? 1 : 0);
   await expect.element(page.getByText('Historic H-alpha')).toBeVisible();
 });
@@ -489,7 +430,7 @@ test.each([
       equipment_snapshot: { name: 'Imaging train' }, filter_state: 'selected', filter_id: filterId, filter_snapshot: { name: 'L' } },
   }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => wrapper.unmount());
-  await expect.element(button('Equipment and filter')).toHaveAttribute('aria-expanded', 'true');
+  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
   await page.getByRole('combobox', { name: label, exact: true }).click();
   await page.getByRole('option', { name: option === 'none' ? 'None' : 'Unspecified', exact: true }).click();
   await button('Save').click();
@@ -501,19 +442,11 @@ test('outer asset rows show name and type without batch selection or actions', a
   openSidebar();
   await allAssets();
   await expect.element(page.getByRole('button', { name: 'Andromeda.fit Master Frame', exact: true })).toBeVisible();
+  await expect.element(button('Filters')).toBeVisible();
+  await expect.element(button('Import Assets')).toBeVisible();
+  expect(button('Select multiple').elements()).toHaveLength(0);
   expect(page.getByRole('button', { name: 'More actions' }).elements()).toHaveLength(0);
   expect(page.getByRole('checkbox', { name: /Select / }).elements()).toHaveLength(0);
-});
-
-test('catalog assets can be selected for batch operations', async () => {
-  serve(path => path.startsWith(prefix + '/library/assets?')
-    ? Response.json({ items: [{ ...asset, catalog_resource: 'image_result' }], next: null }) : undefined);
-  openSidebar();
-  await allAssets();
-  await page.getByRole('button', { name: 'Select multiple' }).click();
-  await page.getByRole('checkbox', { name: 'Select Andromeda.fit' }).click();
-  await expect.element(page.getByText('1 selected')).toBeVisible();
-  await expect.element(page.getByRole('button', { name: 'Batch edit' })).toBeVisible();
 });
 
 test('asset rows identify videos, masters, results and unknown types', async () => {
@@ -550,30 +483,62 @@ test('the library opens a calibration master through its catalog resource', asyn
   expect(imageResult).not.toHaveBeenCalled();
 });
 
-test('calibration candidates show differences and missing metadata', async () => {
+test.each([false, true])('calibration candidates show differences and require confirmation (replacement: %s)', async replacement => {
   const id = '88888888-8888-4888-8888-888888888888';
+  const bind = vi.fn();
+  if (replacement) app.extensionManager.dialog.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   serve((path, request) => {
-    if (path === prefix + '/catalog/subframe_collection/' + id) return Response.json({ frame_type: 'light', master_ids: [] });
+    if (path === prefix + '/catalog/subframe_collection/' + id) {
+      const masterIds = bind.mock.calls.length ? ['conflict'] : replacement ? ['existing'] : [];
+      return Response.json({ frame_type: 'light', master_ids: masterIds });
+    }
     if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [
+      ...(replacement ? [{ id: 'existing', name: 'Existing Dark', master_type: 'dark' }] : []),
       { id: 'match', name: 'Matching Dark', master_type: 'dark' },
       { id: 'unknown', name: 'Unknown Dark', master_type: 'dark' },
       { id: 'conflict', name: 'Wrong Dark', master_type: 'dark' },
     ], next: null });
-    if (path.endsWith('/bindings') && request.method === 'POST') return Response.json({ items: [
-      { id: 'match', fields: { camera_id: { status: 'match', actual: 'A', expected: 'A' } } },
-      { id: 'unknown', fields: { gain: { status: 'unknown', actual: null, expected: 100 } } },
-      { id: 'conflict', fields: { camera_id: { status: 'difference', actual: 'A', expected: 'B' } } },
-    ] });
+    if (path.endsWith('/bindings') && request.method === 'POST') {
+      const body = JSON.parse(String(request.body));
+      if (!body.preview) {
+        bind(body);
+        return Response.json({});
+      }
+      return Response.json({ confirmation_token: 'token', items: [
+        { id: 'match', fields: { camera_id: { status: 'match', actual: 'A', expected: 'A' } } },
+        { id: 'unknown', fields: { gain: { status: 'unknown', actual: null, expected: 100 } } },
+        { id: 'conflict', fields: { camera_id: { status: 'difference', actual: 'A', expected: 'B' } },
+          ...(replacement ? { previous_master_name: 'Existing Dark' } : {}) },
+      ].filter(item => body.master_ids.includes(item.id)) });
+    }
     return undefined;
   });
   const element = document.createElement('div'); element.className = 'astrophoto-ui'; document.body.append(element);
   const wrapper = mount(CatalogCalibration, { attachTo: element, props: { id }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); element.remove(); });
-  await button('Calibration master').click();
-  await page.getByRole('button', { name: 'Choose', exact: true }).first().click();
-  await expect.element(page.getByText('Matching Dark')).toBeVisible();
-  await expect.element(page.getByText('Unknown Dark')).toBeVisible();
-  await expect.element(page.getByText('Wrong Dark')).toBeVisible();
+  await expect.element(page.getByRole('heading', { name: 'Calibration master' })).toBeVisible();
+  const dark = page.getByRole('combobox', { name: 'Dark', exact: true });
+  if (replacement) await expect.element(dark).toHaveTextContent('Existing Dark');
+  await dark.click();
+  await expect.element(page.getByRole('option', { name: 'Matching Dark' })).toBeVisible();
+  await expect.element(page.getByRole('option', { name: 'Unknown Dark' })).toBeVisible();
+  await page.getByRole('option', { name: 'Wrong Dark' }).click();
+  await expect.element(page.getByText(/Difference \(A \/ B\)/)).toBeVisible();
+  expect(bind).not.toHaveBeenCalled();
+  const confirm = button('Bind Calibration Masters');
+  await confirm.click();
+  if (replacement) {
+    await expect.poll(() => app.extensionManager.dialog.confirm.mock.calls.length).toBe(1);
+    await expect.element(confirm).toBeEnabled();
+    expect(bind).not.toHaveBeenCalled();
+    expect(app.extensionManager.dialog.confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: expect.stringContaining('Existing Dark'),
+    }));
+    await confirm.click();
+  }
+  await expect.poll(() => bind.mock.calls).toEqual([[{ master_ids: ['conflict'], preview: false, confirmation_token: 'token' }]]);
+  await expect.element(dark).toHaveTextContent('Wrong Dark');
+  await expect.element(button('Bind Calibration Masters')).not.toBeInTheDocument();
 });
 
 test.each(['missing cursor', 'repeated cursor', 'missing comparison', 'empty comparison', 'duplicate master', 'missing assigned'])('calibration rejects %s instead of showing partial candidates', async failure => {
@@ -615,7 +580,7 @@ test('subframe group editor submits group parameters and preserves optical snaps
   for (const id of ['ap-edit-frame-type', 'ap-edit-calibration-state']) {
     expect(container.querySelector<HTMLElement>('#' + id)!.getBoundingClientRect().width).toBeGreaterThan(80);
   }
-  await button(/Capture Parameters/).click();
+  await expect.element(page.getByRole('heading', { name: 'Capture Parameters' })).toBeVisible();
   await page.getByRole('spinbutton', { name: 'Gain' }).fill('120');
   await button('Save').click();
   await vi.waitFor(() => expect(sent).toEqual({ revision: 1, gain: 120 }));
@@ -660,15 +625,15 @@ test('subframe group displays shared parameters and read-only frame details', as
   const groupRow = page.getByRole('button', { name: 'M31 capture Subframe Group', exact: true });
   await groupRow.click();
   await page.getByRole('button', { name: 'More actions' }).first().click();
-  await expect.element(page.getByRole('menuitem', { name: 'Create Source node', exact: true })).toBeVisible();
+  await expect.element(page.getByRole('menuitem', { name: 'Create Source node', exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole('menuitem', { name: 'Delete asset', exact: true })).toBeVisible();
   await userEvent.keyboard('{Escape}');
-  await button('Equipment and filter').click();
+  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
   await expect.element(page.getByText(/Camera 1/)).toBeVisible();
   await expect.element(page.getByText('ASI2600MM')).toBeVisible();
   await expect.element(page.getByText('L filter')).toBeVisible();
   expect(page.getByText('Ha filter').elements()).toHaveLength(0);
-  await button('Capture Parameters').click();
+  await expect.element(page.getByRole('heading', { name: 'Capture Parameters' })).toBeVisible();
   await expect.element(page.getByText('180', { exact: true })).toBeVisible();
   expect(app.api.fetchApi.mock.calls.some(([path]) => path.includes('/files?view=assets'))).toBe(false);
   await button('2 frames').click();
@@ -695,7 +660,9 @@ test('import offers four types and opens the appropriate browser file picker', a
 });
 
 test('UX-01/02: preserves the Assets filters and retains three host tabs in a narrow sidebar', async () => {
-  serve();
+  serve(path => path.startsWith(prefix + '/catalog/projects?')
+    ? Response.json({ items: [project], next: null })
+    : undefined);
   const { element, i18n } = openSidebar(245);
   await expect.element(tab('All Assets')).toBeVisible();
   const assetsTabs = element.querySelectorAll<HTMLElement>('[aria-label="Assets"] [role="tab"]');
@@ -707,8 +674,14 @@ test('UX-01/02: preserves the Assets filters and retains three host tabs in a na
   await expect.element(page.getByRole('combobox', { name: 'Search projects and assets' })).toBeVisible();
   const projectToolbar = element.querySelector<HTMLElement>('.ap-project-toolbar')!;
   const projectSearch = element.querySelector<HTMLElement>('.ap-project-tree-search')!;
-  expect(projectSearch.getBoundingClientRect().width).toBeCloseTo(projectToolbar.getBoundingClientRect().width, 0);
-  await expect.element(button('Calibration Library')).not.toBeInTheDocument();
+  const projectRow = button(project.name);
+  await expect.element(projectRow).toBeVisible();
+  const toolbarBounds = projectToolbar.getBoundingClientRect();
+  const searchBounds = projectSearch.getBoundingClientRect();
+  expect(searchBounds.width).toBeCloseTo(toolbarBounds.width, 0);
+  expect(searchBounds.top).toBeGreaterThan(toolbarBounds.top);
+  expect(searchBounds.bottom).toBeLessThan(projectRow.element().getBoundingClientRect().top);
+  await expect.element(page.getByRole('heading', { name: 'Calibration Library' })).not.toBeInTheDocument();
   await allAssets();
   expect(element.querySelector('#ap-asset-panel-allAssets > .ap-assets-toolbar details')).toBeNull();
   await expect.element(button(/Andromeda.fit/)).toBeVisible();
@@ -716,7 +689,7 @@ test('UX-01/02: preserves the Assets filters and retains three host tabs in a na
   await button('Filters').click();
   await button('Master Frame 1').click();
   await userEvent.keyboard('{Escape}');
-  await expect.element(button('Calibration Library')).not.toBeInTheDocument();
+  await expect.element(page.getByRole('heading', { name: 'Calibration Library' })).not.toBeInTheDocument();
   await expect.element(page.getByRole('combobox', { name: 'Search assets' })).toHaveValue('Andromeda');
   await button('Filters').click();
   await expect.element(button('Master Frame 1')).toHaveAttribute('aria-pressed', 'true');
@@ -827,9 +800,65 @@ test('import calibration rejects malformed candidate responses', async () => {
   selectImportFile(element, new File(['12345678'], 'a.fit', { lastModified: 1234 }), true);
   await page.getByRole('combobox', { name: 'Frame Type' }).click();
   await page.getByRole('option', { name: 'Light', exact: true }).click();
-  await page.getByRole('button', { name: /Calibration Library/ }).click();
+  await expect.element(page.getByRole('heading', { name: 'Calibration Library' })).toBeVisible();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
-  expect(page.getByText('Dark', { exact: true }).elements()).toHaveLength(0);
+  await expect.element(page.getByRole('combobox', { name: 'Dark', exact: true })).toBeDisabled();
+});
+
+test('subframe import keeps one master per type and waits for candidate verification', async () => {
+  const preview = vi.fn();
+  let failCandidates = false;
+  serve((path, request) => {
+    if (path === prefix + '/storage') return Response.json(storage(3));
+    if (path.startsWith(prefix + '/catalog/calibration-candidates?')) return failCandidates
+      ? new Response(null, { status: 503 }) : Response.json({ items: [
+      { id: 'dark-one', name: 'First dark', master_type: 'dark', status: 'match', comparison: {} },
+      { id: 'dark-two', name: 'Second dark', master_type: 'dark', status: 'match', comparison: {} },
+      { id: 'bias-one', name: 'First bias', master_type: 'bias', status: 'match', comparison: {} },
+    ], next: null });
+    if (path === prefix + '/library/direct-imports/preview') {
+      preview(JSON.parse(String(request.body)));
+      return Response.json({ preview_id: 'preview', file_count: 1, failed: 1, size_bytes: 8, workspaces: [] });
+    }
+    return undefined;
+  });
+  const { element } = openSidebar(245);
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  await importAssets();
+  await kindButton('Subframe Group').click();
+  selectImportFile(element, new File(['12345678'], 'a.fit', { lastModified: 1234 }), true);
+  await page.getByRole('combobox', { name: 'Frame Type' }).click();
+  await page.getByRole('option', { name: 'Light', exact: true }).click();
+  const dark = page.getByRole('combobox', { name: 'Dark', exact: true });
+  const bias = page.getByRole('combobox', { name: 'Bias', exact: true });
+  await expect.element(dark).toBeEnabled();
+  const darkControl = dark.element();
+  const darkLabel = element.querySelector(`label[for="${darkControl.id}"]`)!;
+  expect(darkLabel.getBoundingClientRect().bottom).toBeLessThan(darkControl.getBoundingClientRect().top);
+  expect(darkControl.getBoundingClientRect().right).toBeLessThanOrEqual(element.getBoundingClientRect().right);
+  await dark.click();
+  await page.getByRole('option', { name: 'First dark' }).click();
+  await bias.click();
+  await page.getByRole('option', { name: 'First bias' }).click();
+  await dark.click();
+  await page.getByRole('option', { name: 'Second dark' }).click();
+  await expect.element(bias).toHaveTextContent('First bias');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Calibrated group');
+  await expect.element(button('Import')).toBeEnabled();
+  failCandidates = true;
+  await page.getByRole('spinbutton', { name: 'Exposure (s)', exact: true }).fill('120');
+  await expect.element(page.getByText('Retry checking the selected master frames before importing.')).toBeVisible();
+  await expect.element(dark).toHaveTextContent('Second dark');
+  await expect.element(bias).toHaveTextContent('First bias');
+  await expect.element(button('Import')).toBeDisabled();
+  expect(preview).not.toHaveBeenCalled();
+  failCandidates = false;
+  await button('Retry').click();
+  await expect.element(dark).toBeEnabled();
+  await button('Import').click();
+  await vi.waitFor(() => expect(preview).toHaveBeenCalledWith(expect.objectContaining({
+    catalog: expect.objectContaining({ master_ids: ['bias-one', 'dark-two'] }),
+  })));
 });
 
 test('copy subframe selection appends folders and removes only the selected frame', async () => {
@@ -1042,8 +1071,7 @@ test.each(['Master Frame', 'Image Result'])('%s saves the same image result mode
   selectImportFile(element, new File(['12345678'], 'stack.fit', { lastModified: 1234 }));
   await page.getByRole('textbox', { name: 'Name' }).fill('Stack');
   if (kind === 'Image Result') {
-    await expect.element(button('Equipment and filter')).toHaveAttribute('aria-expanded', 'false');
-    await button('Equipment and filter').click();
+    await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
     const trainSelect = page.getByRole('combobox', { name: 'Equipment Train', exact: true });
     await trainSelect.click();
     await page.getByRole('option', { name: 'Imaging train', exact: true }).click();
@@ -1086,17 +1114,16 @@ test('calibration master is configured during the master frame import', async ()
   })));
 });
 
-test('capture editor keeps sensitivity values and places binning in more parameters', async () => {
+test('capture editor shows binning directly and keeps sensitivity values', async () => {
   const values: Record<string, string | number> = reactive({ binning: '1', gain: 100, offset: 0 });
   const wrapper = mount(CaptureFields, { props: { modelValue: values }, attachTo: document.body,
     global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => wrapper.unmount());
-  await button(/Capture Parameters/).click();
-  await expect.element(button(/More parameters/)).toHaveAttribute('aria-expanded', 'false');
+  await expect.element(page.getByRole('heading', { name: 'Capture Parameters' })).toBeVisible();
+  await expect.element(page.getByRole('combobox', { name: 'Binning' })).toBeVisible();
   await page.getByRole('combobox', { name: 'Sensitivity' }).click();
   await page.getByRole('option', { name: 'ISO', exact: true }).click();
   await page.getByRole('spinbutton', { name: 'ISO' }).fill('800');
-  await button(/More parameters/).click();
   await expect.element(page.getByRole('combobox', { name: 'Binning' })).toHaveTextContent('1 × 1');
   await page.getByRole('combobox', { name: 'Binning' }).click();
   await page.getByRole('option', { name: '2 × 2', exact: true }).click();
@@ -1816,6 +1843,29 @@ test('project tree supports keyboard navigation and retains ancestors in search'
   await expect.element(page.getByRole('combobox', { name: 'Search projects and assets' })).toHaveValue('Moon');
   await page.getByRole('combobox', { name: 'Search projects and assets' }).fill('No such item');
   await expect.element(page.getByText('No matching items.')).toBeVisible();
+});
+
+test.each(['{ArrowUp}', '{Shift>}{Tab}{/Shift}'])('keyboard navigation reveals the project row above the sticky search boundary (%s)', async keys => {
+  const projects = Array.from({ length: 32 }, (_, index) => ({ ...project, id: String(index), name: `Project ${index}` }));
+  serve(path => path.startsWith(prefix + '/catalog/projects?')
+    ? Response.json({ items: projects, next: null })
+    : undefined);
+  const { element } = openSidebar(245);
+  await tab('Projects').click();
+  const previous = button(projects[10].name);
+  const current = button(projects[11].name);
+  await expect.element(current).toBeInTheDocument();
+  const scrollView = element.querySelector<HTMLElement>('#ap-asset-panel-projects')!;
+  scrollView.style.maxHeight = '180px';
+  const toolbar = element.querySelector<HTMLElement>('.ap-project-toolbar')!;
+  const previousBounds = previous.element().getBoundingClientRect();
+  scrollView.scrollTop = previousBounds.top - toolbar.getBoundingClientRect().bottom + previousBounds.height / 2;
+  expect(previous.element().getBoundingClientRect().top).toBeLessThan(toolbar.getBoundingClientRect().bottom);
+  expect(current.element().getBoundingClientRect().top).toBeGreaterThan(toolbar.getBoundingClientRect().bottom);
+  (current.element() as HTMLElement).focus({ preventScroll: true });
+  await userEvent.keyboard(keys);
+  await expect.element(previous).toHaveFocus();
+  expect(previous.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(toolbar.getBoundingClientRect().bottom - 1);
 });
 
 test('host notification adapter uses the current toast API and forwards description options', async () => {

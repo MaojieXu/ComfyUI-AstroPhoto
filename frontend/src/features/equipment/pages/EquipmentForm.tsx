@@ -20,7 +20,7 @@ export const EquipmentForm = defineComponent((props: {
     const { kind, original, input, change, saved, back, reload } = props;
     const pending = action.pending.value;
     const error = action.error.value;
-    return <form aria-busy={pending} onSubmit={event => {
+    return <form class="ap-equipment-form" aria-busy={pending} onSubmit={event => {
       event.preventDefault();
       void action.run(async signal => {
         const device = await saveEquipment(kind, input, original, signal);
@@ -29,19 +29,18 @@ export const EquipmentForm = defineComponent((props: {
     }}>
       <h2>{t('equipment.' + (original ? 'editDevice' : 'addDevice'))} · {t('equipment.values.' + kind)}</h2>
       <fieldset disabled={pending}><legend>{t('equipment.basics')}</legend>
-        <div class="ap-equipment-grid">
+        <div class="ap-equipment-form-rows">
           <Field label={t('equipment.fields.product_name')} name="product_name" value={input.product_name} required
             error={error} onChange={product_name => change({ ...input, product_name,
               name: nameEdited.value ? input.name : product_name })} />
-          <Field label={t('equipment.fields.name')} name="name" value={input.name} required
+          <Field label={t('equipment.fields.name')} name="name" value={input.name} hint={t('equipment.uniqueDeviceNameHint')} required
             error={error} onChange={name => { nameEdited.value = true; change({ ...input, name }); }} />
-          <small>{t('equipment.uniqueDeviceNameHint')}</small>
           <Field label={t('equipment.fields.notes')} name="notes" type="textarea" value={input.notes}
             error={error} onChange={notes => change({ ...input, notes: notes || null })} />
         </div>
       </fieldset>
       {deviceSpecificationFields[kind].length > 0 && <fieldset disabled={pending}><legend>{t('equipment.specs')}</legend>
-        <div class="ap-equipment-grid">{deviceSpecificationFields[kind].map(key => key === 'sensor_color'
+        <div class="ap-equipment-form-rows">{deviceSpecificationFields[kind].map(key => key === 'sensor_color'
           ? <Field key={key} label={t('equipment.fields.' + key)} name={key} error={error} control={(id, invalid) =>
             <ComfySingleSelect id={id} label={t('equipment.fields.' + key)} value={input.sensor_color ?? ''}
               options={[{ value: '', label: t('equipment.unspecified') }, { value: 'color', label: t('equipment.values.color') },

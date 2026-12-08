@@ -6,6 +6,7 @@ from threading import Event
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+import pytest
 
 from astrophoto.api.routes import register_routes
 from astrophoto.core.config import AppConfig
@@ -45,17 +46,22 @@ def keep_media(workspace: Path) -> Path:
     return media
 
 
-def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkeypatch):
+@pytest.mark.parametrize('use_default', [True, False])
+def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkeypatch, use_default):
     runtime, app = storage_app(tmp_path, monkeypatch)
     root = runtime.storage.root
     workspace = workspace_of(runtime)
     workspace_id = runtime.storage.initial_workspace_id
     instance_id = runtime.storage.workspaces.instance_id
     media = keep_media(workspace)
+    default = root.parent / 'AstroPhoto Backups'
+    backup_id = '11111111-1111-4111-8111-111111111111'
+    assert not default.exists()
+    payload = {'backup_id': backup_id} if use_default else {'backup_directory': str(tmp_path)}
 
     async def exercise():
         async with TestClient(TestServer(app)) as client:
-            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL, json={"backup_directory": str(tmp_path)})
+            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL, json=payload)
             assert accepted.status == 202
             started = await accepted.json()
             assert started["status"] == "resetting"
@@ -69,7 +75,9 @@ def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkey
             assert lifecycle["reset"]["step"] == "completed"
             assert lifecycle["reset"]["error"] is None
             backup = Path(lifecycle["reset"]["backup_path"])
-            assert backup.parent == tmp_path
+            assert backup.parent == (default if use_default else tmp_path)
+            if use_default:
+                assert backup.name == 'AstroPhoto-backup-' + backup_id
             assert {"config/settings.json", "database/assets.db"} <= set(lifecycle["reset"]["moved"])
             assert (backup / "config/settings.json").is_file()
             assert (backup / DATABASE_FILE).is_file()

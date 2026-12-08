@@ -66,42 +66,50 @@ function selectOptions(rows: { id: string; name: string }[], key: string) {
 </script>
 
 <template>
-  <fieldset class="ap-assets-form" :disabled="saving">
-    <legend>{{ t('assetLibrary.attributes') }}</legend>
-    <label v-for="(options, key) in values" :key="key" class="ap-assets-field" :for="props.id + '-' + key">
-      {{ t('assetLibrary.fields.' + key) }}
-      <ComfySingleSelect :id="props.id + '-' + key" :value="String(model[key] ?? '')" :label="t('assetLibrary.fields.' + key)"
-        :disabled="saving" :options="[localizedEmpty, ...options.map(value => ({ value, label: t('assetLibrary.values.' + value) }))]"
-        @change="set(key, $event || null)" />
-    </label>
-    <label v-for="key in details" :key="key">{{ t('assetLibrary.fields.' + key) }}
-      <Input class="ap-native-input" :model-value="String(model[key] ?? '')" @input="set(key, ($event.target as HTMLInputElement).value || null)" />
-    </label>
-    <label v-for="key in numbers" :key="key">{{ t('assetLibrary.fields.' + key) }}
-      <Input class="ap-native-input" type="number" step="any" :model-value="String(model[key] ?? '')" @input="setNumber(key, $event)" />
-    </label>
-    <label :for="props.id + '-camera'">{{ t('assetLibrary.fields.camera_id') }}</label>
-    <ComfySingleSelect :id="props.id + '-camera'" :value="String(model.camera_id ?? '')" :label="t('assetLibrary.fields.camera_id')"
-      :disabled="saving" :options="selectOptions(cameras, 'camera_id')" @change="set('camera_id', $event || null)" />
-    <LibraryError v-if="devices.state === 'error'" :error="devices.error" :retry="refreshDevices" />
-    <ComfyMultiSelect :label="t('assetLibrary.fields.equipment_ids')" :placeholder="t('assetLibrary.fields.equipment_ids')"
-      :empty-text="t('assetLibrary.noMatches')" :options="equipment" :value="Array.isArray(model.equipment_ids) ? model.equipment_ids : []"
-      :disabled="!!saving" @change="set('equipment_ids', $event)" />
-    <label :for="props.id + '-optical'">{{ t('assetLibrary.fields.optical_train_id') }}</label>
-  <ComfySingleSelect :key="historicalOption?.label" :id="props.id + '-optical'" :value="String(model.optical_train_id ?? '')" :label="t('assetLibrary.fields.optical_train_id')"
-      :disabled="saving" :options="selectOptions(optical, 'optical_train_id')" @change="set('optical_train_id', $event || null)" />
-    <LibraryError v-if="trains.state === 'error'" :error="trains.error" :retry="refreshTrains" />
-    <template v-if="model.usage === 'flat' && model.calibration_state === 'calibrated'">
-      <p>{{ t('assetLibrary.flatRequirements') }}</p>
-      <label :for="props.id + '-calibration-source'">{{ t('assetLibrary.calibrationMethod') }}</label>
-      <ComfySingleSelect :id="props.id + '-calibration-source'" :value="String(model.calibration_method ?? '')"
-        :label="t('assetLibrary.calibrationMethod')" :disabled="saving"
-        :options="[localizedEmpty, ...['bias', 'dark_flat'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))]"
-        @change="model = { ...model, calibration_method: $event || null, calibration_source_asset_id: null }" />
-      <small v-if="model.calibration_source_asset_id">{{ t('assetLibrary.fields.calibration_source_asset_id') }} · {{ model.calibration_source_asset_id }}</small>
-      <AssetPicker v-if="typeof model.calibration_method === 'string'" :usage="model.calibration_method" :key="model.calibration_method"
-        :selected="typeof model.calibration_source_asset_id === 'string' ? [model.calibration_source_asset_id] : []"
-        @pick="set('calibration_source_asset_id', $event.id)" />
-    </template>
+  <fieldset class="ap-assets-form ap-asset-form-body" :disabled="saving">
+    <section class="ap-asset-section ap-asset-fields">
+      <h3>{{ t('assetLibrary.attributes') }}</h3>
+      <label v-for="(options, key) in values" :key="key" class="ap-assets-field" :for="props.id + '-' + key">
+        {{ t('assetLibrary.fields.' + key) }}
+        <ComfySingleSelect :id="props.id + '-' + key" :value="String(model[key] ?? '')" :label="t('assetLibrary.fields.' + key)"
+          :disabled="saving" :options="[localizedEmpty, ...options.map(value => ({ value, label: t('assetLibrary.values.' + value) }))]"
+          @change="set(key, $event || null)" />
+      </label>
+      <label v-for="key in details" :key="key">{{ t('assetLibrary.fields.' + key) }}
+        <Input class="ap-native-input" :model-value="String(model[key] ?? '')" @input="set(key, ($event.target as HTMLInputElement).value || null)" />
+      </label>
+      <label v-for="key in numbers" :key="key">{{ t('assetLibrary.fields.' + key) }}
+        <Input class="ap-native-input" type="number" step="any" :model-value="String(model[key] ?? '')" @input="setNumber(key, $event)" />
+      </label>
+      <label :for="props.id + '-camera'">{{ t('assetLibrary.fields.camera_id') }}
+        <ComfySingleSelect :id="props.id + '-camera'" :value="String(model.camera_id ?? '')" :label="t('assetLibrary.fields.camera_id')"
+          :disabled="saving" :options="selectOptions(cameras, 'camera_id')" @change="set('camera_id', $event || null)" />
+      </label>
+      <LibraryError v-if="devices.state === 'error'" :error="devices.error" :retry="refreshDevices" />
+      <div class="ap-asset-field">
+        {{ t('assetLibrary.fields.equipment_ids') }}
+        <ComfyMultiSelect :label="t('assetLibrary.fields.equipment_ids')" :placeholder="t('assetLibrary.fields.equipment_ids')"
+          :empty-text="t('assetLibrary.noMatches')" :options="equipment" :value="Array.isArray(model.equipment_ids) ? model.equipment_ids : []"
+          :disabled="!!saving" @change="set('equipment_ids', $event)" />
+      </div>
+      <label :for="props.id + '-optical'">{{ t('assetLibrary.fields.optical_train_id') }}
+        <ComfySingleSelect :key="historicalOption?.label" :id="props.id + '-optical'" :value="String(model.optical_train_id ?? '')" :label="t('assetLibrary.fields.optical_train_id')"
+          :disabled="saving" :options="selectOptions(optical, 'optical_train_id')" @change="set('optical_train_id', $event || null)" />
+      </label>
+      <LibraryError v-if="trains.state === 'error'" :error="trains.error" :retry="refreshTrains" />
+      <template v-if="model.usage === 'flat' && model.calibration_state === 'calibrated'">
+        <p>{{ t('assetLibrary.flatRequirements') }}</p>
+        <label :for="props.id + '-calibration-source'">{{ t('assetLibrary.calibrationMethod') }}
+          <ComfySingleSelect :id="props.id + '-calibration-source'" :value="String(model.calibration_method ?? '')"
+            :label="t('assetLibrary.calibrationMethod')" :disabled="saving"
+            :options="[localizedEmpty, ...['bias', 'dark_flat'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))]"
+            @change="model = { ...model, calibration_method: $event || null, calibration_source_asset_id: null }" />
+        </label>
+        <small v-if="model.calibration_source_asset_id">{{ t('assetLibrary.fields.calibration_source_asset_id') }} · {{ model.calibration_source_asset_id }}</small>
+        <AssetPicker v-if="typeof model.calibration_method === 'string'" :usage="model.calibration_method" :key="model.calibration_method"
+          :selected="typeof model.calibration_source_asset_id === 'string' ? [model.calibration_source_asset_id] : []"
+          @pick="set('calibration_source_asset_id', $event.id)" />
+      </template>
+    </section>
   </fieldset>
 </template>

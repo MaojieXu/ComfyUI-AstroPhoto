@@ -54,7 +54,7 @@ uv run pytest tests/packaging/test_api_inventory.py -q
 | 删除目录素材 | `DELETE /astrophoto/v1/catalog/{resource}/{id}` 及特定类型路径 | 清理登记、关联及受管文件，保留外部原件；有影响时先查询删除影响。 |
 | 查询删除影响 | 对应素材或子帧资源下的 `GET .../deletion-impact` | 返回关联、文件处理范围和确认摘要。 |
 | 移除项目节点 | `DELETE /astrophoto/v1/catalog/projects/{id}/nodes/{node_id}` | 只移除逻辑结构与引用，不删除素材文件。 |
-| 移除存储位置 | `DELETE /astrophoto/v1/storage/locations/{id}` | 处理受管数据迁移后移除登记；最后位置、冲突和活动操作受保护。 |
+| 移除存储位置 | `DELETE /astrophoto/v1/storage/locations/{id}` | 确认影响后移除登记。在线位置清理受管文件，离线位置保留磁盘文件。最后位置、冲突和活动操作受保护。 |
 
 ## MCP 调用方式
 

@@ -1,35 +1,12 @@
 {
   "assetLibrary": {
-    "batchNotBound": "This master is not bound; no change is needed.",
-    "batchWillUnbind": "The existing binding will be removed.",
-    "batchReceipt": "{succeeded} completed, {failed} failed.",
     "presetSaved": "Capture preset saved.",
     "presetRemoved": "Capture preset deleted.",
-    "batchSelectMode": "Select multiple",
-    "batchDone": "Done selecting",
-    "batchLimit": "Select up to 100 items per batch.",
     "advancedFilters": {
       "title": "Project and capture filters",
       "project": "Project",
       "unknown": "Unknown",
       "apply": "Apply filters"
-    },
-    "batch": {
-      "selected": "{count} selected",
-      "select": "Select {name}",
-      "edit": "Batch edit",
-      "remove": "Batch delete",
-      "clear": "Clear selection",
-      "field": "Field",
-      "value": "New value",
-      "emptyClears": "Leave empty to clear the selected field.",
-      "impact": "Project references {projects}, calibration links {calibration}",
-      "deleteTitle": "Batch delete",
-      "deleteMessage": "Delete {count} items? Original source files will be kept.",
-      "success": "Done",
-      "failed": "Failed",
-      "calibration": "Batch calibration",
-      "calibrationConfirm": "Confirm calibration changes for {count} collections?"
     },
     "biasCalibrationState": "Bias calibration state",
     "replaceCalibrationTitle": "Replace calibration master",
@@ -70,7 +47,8 @@
     "equipmentAndFilter": "Equipment and filter",
     "chooseFrameFirst": "Choose a frame type before binding calibration masters.",
     "noMatchingMasters": "No available calibration masters. Check the equipment and capture parameters.",
-    "selectCalibration": "Choose",
+    "selectCalibration": "Select master frame",
+    "calibrationRefreshRequired": "Retry checking the selected master frames before importing.",
     "assetType": "Asset type",
     "importNow": "Import",
     "importTypes": {
@@ -178,7 +156,6 @@
     "editReference": "Edit virtual reference",
     "editAssignment": "Edit assignment",
     "attachToSession": "Add to session {name}",
-    "createSource": "Create Source node",
     "registerMaster": "Register calibration master",
     "registerExistingMaster": "Select a master frame",
     "sourceCollection": "Source subframe group",

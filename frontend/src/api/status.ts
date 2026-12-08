@@ -60,8 +60,8 @@ export async function recoverDatabase(sourcePath: string, signal?: AbortSignal):
   await requestJson('/astrophoto/v1/storage/recovery/database', 'POST', { source_path: sourcePath }, signal);
 }
 export async function resetStorage(backupDirectory?: string, backupId?: string): Promise<void> {
-  await requestJson('/astrophoto/v1/storage/reset', 'POST', backupDirectory
-    ? { backup_directory: backupDirectory, backup_id: backupId } : {}, undefined, null);
+  await requestJson('/astrophoto/v1/storage/reset', 'POST',
+    { backup_directory: backupDirectory, backup_id: backupId }, undefined, null);
 }
 export async function acknowledgeNotices(ids: string[], signal?: AbortSignal): Promise<void> {
   await requestJson('/astrophoto/v1/storage/notices/acknowledge', 'POST', { notice_ids: ids }, signal);

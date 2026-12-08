@@ -73,6 +73,20 @@ def register_second_workspace(service, tmp_path):
     return service.workspaces.register(target, "Second")
 
 
+def test_reset_leaves_originals_intact_when_default_backup_location_is_occupied(storage):
+    root = storage.root
+    storage.close()
+    default = root.parent / "AstroPhoto Backups"
+    default.write_bytes(b"existing content")
+    originals = {relative: (root / relative).read_bytes() for relative in reset_module._reset_files(root)}
+    with pytest.raises(StorageError) as failed:
+        rebuild_storage(root)
+    assert failed.value.code == "INVALID_STORAGE_PATH"
+    assert load_reset(root) is None
+    assert default.read_bytes() == b"existing content"
+    assert all((root / relative).read_bytes() == contents for relative, contents in originals.items())
+
+
 def test_reset_moves_settings_and_database_into_a_unique_backup(storage):
     root = storage.root
     workspace = workspace_of(storage)
@@ -226,6 +240,31 @@ def test_failed_copy_preserves_live_files_and_keeps_the_journal(storage, monkeyp
     assert (root / DATABASE_FILE).read_bytes() == database
     assert load_reset(root)["stage"] == "copying"
     assert workspace.is_dir()
+
+
+def test_new_default_backup_id_does_not_resume_another_rebuild(storage, monkeypatch):
+    root = storage.root
+    storage.close()
+    originals = {relative: (root / relative).read_bytes() for relative in reset_module._reset_files(root)}
+    saved_id = "11111111-1111-4111-8111-111111111111"
+    different_id = "22222222-2222-4222-8222-222222222222"
+
+    def interrupt_copy(source, destination):
+        raise OSError("stopped during backup")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reset_module, "rename_noreplace", interrupt_copy)
+        with pytest.raises(OSError, match="stopped during backup"):
+            rebuild_storage(root, backup_id=saved_id)
+
+    journal = load_reset(root)
+    assert journal["stage"] == "copying" and journal["backup_id"] == saved_id
+    with pytest.raises(StorageError, match="Resume using the available backup location") as failed:
+        rebuild_storage(root, backup_id=different_id)
+    assert failed.value.code == "RECOVERY_REQUIRED"
+    assert load_reset(root) == journal
+    assert all((root / relative).read_bytes() == contents for relative, contents in originals.items())
+    assert rebuild_storage(root)["backup_path"] == journal["backup"]
 
 
 def test_interrupted_copy_can_change_unavailable_backup_destination(storage, tmp_path, monkeypatch):

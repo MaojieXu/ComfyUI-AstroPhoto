@@ -8,6 +8,7 @@ import './siril.css';
 
 export const sirilBundle: FrontendBundle = {
   id: 'siril',
+  name: 'Siril',
   summary: SirilSummary,
   settings: SirilSettings,
   messages: { en: { siril: en, errors: en.errors }, zh: { siril: zh, errors: zh.errors } },

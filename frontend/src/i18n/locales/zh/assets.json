@@ -1,35 +1,12 @@
 {
   "assetLibrary": {
-    "batchNotBound": "未绑定该主帧，无需解除。",
-    "batchWillUnbind": "将解除已有绑定。",
-    "batchReceipt": "完成 {succeeded} 项，失败 {failed} 项。",
     "presetSaved": "拍摄预设已保存。",
     "presetRemoved": "拍摄预设已删除。",
-    "batchSelectMode": "批量选择",
-    "batchDone": "完成选择",
-    "batchLimit": "每批最多选择 100 项。",
     "advancedFilters": {
       "title": "项目和拍摄参数筛选",
       "project": "项目",
       "unknown": "未知",
       "apply": "应用筛选"
-    },
-    "batch": {
-      "selected": "已选择 {count} 项",
-      "select": "选择 {name}",
-      "edit": "批量编辑",
-      "remove": "批量删除",
-      "clear": "清除选择",
-      "field": "修改字段",
-      "value": "新值",
-      "emptyClears": "留空将清除所选字段。",
-      "impact": "项目引用 {projects}，校准关联 {calibration}",
-      "deleteTitle": "批量删除",
-      "deleteMessage": "确定删除 {count} 项？来源原文件会保留。",
-      "success": "完成",
-      "failed": "失败",
-      "calibration": "批量校准",
-      "calibrationConfirm": "确认处理 {count} 个子帧组的校准绑定？"
     },
     "biasCalibrationState": "Bias 校准状态",
     "replaceCalibrationTitle": "替换校准主帧",
@@ -70,7 +47,8 @@
     "equipmentAndFilter": "设备与滤镜",
     "chooseFrameFirst": "请先确定帧类型，再绑定校准主帧。",
     "noMatchingMasters": "没有可用的校准主帧，请检查设备和拍摄参数。",
-    "selectCalibration": "选择",
+    "selectCalibration": "选择主帧",
+    "calibrationRefreshRequired": "请重试核验所选校准主帧，再继续导入。",
     "assetType": "素材类型",
     "importNow": "导入",
     "importTypes": {
@@ -178,7 +156,6 @@
     "editReference": "编辑虚拟引用",
     "editAssignment": "编辑校准关联",
     "attachToSession": "加入会话 {name}",
-    "createSource": "创建源节点",
     "registerMaster": "登记校准主帧",
     "registerExistingMaster": "选择已有主帧",
     "sourceCollection": "来源子帧组",

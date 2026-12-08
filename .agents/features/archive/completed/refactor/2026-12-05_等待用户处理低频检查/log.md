@@ -1,10 +1,10 @@
 # 等待用户处理低频检查
 
 ## 当前状态
-- 状态：活动 / 未验证。
+- 状态：已完成并归档（2026-12-07）。用户知悉真实宿主预览未执行后明确要求直接归档。
 - 目标：生命周期处于 `waiting_user` 时用低频检查；用户操作或页面重新显示时立即刷新，并能反映其他页面或外部完成的恢复。
 - 进度：`useStorageLifecycle.ts` 中 `WAITING_USER_MS = 10000`，与 `READY_MS` 同为 10 秒；可见性与显式操作路径复用同一刷新入口。组件测试已补齐并通过，见下方 S1/S2 与 [report-01.md](report-01.md)。
-- 剩余工作：真实宿主用户预览与[存储界面状态与通知的用户预览验收](../2026-12-05_存储界面状态与通知的用户预览验收/log.md)合并安排；组件测试已完成，未发现需修复的实现缺陷。
+- 剩余验收：真实宿主预览未执行，仍保留在[存储界面状态与通知的用户预览验收](../../../../2026-12-05_存储界面状态与通知的用户预览验收/log.md)的整体验收范围；归档以组件验证为依据。
 - 待决定：无。
 
 ## 当前需求
@@ -42,9 +42,12 @@
 - 2026-12-07｜修改｜.agents/features/2026-12-05_等待用户处理低频检查/log.md｜记录已确认的验收安排。
 - 2026-12-06｜新增｜.agents/features/2026-12-05_等待用户处理低频检查/log.md｜拆出的单一场景记录。
 - 2026-12-06｜无代码变更｜frontend/src/features/storage/useStorageLifecycle.ts｜仅记录现状。
+- 2026-12-07｜修改｜.agents/features/archive/completed/refactor/2026-12-05_等待用户处理低频检查/log.md、guide_prompt.md、report-01.md｜记录归档决定与复核结果，更新跨 Feature 链接。
+- 2026-12-07｜移动｜.agents/features/2026-12-05_等待用户处理低频检查/ → .agents/features/archive/completed/refactor/2026-12-05_等待用户处理低频检查/｜按用户要求归档；前述活动路径为历史记录。
 
 ## 关键变化
 - 2026-12-07：按复核要求重写显式刷新计时用例：在等待态原周期 4000ms 处刷新，断言立即查询、旧周期 10 秒时点不触发（推进到刷新后 9000ms 仍为 3 次请求）、新周期在刷新后 10 秒触发（再推进 1010ms 增至 4 次）。用例改名并重新运行 `StorageLifecycle.test.ts` → 18 passed；未改业务源码。
 - 2026-12-07：按交接指南核对实现并补齐组件测试；`StorageLifecycle.test.ts` 18 passed、`SidebarNavigation.test.ts` 19 passed、相关存储面板用例 33 passed，`pnpm -C frontend typecheck`、`pnpm -C frontend lint` 与 `uv run pytest tests/packaging/test_document_navigation.py -q`（4 passed）通过。未发现实现缺陷，未改业务源码与构建产物。真实宿主与用户预览未执行，按计划与「存储界面状态与通知的用户预览验收」合并。
 - 2026-12-07：用户确认先核对并补齐等待态组件测试，真实宿主界面预览与关联 Feature 合并安排；测试及预览尚未执行。
 - 2026-12-06：由归档 Feature `2026-12-05-06-frontend-architecture` 的 R3 拆出。判定未验证：实现存在，用例未运行，真实宿主未预览。
+- 2026-12-07：按用户要求直接归档，真实宿主预览保留为未执行。当前工作树重跑 `pnpm -C frontend exec vitest run tests/components/StorageLifecycle.test.ts tests/components/SidebarNavigation.test.ts` → 2 个文件、34 项通过。独立只读审查对照 55608b0 与 2ca36b6 的相关变更及当前 HEAD 09a3d59，核实 S1/S2 及其覆盖，未发现本范围内的待修缺陷。10 秒节奏适用于成功返回等待态的状态查询，网络失败沿用通用重连节奏。

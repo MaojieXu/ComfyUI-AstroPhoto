@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import Button from '@comfyorg/design-system/button/Button';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
 import { allCatalogRows, type CalibrationComparison } from './api';
 import { useResource } from '../../shared/useResource';
-import { DetailAccordion } from '../../shared/DetailAccordion';
+import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
+import { calibrationTypes } from './calibrationTypes';
 import LibraryError from './LibraryError.vue';
 import RetryCalibrationBinding from './RetryCalibrationBinding.vue';
 
@@ -13,7 +14,8 @@ const props = defineProps<{ id: string }>();
 const { t } = useI18n();
 const error = shallowRef<unknown>();
 const busy = ref(false);
-const choosing = ref('');
+const selectedMasterId = ref('');
+const selectId = useId();
 const path = computed(() => '/astrophoto/v1/catalog/subframe_collection/' + encodeURIComponent(props.id));
 type Master = { id: string; name: string; master_type: string };
 const { resource, refresh } = useResource(computed(() => {
@@ -28,9 +30,7 @@ const { resource, refresh } = useResource(computed(() => {
       row => typeof row.master_type === 'string' && ['dark', 'bias', 'dark_flat', 'flat'].includes(row.master_type));
     const masterIndex = new Map(masters.map(master => [master.id, master]));
     if (masterIds.some(id => !masterIndex.has(id))) throw new ApiError('REVISION_CONFLICT');
-    const allowed = collection.frame_type === 'light' ? ['dark', 'bias', 'flat'] :
-      collection.frame_type === 'flat' ? ['bias', 'dark_flat'] :
-      ['dark', 'dark_flat'].includes(collection.frame_type) ? ['bias'] : [];
+    const allowed = calibrationTypes(collection.frame_type);
     const candidates = masters.filter(row => allowed.includes(row.master_type) && !masterIds.includes(row.id));
     const comparisons: CalibrationComparison[] = [];
     for (let start = 0; start < candidates.length; start += 1000) {
@@ -52,7 +52,23 @@ const { resource, refresh } = useResource(computed(() => {
     };
   };
 }));
-function reload() { choosing.value = ''; refresh(); }
+const rows = computed(() => {
+  if (resource.value.state !== 'ready') return [];
+  const { allowed, assigned, candidates } = resource.value.data;
+  return allowed.map(type => {
+    const bound = assigned.find(master => master.master_type === type);
+    const available = candidates.filter(master => master.master_type === type);
+    return {
+      type, bound, available,
+      candidate: available.find(master => master.id === selectedMasterId.value),
+      options: [
+        bound ? { value: bound.id, label: bound.name } : { value: '', label: t('assetLibrary.selectCalibration') },
+        ...available.map(master => ({ value: master.id, label: master.name })),
+      ],
+    };
+  });
+});
+function reload() { selectedMasterId.value = ''; refresh(); }
 async function unlink(master: string) {
   busy.value = true;
   error.value = undefined;
@@ -68,24 +84,28 @@ async function unlink(master: string) {
 </script>
 
 <template>
-  <DetailAccordion v-if="resource.state === 'ready'" :title="t('assetLibrary.master')">
-    <div v-for="type in resource.data.allowed" :key="type" class="ap-calibration-type">
-      <strong>{{ t('assetLibrary.values.' + type) }}</strong>
-      <div v-for="row in resource.data.assigned.filter(item => item.master_type === type)" :key="row.id">{{ row.name }} <Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="busy" @click="unlink(row.id)">{{ t('assetLibrary.remove') }}</Button></div>
-        <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="choosing = choosing === type ? '' : type">{{ t('assetLibrary.selectCalibration') }}</Button>
-        <template v-if="choosing === type">
-        <p v-if="!resource.data.candidates.some(item => item.master_type === type)" class="ap-catalog-meta">{{ t('assetLibrary.noMatchingMasters') }}</p>
-        <div v-for="row in resource.data.candidates.filter(item => item.master_type === type)" :key="row.id">
-          <span>{{ row.name }}</span>
-          <p class="ap-catalog-meta">{{ Object.values(row.comparison.fields).some(field => field.status === 'difference') ? t('assetLibrary.comparison.difference') : Object.values(row.comparison.fields).some(field => field.status === 'unknown') ? t('assetLibrary.comparison.unknown') : t('assetLibrary.comparison.match') }}</p>
-          <div v-for="(field, key) in row.comparison.fields" :key="key" class="ap-catalog-meta"><template v-if="field.status !== 'match'">{{ t('assetLibrary.catalogFields.' + key, key) }}: {{ t('assetLibrary.comparison.' + field.status) }}</template></div>
-          <p v-for="warning in row.comparison.warnings || []" :key="warning" class="ap-catalog-meta">{{ t('assetLibrary.calibrationWarnings.' + warning) }}</p>
-          <p v-if="row.comparison.bias_exposure_seconds != null" class="ap-catalog-meta">{{ t('assetLibrary.catalogFields.exposure_seconds') }}: {{ row.comparison.bias_exposure_seconds }}</p>
-          <RetryCalibrationBinding :collection-id="id" :master-ids="[row.id]" :previous-master="row.comparison.previous_master_name" new-binding @changed="reload" />
+  <section v-if="resource.state === 'ready'" class="ap-asset-section ap-asset-fields">
+    <h3>{{ t('assetLibrary.master') }}</h3>
+    <div v-for="row in rows" :key="row.type" class="ap-asset-field">
+      <label :for="selectId + '-' + row.type">{{ t('assetLibrary.values.' + row.type) }}</label>
+      <div class="ap-asset-field-value">
+        <ComfySingleSelect :id="selectId + '-' + row.type" :label="t('assetLibrary.values.' + row.type)"
+          :value="row.candidate?.id ?? row.bound?.id ?? ''" :options="row.options"
+          :disabled="busy || !row.available.length" @change="selectedMasterId = $event" />
+        <small v-if="!row.bound && !row.available.length" class="ap-catalog-meta">{{ t('assetLibrary.noMatchingMasters') }}</small>
+        <div v-if="row.candidate" class="ap-assets-form">
+          <p class="ap-catalog-meta">{{ Object.values(row.candidate.comparison.fields).some(field => field.status === 'difference') ? t('assetLibrary.comparison.difference') : Object.values(row.candidate.comparison.fields).some(field => field.status === 'unknown') ? t('assetLibrary.comparison.unknown') : t('assetLibrary.comparison.match') }}</p>
+          <div v-for="(field, key) in row.candidate.comparison.fields" :key="key" class="ap-catalog-meta"><template v-if="field.status !== 'match'">{{ t('assetLibrary.catalogFields.' + key, key) }}: {{ t('assetLibrary.comparison.' + field.status) }} ({{ field.actual ?? t('assetLibrary.values.unknown') }} / {{ field.expected ?? t('assetLibrary.values.unknown') }})</template></div>
+          <p v-for="warning in row.candidate.comparison.warnings || []" :key="warning" class="ap-catalog-meta">{{ t('assetLibrary.calibrationWarnings.' + warning) }}</p>
+          <p v-if="row.candidate.comparison.bias_exposure_seconds != null" class="ap-catalog-meta">{{ t('assetLibrary.catalogFields.exposure_seconds') }}: {{ row.candidate.comparison.bias_exposure_seconds }}</p>
+          <RetryCalibrationBinding :key="row.candidate.id" :collection-id="id" :master-ids="[row.candidate.id]"
+            new-binding @busy-change="busy = $event" @changed="reload" />
         </div>
-        </template>
+        <Button v-else-if="row.bound" type="button" class="ap-native-button ap-calibration-unlink" variant="textonly" size="md"
+          :disabled="busy" @click="unlink(row.bound.id)">{{ t('assetLibrary.remove') }}</Button>
+      </div>
     </div>
     <LibraryError v-if="error" :error="error" />
-  </DetailAccordion>
+  </section>
   <LibraryError v-else-if="resource.state === 'error'" :error="resource.error" :retry="refresh" />
 </template>

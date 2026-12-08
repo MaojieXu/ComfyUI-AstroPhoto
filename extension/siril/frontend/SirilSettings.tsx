@@ -164,24 +164,30 @@ export const SirilSettings = defineComponent(() => {
         const installKey = status?.os === 'Windows' ? 'siril.installWindows' : status?.os === 'Darwin'
             ? 'siril.installMac' : status?.os === 'Linux' ? 'siril.installLinux' : 'siril.installUnknown';
         return <>
-            <div class="ap-software-title">
-                <div><h3>Siril</h3><small>{t('siril.purpose')}</small></div>
-                <span class="ap-software-version">{t('siril.targetVersion', { version: status?.target_version ?? '1.4.5' })}</span>
-            </div>
-            <section class="ap-software-section">
-                <p class="ap-software-status" role="status">
-                    <span class="ap-software-dot" data-ready={status?.state === 'ready'} />
-                    {status ? stateText(status.state === 'ready' && !status.enabled ? 'SIRIL_DISABLED' : status.state) : resource.value.state === 'error' ? errorText(t, resource.value.error.code) : t('states.loading')}
-                </p>
-            </section>
+            <p class="ap-software-muted">{t('siril.purpose')}</p>
             <section class="ap-software-section ap-siril-connect">
                 <h3>{t('siril.connect')}</h3>
+                <dl class="ap-siril-fields">
+                    <div class="ap-siril-field">
+                        <dt>{t('siril.status')}</dt>
+                        <dd role="status">
+                            {status ? stateText(status.state === 'ready' && !status.enabled ? 'SIRIL_DISABLED' : status.state) : resource.value.state === 'error' ? errorText(t, resource.value.error.code) : t('states.loading')}
+                        </dd>
+                    </div>
+                    {status?.version && <div class="ap-siril-field">
+                        <dt>{t('siril.version')}</dt><dd>{status.version}</dd>
+                    </div>}
+                    <div class="ap-siril-field">
+                        <dt>{t('siril.targetVersion')}</dt><dd>{status?.target_version ?? '1.4.5'}</dd>
+                    </div>
+                    {status?.verified_at && <div class="ap-siril-field">
+                        <dt>{t('siril.verified')}</dt><dd>{new Date(status.verified_at).toLocaleString()}</dd>
+                    </div>}
+                    {status?.path && <div class="ap-siril-field ap-siril-active-path">
+                        <dt>{t('siril.activePath')}</dt><dd><code>{status.path}</code></dd>
+                    </div>}
+                </dl>
                 {configured && <>
-                    <dl class="ap-software-metadata">
-                        <dt>{t('siril.activePath')}</dt><dd>{status?.path}</dd>
-                        {status?.version && <><dt>{t('siril.version')}</dt><dd>{status.version}</dd></>}
-                        {status?.verified_at && <><dt>{t('siril.verified')}</dt><dd>{new Date(status.verified_at).toLocaleString()}</dd></>}
-                    </dl>
                     {!editing.value && <div class="ap-siril-actions">
                         <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                             {...{ onClick: () => { path.value = status?.path ?? ''; editing.value = true; manual.value = false; } }}>{t('siril.change')}</Button>
@@ -249,8 +255,12 @@ export const SirilSettings = defineComponent(() => {
             </section>
             <section class="ap-software-section ap-software-guide">
                 <h3>{t('siril.getSiril')}</h3>
-                <a href="https://siril.org/download/" target="_blank" rel="noreferrer">{t('siril.download')}</a>{' · '}
-                <a href="https://siril.org/download/2026-10-28-siril-1-4-5/" target="_blank" rel="noreferrer">{t('siril.release')}</a>
+                <a class="ap-siril-guide-link" href="https://siril.org/download/" target="_blank" rel="noreferrer">
+                    {t('siril.download')}<i class="icon-[lucide--external-link] size-4" aria-hidden="true" />
+                </a>
+                <a class="ap-siril-guide-link" href="https://siril.org/download/2026-10-28-siril-1-4-5/" target="_blank" rel="noreferrer">
+                    {t('siril.release')}<i class="icon-[lucide--external-link] size-4" aria-hidden="true" />
+                </a>
                 <DetailAccordion title={t('siril.install')} v-slots={{ default: () => <p>{t(installKey)}</p> }} />
             </section>
         </>;

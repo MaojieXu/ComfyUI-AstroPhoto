@@ -76,6 +76,10 @@ test('failed replacement preserves the saved configuration and the entered draft
   await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalled());
   expect((view.get('input').element as HTMLInputElement).value).toBe('D:\\missing\\siril-cli.exe');
   expect(view.text()).toContain(ready.path);
+  await view.findAll('button').find(b => b.text() === 'Cancel change')!.trigger('click');
+  expect(view.find('form').exists()).toBe(false);
+  expect(view.text()).toContain(ready.path);
+  expect(view.text()).not.toContain('D:\\missing\\siril-cli.exe');
   view.unmount();
 });
 

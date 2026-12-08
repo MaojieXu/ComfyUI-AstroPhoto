@@ -4,12 +4,11 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
-import { getJson, requestJson } from '../../api/client';
+import { ApiError, getJson, requestJson } from '../../api/client';
 import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Train } from '../equipment/api';
 import { useResource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { confirmAction } from '../../host/dialog';
-import { DetailAccordion } from '../../shared/DetailAccordion';
 import LibraryError from './LibraryError.vue';
 import CaptureFields from './CaptureFields.vue';
 import CameraPresetSelect from './CameraPresetSelect.vue';
@@ -38,6 +37,7 @@ type CatalogRecord = Partial<Record<CaptureKey, string | number | null>> & {
 const props = defineProps<{ endpoint: string; record: CatalogRecord; group: boolean }>();
 const emit = defineEmits<{ saved: [name: string]; cancel: [] }>();
 const { t } = useI18n();
+const nameInputId = useId();
 const masterId = useId();
 const cameraId = useId();
 const sourceId = useId();
@@ -71,6 +71,7 @@ const equipmentSummary = computed(() => {
 });
 const busy = ref(false);
 const error = shallowRef<unknown>();
+const nameConflict = computed(() => error.value instanceof ApiError && error.value.code === 'ASSET_NAME_CONFLICT');
 const { resource: trains } = useResource(async signal => {
   const rows: Train[] = []; let after: string | null = null;
   do { const page = await fetchOpticalTrains({ after: after ?? undefined }, signal); rows.push(...page.items.filter(row => row.status !== 'archived' && row.status !== 'deleted')); after = page.next; } while (after);
@@ -165,35 +166,50 @@ async function save() {
 </script>
 
 <template>
-  <form class="ap-assets-form ap-catalog-editor ap-import-fields" @submit.prevent="save">
-    <label class="ap-catalog-editor-wide">{{ t('assetLibrary.name') }}<Input v-model="draft.name" class="ap-native-input" required :disabled="busy" aria-describedby="ap-edit-name-hint" /></label>
-    <small id="ap-edit-name-hint" class="ap-catalog-meta ap-catalog-editor-wide">{{ t('assetLibrary.uniqueAssetName') }}</small>
-    <template v-if="isMaster">
-      <label class="ap-catalog-editor-wide" :for="masterId">{{ t('assetLibrary.facet.master_type') }}<ComfySingleSelect :id="masterId" :label="t('assetLibrary.facet.master_type')" :value="draft.master_type" :options="['unknown','light','dark','flat','bias','dark_flat'].map(value => ({ value, label: value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value) }))" @change="draft.master_type = $event" /></label>
-      <label v-if="isCalibration" class="ap-catalog-editor-wide" :for="biasCalibrationId">{{ t('assetLibrary.biasCalibrationState') }}<ComfySingleSelect :id="biasCalibrationId" :label="t('assetLibrary.biasCalibrationState')" :value="draft.bias_calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.bias_calibration_state = $event" /></label>
-      <template v-if="!trainId">
-        <label class="ap-catalog-editor-wide" :for="cameraId">{{ t('assetLibrary.catalogFields.camera_id') }}<ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="draft.camera_id" :options="cameraOptions" @change="draft.camera_id = $event" /></label>
-      </template>
-      <label class="ap-catalog-editor-wide" :for="sourceId">{{ t('assetLibrary.calibrationSource') }}<ComfySingleSelect :id="sourceId" :label="t('assetLibrary.calibrationSource')" :value="draft.source_collection_id" :options="sourceOptions" @change="draft.source_collection_id = $event" /></label>
-    </template>
-    <label v-if="record.asset_type === 'image_result' && !trainId" class="ap-catalog-editor-wide" :for="cameraId">{{ t('assetLibrary.catalogFields.camera_id') }}<ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="draft.camera_id" :options="cameraOptions" @change="draft.camera_id = $event" /></label>
-    <template v-if="group">
-      <label class="ap-catalog-editor-wide">{{ t('assetLibrary.catalogFields.frame_type') }}<ComfySingleSelect id="ap-edit-frame-type" :label="t('assetLibrary.catalogFields.frame_type')" :value="draft.frame_type" :options="['light','dark','flat','bias','dark_flat','unknown'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.frame_type = $event" /></label>
-      <label class="ap-catalog-editor-wide">{{ t('assetLibrary.fields.calibration_state') }}<ComfySingleSelect id="ap-edit-calibration-state" :label="t('assetLibrary.fields.calibration_state')" :value="draft.calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.calibration_state = $event" /></label>
-    </template>
-    <div v-if="group || isMaster || record.asset_type === 'image_result'" class="ap-catalog-editor-wide">
-      <CameraPresetSelect :camera-id="trainId ? (train?.camera_id || null) : (draft.camera_id || null)" :values="draft" @binning-confirmed="binningConfirmed = true" />
-      <CaptureFields v-model="draft" @binning-confirmed="binningConfirmed = true" />
-    </div>
-    <DetailAccordion class="ap-catalog-editor-wide" :title="t('assetLibrary.equipmentAndFilter')" :initially-open="record.asset_type !== 'image_result' || !!trainId">
-      <div class="ap-assets-form ap-import-fields">
-        <label class="ap-catalog-editor-wide" :for="trainSelectId">{{ t('assetLibrary.catalogFields.equipment_train_id') }}<ComfySingleSelect :id="trainSelectId" :label="t('assetLibrary.catalogFields.equipment_train_id')" :value="trainId" :options="trainOptions" @change="trainId = $event" /></label>
-        <dl v-if="equipmentSummary" class="ap-import-equipment ap-catalog-editor-wide"><template v-if="equipmentSummary.camera"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ equipmentSummary.camera }}</dd></template><template v-if="equipmentSummary.primary_optics"><dt>{{ t('assetLibrary.importCompact.primaryOptics') }}</dt><dd>{{ equipmentSummary.primary_optics }}</dd></template><template v-for="item in equipmentSummary.accessories" :key="item"><dt>{{ t('assetLibrary.importCompact.accessory') }}</dt><dd>{{ item }}</dd></template><template v-for="item in equipmentSummary.others" :key="item"><dt>{{ t('assetLibrary.importCompact.otherEquipment') }}</dt><dd>{{ item }}</dd></template></dl>
-        <label class="ap-catalog-editor-wide" :for="filterSelectId">{{ t('assetLibrary.catalogFields.filter') }}<ComfySingleSelect :id="filterSelectId" :label="t('assetLibrary.catalogFields.filter')" :value="filter" :disabled="!trainId" :options="[{ value: 'unknown', label: t('assetLibrary.values.unknown') }, { value: 'none', label: t('assetLibrary.noFilter') }, ...(filter === record.filter_id && !train?.filter_ids.includes(filter) ? [{ value: filter, label: record.filter_snapshot?.name || filter }] : []), ...(train?.filter_ids ?? []).map((id, index) => ({ value: id, label: train?.components?.find(item => item.id === id)?.name ?? train?.summary.filters[index] ?? id }))]" @change="filter = $event" /></label>
+  <form class="ap-asset-settings" @submit.prevent="save">
+    <section class="ap-asset-section ap-asset-fields">
+      <h3>{{ t('assetLibrary.basicInformation') }}</h3>
+      <div class="ap-asset-field">
+        <label :for="nameInputId">{{ t('assetLibrary.name') }}</label>
+        <div class="ap-asset-field-value">
+          <Input :id="nameInputId" v-model="draft.name" class="ap-native-input" required :disabled="busy" :aria-invalid="nameConflict || undefined"
+            :aria-describedby="nameConflict ? 'ap-edit-name-error' : 'ap-edit-name-hint'" />
+          <small id="ap-edit-name-hint" class="ap-catalog-meta">{{ t('assetLibrary.uniqueAssetName') }}</small>
+          <small v-if="nameConflict" id="ap-edit-name-error" class="ap-asset-field-error">{{ t('errors.ASSET_NAME_CONFLICT') }}</small>
+        </div>
       </div>
-    </DetailAccordion>
-    <label class="ap-catalog-editor-wide">{{ t('assetLibrary.fields.notes') }}<Textarea v-model="draft.notes" class="ap-native-input" /></label>
+      <template v-if="isMaster">
+        <label :for="masterId">{{ t('assetLibrary.facet.master_type') }}<ComfySingleSelect :id="masterId" :label="t('assetLibrary.facet.master_type')" :value="draft.master_type" :options="['unknown','light','dark','flat','bias','dark_flat'].map(value => ({ value, label: value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value) }))" @change="draft.master_type = $event" /></label>
+        <label v-if="isCalibration" :for="biasCalibrationId">{{ t('assetLibrary.biasCalibrationState') }}<ComfySingleSelect :id="biasCalibrationId" :label="t('assetLibrary.biasCalibrationState')" :value="draft.bias_calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.bias_calibration_state = $event" /></label>
+        <template v-if="!trainId">
+          <label :for="cameraId">{{ t('assetLibrary.catalogFields.camera_id') }}<ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="draft.camera_id" :options="cameraOptions" @change="draft.camera_id = $event" /></label>
+        </template>
+        <label :for="sourceId">{{ t('assetLibrary.calibrationSource') }}<ComfySingleSelect :id="sourceId" :label="t('assetLibrary.calibrationSource')" :value="draft.source_collection_id" :options="sourceOptions" @change="draft.source_collection_id = $event" /></label>
+      </template>
+      <label v-if="record.asset_type === 'image_result' && !trainId" :for="cameraId">{{ t('assetLibrary.catalogFields.camera_id') }}<ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="draft.camera_id" :options="cameraOptions" @change="draft.camera_id = $event" /></label>
+      <template v-if="group">
+        <label>{{ t('assetLibrary.catalogFields.frame_type') }}<ComfySingleSelect id="ap-edit-frame-type" :label="t('assetLibrary.catalogFields.frame_type')" :value="draft.frame_type" :options="['light','dark','flat','bias','dark_flat','unknown'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.frame_type = $event" /></label>
+        <label>{{ t('assetLibrary.fields.calibration_state') }}<ComfySingleSelect id="ap-edit-calibration-state" :label="t('assetLibrary.fields.calibration_state')" :value="draft.calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.calibration_state = $event" /></label>
+      </template>
+    </section>
+    <section class="ap-asset-section ap-asset-fields">
+      <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
+      <label :for="trainSelectId">{{ t('assetLibrary.catalogFields.equipment_train_id') }}<ComfySingleSelect :id="trainSelectId" :label="t('assetLibrary.catalogFields.equipment_train_id')" :value="trainId" :options="trainOptions" @change="trainId = $event" /></label>
+      <dl v-if="equipmentSummary" class="ap-import-equipment">
+        <template v-if="equipmentSummary.camera"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ equipmentSummary.camera }}</dd></template>
+        <template v-if="equipmentSummary.primary_optics"><dt>{{ t('assetLibrary.importCompact.primaryOptics') }}</dt><dd>{{ equipmentSummary.primary_optics }}</dd></template>
+        <template v-for="item in equipmentSummary.accessories" :key="item"><dt>{{ t('assetLibrary.importCompact.accessory') }}</dt><dd>{{ item }}</dd></template>
+        <template v-for="item in equipmentSummary.others" :key="item"><dt>{{ t('assetLibrary.importCompact.otherEquipment') }}</dt><dd>{{ item }}</dd></template>
+      </dl>
+      <label :for="filterSelectId">{{ t('assetLibrary.catalogFields.filter') }}<ComfySingleSelect :id="filterSelectId" :label="t('assetLibrary.catalogFields.filter')" :value="filter" :disabled="!trainId" :options="[{ value: 'unknown', label: t('assetLibrary.values.unknown') }, { value: 'none', label: t('assetLibrary.noFilter') }, ...(filter === record.filter_id && !train?.filter_ids.includes(filter) ? [{ value: filter, label: record.filter_snapshot?.name || filter }] : []), ...(train?.filter_ids ?? []).map((id, index) => ({ value: id, label: train?.components?.find(item => item.id === id)?.name ?? train?.summary.filters[index] ?? id }))]" @change="filter = $event" /></label>
+    </section>
+    <CaptureFields v-if="group || isMaster || record.asset_type === 'image_result'" v-model="draft" @binning-confirmed="binningConfirmed = true">
+      <CameraPresetSelect :camera-id="trainId ? (train?.camera_id || null) : (draft.camera_id || null)" :values="draft" @binning-confirmed="binningConfirmed = true" />
+    </CaptureFields>
+    <section class="ap-asset-section ap-asset-fields">
+      <label>{{ t('assetLibrary.fields.notes') }}<Textarea v-model="draft.notes" class="ap-native-input" :rows="2" /></label>
+    </section>
     <LibraryError v-if="error" :error="error" />
-    <div class="ap-assets-toolbar ap-catalog-editor-wide ap-catalog-editor-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="busy" @click="discard">{{ t('storage.cancel') }}</Button><Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="busy || !dirty || !draft.name.trim()">{{ t('assetLibrary.save') }}</Button></div>
+    <div class="ap-assets-toolbar ap-asset-settings-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="busy" @click="discard">{{ t('storage.cancel') }}</Button><Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="busy || !dirty || !draft.name.trim()">{{ t('assetLibrary.save') }}</Button></div>
   </form>
 </template>

@@ -59,61 +59,56 @@ export const OpticalTrainEditor = defineComponent((props: {
         ...(selected && !values.some(device => device.id === selected) ?
           [{ value: selected, label: name(selected) + flag(selected), disabled: true }] : [])];
     };
-    return <form aria-busy={pending} onSubmit={event => {
+    return <form class="ap-equipment-form" aria-busy={pending} onSubmit={event => {
       event.preventDefault();
       void action.run(save);
     }}>
       <h2>{t('equipment.' + (edit.id ? 'editTrain' : 'addTrain'))}</h2>
       <fieldset disabled={pending}>
         <legend>{t('equipment.basics')}</legend>
-        <div class="ap-equipment-grid">
-          <Field label={t('equipment.fields.name')} name="name" value={data.name} required error={error}
+        <div class="ap-equipment-form-rows">
+          <Field label={t('equipment.fields.name')} name="name" value={data.name} hint={t('equipment.uniqueTrainNameHint')} required error={error}
             onChange={name => editDraft({ ...data, name })} />
-          <small>{t('equipment.uniqueTrainNameHint')}</small>
           <Field label={t('equipment.fields.notes')} name="notes" type="textarea" value={data.notes} error={error}
             onChange={notes => editDraft({ ...data, notes: notes || null })} />
         </div>
       </fieldset>
       <ResourceContent resource={choices.resource.value} loadingLabel={t('states.loading')} retry={choices.refresh} renderError={renderEquipmentError} renderContent={() => <>
         <fieldset disabled={pending}><legend>{t('equipment.components')}</legend>
-          {(['camera_id', 'primary_optics_id'] as const).map(key => {
-            const kind = key === 'camera_id' ? 'camera' : 'primary_optics';
-            return <div class="ap-equipment-picker" key={key}>
-              <Field label={t('equipment.fields.' + key)} name={key} error={error}
+          <div class="ap-equipment-form-rows">
+            {(['camera_id', 'primary_optics_id'] as const).map(key => {
+              const kind = key === 'camera_id' ? 'camera' : 'primary_optics';
+              return <Field key={key} label={t('equipment.fields.' + key)} name={key} error={error} action={quickAdd(kind)}
                 control={(id, invalid) => <ComfySingleSelect id={id} label={t('equipment.fields.' + key)}
                   value={data[key] ?? ''} options={options(kind, data[key])} disabled={pending} invalid={invalid}
-                  onChange={value => editDraft({ ...data, [key]: value || null })} />} />
-              {quickAdd(kind)}
-            </div>;
-          })}
-          <div class="ap-equipment-picker">
-            <Field label={t('equipment.fields.accessory_ids')} name="accessory_id" error={error}
+                  onChange={value => editDraft({ ...data, [key]: value || null })} />} />;
+            })}
+            <Field label={t('equipment.fields.accessory_ids')} name="accessory_id" error={error} action={quickAdd('optical_accessory')}
               control={(id, invalid) => <ComfySingleSelect id={id} label={t('equipment.fields.accessory_ids')} value={data.accessory_id ?? ''}
                 options={options('optical_accessory', data.accessory_id)} disabled={pending} invalid={invalid}
                 onChange={value => editDraft({ ...data, accessory_id: value || null })} />} />
-            {quickAdd('optical_accessory')}
-          </div>
-          <div class="ap-equipment-picker">
             <div class="ap-equipment-field">
-              <span class="ap-equipment-picker-label">{t('equipment.fields.filter_ids')}</span>
-              <ComfyMultiSelect label={t('equipment.fields.filter_ids')} placeholder={t('equipment.pickDevice')}
-                emptyText={t('equipment.unspecified')} disabled={pending} value={data.filter_ids}
-                options={[...new Set([...available('filter').map(device => device.id), ...data.filter_ids])]
-                  .map(id => ({ value: id, name: name(id) + flag(id) }))}
-                onChange={filter_ids => { if (filter_ids.length <= 50) editDraft({ ...data, filter_ids }); }} />
+              <span>{t('equipment.fields.filter_ids')}</span>
+              <div class="ap-equipment-field-control">
+                <ComfyMultiSelect label={t('equipment.fields.filter_ids')} placeholder={t('equipment.pickDevice')}
+                  emptyText={t('equipment.unspecified')} disabled={pending} value={data.filter_ids}
+                  options={[...new Set([...available('filter').map(device => device.id), ...data.filter_ids])]
+                    .map(id => ({ value: id, name: name(id) + flag(id) }))}
+                  onChange={filter_ids => { if (filter_ids.length <= 50) editDraft({ ...data, filter_ids }); }} />
+                {quickAdd('filter')}
+              </div>
             </div>
-            {quickAdd('filter')}
-          </div>
-          <div class="ap-equipment-picker">
             <div class="ap-equipment-field">
-              <span class="ap-equipment-picker-label">{t('equipment.fields.other_ids')}</span>
-              <ComfyMultiSelect label={t('equipment.fields.other_ids')} placeholder={t('equipment.pickDevice')}
-                emptyText={t('equipment.unspecified')} disabled={pending} value={data.other_ids}
-                options={[...new Set([...available('other').map(device => device.id), ...data.other_ids])]
-                  .map(id => ({ value: id, name: name(id) + flag(id) }))}
-                onChange={other_ids => { if (other_ids.length <= 50) editDraft({ ...data, other_ids }); }} />
+              <span>{t('equipment.fields.other_ids')}</span>
+              <div class="ap-equipment-field-control">
+                <ComfyMultiSelect label={t('equipment.fields.other_ids')} placeholder={t('equipment.pickDevice')}
+                  emptyText={t('equipment.unspecified')} disabled={pending} value={data.other_ids}
+                  options={[...new Set([...available('other').map(device => device.id), ...data.other_ids])]
+                    .map(id => ({ value: id, name: name(id) + flag(id) }))}
+                  onChange={other_ids => { if (other_ids.length <= 50) editDraft({ ...data, other_ids }); }} />
+                {quickAdd('other')}
+              </div>
             </div>
-            {quickAdd('other')}
           </div>
         </fieldset>
       </>} />

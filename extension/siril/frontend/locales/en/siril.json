@@ -216,8 +216,8 @@
     "catalogue_access": "Catalogue access",
     "host_configured_Python_script_file": "Host-configured Python script"
   },
-  "targetVersion": "Target {version}",
-  "connect": "Connect Siril",
+  "targetVersion": "Target version",
+  "connect": "Connection settings",
   "change": "Change program",
   "cancelChange": "Cancel change",
   "browse": "Browse",

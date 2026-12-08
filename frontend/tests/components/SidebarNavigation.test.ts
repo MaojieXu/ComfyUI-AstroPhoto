@@ -316,7 +316,7 @@ test('settings hides the rebuild entry while failure notifications retain diagno
     const notice = failure()[0][1];
     expect(notice.description).toBe('The data directory settings could not be read or validated.');
     notice.action.onClick();
-    expect(app.extensionManager.dialog.showExtensionDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'The AstroPhoto data directory could not be opened.' }));
+    expect(app.extensionManager.dialog.showExtensionDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Clean up and rebuild AstroPhoto data' }));
     await expect.element(page.getByRole('tab', { name: 'Nodes', exact: true })).toBeVisible();
     await page.getByRole('tab', { name: 'Settings', exact: true }).click();
     const module = [...container.querySelectorAll<HTMLButtonElement>('.ap-module')].find(button => button.textContent?.includes('Configuration'))!;

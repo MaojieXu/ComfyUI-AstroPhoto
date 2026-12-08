@@ -100,13 +100,18 @@ export const SettingsPage = defineComponent(
                                 </Button>
                             </div>
                         ))}
-                    {activeModule && (
+                    {activeModule === 'software' && (
+                        <div class="ap-scroll">
+                            <SoftwarePage bundles={bundles} onBack={() => selectModule(null)} />
+                        </div>
+                    )}
+                    {activeModule && activeModule !== 'software' && (
                         <div class={activeModule === 'storage' ? 'ap-scroll ap-storage-detail' : 'ap-scroll'}>
                             <div class="ap-equipment-heading ap-settings-heading">
                                 <BackButton onBack={() => selectModule(null)} />
                                 <h2>{t('modules.' + String(activeModule) + '.title')}</h2>
                             </div>
-                            {activeModule !== 'storage' && activeModule !== 'software' && (
+                            {activeModule !== 'storage' && (
                                 <>
                                     <p>{t('modules.' + String(activeModule) + '.description')}</p>
                                     <p>{t('states.' + availability(activeModule))}</p>
@@ -119,7 +124,6 @@ export const SettingsPage = defineComponent(
                                         <StoragePage resource={storageResource} refresh={refreshStorage} />}
                                 </>
                             )}
-                            {activeModule === 'software' && <SoftwarePage bundles={bundles} />}
                         </div>
                     )}
                 </>

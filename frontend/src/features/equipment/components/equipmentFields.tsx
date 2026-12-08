@@ -23,6 +23,8 @@ export function renderEquipmentError(error: unknown, retry: () => void) {
 type FieldProps = {
   label: string;
   name: string;
+  hint?: string;
+  action?: VNodeChild;
   type?: 'text' | 'number' | 'textarea' | 'search';
   required?: boolean;
   min?: number;
@@ -38,16 +40,23 @@ export const Field = defineComponent((props: FieldProps) => {
   const { t } = useI18n();
   const id = useId();
   return () => {
-    const { label, name, value, onChange, control, type = 'text', required = false, min, max, step, error } = props;
+    const { label, name, hint, action, value, onChange, control, type = 'text', required = false, min, max, step, error } = props;
     const reason = error?.fields?.[name];
+    const describedBy = [hint && id + '-hint', reason && id + '-error'].filter(Boolean).join(' ');
     const attributes = { id, name, required, value: value ?? '', 'aria-invalid': reason ? true : undefined,
-      'aria-describedby': reason ? id + '-error' : undefined };
+      'aria-describedby': describedBy || undefined };
     return <div class="ap-equipment-field"><label for={id}>{label}{required ? ' *' : ''}</label>
-      {control ? control(id, Boolean(reason)) : type === 'textarea' ? <Textarea class="ap-native-input" {...{ ...attributes, maxlength: 4000, rows: 2 }}
-        modelValue={value ?? ''} onUpdate:modelValue={(next: string | number | undefined) => onChange?.(String(next ?? ''))} /> :
-        <Input class="ap-native-input" {...{ ...attributes, type, min, max, step, maxlength: 120 }} modelValue={value ?? ''}
-          onUpdate:modelValue={(next: string | number | undefined) => onChange?.(String(next ?? ''))} />}
-      {Boolean(reason) && <small id={id + '-error'} class="ap-equipment-error">{t('equipment.validation.' + String(reason))}</small>}
+      <div class="ap-equipment-field-value">
+        <div class="ap-equipment-field-control">
+          {control ? control(id, Boolean(reason)) : type === 'textarea' ? <Textarea class="ap-native-input" {...{ ...attributes, maxlength: 4000, rows: 2 }}
+            modelValue={value ?? ''} onUpdate:modelValue={(next: string | number | undefined) => onChange?.(String(next ?? ''))} /> :
+            <Input class="ap-native-input" {...{ ...attributes, type, min, max, step, maxlength: 120 }} modelValue={value ?? ''}
+              onUpdate:modelValue={(next: string | number | undefined) => onChange?.(String(next ?? ''))} />}
+          {action}
+        </div>
+        {hint && <small id={id + '-hint'} class="ap-equipment-field-hint">{hint}</small>}
+        {Boolean(reason) && <small id={id + '-error'} class="ap-equipment-error">{t('equipment.validation.' + String(reason))}</small>}
+      </div>
     </div>;
   };
-}, { props: ['label', 'name', 'type', 'required', 'min', 'max', 'step', 'error', 'control', 'value', 'onChange'] });
+}, { props: ['label', 'name', 'hint', 'action', 'type', 'required', 'min', 'max', 'step', 'error', 'control', 'value', 'onChange'] });

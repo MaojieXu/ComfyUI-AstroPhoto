@@ -28,8 +28,8 @@ function apply(id: string) {
 </script>
 
 <template>
-  <div v-if="cameraId" class="ap-assets-form">
-    <label>{{ t('assetLibrary.presets.title') }}
+  <div v-if="cameraId" class="ap-assets-form ap-asset-fields">
+    <label :for="selectId">{{ t('assetLibrary.presets.title') }}
       <ComfySingleSelect :id="selectId" :label="t('assetLibrary.presets.title')" value="" :options="options" @change="apply" />
     </label>
     <small v-if="resource.state === 'loading'">{{ t('states.loading') }}</small>

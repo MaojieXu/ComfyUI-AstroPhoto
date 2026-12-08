@@ -12,6 +12,7 @@ export type PreviewInspection = {
 
 export interface FrontendBundle {
   readonly id: string;
+  readonly name: string;
   readonly summary: Component<{ onOpen: () => void }>;
   readonly settings: Component;
   readonly messages: Readonly<Record<'en' | 'zh', Record<string, unknown>>>;

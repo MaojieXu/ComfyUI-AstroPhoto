@@ -44,19 +44,31 @@ test('wraps a 120-character registration name without horizontal scrolling', asy
   } finally { wrapper.unmount(); container.remove(); }
 });
 
-test('offers a retry when MCP is unavailable', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp', error: { code: 'PORT_IN_USE', message: 'Port in use' }, connections: [], registrations: [], unassociated_registration: false });
+test('localizes the port conflict notice and keeps the system error in diagnostics', async () => {
+  const systemError = '[WinError 10048] 通常每个套接字地址只允许使用一次。';
+  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp', error: { code: 'PORT_IN_USE', message: systemError }, connections: [], registrations: [], unassociated_registration: false });
   api.retryMcp.mockResolvedValue(undefined);
+  app.extensionManager.toast.error.mockReturnValueOnce(76).mockReturnValue(77);
   const container = document.createElement('div'); document.body.append(container);
-  const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
+  const i18n = createFrontendI18n();
+  const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [i18n] } });
   try {
-    await expect.poll(() => app.extensionManager.toast.error.mock.calls.length > 0).toBe(true);
-    await wrapper.find('button').trigger('click');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[0]).toBe('MCP unavailable');
+    expect(app.extensionManager.toast.error.mock.calls.at(-1)![1]).toMatchObject({
+      description: 'The fixed port is in use. Close the program using it and retry.', action: { label: 'Diagnostics' },
+    });
+    i18n.global.locale.value = 'zh';
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[0]).toBe('MCP 不可用');
+    expect(app.extensionManager.toast.dismiss).toHaveBeenCalledWith(76);
     const [, notice] = app.extensionManager.toast.error.mock.calls.at(-1)!;
+    expect(notice).toMatchObject({
+      description: '固定端口已被占用。关闭占用它的程序后点击重试。', action: { label: '诊断详情' },
+    });
     notice.action.onClick();
     const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
     const details = mount(dialog.component);
     expect(details.text()).toContain('PORT_IN_USE');
+    expect(details.text()).toContain(systemError);
     await details.get('button').trigger('click');
     details.unmount();
     await expect.poll(() => api.retryMcp).toHaveBeenCalled();

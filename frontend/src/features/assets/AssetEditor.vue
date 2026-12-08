@@ -64,17 +64,20 @@ defineExpose({ discardDraft });
 </script>
 
 <template>
-  <section class="ap-assets-dialog-content">
-    <dl v-if="current" class="ap-assets-summary">
-      <div><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ formatBytes(current.size_bytes) }}</dd></div>
-      <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (current.available ? 'online' : 'offline')) }}</dd></div>
-    </dl>
+  <section class="ap-assets-dialog-content ap-asset-settings">
+    <section v-if="current" class="ap-asset-section">
+      <h3>{{ t('assetLibrary.basicInformation') }}</h3>
+      <dl class="ap-catalog-facts">
+        <div><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ formatBytes(current.size_bytes) }}</dd></div>
+        <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (current.available ? 'online' : 'offline')) }}</dd></div>
+      </dl>
+    </section>
     <form class="ap-assets-form" @submit.prevent="save">
       <AssetAttributes id="ap-edit-asset" v-model="attributes" :saving="pending" />
       <LibraryError v-if="error" :error="error" :retry="current && error instanceof ApiError && error.code === 'REVISION_CONFLICT' ? reload : undefined" />
-      <div class="ap-assets-toolbar">
-        <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="pending || !changed">{{ t('assetLibrary.save') }}</Button>
+      <div class="ap-assets-toolbar ap-asset-settings-actions">
         <Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="pending" @click="discardDraft">{{ t('storage.cancel') }}</Button>
+        <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="pending || !changed">{{ t('assetLibrary.save') }}</Button>
       </div>
     </form>
     <div v-if="current" class="ap-assets-toolbar">

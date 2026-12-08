@@ -29,9 +29,13 @@
     "storageNeedsAttention": "The data directory needs attention. Check the status and instructions in the panel.",
     "configHint": "Configuration formats may vary by client version. Check the client configuration location.",
     "copyFailed": "Could not copy the prompt.",
-    "portInUse": "The fixed port is in use. Close the program using it and retry.",
     "repairHint": "A dependency is missing. Run this command in the ComfyUI Python environment with pip available, or copy it for an agent to help.",
     "copyRepair": "Copy repair command",
     "uninstallHint": "After uninstalling AstroPhoto, remove this MCP configuration from the client."
+  },
+  "errors": {
+    "PORT_IN_USE": "The fixed port is in use. Close the program using it and retry.",
+    "DEPENDENCY_MISSING": "A required MCP dependency is missing. See diagnostics for the repair command.",
+    "START_FAILED": "The MCP service could not start. See diagnostics for the reason."
   }
 }

@@ -35,6 +35,7 @@ from .paths import canonicalize_root, checked_path, ensure_local_volume, rename_
 RESET_MARKER = Path("runtime/reset.json")
 SETTINGS_FILE = Path("config/settings.json")
 BACKUP_DIRECTORY = Path("runtime/reset-backups")
+DEFAULT_BACKUP_FOLDER = "AstroPhoto Backups"
 _UNREADABLE_DATABASE_CODES = {"DATABASE_INVALID", "DEV_SCHEMA_RESET_REQUIRED", "WAL_UNAVAILABLE",
                                "RECOVERY_REQUIRED", "STORAGE_UNAVAILABLE"}
 _STAGES = {"moving", "rebuilding"}
@@ -146,9 +147,8 @@ def reset_storage(root: Path, *, backup_directory: str | Path | None = None, bac
     marker = load_reset(root)
     try:
         if marker is None:
-            if backup_directory is None:
-                raise StorageError("INVALID_REQUEST", "Choose a backup directory before rebuilding")
-            parent = _backup_parent(root, backup_directory)
+            parent = (_default_backup_parent(root) if backup_directory is None
+                      else _backup_parent(root, backup_directory))
             settings, _ = _settings_state(root)
             database_state, locations = _database_state(root, instance)
             workspace = _resolve_workspace(root, instance, settings, locations, database_state)
@@ -161,7 +161,7 @@ def reset_storage(root: Path, *, backup_directory: str | Path | None = None, bac
             workspace = marker["workspace"]
         if marker["format_version"] == 2:
             _prepare_copy_backup(root, marker, backup_directory, backup_id, progress)
-        elif backup_directory is not None:
+        elif backup_directory is not None or backup_id is not None:
             raise StorageError("RECOVERY_REQUIRED", "Resume the existing rebuild with its recorded backup")
         if marker["format_version"] == 1 and marker["stage"] == "moving":
             _move_pending(root, marker, progress)
@@ -388,6 +388,21 @@ def _backup_parent(root: Path, selected: str | Path) -> Path:
     return parent
 
 
+def _default_backup_parent(root: Path) -> Path:
+    home = _backup_parent(root, root.parent)
+    directory = checked_path(home / DEFAULT_BACKUP_FOLDER)
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass  # The existing directory must pass the same path checks as a selected one.
+    except OSError as exc:
+        raise StorageError("INVALID_STORAGE_PATH", "Cannot create the default backup directory",
+                           details={"path": str(directory)}) from exc
+    else:
+        sync_directory(home)
+    return _backup_parent(root, directory)
+
+
 def _directory_identity(path: Path) -> list[int]:
     info = checked_path(path).lstat()
     if not stat.S_ISDIR(info.st_mode):
@@ -450,11 +465,11 @@ def _new_marker(root, instance, workspace, files, parent, backup_id) -> dict:
 
 
 def _prepare_copy_backup(root: Path, marker: dict, selected, backup_id, progress) -> None:
-    if selected is not None and _backup_available(marker):
-        if (_backup_parent(root, selected) != Path(marker["backup_parent"])
+    if _backup_available(marker):
+        if ((selected is not None and _backup_parent(root, selected) != Path(marker["backup_parent"]))
                 or (backup_id is not None and backup_id != marker["backup_id"])):
             raise StorageError("RECOVERY_REQUIRED", "Resume using the available backup location")
-    if not _backup_available(marker):
+    else:
         if marker["stage"] != "copying" or selected is None:
             raise StorageError("RECOVERY_REQUIRED", "The original backup location is unavailable",
                                details={"path": marker["backup"]})

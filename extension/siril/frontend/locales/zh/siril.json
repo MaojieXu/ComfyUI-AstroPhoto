@@ -216,8 +216,8 @@
     "catalogue_access": "可用星表",
     "host_configured_Python_script_file": "宿主已配置的 Python 脚本"
   },
-  "targetVersion": "目标版本 {version}",
-  "connect": "连接 Siril",
+  "targetVersion": "目标版本",
+  "connect": "连接配置",
   "change": "更改程序",
   "cancelChange": "取消更改",
   "browse": "浏览",

@@ -37,7 +37,7 @@ def test_host_retention_preserves_active_mcp_files_and_discards_expired_closed_o
     assert event["event"] == "host.startup" and event["phase"] == "started"
 
 
-def test_attach_follows_the_data_root_when_it_moves(tmp_path):
+def test_reattach_writes_new_events_to_the_new_root(tmp_path):
     from time import sleep
     from time import monotonic
 

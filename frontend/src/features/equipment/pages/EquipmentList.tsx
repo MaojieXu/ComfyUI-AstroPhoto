@@ -12,7 +12,7 @@ import { useMutation } from '../../../shared/useMutation';
 
 export type Search = { q: string; filter: string };
 type EquipmentRecord = Device | Train;
-type Listing = { items: EquipmentRecord[]; next: string | null; total?: number };
+type Listing = { items: EquipmentRecord[]; next: string | null };
 type ListRequest = (signal: AbortSignal, after?: string) => Promise<Listing>;
 
 export const EquipmentList = defineComponent((props: {
@@ -50,22 +50,22 @@ export const EquipmentList = defineComponent((props: {
     const filters = ['', ...kinds, 'archived'];
     const result = resource.value;
     return <>
-      <div class="ap-equipment-actions">
-        <h2>{mode === 'trains' && search.filter === 'archived' ? t('equipment.archivedTrains') : t('equipment.' + mode)}{result.state === 'ready' && result.data.total !== undefined && <> · {result.data.total}</>}</h2>
-        <Button class="ap-native-button" variant="primary" size="md" {...{ type: 'button', onClick: add }}>{t('equipment.' + (mode === 'devices' ? 'addDevice' : 'addTrain'))}</Button>
-      </div>
       <div class="ap-search-toolbar ap-equipment-search">
-        <SearchField label={t('equipment.' + (mode === 'devices' ? 'searchDevice' : 'searchTrain'))} clearLabel={t('browse.clear')}
-          value={search.q} onValueChange={q => setSearch({ ...search, q })} onSearch={handleSearch} />
-        {mode === 'devices' ? <SearchOptions icon="filter" label={t('equipment.filterList')} options={filters.map(filter => ({
-          id: filter || 'active',
-          label: filter === 'published' ? t('equipment.configured') : t(filter ? 'equipment.values.' + filter : 'equipment.active'),
-          checked: search.filter === filter, select: () => setSearch({ ...search, filter }),
-        }))} /> : <SearchOptions icon="more" label={t('equipment.trainListOptions')} closeOnSelect options={[
-          { id: 'archive-toggle', label: t(search.filter === 'archived' ? 'equipment.showActiveTrains' : 'equipment.showArchivedTrains'), checked: false,
-            select: () => setSearch({ ...search, filter: search.filter === 'archived' ? '' : 'archived' }) },
-        ]} />}
+        <div class="ap-equipment-search-controls">
+          <SearchField label={t('equipment.' + (mode === 'devices' ? 'searchDevice' : 'searchTrain'))} clearLabel={t('browse.clear')}
+            value={search.q} onValueChange={q => setSearch({ ...search, q })} onSearch={handleSearch} />
+          {mode === 'devices' ? <SearchOptions icon="filter" label={t('equipment.filterList')} options={filters.map(filter => ({
+            id: filter || 'active',
+            label: filter === 'published' ? t('equipment.configured') : t(filter ? 'equipment.values.' + filter : 'equipment.active'),
+            checked: search.filter === filter, select: () => setSearch({ ...search, filter }),
+          }))} /> : <SearchOptions icon="more" label={t('equipment.trainListOptions')} closeOnSelect options={[
+            { id: 'archive-toggle', label: t(search.filter === 'archived' ? 'equipment.showActiveTrains' : 'equipment.showArchivedTrains'), checked: false,
+              select: () => setSearch({ ...search, filter: search.filter === 'archived' ? '' : 'archived' }) },
+          ]} />}
+        </div>
+        <Button class="ap-native-button ap-equipment-add" variant="primary" size="md" {...{ type: 'button', onClick: add }}>{t('equipment.' + (mode === 'devices' ? 'addDevice' : 'addTrain'))}</Button>
       </div>
+      {mode === 'trains' && search.filter === 'archived' && <small>{t('equipment.archivedTrains')}</small>}
       <ResourceContent resource={result} loadingLabel={t('states.loading')} retry={() => { more.value = undefined; refresh(); }} renderError={renderEquipmentError} renderContent={data => {
         const request = load.value;
         const extra = more.value?.request === request ? more.value : undefined;

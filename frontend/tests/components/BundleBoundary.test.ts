@@ -57,6 +57,7 @@ function mountSidebar(bundles: readonly FrontendBundle[] = []) {
 function demoBundle(registerNodes = vi.fn()): FrontendBundle {
   return {
     id: 'demo',
+    name: 'Demo bundle',
     summary: defineComponent({
       props: { onOpen: { type: Function, required: true } },
       setup(props: { onOpen: () => void }) {
@@ -119,7 +120,7 @@ test('08-A: without a bundle the software entry stays unavailable and exposes no
 
 test('08-A: a second bundle plugs into the shared software entry and its own messages', async () => {
   serve({ available: true, reason: null });
-  const { i18n, element } = mountSidebar([demoBundle()]);
+  const { i18n } = mountSidebar([demoBundle()]);
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   await page.getByText('Software', { exact: true }).click();
 
@@ -130,8 +131,14 @@ test('08-A: a second bundle plugs into the shared software entry and its own mes
   i18n.global.locale.value = 'en';
 
   await summary.click();
+  await expect.element(page.getByRole('heading', { name: 'Demo bundle', exact: true })).toBeVisible();
   await expect.element(page.getByText('Demo settings', { exact: true })).toBeVisible();
-  element.querySelector<HTMLButtonElement>('.ap-software button[aria-label="Back"]')!.click();
+  const back = page.getByRole('button', { name: 'Back', exact: true });
+  await expect.element(back).toBeVisible();
+  await back.click();
   await expect.element(summary).toBeVisible();
+  await back.click();
+  await expect.element(page.getByText('Software', { exact: true })).toBeVisible();
+  await expect.element(summary).not.toBeInTheDocument();
   expect(requested().filter(path => /siril/i.test(path))).toEqual([]);
 });

@@ -34,3 +34,15 @@ test('identical notices from several nodes share one host toast', async () => {
     wrapper.unmount();
   }
 });
+
+test('a persistent notice updates its action language even when its title is unchanged', async () => {
+  const i18n = createFrontendI18n();
+  app.extensionManager.toast.error.mockReturnValueOnce(12).mockReturnValue(13);
+  const wrapper = mount(node(ref('AstroPhoto')), { global: { plugins: [i18n] } });
+  try {
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1].action?.label).toBe('Retry');
+    i18n.global.locale.value = 'zh';
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1].action?.label).toBe('重试');
+    expect(app.extensionManager.toast.dismiss).toHaveBeenCalledWith(12);
+  } finally { wrapper.unmount(); }
+});

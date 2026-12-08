@@ -7,6 +7,7 @@ import { dismissNotification, notifyHost } from '../host/notify';
 
 type Issue = {
   title: string;
+  description?: string;
   kind?: 'error' | 'warning';
   code?: string;
   details?: string[];
@@ -22,7 +23,7 @@ type Shared = { toast: ToastId | 0; owners: Set<object>; retries: Map<object, ()
 const notices = new Map<string, Shared>();
 
 export function useIssueNotice(getIssue: () => Issue | undefined) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const owner = {};
   let key: string | undefined;
   let closeDetails: (() => void) | undefined;
@@ -72,7 +73,7 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
     };
     shared.toast = notifyHost(issue.kind ?? 'error', issue.title, {
       duration: (issue.kind ?? 'error') === 'warning' ? 8000 : Infinity,
-      description: issue.code,
+      description: issue.description ?? issue.code,
       action: issue.detailsFirst && details ? { label: t('storageLifecycle.diagnostics'), onClick: openDetails }
         : retry ?? (details ? { label: t('storageLifecycle.diagnostics'), onClick: openDetails } : undefined),
     });
@@ -80,8 +81,9 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
     key = next;
   }
 
-  watch(getIssue, issue => {
-    const next = issue && JSON.stringify([issue.kind, issue.title, issue.code, Boolean(issue.retry), issue.operationId, issue.runId, Boolean(issue.detailsFirst)]);
+  watch([getIssue, locale], ([issue, language]) => {
+    const next = issue && JSON.stringify([language, issue.kind, issue.title, issue.description, issue.code,
+      Boolean(issue.retry), issue.operationId, issue.runId, Boolean(issue.detailsFirst)]);
     if (next === key) {
       if (issue?.retry && key !== undefined) notices.get(key)?.retries.set(owner, issue.retry);
       return;
@@ -93,6 +95,7 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
 }
 
 export const IssueNotice = defineComponent((props: Issue) => {
-  useIssueNotice(() => props.title ? { title: props.title, kind: props.kind, code: props.code, details: props.details, retry: props.retry, operationId: props.operationId, runId: props.runId, detailsFirst: props.detailsFirst } : undefined);
+  useIssueNotice(() => props.title ? { title: props.title, description: props.description, kind: props.kind, code: props.code,
+    details: props.details, retry: props.retry, operationId: props.operationId, runId: props.runId, detailsFirst: props.detailsFirst } : undefined);
   return () => null;
-}, { props: ['title', 'kind', 'code', 'details', 'retry', 'operationId', 'runId', 'detailsFirst'] });
+}, { props: ['title', 'description', 'kind', 'code', 'details', 'retry', 'operationId', 'runId', 'detailsFirst'] });

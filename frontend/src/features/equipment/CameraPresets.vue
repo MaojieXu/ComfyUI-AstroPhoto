@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import CaptureFields from '../assets/CaptureFields.vue';
 import LibraryError from '../assets/LibraryError.vue';
-import { DetailAccordion } from '../../shared/DetailAccordion';
 import { confirmAction } from '../../host/dialog';
 import { captureKeys, createCameraPreset, deleteCameraPreset, listCameraPresets, type CameraPreset, type CaptureValues } from './presets';
 import { equipmentDeletionImpact } from './api';
@@ -58,8 +57,8 @@ async function remove(preset: CameraPreset) {
 </script>
 
 <template>
-  <DetailAccordion :title="t('assetLibrary.presets.title')" :count="String(items.length)">
-  <section class="ap-camera-presets" :aria-busy="busy">
+  <section class="ap-equipment-detail-section ap-camera-presets" :aria-busy="busy">
+    <h3>{{ t('assetLibrary.presets.title') }}</h3>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="!items.length && !busy">{{ t('assetLibrary.presets.empty') }}</p>
     <ul v-else>
@@ -77,5 +76,4 @@ async function remove(preset: CameraPreset) {
     <Button v-else type="button" variant="secondary" size="md" :disabled="busy" @click="adding = true">{{ t('assetLibrary.presets.add') }}</Button>
     <LibraryError v-if="error" :error="error" />
   </section>
-  </DetailAccordion>
 </template>

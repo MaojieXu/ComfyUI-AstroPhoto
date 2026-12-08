@@ -11,7 +11,6 @@ import { fetchStorage } from '../../api/storage';
 import { formatBytes } from '../storage/format';
 import { useResource } from '../../shared/useResource';
 import { subscribeLibraryChanges } from '../../host/libraryChanges';
-import { DetailAccordion } from '../../shared/DetailAccordion';
 import CatalogCalibration from './CatalogCalibration.vue';
 import CatalogEditor from './CatalogEditor.vue';
 import LibraryError from './LibraryError.vue';
@@ -19,7 +18,7 @@ import LibraryError from './LibraryError.vue';
 type DetailAsset = Pick<Asset, 'id' | 'catalog_resource' | 'import_group_id'> &
   Partial<Pick<Asset, 'attributes' | 'available' | 'size_bytes'>>;
 const props = defineProps<{ groupId?: string; asset?: DetailAsset }>();
-const emit = defineEmits<{ group: [id: string]; changed: [name: string]; removed: [cleanupPending: boolean]; source: [] }>();
+const emit = defineEmits<{ group: [id: string]; changed: [name: string]; removed: [cleanupPending: boolean] }>();
 const { t } = useI18n();
 const editing = ref(false);
 const editedMaster = ref(false);
@@ -117,55 +116,60 @@ function removeCurrent() {
   <LibraryError v-else-if="resource.state === 'error'" :error="resource.error" :retry="refresh" />
   <template v-else>
     <CatalogEditor v-if="editing" ref="editor" :endpoint="endpoint" :record="resource.data.data" :group="!!groupId" @saved="saved" @cancel="editing = false" />
-    <template v-else>
-    <div v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-heading">
-      <h2 class="ap-catalog-title" :title="resource.data.data.name">{{ resource.data.data.name }}</h2>
-      <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="editing = true">{{ t('assetLibrary.edit') }}</Button>
-      <Menu v-model:open="actionMenu" align="end" :items="[
-        { label: t('assetLibrary.createSource'), disabled: asset?.available === false, command: () => emit('source') },
-        { label: t('assetLibrary.deleteMaterial'), disabled: busy, variant: 'destructive', command: removeCurrent },
-      ]">
-        <template #trigger><Button type="button" class="ap-native-button" variant="muted-textonly" size="icon"
-          icon="icon-[lucide--ellipsis]" :aria-label="t('assetLibrary.more')" /></template>
-      </Menu>
+    <div v-else class="ap-asset-settings">
+      <div v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-heading">
+        <h2 class="ap-catalog-title" :title="resource.data.data.name">{{ resource.data.data.name }}</h2>
+        <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="editing = true">{{ t('assetLibrary.edit') }}</Button>
+        <Menu v-model:open="actionMenu" align="end" :items="[
+          { label: t('assetLibrary.deleteMaterial'), disabled: busy, variant: 'destructive', command: removeCurrent },
+        ]">
+          <template #trigger><Button type="button" class="ap-native-button" variant="muted-textonly" size="icon"
+            icon="icon-[lucide--ellipsis]" :aria-label="t('assetLibrary.more')" /></template>
+        </Menu>
+      </div>
+      <p v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-meta ap-catalog-subtitle">{{ t('assetLibrary.importTypes.' + resource.data.data.asset_type) }}<template v-if="groupId"> · {{ t('assetLibrary.values.' + resource.data.data.frame_type, value(resource.data.data.frame_type)) }} · {{ t('assetLibrary.frameCount', { count: resource.data.data.count ?? 0 }) }} · {{ t('assetLibrary.values.' + resource.data.data.calibration_state, value(resource.data.data.calibration_state)) }}</template></p>
+      <section v-if="asset && !groupId" class="ap-asset-section">
+        <h3>{{ t('assetLibrary.basicInformation') }}</h3>
+        <dl class="ap-catalog-facts">
+          <div v-if="resource.data.data.master_type"><dt>{{ t('assetLibrary.facet.master_type') }}</dt><dd>{{ resource.data.data.master_type === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + resource.data.data.master_type) }}</dd></div>
+          <div v-if="resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as { name?: string }).name) }}</dd></div>
+          <div v-if="resource.data.data.source_collection_name"><dt>{{ t('assetLibrary.calibrationSource') }}</dt><dd>{{ value(resource.data.data.source_collection_name) }}</dd></div>
+          <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><Button type="button" class="ap-native-button ap-catalog-group-link" variant="link" size="link" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</Button></dd></div>
+          <div v-if="resource.data.data.file_name"><dt>{{ t('assetLibrary.originalFileName') }}</dt><dd>{{ resource.data.data.file_name }}</dd></div>
+          <div><dt>{{ t('assetLibrary.filePath') }}</dt><dd>{{ filePath(resource.data.frame ?? resource.data.data, resource.data.storage.workspaces) }}</dd></div>
+          <div v-if="asset.size_bytes !== undefined"><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ formatBytes(asset.size_bytes) }}</dd></div>
+          <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (asset.available === undefined ? 'unknown' : asset.available ? 'online' : 'offline')) }}</dd></div>
+        </dl>
+      </section>
+      <template v-if="groupId || (asset && !asset.import_group_id)">
+        <section class="ap-asset-section">
+          <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
+          <dl class="ap-catalog-facts">
+            <div><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot?.name) }}</dd></div>
+            <div v-for="item in equipment(resource.data.data.equipment_snapshot)" :key="item.id">
+              <dt>{{ t('equipment.values.' + item.equipment_type, item.equipment_type) }}</dt>
+              <dd>{{ item.name }}<small v-if="item.product_name && item.product_name !== item.name" class="ap-catalog-product">{{ item.product_name }}</small></dd>
+            </div>
+            <div><dt>{{ t('assetLibrary.catalogFields.filter') }}</dt><dd>
+              {{ resource.data.data.filter_snapshot?.name || (resource.data.data.filter_state === 'selected' ? value(null) : t('assetLibrary.values.' + (resource.data.data.filter_state || 'unknown'))) }}
+              <small v-if="resource.data.data.filter_snapshot?.product_name && resource.data.data.filter_snapshot.product_name !== resource.data.data.filter_snapshot.name" class="ap-catalog-product">{{ resource.data.data.filter_snapshot.product_name }}</small>
+            </dd></div>
+          </dl>
+        </section>
+        <section v-if="groupId || ['master_frame', 'image_result'].includes(resource.data.data.asset_type)" class="ap-asset-section">
+          <h3>{{ t('assetLibrary.captureParameters') }}</h3>
+          <dl class="ap-catalog-facts">
+            <div v-for="key in capture" :key="key"><dt>{{ t('assetLibrary.catalogFields.' + key) }}</dt><dd>{{ value(resource.data.data[key]) }}</dd></div>
+          </dl>
+        </section>
+        <CatalogCalibration v-if="groupId && ['light', 'flat'].includes(resource.data.data.frame_type || '')" :id="groupId" />
+        <p v-else-if="groupId && resource.data.data.frame_type === 'unknown'" class="ap-catalog-meta">{{ t('assetLibrary.chooseFrameFirst') }}</p>
+        <section class="ap-asset-section">
+          <h3>{{ t('assetLibrary.fields.notes') }}</h3>
+          <p class="ap-asset-notes">{{ value(resource.data.data.notes) }}</p>
+        </section>
+      </template>
+      <LibraryError v-if="error" :error="error" />
     </div>
-    <p v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-meta ap-catalog-subtitle">{{ t('assetLibrary.importTypes.' + resource.data.data.asset_type) }}<template v-if="groupId"> · {{ t('assetLibrary.values.' + resource.data.data.frame_type, value(resource.data.data.frame_type)) }} · {{ t('assetLibrary.frameCount', { count: resource.data.data.count ?? 0 }) }} · {{ t('assetLibrary.values.' + resource.data.data.calibration_state, value(resource.data.data.calibration_state)) }}</template></p>
-    <template v-if="groupId">
-      <DetailAccordion :title="t('assetLibrary.equipmentAndFilter')"><dl class="ap-catalog-facts">
-        <div><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot?.name) }}</dd></div>
-        <div v-for="item in equipment(resource.data.data.equipment_snapshot)" :key="item.id">
-          <dt>{{ t('equipment.values.' + item.equipment_type, item.equipment_type) }}</dt>
-          <dd>{{ item.name }}<small v-if="item.product_name && item.product_name !== item.name" class="ap-catalog-product">{{ item.product_name }}</small></dd>
-        </div>
-        <div><dt>{{ t('assetLibrary.catalogFields.filter') }}</dt><dd>
-          {{ resource.data.data.filter_snapshot?.name || (resource.data.data.filter_state === 'selected' ? value(null) : t('assetLibrary.values.' + (resource.data.data.filter_state || 'unknown'))) }}
-          <small v-if="resource.data.data.filter_snapshot?.product_name && resource.data.data.filter_snapshot.product_name !== resource.data.data.filter_snapshot.name" class="ap-catalog-product">{{ resource.data.data.filter_snapshot.product_name }}</small>
-        </dd></div>
-      </dl></DetailAccordion>
-      <DetailAccordion :title="t('assetLibrary.captureParameters')">
-        <dl class="ap-catalog-facts"><div v-for="key in capture" :key="key"><dt>{{ t('assetLibrary.catalogFields.' + key) }}</dt><dd>{{ value(resource.data.data[key]) }}</dd></div></dl>
-      </DetailAccordion>
-      <CatalogCalibration v-if="['light', 'flat'].includes(resource.data.data.frame_type || '')" :id="groupId" />
-      <p v-else-if="resource.data.data.frame_type === 'unknown'" class="ap-catalog-meta">{{ t('assetLibrary.chooseFrameFirst') }}</p>
-      <dl class="ap-catalog-facts"><div><dt>{{ t('assetLibrary.fields.notes') }}</dt><dd>{{ value(resource.data.data.notes) }}</dd></div></dl>
-    </template>
-    <template v-else-if="asset"><h3>{{ t('assetLibrary.basicInformation') }}</h3><dl class="ap-catalog-facts">
-      <div v-if="resource.data.data.master_type"><dt>{{ t('assetLibrary.facet.master_type') }}</dt><dd>{{ (resource.data.data.master_type) === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + (resource.data.data.master_type)) }}</dd></div>
-      <div v-if="resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as {name?: string}).name) }}</dd></div>
-      <div v-if="resource.data.data.source_collection_name"><dt>{{ t('assetLibrary.calibrationSource') }}</dt><dd>{{ value(resource.data.data.source_collection_name) }}</dd></div>
-      <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><Button type="button" class="ap-native-button ap-catalog-group-link" variant="link" size="link" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</Button></dd></div>
-      <div v-if="resource.data.data.file_name"><dt>{{ t('assetLibrary.originalFileName') }}</dt><dd>{{ resource.data.data.file_name }}</dd></div>
-      <div><dt>{{ t('assetLibrary.filePath') }}</dt><dd>{{ filePath(resource.data.frame ?? resource.data.data, resource.data.storage.workspaces) }}</dd></div>
-      <div v-if="asset.size_bytes !== undefined"><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ formatBytes(asset.size_bytes) }}</dd></div>
-      <div><dt>{{ t('assetLibrary.availability') }}</dt><dd>{{ t('assetLibrary.values.' + (asset.available === undefined ? 'unknown' : asset.available ? 'online' : 'offline')) }}</dd></div>
-    </dl>
-    <template v-if="!asset.import_group_id"><DetailAccordion v-if="resource.data.data.asset_type === 'master_frame'" :title="t('assetLibrary.captureParameters')"><dl class="ap-catalog-facts"><div v-for="key in capture" :key="key"><dt>{{ t('assetLibrary.catalogFields.' + key) }}</dt><dd>{{ value(resource.data.data[key]) }}</dd></div></dl></DetailAccordion><DetailAccordion :initially-open="resource.data.data.asset_type === 'image_result' && !!resource.data.data.equipment_train_id" :title="t('assetLibrary.equipmentAndFilter')"><dl class="ap-catalog-facts">
-        <div><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot?.name) }}</dd></div>
-        <div v-for="item in equipment(resource.data.data.equipment_snapshot)" :key="item.id"><dt>{{ t('equipment.values.' + item.equipment_type, item.equipment_type) }}</dt><dd>{{ item.name }}<small v-if="item.product_name && item.product_name !== item.name" class="ap-catalog-product">{{ item.product_name }}</small></dd></div>
-        <div><dt>{{ t('assetLibrary.catalogFields.filter') }}</dt><dd>{{ resource.data.data.filter_snapshot?.name || (resource.data.data.filter_state === 'selected' ? value(null) : t('assetLibrary.values.' + (resource.data.data.filter_state || 'unknown'))) }}</dd></div>
-    </dl></DetailAccordion><dl class="ap-catalog-facts"><div><dt>{{ t('assetLibrary.fields.notes') }}</dt><dd>{{ value(resource.data.data.notes) }}</dd></div></dl></template>
-    </template>
-    <LibraryError v-if="error" :error="error" />
-    </template>
   </template>
 </template>

@@ -24,7 +24,7 @@
 - 前置条件：真实宿主已开库，制造一次已知码与一次未知码失败。
 - 操作与输入：在中英文之间切换；分别打开两处错误详情。
 - 预期结果：全部用户可见文案随语言切换；已知码取 `errors.<CODE>`，未知码取 `errors.unknown`；无未翻译中文或残留英文键名。
-- 当前验证：**未执行**；历史 2026-12-06 记录称前端 48 文件 386 用例与门禁通过，本轮未运行。
+- 当前验证：部分。MCP 端口冲突通知的标题、正文和按钮随语言切换，诊断保留错误码和原始系统信息；固定标题的共享通知也刷新按钮语言。相关组件 30 项、翻译键与文档导航 6 项、typecheck、lint 均通过。8118 提供了新版前端，实际界面复核待用户预览。
 
 ### S2：IEC 单位边界（关联 R3）
 - 前置条件：构造 1023 B、1024 B、1 MiB 与 1 GiB 附近数值。
@@ -36,8 +36,13 @@
 
 - 2026-12-06｜新增｜`.agents/features/2026-12-06_界面文案双语与IEC单位一致/log.md`｜建立单场景记录。
 - 2026-12-06｜核对未改｜`frontend/src/i18n/errorText.ts:6-10`、`frontend/src/features/storage/format.ts:4`、`tests/packaging/test_frontend_translation_keys.py`｜静态核对命名空间、回退与单位阶梯。
+- 2026-12-08｜修改｜frontend/src/features/sidebar/McpIndicator.tsx、frontend/src/shared/IssueNotice.ts｜使用错误码翻译摘要，并在语言变化时更新持续通知。
+- 2026-12-08｜修改｜frontend/src/i18n/locales/en/mcp.json、frontend/src/i18n/locales/zh/mcp.json｜补齐 MCP 服务启动错误说明。
+- 2026-12-08｜修改｜frontend/tests/components/McpIndicator.test.ts、frontend/tests/components/IssueNoticeSharing.test.ts｜验证中英切换、原始诊断及持续通知。
+- 2026-12-08｜更新｜js/main.js｜前端监听生成，8118 返回新版资源。
 
 ## 关键变化
+- 2026-12-08：8118 实际返回 PORT_IN_USE，旧通知直接把 Windows 原始语言拼入标题。改用稳定错误码翻译，原文放到诊断详情。
 
 - 2026-12-06：从 `archive/2026-12-05-01-standardization/` 的 PRD.md R5、UI.md 第 7 节、DEV.md R5 记录拆出本场景。判为活动：实现存在但当前版本未复测，界面未获用户预览。
 - 2026-12-05：用户确认统一 `errors.<CODE>`、中英同键维护、缺失码用通用文案与 IEC 单位。

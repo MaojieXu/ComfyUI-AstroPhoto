@@ -163,6 +163,8 @@ test('04-A/B: equipment loads lazily and a field rejection preserves input befor
   expect(app.extensionManager.dialog.confirm).not.toHaveBeenCalled();
   save.resolve(json(camera, 201));
   await expect.element(heading(camera.name)).toBeVisible();
+  await expect.element(heading('Basic information')).toBeVisible();
+  await expect.element(page.getByText('Product name', { exact: true })).toBeVisible();
   expect(submissions).toEqual([expect.objectContaining({ name: camera.name, equipment_type: 'camera' }), expect.objectContaining({ name: camera.name, equipment_type: 'camera' })]);
   await button('Archive').click();
   await expect.element(button('Restore')).toBeVisible();
@@ -232,6 +234,8 @@ test('04-B/C: train deletion confirms its impact', async () => {
   await enterEquipment();
   await tab('Equipment Groups').click();
   await button(/^Wide field/).click();
+  await expect.element(heading('Current configuration')).toBeVisible();
+  await expect.element(page.getByText('Available filters', { exact: true })).toBeVisible();
   const remove = button('Delete permanently');
   await expect.element(remove).toBeVisible();
   const actions = remove.element().parentElement!;
@@ -254,6 +258,7 @@ test('04-A: device and train filters remain independent and the tabs support man
   const devices = tab('My Equipment');
   const trains = tab('Equipment Groups');
   await devices.click();
+  await expect.element(page.getByRole('heading', { name: /My Equipment/i })).not.toBeInTheDocument();
   await userEvent.keyboard('{ArrowRight}');
   await expect.element(trains).toHaveFocus();
   await expect.element(devices).toHaveAttribute('aria-selected', 'true');
@@ -270,6 +275,7 @@ test('04-A: device and train filters remain independent and the tabs support man
   await expect.poll(() => requested('equipment', { type: 'camera', q: 'camera model' })).toBe(true);
 
   await trains.click();
+  await expect.element(page.getByRole('heading', { name: /Equipment Groups/i })).not.toBeInTheDocument();
   await button('Equipment group options').click();
   await page.getByText('View archived', { exact: true }).click();
   await expect.poll(() => requested('optical-trains', { archived: 'true' })).toBe(true);

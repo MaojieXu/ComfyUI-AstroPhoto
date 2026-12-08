@@ -22,20 +22,16 @@
 .ap-software-switch-label { font-size: 12px; }
 .ap-software-item-copy .ap-software-status { display: flex; align-items: center; gap: 6px; }
 .ap-software-planned { flex: 0 0 auto; }
-.ap-software-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ap-software-title h3 { font-size: 16px; }
-.ap-software-version { border-radius: 6px; padding: 2px 7px; background: var(--secondary, var(--ap-surface)); }
+.ap-software-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ap-software-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
 .ap-software-section { display: grid; gap: 9px; padding-block: 14px; min-width: 0; border-top: 1px solid var(--border, var(--ap-border)); }
 .ap-software-status { display: flex; align-items: center; gap: 8px; }
 .ap-software-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--muted-foreground, var(--ap-muted)); }
-.ap-software-dot[data-ready="true"] { background: #55a95d; }
 .ap-software-dot[data-state="ready"] { background: #55a95d; }
 .ap-software-dot[data-state="error"] { background: var(--destructive, #e45b5b); }
 .ap-software-metadata { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .ap-software-metadata dt { color: var(--muted-foreground, var(--ap-muted)); }
 .ap-software-metadata dd + dt { margin-top: 6px; }
-.ap-software-guide { display: block; }
-.ap-software-guide h3 { font-size: 14px; font-weight: 600; }
 .ap-software-guide p { margin-block: 8px; }
 .ap-software-candidates { list-style: none; padding: 0; }
 .ap-software-candidates li { padding-block: 6px; overflow-wrap: anywhere; }

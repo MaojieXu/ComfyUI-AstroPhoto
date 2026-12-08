@@ -1,4 +1,4 @@
-import { computed, h, onScopeDispose, shallowRef } from 'vue';
+import { computed, h, onScopeDispose, shallowRef, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ToastId } from '@comfyorg/comfyui-frontend-types';
 import {
@@ -12,6 +12,7 @@ import {
 import { displayError } from '../../api/client';
 import { showDetails, showReactiveDialog } from '../../host/dialog';
 import { buttonVariants } from '@comfyorg/design-system/button.variants';
+import Input from '@comfyorg/design-system/input/Input';
 import { dismissNotification, notifyHost } from '../../host/notify';
 import { nativePicker } from './nativePicker';
 import { formatBytes } from './format';
@@ -29,7 +30,12 @@ let resetSuccess: ToastId | undefined;
 let noticesToast: ToastId | undefined;
 let noticesShown: string[] = [];
 const shownNotices = new Set<string>();
-let currentRecovery: ((chooseAnother?: boolean) => void) | undefined;
+let currentRecovery: ((chooseAnother?: boolean, diagnostics?: string[]) => void) | undefined;
+
+function joinHostPath(directory: string, name: string) {
+  const separator = directory.includes('\\') ? '\\' : '/';
+  return directory.replace(/[\\/]+$/, '') + separator + name;
+}
 
 function intervalFor(phase: string): number | undefined {
   if (phase === 'opening' || phase === 'not_open' || phase === 'closing') return OPENING_MS;
@@ -59,26 +65,32 @@ export function useStorageLifecycle() {
   function notifyFailure(title: string, reason: string, lines: string[], signature: string, recovery = false) {
     if (signature === notifiedFailure) return;
     if (failureToast !== undefined) dismissNotification(failureToast);
+    const direct = recovery && !lifecycle.value?.reset?.pending && !canRecoverDatabase.value &&
+      lifecycle.value?.error?.details?.config_invalid === true;
+    const label = direct ? 'storageLifecycle.cleanup' : recovery ? 'storageLifecycle.recoveryOptions' : 'storageLifecycle.diagnostics';
     failureToast = notifyHost('error', title, {
       description: reason, duration: Infinity,
-      action: { label: t(recovery ? 'storageLifecycle.recoveryOptions' : 'storageLifecycle.diagnostics'), onClick: () => {
-        const pending = lifecycle.value?.reset;
-        const currentError = lifecycle.value?.error;
-        const entries = currentError?.code === 'TARGET_NOT_EMPTY' ? currentError.details?.entries : undefined;
-        const names = Array.isArray(entries) ? entries.filter((entry): entry is string => typeof entry === 'string') : [];
-        const detailLines = names.length ? [...lines, t('storageLifecycle.unknownEntries'), ...names] : lines;
-        const close = showDetails(title, detailLines, recovery ? {
-          label: t(pending?.pending ? 'storageLifecycle.resumeReset' : 'storageLifecycle.reset'), run: () => {
-          close?.();
-          currentRecovery?.();
-        } } : undefined, recovery && pending?.backup_reselect ? {
-          label: t('storageLifecycle.reselectBackup'), run: () => { close?.(); currentRecovery?.(true); },
-        } : undefined, canRecoverDatabase.value ? {
-          label: t('storageLifecycle.selectDatabase'), run: () => { close?.(); void selectDatabase(); },
-        } : undefined);
-      } },
+      action: { label: t(label), onClick: direct ? () => currentRecovery?.(false, lines) : openDetails },
     });
     notifiedFailure = signature;
+
+    function openDetails() {
+      const pending = lifecycle.value?.reset;
+      const currentError = lifecycle.value?.error;
+      const entries = currentError?.code === 'TARGET_NOT_EMPTY' ? currentError.details?.entries : undefined;
+      const names = Array.isArray(entries) ? entries.filter((entry): entry is string => typeof entry === 'string') : [];
+      const detailLines = names.length ? [...lines, t('storageLifecycle.unknownEntries'), ...names] : [...lines];
+      const close = showDetails(title, detailLines, recovery ? {
+        label: t(pending?.pending ? 'storageLifecycle.resumeReset' : 'storageLifecycle.cleanup'), run: () => {
+          close?.();
+          currentRecovery?.(false, detailLines);
+        },
+      } : undefined, recovery && pending?.backup_reselect ? {
+        label: t('storageLifecycle.reselectBackup'), run: () => { close?.(); currentRecovery?.(true, detailLines); },
+      } : undefined, canRecoverDatabase.value ? {
+        label: t('storageLifecycle.selectDatabase'), run: () => { close?.(); void selectDatabase(); },
+      } : undefined);
+    }
   }
 
   function clearFailure() {
@@ -247,48 +259,85 @@ export function useStorageLifecycle() {
     }
   }
 
-  async function confirmReset(chooseAnother = false) {
+  function action(label: string, run: () => void, variant: 'primary' | 'secondary' = 'secondary', disabled = false) {
+    return h('button', { type: 'button', class: buttonVariants({ variant, size: 'md' }), onClick: run, disabled }, label);
+  }
+
+  function backupField(directory: ShallowRef<string>) {
+    const picking = shallowRef(false);
+    const pickerFailed = shallowRef(false);
+    async function browse() {
+      if (picking.value) return;
+      picking.value = true;
+      pickerFailed.value = false;
+      try {
+        const result = await nativePicker('folder');
+        if (result.status === 'selected' && result.path) directory.value = result.path;
+        else if (result.status !== 'cancelled') pickerFailed.value = true;
+      } catch {
+        pickerFailed.value = true;
+      } finally {
+        picking.value = false;
+      }
+    }
+    return {
+      picking,
+      render: () => h('div', { class: 'space-y-2' }, [
+        h('label', { class: 'block' }, [t('storageLifecycle.backupPath'), h(Input, {
+          class: 'ap-native-input w-full', modelValue: directory.value, disabled: picking.value,
+          'onUpdate:modelValue': value => { directory.value = String(value ?? ''); },
+        })]),
+        action(t('storage.browseDirectories'), browse, 'secondary', picking.value),
+        pickerFailed.value && h('p', { role: 'status' }, t('storageLifecycle.backupPickerError')),
+      ]),
+    };
+  }
+
+  function confirmReset(chooseAnother = false, diagnostics: string[] = []) {
     if (confirmingReset.value || recoveryBusy.value || !canReset.value) return;
     confirmingReset.value = true;
     let dialogOpened = false;
     try {
       const pending = lifecycle.value?.reset;
-      let directory: string | undefined;
-      let backupId: string | undefined;
-      let destination = pending?.backup_path;
-      if (!pending?.pending || chooseAnother) {
-        const picked = await nativePicker('folder');
-        if (picked.status === 'cancelled') return;
-        if (picked.status !== 'selected' || !picked.path) {
-          notifyHost('error', t('storageLifecycle.backupPickerError'));
-          return;
-        }
-        directory = picked.path;
-        backupId = crypto.randomUUID();
-        const separator = directory.includes('\\') ? '\\' : '/';
-        destination = directory.replace(/[\\/]+$/, '') + separator + 'AstroPhoto-backup-' + backupId;
-      }
-      const details = [
-        t('storageLifecycle.backupPath') + ': ' + destination,
-        t('storageLifecycle.resetRemoves'), t('storageLifecycle.resetKeeps'),
-      ];
-      if (disposed || !canReset.value) return;
+      const needsDirectory = !pending?.pending || chooseAnother;
+      const root = lifecycle.value?.data_root.path;
+      // The server derives the same default from its data root when backup_directory is omitted.
+      const defaultDirectory = root && !pending?.pending
+        ? joinHostPath(root.replace(/[\\/][^\\/]+$/, ''), 'AstroPhoto Backups') : '';
+      const directory = shallowRef(defaultDirectory);
+      const editing = shallowRef(chooseAnother);
+      const field = backupField(directory);
+      const backupId = shallowRef(needsDirectory ? crypto.randomUUID() : undefined);
+      const destination = computed(() => {
+        if (!needsDirectory) return pending?.backup_path;
+        const path = directory.value.trim();
+        if (!path) return undefined;
+        return joinHostPath(path, 'AstroPhoto-backup-' + backupId.value);
+      });
       const started = shallowRef(false);
       const submissionError = shallowRef<string>();
-      const previous = lifecycle.value?.reset;
-      const action = (label: string, run: () => void, variant: 'primary' | 'secondary' = 'secondary') =>
-        h('button', { type: 'button', class: buttonVariants({ variant, size: 'md' }), onClick: run }, label);
-      const close = showReactiveDialog(t('storageLifecycle.reset'), () => {
-        if (!started.value) return h('div', [
+      let previous = lifecycle.value?.reset;
+      const close = showReactiveDialog(t(needsDirectory ? 'storageLifecycle.cleanupTitle' : 'storageLifecycle.resumeReset'), () => {
+        if (!started.value) return h('div', { class: 'space-y-3' }, [
           h('p', t('storageLifecycle.resetConfirmation')),
-          h('ul', { style: { overflowWrap: 'anywhere' } }, details.map(detail => h('li', detail))),
+          h('ul', { style: { overflowWrap: 'anywhere' } }, [
+            h('li', t('storageLifecycle.resetRemoves')), h('li', t('storageLifecycle.resetKeeps')),
+          ]),
+          h('p', { style: { overflowWrap: 'anywhere' } }, t('storageLifecycle.backupDestination') + ': ' + (destination.value ?? '')),
+          needsDirectory && (editing.value ? field.render()
+            : action(t('storageLifecycle.changeBackupLocation'), () => { editing.value = true; })),
+          diagnostics.length > 0 && h('details', [
+            h('summary', t('storageLifecycle.diagnostics')),
+            h('ul', { style: { overflowWrap: 'anywhere' } }, diagnostics.map((line, index) => h('li', { key: index }, line))),
+          ]),
           h('div', { class: 'mt-4 flex justify-end gap-2' }, [
             action(t('storageLifecycle.cancelReset'), () => close()),
-            action(t('storageLifecycle.startReset'), async () => {
-              if (started.value || disposed || !canReset.value) return;
+            action(t(needsDirectory ? 'storageLifecycle.startReset' : 'storageLifecycle.resumeReset'), async () => {
+              const path = directory.value.trim();
+              if (started.value || disposed || !canReset.value || (needsDirectory && !path)) return;
               started.value = true;
-              submissionError.value = await reset(directory, backupId);
-            }, 'primary'),
+              submissionError.value = await reset(needsDirectory && path !== defaultDirectory ? path : undefined, backupId.value);
+            }, 'primary', field.picking.value || (needsDirectory && !directory.value.trim())),
           ]),
         ]);
         const current = lifecycle.value?.reset;
@@ -304,9 +353,16 @@ export function useStorageLifecycle() {
           !finished && h('progress', { class: 'w-full', 'aria-label': title,
             ...(measured ? { value: copied, max: total } : {}) }),
           measured && h('p', `${formatBytes(copied)} / ${formatBytes(total)}`),
-          h('p', { style: { overflowWrap: 'anywhere' } }, t('storageLifecycle.backupPath') + ': ' + (receipt?.backup_path ?? destination)),
+          h('p', { style: { overflowWrap: 'anywhere' } }, t('storageLifecycle.backupPath') + ': ' + (receipt?.backup_path ?? destination.value)),
           step === 'failed' && h('p', { role: 'alert' }, submissionError.value ??
             receipt?.error?.message ?? title),
+          step === 'failed' && needsDirectory && !receipt?.pending && action(t('storageLifecycle.changeBackupLocation'), () => {
+            previous = lifecycle.value?.reset;
+            backupId.value = crypto.randomUUID();
+            submissionError.value = undefined;
+            editing.value = true;
+            started.value = false;
+          }),
           finished && action(t('storageLifecycle.closeReset'), () => close()),
         ]);
       }, () => { confirmingReset.value = false; });
@@ -317,8 +373,7 @@ export function useStorageLifecycle() {
       if (!dialogOpened) confirmingReset.value = false;
     }
   }
-  const recover = (chooseAnother?: boolean) => { void confirmReset(chooseAnother); };
-  currentRecovery = recover;
+  currentRecovery = confirmReset;
 
   function pause() {
     suspended = true;
@@ -358,7 +413,7 @@ export function useStorageLifecycle() {
 
   function stop() {
     disposed = true;
-    if (currentRecovery === recover) currentRecovery = undefined;
+    if (currentRecovery === confirmReset) currentRecovery = undefined;
     controller?.abort();
     if (pollTimer) clearTimeout(pollTimer);
     pollTimer = undefined;

@@ -7,6 +7,7 @@ import { useIssueNotice } from '../../shared/IssueNotice';
 import { fetchMcp, retryMcp, type McpStatus } from '../../api/mcp';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { useStatusPopover } from '../../shared/useStatusPopover';
+import { errorText } from '../../i18n/errorText';
 
 const clients = ['general', 'Codex', 'Pi', 'DeepSeek Harness', 'OpenCode', 'WorkBuddy'] as const;
 type Client = typeof clients[number];
@@ -69,8 +70,9 @@ export const McpIndicator = defineComponent({
       if (failed.value) return { title: t('mcp.unknown'), retry: poll };
       const error = state.value?.error;
       if (!error) return;
-      return { title: t('mcp.title') + ' · ' + error.message,
-        details: [error.code, error.code === 'PORT_IN_USE' ? t('mcp.portInUse') : '',
+      const description = errorText(t, error.code);
+      return { title: t('mcp.unavailable'), description, code: error.code,
+        details: [description, error.code, error.message,
           error.repair_command ? t('mcp.repairHint') + ' ' + error.repair_command : ''].filter(Boolean), retry,
         detailsFirst: true };
     });

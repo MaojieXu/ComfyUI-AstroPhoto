@@ -7,26 +7,41 @@
 .astrophoto-ui .ap-equipment .ap-tab-scroll { padding: 0 0 4px; border-bottom: 1px solid var(--ap-border); }
 .astrophoto-ui .ap-equipment-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .astrophoto-ui .ap-equipment-panel .ap-scroll { padding: 2px 4px 8px 0; scrollbar-gutter: auto; }
-.astrophoto-ui .ap-equipment .ap-equipment-search { margin: 0; padding: 0; }
-.astrophoto-ui .ap-equipment :is(.ap-equipment-actions, .ap-equipment-picker) { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin: 5px 0; }
-.astrophoto-ui .ap-equipment .ap-equipment-detail-actions { flex-wrap: nowrap; align-items: center; }
-.astrophoto-ui .ap-equipment-detail-actions button { white-space: nowrap; }
-.astrophoto-ui .ap-equipment-actions h2 { flex: 1 1 140px; }
-.astrophoto-ui .ap-equipment .ap-equipment-picker { flex-wrap: nowrap; align-items: center; gap: 4px; margin: 4px 0; }
-.astrophoto-ui .ap-equipment-picker .ap-equipment-field {
-  flex: 1 1 0; min-width: 0; display: grid;
-  grid-template-columns: minmax(80px, 35%) minmax(0, 1fr); align-items: center; gap: 6px;
+.astrophoto-ui .ap-equipment .ap-equipment-search { margin: 0; padding: 0; flex-wrap: wrap; }
+.astrophoto-ui .ap-equipment-search-controls { display: flex; align-items: center; gap: 8px; flex: 1 1 14rem; min-width: 0; }
+.astrophoto-ui .ap-equipment-add { margin-inline-start: auto; }
+.astrophoto-ui .ap-equipment .ap-equipment-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; margin: 5px 0; }
+.astrophoto-ui .ap-equipment .ap-equipment-detail-actions {
+  align-items: center; padding-block-start: 8px; border-top: 1px solid var(--border, var(--ap-border));
 }
-.astrophoto-ui .ap-equipment-picker .ap-equipment-field > small { grid-column: 1 / -1; }
-.astrophoto-ui .ap-equipment-picker .ap-equipment-quick-add { flex: 0 0 32px; }
-.astrophoto-ui .ap-equipment-picker .ap-comfy-select { min-width: 0; }
-.astrophoto-ui .ap-equipment-grid { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.astrophoto-ui .ap-equipment-detail-actions button { white-space: nowrap; }
 .astrophoto-ui .ap-camera-presets { display: grid; gap: 6px; min-width: 0; }
 .astrophoto-ui .ap-camera-presets ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .astrophoto-ui .ap-camera-presets li { display: flex; align-items: center; gap: 6px; min-width: 0; border-bottom: 1px solid var(--ap-border); }
 .astrophoto-ui .ap-camera-presets li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-equipment :is(.ap-equipment-field, fieldset, textarea, select, dd, li) { min-width: 0; overflow-wrap: anywhere; }
-.astrophoto-ui .ap-equipment-field > label { display: block; margin: 2px 0; }
+.astrophoto-ui .ap-equipment-form > h2 { margin: 8px 0 12px; font-size: 1.125rem; line-height: 1.5rem; }
+.astrophoto-ui .ap-equipment-form fieldset { border: 0; margin: 0 0 12px; padding: 0; }
+.astrophoto-ui .ap-equipment-form legend {
+  width: 100%; box-sizing: border-box; border-top: 1px solid var(--border, var(--ap-border));
+  padding: 10px 0 8px; font-size: 1rem; line-height: 1.5rem;
+}
+.astrophoto-ui .ap-equipment-form-rows { display: grid; gap: 6px; }
+.astrophoto-ui .ap-equipment-form .ap-equipment-field {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; gap: 8px;
+  font-size: 0.875rem; line-height: 1.25rem;
+}
+.astrophoto-ui .ap-equipment-form .ap-equipment-field > :is(label, span) {
+  padding-block: 6px; color: var(--muted-foreground, var(--ap-muted));
+}
+.astrophoto-ui .ap-equipment-field-value { display: grid; gap: 4px; min-width: 0; }
+.astrophoto-ui .ap-equipment-field-control { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.astrophoto-ui .ap-equipment-field-control > :not(.ap-equipment-quick-add) { flex: 1 1 0; min-width: 0; }
+.astrophoto-ui .ap-equipment-field-control > .ap-equipment-quick-add { flex: 0 0 32px; }
+.astrophoto-ui .ap-equipment-field-hint { color: var(--muted-foreground, var(--ap-muted)); }
+.astrophoto-ui .ap-equipment-form > .ap-equipment-actions {
+  justify-content: flex-end; padding-block-start: 8px; border-top: 1px solid var(--border, var(--ap-border));
+}
 /* Keep the official trigger above the sidebar's generic button rules. */
 .astrophoto-ui .ap-equipment button.ap-comfy-select:not(.ap-native-button) {
   width: 100%; padding: 0 8px 0 0; border-radius: var(--radius-lg, 8px);
@@ -52,23 +67,35 @@
 .astrophoto-ui .ap-equipment-advanced:not([open]) > summary .ap-tree-chevron { transform: rotate(-90deg); }
 .astrophoto-ui .ap-equipment-check { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .astrophoto-ui .ap-equipment-check input { width: 16px; height: 16px; flex: 0 0 16px; }
-.astrophoto-ui .ap-equipment-definitions > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.astrophoto-ui .ap-equipment-definitions dd { margin-inline: 0; }
+.astrophoto-ui .ap-equipment-definitions { margin: 0; font-size: 0.875rem; line-height: 1.25rem; }
+.astrophoto-ui .ap-equipment-definitions > div {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start;
+  min-height: 2rem; gap: 8px; padding-block: 6px; box-sizing: border-box;
+}
+.astrophoto-ui .ap-equipment-definitions dt { color: var(--muted-foreground, var(--ap-muted)); overflow-wrap: anywhere; }
+.astrophoto-ui .ap-equipment-definitions dd { margin-inline: 0; text-align: end; white-space: pre-wrap; }
 .astrophoto-ui .ap-equipment-error { color: var(--destructive, var(--ap-fg)); border-inline-start: 2px solid currentColor; padding-inline-start: 7px; }
 @container (max-width: 350px) {
   .astrophoto-ui .ap-equipment .ap-equipment-detail-actions button { font-size: 12px; padding-inline: 5px; }
+  .astrophoto-ui .ap-equipment-form .ap-equipment-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .astrophoto-ui .ap-equipment-form .ap-equipment-field > :is(label, span) { padding: 0; }
 }
 @container (max-width: 260px) {
-  .astrophoto-ui .ap-equipment-picker .ap-equipment-field { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-}
-@container (min-width: 430px) {
-  .astrophoto-ui .ap-equipment-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .astrophoto-ui .ap-equipment-definitions > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .astrophoto-ui .ap-equipment-definitions dd { text-align: start; }
 }
 @media (prefers-reduced-motion: reduce) {
   .astrophoto-ui .ap-equipment .ap-tab-scroll [role=tab] { transition: none; }
 }
 
-.astrophoto-ui .ap-detail-card { border: 1px solid var(--ap-border); border-radius: 8px; padding: 12px; margin: 8px 0; background: var(--ap-surface); }
-.astrophoto-ui .ap-detail-card h2 { margin: 0 0 4px; overflow-wrap: anywhere; }
-.astrophoto-ui .ap-detail-card p { margin: 8px 0 0; }
+.astrophoto-ui .ap-equipment-detail-heading { padding-block: 8px 12px; }
+.astrophoto-ui .ap-equipment-detail-heading h2 { display: block; margin: 0; font-size: 1.125rem; line-height: 1.5rem; overflow-wrap: anywhere; }
+.astrophoto-ui .ap-equipment-detail-heading small { display: block; margin-block-start: 4px; color: var(--muted-foreground, var(--ap-muted)); }
+.astrophoto-ui .ap-equipment-detail-section {
+  display: grid; gap: 8px; min-width: 0; padding-block: 14px;
+  border-top: 1px solid var(--border, var(--ap-border));
+}
+.astrophoto-ui .ap-equipment-detail-section h3 { font-size: 1rem; line-height: 1.5rem; }
+.astrophoto-ui .ap-equipment-detail-section :is(h3, p, ul) { margin: 0; }
+.astrophoto-ui .ap-equipment-references { list-style: none; padding: 0; }
 .astrophoto-ui .ap-equipment-related { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; }

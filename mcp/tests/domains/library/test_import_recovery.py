@@ -43,7 +43,7 @@ def test_import_unknown_receipt_recovers_only_from_original_storage(tmp_path):
     asyncio.run(run())
 
 
-def test_import_status_resolves_task_from_host_after_data_root_move(tmp_path):
+def test_import_status_resolves_task_from_host_when_origin_record_is_missing(tmp_path):
     import httpx
     from astrophoto_mcp.runtime import task_origins
     from astrophoto_mcp.server import create_server

@@ -64,8 +64,8 @@ class TaskOrigins:
     async def resolve(self, task):
         """Return the recorded operation for the verified instance, or no operation when this index has no record.
 
-        The host persists short tasks in its own database, which survives a Data Root move that does not
-        carry this index. A missing record therefore means the caller resolves the task from host state.
+        The host persists short tasks in its own database. If this index has no record,
+        the caller resolves the task from host state.
         """
         root, identity = await self.binding()
         original = await asyncio.to_thread(query_origin, root, task)

@@ -18,12 +18,11 @@ import CatalogDetails from './CatalogDetails.vue';
 import ProjectSubframes from './ProjectSubframes.vue';
 import LibraryError from './LibraryError.vue';
 import ProjectAssetPicker from './projects/ProjectAssetPicker.vue';
-import { readDocument, type Asset } from './api';
 import { addProjectAssets, createProject, createProjectFolder, deleteProjectItem, listProjects, projectRemovalImpact, readProject, updateProject,
   updateProjectNode, type Project as RecordInfo, type ProjectData, type ProjectNode as Node } from './projects/api';
 
 const { t } = useI18n();
-const emit = defineEmits<{ source: [value: { asset: Asset } | { collectionId: string }]; sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: []; notice: [message: string] }>();
+const emit = defineEmits<{ sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: []; notice: [message: string] }>();
 type Selection = { projectId: string; nodeId: string | null };
 type TreeItem = { row: Node; path: string; depth: number };
 const query = ref('');
@@ -48,6 +47,7 @@ const { open: pointOpen, menuProps, show: showPointMenu, hide: hidePointMenu } =
 const busy = ref(false);
 const error = shallowRef<unknown>();
 const root = ref<HTMLElement | null>(null);
+const projectToolbar = ref<HTMLElement | null>(null);
 const edit = ref<{ type: 'create-project' | 'create-folder' | 'rename-project' | 'rename-node'; projectId?: string; nodeId?: string; parentId?: string | null } | null>(null);
 const editName = ref('');
 const editError = shallowRef<unknown>();
@@ -71,13 +71,6 @@ const detailAsset = computed(() => {
     role: row.asset_type === 'master_frame' ? 'master_frame' : row.asset_type === 'image_result' ? 'processed' : null,
   } };
 });
-function addDetailSource() {
-  const id = detailAsset.value?.id;
-  if (id) void run(async () => {
-    const asset = await readDocument('assets', id, new AbortController().signal);
-    emit('source', { asset });
-  });
-}
 const projectRows = computed(() => projects.value.state === 'ready' ? projects.value.data : []);
 async function loadProject(id: string) {
   projectLoads.get(id)?.abort();
@@ -428,8 +421,20 @@ async function focusRow(project: string, nodeId: string | null) {
   await nextTick();
   const buttons = root.value?.querySelectorAll<HTMLButtonElement>('[data-project-row]');
   for (const button of buttons || []) {
-    if (button.dataset.projectRow === project && (button.dataset.nodeRow || null) === nodeId) { button.focus(); break; }
+    if (button.dataset.projectRow === project && (button.dataset.nodeRow || null) === nodeId) {
+      button.focus();
+      break;
+    }
   }
+}
+function revealTreeFocus(event: FocusEvent) {
+  if (!(event.target instanceof HTMLElement)) return;
+  const scrollView = root.value?.closest<HTMLElement>('.ap-scroll');
+  const toolbar = projectToolbar.value;
+  if (!scrollView || !toolbar) return;
+  // The browser can consider a focused row visible even behind the sticky toolbar.
+  const overlap = toolbar.getBoundingClientRect().bottom - event.target.getBoundingClientRect().top;
+  if (overlap > 0) scrollView.scrollTop -= Math.ceil(overlap);
 }
 function closePicker() {
   mode.value = '';
@@ -513,15 +518,17 @@ function dismissPointMenu() {
   <section ref="root" class="ap-projects" tabindex="0" :aria-label="t('assetLibrary.projects')" @keydown="onKey" @contextmenu="backgroundContextMenu" @click.self="selected = null">
     <template v-if="detail">
       <div class="ap-detail-heading"><BackButton @back="detail = undefined" /><h2>{{ t('assetLibrary.projects') }}</h2></div>
-      <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" @source="emit('source', { collectionId: detail!.resource_id! })" />
-      <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" @source="addDetailSource" />
+      <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" />
+      <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" />
       <LibraryError v-if="error" :error="error" />
     </template>
     <template v-else>
-      <div class="ap-project-toolbar">
-        <SearchInput v-model="query" class="ap-native-search ap-project-tree-search"
-          :accessible-label="t('assetLibrary.projectUi.searchTree')" :clear-label="t('browse.clear')"
-          :placeholder="t('assetLibrary.projectUi.searchTree')" />
+      <div ref="projectToolbar" class="ap-assets-search-row ap-project-toolbar">
+        <div class="ap-search-field ap-native-search ap-project-tree-search">
+          <SearchInput v-model="query"
+            :accessible-label="t('assetLibrary.projectUi.searchTree')" :clear-label="t('browse.clear')"
+            :placeholder="t('assetLibrary.projectUi.searchTree')" />
+        </div>
       </div>
       <Menu v-bind="menuProps" class="ap-project-context-menu" :items="pointItems" @escape-key-down.prevent="dismissPointMenu" @close-auto-focus.prevent>
         <template #trigger><span aria-hidden="true" style="display:none" /></template>
@@ -539,7 +546,7 @@ function dismissPointMenu() {
       <p v-if="message" class="ap-project-message" role="status">{{ message }}</p>
       <p v-if="projects.state === 'ready' && !projectRows.length && !edit" class="ap-project-empty">{{ t('assetLibrary.projectEmptyContext') }}</p>
       <p v-else-if="query.trim() && projectRows.length && !projectRows.some(projectVisible)" class="ap-project-empty">{{ t('assetLibrary.projectUi.noResults') }}</p>
-      <ul class="ap-project-tree" @click.self="selected = null">
+      <ul class="ap-project-tree" @click.self="selected = null" @focusin="revealTreeFocus">
         <li v-if="edit?.type === 'create-project'" class="ap-project-inline"><form @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
         <template v-for="project in projectRows.filter(projectVisible)" :key="project.id">
           <li :class="{ selected: selected?.projectId === project.id && !selected.nodeId, 'drop-target': dropTarget === project.id + ':root' }" @contextmenu="contextMenu($event, project.id)" @dragover="dragOver($event, project.id, null)" @dragleave="dragLeave" @drop="drop($event, project.id, null)">
@@ -573,10 +580,8 @@ function dismissPointMenu() {
 
 <style scoped>
 .ap-projects { min-width:0; min-height:100%; font-size:13px; }
-.ap-project-toolbar,.ap-project-actions { display:flex; align-items:center; gap:6px; }
-.ap-project-toolbar { flex-wrap:wrap; }
-.ap-project-toolbar :deep(.ap-project-tree-search) { flex:1 1 100%; min-width:0; width:100%; }
-.ap-projects input:not([type=checkbox], .ap-native-input),.ap-projects select { box-sizing:border-box; height:30px; padding:3px 8px; font-size:13px; border:1px solid var(--border); border-radius:6px; background:var(--secondary); color:var(--foreground); }
+.ap-project-actions { display:flex; align-items:center; gap:6px; }
+.ap-project-editor input:not([type=checkbox], .ap-native-input),.ap-project-editor select { box-sizing:border-box; height:30px; padding:3px 8px; font-size:13px; border:1px solid var(--border); border-radius:6px; background:var(--secondary); color:var(--foreground); }
 .ap-projects button:not(.ap-native-button) { font-size:13px; cursor:pointer; }
 .ap-project-tree li:hover { background:var(--accent); }
 .ap-project-tree { list-style:none; margin:6px 0 0; padding:0; }
