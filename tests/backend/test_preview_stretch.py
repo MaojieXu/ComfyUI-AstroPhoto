@@ -122,6 +122,20 @@ def test_constant_sample_preserves_nominal_brightness(tmp_path, value, code):
     assert np.all(_read_png(png) == code)
 
 
+def test_saturated_frame_keeps_white_and_black_apart(tmp_path):
+    path = tmp_path / "saturated.fit"
+    values = np.ones((16, 16), dtype=np.float32)
+    values[0, :] = 0.5
+    fits.writeto(path, values)
+
+    png, _ = render_preview_png(path)
+    pixels = _read_png(png)
+
+    # ROWORDER defaults to BOTTOM-UP, so the dark source row is displayed at the bottom.
+    assert np.all(pixels[:15] == 255)
+    assert np.all(pixels[15] == 0)
+
+
 def test_changed_source_is_rejected(tmp_path):
     path = tmp_path / "frame.fit"
     fits.writeto(path, np.zeros((4, 4), dtype=np.float32))

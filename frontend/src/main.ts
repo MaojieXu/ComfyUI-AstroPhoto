@@ -2,7 +2,6 @@ import './styles/theme.css';
 import type { ComfyApp } from './host/comfy';
 import type { FrontendBundle } from './bundles/types';
 import { registerSidebar } from './host/sidebar';
-import { registerDeclaredPreviews } from '@/node_components/preview/declaredPreview';
 import { registerNodeErrors } from './features/nodes/errors/register';
 import { restoreDomWidgetMounts } from './host/domWidgetMounts';
 import { getPreviewSettings } from '@/node_components/preview/settings';
@@ -14,7 +13,6 @@ import { configureResultScope } from './host/nodeResultScope';
 
 export function initializeFrontend(host: ComfyApp, bundles: readonly FrontendBundle[]) {
   loadStylesheet(new URL(/* @vite-ignore */ './assets/main.css', import.meta.url));
-  registerDeclaredPreviews(host, bundles);
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
     setup() {

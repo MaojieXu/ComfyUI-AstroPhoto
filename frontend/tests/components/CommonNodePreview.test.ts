@@ -4,6 +4,7 @@ import type { FileNodeWidget } from '../../src/node_components/bindings';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 import { sourcePath } from '../../src/host/runFileNode';
+import { pngResponse } from '../preview';
 vi.mock('../../src/host/workflowCache', () => ({
   cacheNode: async () => ({ tab_id: '00000000-0000-4000-8000-000000000001', node_id: '10' }),
   workflowCache: () => undefined,
@@ -36,9 +37,7 @@ const mountPreview = {
 afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); document.body.innerHTML = ''; });
 
 const filePreviewPath = '/astrophoto/v1/node-components/fits-preview';
-const filePreview = () => Response.json({
-  png: document.createElement('canvas').toDataURL().split(',')[1], width: 16, height: 8, channels: 1,
-});
+const filePreview = () => pngResponse({ width: 16, height: 8 });
 
 test.each([
   ['AstroPhotoFileSource', 'C:/source.fit'],

@@ -22,7 +22,8 @@ export async function httpError(response: Response): Promise<ApiError> {
 export async function getJson(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<unknown> {
   return requestJson(path, "GET", undefined, signal, undefined, cache);
 }
-export async function requestJson(path: string, method: string, body?: Record<string, unknown>, signal?: AbortSignal, timeoutMs: number | null = 10000, cache?: RequestCache): Promise<unknown> {
+async function send<T>(path: string, method: string, body: Record<string, unknown> | undefined, signal: AbortSignal | undefined,
+  timeoutMs: number | null, cache: RequestCache | undefined, consume: (response: Response) => Promise<T>): Promise<T> {
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const serialized = body ? JSON.stringify(body) : undefined;
   const controller = new AbortController();
@@ -41,12 +42,24 @@ export async function requestJson(path: string, method: string, body?: Record<st
       throw new ApiError('network');
     }
     if (!response.ok) throw await httpError(response);
-    if (response.status === 204) return null;
-    try { return await response.json(); }
-    catch (error) { if (controller.signal.aborted) throw error; throw new ApiError('json'); }
+    return await consume(response);
   } catch (error) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (timeout) throw new ApiError('timeout');
     throw error;
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+}
+export async function requestJson(path: string, method: string, body?: Record<string, unknown>, signal?: AbortSignal, timeoutMs: number | null = 10000, cache?: RequestCache): Promise<unknown> {
+  return send(path, method, body, signal, timeoutMs, cache, async response => {
+    if (response.status === 204) return null;
+    try { return await response.json(); }
+    catch { if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); throw new ApiError('json'); }
+  });
+}
+export async function requestBinary(path: string, method: string, body?: Record<string, unknown>, signal?: AbortSignal,
+  timeoutMs: number | null = 10000): Promise<{ blob: Blob; headers: Headers }> {
+  return send(path, method, body, signal, timeoutMs, undefined, async response => {
+    try { return { blob: await response.blob(), headers: response.headers }; }
+    catch { if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); throw new ApiError('binary'); }
+  });
 }

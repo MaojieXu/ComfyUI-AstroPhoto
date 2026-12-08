@@ -1,19 +1,18 @@
 """Public contracts for workflow previews and result retirement."""
 
-from base64 import b64encode
 from functools import partial
 from typing import Annotated, Literal
 
+from aiohttp import web
 from pydantic import Field, StrictBool, field_validator
 
 from ...api.contract import Empty, InputModel, OutputModel, RouteSpec
 from ...assets.fits import inspect_fits
-from ...core.config import DEFAULT_PREVIEW_LONGEST_EDGE
 from ...core.errors import StorageError
 from ..execution.inputs import resolve_file
-from . import candidates, file_chain, settings
+from . import file_chain, settings
+from .display import DisplayRequest, render_source
 from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
-from .stretch import render_preview_png
 
 
 class NodeWidget(OutputModel):
@@ -57,13 +56,6 @@ class FitsPreviewInput(InputModel):
         return value
 
 
-class FitsPreview(OutputModel):
-    width: int
-    height: int
-    channels: int
-    png: str
-
-
 def get_node_widgets(_lifecycle, _call, *, previews):
     nodes = []
     for node_id, declaration in previews.items():
@@ -77,7 +69,7 @@ def get_node_widgets(_lifecycle, _call, *, previews):
                 source_slot=slot, selection=preview.selection, result_key=preview.result_key,
                 cached=preview.cache_input is not None, action=preview.action,
             ))
-        elif preview.mode != "candidate":
+        else:
             nodes.append(NodeWidget(
                 node_type=node_id, mode=preview.mode, port=preview.port, rectangle=preview.rectangle,
                 point=preview.point, output_port=preview.output_port,
@@ -85,8 +77,23 @@ def get_node_widgets(_lifecycle, _call, *, previews):
     return {"nodes": nodes}
 
 
+def _png_response(preview):
+    # The widget consumes the PNG body directly; dimensions travel in headers.
+    return web.Response(body=preview["png"], content_type="image/png", headers={
+        "Cache-Control": "no-store",
+        "X-Preview-Width": str(preview["width"]),
+        "X-Preview-Height": str(preview["height"]),
+        "X-Preview-Channels": str(preview["channels"]),
+    })
+
+
 def display_fits_preview(storage, call, *, previews=None):
     body = call.body
+    request = DisplayRequest(
+        mode=body.display_stretch_mode or ("normal" if body.display_auto_stretch else "none"),
+        factor=body.display_factor,
+        linked=body.display_linked,
+    )
     if body.cache_node is not None:
         node_type = body.cache_node.node_type
         declaration = (previews or {}).get(node_type)
@@ -96,21 +103,11 @@ def display_fits_preview(storage, call, *, previews=None):
             port = preview.port
         if port is None:
             raise StorageError("PREVIEW_NOT_FOUND")
-        mode = body.display_stretch_mode or ("normal" if body.display_auto_stretch else "none")
-        return file_chain.display_cached(storage, body.image_path, body.cache_node, port,
-                                         body.display_factor or 1, body.display_linked, mode)
+        return _png_response(file_chain.display_cached(storage, body.image_path, body.cache_node, port, request))
     path = resolve_file(storage, body.image_path)
     info, _ = inspect_fits(path)
-    png, _ = render_preview_png(
-        path, resize_factor=body.display_factor or 1,
-        longest_edge=DEFAULT_PREVIEW_LONGEST_EDGE if body.display_factor is None else None,
-        linked=body.display_linked,
-        auto_stretch=body.display_auto_stretch if body.display_stretch_mode is None else body.display_stretch_mode != "none",
-        background_target=0.45 if body.display_stretch_mode == "strong" else 0.25,
-        resize_before_stretch=True,
-    )
-    return {"width": info.width, "height": info.height, "channels": info.channels,
-            "png": b64encode(png).decode("ascii")}
+    png, _ = render_source(path, request)
+    return _png_response({"width": info.width, "height": info.height, "channels": info.channels, "png": png})
 
 
 def get_preview_settings(storage, _call):
@@ -146,7 +143,6 @@ def routes(runtime):
     policy = {"group": "workflow_preview", "auth": "storage"}
     # The API inventory also registers routes with a metadata-only runtime.
     previews = getattr(runtime, "previews", {})
-    declarations = {node_id: node for node_id, node in previews.items() if node.preview.mode == "candidate"}
     # The host runtime owns the optional bundle; the storage runtime never sees it.
     bundle = runtime.processing_bundle
     return [
@@ -155,12 +151,7 @@ def routes(runtime):
                   response_model=NodeWidgets, requires_storage=False, **policy),
         RouteSpec("POST", "/node-components/fits-preview",
                   partial(display_fits_preview, previews=previews),
-                  body_model=FitsPreviewInput, response_model=FitsPreview, body_required=True, **policy),
-        RouteSpec("GET", "/previews/nodes", partial(candidates.discover, candidates=declarations),
-                  response_model=candidates.PreviewNodes, requires_storage=False, **policy),
-        RouteSpec("POST", "/previews/nodes/{node_type}", partial(candidates.run, candidates=declarations),
-                  path_model=candidates.PreviewNodePath, body_model=candidates.PreviewCandidateInput,
-                  response_model=candidates.PreviewImages, body_required=True, raw=True, **policy),
+                  body_model=FitsPreviewInput, body_required=True, **policy),
         RouteSpec("GET", "/previews/settings", get_preview_settings, response_model=PreviewSettings, **policy),
         RouteSpec("PUT", "/previews/settings", set_preview_settings, body_model=UpdatePreviewSettings,
                   response_model=PreviewSettings, body_required=True, validation_error=_settings_error, **policy),

@@ -172,4 +172,3 @@ Siril 命令会话的结果已发布但恢复标记清理失败时，结果路�
 | 业务模块 | `extension/siril/{software,cli,commands,session,processing,previews}.py`、`extension/siril/nodes/` |
 | 注册与命令表 | `extension/siril/registry.py`、`extension/siril/command_table.py`、`extension/siril/command_presentation.py` |
 | 测试 | `tests/backend/test_siril*.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` |
-| 相关 Skill | [comfyui](../../.agents/skills/comfyui/SKILL.md) |

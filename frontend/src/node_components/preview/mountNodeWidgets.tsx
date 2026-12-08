@@ -89,7 +89,12 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
       };
       const timer = window.setInterval(scan, 250);
       onUnmounted(() => clearInterval(timer));
+      const release = () => {
+        if (image.value?.src.startsWith('blob:')) URL.revokeObjectURL(image.value.src);
+      };
+      onUnmounted(release);
       watch([source, selectedPreview], async ([linked, selected], _, cleanup) => {
+        release();
         image.value = undefined;
         if (!linked || selected !== 'input') { state.value = ''; return; }
         state.value = 'loading';
@@ -101,8 +106,9 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
           const path = Array.isArray(paths) ? paths[linked.slot] : undefined;
           if (typeof path !== 'string' || !path) throw new Error('SOURCE_UNAVAILABLE');
           const response = await requestFitsPreview(path, controller.signal);
-          if (controller.signal.aborted) return;
-          image.value = { src: 'data:image/png;base64,' + response.png, width: response.width, height: response.height };
+          const src = URL.createObjectURL(response.blob);
+          if (controller.signal.aborted) { URL.revokeObjectURL(src); return; }
+          image.value = { src, width: response.width, height: response.height };
           restoreSelection();
           state.value = '';
         } catch {

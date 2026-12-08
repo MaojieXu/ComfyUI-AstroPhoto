@@ -1,4 +1,4 @@
-import { ApiError, isRecord, requestJson } from '@/api/client';
+import { ApiError, requestBinary } from '@/api/client';
 import type { CacheNode } from '@/host/workflowCache';
 
 export function canPreviewFile(path: string) {
@@ -14,13 +14,21 @@ export async function requestFitsPreview(source: string, signal: AbortSignal, op
   display_stretch_mode?: StretchMode;
   cache_node?: CacheNode & { node_type: string };
 } = {}) {
-  const reply = await requestJson('/astrophoto/v1/node-components/fits-preview', 'POST', {
+  const { blob, headers } = await requestBinary('/astrophoto/v1/node-components/fits-preview', 'POST', {
     image_path: source, ...options,
   }, signal, null);
-  if (!isRecord(reply) || typeof reply.png !== 'string' || typeof reply.width !== 'number' ||
-      typeof reply.height !== 'number' || typeof reply.channels !== 'number') throw new ApiError('schema');
+  const declared = (name: string) => {
+    const value = headers.get(name);
+    return value === null ? Number.NaN : Number(value);
+  };
+  const channels = declared('X-Preview-Channels');
+  const width = declared('X-Preview-Width');
+  const height = declared('X-Preview-Height');
+  if (!blob.size || blob.type !== 'image/png' || ![channels, width, height].every(Number.isFinite)) {
+    throw new ApiError('schema');
+  }
   signal.throwIfAborted();
-  return { png: reply.png, width: reply.width, height: reply.height, channels: reply.channels };
+  return { blob, width, height, channels };
 }
 
 export async function renderFitsPreview(source: string, factor: number, linked: boolean, mode: StretchMode, signal: AbortSignal,
@@ -29,12 +37,10 @@ export async function renderFitsPreview(source: string, factor: number, linked: 
     display_factor: factor, display_linked: linked, display_stretch_mode: mode,
     ...(cacheNode ? { cache_node: cacheNode } : {}),
   });
-  const bytes = Uint8Array.from(atob(reply.png), character => character.charCodeAt(0));
-  const blob = new Blob([bytes], { type: 'image/png' });
-  const image = await createImageBitmap(blob);
+  const image = await createImageBitmap(reply.blob);
   const width = image.width;
   const height = image.height;
   image.close();
   signal.throwIfAborted();
-  return { after: URL.createObjectURL(blob), width, height, channels: reply.channels };
+  return { after: URL.createObjectURL(reply.blob), width, height, channels: reply.channels };
 }

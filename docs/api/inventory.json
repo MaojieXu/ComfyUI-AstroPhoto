@@ -2313,47 +2313,9 @@
         "schemas": {
           "body": {
             "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.routes.FitsPreviewInput"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.routes.FitsPreview"
           }
         },
         "source": "astrophoto/workflow/preview/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "storage",
-        "handler": "discover",
-        "method": "GET",
-        "path": "/previews/nodes",
-        "request_body": "none",
-        "schemas": {
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.candidates.PreviewNodes"
-          }
-        },
-        "source": "astrophoto/workflow/preview/candidates.py",
-        "status": 200
-      },
-      {
-        "auth": "storage",
-        "handler": "run",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/previews/nodes/{node_type}",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.candidates.PreviewCandidateInput"
-          },
-          "path": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.candidates.PreviewNodePath"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.candidates.PreviewImages"
-          }
-        },
-        "source": "astrophoto/workflow/preview/candidates.py",
         "status": 200
       },
       {
@@ -9466,35 +9428,6 @@
         "title": "FitsPage",
         "type": "object"
       },
-      "FitsPreview": {
-        "additionalProperties": true,
-        "properties": {
-          "channels": {
-            "title": "Channels",
-            "type": "integer"
-          },
-          "height": {
-            "title": "Height",
-            "type": "integer"
-          },
-          "png": {
-            "title": "Png",
-            "type": "string"
-          },
-          "width": {
-            "title": "Width",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "width",
-          "height",
-          "channels",
-          "png"
-        ],
-        "title": "FitsPreview",
-        "type": "object"
-      },
       "FitsPreviewInput": {
         "additionalProperties": false,
         "properties": {
@@ -13772,148 +13705,6 @@
           "created"
         ],
         "title": "PresetResult",
-        "type": "object"
-      },
-      "PreviewCandidateInput": {
-        "additionalProperties": false,
-        "properties": {
-          "display_factor": {
-            "enum": [
-              1,
-              16,
-              2,
-              4,
-              8
-            ],
-            "title": "Display Factor",
-            "type": "integer"
-          },
-          "display_linked": {
-            "title": "Display Linked",
-            "type": "boolean"
-          },
-          "image_path": {
-            "maxLength": 32767,
-            "minLength": 1,
-            "title": "Image Path",
-            "type": "string"
-          },
-          "parameters": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string"
-                }
-              ]
-            },
-            "title": "Parameters",
-            "type": "object"
-          }
-        },
-        "required": [
-          "image_path",
-          "parameters",
-          "display_factor",
-          "display_linked"
-        ],
-        "title": "PreviewCandidateInput",
-        "type": "object"
-      },
-      "PreviewImages": {
-        "additionalProperties": true,
-        "properties": {
-          "after_png": {
-            "title": "After Png",
-            "type": "string"
-          },
-          "before_png": {
-            "title": "Before Png",
-            "type": "string"
-          }
-        },
-        "required": [
-          "before_png",
-          "after_png"
-        ],
-        "title": "PreviewImages",
-        "type": "object"
-      },
-      "PreviewNode": {
-        "additionalProperties": true,
-        "properties": {
-          "node_type": {
-            "title": "Node Type",
-            "type": "string"
-          },
-          "parameters": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Parameters",
-            "type": "array"
-          },
-          "source_input": {
-            "title": "Source Input",
-            "type": "string"
-          },
-          "trigger": {
-            "enum": [
-              "execution",
-              "parameter_change"
-            ],
-            "title": "Trigger",
-            "type": "string"
-          }
-        },
-        "required": [
-          "node_type",
-          "trigger",
-          "source_input",
-          "parameters"
-        ],
-        "title": "PreviewNode",
-        "type": "object"
-      },
-      "PreviewNodePath": {
-        "additionalProperties": false,
-        "properties": {
-          "node_type": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Node Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "node_type"
-        ],
-        "title": "PreviewNodePath",
-        "type": "object"
-      },
-      "PreviewNodes": {
-        "additionalProperties": true,
-        "properties": {
-          "nodes": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/PreviewNode"
-            },
-            "title": "Nodes",
-            "type": "array"
-          }
-        },
-        "required": [
-          "nodes"
-        ],
-        "title": "PreviewNodes",
         "type": "object"
       },
       "PreviewRequest": {
@@ -19031,15 +18822,6 @@
       "serialization.astrophoto.system.schemas.SystemStatus": {
         "$ref": "#/http_schemas/$defs/SystemStatus"
       },
-      "serialization.astrophoto.workflow.preview.candidates.PreviewImages": {
-        "$ref": "#/http_schemas/$defs/PreviewImages"
-      },
-      "serialization.astrophoto.workflow.preview.candidates.PreviewNodes": {
-        "$ref": "#/http_schemas/$defs/PreviewNodes"
-      },
-      "serialization.astrophoto.workflow.preview.routes.FitsPreview": {
-        "$ref": "#/http_schemas/$defs/FitsPreview"
-      },
       "serialization.astrophoto.workflow.preview.routes.NodeWidgets": {
         "$ref": "#/http_schemas/$defs/NodeWidgets"
       },
@@ -19324,12 +19106,6 @@
       },
       "validation.astrophoto.storage.schemas.VolumeUpdate": {
         "$ref": "#/http_schemas/$defs/VolumeUpdate"
-      },
-      "validation.astrophoto.workflow.preview.candidates.PreviewCandidateInput": {
-        "$ref": "#/http_schemas/$defs/PreviewCandidateInput"
-      },
-      "validation.astrophoto.workflow.preview.candidates.PreviewNodePath": {
-        "$ref": "#/http_schemas/$defs/PreviewNodePath"
       },
       "validation.astrophoto.workflow.preview.routes.FitsPreviewInput": {
         "$ref": "#/http_schemas/$defs/FitsPreviewInput"

@@ -87,7 +87,7 @@ test('08-A: the public entry registers the shared extensions once and delegates 
   initializeFrontend(app as unknown as ComfyApp, [demo]);
 
   const extensions = app.registerExtension.mock.calls.map(([entry]) => entry.name);
-  expect(extensions).toEqual(['AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.NodeErrors']);
+  expect(extensions).toEqual(['AstroPhoto.Sidebar', 'AstroPhoto.NodeErrors']);
   expect(registerNodes).toHaveBeenCalledTimes(1);
   expect(registerNodes).toHaveBeenCalledWith(app, [demo]);
   expect(requested()).toEqual([]);

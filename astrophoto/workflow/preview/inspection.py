@@ -13,9 +13,9 @@ from ...assets.library.locations import resolve_input
 from ...core.errors import StorageError
 from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path
+from .display import DisplayRequest, render_view
 
 TTL = 900
-VIEWS = {"full", "center", "tl", "tr", "bl", "br"}
 
 
 @dataclass(frozen=True)
@@ -121,13 +121,14 @@ class NodeTuning:
         target = (request["session_id"], request["target_id"], request["node_id"])
         value = await self.validate_input(request["input_ref"], target)
         view = request.get("view", "full")
-        if view not in VIEWS:
+        if view not in fits.VIEWS:
             raise StorageError("INVALID_REQUEST")
         result = current.get("current_result")
         if result and not result["aligned"] and view != "full":
             raise StorageError("PREVIEW_UNALIGNED_USE_FULL")
-        before = await asyncio.to_thread(fits.agent_views, self._path(value.source), value.revision, (view,))
-        images = [("input", before[view])]
+        before = await asyncio.to_thread(render_view, self._path(value.source), DisplayRequest(), view,
+                                         expected=value.revision)
+        images = [("input", before)]
         if result:
             after = await asyncio.to_thread(self.service.current_view, result["result_id"], view)
             images.append(("current", after))

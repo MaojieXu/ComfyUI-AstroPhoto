@@ -400,7 +400,11 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
                         image = Image.open(BytesIO(base64.b64decode(item["data"])))
                         assert image.size == (512, 512)
                         pixels.append(image.getpixel((0, 0)))
-                    assert pixels == [64, 166]
+                    # The input side shows the display curve, so a linear level becomes near white;
+                    # the current result is already stretched by the processor and renders linearly.
+                    assert comparison["images"][0]["geometry"]["display"] == "normal"
+                    assert pixels[0] > 200
+                    assert pixels[1] == 166
                     fits.writeto(source, original + .1, overwrite=True)
                     assert (await node("compare", **selection))["error"]["code"] == "SOURCE_CHANGED"
                 finally:

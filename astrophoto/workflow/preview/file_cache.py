@@ -1,7 +1,7 @@
 """Reuse linear FITS files owned by a node's preview directory."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ...assets.fits import FitsInfo, inspect_fits, preview_dimensions
@@ -43,18 +43,25 @@ def input_frame(
         else:
             write_linear_fits(source, staging, size, info, checkpoint)
         prepared_info, _ = inspect_fits(staging)
+        staged_bytes = source_stat(staging).st_size
         checkpoint()
         with node.store.lock, node.store.budget(0):
             node.store.check_active(node.scope)
             target.parent.mkdir(parents=True, exist_ok=True)
             staging.replace(target)
-            # Windows may assign a different ctime for a rename.
-            published_info, _ = inspect_fits(target)
-            if (prepared_info.width, prepared_info.height) != (published_info.width, published_info.height):
+            # A rename changes the NTFS change time, so publish the new fingerprint without re-reading the file.
+            published = source_stat(target)
+            if published.st_size != staged_bytes:
                 raise StorageError("SOURCE_CHANGED")
+            published_info = replace(prepared_info, revision=tuple(fingerprint(published)))
             result = PreviewFrame(target, published_info)
             node.store.preview_entries[identity] = (source_key, result)
     return result
+
+
+def forget(node: NodeResults, port: str) -> None:
+    """Drop the index entry so the next request rebuilds the cached linear file."""
+    node.store.preview_entries.pop((node.scope, f"input/{port}"), None)
 
 
 def current_file(frame: PreviewFrame) -> bool:

@@ -189,7 +189,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `GET /canvas/sessions` | 返回在线页面 ID，由 MCP 分别读取活动工作流摘要。 |
 | `POST /canvas/commands` | 接收 `session_id,command_id,payload`。支持查找、编辑、工作流文件和提交、子图切换以及节点输入检查。响应包含 `completed,rejected,partial,unconfirmed` 之一。 |
 | `GET /canvas/commands/{id}` | 读取当前宿主进程内的命令回执。同一 ID 携带不同目标或请求会被拒绝。 |
-| `POST /canvas/node/{action}` | `compare`。接收画布目标、节点 ID 和宿主生成的输入引用，比较原图和节点当前结果。比较响应包含 PNG 内容、区域和显示信息。 |
+| `POST /canvas/node/{action}` | `compare`。接收画布目标、节点 ID 和宿主生成的输入引用，比较原图和节点当前结果。比较响应包含 PNG 内容、区域和显示信息；输入侧使用与节点预览相同的显示模式（`normal`），统计取自源图全分辨率抽样，因此与控件预览先缩小后统计可能有轻微差异；结果侧为处理方已拉伸的输出。 |
 | `POST /canvas/workflows` | 同源页面提交 `path,content`，在宿主工作流库内原子创建完整文件。路径已存在时返回 `WORKFLOW_EXISTS`；请求 JSON 或文本编码无效返回 `INVALID_CANVAS_REQUEST`，文件发布过程的意外异常记录诊断并返回 500 `INTERNAL_STORAGE_ERROR`。 |
 | `GET /canvas/outputs/{id}` | 本机 Agent 查询已登记正式产物的本地路径、文件名和大小。不存在或不可访问时返回错误。 |
 | `GET /workflow/status` | 根据任务 ID 或画布请求 ID 查询宿主队列状态；无法确认时保留未知状态。 |
@@ -203,7 +203,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | 方法和路由 | 请求、结果与副作用 |
 | --- | --- |
 | `GET /node-components/widgets` | 列出已注册节点的公共控件声明。`input`、`output` 和 `both` 模式绑定图像端口及可选的框选、点选控件，`files` 模式声明文件预览来源、关联端口、缓存及可选复制动作。查询无需打开素材库。 |
-| `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。返回尺寸、通道数和 Base64 PNG。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
+| `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。成功时返回 `image/png` 正文，尺寸和通道数位于 `X-Preview-Width`、`X-Preview-Height`、`X-Preview-Channels` 响应头。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
 | `GET /previews/settings`、`PUT /previews/settings` | 读取或保存默认倍率 `default_factor`。档位为 1、2、4、8、16。 |
 
 以下路径相对于 `/astrophoto/v1`。信任边界和错误封装见[通用约定](../README.md#http-通用约定)，处理结果及资源生命周期见[Siril 领域](../../modules/siril.md)。
@@ -218,8 +218,6 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `GET /software/siril/commands` | 返回命令目录；实际本机能力取决于已安装软件。 |
 | `POST /siril/crop-preview` | 读取 FITS 裁剪预览。传入 `kind`（`file` 或 `folder`）和 `source`（输入路径，单张也接受素材标识）。文件夹可传 `frame`，按成员文件名选择参考帧，省略时使用第一帧。返回原图 `width`、`height`、`cfa_period`、当前 `frame`、实际文件 `path`、候选 `frames` 及 Base64 `png`。 |
 | `POST /siril/result-preview` | 提供 `owner` 和结果文件绝对 `image_path`，异步生成仅供显示的自动拉伸预览，返回 HTTP 202 与作业标识；通过现有预览作业接口查询、读取或取消。不会发布或覆盖正式节点结果。 |
-| `GET /previews/nodes` | 返回显式注册并提供安全候选函数的公共单图预览节点，包括节点 ID、触发方式、输入名和参数名；无需先打开数据目录。 |
-| `POST /previews/nodes/{node_type}` | 已开库时，为已声明的单个 `IMAGE_PATH` 节点提供 `image_path`、完整 `parameters`、`display_factor`（1、2、4、8）与 `display_linked`（布尔值）；受控候选函数在临时目录中产生图像，返回 `before_png` 和 `after_png` 的 base64 数据。前后图共用源图显示统计，输入变化或任务取消时不交付结果；不调用正式节点后端。 |
 | `GET /siril/spcc-references` | 读取已配置的 Siril 光谱数据库，返回传感器、滤镜及白参考分类列表；不可读取时返回错误，不改变用户的 Siril 配置。 |
 | `POST /siril/single-image-preview/{kind}` | 提供节点结果作用域 `owner`、`image_path` 和对应节点参数；线性匹配、引导滤波、图像算术及反卷积可按模式提供 `reference_path`。支持的处理种类由 Siril 路由定义。`asinh` 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），处理前后使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他种类可提供 `input_factor`，显示方式沿用原有行为。异步生成处理前后 PNG，仅更新节点作用域中的 `previews/`；输入或参考文件版本变化后作业失效。使用预览作业接口查询、读取与取消。 |
 | `GET /fits/assets` | 可选 `after` 游标，分页列出已登记 FITS 名称和资产 ID；像素有效性在读取时检查。 |

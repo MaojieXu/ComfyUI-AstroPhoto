@@ -9,6 +9,7 @@ import { mountNodeWidgets, outputPreviewUrl } from '../../src/node_components/pr
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 import { registerNodeComponents } from '../../src/node_components';
+import { pngResponse } from '../preview';
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {
   nodePreview: { preview: 'Preview' },
@@ -153,8 +154,8 @@ describe('shared node components', () => {
       },
       onExecuted: (_output: unknown) => {},
     };
-    const png = document.createElement('canvas').toDataURL().split(',')[1];
-    const fetchApi = app.api.fetchApi.mockResolvedValue(Response.json({ png, width: 800, height: 400, channels: 1 }));
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const fetchApi = app.api.fetchApi.mockResolvedValue(pngResponse({ width: 800, height: 400 }));
     const host = {
       ...app, nodeOutputs: { 7: { astrophoto_paths: ['C:/formal.fit'] } },
       api: { ...app.api, fetchApi, apiURL: (route: string) => '/api' + route },
@@ -165,14 +166,15 @@ describe('shared node components', () => {
     const [input, output] = container.querySelectorAll('button');
     const result = (filename: string) => ({ astrophoto_preview_images: [{ filename, subfolder: '', type: 'temp' }] });
     try {
-      await vi.waitFor(() => expect(container.querySelector('img')?.src ?? '').toContain('data:image/png'));
+      await vi.waitFor(() => expect(container.querySelector('img')?.src ?? '').toContain('blob:'));
       expect(JSON.parse(fetchApi.mock.calls[0][1].body)).toMatchObject({ image_path: 'C:/formal.fit' });
       node.onExecuted(result('first.png'));
       await nextTick();
       expect(input.getAttribute('aria-pressed')).toBe('true');
-      expect(container.querySelector('img')?.src).toContain('data:image/png');
+      expect(container.querySelector('img')?.src).toContain('blob:');
       output.click();
       await nextTick();
+      expect(revoke.mock.calls.some(([url]) => String(url).startsWith('blob:'))).toBe(true);
       expect(container.querySelector('img')?.src).toContain('filename=first.png');
       node.onExecuted(result('second.png'));
       await nextTick();

@@ -111,11 +111,6 @@ class NodeDefinition:
                 if binding is not None and binding not in input_ids:
                     raise ValueError(f"{self.node_id} has no file preview input {binding}")
             return
-        if self.preview.mode == "candidate":
-            if (self.preview.candidate is None or len(self.inputs) != 1 or self.inputs[0].id != self.preview.port
-                    or self.inputs[0].type_name != "IMAGE_PATH"):
-                raise ValueError(f"{self.node_id} candidate requires one IMAGE_PATH input and a renderer")
-            return
         ports = self.outputs if self.preview.mode == "output" else fields
         expected = "IMAGE" if self.preview.mode == "output" else "IMAGE_PATH"
         if not any(port.id == self.preview.port and port.type_name == expected for port in ports):

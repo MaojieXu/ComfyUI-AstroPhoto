@@ -1,5 +1,4 @@
 import asyncio
-from base64 import b64decode
 from importlib import import_module
 from io import BytesIO
 from types import SimpleNamespace
@@ -10,6 +9,14 @@ from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 from astropy.io import fits
 from PIL import Image
+
+
+async def read_preview(response):
+    """Return the declared geometry and PNG body of a preview response."""
+    assert response.status == 200, await response.text()
+    assert response.headers["Content-Type"] == "image/png"
+    return (int(response.headers["X-Preview-Width"]), int(response.headers["X-Preview-Height"]),
+            int(response.headers["X-Preview-Channels"]), await response.read())
 
 
 def test_average_node_registers_executes_and_exposes_one_line_preview(extension, monkeypatch):
@@ -90,25 +97,29 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
                  "rectangle": "region", "point": "position", "output_port": None},
             ]
             boot.initialize_storage_runtime(runtime)
-            response = await client.post(root + "/fits-preview", headers=headers, json={"image_path": str(source)})
-            assert response.status == 200, await response.text()
-            frame = await response.json()
-            assert (frame["width"], frame["height"]) == (2048, 1024)
-            with Image.open(BytesIO(b64decode(frame["png"]))) as image:
-                assert image.width < frame["width"]
+            width, height, _, png = await read_preview(
+                await client.post(root + "/fits-preview", headers=headers, json={"image_path": str(source)}))
+            assert (width, height) == (2048, 1024)
+            with Image.open(BytesIO(png)) as image:
+                assert image.width < width
                 assert image.width == image.height * 2
             options = {"image_path": str(source), "display_factor": 16, "display_linked": False}
             previews = []
             for enabled in (True, False):
-                response = await client.post(root + "/fits-preview", headers=headers,
-                                             json={**options, "display_auto_stretch": enabled})
-                assert response.status == 200, await response.text()
-                frame = await response.json()
-                assert frame["channels"] == 1
-                with Image.open(BytesIO(b64decode(frame["png"]))) as image:
+                _, _, channels, png = await read_preview(await client.post(
+                    root + "/fits-preview", headers=headers, json={**options, "display_auto_stretch": enabled}))
+                assert channels == 1
+                with Image.open(BytesIO(png)) as image:
                     assert image.size == (128, 64)
                     previews.append(image.tobytes())
             assert previews[0] != previews[1]
+            response = await client.post(root + "/fits-preview", json={"image_path": str(source)})
+            assert response.status == 403
+            assert (await response.json())["error"]["code"] == "UNAUTHORIZED_STORAGE_OPERATION"
+            response = await client.post(root + "/fits-preview", headers=headers,
+                                         json={"image_path": str(source), "display_factor": 3})
+            assert response.status == 422
+            assert (await response.json())["error"]["code"] == "INVALID_REQUEST"
             np.testing.assert_array_equal(fits.getdata(source), data)
 
     asyncio.run(exercise())
@@ -159,12 +170,11 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                 variants = []
                 for factor in (1, 2, 4, 8, 16):
                     for mode in (("none", "normal", "strong") if factor == 16 else ("normal",)):
-                        response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin,
-                                                     json={**options, "display_factor": factor, "display_stretch_mode": mode})
-                        assert response.status == 200, await response.text()
-                        frame = await response.json()
-                        with Image.open(BytesIO(b64decode(frame["png"]))) as image:
-                            assert image.size == (frame["width"], frame["height"])
+                        width, height, _, png = await read_preview(await client.post(
+                            api.BASE + "/node-components/fits-preview", headers=origin,
+                            json={**options, "display_factor": factor, "display_stretch_mode": mode}))
+                        with Image.open(BytesIO(png)) as image:
+                            assert image.size == (width, height)
                             assert abs(image.width - 131 / factor) < 1 and abs(image.height - 75 / factor) < 1
                             if factor == 16:
                                 variants.append(image.tobytes())

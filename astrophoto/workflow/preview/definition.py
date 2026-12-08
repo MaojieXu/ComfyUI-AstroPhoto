@@ -1,19 +1,14 @@
 """Declare node previews and their widget bindings."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Literal, Protocol
-
-class PreviewCandidate(Protocol):
-    def __call__(self, source: Path, candidate: Path, checkpoint: Callable[[], None], /, **parameters) -> None: ...
+from typing import Literal
 
 
 @dataclass(frozen=True, slots=True)
 class Preview:
     """Bind a display-only image preview and optional selection widgets."""
 
-    mode: Literal["input", "output", "both", "files", "candidate"]
+    mode: Literal["input", "output", "both", "files"]
     port: str | None
     rectangle: str | None = None
     point: str | None = None
@@ -23,7 +18,6 @@ class Preview:
     result_key: str | None = None
     cache_input: str | None = None
     action: Literal["copy"] | None = None
-    candidate: PreviewCandidate | None = None
 
     @classmethod
     def input(cls, port: str, *, rectangle: str | None = None, point: str | None = None):
@@ -50,8 +44,3 @@ class Preview:
         """Display selected files, connected input files, or a registered result."""
         return cls("files", port, origin=origin, selection=selection,
                    result_key=result_key, cache_input=cache_input, action=action)
-
-    @classmethod
-    def parameter_change(cls, port: str, candidate: PreviewCandidate):
-        """Compare the input with a candidate generated from editor parameters."""
-        return cls("candidate", port, candidate=candidate)

@@ -170,7 +170,18 @@ def render_png(data, header, longest_edge, *, region=None, checkpoint=None, on_i
     return stream.getvalue()
 
 
-def agent_views(path, expected, views=("full", "center", "tl", "tr", "bl", "br")):
+VIEWS = ("full", "center", "tl", "tr", "bl", "br")
+
+
+def view_regions(width, height):
+    """Reference all regions to the top-left of the full, oriented FITS frame."""
+    w, h = min(512, width), min(512, height)
+    return {"full": (0, 0, width, height), "center": ((width - w) // 2, (height - h) // 2, w, h),
+            "tl": (0, 0, w, h), "tr": (width - w, 0, w, h),
+            "bl": (0, height - h, w, h), "br": (width - w, height - h, w, h)}
+
+
+def agent_views(path, expected, views=VIEWS):
     """Reference all regions to the top-left of the full, oriented FITS frame."""
     from astropy.io import fits
 
@@ -178,10 +189,7 @@ def agent_views(path, expected, views=("full", "center", "tl", "tr", "bl", "br")
     if info.revision != expected:
         raise StorageError("SOURCE_CHANGED")
     width, height = info.width, info.height
-    w, h = min(512, width), min(512, height)
-    rects = {"full": (0, 0, width, height), "center": ((width - w) // 2, (height - h) // 2, w, h),
-             "tl": (0, 0, w, h), "tr": (width - w, 0, w, h),
-             "bl": (0, height - h, w, h), "br": (width - w, height - h, w, h)}
+    rects = view_regions(width, height)
     result = {}
     with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
         _, hdu = image_hdu(hdus)
@@ -190,7 +198,7 @@ def agent_views(path, expected, views=("full", "center", "tl", "tr", "bl", "br")
             full = view == "full"
             data = render_png(hdu.data, hdu.header, 1024 if full else 0, region=None if full else rect)
             result[view] = ({"width": width, "height": height, "region": rect, "channels": info.channels,
-                             "rendered_size": preview_dimensions(width, height, 1024) if full else (w, h),
+                             "rendered_size": preview_dimensions(width, height, 1024) if full else rect[2:],
                              "orientation": str(hdu.header.get("ROWORDER", "BOTTOM-UP")).strip().upper(),
                              "display": "linear-0-1"}, data)
     if tuple(fingerprint(source_stat(path))) != expected:

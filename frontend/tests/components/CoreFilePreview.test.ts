@@ -4,6 +4,7 @@ import type { FileNodeWidget } from '../../src/node_components/bindings';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 import { workflowCache } from '../../src/host/workflowCache';
+import { pngResponse } from '../preview';
 
 const scope = { tab_id: '00000000-0000-4000-8000-000000000001', node_id: '10' };
 const cacheState = vi.hoisted(() => ({ connected: true }));
@@ -18,15 +19,11 @@ vi.mock('../../src/host/workflowCache', async () => {
 });
 
 test('the Core file preview opens from a folded node, uses the configured size, and saves the stretch mode', async () => {
-  const canvas = document.createElement('canvas');
-  canvas.width = 32;
-  canvas.height = 16;
-  const png = canvas.toDataURL().split(',')[1];
   const requests: Record<string, unknown>[] = [];
   app.api.fetchApi.mockImplementation(async (path: string, options?: RequestInit) => {
     if (!path.endsWith('/node-components/fits-preview')) throw new Error(path);
     requests.push(JSON.parse(String(options?.body)));
-    return Response.json({ png, width: 512, height: 256, channels: 1 });
+    return pngResponse({ width: 32, height: 16 }, { width: 512, height: 256 });
   });
   const { defaultPreviewFactor } = await import('../../src/node_components/preview/settings');
   const previousFactor = defaultPreviewFactor.value;
@@ -74,14 +71,12 @@ test('the Core file preview opens from a folded node, uses the configured size, 
 
 test('a visible file preview retries after its cache connection recovers and resynchronizes after reset', async () => {
   cacheState.connected = false;
-  const canvas = document.createElement('canvas');
-  const png = canvas.toDataURL().split(',')[1];
   let previewRequests = 0;
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (!path.endsWith('/node-components/fits-preview')) throw new Error(path);
     previewRequests++;
     if (previewRequests === 2) return Response.json({ error: { code: 'OPERATION_CANCELLED' } }, { status: 422 });
-    return Response.json({ png, width: 300, height: 150, channels: 1 });
+    return pngResponse({ width: 300, height: 150 });
   });
   const container = document.body.appendChild(document.createElement('div'));
   const widget = { onRemove: () => {} };

@@ -1,8 +1,7 @@
 """Cache and render the Core file source preview."""
 
-from base64 import b64encode
 from contextlib import contextmanager
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import Field
 
@@ -10,8 +9,8 @@ from ...api.contract import CanonicalId, InputModel
 from ...core.errors import StorageError
 from ...storage.node_results import tab_node_scope
 from ..execution.inputs import resolve_file
-from .file_cache import input_frame
-from .stretch import render_preview_png
+from .display import DisplayRequest, render_cached
+from .file_cache import forget, input_frame
 
 
 class CacheNode(InputModel):
@@ -31,7 +30,7 @@ def _preview_operation(storage, checkpoint):
         storage.formal_processing.release()
 
 
-def display_cached(storage, source, cache, port, factor, linked, mode: Literal["none", "normal", "strong"]):
+def display_cached(storage, source, cache, port, request: DisplayRequest):
     """Render the file source preview from its own reduced linear cache."""
     scope = tab_node_scope(cache.tab_id, cache.node_id)
     node = storage.node_results.for_scope(scope)
@@ -47,9 +46,14 @@ def display_cached(storage, source, cache, port, factor, linked, mode: Literal["
             parts = path.relative_to(storage.node_results.root).parts
             if parts[0].startswith("tab-") and parts[0] != "tab-" + cache.tab_id:
                 raise StorageError("INVALID_STORAGE_PATH")
-        frame = input_frame(node, port, path, factor, checkpoint)
-
-        png, _ = render_preview_png(frame.path, linked=linked, auto_stretch=mode != "none",
-                                    background_target=0.45 if mode == "strong" else 0.25, checkpoint=checkpoint)
-        return {"width": frame.info.width, "height": frame.info.height, "channels": frame.info.channels,
-                "png": b64encode(png).decode("ascii")}
+        frame = input_frame(node, port, path, request.factor or 1, checkpoint)
+        try:
+            png, _ = render_cached(frame.path, request, checkpoint=checkpoint)
+        except StorageError as error:
+            if error.code != "FITS_INVALID":
+                raise
+            # A cached file that cannot be read must not stay pinned by its index entry.
+            forget(node, port)
+            frame = input_frame(node, port, path, request.factor or 1, checkpoint)
+            png, _ = render_cached(frame.path, request, checkpoint=checkpoint)
+        return {"width": frame.info.width, "height": frame.info.height, "channels": frame.info.channels, "png": png}

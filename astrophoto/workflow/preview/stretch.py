@@ -56,12 +56,14 @@ def _curve(values, target):
     return ChannelStretch(float(black), float(white), float(np.clip(midtone, epsilon, 1 - epsilon)))
 
 
+def _sample_step(extent):
+    """Keep at least 128 samples per axis (at most ~383), odd so a 2x2 CFA contributes every phase."""
+    return max(1, round(extent / 256)) | 1
+
+
 def _statistics(planes, scale, zero, blank, linked, target):
-    # Use an odd stride so the sample includes all phases of a 2x2 CFA when downsampling.
     height, width = planes.shape[-2:]
-    row_step = ((height - 1) // 256) | 1
-    column_step = ((width - 1) // 256) | 1
-    sample = _physical(planes[:, ::row_step, ::column_step], scale, zero, blank)
+    sample = _physical(planes[:, ::_sample_step(height), ::_sample_step(width)], scale, zero, blank)
     del planes
     curves = (_curve(sample, target),) if linked else tuple(_curve(plane, target) for plane in sample)
     return DisplayStretch(len(sample), curves)
@@ -188,7 +190,7 @@ def render_preview_png(
         checkpoint()
     image = Image.merge("RGB", images) if len(images) == 3 else images[0]
     stream = BytesIO()
-    image.save(stream, "PNG", compress_level=1)
+    image.save(stream, "PNG", compress_level=3)
     if checkpoint is not None:
         checkpoint()
     return stream.getvalue(), stretch

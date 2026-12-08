@@ -153,7 +153,7 @@ def handler(runtime, spec: RouteSpec):
                 call = spec.parse(request.match_info, request.query, payload, agent=agent)
                 target = service if spec.requires_storage else runtime.lifecycle
                 result = spec.action(target, call)
-                if spec.status != 204:
+                if spec.status != 204 and not isinstance(result, web.Response):
                     result = spec.serialize(result)
             else:
                 result = spec.action(service, runtime, request, payload)
