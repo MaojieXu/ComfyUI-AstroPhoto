@@ -9,16 +9,16 @@ def create(session, values):
 
 
 def patch(session, train, changes):
-    revise_record(session, train, "DRAFT_VERSION_CONFLICT", **changes)
+    revise_record(session, train, "DRAFT_VERSION_CONFLICT", "apply_train_change", **changes)
 
 
 def set_archived(session, train, archived):
     archived_at = (train.archived_at_utc or now()) if archived else None
-    revise_record(session, train, "REVISION_CONFLICT", archived_at_utc=archived_at)
+    revise_record(session, train, "REVISION_CONFLICT", "apply_train_change", archived_at_utc=archived_at)
 
 
 def remove(session, train):
-    revise_record(session, train, "REVISION_CONFLICT", deleted_at_utc=now())
+    revise_record(session, train, "REVISION_CONFLICT", "delete_train", deleted_at_utc=now())
 
 
 def detach_device(session, train, equipment_id):
@@ -30,4 +30,4 @@ def detach_device(session, train, equipment_id):
         members = getattr(train, field)
         if equipment_id in members:
             changes[field] = [member for member in members if member != equipment_id]
-    revise_record(session, train, "REVISION_CONFLICT", **changes)
+    revise_record(session, train, "REVISION_CONFLICT", "detach_train_reference", **changes)

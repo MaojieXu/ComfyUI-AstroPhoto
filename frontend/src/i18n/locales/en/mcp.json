@@ -40,6 +40,7 @@
     "CODE_MISSING": "The bundled MCP package is incomplete. Reinstall AstroPhoto to restore it.",
     "START_FAILED": "The MCP service could not start. See diagnostics for the reason.",
     "HOST_NOT_LOCAL": "The MCP service needs a local, single-user ComfyUI host without TLS or CORS.",
+    "HOST_URL_UNAVAILABLE": "ComfyUI did not provide its listen address or port to AstroPhoto.",
     "SERVER_STOPPED": "The MCP listener stopped unexpectedly. Retry to start it again."
   }
 }

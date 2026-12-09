@@ -11,8 +11,6 @@ let active: { root: ReturnType<typeof createApp>; element: HTMLElement } | undef
 /** Mount one host-independent diagnostics dialog; callers do not own its lifetime. */
 export function openDiagnostics(options: {
   selector?: DiagnosticSelector;
-  since?: string;
-  until?: string;
   title?: string;
 } = {}) {
   if (active) return;
@@ -22,7 +20,7 @@ export function openDiagnostics(options: {
   const i18n = createFrontendI18n();
   const stopLocale = watchLocale(app, element, value => { i18n.global.locale.value = value; });
   const root = createApp(DiagnosticsDialog, {
-    open: true, selector: options.selector ?? null, since: options.since, until: options.until, title: options.title,
+    open: true, selector: options.selector ?? null, title: options.title,
     'onUpdate:open': (value: boolean) => { if (!value) close(); },
   });
   const close = () => {

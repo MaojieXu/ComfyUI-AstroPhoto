@@ -1,6 +1,9 @@
 """Copy selected files into a workflow-scoped result folder."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, extract_files, result_scope
+from .._dependencies import (
+    Input, Inspector, LocalizedText, NodeDefinition, Output, Preview,
+    extract_failure_for_host, extract_files, extract_stage, result_scope,
+)
 
 
 def _selected_count(selection):
@@ -28,9 +31,12 @@ def _execute(node, folder_path, selection, astrophoto_result_scope=""):
     from comfy_api.latest import ComfyAPISync, io
     from comfy_execution.graph_utils import ExecutionBlocker
 
-    owner = result_scope(astrophoto_result_scope, node.hidden.extra_pnginfo, node.hidden.unique_id)
+    with extract_stage("resolve_scope"):
+        owner = result_scope(astrophoto_result_scope, node.hidden.extra_pnginfo, node.hidden.unique_id)
+    with extract_stage("open_storage"):
+        storage = node.storage()
     directory, single_file = extract_files(
-        node.storage(), folder_path, selection, owner, throw_exception_if_processing_interrupted,
+        storage, folder_path, selection, owner, throw_exception_if_processing_interrupted,
         ComfyAPISync().execution.set_progress,
     )
     file_path = str(single_file) if single_file is not None else None
@@ -63,5 +69,5 @@ EXTRACT_FILES = NodeDefinition(
                           inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch"),
                       parameters=("stretch_mode", "linked", "factor"))),
     backend=_execute, with_node_context=True, hidden=_hidden,
-    not_idempotent=True, is_output_node=True,
+    not_idempotent=True, is_output_node=True, format_failure=extract_failure_for_host,
 )

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from uuid import UUID
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.manager import resolve_managed, source_stat
 from ...storage.paths import checked_path
 from . import queries
@@ -36,9 +36,10 @@ class AssetService:
         elif asset_id is not None:
             identity, resolved = asset_id, self.resolve_asset(asset_id)
         else:
-            raise StorageError("ASSET_NOT_FOUND", "FITS path must belong to a registered output or asset")
+            raise StorageError("ASSET_NOT_FOUND", "FITS path must belong to a registered output or asset",
+                               diagnostic=FailureEvidence("resolve_fits_location", "lookup_missing"))
         if os.path.normcase(str(resolved)) != os.path.normcase(str(path)):
-            raise StorageError("SOURCE_CHANGED")
+            raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("resolve_fits_location", "source_changed"))
         return identity, resolved
 
     def list(self, after="", limit=100):
@@ -55,7 +56,7 @@ class AssetService:
 def resolve_input(runtime, value):
     """Resolve an asset ID or an absolute local FITS path."""
     if not isinstance(value, str) or not value:
-        raise StorageError("FITS_INVALID")
+        raise StorageError("FITS_INVALID", diagnostic=FailureEvidence("resolve_fits_location", "source_path_invalid"))
     try:
         asset_id = str(UUID(value))
     except ValueError:
@@ -73,7 +74,7 @@ def resolve_result(runtime, result_id):
 def resolve_fits_path(runtime, value):
     """Resolve a local file path and identify it for run and preview receipts."""
     if not isinstance(value, str) or not value:
-        raise StorageError("FITS_INVALID")
+        raise StorageError("FITS_INVALID", diagnostic=FailureEvidence("resolve_fits_location", "source_path_invalid"))
     try:
         return runtime.assets.resolve_registered_path(value)
     except StorageError as exc:

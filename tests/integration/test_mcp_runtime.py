@@ -16,12 +16,16 @@ def test_listener_conflict_retry_boundary_and_shutdown(monkeypatch, tmp_path):
     held.listen()
     port = held.getsockname()[1]
     monkeypatch.setattr(mcp_runtime, "MCP_PORT", port)
-    runtime = mcp_runtime.McpRuntime("http://127.0.0.1:8188", "runtime-id")
+    events = []
+    runtime = mcp_runtime.McpRuntime("http://127.0.0.1:8188", "runtime-id", event_sink=events.append)
 
     async def exercise():
         failed = await runtime.start()
         assert failed["status"] == "failed"
         assert failed["error"]["code"] == "PORT_IN_USE"
+        assert failed["error"]["reason_code"] == "mcp_port_in_use"
+        assert events[-1]["outcome"] == "failed"
+        assert events[-1]["stage"] == "bind_listener"
         held.close()
         assert (await runtime.start())["status"] == "starting"
         for _ in range(500):
@@ -47,6 +51,8 @@ def test_listener_conflict_retry_boundary_and_shutdown(monkeypatch, tmp_path):
             assert "mcp-session-id" in response.headers
         await runtime.close()
         assert runtime.phase == "stopped"
+        assert [event["outcome"] for event in events
+                if event["event_name"] == "mcp.server" and event["phase"] == "finished"] == ["failed", "succeeded"]
         probe = socket.socket()
         try:
             probe.bind(("127.0.0.1", port))
@@ -57,6 +63,23 @@ def test_listener_conflict_retry_boundary_and_shutdown(monkeypatch, tmp_path):
         asyncio.run(exercise())
     finally:
         held.close()
+
+
+def test_asgi_startup_exit_reports_failure_without_exiting_host():
+    class Server:
+        started = False
+
+        async def serve(self, sockets):
+            raise SystemExit(3)
+
+    events = []
+    listener = mcp_runtime.McpRuntime("http://127.0.0.1:8188", "runtime-id", event_sink=events.append)
+    listener.phase = "starting"
+    with socket.socket() as sock:
+        asyncio.run(listener._serve(Server(), sock))
+    assert listener.phase == "failed"
+    assert listener.error["code"] == "START_FAILED"
+    assert events[-1]["reason_code"] == "mcp_start_failed"
 
 
 def test_close_during_startup_preserves_stopping_state():
@@ -185,7 +208,13 @@ def test_private_host_route_requires_both_instance_token_and_runtime_identity(tm
         identity = {"X-AstroPhoto-Agent": "1", "X-AstroPhoto-Runtime-ID": runtime.runtime_instance_id}
         path = runtime.mcp_route_prefix + "/astrophoto/v1/status"
         async with TestClient(TestServer(app)) as client:
-            assert (await client.get(path)).status == 403
+            denied = await client.get(path)
+            assert denied.status == 403
+            body = await denied.json()
+            assert body["error"]["code"] == "UNAUTHORIZED_STORAGE_OPERATION"
+            assert body["error"]["stage"] == "authorize_private_route"
+            assert body["error"]["reason_code"] == "runtime_binding_rejected"
+            assert denied.headers["X-Request-ID"] == body["request_id"]
             assert (await client.get(path, headers={**identity, "X-AstroPhoto-Runtime-ID": "wrong"})).status == 403
             assert (await client.get("/astrophoto-instance/old/astrophoto/v1/status", headers=identity)).status == 404
             response = await client.get(path, headers=identity)
@@ -209,3 +238,55 @@ def test_dependency_repair_command_quotes_powershell_paths():
     assert command == ("& 'C:\\Program Files\\User''s Python\\python.exe' -m pip install -r "
                        "'C:\\My Nodes\\Astro''s Photo\\requirements.txt'")
 
+
+
+def test_private_rejection_records_one_primary_event_per_route(tmp_path):
+    import time
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from astrophoto.api import routes as route_module
+    from astrophoto.api.routes import register_routes
+    from astrophoto.core.config import AppConfig
+    from astrophoto.host.bootstrap import bootstrap
+    from astrophoto.system.log_events import now_ms
+    from astrophoto.system.log_store import DiagnosticSelector, SearchFilters
+
+    async def exercise():
+        (tmp_path / "runtime/logs").mkdir(parents=True)
+        (tmp_path / "runtime/locks").mkdir(parents=True)
+        runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "1", tmp_path))
+        runtime.runlog.attach(tmp_path)
+        deadline = time.monotonic() + 10
+        while not runtime.runlog.capabilities()["available"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        runtime.mcp = object()
+        runtime.trusted_local = True
+        route_module._private_rejections.clear()
+        routes = web.RouteTableDef()
+        register_routes(routes, runtime)
+        app = web.Application()
+        app.add_routes(routes)
+        path = runtime.mcp_route_prefix + "/astrophoto/v1/status"
+        try:
+            async with TestClient(TestServer(app)) as client:
+                first = await client.get(path)
+                assert first.status == 403
+                payload = await first.json()
+                event_id = payload["error"]["event_id"]
+                assert event_id and payload["error"]["stage"] == "authorize_private_route"
+                assert first.headers["X-Request-ID"] == payload["request_id"]
+                runtime.runlog.flush()
+                page = runtime.runlog.get(DiagnosticSelector("request_id", payload["request_id"]))
+                assert [(event["event_id"], event["event_name"]) for event in page.events] == [
+                    (event_id, "http.request")]
+                second = await client.get(path)
+                assert second.status == 403
+                runtime.runlog.flush()
+                recent = runtime.runlog.search(SearchFilters(now_ms() - 300_000, now_ms() + 1_000))
+                assert [item["event_id"] for item in recent.items] == [event_id]
+        finally:
+            runtime.lifecycle.close()
+            runtime.runlog.close()
+
+    asyncio.run(exercise())

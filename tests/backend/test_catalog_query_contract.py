@@ -6,7 +6,6 @@ from astrophoto.assets.catalog.schemas import CatalogQuery, DirectoryRequest, Me
 from astrophoto.assets.library.queries import matches
 from astrophoto.assets.library.schemas import AssetProperties
 from astrophoto.assets.pagination import PageLimit
-from astrophoto.core.errors import StorageError
 from astrophoto.storage.schemas import LocationPolicy
 
 
@@ -60,8 +59,8 @@ def test_catalog_patch_accepts_only_fields_for_the_url_resource():
 
 
 @pytest.mark.parametrize("path", [None, True, ["folder"]])
-def test_directory_source_preserves_invalid_storage_path_error(path):
-    with pytest.raises(StorageError, match="INVALID_STORAGE_PATH"):
+def test_directory_source_rejects_non_string_paths_as_input(path):
+    with pytest.raises(ValidationError):
         DirectoryRequest(path=path)
 
 

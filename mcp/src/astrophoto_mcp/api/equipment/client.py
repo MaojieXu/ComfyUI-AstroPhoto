@@ -40,8 +40,13 @@ class EquipmentAPI(PublicHTTP):
             elif code == "EQUIPMENT_VALIDATION_FAILED":
                 code = "INVALID_ARGUMENT"
             suffix = "".join(f" {name}={value}" for name, value in sorted(fields.items()))
+            if exc.request_id:
+                suffix += f" request_id={exc.request_id}"
+            if exc.event_id:
+                suffix += f" event_id={exc.event_id}"
             raise HostResponseError(f"{code}: AstroPhoto HTTP {exc.status}{suffix}", exc.status,
-                                   code=code, fields=fields) from None
+                                   code=code, fields=fields,
+                                   request_id=exc.request_id, event_id=exc.event_id) from None
         if method == "DELETE":
             if response.status_code != 204:
                 raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected deletion response")

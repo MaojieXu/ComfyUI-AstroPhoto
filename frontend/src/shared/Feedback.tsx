@@ -1,17 +1,26 @@
 import { defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError } from '../api/client';
+import { errorText } from '../i18n/errorText';
 import { useIssueNotice } from './IssueNotice';
 
-type Props = { error: unknown; retry?: () => void; notify?: boolean; title?: string };
+type Props = { error: unknown; retry?: () => void; notify?: boolean; title?: string; detailsFirst?: boolean };
 
 export const Feedback = defineComponent((props: Props) => {
   const { t } = useI18n();
   useIssueNotice(() => {
     if (!props.error || props.notify === false) return;
     const error = props.error instanceof ApiError ? props.error : undefined;
-    const title = props.title ?? t('errors.' + (error?.code ?? 'unknown'), { status: error?.status ?? '' }, t('errors.unknown'));
-    return { title, code: error?.code, retry: props.retry, details: error?.requestId ? [error.code, error.requestId] : undefined };
+    const title = props.title ?? errorText(t, error ?? null);
+    const details = error ? [
+      errorText(t, error),
+      ...(error.code ? [error.code] : []),
+      ...(error.stage ? [`${t('diagnostics.stage')}: ${error.stage}`] : []),
+      ...(error.reasonCode ? [`${t('diagnostics.reasonCode')}: ${error.reasonCode}`] : []),
+      ...(error.requestId ? [`${t('diagnostics.requestId')}: ${error.requestId}`] : []),
+      ...(error.eventId ? [`${t('diagnostics.eventId')}: ${error.eventId}`] : []),
+    ] : undefined;
+    return { title, code: error?.code, retry: props.retry, details, detailsFirst: props.detailsFirst, runId: error?.eventId };
   });
   return () => null;
-}, { props: ['error', 'retry', 'notify', 'title'] });
+}, { props: ['error', 'retry', 'notify', 'title', 'detailsFirst'] });

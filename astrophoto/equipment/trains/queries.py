@@ -2,7 +2,7 @@
 
 from sqlalchemy import func, or_, select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.equipment_models import Equipment, OpticalTrain
 from ..queries import archived_condition, columns, name_in_use, named_record, normalized_name_column, page, search_text
 from ..rules import name_key
@@ -14,7 +14,7 @@ NOT_DELETED = OpticalTrain.deleted_at_utc.is_(None)
 def require(session, train_id):
     train = session.get(OpticalTrain, train_id)
     if train is None:
-        raise StorageError("TRAIN_NOT_FOUND")
+        raise StorageError("TRAIN_NOT_FOUND", diagnostic=FailureEvidence("resolve_train", "lookup_missing"))
     return train
 
 

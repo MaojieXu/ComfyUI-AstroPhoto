@@ -17,7 +17,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.dialects.sqlite import dialect
 
 from ..core.config import sync_directory
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..core.paths import rename_noreplace
 from ..core.paths import checked_path
 from . import catalog_models, library_models  # noqa: F401 - register the asset schema
@@ -33,17 +33,19 @@ SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 SQLITE_BUSY_CODES = {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
 
 
-def _sqlite_failure(exc: DBAPIError | sqlite3.Error) -> StorageError:
+def _sqlite_failure(exc: DBAPIError | sqlite3.Error, stage: str) -> StorageError:
     original = exc.orig if isinstance(exc, DBAPIError) else exc
     # SQLite's extended result codes keep the primary result in the low byte.
     code = getattr(original, "sqlite_errorcode", 0) & 0xff
     if code in SQLITE_BUSY_CODES:
-        return StorageError("STORAGE_BUSY")
-    if code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY}:
-        return StorageError("STORAGE_UNAVAILABLE")
+        return StorageError("STORAGE_BUSY", diagnostic=FailureEvidence(stage, "state_conflict"))
+    if code in {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_PERM}:
+        return StorageError("STORAGE_UNAVAILABLE", diagnostic=FailureEvidence(stage, "read_failed"))
+    if code == sqlite3.SQLITE_READONLY:
+        return StorageError("STORAGE_UNAVAILABLE", diagnostic=FailureEvidence(stage, "write_failed"))
     if code == sqlite3.SQLITE_FULL:
-        return StorageError("INSUFFICIENT_DISK_SPACE")
-    return StorageError("DATABASE_INVALID")
+        return StorageError("INSUFFICIENT_DISK_SPACE", diagnostic=FailureEvidence(stage, "write_failed"))
+    return StorageError("DATABASE_INVALID", diagnostic=FailureEvidence(stage, "read_failed"))
 
 
 def require_empty_database_target(target: Path, *, sidecars_only: bool = False) -> None:
@@ -109,19 +111,21 @@ class DatabaseManager:
         mode = "ro" if self.read_only else "rw"
         return sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=3, check_same_thread=False)
 
-    def _check_sidecars(self):
+    def _check_sidecars(self, stage: str):
         for suffix in SIDECAR_SUFFIXES:
             sidecar = checked_path(str(self.path) + suffix)
             if sidecar.exists() and sidecar.stat().st_nlink != 1:
-                raise StorageError("RECOVERY_REQUIRED", "Unsafe database sidecar")
+                raise StorageError("RECOVERY_REQUIRED", "Unsafe database sidecar",
+                                   diagnostic=FailureEvidence(stage, "store_path_unsafe"))
 
     @staticmethod
-    def _require_v1(revision):
+    def _require_v1(revision, stage: str):
         if revision != SCHEMA_REVISION:
             raise StorageError(
                 "DEV_SCHEMA_RESET_REQUIRED",
                 "Unsupported asset database schema. Start AstroPhoto with a new Data Root.",
                 details={"schema": revision, "expected_schema": SCHEMA_REVISION},
+                diagnostic=FailureEvidence(stage, "store_schema_invalid"),
             )
 
     def _check_existing_revision(self, path, *, creating):
@@ -133,14 +137,18 @@ class DatabaseManager:
             ).fetchall()
             if not objects and creating:
                 return
-            self._require_v1(connection.execute("PRAGMA user_version").fetchone()[0])
+            self._require_v1(connection.execute("PRAGMA user_version").fetchone()[0], "open_asset_database")
 
     def initialize(self, instance_id: str, *, creating: bool) -> None:
         path = checked_path(self.path)
         existing = path.exists()
-        if (not existing and not creating) or (existing and path.stat().st_nlink != 1):
-            raise StorageError("RECOVERY_REQUIRED", "Asset database missing or unsafe")
-        self._check_sidecars()
+        if not existing and not creating:
+            raise StorageError("RECOVERY_REQUIRED", "Asset database missing or unsafe",
+                               diagnostic=FailureEvidence("open_asset_database", "read_failed"))
+        if existing and path.stat().st_nlink != 1:
+            raise StorageError("RECOVERY_REQUIRED", "Asset database missing or unsafe",
+                               diagnostic=FailureEvidence("open_asset_database", "store_path_unsafe"))
+        self._check_sidecars("open_asset_database")
         try:
             if existing:
                 self._check_existing_revision(path, creating=creating)
@@ -149,22 +157,25 @@ class DatabaseManager:
                     pass
             with self.engine.connect() as connection:
                 if connection.exec_driver_sql("PRAGMA quick_check").scalars().all() != ["ok"]:
-                    raise StorageError("DATABASE_INVALID")
+                    raise StorageError("DATABASE_INVALID",
+                                       diagnostic=FailureEvidence("open_asset_database", "read_failed"))
                 revision = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
                 if revision == 0 and creating and not inspect(connection).get_table_names():
                     fresh = True
                 else:
                     fresh = False
-                    self._require_v1(revision)
-                    self._check_schema(connection)
+                    self._require_v1(revision, "open_asset_database")
+                    self._check_schema(connection, "open_asset_database")
                     identity = connection.exec_driver_sql(
                         "SELECT instance_id FROM storage_identity WHERE id=1"
                     ).scalar()
                     if identity != instance_id:
-                        raise StorageError("RECOVERY_REQUIRED", "Database belongs to another instance")
+                        raise StorageError("RECOVERY_REQUIRED", "Database belongs to another instance",
+                                           diagnostic=FailureEvidence("open_asset_database", "state_conflict"))
                 actual_mode = connection.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
                 if actual_mode.lower() != "wal":
-                    raise StorageError("WAL_UNAVAILABLE")
+                    raise StorageError("WAL_UNAVAILABLE",
+                                       diagnostic=FailureEvidence("open_asset_database", "write_failed"))
                 connection.commit()
                 if fresh:
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -173,21 +184,23 @@ class DatabaseManager:
                         connection.exec_driver_sql(f"CREATE TRIGGER {name} {body}")
                     connection.exec_driver_sql(f"PRAGMA user_version={SCHEMA_REVISION}")
                     connection.exec_driver_sql("INSERT INTO storage_identity VALUES (1, ?)", (instance_id,))
-                    self._check_schema(connection)
+                    self._check_schema(connection, "open_asset_database")
                 if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
-                    raise StorageError("DATABASE_INVALID")
+                    raise StorageError("DATABASE_INVALID",
+                                       diagnostic=FailureEvidence("open_asset_database", "read_failed"))
                 if fresh:
                     connection.commit()
         except (DBAPIError, sqlite3.Error) as exc:
-            raise _sqlite_failure(exc) from exc
+            raise _sqlite_failure(exc, "open_asset_database") from exc
 
     @staticmethod
-    def _check_schema(connection):
+    def _check_schema(connection, stage: str):
         schema = dict(connection.exec_driver_sql(
             "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL"
         ).all())
         if any(normalize_sql(schema.get(name, "")) != sql for name, sql in expected_schema().items()):
-            raise StorageError("DEV_SCHEMA_RESET_REQUIRED", "Asset database does not match the V1 schema")
+            raise StorageError("DEV_SCHEMA_RESET_REQUIRED", "Asset database does not match the V1 schema",
+                               diagnostic=FailureEvidence(stage, "store_schema_invalid"))
 
     @contextmanager
     def session(self, *, transaction=None):
@@ -204,30 +217,35 @@ class DatabaseManager:
 
     def health(self, *, instance_id: str | None = None, require_wal: bool = True) -> dict:
         if not self.path.is_file():
-            raise StorageError("DATABASE_INVALID")
+            raise StorageError("DATABASE_INVALID",
+                               diagnostic=FailureEvidence("check_asset_database", "read_failed"))
         if instance_id is not None:
-            self._check_sidecars()
+            self._check_sidecars("check_asset_database")
         try:
             with self.engine.connect() as conn:
                 revision = conn.exec_driver_sql("PRAGMA user_version").scalar_one()
-                self._require_v1(revision)
-                self._check_schema(conn)
+                self._require_v1(revision, "check_asset_database")
+                self._check_schema(conn, "check_asset_database")
                 identity = conn.exec_driver_sql("SELECT instance_id FROM storage_identity WHERE id=1").scalar()
                 if identity is None or (instance_id is not None and identity != instance_id):
-                    raise StorageError("RECOVERY_REQUIRED", "Database belongs to another instance")
+                    raise StorageError("RECOVERY_REQUIRED", "Database belongs to another instance",
+                                       diagnostic=FailureEvidence("check_asset_database", "state_conflict"))
                 if instance_id is not None and (conn.exec_driver_sql("PRAGMA quick_check").scalars().all() != ["ok"]
                                                 or conn.exec_driver_sql("PRAGMA foreign_key_check").first() is not None):
-                    raise StorageError("DATABASE_INVALID")
+                    raise StorageError("DATABASE_INVALID",
+                                       diagnostic=FailureEvidence("check_asset_database", "read_failed"))
                 mode = conn.exec_driver_sql("PRAGMA journal_mode").scalar_one()
                 foreign_keys = bool(conn.exec_driver_sql("PRAGMA foreign_keys").scalar_one())
                 if require_wal and mode.lower() != "wal":
-                    raise StorageError("WAL_UNAVAILABLE")
+                    raise StorageError("WAL_UNAVAILABLE",
+                                       diagnostic=FailureEvidence("check_asset_database", "write_failed"))
                 if not foreign_keys:
-                    raise StorageError("DATABASE_INVALID")
+                    raise StorageError("DATABASE_INVALID",
+                                       diagnostic=FailureEvidence("check_asset_database", "state_conflict"))
                 return {"assets": "ready", "schema": revision, "journal_mode": mode, "foreign_keys": foreign_keys,
                         "knowledge": "not_initialized", "memory": "not_initialized"}
         except (DBAPIError, sqlite3.Error) as exc:
-            raise _sqlite_failure(exc) from exc
+            raise _sqlite_failure(exc, "check_asset_database") from exc
 
     @contextmanager
     def backup_snapshot(self, target: Path):
@@ -240,7 +258,8 @@ class DatabaseManager:
             if status not in SQLITE_BUSY_CODES:
                 last_progress = monotonic()
             elif monotonic() - last_progress >= 3:
-                raise StorageError("STORAGE_BUSY")
+                raise StorageError("STORAGE_BUSY",
+                                   diagnostic=FailureEvidence("backup_asset_database", "state_conflict"))
 
         with tempfile.TemporaryDirectory(prefix=".assets-backup-", dir=target.parent) as directory:
             staging = Path(directory) / target.name
@@ -248,11 +267,13 @@ class DatabaseManager:
                 with closing(self._connect()) as source, closing(sqlite3.connect(staging)) as copy:
                     source.backup(copy, pages=256, progress=check_progress)
                     if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                        raise StorageError("DATABASE_INVALID")
+                        raise StorageError("DATABASE_INVALID",
+                                           diagnostic=FailureEvidence("backup_asset_database", "read_failed"))
                     if copy.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
-                        raise StorageError("WAL_UNAVAILABLE")
+                        raise StorageError("WAL_UNAVAILABLE",
+                                           diagnostic=FailureEvidence("backup_asset_database", "write_failed"))
             except sqlite3.Error as exc:
-                raise _sqlite_failure(exc) from exc
+                raise _sqlite_failure(exc, "backup_asset_database") from exc
             yield staging
 
     def backup(self, target: Path) -> None:

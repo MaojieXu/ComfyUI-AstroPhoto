@@ -21,7 +21,8 @@ test('an unrelated 404 neither restarts nor forgets a direct import', async () =
   app.api.fetchApi.mockImplementation(async () => Response.json({ error: { code: 'WORKSPACE_NOT_FOUND' } }, { status: 404 }));
   const view = mountRecovery();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('WORKSPACE_NOT_FOUND');
-  expect(app.api.fetchApi.mock.calls.every(([, request]) => request.method !== 'POST')).toBe(true);
+  expect(app.api.fetchApi.mock.calls.every(([path, request]) =>
+    request.method !== 'POST' || path === '/astrophoto/v1/diagnostics/notifications')).toBe(true);
   const cancel = view.findAll('button').find(button => button.text() === 'Cancel operation')!;
   await cancel.trigger('click');
   await expect.poll(() => app.api.fetchApi.mock.calls.some(([, request]) => request.method === 'DELETE')).toBe(true);

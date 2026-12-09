@@ -1957,7 +1957,9 @@ def test_copy_binding_failure_preserves_published_collection(tmp_path):
             operations = await request(client, "GET", "/storage/operations", 200)
             task = next(item for item in operations["operations"] if item["operation_id"] == job["id"])
             assert task["phase"] == "completed" and task["receipt"]["copied"] == 1
-            assert task["receipt"]["binding_error"] == {"code": status["binding_error"]["code"]}
+            assert task["receipt"]["binding_error"] == {
+                key: status["binding_error"][key] for key in ("code", "stage", "reason_code", "event_id")
+            }
             group_path = "/catalog/subframe_collection/" + job["group_id"]
             result = await request(client, "GET", group_path, 200)
             assert result["master_ids"] == [] and len(result["subframes"]) == 1

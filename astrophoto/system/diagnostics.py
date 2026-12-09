@@ -7,10 +7,12 @@ closed library only removes the receipt, not the diagnostic evidence.
 
 from __future__ import annotations
 
-import io
 import json
 import logging
+import sqlite3
+import tempfile
 import zipfile
+from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -19,19 +21,20 @@ from ..core.errors import StorageError
 from .log_events import Correlation, EventFields, build_event
 from .log_store import DiagnosticSelector, EvidencePage, SearchFilters, SearchPage
 from .runlog import RunLog, current_correlation
-from .schemas import ExportRequest, ExportSelector, FrontendErrorReport, GetRequest, SearchRequest
+from .schemas import (
+    ExportRequest, ExportSelector, FrontendErrorReport, GetRequest, NotificationReport, SearchRequest,
+)
 
 logger = logging.getLogger(__name__)
 
 MAX_RANGE = timedelta(days=14)
 SEARCH_RANGE = timedelta(minutes=30)
-EXPORT_RANGE = timedelta(days=1)
-EXPORT_BYTES = 25 * 1024 * 1024
 SKEW = timedelta(minutes=5)
-EXPORT_EVENTS = 2000
 REPORT_WINDOW_SECONDS = 60
 REPORT_PER_AREA = 12
 REPORT_GLOBAL = 60
+NOTIFICATION_PER_AREA = 120
+NOTIFICATION_GLOBAL = 600
 
 _FRONTEND = {
     "component_error": ("render_component", "component_exception", "FRONTEND_COMPONENT_FAILED", "render_component"),
@@ -43,11 +46,12 @@ _FRONTEND = {
 
 @dataclass
 class _Window:
-    area: list[float]
+    areas: dict[str, list[float]]
     total: list[float]
 
 
 _windows: dict[str, _Window] = {}
+_notification_windows: dict[str, _Window] = {}
 
 
 def _ms(value: datetime) -> int:
@@ -97,7 +101,7 @@ def search(runtime, request: SearchRequest) -> dict:
         start = _parse(request.since, now, "since") or now
         end = _parse(request.until, now, "until") or now
     page: SearchPage = _runlog(runtime).search(SearchFilters(
-        _ms(start), _ms(end), request.source, request.error_code, request.limit, request.cursor,
+        _ms(start), _ms(end), request.scope, request.source, request.error_code, request.limit, request.cursor,
         default_since=request.since is None, default_until=request.until is None))
     return {"items": page.items, "evidence_notes": page.evidence_notes,
             "next_cursor": page.next_cursor}
@@ -127,7 +131,8 @@ def get(runtime, request: GetRequest) -> dict:
 def report(runtime, report: FrontendErrorReport, peer: str) -> dict:
     """Accept one independent browser failure, deduplicated by its event id."""
     stage, reason, code, kind = _FRONTEND[report.kind]
-    _check_rate(f"{getattr(runtime, 'runtime_instance_id', 'host')}|{peer}", report.area)
+    _check_rate(f"{getattr(runtime, 'runtime_instance_id', 'host')}|{peer}", report.area,
+                _windows, REPORT_PER_AREA, REPORT_GLOBAL)
     log = _runlog(runtime)
     attrs = {"kind": kind, "area": report.area}
     if report.http_status is not None:
@@ -146,98 +151,183 @@ def report(runtime, report: FrontendErrorReport, peer: str) -> dict:
     return {"status": log.submit_report(event), "event_id": event.event_id}
 
 
-def _check_rate(peer: str, area: str) -> None:
+def report_notification(runtime, report: NotificationReport, peer: str) -> dict:
+    """Record one business notification the frontend actually presented."""
+    _check_rate(f"{getattr(runtime, 'runtime_instance_id', 'host')}|{peer}|notification", report.area,
+                _notification_windows, NOTIFICATION_PER_AREA, NOTIFICATION_GLOBAL)
+    log = _runlog(runtime)
+    context = current_correlation() or Correlation(log.runtime_id, initiator="user")
+    correlation = replace(context, runtime_id=log.runtime_id, user_visible=True,
+                          operation_id=report.operation_id, request_id=report.request_id,
+                          prompt_id=report.prompt_id, node_id=report.node_id)
+    now = datetime.now(UTC)
+    occurred = _parse(report.occurred_at, now, "occurred_at")
+    if occurred is None or not now - MAX_RANGE <= occurred <= now + SKEW:
+        occurred = now
+    event = build_event(
+        "notification.presented", correlation,
+        EventFields(outcome="succeeded", stage=report.stage, error_code=report.error_code,
+                    reason_code=report.reason_code, source="frontend",
+                    attrs={"kind": report.kind, "area": report.area}),
+        report.event_id, phase="observed", occurred_at_ms=_ms(occurred),
+    )
+    return {"status": log.submit_report(event, report.generation), "event_id": event.event_id}
+
+
+def _check_rate(peer: str, area: str, windows: dict[str, _Window], per_area: int, total: int) -> None:
     now = monotonic()
-    window = _windows.setdefault(peer, _Window([], []))
-    for bucket in (window.area, window.total):
+    window = windows.setdefault(peer, _Window({}, []))
+    area_hits = window.areas.setdefault(area, [])
+    for bucket in (area_hits, window.total):
         while bucket and now - bucket[0] > REPORT_WINDOW_SECONDS:
             bucket.pop(0)
-    if len(window.area) >= REPORT_PER_AREA or len(window.total) >= REPORT_GLOBAL:
+    if len(area_hits) >= per_area or len(window.total) >= total:
         raise StorageError("DIAGNOSTICS_REPORT_RATE_LIMITED",
-                           "Too many browser error reports; retry after the current window",
+                           "Too many browser reports; retry after the current window",
                            details={"retry_after_seconds": REPORT_WINDOW_SECONDS})
-    window.area.append(now)
+    area_hits.append(now)
     window.total.append(now)
 
 
-def build(runtime, request: ExportRequest) -> tuple[bytes, str]:
-    """Build a redacted diagnostics archive for one selector or time window."""
+def build(runtime, request: ExportRequest):
+    """Build the complete run chain and time context into a temporary ZIP."""
     now = datetime.now(UTC)
-    if request.include_raw_output != request.raw_acknowledged:
-        raise StorageError("INVALID_REQUEST",
-                           "Raw Siril output requires both the include and acknowledgement flags")
+    if request.selector is None:
+        raise StorageError("INVALID_REQUEST", "A diagnostic selector is required for export")
+    selector = _selector(request.selector)
+    occurred = _parse(request.selector.occurred_at, now, "occurred_at")
+    if occurred is None:
+        occurred = now
+    if occurred > now + SKEW:
+        raise StorageError("INVALID_REQUEST", "The failure time is in the future")
+    start = occurred - timedelta(minutes=10)
+    end = min(now, occurred + timedelta(minutes=5)) + timedelta(milliseconds=1)
     log = _runlog(runtime)
     generation = log.store_generation()
-    start, end = _window(request.since, request.until, now=now, maximum=EXPORT_RANGE, default=SEARCH_RANGE)
-    selector = None
-    if request.selector is not None:
-        selector = _selector(request.selector)
-    events, notes = log.export_events(_ms(start), _ms(end), EXPORT_EVENTS + 1, selector)
-    if len(events) > EXPORT_EVENTS:
-        raise StorageError("DIAGNOSTICS_TOO_LARGE", "More than 2,000 events match; narrow the export window")
-    operation_ids = {event["ids"]["operation_id"] for event in events if "operation_id" in event["ids"]}
-    if selector is not None and selector.kind == "operation_id":
-        operation_ids.add(selector.id)
-    tasks = []
-    for operation_id in sorted(operation_ids):
-        projection, note = _operation(runtime, operation_id)
-        if projection is not None:
-            tasks.append(projection)
-        elif note:
-            notes.extend(note)
-    if not events and not tasks:
-        raise StorageError("DIAGNOSTICS_NOT_FOUND", "No diagnostic events or task receipts match this export")
-    attachments = [
-        {"event_id": event["event_id"], "path": f'attachments/{event["event_id"]}.siril-output.txt',
-         **event["attachment"]}
-        for event in events if request.include_raw_output and "attachment" in event
-    ]
-    manifest = {
-        "schema_version": 1,
-        "created_at_ms": _ms(now),
-        "since_ms": _ms(start),
-        "until_ms": _ms(end),
-        "event_count": len(events),
-        "task_count": len(tasks),
-        "attachment_count": len(attachments),
-        "evidence_notes": notes,
-        "attachments": attachments,
-        "raw_output_included": bool(attachments),
-    }
-    if request.selector is not None:
-        manifest["selector"] = request.selector.model_dump()
-    files = {name: json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
-             for name, value in (("manifest.json", manifest), ("events.json", events), ("tasks.json", tasks))}
-    entries = [(name, len(content)) for name, content in files.items()]
-    entries.extend((item["path"], item["stored_utf8_bytes"]) for item in attachments)
-    # Stored ZIP entries have a local header and a central directory record.
-    if 22 + sum(size + 76 + 2 * len(name.encode("utf-8")) for name, size in entries) > EXPORT_BYTES:
-        raise StorageError("DIAGNOSTICS_TOO_LARGE", "The selected diagnostics exceed the 25 MiB export limit")
-    buffer = io.BytesIO()
+    snapshot, *retention = log.export_snapshot()
+    output = tempfile.TemporaryFile(mode="w+b")
     try:
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
-            for name, content in files.items():
-                archive.writestr(name, content)
-            for item in attachments:
-                payload = log.attachment(item["event_id"])
-                if payload is None or len(payload) != item["stored_utf8_bytes"]:
-                    raise StorageError("DIAGNOSTICS_UNAVAILABLE", "A selected attachment changed during export",
-                                       details={"stage": "read_attachment", "reason_code": "store_changed"})
-                archive.writestr(item["path"], payload)
-    except StorageError:
+        with tempfile.TemporaryDirectory(prefix="astrophoto-diagnostic-export-") as directory:
+            with closing(sqlite3.connect(f"{directory}/selection.sqlite3")) as selected:
+                selected.execute("CREATE TABLE events (id TEXT PRIMARY KEY, data TEXT NOT NULL, related INTEGER NOT NULL)")
+                pending = {(selector.kind, selector.id)}
+                seen = set()
+                operations = set()
+                notes = []
+
+                def collect(current, since, until, related):
+                    cursor = None
+                    while True:
+                        if generation != log.store_generation():
+                            raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostic store changed during export",
+                                               details={"stage": "export", "reason_code": "store_changed"})
+                        events, page_notes, cursor = log.export_page(since, until, current, snapshot, cursor)
+                        for note in page_notes:
+                            if note not in notes:
+                                notes.append(note)
+                        for event in events:
+                            ids = event["ids"]
+                            if related:
+                                for kind in ("prompt_id", "operation_id", "trace_id", "mcp_call_id", "request_id"):
+                                    if kind in ids:
+                                        pending.add((kind, ids[kind]))
+                                if event.get("cause_event_id"):
+                                    pending.add(("event_id", event["cause_event_id"]))
+                                if "operation_id" in ids:
+                                    operations.add(ids["operation_id"])
+                            selected.execute("INSERT INTO events VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET related = MAX(related, excluded.related)",
+                                             (event["event_id"], json.dumps(event, ensure_ascii=False), int(related)))
+                        if cursor is None:
+                            break
+
+                while pending:
+                    kind, identifier = pending.pop()
+                    if (kind, identifier) in seen:
+                        continue
+                    seen.add((kind, identifier))
+                    if kind == "operation_id":
+                        operations.add(identifier)
+                    collect(DiagnosticSelector(kind, identifier), 0, None, True)
+                if selected.execute("SELECT count(*) FROM events WHERE related = 1").fetchone()[0] == 0:
+                    notes.append({"code": "missing_link", "id_kind": selector.kind, "id": selector.id})
+                if request.selector.occurred_at is None:
+                    field = "$.event_id" if selector.kind == "event_id" else f"$.ids.{selector.kind}"
+                    row = selected.execute(
+                        "SELECT json_extract(data, '$.occurred_at_ms') FROM events "
+                        "WHERE json_extract(data, ?) = ? AND json_extract(data, '$.failure_role') = 'primary' "
+                        "ORDER BY json_extract(data, '$.occurred_at_ms') DESC LIMIT 1", (field, selector.id),
+                    ).fetchone()
+                    if row is not None:
+                        occurred = datetime.fromtimestamp(row[0] / 1000, UTC)
+                        start = occurred - timedelta(minutes=10)
+                        end = min(now, occurred + timedelta(minutes=5)) + timedelta(milliseconds=1)
+                    else:
+                        notes.append({"code": "failure_time_unavailable", "id_kind": selector.kind, "id": selector.id})
+                collect(None, _ms(start), _ms(end), False)
+                tasks = []
+                for operation_id in sorted(operations):
+                    projection, note = _operation(runtime, operation_id)
+                    if projection is not None:
+                        tasks.append(projection)
+                    elif note:
+                        notes.extend(note)
+                event_count = selected.execute("SELECT count(*) FROM events").fetchone()[0]
+                if not event_count and not tasks:
+                    raise StorageError("DIAGNOSTICS_NOT_FOUND", "No diagnostic events or task receipts match this export")
+                attachments = []
+                with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
+                    with archive.open("events.json", "w", force_zip64=True) as stream:
+                        stream.write(b"[")
+                        for index, (data, related) in enumerate(selected.execute("SELECT data, related FROM events")):
+                            event = json.loads(data)
+                            event["scope"] = "related" if related else "time_context"
+                            stream.write(("," if index else "").encode() + json.dumps(event, ensure_ascii=False).encode())
+                            if "attachment" in event:
+                                attachments.append((event["event_id"], event["attachment"]))
+                        stream.write(b"]")
+                    for event_id, metadata in attachments:
+                        payload = log.attachment(event_id)
+                        if payload is None or len(payload) != metadata["stored_utf8_bytes"]:
+                            raise StorageError("DIAGNOSTICS_UNAVAILABLE", "A selected attachment changed during export",
+                                               details={"stage": "read_attachment", "reason_code": "store_changed"})
+                        archive.writestr(f"attachments/{event_id}.siril-output.txt", payload)
+                    archive.writestr("tasks.json", json.dumps(tasks, ensure_ascii=False))
+                    manifest = {"schema_version": 2, "created_at_ms": _ms(now), "since_ms": _ms(start),
+                                "until_ms": _ms(end), "selector": request.selector.model_dump(),
+                                "event_count": event_count, "task_count": len(tasks),
+                                "attachment_count": len(attachments), "evidence_notes": notes,
+                                "attachments": [{"event_id": event_id,
+                                                 "path": f"attachments/{event_id}.siril-output.txt", **metadata}
+                                                for event_id, metadata in attachments],
+                                "raw_output_included": bool(attachments)}
+                    archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+        if generation != log.store_generation():
+            raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostic store changed during export",
+                               details={"stage": "export", "reason_code": "store_changed"})
+        if list(log.export_snapshot()[1:]) != retention:
+            raise StorageError("DIAGNOSTICS_UNAVAILABLE", "Diagnostic retention changed during export; retry",
+                               details={"stage": "export", "reason_code": "store_changed"})
+        output.seek(0)
+        return output, f"astrophoto-diagnostics-{now.strftime('%Y%m%d-%H%M%S')}.zip"
+    except sqlite3.Error as exc:
+        output.close()
+        code = getattr(exc, 'sqlite_errorcode', 0)
+        if code & 0xff == sqlite3.SQLITE_FULL:
+            raise StorageError("INSUFFICIENT_DISK_SPACE", "The temporary diagnostic selection ran out of disk space",
+                               details={"stage": "collect_events"}) from exc
+        raise StorageError("DIAGNOSTICS_EXPORT_FAILED", "The temporary diagnostic selection could not be read or written",
+                           details={"stage": "collect_events"}) from exc
+    except (StorageError, OSError):
+        output.close()
         raise
     except Exception as exc:
-        logger.exception("AstroPhoto diagnostics export failed")
-        raise StorageError("DIAGNOSTICS_EXPORT_FAILED", "The diagnostics archive could not be built",
+        output.close()
+        logger.exception("AstroPhoto diagnostics archive generation failed")
+        raise StorageError("DIAGNOSTICS_EXPORT_FAILED", "The diagnostic archive could not be generated",
                            details={"stage": "package"}) from exc
-    body = buffer.getvalue()
-    if generation != log.store_generation():
-        raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostics store changed during export",
-                           details={"stage": "export", "reason_code": "store_changed"})
-    if len(body) > EXPORT_BYTES:
-        raise StorageError("DIAGNOSTICS_TOO_LARGE", "The selected diagnostics exceed the 25 MiB export limit")
-    stamp = now.strftime("%Y%m%d-%H%M%S")
-    return body, f"astrophoto-diagnostics-{stamp}.zip"
+    except BaseException:
+        output.close()
+        raise
 
 
 def _runlog(runtime) -> RunLog:

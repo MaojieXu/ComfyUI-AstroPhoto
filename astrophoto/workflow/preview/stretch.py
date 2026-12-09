@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 from ...assets import fits as frame_io
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.manager import fingerprint, source_stat
 
 
@@ -40,7 +40,8 @@ def _curve(values, target):
 
     finite = values[np.isfinite(values)]
     if not finite.size:
-        raise StorageError("FITS_INVALID", "No finite FITS samples for display stretch")
+        raise StorageError("FITS_INVALID", "No finite FITS samples for display stretch",
+                           diagnostic=FailureEvidence("calculate_display_stretch", "fits_no_finite_samples"))
     if finite.min() == finite.max():
         # A constant sample provides no contrast estimate. Preserve its nominal linear brightness.
         return ChannelStretch(0.0, 1.0, 0.5)
@@ -135,12 +136,14 @@ def render_preview_png(
         from astropy.io import fits
         from PIL import Image
     except ImportError as exc:
-        raise StorageError("FITS_DEPENDENCY_UNAVAILABLE") from exc
+        raise StorageError("FITS_DEPENDENCY_UNAVAILABLE",
+                           diagnostic=FailureEvidence("load_preview_dependencies", "fits_dependency_unavailable")) from exc
 
     if resize_factor not in (1, 2, 4, 8, 16):
         raise ValueError("Invalid preview resize factor")
     if path.suffix.lower() not in frame_io.SUFFIXES:
-        raise StorageError("FITS_INVALID")
+        raise StorageError("FITS_INVALID",
+                           diagnostic=FailureEvidence("validate_preview_source", "fits_extension_unsupported"))
     initial = fingerprint(source_stat(path))
     if checkpoint is not None:
         checkpoint()
@@ -176,16 +179,19 @@ def render_preview_png(
                     stretch = (_statistics(planes, scale, zero, blank, linked, background_target) if auto_stretch else
                                DisplayStretch(len(planes), (ChannelStretch(0.0, 1.0, 0.5),)))
                 if stretch.channels != len(planes):
-                    raise StorageError("FITS_INVALID", "Preview image channel count changed")
+                    raise StorageError("FITS_INVALID", "Preview image channel count changed",
+                                       diagnostic=FailureEvidence("render_preview", "fits_channel_count_changed"))
                 for index in range(len(planes)):
                     curve = stretch.curves[min(index, len(stretch.curves) - 1)]
                     images.append(_render_plane(planes[index], curve, size, top_down, scale, zero, blank, checkpoint))
             finally:
                 del planes
     except (fits.VerifyError, OSError, ValueError, TypeError, IndexError, KeyError, Warning) as exc:
-        raise StorageError("FITS_INVALID") from exc
+        raise StorageError("FITS_INVALID",
+                           diagnostic=FailureEvidence("decode_fits", "fits_decode_failed")) from exc
     if fingerprint(source_stat(path)) != initial:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED",
+                           diagnostic=FailureEvidence("render_preview", "source_changed"))
     if checkpoint is not None:
         checkpoint()
     image = Image.merge("RGB", images) if len(images) == 3 else images[0]

@@ -1,4 +1,4 @@
-import { isRecord } from '../api/client';
+import { ApiError, isRecord } from '../api/client';
 import { applyEdits, describeNode, editFingerprint, errorCode, inputLink } from './canvasActions';
 import { canvasFactory } from './canvas';
 import type { ComfyApp } from './comfy';
@@ -221,7 +221,10 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
             result = await handle(request);
           }
         } catch (error) {
-          result = { state: 'rejected', error: errorCode(error) };
+          result = error instanceof ApiError
+            ? { state: 'rejected', error: error.code, event_id: error.eventId, request_id: error.requestId,
+                stage: error.stage, reason_code: error.reasonCode }
+            : { state: 'rejected', error: errorCode(error) };
         }
         if (connection.readyState !== WebSocket.OPEN) return;
         const response = JSON.stringify({ ...result, command_id });

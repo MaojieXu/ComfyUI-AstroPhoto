@@ -138,7 +138,10 @@ function createCachePage(host: ComfyApp) {
     receipt = undefined;
     if (typeof result.error === 'string') {
       retryPreview = true;
-      reject(new ApiError(result.error));
+      reject(new ApiError(result.error, undefined, undefined, undefined, undefined,
+        typeof result.event_id === 'string' ? result.event_id : undefined,
+        typeof result.stage === 'string' ? result.stage : undefined,
+        typeof result.reason_code === 'string' ? result.reason_code : undefined));
     } else {
       if (retryPreview) { retryPreview = false; generation.value++; }
       resolve();

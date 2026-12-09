@@ -5,7 +5,7 @@ import json
 
 from sqlalchemy import select
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..database.catalog_models import CalibrationMaster, ImageResult, SubframeCollection, Video
 from ..database.library_models import AssetAttributes
 from .queries import columns
@@ -54,7 +54,7 @@ def device(session, device):
 
 def train(session, train):
     if train.deleted_at_utc:
-        raise StorageError("TRAIN_NOT_FOUND")
+        raise StorageError("TRAIN_NOT_FOUND", diagnostic=FailureEvidence("resolve_train", "state_conflict"))
     refs = _empty()
     refs["assets"] = sorted(_assets(session, "equipment_train_id", train.id), key=lambda x: (x["kind"], x["id"]))
     return _receipt(trains.describe(session, train, detail=True), refs)
@@ -65,10 +65,11 @@ def preset(session, camera_id, preset_id):
     item = next((item for item in presets.list_presets(session, camera_id) if item.id == preset_id), None)
     if item is None:
         from .rules import invalid
-        invalid("preset_id", "missing_preset")
+        invalid("preset_id", "missing_preset", diagnostic=FailureEvidence("resolve_preset", "lookup_missing"))
     return _receipt(columns(item), _empty())
 
 
 def verify(receipt, token):
     if receipt["token"] != token:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT",
+                           diagnostic=FailureEvidence("recheck_deletion_impact", "revision_mismatch"))

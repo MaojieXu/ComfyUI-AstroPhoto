@@ -13,7 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from ..core.config import CANVAS_PREVIEW_MAX, CANVAS_PREVIEW_MIN, DEFAULT_CANVAS_PREVIEW, read_json, write_json_atomically
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .paths import checked_path
 
 MAXIMUM_BYTES = 2**53 - 1
@@ -21,7 +21,8 @@ MAXIMUM_BYTES = 2**53 - 1
 
 def validate_limit(value) -> float:
     if type(value) not in (int, float) or not 0 < value <= 100000 or not math.isfinite(value):
-        raise StorageError("INVALID_CACHE_LIMIT")
+        raise StorageError("INVALID_CACHE_LIMIT",
+                           diagnostic=FailureEvidence("validate_cache_limit", "validate_input"))
     return value
 
 
@@ -107,13 +108,15 @@ def load_storage_settings(root: Path) -> dict:
         return _validated(read_json(path))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StorageError) as exc:
         raise StorageError("RECOVERY_REQUIRED", "Invalid or missing storage settings",
-                           details={"path": str(path)}) from exc
+                           details={"path": str(path)},
+                           diagnostic=FailureEvidence("read_storage_settings", "read_failed")) from exc
 
 
 def write_storage_settings(root: Path, settings: dict, expected_revision: int) -> dict:
     """Caller holds the configuration lock across validation and write."""
     if type(expected_revision) is not int or load_storage_settings(root)["revision"] != expected_revision:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT",
+                           diagnostic=FailureEvidence("write_storage_settings", "revision_mismatch"))
     settings["revision"] = expected_revision + 1
     _validated(settings)
     write_json_atomically(checked_path(root / "config/settings.json"), settings)

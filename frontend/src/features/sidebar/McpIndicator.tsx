@@ -67,16 +67,16 @@ export const McpIndicator = defineComponent({
       window.removeEventListener('pageshow', pageshow);
     });
     useIssueNotice(() => {
-      if (failed.value) return { title: t('mcp.statusFailed'), retry: poll };
+      if (failed.value) return { title: t('mcp.statusFailed'), retry: poll, area: 'mcp' } as const;
       const error = state.value?.error;
       if (!error) return;
       const description = errorText(t, error.code);
-      return { title: t('mcp.unavailable'), description, code: error.code,
+      return { title: t('mcp.unavailable'), description, code: error.code, area: 'mcp' as const,
         details: [description, error.code, error.message,
           error.repair_command ? t('mcp.repairHint') + ' ' + error.repair_command : ''].filter(Boolean), retry,
         detailsFirst: true };
     });
-    useIssueNotice(() => copyError.value ? { title: t('mcp.copyFailed') } : undefined);
+    useIssueNotice(() => copyError.value ? { title: t('mcp.copyFailed'), area: 'mcp' } as const : undefined);
     async function retry() {
       if (busy.value) return;
       busy.value = true;

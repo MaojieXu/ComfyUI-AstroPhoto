@@ -243,6 +243,9 @@ class BatchBindingItem(OutputModel):
     comparison: ComparisonItem | None = None
     bound: bool | None = None
     error: str | None = None
+    stage: str | None = None
+    reason_code: str | None = None
+    event_id: CanonicalId | None = None
     confirmation_token: str | None = None
 
 

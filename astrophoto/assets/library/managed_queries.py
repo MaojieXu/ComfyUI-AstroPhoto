@@ -2,7 +2,7 @@
 
 from sqlalchemy import select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import (
     CATALOG_MODELS, CalibrationBinding, CalibrationMaster, CollectionDirectory, ImageResult,
     Project, ProjectNode, Subframe, SubframeCollection,
@@ -39,7 +39,8 @@ def affected_assets(session, kind, ident, member_id):
         statement = select(Subframe.id).where(Subframe.collection_id == group.id)
         if member_id:
             if session.scalar(statement.where(Subframe.id == member_id)) is None:
-                raise StorageError("INVALID_LIBRARY_REFERENCE")
+                raise StorageError("INVALID_LIBRARY_REFERENCE",
+                                   diagnostic=FailureEvidence("resolve_deletion_target", "lookup_missing"))
             member = catalog_queries.require(session, Asset, member_id)
             return group, [member_id], member.name
         return group, list(session.scalars(statement)), group.name
@@ -107,10 +108,11 @@ def file_locations(session, record_ids):
         rows = session.scalars(select(AssetLocation).where(AssetLocation.asset_id.in_(record_ids[start:start + 500])))
         for row in rows:
             if row.asset_id in found:
-                raise StorageError("LIBRARY_RECORD_REFERENCED", "The asset has multiple file registrations")
+                raise StorageError("LIBRARY_RECORD_REFERENCED", "The asset has multiple file registrations",
+                                   diagnostic=FailureEvidence("verify_managed_file", "duplicate_resource"))
             found[row.asset_id] = row
     if len(found) != len(record_ids):
-        raise StorageError("ASSET_NOT_FOUND")
+        raise StorageError("ASSET_NOT_FOUND", diagnostic=FailureEvidence("verify_managed_file", "lookup_missing"))
     return [(key, found[key]) for key in record_ids]
 
 

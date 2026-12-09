@@ -7,7 +7,7 @@ from time import time_ns
 
 from sqlalchemy import delete, func, select
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..database.library_models import LibraryRecord
 from ..database.models import StorageOperation
 from ..system import runlog
@@ -99,10 +99,16 @@ def _import_retryable(runtime, operation):
     if not plan.get("files"):
         return 0
     try:
-        return runtime.imports.retryable(operation) > 0
-    except Exception:
+        retryable = runtime.imports.retryable(operation) > 0
+    except Exception as exc:
         # A task whose retryability cannot be determined must remain intact.
+        error = StorageError(exc.code if isinstance(exc, StorageError) else "INTERNAL_STORAGE_ERROR",
+                             diagnostic=(exc.diagnostic if isinstance(exc, StorageError) else None)
+                             or FailureEvidence("check_receipt_retryability", "read_failed"))
+        runlog.record_background("history.compact", operation.id, "host.storage", error)
         return True
+    runlog.record_background("history.compact", operation.id, "host.storage", None)
+    return retryable
 
 
 def compact_tasks(runtime, *, now=None, dry_run=False):
@@ -128,12 +134,18 @@ def compact_tasks(runtime, *, now=None, dry_run=False):
             for job in _direct_rows(session):
                 outcome = _compact_direct(session, job, now, dry_run=dry_run)
                 counts[outcome] += 1
-    except StorageError:
-        raise
-    except Exception:
-        logger.exception("Could not compact AstroPhoto task history")
+    except Exception as exc:
+        if not dry_run:
+            error = StorageError(exc.code if isinstance(exc, StorageError) else "INTERNAL_STORAGE_ERROR",
+                                 diagnostic=(exc.diagnostic if isinstance(exc, StorageError) else None)
+                                 or FailureEvidence("compact_task_history", "write_failed"))
+            runlog.record_background("history.compact", "task_history", "host.storage", error)
+        if not isinstance(exc, StorageError):
+            logger.exception("Could not compact AstroPhoto task history")
         raise
     if not dry_run:
+        runlog.record_background("history.compact", "task_history", "host.storage", None)
+    if not dry_run and counts["compacted"]:
         runlog.record("history.compact", "finished", outcome="succeeded", source="host.storage",
                       stage="history", attrs={"compacted_count": int(counts["compacted"])})
     return counts

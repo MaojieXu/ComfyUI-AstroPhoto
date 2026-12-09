@@ -4,31 +4,35 @@ import type { FrontendBundle } from '../../../bundles/types';
 import { app } from '../../../host/comfy';
 import { createFrontendI18n, normalizeLocale } from '../../../i18n';
 import { watchLocale } from '../../../host/locale';
-import { openDiagnostics } from '../../diagnostics/open';
+import { fetchDiagnostics, saveArchive } from '../../../api/diagnostics';
+import { reportPresentedNotification } from '../../../api/notificationReporting';
 import { NodeErrorDialog } from './NodeErrorDialog';
 import type { NodeErrorRecord } from './state';
-import { diagnosticsWindow } from './state';
+import { timestampDate } from './state';
 
 /** Open a host-owned dialog and mount AstroPhoto's localized content inside it. */
 export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly FrontendBundle[] = []) {
   const trigger = document.activeElement;
+  reportPresentedNotification('error', {
+    area: 'nodes',
+    key: `node-error:${error.nodeType}:${error.promptId ?? ''}:${error.executionNodeId ?? ''}:${error.code}`,
+    promptId: error.promptId, nodeId: error.executionNodeId, errorCode: error.code || undefined,
+    stage: (error.extractFailure ?? error.failure)?.stage, reasonCode: (error.extractFailure ?? error.failure)?.reason,
+  });
   let closeDialog = () => {};
   const i18n = createFrontendI18n(bundles);
   i18n.global.locale.value = normalizeLocale(app.extensionManager.setting.get('Comfy.Locale') || navigator.language);
   let stopLocale: (() => void) | undefined;
+  let refreshTitle = () => {};
   const content = createApp(NodeErrorDialog, {
     error,
     onClose: () => closeDialog(),
-    onExport: () => {
-      closeDialog();
-      const range = diagnosticsWindow(error.timestamp);
-      openDiagnostics({
-        selector: error.promptId
-          ? { kind: 'prompt_id', id: error.promptId, node_id: error.executionNodeId || undefined }
-          : undefined,
-        since: range.since,
-        until: range.until,
+    onExport: async () => {
+      const archive = await fetchDiagnostics({
+        selector: { kind: 'prompt_id', id: error.promptId,
+          node_id: error.executionNodeId || undefined, occurred_at: timestampDate(error.timestamp)?.toISOString() },
       });
+      saveArchive(archive);
     },
   });
   reportComponentErrors(content, 'nodes');
@@ -39,7 +43,10 @@ export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly Fr
     component: defineComponent(() => () => h('div', {
       onVnodeMounted: vnode => {
         const element = vnode.el as Element;
-        stopLocale = watchLocale(app, element as HTMLElement, value => { i18n.global.locale.value = value; });
+        stopLocale = watchLocale(app, element as HTMLElement, value => {
+          i18n.global.locale.value = value;
+          refreshTitle();
+        });
         content.mount(element);
       },
       onVnodeBeforeUnmount: () => {
@@ -50,6 +57,9 @@ export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly Fr
       },
     })),
   });
+  refreshTitle = () => {
+    if (dialog?.dialog) dialog.dialog.title = i18n.global.t('nodeErrors.title');
+  };
   closeDialog = () => dialog?.closeDialog();
   return closeDialog;
 }

@@ -1,6 +1,6 @@
 """Ordering, ownership and reachability rules for a project's logical tree."""
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ..catalog.rules import name_key
 from ..library_rules import label
 
@@ -27,7 +27,8 @@ def by_path(rows, path):
     for part in segments(path):
         current = index.get((current.id if current else None, name_key(part)))
         if current is None:
-            raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+            raise StorageError("LIBRARY_RECORD_NOT_FOUND",
+                               diagnostic=FailureEvidence("resolve_tree_node", "lookup_missing"))
     return current
 
 
@@ -35,11 +36,13 @@ def validate_parent(index, parent_id, moving):
     visited = set()
     while parent_id is not None:
         if parent_id in visited:
-            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a parent cycle")
+            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a parent cycle",
+                               diagnostic=FailureEvidence("validate_tree_parent", "read_failed"))
         visited.add(parent_id)
         parent = index.get(parent_id)
         if parent is None or parent.kind != "folder" or parent is moving:
-            raise StorageError("INVALID_LIBRARY_REFERENCE")
+            raise StorageError("INVALID_LIBRARY_REFERENCE",
+                               diagnostic=FailureEvidence("validate_tree_parent", "state_conflict"))
         parent_id = parent.parent_id
 
 
@@ -49,11 +52,13 @@ def existing_path(index, row):
     parent_id = row.parent_id
     while parent_id is not None:
         if parent_id in visited:
-            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a parent cycle")
+            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a parent cycle",
+                               diagnostic=FailureEvidence("read_project_tree", "read_failed"))
         visited.add(parent_id)
         parent = index.get(parent_id)
         if parent is None or parent.kind != "folder":
-            raise StorageError("RECOVERY_REQUIRED", "Project tree contains an invalid parent")
+            raise StorageError("RECOVERY_REQUIRED", "Project tree contains an invalid parent",
+                               diagnostic=FailureEvidence("read_project_tree", "read_failed"))
         names.append(parent.name)
         parent_id = parent.parent_id
     return "/" + "/".join(reversed(names))
@@ -64,21 +69,25 @@ def subtree(rows, root):
     for item in rows:
         children.setdefault(item.parent_id, []).append(item)
     if root is not None and children.get(root) and any(item.id == root and item.kind != "folder" for item in rows):
-        raise StorageError("RECOVERY_REQUIRED", "Project tree contains a non-folder parent")
+        raise StorageError("RECOVERY_REQUIRED", "Project tree contains a non-folder parent",
+                           diagnostic=FailureEvidence("read_project_tree", "read_failed"))
     stack = list(children.get(root, []))
     found = []
     visited = {root} if root is not None else set()
     while stack:
         row = stack.pop()
         if row.id in visited:
-            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a parent cycle")
+            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a parent cycle",
+                               diagnostic=FailureEvidence("read_project_tree", "read_failed"))
         visited.add(row.id)
         if row.kind != "folder" and children.get(row.id):
-            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a non-folder parent")
+            raise StorageError("RECOVERY_REQUIRED", "Project tree contains a non-folder parent",
+                               diagnostic=FailureEvidence("read_project_tree", "read_failed"))
         found.append(row)
         stack.extend(children.get(row.id, []))
     if root is None and len(found) != len(rows):
-        raise StorageError("RECOVERY_REQUIRED", "Project tree contains disconnected nodes")
+        raise StorageError("RECOVERY_REQUIRED", "Project tree contains disconnected nodes",
+                           diagnostic=FailureEvidence("read_project_tree", "read_failed"))
     return found
 
 

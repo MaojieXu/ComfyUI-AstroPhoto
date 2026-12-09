@@ -58,14 +58,17 @@ test('07: every literal t() key in the public sources resolves in both locales',
   expect(coverageProblems(en, zh, used)).toEqual([]);
 });
 
-test('07: error summaries resolve stable codes, keep the HTTP status and fall back once', () => {
+test('07: error summaries resolve stable codes and fall back on the available facts', () => {
   const i18n = createFrontendI18n();
   const t = i18n.global.t as (key: string, values?: Record<string, unknown>, fallback?: string) => string;
+  const unregistered = (dictionary: typeof zhSidebar) => dictionary.errors.unregistered
+    .replace('{stage}', dictionary.errors.factMissing).replace('{reason}', dictionary.errors.factMissing);
   i18n.global.locale.value = 'zh';
   expect(errorText(t, { code: 'http', status: 403 })).toBe(zhSidebar.errors.http.replace('{status}', '403'));
-  expect(errorText(t, 'NOT_A_CODE')).toBe(zhSidebar.errors.unknown);
-  expect(errorText(t, null)).toBe(zhSidebar.errors.unknown);
+  expect(errorText(t, 'NOT_A_CODE')).toBe(unregistered(zhSidebar));
+  expect(errorText(t, null)).toBe(zhSidebar.errors.noEvidence.replace('{stage}', zhSidebar.errors.factMissing));
+  expect(errorText(t, { code: 'unexpected' })).toBe(zhSidebar.errors.unexpected);
   i18n.global.locale.value = 'en';
   expect(errorText(t, { code: 'http', status: 500 })).toBe(enSidebar.errors.http.replace('{status}', '500'));
-  expect(errorText(t, 'NOT_A_CODE')).toBe(enSidebar.errors.unknown);
+  expect(errorText(t, 'NOT_A_CODE')).toBe(unregistered(enSidebar));
 });

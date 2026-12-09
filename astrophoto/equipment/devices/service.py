@@ -1,6 +1,6 @@
 """Transactional device operations, including release of live references."""
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...assets.catalog import writes as catalog_writes
 from ...assets.library import writes as library_writes
 from ..queries import columns
@@ -32,14 +32,14 @@ class EquipmentService:
     def create_equipment(self, body: CreateDevice):
         with self.db.session(transaction="write") as session:
             if queries.name_taken(session, body.name):
-                invalid("name", "duplicate")
+                invalid("name", "duplicate", diagnostic=FailureEvidence("create_equipment", "duplicate_resource"))
             return detail(session, writes.create(session, body))
 
     def update_equipment(self, equipment_id, body: PatchDevice):
         with self.db.session(transaction="write") as session:
             device = queries.require(session, equipment_id)
             if "name" in body.model_fields_set and queries.name_taken(session, body.name, excluding=device.id):
-                invalid("name", "duplicate")
+                invalid("name", "duplicate", diagnostic=FailureEvidence("update_equipment", "duplicate_resource"))
             writes.patch(session, device, body)
             return detail(session, device)
 
@@ -89,7 +89,8 @@ class EquipmentService:
     def _by_name(session, name, include_archived):
         device = queries.by_name(session, name)
         if device is None or (device.archived_at_utc and not include_archived):
-            raise StorageError("EQUIPMENT_NOT_FOUND")
+            raise StorageError("EQUIPMENT_NOT_FOUND",
+                               diagnostic=FailureEvidence("resolve_device_name", "lookup_missing"))
         return device
 
     def resolve_name(self, name, include_archived=False):
@@ -101,7 +102,7 @@ class EquipmentService:
             device = self._by_name(session, name, False)
             before = detail(session, device)
             if "name" in body.model_fields_set and queries.name_taken(session, body.name, excluding=device.id):
-                invalid("name", "duplicate")
+                invalid("name", "duplicate", diagnostic=FailureEvidence("update_equipment", "duplicate_resource"))
             writes.patch(session, device, body)
             after = detail(session, device)
             return update_result(before, after, [(key, before[key], after[key]) for key in body.model_dump(exclude_unset=True)])

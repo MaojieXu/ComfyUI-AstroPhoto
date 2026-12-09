@@ -2,7 +2,7 @@ import { app } from '../host';
 import { mount } from '@vue/test-utils';
 import { effectScope } from 'vue';
 import { expect, test, vi } from 'vitest';
-import { ApiError } from '../../src/api/client';
+import { ApiError, httpError } from '../../src/api/client';
 import { useMutation } from '../../src/shared/useMutation';
 import { EquipmentError } from '../../src/features/equipment/components/equipmentFields';
 import { useStorageAction } from '../../src/features/storage/useStorageAction';
@@ -11,6 +11,7 @@ import LibraryError from '../../src/features/assets/LibraryError.vue';
 import { createFrontendI18n } from '../../src/i18n';
 import { useResource } from '../../src/shared/useResource';
 import { Feedback } from '../../src/shared/Feedback';
+import enSidebar from '../../src/i18n/locales/en/sidebar.json';
 
 test('the same poll error stays deduplicated until recovery and retry uses the latest request', async () => {
   const retry = vi.fn();
@@ -48,18 +49,18 @@ test('mutation and storage actions preserve network errors and diagnose unexpect
     expect(actions.mutation.error.value).toBe(network);
     expect(log).not.toHaveBeenCalled();
     await actions.mutation.run(async () => { throw failure; });
-    expect(actions.mutation.error.value?.code).toBe('unknown');
+    expect(actions.mutation.error.value?.code).toBe('unexpected');
     expect(log).toHaveBeenCalledWith('AstroPhoto unexpected error', failure);
     await actions.storage.run(async () => { throw failure; });
-    expect(actions.storage.error.value).toBe('unknown');
+    expect(actions.storage.error.value).toBe('unexpected');
     const displayed = mount(StorageError, { props: { code: actions.storage.error.value, notify: false },
       global: { plugins: [createFrontendI18n()] } });
-    expect(displayed.text()).toContain('An unexpected error occurred.');
+    expect(displayed.text()).toContain(enSidebar.errors.unexpected);
     expect(displayed.text()).not.toContain('private internal failure');
     displayed.unmount();
     const equipment = mount(EquipmentError, { props: { error: actions.mutation.error.value },
       global: { plugins: [createFrontendI18n()] } });
-    expect(app.extensionManager.toast.error).toHaveBeenCalledWith('An unexpected error occurred.', expect.anything());
+    expect(app.extensionManager.toast.error).toHaveBeenCalledWith(enSidebar.errors.unexpected, expect.anything());
     expect(equipment.text()).not.toContain('Unable to connect to ComfyUI.');
     equipment.unmount();
     await actions.storage.run(async () => { throw network; });
@@ -82,7 +83,7 @@ test('resource loader catches synchronous defects without presenting them as con
     const value = scope.run(() => useResource(() => { throw failure; }))!;
     await expect.poll(() => value.resource.value.state).toBe('error');
     const result = value.resource.value;
-    expect(result.state === 'error' && result.error.code).toBe('unknown');
+    expect(result.state === 'error' && result.error.code).toBe('unexpected');
     expect(log).toHaveBeenCalledWith('AstroPhoto unexpected error', failure);
   } finally {
     scope.stop();
@@ -138,4 +139,20 @@ test('partial deletion shows both remaining work and incomplete cleanup', () => 
   expect(details.text()).toContain('The asset was deleted, but cleanup is incomplete. Check storage status.');
   details.unmount();
   view.unmount();
+});
+
+test('HTTP errors keep the diagnostic evidence the host published', async () => {
+  const requestId = '12345678-1234-1234-1234-123456789abc';
+  const eventId = '87654321-4321-4321-4321-cba987654321';
+  const response = new Response(JSON.stringify({
+    error: { code: 'INVALID_STORAGE_PATH', message: 'The path is invalid',
+      event_id: eventId, stage: 'write_file', reason_code: 'source_path_invalid' },
+    request_id: requestId,
+  }), { status: 422, headers: { 'Content-Type': 'application/json' } });
+  const error = await httpError(response);
+  expect(error).toMatchObject({ code: 'INVALID_STORAGE_PATH', status: 422, requestId, eventId,
+    stage: 'write_file', reasonCode: 'source_path_invalid' });
+
+  const header = await httpError(new Response('{}', { status: 503, headers: { 'X-Request-ID': requestId } }));
+  expect(header.requestId).toBe(requestId);
 });

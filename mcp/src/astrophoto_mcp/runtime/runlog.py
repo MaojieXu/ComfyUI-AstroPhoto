@@ -127,12 +127,33 @@ def record_request(phase, method, *, started=None, status=None, request_id=None,
     log.record("mcp.http", "mcp.http", phase, attrs=attrs, **fields)
 
 
-def record_operation(operation_id):
+def record_operation(operation_id, outcome="accepted"):
     log, ids = _call_ids()
     operation = valid_id(operation_id)
     if log is not None and operation is not None:
-        log.record("mcp.http", "operation.receipt", "observed", outcome="accepted",
+        log.record("mcp.http", "operation.receipt", "observed", outcome=outcome,
                    ids={**ids, "operation_id": operation})
+
+
+def _receipt_outcome(data):
+    """Map a public tool receipt to the business outcome it reports."""
+    if data.get("connection_state") == "no_candidates":
+        return "failed", {"stage": "resolve_host", "reason_code": "host_transport_failed",
+                           "error_code": "MCP_HOST_TRANSPORT_FAILED", "failure_role": "primary"}
+    states = [data.get("state"), data.get("status")]
+    for item in data.get("items") or ():
+        if isinstance(item, dict):
+            states.append(item.get("status") or item.get("state"))
+    outcome = next((value for value in states
+                    if isinstance(value, str)
+                    and value in {"failed", "partial", "cancelled", "rejected", "unconfirmed"}), None)
+    if outcome is None:
+        return None, {}
+    if outcome == "cancelled":
+        return outcome, {}
+    reason = "receipt_items_failed" if outcome == "partial" else "tool_handler_exception"
+    return outcome, {"stage": "execute_tool", "reason_code": reason,
+                     "error_code": "MCP_TOOL_EXECUTION_FAILED", "failure_role": "primary"}
 
 
 class ToolRunLog(Middleware):
@@ -176,14 +197,9 @@ class ToolRunLog(Middleware):
                 operation = valid_id(data.get("operation_id"))
                 if operation is not None:
                     fields["ids"] = {"operation_id": operation}
-                if data.get("connection_state") == "no_candidates":
-                    fields.update(outcome="failed", stage="resolve_host",
-                                  reason_code="host_transport_failed",
-                                  error_code="MCP_HOST_TRANSPORT_FAILED", failure_role="primary")
-                elif data.get("state") in ("unconfirmed", "rejected", "cancelled", "failed"):
-                    fields.update(outcome=data["state"], stage="execute_tool",
-                                  reason_code="tool_handler_exception",
-                                  error_code="MCP_TOOL_EXECUTION_FAILED", failure_role="primary")
+                outcome, evidence = _receipt_outcome(data)
+                if outcome is not None:
+                    fields.update(outcome=outcome, **evidence)
             return result
         except asyncio.CancelledError:
             fields["outcome"] = "cancelled"

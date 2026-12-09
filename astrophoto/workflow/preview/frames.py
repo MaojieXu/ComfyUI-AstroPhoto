@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from ...assets import fits as frame_io
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.manager import fingerprint, source_stat
 from .stretch import resize_linear_plane
 
@@ -46,7 +46,8 @@ def write_linear_fits(source: Path, destination: Path, size: tuple[int, int], in
         checkpoint()
         fits.writeto(destination, planes[0] if len(planes) == 1 else np.stack(planes), header)
     if tuple(fingerprint(source_stat(source))) != info.revision:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED",
+                           diagnostic=FailureEvidence("prepare_preview_cache", "source_changed"))
 
 
 def _resize_mosaic(plane, size, period, scale, zero, blank, checkpoint):

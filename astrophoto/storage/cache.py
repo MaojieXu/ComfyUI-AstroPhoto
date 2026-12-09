@@ -13,7 +13,7 @@ from uuid import uuid4
 from filelock import FileLock, Timeout
 
 from ..core.config import write_json_atomically
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import CACHE_MARKER, DEFAULT_CACHE, claim_directory, marker_matches
 from .manager import choose_space, remove_stage
@@ -61,7 +61,8 @@ class CacheManager:
             path.parent.mkdir(parents=True, exist_ok=True)
             claim_directory(path, CACHE_MARKER, self.identity)
         if not marker_matches(path, CACHE_MARKER, self.identity):
-            raise StorageError("CACHE_IDENTITY_MISMATCH")
+            raise StorageError("CACHE_IDENTITY_MISMATCH",
+                               diagnostic=FailureEvidence("open_cache", "state_conflict"))
         return path
 
     def _entries(self, path, scopes):
@@ -90,7 +91,8 @@ class CacheManager:
     def store(self, scope, content: bytes) -> Path:
         """Publish a small rebuildable entry for a cache producer. Readers use entry_lock()."""
         if scope not in BUCKETS:
-            raise StorageError("INVALID_CACHE_SCOPE")
+            raise StorageError("INVALID_CACHE_SCOPE",
+                               diagnostic=FailureEvidence("store_cache_entry", "validate_input"))
         with self.registry.lock():
             settings = load_storage_settings(self.root)
             path = self._open(settings)
@@ -109,7 +111,7 @@ class CacheManager:
         if (self._used_bytes(path) + self._scratch_bytes + required
                 > settings["cache"]["max_size_gb"] * 1024**3):
             raise StorageError("CACHE_LIMIT_EXCEEDED")
-        choose_space(path, required)
+        choose_space(path, required, stage="check_cache_budget")
 
     def _used_bytes(self, path):
         node_root = checked_path(self.root / DEFAULT_CACHE)
@@ -123,7 +125,7 @@ class CacheManager:
             path = self._open(settings)
             self._check_budget(path, settings, required)
             if path != self.root / DEFAULT_CACHE:
-                choose_space(self.root / DEFAULT_CACHE, required)
+                choose_space(self.root / DEFAULT_CACHE, required, stage="check_cache_budget")
             yield
 
     def _recover_processing_scratch(self, bucket, prefix, files, tree=None):
@@ -199,16 +201,19 @@ class CacheManager:
         path = self.active_path(settings)
         if (scope not in BUCKETS or entry.parent != path / scope or not ENTRY.fullmatch(entry.name)
                 or not marker_matches(path, CACHE_MARKER, self.identity)):
-            raise StorageError("PREVIEW_NOT_FOUND")
+            raise StorageError("PREVIEW_NOT_FOUND",
+                               diagnostic=FailureEvidence("read_cache_entry", "lookup_missing"))
         with self.entry_lock(entry):
             try:
                 info = checked_path(entry).lstat()
                 if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
                         not marker_matches(entry.parent, entry.name + ".json", self._entry_identity(entry, info))):
-                    raise StorageError("PREVIEW_NOT_FOUND")
+                    raise StorageError("PREVIEW_NOT_FOUND",
+                                       diagnostic=FailureEvidence("read_cache_entry", "lookup_missing"))
                 return None if validate_only else entry.read_bytes()
             except FileNotFoundError as exc:
-                raise StorageError("PREVIEW_NOT_FOUND") from exc
+                raise StorageError("PREVIEW_NOT_FOUND", diagnostic=FailureEvidence(
+                    "read_cache_entry", "lookup_missing")) from exc
 
     def remove_entry(self, scope, entry):
         settings = load_storage_settings(self.root)
@@ -256,17 +261,20 @@ class CacheManager:
         with self.registry.lock():
             settings = load_storage_settings(self.root)
             if type(revision) is not int or settings["revision"] != revision:
-                raise StorageError("REVISION_CONFLICT")
+                raise StorageError("REVISION_CONFLICT",
+                                   diagnostic=FailureEvidence("configure_cache", "revision_mismatch"))
             if self.session_path is not None:
                 if checked_path(value) != self.session_path:
-                    raise StorageError("INVALID_STORAGE_PATH", "ComfyUI owns the session cache location")
+                    raise StorageError("INVALID_STORAGE_PATH", "ComfyUI owns the session cache location",
+                                       diagnostic=FailureEvidence("configure_cache", "validate_input"))
                 settings["cache"]["max_size_gb"] = limit
                 write_storage_settings(self.root, settings, revision)
                 return self.status(settings)
             path = self.registry.candidate(value, cache=True)
             if path == Path(settings["cache"]["path"]) and not (path == self.root / DEFAULT_CACHE and not path.exists()):
                 if not marker_matches(path, CACHE_MARKER, self.identity):
-                    raise StorageError("CACHE_IDENTITY_MISMATCH")
+                    raise StorageError("CACHE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("configure_cache", "state_conflict"))
             else:
                 claim_directory(path, CACHE_MARKER, self.identity)
             previous = settings["cache"]
@@ -281,7 +289,8 @@ class CacheManager:
 
     def clear_owned_cache(self, scope):
         if scope != "all" and scope not in BUCKETS:
-            raise StorageError("INVALID_CACHE_SCOPE")
+            raise StorageError("INVALID_CACHE_SCOPE",
+                               diagnostic=FailureEvidence("clear_cache", "validate_input"))
         with self.registry.lock():
             settings = load_storage_settings(self.root)
             return self._clear_owned_entries(self._open(settings), scope)
@@ -310,7 +319,8 @@ class CacheManager:
         count = removed_bytes = skipped = failed = 0
         validate_no_overlap(path, self.registry.reserved(), self.root, self.root / DEFAULT_CACHE)
         if not marker_matches(path, CACHE_MARKER, self.identity):
-            raise StorageError("CACHE_IDENTITY_MISMATCH")
+            raise StorageError("CACHE_IDENTITY_MISMATCH",
+                               diagnostic=FailureEvidence("clear_cache", "state_conflict"))
         for entry, _ in self._entries(path, BUCKETS if scope == "all" else (scope,)):
             try:
                 with self.entry_lock(entry):

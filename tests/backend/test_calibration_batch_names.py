@@ -28,7 +28,9 @@ def test_name_selectors_validate_and_return_per_item_results(tmp_path):
         preview = service.batch_bindings(runtime, body.collection_ids, body.master_id, body.action,
                                          preview=True, collection_names=body.collection_names)
         BatchBindingResult.model_validate(preview)
-        assert preview["items"][1] == {"collection_id": None, "collection_name": "Missing", "error": "LIBRARY_RECORD_NOT_FOUND"}
+        assert preview["items"][1] == {"collection_id": None, "collection_name": "Missing",
+                                       "error": "LIBRARY_RECORD_NOT_FOUND", "stage": "resolve_record",
+                                       "reason_code": "lookup_missing"}
         tokens = {item["collection_name"]: item["confirmation_token"] for item in preview["items"] if "confirmation_token" in item}
         with runtime.db.session(transaction="write") as session:
             writes.reserve_name(session, "Renamed", first)

@@ -35,11 +35,30 @@ export const NodesPage = defineComponent(
         const nodes = computed(() => props.resource.state === 'ready' ? props.resource.data.nodes.map(node => localizeNodeCard(node, locale.value)) : []);
         const byId = computed(() => new Map(nodes.value.map(node => [node.id, node])));
         let disposed = false;
+        const canvasIssue = shallowRef<ApiError | null>(null);
         const allows = (id: string) => !disposed && props.active && byId.value.has(id);
         const showNodeFeedback = (error: unknown | null) => {
-            const text = error instanceof Error && error.message === 'CANVAS_UNSUPPORTED' ? t('nodes.canvasUnsupported')
-                : error ? t('errors.unknown') : t('nodes.created');
-            notifyHost(error ? 'error' : 'success', text);
+            if (error === null) {
+                canvasIssue.value = null;
+                notifyHost('success', t('nodes.created'), {}, { area: 'nodes', key: 'create-node' });
+                return;
+            }
+            if (error instanceof ApiError) {
+                canvasIssue.value = error;
+                return;
+            }
+            const code = error instanceof Error ? error.message : '';
+            const reasons: Record<string, string> = {
+                CANVAS_UNAVAILABLE: 'state_conflict',
+                CANVAS_UNSUPPORTED: 'state_conflict',
+                NODE_NOT_REGISTERED: 'lookup_missing',
+                INVALID_DRAG: 'validate_input',
+                INVALID_POSITION: 'validate_input',
+                GRAPH_ADD_FAILED: 'write_failed',
+            };
+            const known = Object.hasOwn(reasons, code);
+            canvasIssue.value = new ApiError(known ? code : 'unexpected', undefined, undefined, undefined, undefined,
+                undefined, 'create_canvas_node', known ? reasons[code] : 'handler_exception');
         };
         const drag = attachCanvasDrop(allows, showNodeFeedback);
         onScopeDispose(() => { disposed = true; drag.dispose(); });
@@ -98,7 +117,7 @@ export const NodesPage = defineComponent(
             } catch (error) {
                 const code = error instanceof ApiError &&
                     (error.code === 'bookmarkUnsupported' || error.code === 'bookmarkUnverified') ? error.code : 'bookmark';
-                notifyHost('error', errorText(t, code));
+                notifyHost('error', errorText(t, code), {}, { area: 'nodes', key: code, errorCode: code });
             } finally {
                 bookmarkPending.value = false;
                 await nextTick();
@@ -178,6 +197,8 @@ export const NodesPage = defineComponent(
             };
             return (
                 <>
+                    {active && canvasIssue.value && <Feedback error={canvasIssue.value}
+                        title={canvasIssue.value.code === 'CANVAS_UNSUPPORTED' ? t('nodes.canvasUnsupported') : undefined} />}
                     <div class="ap-search-toolbar" hidden={resource.state !== 'ready'}>
                         <SearchField
                             ref={searchField}

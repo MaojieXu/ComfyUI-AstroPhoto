@@ -2,7 +2,7 @@
 
 from sqlalchemy import func, select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import CollectionDirectory, Subframe, SubframeCollection
 from ...database.library_models import LibraryRecord
 from ...database.models import AssetLocation
@@ -15,7 +15,8 @@ def group_owns_directory(session, workspace, group, relative):
     if record is None:
         return False
     if record.collection_id != group:
-        raise StorageError("OBJECT_CONFLICT")
+        raise StorageError("OBJECT_CONFLICT",
+                           diagnostic=FailureEvidence("stage_import_copy", "state_conflict"))
     return True
 
 

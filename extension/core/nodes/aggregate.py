@@ -1,6 +1,8 @@
 """Collect inputs into a single workflow-scoped folder."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Port, Preview, collect_files, result_scope
+from .._dependencies import (
+    Input, Inspector, LocalizedText, NodeDefinition, Output, Port, Preview, collect_files, core_failure_for_host, result_scope,
+)
 
 
 def _files(id, **text):
@@ -62,5 +64,5 @@ AGGREGATE = NodeDefinition(
                           inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch"),
                       parameters=("stretch_mode", "linked", "factor"))),
     backend=_execute, with_node_context=True, hidden=_hidden,
-    not_idempotent=True, is_output_node=True,
+    not_idempotent=True, is_output_node=True, format_failure=core_failure_for_host,
 )

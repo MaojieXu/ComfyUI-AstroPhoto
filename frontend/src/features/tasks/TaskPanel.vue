@@ -187,7 +187,7 @@ async function cancel(task: PanelTask) {
     }
   } catch (cause) {
     if (!lifetime.signal.aborted) {
-      const code = (cause as { code?: string }).code || 'unknown';
+      const code = (cause as { code?: string }).code || 'unexpected';
       notifyTask(task.key, `cancel:${code}`, 'error', t('taskPanel.cancelFailed'), errorText(t, displayError(cause)));
     }
   } finally { pending.value = ''; }

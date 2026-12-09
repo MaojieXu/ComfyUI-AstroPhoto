@@ -8,7 +8,7 @@ from threading import RLock
 
 from sqlalchemy import func, select
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..database.library_models import FormalOutput
 from ..database.models import Asset, AssetLocation
 from .config import load_storage_settings, write_storage_settings
@@ -99,7 +99,8 @@ class VolumeCapacity:
         balance = self._location_balance(workspace_id, exclude=exclude)
         remaining = balance["remaining_bytes"]
         if remaining is not None and managed > remaining:
-            raise StorageError("WORKSPACE_QUOTA_EXCEEDED", details={"workspace_id": workspace_id, **balance})
+            raise StorageError("WORKSPACE_QUOTA_EXCEEDED", details={"workspace_id": workspace_id, **balance},
+                               diagnostic=FailureEvidence("check_workspace_capacity", "quota_exceeded"))
 
     def select_workspace(self, required=0, *, managed=None):
         failures = []
@@ -110,7 +111,8 @@ class VolumeCapacity:
                 with self.lock:
                     balance = self._location_balance(row.id)
                     if balance["remaining_bytes"] == 0:
-                        raise StorageError("WORKSPACE_QUOTA_EXCEEDED")
+                        raise StorageError("WORKSPACE_QUOTA_EXCEEDED",
+                                           diagnostic=FailureEvidence("check_workspace_capacity", "quota_exceeded"))
                 return row.id
             except (StorageError, OSError) as exc:
                 if isinstance(exc, StorageError) and not coded(
@@ -122,10 +124,12 @@ class VolumeCapacity:
     @staticmethod
     def _require(balance, required, managed):
         if required > balance["available_bytes"]:
-            raise StorageError("INSUFFICIENT_DISK_SPACE", details={"required_bytes": required, **balance})
+            raise StorageError("INSUFFICIENT_DISK_SPACE", details={"required_bytes": required, **balance},
+                               diagnostic=FailureEvidence("check_storage_capacity", "insufficient_disk_space"))
         quota = balance["remaining_quota_bytes"]
         if managed > 0 and quota is not None and managed > quota:
-            raise StorageError("VOLUME_QUOTA_EXCEEDED", details={"required_bytes": managed, **balance})
+            raise StorageError("VOLUME_QUOTA_EXCEEDED", details={"required_bytes": managed, **balance},
+                               diagnostic=FailureEvidence("check_volume_capacity", "quota_exceeded"))
 
     def check(self, path, required, *, managed=None, location_managed=None):
         managed = required if managed is None else managed
@@ -184,7 +188,8 @@ class VolumeCapacity:
 
     def configure(self, workspace, quota, revision):
         if quota is not None and (type(quota) is not int or not 0 <= quota <= 2**53 - 1):
-            raise StorageError("INVALID_REQUEST")
+            raise StorageError("INVALID_REQUEST",
+                               diagnostic=FailureEvidence("configure_volume_quota", "validate_input"))
         path = self.registry.require(workspace, write=False)
         volume = volume_identity(path)
         with self.registry.lock(), self.lock:
@@ -201,7 +206,8 @@ class VolumeCapacity:
         with self.registry.lock(), self.lock:
             ids = {row.id for row in self.registry.list()}
             if len(order) != len(ids) or set(order) != ids or set(quotas) - ids:
-                raise StorageError("INVALID_REQUEST")
+                raise StorageError("INVALID_REQUEST",
+                                   diagnostic=FailureEvidence("update_location_policy", "validate_input"))
             settings = load_storage_settings(self.registry.root)
             settings["workspace_order"] = order
             settings["location_quotas"] = {key: value for key, value in quotas.items() if value is not None}

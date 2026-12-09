@@ -2,15 +2,15 @@
 
 from unicodedata import normalize
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 
 
 def name_key(name):
     return normalize("NFC", name.strip().casefold())
 
 
-def invalid(field, reason="invalid_value", code="EQUIPMENT_VALIDATION_FAILED"):
-    raise StorageError(code, details={"fields": {field: reason}})
+def invalid(field, reason="invalid_value", code="EQUIPMENT_VALIDATION_FAILED", diagnostic: FailureEvidence | None = None):
+    raise StorageError(code, details={"fields": {field: reason}}, diagnostic=diagnostic)
 
 
 def update_result(before, after, fields):

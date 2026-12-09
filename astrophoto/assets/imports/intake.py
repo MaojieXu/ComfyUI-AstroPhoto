@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from ...core.errors import StorageError
+from ...system.runlog import record_item_failure
 from ..catalog import rules, service as catalog_service
 from ..groups.writes import link_frame
 from ..library import writes as library_writes
@@ -61,4 +62,4 @@ def associate_project(session, target, catalog, resource_id):
             result = project_service.add_references_in_session(session, project_id, body)
         return {"project_reference": result["items"][0]["id"]}
     except StorageError as exc:
-        return {"project_error": {"code": exc.code}}
+        return {"project_error": record_item_failure(exc, "associate_import_project", "project_association_rejected")}

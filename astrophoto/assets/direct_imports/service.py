@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import TypeAdapter, ValidationError
 
 from ...core.config import sync_directory
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.config import load_storage_settings
 from ...storage.import_planner import (
     PhysicalWriters, check_destination, disk_name_key, managed_destination, plan_import,
@@ -51,28 +51,34 @@ _CATALOG_INPUT = TypeAdapter(ImportCatalog)
 def _recheck_saved_catalog(session, plan):
     """Validate the saved request, then compare its frozen fields to today's resource records."""
     if "catalog" not in plan or "catalog_request" not in plan:
-        raise StorageError("RECOVERY_REQUIRED", "Missing direct import catalog data")
+        raise StorageError("RECOVERY_REQUIRED", "Missing direct import catalog data",
+                           diagnostic=FailureEvidence("recheck_import_plan", "read_failed"))
     frozen, raw = plan["catalog"], plan["catalog_request"]
     if frozen is None and raw is None:
         return None
     if not isinstance(frozen, dict) or not isinstance(frozen.get("fields"), dict) or not isinstance(frozen.get("comparison"), list):
-        raise StorageError("RECOVERY_REQUIRED", "Invalid direct import catalog plan")
+        raise StorageError("RECOVERY_REQUIRED", "Invalid direct import catalog plan",
+                           diagnostic=FailureEvidence("recheck_import_plan", "read_failed"))
     try:
         request = _CATALOG_INPUT.validate_python(raw)
     except (ValidationError, StorageError) as exc:
-        raise StorageError("RECOVERY_REQUIRED", "Invalid saved direct import catalog request") from exc
+        raise StorageError("RECOVERY_REQUIRED", "Invalid saved direct import catalog request",
+                           diagnostic=FailureEvidence("recheck_import_plan", "read_failed")) from exc
     current = planning.prepare(session, request.model_dump(mode="json", exclude_unset=True))
     saved = {key: value for key, value in frozen.items() if key != "comparison"}
     if saved.keys() != current.keys() or saved["fields"].keys() != current["fields"].keys():
-        raise StorageError("RECOVERY_REQUIRED", "Incomplete direct import catalog plan")
+        raise StorageError("RECOVERY_REQUIRED", "Incomplete direct import catalog plan",
+                           diagnostic=FailureEvidence("recheck_import_plan", "read_failed"))
     if saved != current:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT",
+                           diagnostic=FailureEvidence("recheck_import_plan", "revision_mismatch"))
     return frozen
 
 
 def active(job):
     if job.data["phase"] != "importing" or job.data.get("cancel_requested"):
-        raise StorageError("OPERATION_CANCELLED")
+        raise StorageError("OPERATION_CANCELLED",
+                           diagnostic=FailureEvidence("claim_import_upload", "state_conflict"))
 
 
 def allocation(files, targets):
@@ -87,7 +93,8 @@ def allocation(files, targets):
 def identity(path):
     info = source_stat(path)
     if info.st_nlink != 1:
-        raise StorageError("OBJECT_CONFLICT")
+        raise StorageError("OBJECT_CONFLICT",
+                           diagnostic=FailureEvidence("verify_import_staging", "state_conflict"))
     return [info.st_size, info.st_mtime_ns, info.st_dev, info.st_ino]
 
 
@@ -150,7 +157,8 @@ class DirectImportService:
     def _settings(self, revision):
         settings = load_storage_settings(self.runtime.root)
         if type(revision) is not int or settings["revision"] != revision:
-            raise StorageError("REVISION_CONFLICT")
+            raise StorageError("REVISION_CONFLICT",
+                               diagnostic=FailureEvidence("validate_import_settings", "revision_mismatch"))
 
     def preview(self, manifest: PreviewRequest):
         self._settings(manifest.settings_revision)
@@ -161,11 +169,13 @@ class DirectImportService:
             catalog_request = manifest.catalog.model_dump(mode="json", exclude_unset=True)
             typed = planning.preflight(self.runtime, catalog_request)
             if typed["kind"] != "subframe_collection" and len(files) != 1:
-                raise StorageError("INVALID_SOURCES")
+                raise StorageError("INVALID_SOURCES",
+                                   diagnostic=FailureEvidence("validate_import_settings", "validate_input"))
         attrs = rules.import_attributes(typed) if typed else manifest.attributes.model_dump(exclude_unset=True)
         self.runtime.library.validate_import(attrs)
         if attrs.get("role") == "raw" and attrs.get("file_kind") != "video" and manifest.parallel:
-            raise StorageError("INVALID_SOURCES", "A subframe group must use one workspace folder")
+            raise StorageError("INVALID_SOURCES", "A subframe group must use one workspace folder",
+                               diagnostic=FailureEvidence("validate_import_settings", "validate_input"))
         targets = plan_import(self.runtime, files, parallel=manifest.parallel, workspace_ids=manifest.workspace_ids)
         workspaces = allocation(files, targets)
         roots = {target["workspace_id"]: self.registry.require(target["workspace_id"]) for target in workspaces}
@@ -180,7 +190,8 @@ class DirectImportService:
             material_name = typed["fields"]["name"] if typed else (files[0]["name"] if group else file["name"])
             key = managed_relative_key(file["name"], attrs, material_name)
             if name in seen:
-                raise StorageError("OBJECT_CONFLICT")
+                raise StorageError("OBJECT_CONFLICT",
+                                   diagnostic=FailureEvidence("validate_import_settings", "duplicate_resource"))
             check_destination(managed_destination(root, key))
             entries.append({**file, **target, "id": entry_id, "relative_key": key})
             seen.add(name)
@@ -201,16 +212,19 @@ class DirectImportService:
         with self.registry.lock(), self.runtime.capacity.lock, self.db.session(transaction="write") as session:
             previous_id = queries.job_for_key(session, key)
             if previous_id is not None and previous_id != preview_id:
-                raise StorageError("IDEMPOTENCY_CONFLICT")
+                raise StorageError("IDEMPOTENCY_CONFLICT",
+                                   diagnostic=FailureEvidence("commit_import", "duplicate_resource"))
             row = queries.plan_or_job(session, preview_id)
             if row is not None and row.kind == queries.JOB:
                 if row.data["key"] != key:
-                    raise StorageError("IDEMPOTENCY_CONFLICT")
+                    raise StorageError("IDEMPOTENCY_CONFLICT",
+                                       diagnostic=FailureEvidence("commit_import", "duplicate_resource"))
             else:
                 row = queries.record(session, preview_id, queries.PREVIEW)
                 plan = row.data
                 if plan["expires"] < time():
-                    raise StorageError("PREVIEW_EXPIRED")
+                    raise StorageError("PREVIEW_EXPIRED",
+                                       diagnostic=FailureEvidence("commit_import", "state_conflict"))
                 self._settings(plan["settings_revision"])
                 typed = _recheck_saved_catalog(session, plan)
                 for target in plan["workspaces"]:
@@ -246,7 +260,8 @@ class DirectImportService:
         expected = data.get("publish_stat")
         if stage.exists():
             if expected is not None and identity(stage) != expected:
-                raise StorageError("RECOVERY_REQUIRED", "Direct import staging identity changed")
+                raise StorageError("RECOVERY_REQUIRED", "Direct import staging identity changed",
+                                   diagnostic=FailureEvidence("recover_import", "state_conflict"))
             remove_stage(stage)
         with self.db.session(transaction="write") as session:
             intent = data.get("directory_intent")
@@ -280,7 +295,8 @@ class DirectImportService:
         validate_managed_path_length(root, f".staging/direct-{entry_id}.part")
         stage = safe_join_workspace(root, f".staging/direct-{entry_id}.part")
         if stage.exists():
-            raise StorageError("OBJECT_CONFLICT")
+            raise StorageError("OBJECT_CONFLICT",
+                               diagnostic=FailureEvidence("stage_import_copy", "state_conflict"))
         with self.db.session(transaction="write") as session:
             active(queries.record(session, job_id, queries.JOB))
             writes.begin_entry_write(session, job_id, entry_id, data, target, lane)
@@ -291,26 +307,32 @@ class DirectImportService:
             try:
                 stream = stage.open("xb")
             except FileExistsError as exc:
-                raise StorageError("OBJECT_CONFLICT") from exc
+                raise StorageError("OBJECT_CONFLICT",
+                                   diagnostic=FailureEvidence("stage_import_copy", "state_conflict")) from exc
             with stream:
                 owns_stage = True
                 while remaining:
                     if cancelled.is_set():
-                        raise StorageError("OPERATION_CANCELLED")
+                        raise StorageError("OPERATION_CANCELLED",
+                                           diagnostic=FailureEvidence("stage_import_copy", "state_conflict"))
                     if self.runtime.closing.is_set():
-                        raise StorageError("STORAGE_BUSY")
+                        raise StorageError("STORAGE_BUSY",
+                                           diagnostic=FailureEvidence("stage_import_copy", "state_conflict"))
                     block = read(min(1024 * 1024, remaining))
                     if not block or len(block) > remaining:
-                        raise StorageError("SOURCE_CHANGED")
+                        raise StorageError("SOURCE_CHANGED",
+                                           diagnostic=FailureEvidence("stage_import_copy", "source_changed"))
                     stream.write(block)
                     remaining -= len(block)
                 if read(1):
-                    raise StorageError("SOURCE_CHANGED")
+                    raise StorageError("SOURCE_CHANGED",
+                                       diagnostic=FailureEvidence("stage_import_copy", "source_changed"))
                 stream.flush()
                 os.fsync(stream.fileno())
             expected = identity(stage)
             if expected[0] != data["size_bytes"]:
-                raise StorageError("COPY_VERIFY_FAILED")
+                raise StorageError("COPY_VERIFY_FAILED",
+                                   diagnostic=FailureEvidence("stage_import_copy", "copy_verification_failed"))
             with self.db.session(transaction="write") as session:
                 active(queries.record(session, job_id, queries.JOB))
                 writes.set_entry_identity(session, job_id, entry_id, expected)
@@ -403,22 +425,26 @@ class DirectImportService:
         else:
             staged = safe_join_workspace(root, intent["stage"])
             if not self._matches_directory(staged, intent):
-                raise StorageError("RECOVERY_REQUIRED", "Direct import directory identity changed")
+                raise StorageError("RECOVERY_REQUIRED", "Direct import directory identity changed",
+                                   diagnostic=FailureEvidence("publish_import_file", "state_conflict"))
         try:
             dest.parent.parent.mkdir(parents=True, exist_ok=True)
         except FileExistsError as exc:
-            raise StorageError("OBJECT_CONFLICT") from exc
+            raise StorageError("OBJECT_CONFLICT",
+                               diagnostic=FailureEvidence("publish_import_file", "state_conflict")) from exc
         check_destination(dest)
         try:
             publish_object(staged, dest.parent)
         except FileExistsError as exc:
-            raise StorageError("OBJECT_CONFLICT") from exc
+            raise StorageError("OBJECT_CONFLICT",
+                               diagnostic=FailureEvidence("publish_import_file", "state_conflict")) from exc
         sync_directory(staged.parent)
 
     def _publish(self, job_id, entry_id, root, reservation, expected):
         _, data = self._file(job_id, entry_id)
         if self.registry.require(data["workspace_id"]) != root:
-            raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+            raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                               diagnostic=FailureEvidence("publish_import_file", "state_conflict"))
         stage = safe_join_workspace(root, f".staging/direct-{entry_id}.part")
         dest = safe_join_workspace(root, data["relative_key"])
         with self.runtime.capacity.lock:
@@ -430,32 +456,39 @@ class DirectImportService:
                 active(job)
                 row = queries.entry(session, job_id, entry_id)
                 if queries.location_occupied(session, data):
-                    raise StorageError("OBJECT_CONFLICT")
+                    raise StorageError("OBJECT_CONFLICT",
+                                       diagnostic=FailureEvidence("publish_import_file", "duplicate_resource"))
                 group_id = job.data["group_id"]
                 typed = job.data.get("catalog")
                 if typed:
                     group_name = queries.collection_name(session, group_id) if group_id else None
                     if group_name is not None and group_name != typed["fields"]["name"]:
-                        raise StorageError("REVISION_CONFLICT")
+                        raise StorageError("REVISION_CONFLICT",
+                                           diagnostic=FailureEvidence("publish_import_file", "revision_mismatch"))
                     catalog_writes.reserve_name(session, typed["fields"]["name"], group_id or entry_id)
                 intent = row.data.get("directory_intent")
                 if intent is not None and not self._matches_directory(dest.parent, intent):
-                    raise StorageError("OBJECT_CONFLICT")
+                    raise StorageError("OBJECT_CONFLICT",
+                                       diagnostic=FailureEvidence("publish_import_file", "state_conflict"))
                 if stage.exists():
                     owned = group_owns_directory(session, data["workspace_id"], job.data["group_id"], data["relative_key"])
                     check_destination(dest, allow_directory=owned or (
                         intent is not None and self._matches_directory(dest.parent, intent)))
                 if not dest.exists():
                     if identity(stage) != expected:
-                        raise StorageError("COPY_VERIFY_FAILED")
+                        raise StorageError("COPY_VERIFY_FAILED",
+                                           diagnostic=FailureEvidence("publish_import_file", "copy_verification_failed"))
                     try:
                         publish_object(stage, dest)
                     except FileExistsError as exc:
-                        raise StorageError("OBJECT_CONFLICT") from exc
+                        raise StorageError("OBJECT_CONFLICT",
+                                           diagnostic=FailureEvidence("publish_import_file", "duplicate_resource")) from exc
                 if identity(dest) != expected:
-                    raise StorageError("OBJECT_CONFLICT")
+                    raise StorageError("OBJECT_CONFLICT",
+                                       diagnostic=FailureEvidence("publish_import_file", "state_conflict"))
                 if stage.exists():
-                    raise StorageError("RECOVERY_REQUIRED", "Unexpected file at direct import staging path")
+                    raise StorageError("RECOVERY_REQUIRED", "Unexpected file at direct import staging path",
+                                       diagnostic=FailureEvidence("publish_import_file", "state_conflict"))
                 group = queries.record(session, group_id, "import_group") if group_id else None
                 size, mtime, *_ = expected
                 file = PublishedFile(entry_id, data["name"], size, mtime, data["workspace_id"], data["relative_key"])
@@ -485,9 +518,11 @@ class DirectImportService:
     def put(self, job_id, entry_id, length, read, preferred=None):
         with self._guard:
             if self.runtime.closing.is_set():
-                raise StorageError("STORAGE_BUSY")
+                raise StorageError("STORAGE_BUSY",
+                                   diagnostic=FailureEvidence("claim_import_upload", "state_conflict"))
             if entry_id in self._active:
-                raise StorageError("STORAGE_BUSY")
+                raise StorageError("STORAGE_BUSY",
+                                   diagnostic=FailureEvidence("claim_import_upload", "state_conflict"))
             cancelled = Event()
             self._active[entry_id] = (job_id, cancelled)
         try:
@@ -501,16 +536,19 @@ class DirectImportService:
         job, data = self._file(job_id, entry_id)
         copied = data["status"] == "copied"
         if not copied and (job["phase"] != "importing" or job.get("cancel_requested")):
-            raise StorageError("OPERATION_CANCELLED")
+            raise StorageError("OPERATION_CANCELLED",
+                               diagnostic=FailureEvidence("claim_import_upload", "state_conflict"))
         if length != data["size_bytes"]:
             self._try_record_failure(job_id, entry_id, "SOURCE_CHANGED")
-            raise StorageError("SOURCE_CHANGED")
+            raise StorageError("SOURCE_CHANGED",
+                               diagnostic=FailureEvidence("receive_import_file", "source_changed"))
         if copied:
             return {"id": entry_id, "status": "copied", "workspace_id": data["workspace_id"]}
         target = data["workspace_id"]
         if preferred and preferred != target:
             if not job["parallel"] or preferred not in job["lanes"]:
-                raise StorageError("INVALID_REQUEST")
+                raise StorageError("INVALID_REQUEST",
+                                   diagnostic=FailureEvidence("receive_import_file", "validate_input"))
             if not data.get("writing"):
                 target = preferred
         lane = job["lanes"][target]
@@ -518,17 +556,21 @@ class DirectImportService:
             with ExitStack() as locks:
                 def checkpoint():
                     if cancelled.is_set():
-                        raise StorageError("OPERATION_CANCELLED")
+                        raise StorageError("OPERATION_CANCELLED",
+                                           diagnostic=FailureEvidence("receive_import_file", "state_conflict"))
                     if self.runtime.closing.is_set():
-                        raise StorageError("STORAGE_BUSY")
+                        raise StorageError("STORAGE_BUSY",
+                                           diagnostic=FailureEvidence("receive_import_file", "state_conflict"))
                 root = self.registry.require(target)
                 locks.enter_context(self.writers.claim(root, checkpoint=checkpoint))
                 locks.enter_context(self.registry.lease(target, checkpoint=checkpoint))
                 _, latest = self._file(job_id, entry_id)
                 if latest != data:
-                    raise StorageError("STORAGE_BUSY")
+                    raise StorageError("STORAGE_BUSY",
+                                       diagnostic=FailureEvidence("receive_import_file", "state_conflict"))
                 if self.registry.require(target) != root:
-                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("receive_import_file", "state_conflict"))
                 expected = self._recoverable_bytes(job_id, entry_id, root, data)
                 if expected is None and data.get("writing"):
                     _, data = self._file(job_id, entry_id)
@@ -541,7 +583,8 @@ class DirectImportService:
         except StorageError as exc:
             if exc.code == "WORKSPACE_NOT_FOUND":
                 self._try_record_failure(job_id, entry_id, "DIRECT_IMPORT_REPLAN_REQUIRED")
-                raise StorageError("DIRECT_IMPORT_REPLAN_REQUIRED") from exc
+                raise StorageError("DIRECT_IMPORT_REPLAN_REQUIRED",
+                                   diagnostic=FailureEvidence("receive_import_file", "lookup_missing")) from exc
             if exc.code not in ("STORAGE_BUSY", "OPERATION_CANCELLED"):
                 self._try_record_failure(job_id, entry_id, exc.code)
             raise
@@ -551,7 +594,8 @@ class DirectImportService:
         except OSError as exc:
             code = "INSUFFICIENT_DISK_SPACE" if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112 else "FILE_COPY_FAILED"
             self._try_record_failure(job_id, entry_id, code)
-            raise StorageError(code) from exc
+            reason = "insufficient_disk_space" if code == "INSUFFICIENT_DISK_SPACE" else "file_copy_failed"
+            raise StorageError(code, diagnostic=FailureEvidence("receive_import_file", reason)) from exc
         return {"id": entry_id, "status": "copied", "workspace_id": target}
 
     def cancel(self, job_id):

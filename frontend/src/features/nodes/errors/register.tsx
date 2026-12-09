@@ -4,7 +4,7 @@ import type { FrontendBundle } from '../../../bundles/types';
 import type { ComfyApp } from '../../../host/comfy';
 import { mountWidget } from '../../../host/mountWidget';
 import { trackDomWidget } from '../../../host/domWidgetMounts';
-import { parseErrorCode, exceptionClassName, type NodeErrorRecord } from './state';
+import { EXTRACT_FILES_NODE, parseErrorCode, parseExtractFailure, parseNodeFailure, exceptionClassName, type NodeErrorRecord } from './state';
 import type { NodeErrorState } from './types';
 import { NodeErrorDetails } from './NodeErrorDetails';
 import { openNodeErrorDialog } from './open';
@@ -142,6 +142,8 @@ export function registerNodeErrors(host: ComfyApp, bundles: readonly FrontendBun
           executionNodeId: promptId(detail.node_id),
           timestamp: detail.timestamp,
           exceptionType: exceptionClassName(detail.exception_type),
+          extractFailure: node.comfyClass === EXTRACT_FILES_NODE ? parseExtractFailure(detail.exception_message) : undefined,
+          failure: parseNodeFailure(detail.exception_message),
         });
       };
       const onStart = () => {

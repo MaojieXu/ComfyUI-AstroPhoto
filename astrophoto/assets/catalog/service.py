@@ -5,7 +5,8 @@ import json
 
 from sqlalchemy import select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
+from ...system.runlog import record_item_failure
 from ...database.catalog_models import CATALOG_MODELS, CalibrationBinding, CalibrationMaster, SubframeCollection
 from ...database.models import StorageIdentity
 from ...equipment.devices import presets
@@ -71,7 +72,8 @@ def _source_id(session, source_id, purpose):
     if source_id is not None:
         source = queries.require(session, SubframeCollection, source_id)
         if purpose != "unknown" and source.frame_type != purpose:
-            raise StorageError("INVALID_CALIBRATION_MASTER")
+            raise StorageError("INVALID_CALIBRATION_MASTER",
+                               diagnostic=FailureEvidence("validate_calibration_source", "state_conflict"))
     return source_id
 
 
@@ -147,7 +149,7 @@ def _optical_changes(session, row, patch, calibration_master):
 def update_resource(session, kind, resource_id, patch, rename_directories):
     row, image, master = queries.edit_records(session, kind, resource_id)
     if "revision" in patch:
-        revision(master or row, patch["revision"])
+        revision(master or row, patch["revision"], "update_catalog_resource")
     patch = selections.resolve(session, patch)
     writes.touch_dates(session, row.id)
     new_name = patch.get("name")
@@ -177,7 +179,8 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
     writes.revise_record(session, target, changes)
     if hasattr(target, "camera_id") and target.equipment_snapshot is not None:
         if target.camera_id != queries.current_camera_id(session, target.equipment_snapshot.get("camera_id")):
-            raise StorageError("INVALID_LIBRARY_REFERENCE")
+            raise StorageError("INVALID_LIBRARY_REFERENCE",
+                               diagnostic=FailureEvidence("update_catalog_resource", "state_conflict"))
     collect_capture_preset(session, target)
     if master is not None:
         writes.sync_master_image(image, master)
@@ -221,9 +224,11 @@ def binding_token(session, collection, master_ids, action):
 
 def verify_binding_token(expected, supplied):
     if not supplied:
-        raise StorageError("INVALID_REQUEST", details={"field": "confirmation_token", "reason": "required"})
+        raise StorageError("INVALID_REQUEST", details={"field": "confirmation_token", "reason": "required"},
+                           diagnostic=FailureEvidence("verify_binding_confirmation", "validate_input"))
     if supplied != expected:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT",
+                           diagnostic=FailureEvidence("verify_binding_confirmation", "revision_mismatch"))
 
 
 def assign_masters(session, collection_id, master_ids, *, preview=False, confirmation_token=None):
@@ -257,7 +262,7 @@ def batch_bindings(runtime, collection_ids, master_id, action, *, preview, confi
     items = []
     confirmation_tokens = confirmation_tokens or {}
     by_name = collection_names is not None
-    for selector in collection_names if by_name else collection_ids:
+    for index, selector in enumerate(collection_names if by_name else collection_ids, 1):
         collection_id = None if by_name else selector
         identity = {"collection_name": selector} if by_name else {}
         try:
@@ -280,7 +285,9 @@ def batch_bindings(runtime, collection_ids, master_id, action, *, preview, confi
                     result = {"collection_id": collection.id, **identity, "bound": bound, "confirmation_token": token}
             items.append(result)
         except StorageError as exc:
-            items.append({"collection_id": collection_id, **identity, "error": exc.code})
+            evidence = record_item_failure(exc, "update_calibration_binding", "calibration_binding_rejected", index=index)
+            items.append({"collection_id": collection_id, **identity, "error": exc.code, **{
+                key: value for key, value in evidence.items() if key != "code"}})
     return {"items": items}
 
 
@@ -342,10 +349,12 @@ def finish_bindings(session, row, plan):
             new_ids = queries.unbound_ids(session, row.id, plan["master_ids"])
             comparisons = queries.comparisons(session, {"fields": data(row), "master_ids": new_ids})
             if any(item["previous_master_id"] for item in comparisons):
-                raise StorageError("REVISION_CONFLICT")
+                raise StorageError("REVISION_CONFLICT",
+                                   diagnostic=FailureEvidence("bind_calibration_masters", "revision_mismatch"))
             writes.add_bindings(session, row.id, new_ids)
     except StorageError as exc:
-        return {"code": exc.code, "master_ids": plan["master_ids"], "details": exc.details}
+        evidence = record_item_failure(exc, "bind_calibration_masters", "calibration_binding_rejected")
+        return {**evidence, "master_ids": plan["master_ids"], "details": exc.details}
     return None
 
 
@@ -354,7 +363,8 @@ def inspect_folder(runtime, path, *, limit, after):
     if limit is None:
         return {"names": names}
     if after is not None and after not in names:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT",
+                           diagnostic=FailureEvidence("inspect_source_folder", "revision_mismatch"))
     start = names.index(after) + 1 if after is not None else 0
     items = names[start:start + limit]
     return {"items": items, "total": len(names), "next": items[-1] if start + limit < len(names) else None}

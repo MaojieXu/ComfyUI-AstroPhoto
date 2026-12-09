@@ -1,6 +1,8 @@
 """Resolve input files and publish workflow-scoped file collections."""
 
 import json
+import stat
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from uuid import UUID
 
@@ -9,6 +11,7 @@ from ...storage.aggregation import aggregate
 from ...storage.manager import source_stat
 from ...storage.node_results import node_scope, tab_node_scope
 from ...storage.paths import canonicalize_root, checked_path
+from .extract_failures import extract_stage
 
 
 def _asset_id(source):
@@ -138,62 +141,118 @@ def collect_files(storage, entries, owner, checkpoint, progress):
 
 def extract_files(storage, folder_path, selection, owner, checkpoint, progress):
     """Publish the selected files and return the folder and single-file paths."""
-    folder = canonicalize_root(folder_path)
-    try:
-        names = json.loads(selection)
-    except (TypeError, ValueError) as exc:
-        raise StorageError("INVALID_REQUEST", "Select files from the input folder",
-                           diagnostic=FailureEvidence("validate_selection", "selection_invalid")) from exc
-    if not isinstance(names, list) or not names:
-        raise StorageError("INVALID_REQUEST", "Select at least one file from the input folder",
-                           diagnostic=FailureEvidence("validate_selection", "selection_empty"))
-    if any(not isinstance(name, str) or not name or Path(name).name != name for name in names):
-        raise StorageError("INVALID_REQUEST", "The selection contains an invalid file name",
-                           diagnostic=FailureEvidence("validate_selection", "selection_invalid"))
-    if len(set(names)) != len(names):
-        raise StorageError("INVALID_REQUEST", "The selection repeats a file name",
-                           diagnostic=FailureEvidence("validate_selection", "selection_duplicate"))
-    entries = [folder / name for name in names]
-    missing = [path.name for path in entries if not path.is_file()]
+    with extract_stage("resolve_source"):
+        try:
+            folder = canonicalize_root(folder_path)
+        except NotADirectoryError as exc:
+            raise StorageError("INVALID_STORAGE_PATH", diagnostic=FailureEvidence(
+                "resolve_source", "source_path_not_folder",
+            )) from exc
+        except StorageError as exc:
+            if exc.code == "INVALID_STORAGE_PATH":
+                try:
+                    info = checked_path(folder_path).stat()
+                except (OSError, StorageError):
+                    pass
+                else:
+                    if not stat.S_ISDIR(info.st_mode):
+                        raise StorageError(exc.code, diagnostic=FailureEvidence(
+                            "resolve_source", "source_path_not_folder",
+                        )) from exc
+            raise
+        try:
+            info = folder.stat()
+        except FileNotFoundError as exc:
+            raise StorageError("SOURCE_NOT_FOUND", diagnostic=FailureEvidence(
+                "resolve_source", "source_folder_missing",
+            )) from exc
+        if not stat.S_ISDIR(info.st_mode):
+            raise StorageError("INVALID_STORAGE_PATH", diagnostic=FailureEvidence(
+                "resolve_source", "source_path_not_folder",
+            ))
+    with extract_stage("validate_selection"):
+        entries = [folder / name for name in _selection_names(selection)]
+    missing = 0
+    with extract_stage("resolve_selection"):
+        for path in entries:
+            checkpoint()
+            try:
+                source_stat(path)
+            except StorageError as exc:
+                if exc.code != "SOURCE_NOT_FOUND":
+                    raise
+                missing += 1
     if missing:
-        raise StorageError("SOURCE_NOT_FOUND", f"{len(missing)} selected file(s) are no longer in the folder",
-                           details={"files": missing[:10]},
+        raise StorageError("SOURCE_NOT_FOUND", f"{missing} selected file(s) are no longer in the folder",
                            diagnostic=FailureEvidence("resolve_selection", "selected_files_missing",
-                                                      {"missing_count": len(missing)}))
-    directory, names = _publish_collection(storage, entries, owner, checkpoint, progress)
+                                                      {"missing_count": missing}))
+    directory, names = _publish_collection(storage, entries, owner, checkpoint, progress, stage=extract_stage)
     return directory, directory / names[0] if len(names) == 1 else None
 
 
-def _publish_collection(storage, entries, owner, checkpoint, progress):
-    def check_cancelled():
+def _selection_names(selection) -> list[str]:
+    try:
+        names = json.loads(selection)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise StorageError("INVALID_REQUEST", "The file selection could not be read",
+                           diagnostic=FailureEvidence("validate_selection", "selection_invalid")) from exc
+    if not isinstance(names, list):
+        raise StorageError("INVALID_REQUEST", "The file selection is not a list",
+                           diagnostic=FailureEvidence("validate_selection", "selection_invalid"))
+    if not names:
+        raise StorageError("INVALID_REQUEST", "Select at least one file from the input folder",
+                           diagnostic=FailureEvidence("validate_selection", "selection_empty"))
+    if any(not isinstance(name, str) or name in {"", ".", ".."} or "/" in name or "\\" in name for name in names):
+        raise StorageError("INVALID_REQUEST", "The selection contains an invalid file name",
+                           diagnostic=FailureEvidence("validate_selection", "selection_invalid_name"))
+    if len(set(names)) != len(names):
+        raise StorageError("INVALID_REQUEST", "The selection repeats a file name",
+                           diagnostic=FailureEvidence("validate_selection", "selection_duplicate"))
+    return names
+
+
+def _publish_collection(storage, entries, owner, checkpoint, progress, *, stage=nullcontext):
+    def check_cancelled(phase="copy"):
         checkpoint()
         if storage.closing.is_set():
             raise StorageError("OPERATION_CANCELLED", "Storage is closing",
-                               diagnostic=FailureEvidence("copy", "operation_cancelled"))
+                               diagnostic=(FailureEvidence("copy", "operation_cancelled") if stage is nullcontext
+                                           else FailureEvidence(phase, "storage_closing")))
 
-    scope = storage.node_results.for_scope(owner)
-    with storage.formal_processing, scope.prepare() as temporary:
-        work = Path(temporary)
-        output = scope.output(work, "folder_path")
-        output.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            lease, mapping = aggregate(entries, output.parent, check_cancelled, progress)
-        except StorageError as exc:
-            raise _copy_failure(exc) from exc
-        with lease:
+    with stage("finalize_outputs"), ExitStack() as resources:
+        with stage("prepare_outputs"):
+            scope = storage.node_results.for_scope(owner)
+            resources.enter_context(storage.formal_processing)
+            work = Path(resources.enter_context(scope.prepare()))
+            output = scope.output(work, "folder_path")
+            output.parent.mkdir(parents=True, exist_ok=True)
+        with stage("copy"):
             try:
-                Path(lease.name).rename(output)
-            except OSError as exc:
-                raise StorageError("FILE_COPY_FAILED", "The collected folder could not be published",
-                                   diagnostic=FailureEvidence("publish_outputs", "publish_outputs")) from exc
-            check_cancelled()
-            try:
-                scope.publish(work, folders=(output,))
+                lease, mapping = aggregate(entries, output.parent, check_cancelled, progress)
             except StorageError as exc:
-                raise StorageError(exc.code, "The collected folder could not be published",
-                                   details=exc.details,
-                                   diagnostic=FailureEvidence("publish_outputs", "publish_outputs")) from exc
-    return scope.output(scope.root, "folder_path"), [Path(target).name for _, target in mapping]
+                raise _copy_failure(exc) from exc
+        resources.enter_context(lease)
+        with stage("publish_outputs"):
+            _publish_output(scope, work, output, lease, lambda: check_cancelled("publish_outputs"))
+    with stage("read_outputs"):
+        return scope.output(scope.root, "folder_path"), [Path(target).name for _, target in mapping]
+
+
+def _publish_output(scope, work, output, lease, checkpoint):
+    try:
+        Path(lease.name).rename(output)
+    except OSError as exc:
+        raise StorageError("FILE_COPY_FAILED", "The collected folder could not be published",
+                           diagnostic=FailureEvidence("publish_outputs", "publish_outputs")) from exc
+    checkpoint()
+    try:
+        scope.publish(work, folders=(output,))
+    except StorageError as exc:
+        if exc.diagnostic is not None:
+            raise
+        raise StorageError(exc.code, "The collected folder could not be published",
+                           details=exc.details,
+                           diagnostic=FailureEvidence("publish_outputs", "publish_outputs")) from exc
 
 
 _COPY_REASONS = {

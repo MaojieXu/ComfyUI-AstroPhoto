@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 from ..core.config import DEFAULT_PREVIEW_LONGEST_EDGE
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..storage.manager import fingerprint, source_stat
 
 SUFFIXES = frozenset({".fit", ".fits", ".fts"})
@@ -38,7 +38,8 @@ def image_hdu(hdus):
         shape = hdu.shape
         if (len(shape) == 2 or len(shape) == 3 and shape[0] == 3) and min(shape) > 0:
             return index, hdu
-    raise StorageError("FITS_INVALID", "Expected a mono or RGB image HDU")
+    raise StorageError("FITS_INVALID", "Expected a mono or RGB image HDU",
+                       diagnostic=FailureEvidence("read_fits_header", "read_failed"))
 
 
 def scaling_value(header, key, default):
@@ -53,7 +54,7 @@ def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LO
     from astropy.io import fits
 
     if path.suffix.lower() not in SUFFIXES:
-        raise StorageError("FITS_INVALID")
+        raise StorageError("FITS_INVALID", diagnostic=FailureEvidence("read_fits_header", "source_path_invalid"))
     initial = fingerprint(source_stat(path))
     try:
         with fits.open(path, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
@@ -82,9 +83,9 @@ def inspect_fits(path: Path, *, thumbnail=False, longest_edge=DEFAULT_PREVIEW_LO
     except StorageError:
         raise
     except (OSError, ValueError, TypeError, IndexError, KeyError, Warning) as exc:
-        raise StorageError("FITS_INVALID") from exc
+        raise StorageError("FITS_INVALID", diagnostic=FailureEvidence("read_fits_header", "read_failed")) from exc
     if fingerprint(source_stat(path)) != initial:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("read_fits_header", "source_changed"))
     return info, png
 
 
@@ -187,7 +188,7 @@ def agent_views(path, expected, views=VIEWS):
 
     info, _ = inspect_fits(path)
     if info.revision != expected:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("read_fits_views", "source_changed"))
     width, height = info.width, info.height
     rects = view_regions(width, height)
     result = {}
@@ -202,6 +203,6 @@ def agent_views(path, expected, views=VIEWS):
                              "orientation": str(hdu.header.get("ROWORDER", "BOTTOM-UP")).strip().upper(),
                              "display": "linear-0-1"}, data)
     if tuple(fingerprint(source_stat(path))) != expected:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("read_fits_views", "source_changed"))
     return result
 

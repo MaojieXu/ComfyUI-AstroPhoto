@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import (
     CATALOG_MODELS, CalibrationMaster, CollectionDirectory, ImageResult, Subframe, SubframeCollection, Video,
 )
@@ -23,7 +23,8 @@ NODE_RESULT_INTAKE = "node_result_intake"
 def node_result_intent(session, result_id):
     row = session.get(LibraryRecord, f"{NODE_RESULT_INTAKE}_{result_id}")
     if row is not None and row.kind != NODE_RESULT_INTAKE:
-        raise StorageError("RECOVERY_REQUIRED", "Invalid node result intake record")
+        raise StorageError("RECOVERY_REQUIRED", "Invalid node result intake record",
+                           diagnostic=FailureEvidence("resolve_node_result", "read_failed"))
     return row
 
 
@@ -34,24 +35,25 @@ def node_result_intents(session):
 def asset(session, asset_id):
     row = existing_asset(session, asset_id)
     if row is None:
-        raise StorageError("ASSET_NOT_FOUND")
+        raise StorageError("ASSET_NOT_FOUND", diagnostic=FailureEvidence("resolve_asset", "lookup_missing"))
     return row
 
 
 def location(session, asset_id):
     row = session.scalar(select(AssetLocation).where(AssetLocation.asset_id == asset_id))
     if row is None:
-        raise StorageError("ASSET_NOT_FOUND")
+        raise StorageError("ASSET_NOT_FOUND", diagnostic=FailureEvidence("resolve_asset", "lookup_missing"))
     return row
 
 
 def collection_folder(session, collection_id):
     group = session.get(SubframeCollection, collection_id)
     if group is None:
-        raise StorageError("ASSET_NOT_FOUND")
+        raise StorageError("ASSET_NOT_FOUND", diagnostic=FailureEvidence("resolve_collection", "lookup_missing"))
     directory = session.scalar(select(CollectionDirectory).where(CollectionDirectory.collection_id == collection_id))
     if directory is None:
-        raise StorageError("SOURCE_NOT_FOUND", "Subframe group has no folder")
+        raise StorageError("SOURCE_NOT_FOUND", "Subframe group has no folder",
+                           diagnostic=FailureEvidence("resolve_collection", "state_conflict"))
     return directory
 
 

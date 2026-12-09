@@ -45,11 +45,12 @@ class Runtime:
         return error.code if error is not None else None
 
 
-def _lifecycle(config, processing_bundle, *, coordinate, host_temp=None, on_ready=None, on_reset=None):
+def _lifecycle(config, processing_bundle, *, coordinate, runlog, host_temp=None, on_ready=None):
     lifecycle = StorageLifecycle(config.data_home, lambda: open_storage_resources(
         config.data_home, os.environ.copy(), processing_bundle=processing_bundle, host_temp=host_temp,
         coordinate=coordinate, progress=lifecycle.set_step), on_ready=on_ready, coordinate=coordinate,
-        on_reset=on_reset)
+        on_reset=runlog.detach, on_reset_committed=runlog.reset_notification_generation,
+        notification_identity=runlog.notification_identity)
     return lifecycle
 
 
@@ -70,7 +71,7 @@ def bootstrap(
             runlog.attach(storage.root)
 
     lifecycle = _lifecycle(config, processing_bundle, coordinate=coordinate, host_temp=host_temp,
-                           on_ready=storage_ready, on_reset=runlog.detach)
+                           on_ready=storage_ready, runlog=runlog)
     return Runtime(config, node_registered, lifecycle, processing_bundle=processing_bundle, runlog=runlog)
 
 
@@ -78,7 +79,7 @@ def initialize_storage_runtime(runtime: Runtime, *, coordinate=False, host_temp=
     """Open an isolated test runtime configured independently of ComfyUI."""
     if runtime.lifecycle.phase == "not_open":
         runtime.lifecycle = _lifecycle(runtime.config, runtime.processing_bundle, coordinate=coordinate,
-                                       host_temp=host_temp, on_reset=runtime.runlog.detach)
+                                       host_temp=host_temp, runlog=runtime.runlog)
     try:
         runtime.lifecycle.open()
         runtime.lifecycle.wait()

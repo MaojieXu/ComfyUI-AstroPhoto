@@ -185,6 +185,7 @@ def diagnostics_reset_blocked(stage: str, reason: str) -> StorageError:
 class SearchFilters:
     since_ms: int
     until_ms: int
+    scope: str = "failures"
     source: str | None = None
     error_code: str | None = None
     limit: int = 20
@@ -413,6 +414,13 @@ class LogStore:
             for event in events:
                 cursor = self._conn.execute(_INSERT, _event_values(event, ingested))
                 if cursor.rowcount == 0:
+                    if (event.event_name in {"storage.open", "history.compact", "canvas.cache_sync"}
+                            and event.failure_role == "primary"):
+                        self._conn.execute(
+                            "UPDATE log_events SET attrs_json = ? WHERE event_id = ? AND event_name = ?"
+                            " AND json_extract(attrs_json, '$.occurrences') < json_extract(?, '$.occurrences')",
+                            (event.attrs_json, event.event_id, event.event_name, event.attrs_json),
+                        )
                     duplicates += 1
                     continue
                 inserted += 1
@@ -548,7 +556,7 @@ class LogStore:
 
     @staticmethod
     def _scope(filters: SearchFilters) -> str:
-        raw = json.dumps([filters.source, filters.error_code, filters.limit])
+        raw = json.dumps([filters.scope, filters.source, filters.error_code, filters.limit])
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
     def _visible_since(self, since: int) -> int:
@@ -556,7 +564,7 @@ class LogStore:
         return max(since, now_ms() - RETENTION_MS)
 
     def search(self, filters: SearchFilters) -> SearchPage:
-        """Return one bounded page of recent primary failures, newest first."""
+        """Return one bounded page of recent primary failures or presented notifications."""
         scope = self._scope(filters)
         requested_since, until = filters.since_ms, filters.until_ms
         after = None
@@ -575,7 +583,9 @@ class LogStore:
         since = self._visible_since(requested_since)
 
         def work():
-            clauses = ["failure_role = 'primary'", "occurred_at_ms >= ?", "occurred_at_ms < ?", "seq <= ?"]
+            scope_clause = ("failure_role = 'primary'" if filters.scope == "failures"
+                            else "event_name = 'notification.presented'")
+            clauses = [scope_clause, "occurred_at_ms >= ?", "occurred_at_ms < ?", "seq <= ?"]
             params: list = [since, until, snapshot]
             if filters.source:
                 clauses.append("source = ?")
@@ -657,7 +667,8 @@ class LogStore:
             event = _event_projection(row)
             if row[0] in attachment_rows:
                 event["attachment"] = attachment_rows[row[0]]
-            cause = event.get("cause_event_id")
+            cause = event.get("cause_event_id") or (
+                event["attrs"].get("failure_event_id") if event["event_name"] == "background.recovered" else None)
             if cause is not None and cause not in known:
                 if self._conn.execute("SELECT 1 FROM log_events WHERE event_id = ?", (cause,)).fetchone() is None:
                     notes.append(EvidenceNote("missing_link", None, "event_id", cause))
@@ -736,6 +747,25 @@ class LogStore:
         notes.extend(self._loss_notes(since_ms, until_ms))
         return events, [note.as_dict() for note in notes]
 
+    def export_snapshot(self) -> tuple[int, int | None, int | None, int | None]:
+        """Fix the maximum sequence and retention watermarks for one archive."""
+        def work():
+            meta = self._meta()
+            return (self._snapshot(), meta['time_cutoff_ms'], meta['capacity_cutoff_ms'],
+                    meta['capacity_cutoff_seq'])
+        return self._read(work)
+
+    def export_page(self, since_ms: int, until_ms: int | None, selector: DiagnosticSelector | None,
+                    snapshot: int, after: tuple[int, int] | None) -> tuple[list[dict], list[dict], tuple[int, int] | None]:
+        """Read a bounded archive slice on the diagnostic thread."""
+        rows = self._select_events(since_ms, until_ms, MAX_PAGE_ITEMS, selector, snapshot, after)
+        events, notes = self._read(lambda: self._project(rows))
+        end = until_ms if until_ms is not None else now_ms() + 1
+        notes.extend(self._retention_notes(since_ms, end))
+        notes.extend(self._loss_notes(since_ms, end))
+        cursor = (rows[-1][2], rows[-1][0]) if len(rows) == MAX_PAGE_ITEMS else None
+        return events, [note.as_dict() for note in notes], cursor
+
     def attachment(self, event_id: str) -> bytes | None:
         """Return one stored attachment body for an acknowledged export."""
         def work():
@@ -752,12 +782,13 @@ class LogStore:
         """Require an empty WAL before the closed database can be staged."""
         self._checkpoint()
 
-    def report_identity(self, event_id: str) -> tuple[str, str | None, dict] | None:
+    def report_identity(self, event_id: str) -> tuple | None:
         """Return the exact record's identity without expanding its causal links."""
         row = self._conn.execute(
-            "SELECT source, request_id, attrs_json FROM log_events WHERE event_id = ?", (event_id,),
+            "SELECT source, event_name, request_id, operation_id, prompt_id, node_id,"
+            " error_code, stage, reason_code, attrs_json FROM log_events WHERE event_id = ?", (event_id,),
         ).fetchone()
-        return None if row is None else (row[0], row[1], json.loads(row[2]))
+        return None if row is None else (*row[:-1], json.loads(row[-1]))
 
     def close(self) -> None:
         """Checkpoint and release the file lock owned by this store."""

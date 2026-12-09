@@ -105,6 +105,9 @@ class JobEntry(TypedDict):
 
 class BindingError(OutputModel):
     code: str
+    stage: str | MISSING = MISSING
+    reason_code: str | MISSING = MISSING
+    event_id: CanonicalId | MISSING = MISSING
     master_ids: list[CanonicalId]
     details: dict[str, JsonValue] | None = None
 

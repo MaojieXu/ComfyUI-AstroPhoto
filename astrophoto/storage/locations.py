@@ -13,7 +13,7 @@ from sqlalchemy import literal_column, or_, select
 from sqlalchemy.orm import aliased
 
 from ..core.config import read_json, write_json_atomically
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .config import load_storage_settings, write_storage_settings
 from ..database.library_models import FormalOutput, LibraryRecord
 from ..database.models import Asset, AssetLocation, StorageLocation, StorageOperation
@@ -22,6 +22,14 @@ from .paths import canonicalize_root, checked_path, safe_join_workspace, validat
 
 TERMINAL = ("completed", "failed", "cancelled")
 WORKSPACE_DIRS = ("objects", ".staging")
+WORKSPACE_FAILURES = {
+    "offline": ("WORKSPACE_OFFLINE", "workspace_offline"),
+    "read_only": ("WORKSPACE_READ_ONLY", "workspace_read_only"),
+    "disabled": ("WORKSPACE_DISABLED", "workspace_disabled"),
+    "identity_mismatch": ("WORKSPACE_IDENTITY_MISMATCH", "workspace_identity_mismatch"),
+    "partial": ("WORKSPACE_FILES_MISSING", "workspace_files_missing"),
+    "error": ("WORKSPACE_ERROR", "workspace_access_failed"),
+}
 
 
 def _is_volume_root(path: Path) -> bool:
@@ -78,18 +86,22 @@ class WorkspaceRegistry:
         except FileNotFoundError:
             return {}
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise StorageError("RECOVERY_REQUIRED", "Unsafe workspace location record")
+            raise StorageError("RECOVERY_REQUIRED", "Unsafe workspace location record",
+                               diagnostic=FailureEvidence("read_workspace_evidence", "store_path_unsafe"))
         try:
             evidence = read_json(path)
         except FileNotFoundError as exc:
-            raise StorageError("RECOVERY_REQUIRED", "Workspace location record disappeared while reading") from exc
+            raise StorageError("RECOVERY_REQUIRED", "Workspace location record disappeared while reading",
+                               diagnostic=FailureEvidence("read_workspace_evidence", "read_failed")) from exc
         except ValueError as exc:
-            raise StorageError("RECOVERY_REQUIRED", "Invalid workspace location record") from exc
+            raise StorageError("RECOVERY_REQUIRED", "Invalid workspace location record",
+                               diagnostic=FailureEvidence("read_workspace_evidence", "read_failed")) from exc
         if (not isinstance(evidence.get("path"), str) or not evidence["path"]
                 or not isinstance(evidence.get("volume"), str) or not evidence["volume"]
                 or type(evidence.get("inode")) is not int or evidence["inode"] < 0
                 or type(evidence.get("partial")) is not bool):
-            raise StorageError("RECOVERY_REQUIRED", "Invalid workspace location record")
+            raise StorageError("RECOVERY_REQUIRED", "Invalid workspace location record",
+                               diagnostic=FailureEvidence("read_workspace_evidence", "read_failed"))
         return evidence
 
     @staticmethod
@@ -129,10 +141,12 @@ class WorkspaceRegistry:
         evidence = self._evidence(workspace_id)
         if evidence and any(evidence[k] != v for k, v in current.items()):
             raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace location record conflicts with its directory",
-                               details=details)
+                               details=details,
+                               diagnostic=FailureEvidence("verify_workspace_binding", "state_conflict"))
         previous = self._known_evidence.get(workspace_id)
         if previous and any(previous.get(k) != v for k, v in current.items()):
-            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace directory identity changed", details=details)
+            raise StorageError("WORKSPACE_IDENTITY_MISMATCH", "Workspace directory identity changed", details=details,
+                               diagnostic=FailureEvidence("verify_workspace_binding", "state_conflict"))
 
     def verify_restored_bindings(self):
         """Check snapshot paths against the current root's independent location records."""
@@ -147,9 +161,11 @@ class WorkspaceRegistry:
         location = self.get(workspace_id)
         status = self.check_status(location, inspect_contents=False)["status"]
         if status not in {"online", "read_only"}:
+            code, reason = WORKSPACE_FAILURES[status]
             raise StorageError(
-                f"WORKSPACE_{status.upper()}", "Default Workspace location cannot be verified",
+                code, "Default Workspace location cannot be verified",
                 details={"path": location.root_path, "workspace_id": workspace_id},
+                diagnostic=FailureEvidence("verify_default_workspace", reason),
             )
         self.verify_location(workspace_id, Path(location.root_path))
 
@@ -211,7 +227,8 @@ class WorkspaceRegistry:
         with self.db.session() as session:
             location = session.get(StorageLocation, workspace_id)
             if location is None:
-                raise StorageError("WORKSPACE_NOT_FOUND")
+                raise StorageError("WORKSPACE_NOT_FOUND",
+                                   diagnostic=FailureEvidence("read_workspace", "lookup_missing"))
             return location
 
     def list(self):
@@ -288,7 +305,8 @@ class WorkspaceRegistry:
             if volume_root:
                 target.mkdir(exist_ok=False)
             if target.is_dir() and any(target.iterdir()) and not (target / WORKSPACE_MARKER).exists():
-                raise StorageError("TARGET_NOT_EMPTY")
+                raise StorageError("TARGET_NOT_EMPTY",
+                                   diagnostic=FailureEvidence("register_workspace", "state_conflict"))
             marker = checked_path(target / WORKSPACE_MARKER)
             if marker.exists():
                 # Reconcile an interrupted registration only while the directory has no business data.
@@ -302,9 +320,11 @@ class WorkspaceRegistry:
                         ) for child in target.iterdir()
                     )
                 except (ValueError, TypeError, AttributeError, KeyError, OSError) as exc:
-                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH") from exc
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("register_workspace", "read_failed")) from exc
                 if not empty_layout or identity != self.identity(prior) or any(row.id == prior for row in self.list()):
-                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("register_workspace", "state_conflict"))
                 workspace_id = prior
             location = self._create(target, name, workspace_id)
             self.record_evidence(workspace_id, target)
@@ -366,8 +386,8 @@ class WorkspaceRegistry:
         location = self.get(workspace_id)
         status = self.check_status(location, inspect_contents=False)["status"]
         if status != "online" and (write or status != "read_only"):
-            code = f"WORKSPACE_{status.upper()}"
-            raise StorageError(code)
+            code, reason = WORKSPACE_FAILURES[status]
+            raise StorageError(code, diagnostic=FailureEvidence("use_workspace", reason))
         return Path(location.root_path)
 
     def update(self, workspace_id, revision, *, name=None, enabled=None, default=False):
@@ -376,14 +396,17 @@ class WorkspaceRegistry:
             settings = load_storage_settings(self.root)
             is_default = settings["workspace"]["default_workspace_id"] == workspace_id
             if enabled is False and (default or is_default):
-                raise StorageError("DEFAULT_WORKSPACE_REQUIRED")
+                raise StorageError("DEFAULT_WORKSPACE_REQUIRED",
+                                   diagnostic=FailureEvidence("update_workspace", "state_conflict"))
             location = self.get(workspace_id)
             expected = settings["revision"] if default else location.revision
             if type(revision) is not int or expected != revision:
-                raise StorageError("REVISION_CONFLICT")
+                raise StorageError("REVISION_CONFLICT",
+                                   diagnostic=FailureEvidence("update_workspace", "revision_mismatch"))
             if default:
                 if name is not None or enabled is not None:
-                    raise StorageError("INVALID_REQUEST", "Set default separately")
+                    raise StorageError("INVALID_REQUEST", "Set default separately",
+                                       diagnostic=FailureEvidence("update_workspace", "validate_input"))
                 self.require(workspace_id)
                 settings["workspace"]["default_workspace_id"] = workspace_id
                 write_storage_settings(self.root, settings, settings["revision"])
@@ -400,16 +423,20 @@ class WorkspaceRegistry:
     def check_removal(self, session, workspace_id, revision):
         row = session.get(StorageLocation, workspace_id)
         if row is None:
-            raise StorageError("WORKSPACE_NOT_FOUND")
+            raise StorageError("WORKSPACE_NOT_FOUND",
+                               diagnostic=FailureEvidence("remove_workspace", "lookup_missing"))
         if type(revision) is not int or row.revision != revision:
-            raise StorageError("REVISION_CONFLICT")
+            raise StorageError("REVISION_CONFLICT",
+                               diagnostic=FailureEvidence("remove_workspace", "revision_mismatch"))
         if not session.scalar(select(StorageLocation.id).where(StorageLocation.id != workspace_id).limit(1)):
-            raise StorageError("DEFAULT_WORKSPACE_REQUIRED")
+            raise StorageError("DEFAULT_WORKSPACE_REQUIRED",
+                               diagnostic=FailureEvidence("remove_workspace", "state_conflict"))
         check_idle_workspace_writes(session, {workspace_id})
         active = session.scalars(select(StorageOperation).where(StorageOperation.kind == "import", or_(
             StorageOperation.phase.not_in(TERMINAL), StorageOperation.receipt["cleanup_pending"].as_boolean().is_(True))))
         if any(op.plan.get("workspace_id") == workspace_id for op in active):
-            raise StorageError("STORAGE_BUSY")
+            raise StorageError("STORAGE_BUSY",
+                               diagnostic=FailureEvidence("remove_workspace", "state_conflict"))
         return row
 
 

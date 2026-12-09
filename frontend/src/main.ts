@@ -10,12 +10,14 @@ import { invalidateCanvasDrop } from './host/dragDrop';
 import { startCanvasBridge } from './host/canvasBridge';
 import { startWorkflowCache, workflowCache } from './host/workflowCache';
 import { configureResultScope } from './host/nodeResultScope';
+import { initializeNotificationReporting } from './api/notificationReporting';
 
 export function initializeFrontend(host: ComfyApp, bundles: readonly FrontendBundle[]) {
   loadStylesheet(new URL(/* @vite-ignore */ './assets/main.css', import.meta.url));
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
     setup() {
+      void initializeNotificationReporting();
       startWorkflowCache(host);
       registerSidebar(host, bundles);
       startCanvasBridge(host, bundles);

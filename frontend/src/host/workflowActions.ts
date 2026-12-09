@@ -1,5 +1,5 @@
 import type { ComfyApp } from './comfy';
-import { isRecord } from '../api/client';
+import { httpError, isRecord } from '../api/client';
 
 const prefix = 'workflows/';
 const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
@@ -48,8 +48,7 @@ export async function workflowAction(host: ComfyApp, request: Record<string, unk
   };
   const attemptFileChange = async (send: () => Promise<Response>) => {
     try {
-      const response = await send();
-      return response.status >= 500 ? undefined : response;
+      return await send();
     } catch (error) {
       console.error('AstroPhoto workflow file operation is unconfirmed', error);
       return undefined;
@@ -108,9 +107,17 @@ export async function workflowAction(host: ComfyApp, request: Record<string, unk
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AstroPhoto-Local': '1' },
       body: JSON.stringify({ path, content }),
     }));
-    if (!response) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path,
-      intended_file_revision: file_revision };
-    check(response);
+    if (!response || response.status >= 500) {
+      const error = response && await httpError(response);
+      return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path,
+        intended_file_revision: file_revision, request_id: error?.requestId, event_id: error?.eventId,
+        stage: error?.stage, reason_code: error?.reasonCode };
+    }
+    if (!response.ok) {
+      const error = await httpError(response);
+      if (error.code === 'http') check(response);
+      throw error;
+    }
     return { path, file_revision, ...await synchronize(path) };
   }
   if (action === 'workflow_rename' || action === 'workflow_delete') {
@@ -123,14 +130,15 @@ export async function workflowAction(host: ComfyApp, request: Record<string, unk
       throw new Error('WORKFLOW_OPEN');
     if (newPath) {
       const response = await attemptFileChange(() => host.api.moveUserData(prefix + path, prefix + newPath, { overwrite: false }));
-      if (!response) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path: newPath, source_path: path };
+      if (!response || response.status >= 500) return { state: 'unconfirmed' as const,
+        error: 'WORKFLOW_RESULT_UNCONFIRMED', path: newPath, source_path: path };
       check(response);
       return { path: newPath, file_revision: saved.file_revision, ...await synchronize(newPath, path) };
     }
     if (!store.getWorkflowByPath(prefix + path)?.isPersisted) await store.syncWorkflows();
     const previouslyPresent = !!store.getWorkflowByPath(prefix + path)?.isPersisted;
     const response = await attemptFileChange(() => host.api.deleteUserData(prefix + path));
-    if (!response) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path };
+    if (!response || response.status >= 500) return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path };
     check(response);
     return { path, deleted: true, ...await synchronize(undefined, path, previouslyPresent) };
   }

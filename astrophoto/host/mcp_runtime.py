@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from aiohttp import web
 
 from ..api.contract import RouteSpec
+from ..api.dispatch import note_native_failure
 from ..api.security import direct_local_request
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ def make_event_sink(log):
             return
         attrs = record.get("attrs") if isinstance(record.get("attrs"), dict) else {}
         ids = record.get("ids") if isinstance(record.get("ids"), dict) else {}
-        log.record(
+        return log.record(
             name, phase, source=record.get("source"), outcome=record.get("outcome"),
             stage=record.get("stage"), reason_code=record.get("reason_code"),
             error_code=record.get("error_code"), failure_role=record.get("failure_role"),
@@ -87,6 +88,32 @@ class McpRuntime:
         self._server = None
         self._lock = asyncio.Lock()
 
+    def _listener_event(self, phase, step, *, outcome=None, error=None, reason=None):
+        if self.event_sink is None:
+            return None
+        try:
+            return self.event_sink({
+                "source": "mcp.server", "event_name": "mcp.server", "phase": phase, "outcome": outcome,
+                "error_code": error, "stage": step if error else None, "reason_code": reason,
+                "failure_role": "primary" if error else None, "attrs": {"step": step},
+            })
+        except Exception:
+            logger.exception("Could not enqueue the MCP listener state")
+            return None
+
+    def _fail_listener(self, code, message, stage, reason):
+        self.phase = "failed"
+        event_id = self._listener_event("finished", stage, outcome="failed", error=code, reason=reason)
+        self.error = {"code": code, "message": message, "stage": stage, "reason_code": reason}
+        if event_id is not None:
+            self.error["event_id"] = event_id
+
+    def _application_event(self, event):
+        # The listener owns its lifecycle even if the application never starts.
+        if self.event_sink is not None and event.get("event_name") != "mcp.server":
+            return self.event_sink(event)
+        return None
+
     def snapshot(self):
         return {"status": self.phase, "url": MCP_URL, "error": self.error,
                 "connections": self.connections.snapshot() if self.connections else [],
@@ -98,11 +125,18 @@ class McpRuntime:
         async with self._lock:
             if self._task and not self._task.done():
                 return self.snapshot()
-            if not self.allowed or not self.host_url:
-                self.phase, self.error = "failed", {"code": "HOST_NOT_LOCAL", "message": "Use a local, single-user ComfyUI host without TLS or CORS."}
+            if not self.allowed:
+                self._fail_listener("HOST_NOT_LOCAL", "Use a local, single-user ComfyUI host without TLS or CORS.",
+                                    "configure_listener", "mcp_host_policy_rejected")
+                return self.snapshot()
+            if not self.host_url:
+                self._fail_listener("HOST_URL_UNAVAILABLE", "The ComfyUI listen address or port is unavailable.",
+                                    "resolve_host_address", "mcp_host_address_missing")
                 return self.snapshot()
             self.phase, self.error = "starting", None
+            self._listener_event("started", "start")
             sock = None
+            stage = "load_listener_dependencies"
             try:
                 import uvicorn
                 package_root = str(Path(__file__).resolve().parents[2] / "mcp" / "src")
@@ -113,14 +147,16 @@ class McpRuntime:
 
                 self.connections = ConnectionRegistry()
                 app = create_http_app(self.host_url, self.host_instance_id, self.connections,
-                                      route_prefix=self.route_prefix, event_sink=self.event_sink)
+                                      route_prefix=self.route_prefix, event_sink=self._application_event)
+                stage = "bind_listener"
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 sock.bind(("127.0.0.1", MCP_PORT))
                 sock.listen(socket.SOMAXCONN)
                 sock.setblocking(False)
-                config = uvicorn.Config(LocalOnly(app), log_config=None, lifespan="on", access_log=False)
+                config = uvicorn.Config(LocalOnly(app), log_config=None, lifespan="on", access_log=False,
+                                        timeout_graceful_shutdown=5)
                 server = uvicorn.Server(config)
                 server.capture_signals = nullcontext
                 self._server = server
@@ -133,7 +169,9 @@ class McpRuntime:
                     code = "DEPENDENCY_MISSING"
                     if isinstance(exc, ModuleNotFoundError) and (exc.name or "").startswith("astrophoto_mcp"):
                         code = "CODE_MISSING"
-                self.phase, self.error = "failed", {"code": code, "message": str(exc)}
+                reason = {"PORT_IN_USE": "mcp_port_in_use", "DEPENDENCY_MISSING": "mcp_dependency_missing",
+                          "CODE_MISSING": "mcp_code_missing"}.get(code, "mcp_start_failed")
+                self._fail_listener(code, str(exc), stage, reason)
                 requirements = Path(__file__).resolve().parents[2] / "requirements.txt"
                 if code == "DEPENDENCY_MISSING" and os.name == "nt" and requirements.is_file() and sys.executable:
                     try:
@@ -144,7 +182,14 @@ class McpRuntime:
             return self.snapshot()
 
     async def _serve(self, server, sock):
-        task = asyncio.create_task(server.serve(sockets=[sock]))
+        async def serve():
+            try:
+                await server.serve(sockets=[sock])
+            except SystemExit as exc:
+                # Uvicorn uses process exit for startup failure when run as a CLI.
+                raise RuntimeError("The MCP application could not start") from exc
+
+        task = asyncio.create_task(serve())
         try:
             while not server.started and not task.done():
                 await asyncio.sleep(0.01)
@@ -152,9 +197,19 @@ class McpRuntime:
                 self.phase = "running"
             await task
             if self.phase != "stopping":
-                self.phase, self.error = "failed", {"code": "SERVER_STOPPED", "message": "MCP listener stopped unexpectedly."}
+                if server.started:
+                    self._fail_listener("SERVER_STOPPED", "MCP listener stopped unexpectedly.",
+                                        "serve_listener", "mcp_listener_stopped")
+                else:
+                    self._fail_listener("START_FAILED", "MCP application stopped before accepting connections.",
+                                        "start_listener", "mcp_start_failed")
+            else:
+                self._listener_event("finished", "stop", outcome="succeeded")
+        except asyncio.CancelledError:
+            self._listener_event("finished", "stop", outcome="cancelled")
+            raise
         except Exception as exc:
-            self.phase, self.error = "failed", {"code": "START_FAILED", "message": str(exc)}
+            self._fail_listener("START_FAILED", str(exc), "serve_listener", "mcp_start_failed")
             logger.exception("AstroPhoto MCP listener failed")
         finally:
             if not task.done():
@@ -177,12 +232,14 @@ class McpRuntime:
 def routes(runtime):
     async def status(request):
         if not direct_local_request(request, runtime):
+            note_native_failure(request, "UNAUTHORIZED_STORAGE_OPERATION", "authorize", "authorize")
             return web.json_response({"error": "UNAUTHORIZED"}, status=403)
         return web.json_response(runtime.mcp.snapshot(), headers={"Cache-Control": "no-store"})
 
     async def retry(request):
         if (not direct_local_request(request, runtime) or request.headers.get("X-AstroPhoto-Agent") == "1"
                 or request.headers.get("Sec-Fetch-Site") != "same-origin"):
+            note_native_failure(request, "UNAUTHORIZED_STORAGE_OPERATION", "authorize", "authorize")
             return web.json_response({"error": "UNAUTHORIZED"}, status=403)
         return web.json_response(await runtime.mcp.start(), headers={"Cache-Control": "no-store"})
 

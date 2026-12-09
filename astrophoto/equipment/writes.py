@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from sqlalchemy import update
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 
 
 def now():
@@ -20,7 +20,7 @@ def insert_record(session, model, values):
     return record
 
 
-def revise_record(session, record, conflict_code, **changes):
+def revise_record(session, record, conflict_code, stage, **changes):
     model = type(record)
     version = record.row_version
     result = session.execute(
@@ -28,5 +28,5 @@ def revise_record(session, record, conflict_code, **changes):
         .values(**changes, row_version=version + 1, updated_at_utc=now())
     )
     if result.rowcount != 1:
-        raise StorageError(conflict_code)
+        raise StorageError(conflict_code, diagnostic=FailureEvidence(stage, "revision_mismatch"))
     session.refresh(record)

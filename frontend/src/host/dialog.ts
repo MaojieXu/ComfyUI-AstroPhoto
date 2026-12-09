@@ -1,9 +1,22 @@
 import { app } from './comfy';
+import { notifyHost } from './notify';
 import { reportComponentErrors } from '../api/failureReporting';
 import { createApp, defineComponent, h, type VNodeChild } from 'vue';
 import { buttonVariants } from '@comfyorg/design-system/button.variants';
 
 type DetailAction = { label: string; run: () => void };
+type DetailCopy = { label: string; copied: string; failed: string };
+
+/** Copy one dialog's business facts and ids; the clipboard is an independent path. */
+async function copyDetails(title: string, lines: string[], labels: DetailCopy) {
+  try {
+    if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+    await navigator.clipboard.writeText([title, ...lines].join('\n'));
+    notifyHost('success', labels.copied, { duration: 4000 });
+  } catch {
+    notifyHost('error', labels.failed, { duration: Infinity });
+  }
+}
 
 /** Mount reactive extension content inside a host-owned dialog. */
 export function showReactiveDialog(title: string, render: () => VNodeChild, onClose: () => void) {
@@ -27,8 +40,9 @@ export function showReactiveDialog(title: string, render: () => VNodeChild, onCl
 }
 
 export function showDetails(title: string, lines: string[], action?: DetailAction, alternate?: DetailAction,
-                            additional?: DetailAction) {
+                            additional?: DetailAction, copy?: DetailCopy) {
   const actions = [action, alternate, additional].filter((entry): entry is DetailAction => entry !== undefined);
+  if (copy) actions.push({ label: copy.label, run: () => { void copyDetails(title, lines, copy); } });
   const dialog = app.extensionManager.dialog.showExtensionDialog({
     key: 'extension-astrophoto.diagnostics.' + crypto.randomUUID(),
     title,

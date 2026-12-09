@@ -14,7 +14,7 @@ from filelock import Timeout
 from sqlalchemy import or_, select
 
 from ..core.config import validate_canvas_preview, validate_preview_input_factor, write_json_atomically
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..database.manager import DatabaseManager
 from ..database.models import StorageOperation
 from .cache import CacheManager
@@ -193,37 +193,45 @@ class StorageRuntime:
         if (not manifest["initialized"] or manifest["instance_id"] != self.workspaces.instance_id
                 or manifest["initial_workspace_id"] != self.initial_workspace_id
                 or checked_path(self.root / TRANSFER_MARKER).exists()):
-            raise StorageError("RECOVERY_REQUIRED", "Storage manifest does not identify the active instance")
+            raise StorageError("RECOVERY_REQUIRED", "Storage manifest does not identify the active instance",
+                               diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
         return load_storage_settings(self.root)
 
     def _layout_workspaces(self, settings):
         if self.closing.is_set():
-            raise StorageError("STORAGE_BUSY")
+            raise StorageError("STORAGE_BUSY",
+                               diagnostic=FailureEvidence("apply_storage_layout", "storage_closing"))
         if self.db.path != self.root / DATABASE_FILE:
-            raise StorageError("RECOVERY_REQUIRED", "Active database path changed")
+            raise StorageError("RECOVERY_REQUIRED", "Active database path changed",
+                               diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
         try:
             self.db.health(instance_id=self.workspaces.instance_id)
         except StorageError as exc:
-            raise StorageError(exc.code, str(exc), details={"path": str(self.db.path)}) from exc
+            raise StorageError(exc.code, str(exc), details={"path": str(self.db.path)},
+                               diagnostic=exc.diagnostic) from exc
         ids = sorted(row.id for row in self.workspaces.list() if row.enabled)
         for workspace_id in ids:
             try:
                 if str(UUID(workspace_id)) != workspace_id:
                     raise ValueError()
             except (ValueError, TypeError, AttributeError) as exc:
-                raise StorageError("RECOVERY_REQUIRED", "Invalid registered workspace ID") from exc
+                raise StorageError("RECOVERY_REQUIRED", "Invalid registered workspace ID",
+                                   diagnostic=FailureEvidence("apply_storage_layout", "read_failed")) from exc
         if settings["workspace"]["default_workspace_id"] not in ids:
-            raise StorageError("RECOVERY_REQUIRED", "The default workspace has no enabled registration")
+            raise StorageError("RECOVERY_REQUIRED", "The default workspace has no enabled registration",
+                               diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
         return ids
 
     def _layout_gaps(self, settings, workspace_ids):
         if not checked_path(self.root / "storage").is_dir():
             raise StorageError("RECOVERY_REQUIRED", "The managed storage directory is missing",
-                               details={"path": str(self.root / "storage")})
+                               details={"path": str(self.root / "storage")},
+                               diagnostic=FailureEvidence("apply_storage_layout", "read_failed"))
         cache = self.workspaces.candidate(settings["cache"]["path"], cache=True)
         optional_cache = cache == self.root / DEFAULT_CACHE and not cache.exists()
         if not optional_cache and not marker_matches(cache, CACHE_MARKER, self.cache.identity):
-            raise StorageError("CACHE_IDENTITY_MISMATCH", details={"path": str(cache)})
+            raise StorageError("CACHE_IDENTITY_MISMATCH", details={"path": str(cache)},
+                               diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
         directories = {}
         for workspace_id in workspace_ids:
             location = self.workspaces.get(workspace_id)
@@ -232,21 +240,24 @@ class StorageRuntime:
             try:
                 workspace = checked_path(path)
                 if not workspace.is_dir():
-                    raise StorageError("WORKSPACE_OFFLINE")
+                    raise StorageError("WORKSPACE_OFFLINE",
+                                       diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
                 self.workspaces.verify_location(workspace_id, workspace)
                 self.workspaces.require(workspace_id)
                 self.workspaces.candidate(workspace, exclude=workspace_id)
                 missing, _ = self.workspaces.audit_files(workspace_id, workspace)
                 if missing:
-                    raise StorageError("WORKSPACE_FILES_MISSING", "Registered workspace files are missing")
+                    raise StorageError("WORKSPACE_FILES_MISSING", "Registered workspace files are missing",
+                                       diagnostic=FailureEvidence("apply_storage_layout", "read_failed"))
                 for part in WORKSPACE_DIRS:
                     directory = checked_path(workspace / part)
                     if not directory.exists():
                         directories[f"storage/{workspace_id}/{part}/"] = directory
                     elif not directory.is_dir():
-                        raise StorageError("RECOVERY_REQUIRED", f"Expected directory at {directory}")
+                        raise StorageError("RECOVERY_REQUIRED", f"Expected directory at {directory}",
+                                           diagnostic=FailureEvidence("apply_storage_layout", "store_path_unsafe"))
             except StorageError as exc:
-                raise StorageError(exc.code, str(exc), details=details) from exc
+                raise StorageError(exc.code, str(exc), details=details, diagnostic=exc.diagnostic) from exc
         if directories:
             with self.db.session() as session:
                 pending = session.scalars(select(StorageOperation).where(StorageOperation.kind == "import", or_(
@@ -257,14 +268,16 @@ class StorageRuntime:
                 check_idle_workspace_writes(session, affected)
                 for operation in pending:
                     if operation.plan.get("workspace_id") in affected:
-                        raise StorageError("STORAGE_BUSY")
+                        raise StorageError("STORAGE_BUSY",
+                                           diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
         return directories
 
     def _checked_lock_directory(self):
         lock_dir = checked_path(self.root / "runtime/locks")
         if not lock_dir.is_dir() or not os.path.samestat(lock_dir.stat(), self.lock_directory_id):
             raise StorageError("RECOVERY_REQUIRED", "The live storage lock directory is missing or was replaced",
-                               details={"path": str(lock_dir)})
+                               details={"path": str(lock_dir)},
+                               diagnostic=FailureEvidence("apply_storage_layout", "store_path_unsafe"))
         return lock_dir
 
     def ensure_layout(self):
@@ -276,18 +289,21 @@ class StorageRuntime:
             for workspace_id in workspace_ids:
                 lock_file = checked_path(lock_dir / f"workspace-{workspace_id}.lock")
                 if lock_file.exists() and (not lock_file.is_file() or lock_file.stat().st_nlink != 1):
-                    raise StorageError("RECOVERY_REQUIRED", "Unsafe workspace lock")
+                    raise StorageError("RECOVERY_REQUIRED", "Unsafe workspace lock",
+                                       diagnostic=FailureEvidence("apply_storage_layout", "store_path_unsafe"))
                 locks.enter_context(self.workspaces.lease(workspace_id))
             locks.enter_context(self.workspaces.lock())
             self._checked_lock_directory()
             current = self._layout_settings()
             if current != settings or self._layout_workspaces(current) != workspace_ids:
-                raise StorageError("STORAGE_BUSY")
+                raise StorageError("STORAGE_BUSY",
+                                   diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
             directories = self._layout_gaps(current, workspace_ids)
             for path in directories.values():
                 checked_path(path).mkdir()
             if directories and self._layout_gaps(current, workspace_ids):
-                raise StorageError("RECOVERY_REQUIRED", "Storage layout changed during initialization")
+                raise StorageError("RECOVERY_REQUIRED", "Storage layout changed during initialization",
+                                   diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
             return {"status": "ready", "data_root": str(self.root), "created": list(directories),
                     "checks": dict.fromkeys(("config", "database", "storage", "runtime"), "ready")}
 
@@ -295,7 +311,8 @@ class StorageRuntime:
         with self.workspaces.lock():
             settings = load_storage_settings(self.root)
             if type(revision) is not int or settings["revision"] != revision:
-                raise StorageError("REVISION_CONFLICT")
+                raise StorageError("REVISION_CONFLICT",
+                                   diagnostic=FailureEvidence("apply_storage_settings", "revision_mismatch"))
             if workspace is not None:
                 self.workspaces.require(workspace)
                 settings["workspace"]["default_workspace_id"] = workspace

@@ -1,6 +1,6 @@
 """Collect a connected file in the asset library."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Preview, import_source
+from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Preview, core_failure_for_host, import_source
 
 
 def _catalog_kind(catalog):
@@ -37,5 +37,5 @@ COLLECT_RESULT = NodeDefinition(
                           inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch", "factor"),
                       parameters=("stretch_mode", "linked"))),
     backend=_execute, with_node_context=True, not_idempotent=True, is_output_node=True,
-    receipt_key="astrophoto_import_task",
+    receipt_key="astrophoto_import_task", format_failure=core_failure_for_host,
 )

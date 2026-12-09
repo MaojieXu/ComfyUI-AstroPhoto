@@ -87,7 +87,7 @@ class LibraryAPI(PublicAPI):
         task = "IMP-" + operation.replace("-", "")[:8].upper()
         if result != 'operation_status' or status != 200 or route.rsplit("/", 1)[-1] not in (operation, task):
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned a different import receipt")
-        record_operation(operation)
+        record_operation(operation, outcome="succeeded")
         return payload
 
     async def status_payload(self):

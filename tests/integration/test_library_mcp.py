@@ -15,6 +15,7 @@ from fastmcp.exceptions import ToolError
 from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
+from astrophoto.core.errors import StorageError
 from astrophoto_mcp.server import create_server
 from astrophoto_mcp.api.library.client import LibraryClient
 from astrophoto_mcp.api.projects.client import ProjectAPI
@@ -255,7 +256,7 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
     service.ops = SimpleNamespace(advance=lambda *_args, **_kwargs: None)
     receipt = {**COUNTS, "processed": 0, "total": 102, "errors": []}
     for _ in range(101):
-        receipt = service._record("operation", receipt, "failed", "SOURCE_NOT_FOUND")
+        receipt = service._record("operation", receipt, "failed", StorageError("SOURCE_NOT_FOUND"))
     receipt = service._record("operation", receipt, "copied")
     assert receipt["failed"] == 101 and len(receipt["errors"]) == 100
     operation = "12345678-1234-4123-8123-123456789abc"
@@ -266,6 +267,7 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
         })))
         result = await api.import_request("GET", "catalog-import/" + operation, result="operation_status")
         assert result["receipt"]["failed"] == 101 and len(result["receipt"]["errors"]) == 100
+        assert result["receipt"]["errors"][0]["reason_code"] == "source_file_not_found"
     asyncio.run(exercise())
 
 

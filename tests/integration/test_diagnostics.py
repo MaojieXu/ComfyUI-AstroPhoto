@@ -1,11 +1,13 @@
 """Diagnostic routes: authorization, projections, export and browser reports."""
 
 import asyncio
+import errno
 import io
 import json
 import zipfile
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from time import monotonic, sleep
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -125,6 +127,9 @@ def test_requests_without_a_same_origin_are_denied(tmp_path):
                 body = await response.json()
                 assert body["error"]["code"] == "UNAUTHORIZED_STORAGE_OPERATION"
                 assert body["request_id"]
+            notification = await client.post("/astrophoto/v1/diagnostics/notifications", headers={**AGENT},
+                                             json={"event_id": str(uuid4()), "kind": "info", "area": "app"})
+            assert notification.status == 403
 
     asyncio.run(exercise())
     runtime.runlog.close()
@@ -154,6 +159,107 @@ def test_browser_report_is_deduplicated_and_conflicts_with_other_sources(tmp_pat
 
     asyncio.run(exercise())
     runtime.runlog.close()
+
+
+def test_notification_is_recorded_once_and_found_by_run_and_scope(tmp_path):
+    runtime = _runtime(tmp_path)
+    event_id = str(uuid4())
+    operation_id = str(uuid4())
+    report = {"event_id": event_id, "generation": runtime.runlog.notification_generation(),
+              "kind": "error", "area": "tasks", "operation_id": operation_id,
+              "error_code": "FILE_COPY_FAILED", "stage": "copy", "reason_code": "file_copy_failed"}
+
+    async def exercise():
+        async with _client(runtime) as client:
+            first = await client.post("/astrophoto/v1/diagnostics/notifications", headers=BROWSER, json=report)
+            assert first.status == 202, await first.text()
+            assert (await first.json())["status"] == "accepted"
+            duplicate = await client.post("/astrophoto/v1/diagnostics/notifications", headers=BROWSER, json=report)
+            assert duplicate.status == 202
+            assert (await duplicate.json())["status"] == "duplicate"
+            conflict = await client.post("/astrophoto/v1/diagnostics/notifications", headers=BROWSER,
+                                         json={**report, "area": "storage"})
+            assert conflict.status == 409
+            assert (await conflict.json())["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+            changed = await client.post("/astrophoto/v1/diagnostics/notifications", headers=BROWSER,
+                                        json={**report, "operation_id": str(uuid4())})
+            assert changed.status == 409
+            assert (await changed.json())["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+            rejected = await client.post("/astrophoto/v1/diagnostics/notifications", headers=BROWSER,
+                                         json={**report, "kind": "fatal"})
+            assert rejected.status == 422
+
+            runtime.runlog.flush()
+            notifications = await client.post("/astrophoto/v1/diagnostics/search", headers=BROWSER,
+                                              json={"scope": "notifications"})
+            assert notifications.status == 200, await notifications.text()
+            items = (await notifications.json())["items"]
+            assert [item["event_id"] for item in items] == [event_id]
+            assert items[0]["event_name"] == "notification.presented"
+            assert items[0]["outcome"] == "succeeded"
+            assert items[0]["ids"]["operation_id"] == operation_id
+
+            failures = await client.post("/astrophoto/v1/diagnostics/search", headers=BROWSER, json={})
+            assert all(item["event_name"] != "notification.presented" for item in (await failures.json())["items"])
+
+            detail = await client.post("/astrophoto/v1/diagnostics/get", headers=BROWSER,
+                                       json={"kind": "operation_id", "id": operation_id})
+            assert detail.status == 200, await detail.text()
+            events = (await detail.json())["events"]
+            assert [event["event_name"] for event in events] == ["notification.presented"]
+
+    asyncio.run(exercise())
+    runtime.runlog.close()
+
+
+def test_notification_replay_after_outage_keeps_time_and_is_fenced_after_reset(tmp_path):
+    runtime = _runtime(tmp_path / "initial")
+    log = runtime.runlog
+    occurred = datetime.now(UTC) - timedelta(minutes=10)
+    report = {
+        "event_id": str(uuid4()), "generation": log.notification_generation(),
+        "kind": "error", "area": "nodes", "occurred_at": occurred.isoformat(),
+        "prompt_id": "run-notification-replay", "node_id": "7",
+        "error_code": "SOURCE_NOT_FOUND", "stage": "resolve_selection", "reason_code": "selected_files_missing",
+    }
+    path = "/astrophoto/v1/diagnostics/notifications"
+
+    def attach(root):
+        log.attach(root)
+        deadline = monotonic() + 10
+        while not log.capabilities()["available"] and monotonic() < deadline:
+            sleep(0.02)
+        assert log.capabilities()["available"]
+
+    async def exercise():
+        async with _client(runtime) as client:
+            log.detach()
+            failed = await client.post(path, headers=BROWSER, json=report)
+            assert failed.status == 503, await failed.text()
+            attach(tmp_path / "initial")
+            assert log.notification_generation() == report["generation"]
+            for status in ("accepted", "duplicate"):
+                response = await client.post(path, headers=BROWSER, json=report)
+                assert response.status == 202, await response.text()
+                assert (await response.json())["status"] == status
+            log.flush()
+            detail = await client.post("/astrophoto/v1/diagnostics/get", headers=BROWSER,
+                                       json={"kind": "event_id", "id": report["event_id"]})
+            event, = (await detail.json())["events"]
+            assert event["occurred_at_ms"] == int(occurred.timestamp() * 1000)
+            log.detach()
+            attach(_root(tmp_path / "replacement"))
+            stale = await client.post(path, headers=BROWSER, json=report)
+            assert stale.status == 409, await stale.text()
+            assert (await stale.json())["error"]["reason_code"] == "store_changed"
+            view = await client.post("/astrophoto/v1/diagnostics/search", headers=BROWSER,
+                                     json={"scope": "notifications"})
+            assert not (await view.json())["items"]
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        log.close()
 
 
 def test_browser_report_returns_unavailable_if_queue_cannot_accept(tmp_path, monkeypatch):
@@ -197,7 +303,7 @@ def test_conflicting_concurrent_browser_reports_cannot_both_be_accepted(tmp_path
         runtime.runlog.close()
 
 
-def test_export_requires_matching_raw_flags_and_returns_a_manifest(tmp_path):
+def test_export_includes_raw_output_and_returns_a_manifest(tmp_path):
     runtime = _runtime(tmp_path)
     from astrophoto.system.log_events import Attachment
 
@@ -206,24 +312,16 @@ def test_export_requires_matching_raw_flags_and_returns_a_manifest(tmp_path):
 
     async def exercise():
         async with _client(runtime) as client:
-            unpaired = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER,
-                                         json={**request, "include_raw_output": True})
-            assert unpaired.status == 422
-            plain = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER, json=request)
-            assert plain.status == 200, await plain.text()
-            with zipfile.ZipFile(io.BytesIO(await plain.read())) as archive:
+            response = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER, json=request)
+            assert response.status == 200, await response.text()
+            with zipfile.ZipFile(io.BytesIO(await response.read())) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
-                assert manifest["raw_output_included"] is False
+                assert manifest["raw_output_included"] is True
                 assert manifest["event_count"] == 1
-                assert not [name for name in archive.namelist() if name.startswith("attachments/")]
                 assert "C:/Users/Alice" not in archive.read("events.json").decode()
-            raw = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER,
-                                    json={**request, "include_raw_output": True, "raw_acknowledged": True})
-            with zipfile.ZipFile(io.BytesIO(await raw.read())) as archive:
                 name = f"attachments/{event_id}.siril-output.txt"
                 assert archive.read(name) == b"raw C:/Users/Alice/a.fit\n"
-            empty = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER,
-                                      json={"since": (datetime.now(UTC) - timedelta(days=2)).isoformat()})
+            empty = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER, json={})
             assert empty.status == 422
 
     asyncio.run(exercise())
@@ -268,7 +366,10 @@ def test_search_and_event_detail_continue_from_a_fixed_first_page(tmp_path):
             assert response.status == 200, await response.text()
             with zipfile.ZipFile(io.BytesIO(await response.read())) as archive:
                 exported = json.loads(archive.read("events.json"))
-                assert [item["event_id"] for item in exported] == [root_event, *related, late]
+                assert {item["event_id"] for item in exported if item["scope"] == "related"} == {
+                    root_event, *related, other, late,
+                }
+                assert any(item["scope"] == "time_context" for item in exported)
 
     try:
         asyncio.run(exercise())
@@ -276,22 +377,68 @@ def test_search_and_event_detail_continue_from_a_fixed_first_page(tmp_path):
         runtime.runlog.close()
 
 
-def test_window_export_rejects_instead_of_silently_truncating(tmp_path, monkeypatch):
+def test_export_collects_all_events_without_the_old_limit(tmp_path):
     runtime = _runtime(tmp_path)
-    monkeypatch.setattr(diagnostics, "EXPORT_EVENTS", 2)
-    for _ in range(3):
-        _fail(runtime)
+    events = [_fail(runtime) for _ in range(55)]
 
     async def exercise():
         async with _client(runtime) as client:
-            response = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER, json={})
-            assert response.status == 413, await response.text()
-            assert (await response.json())["error"]["code"] == "DIAGNOSTICS_TOO_LARGE"
+            response = await client.post("/astrophoto/v1/diagnostics/export", headers=BROWSER,
+                                         json={"selector": {"kind": "prompt_id", "id": "prompt-1"}})
+            assert response.status == 200, await response.text()
+            with zipfile.ZipFile(io.BytesIO(await response.read())) as archive:
+                assert {event["event_id"] for event in json.loads(archive.read("events.json"))} == set(events)
 
     try:
         asyncio.run(exercise())
     finally:
         runtime.runlog.close()
+
+
+def test_export_includes_full_run_task_and_distinguishes_time_context(tmp_path):
+    from astrophoto.system.log_events import Correlation, EventFields, build_event
+
+    runtime = _runtime(tmp_path)
+    writer = runtime.runlog
+    now = datetime.now(UTC)
+    failed_at = now - timedelta(minutes=1)
+    operation = str(uuid4())
+
+    def add(prompt, node, when, operation_id=None):
+        event = build_event(
+            'node.execute', Correlation(writer.runtime_id, prompt_id=prompt, node_id=node, operation_id=operation_id),
+            EventFields(outcome='failed', stage='copy', reason_code='file_copy_failed', error_code='FILE_COPY_FAILED',
+                        failure_role='primary', source='host.node', node_type='AstroPhotoCollectResult'),
+            phase='finished', occurred_at_ms=int(when.timestamp() * 1000))
+        assert writer._enqueue(event)
+        return event.event_id
+
+    early = add('same-run', '1', now - timedelta(minutes=30))
+    failure = add('same-run', '2', failed_at, operation)
+    task = add('same-run', '3', failed_at, operation)
+    context = add('other-run', '7', now - timedelta(minutes=2))
+    outside = add('other-run', '8', now - timedelta(minutes=30))
+    writer.flush()
+
+    async def exercise():
+        async with _client(runtime) as client:
+            response = await client.post('/astrophoto/v1/diagnostics/export', headers=BROWSER,
+                                         json={'selector': {'kind': 'prompt_id', 'id': 'same-run', 'node_id': '2',
+                                                            'occurred_at': failed_at.isoformat()}})
+            assert response.status == 200, await response.text()
+            with zipfile.ZipFile(io.BytesIO(await response.read())) as archive:
+                events = json.loads(archive.read('events.json'))
+                ids = {event['event_id']: event['scope'] for event in events}
+                assert ids == {early: 'related', failure: 'related', task: 'related', context: 'time_context'}
+                assert outside not in ids
+                manifest = json.loads(archive.read('manifest.json'))
+                assert manifest['event_count'] == 4
+                assert {'code': 'receipt_unavailable', 'id_kind': 'operation_id', 'id': operation} in manifest['evidence_notes']
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        writer.close()
 
 
 def test_export_marks_missing_receipt_even_when_the_business_store_is_open(tmp_path):
@@ -309,6 +456,48 @@ def test_export_marks_missing_receipt_even_when_the_business_store_is_open(tmp_p
                 assert json.loads(archive.read("tasks.json")) == []
                 assert {"code": "receipt_unavailable", "id_kind": "operation_id", "id": operation_id} in (
                     json.loads(archive.read("manifest.json"))["evidence_notes"])
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.runlog.close()
+
+
+def test_export_reports_insufficient_temporary_disk_space(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    event_id = _fail(runtime)
+
+    def disk_full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, 'No space for diagnostic archive')
+
+    monkeypatch.setattr(diagnostics.tempfile, 'TemporaryFile', disk_full)
+
+    async def exercise():
+        async with _client(runtime) as client:
+            response = await client.post('/astrophoto/v1/diagnostics/export', headers=BROWSER,
+                                         json={'selector': {'kind': 'event_id', 'id': event_id}})
+            assert response.status == 507
+            assert (await response.json())['error']['code'] == 'INSUFFICIENT_DISK_SPACE'
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.runlog.close()
+
+
+def test_export_does_not_return_a_partial_archive_when_attachment_disappears(tmp_path, monkeypatch):
+    from astrophoto.system.log_events import Attachment
+
+    runtime = _runtime(tmp_path)
+    event_id = _fail(runtime, attachment=Attachment('siril_output_tail', 'output'))
+    monkeypatch.setattr(runtime.runlog, 'attachment', lambda _event_id: None)
+
+    async def exercise():
+        async with _client(runtime) as client:
+            response = await client.post('/astrophoto/v1/diagnostics/export', headers=BROWSER,
+                                         json={'selector': {'kind': 'event_id', 'id': event_id}})
+            assert response.status == 503
+            assert (await response.json())['error']['details']['stage'] == 'read_attachment'
 
     try:
         asyncio.run(exercise())

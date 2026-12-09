@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .preview.definition import Preview
 
 __all__ = ["Input", "LocalizedText", "NodeDefinition", "Output", "Port", "Preview"]
@@ -103,6 +103,7 @@ class NodeDefinition:
     with_node_context: bool = False
     not_idempotent: bool = False
     receipt_key: str | None = None
+    format_failure: Callable[[Exception], StorageError] | None = None
 
     def __post_init__(self):
         if self.display_name is _DEFAULT_TITLE:
@@ -238,6 +239,12 @@ class NodeDefinition:
                         output = declaration.node_output(declaration.backend(*args, **inputs))
                         output, attrs = _take_event_attrs(output)
                     except BaseException as exc:
+                        if declaration.format_failure is not None and isinstance(exc, Exception):
+                            failure = declaration.format_failure(exc)
+                            outcome = "cancelled" if failure.code == "OPERATION_CANCELLED" else "failed"
+                            _record_failure(failure, runlog, ids, started, outcome=outcome)
+                            raise StorageError(failure.code, f"AstroPhoto/{failure.code}: {failure}"[:200],
+                                               diagnostic=failure.diagnostic) from exc
                         _record_failure(exc, runlog, ids, started)
                         if isinstance(exc, StorageError):
                             message = str(exc)
@@ -272,6 +279,16 @@ class NodeDefinition:
         return DeclaredNode
 
 
+def core_failure_for_host(exc: Exception) -> StorageError:
+    """Copy Core failure evidence into the host error payload."""
+    if isinstance(exc, StorageError):
+        evidence = exc.diagnostic or FailureEvidence("execute_backend", "backend_exception")
+        return StorageError(exc.code, f"[failure:{evidence.stage}/{evidence.reason_code}] {exc}",
+                            details=exc.details, diagnostic=evidence)
+    evidence = FailureEvidence("execute_backend", "backend_exception", {"exception_type": type(exc).__name__})
+    return StorageError("INTERNAL_STORAGE_ERROR", "[failure:execute_backend/backend_exception]", diagnostic=evidence)
+
+
 def _submission_receipt(output, key: str | None) -> str | None:
     """Return the operation id a node's declared receipt key carries, if valid."""
     from uuid import UUID
@@ -303,24 +320,24 @@ def _take_event_attrs(output):
     return rebuilt, attrs
 
 
-def _record_failure(exc: BaseException, runlog, ids: dict, started: float) -> None:
+def _record_failure(exc: BaseException, runlog, ids: dict, started: float, *, outcome="failed") -> None:
     """Record one node failure with the stage and evidence its owner provided."""
     from time import monotonic
 
-    from ..core.errors import FailureEvidence
-
     elapsed = (monotonic() - started) * 1000
+    evidence = getattr(exc, "diagnostic", None)
     if type(exc).__name__ == "InterruptProcessingException":
-        runlog.record("node.execute", "finished", outcome="cancelled", stage="execute_backend",
+        runlog.record("node.execute", "finished", outcome="cancelled",
+                      stage=evidence.stage if isinstance(evidence, FailureEvidence) else "execute_backend",
+                      reason_code=evidence.reason_code if isinstance(evidence, FailureEvidence) else None,
                       duration_ms=elapsed, source="host.node", **ids)
         return
-    evidence = getattr(exc, "diagnostic", None)
     code = exc.code if isinstance(exc, StorageError) else "INTERNAL_STORAGE_ERROR"
     if not isinstance(evidence, FailureEvidence):
         evidence = FailureEvidence("execute_backend", "backend_exception")
     attrs = dict(evidence.observed)
     if not isinstance(exc, StorageError):
         attrs["exception_type"] = type(exc).__name__
-    runlog.record("node.execute", "finished", outcome="failed", stage=evidence.stage,
-                  reason_code=evidence.reason_code, error_code=code, failure_role="primary",
+    runlog.record("node.execute", "finished", outcome=outcome, stage=evidence.stage,
+                  reason_code=evidence.reason_code, error_code=code, failure_role="primary" if outcome == "failed" else None,
                   duration_ms=elapsed, source="host.node", attrs=attrs, **ids)

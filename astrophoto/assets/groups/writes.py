@@ -3,7 +3,7 @@
 from datetime import date
 from pathlib import Path
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.library_models import AssetImportFrame, LibraryRecord
 
 
@@ -15,7 +15,8 @@ def create_group(session, group_id, first_filename, *, name=None):
         session.add(group)
         session.flush()
     elif group.kind != "import_group":
-        raise StorageError("INVALID_LIBRARY_REFERENCE")
+        raise StorageError("INVALID_LIBRARY_REFERENCE",
+                           diagnostic=FailureEvidence("create_calibration_group", "state_conflict"))
     return group
 
 

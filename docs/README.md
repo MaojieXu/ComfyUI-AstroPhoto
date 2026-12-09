@@ -62,7 +62,7 @@
 | 契约治理索引 | 索引；仍有偏差 | [log](../.agents/features/paused/research/2026-12-06_契约治理索引/log.md) |
 | 拍摄组合与设备预设 | 已确认目标、未实现 | [log](../.agents/features/paused/feature/2026-12-06_拍摄组合与设备预设/log.md) |
 | 素材导入与设备表单 | 已确认未实现 | [log](../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) |
-| 全业务错误通知与日志接入 | 活动，待盘点与实施 | [log](../.agents/features/active/feature/2026-12-09_全业务错误通知与日志接入/log.md) |
+| 全业务错误通知与日志接入 | 已归档，部分验收待承接 | [log](../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/log.md) |
 | 错误码与契约一致性 | 活动，由全业务错误通知与日志接入承接 | [log](../.agents/features/active/refactor/2026-12-06_错误码与契约一致性/log.md) |
 | 知识检索 | 候选、待决定 | [log](../.agents/features/paused/feature/2026-12-06_知识检索/log.md) |
 | 用户记忆与个性化 | 方向已确认、未授权实施 | [log](../.agents/features/paused/feature/2026-12-06_用户记忆与个性化/log.md) |

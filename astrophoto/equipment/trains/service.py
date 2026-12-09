@@ -1,6 +1,6 @@
 """Transactional optical train operations."""
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ..rules import invalid, update_result
 from ..snapshots import ROLES, train_members, validate_train_components
 from . import queries, selections, writes
@@ -23,7 +23,7 @@ class OpticalTrainService:
     def create_train(self, body: CreateTrain):
         with self.db.session(transaction="write") as session:
             if queries.name_taken(session, body.name):
-                invalid("name", "duplicate")
+                invalid("name", "duplicate", diagnostic=FailureEvidence("create_train", "duplicate_resource"))
             changes = selections.resolve(session, body.model_dump(exclude_unset=True))
             values = {**{role: [] if role.endswith("_ids") else None for role in ROLES}, **changes}
             validate_train_components(session, values)
@@ -34,15 +34,17 @@ class OpticalTrainService:
         with self.db.session(transaction="write") as session:
             train = queries.require(session, train_id)
             if train.deleted_at_utc:
-                raise StorageError("TRAIN_NOT_FOUND")
+                raise StorageError("TRAIN_NOT_FOUND",
+                                   diagnostic=FailureEvidence("apply_train_change", "state_conflict"))
             if train.archived_at_utc:
-                raise StorageError("TRAIN_ARCHIVED")
+                raise StorageError("TRAIN_ARCHIVED",
+                                   diagnostic=FailureEvidence("apply_train_change", "state_conflict"))
             train_members(session, train)
             changes = selections.resolve(session, body.model_dump(exclude_unset=True))
             previous = {role: getattr(train, role) for role in ROLES}
             validate_train_components(session, {**previous, **changes}, previous)
             if "name" in changes and queries.name_taken(session, body.name, excluding=train.id):
-                invalid("name", "duplicate")
+                invalid("name", "duplicate", diagnostic=FailureEvidence("update_train", "duplicate_resource"))
             writes.patch(session, train, changes)
             return queries.describe(session, train, detail=True)
 
@@ -50,7 +52,8 @@ class OpticalTrainService:
         with self.db.session(transaction="write") as session:
             train = queries.require(session, train_id)
             if train.deleted_at_utc:
-                raise StorageError("TRAIN_NOT_FOUND")
+                raise StorageError("TRAIN_NOT_FOUND",
+                                   diagnostic=FailureEvidence("delete_train", "state_conflict"))
             from .. import impact
             impact.verify(impact.train(session, train), token)
             writes.remove(session, train)
@@ -59,7 +62,8 @@ class OpticalTrainService:
         with self.db.session(transaction="write") as session:
             train = queries.require(session, train_id)
             if train.deleted_at_utc:
-                raise StorageError("TRAIN_NOT_FOUND")
+                raise StorageError("TRAIN_NOT_FOUND",
+                                   diagnostic=FailureEvidence("apply_train_change", "state_conflict"))
             writes.set_archived(session, train, archived)
             return queries.describe(session, train, detail=True)
 
@@ -72,7 +76,8 @@ class OpticalTrainService:
     def _by_name(session, name, include_archived):
         train = queries.by_name(session, name)
         if train is None or (train.archived_at_utc and not include_archived):
-            raise StorageError("TRAIN_NOT_FOUND")
+            raise StorageError("TRAIN_NOT_FOUND",
+                               diagnostic=FailureEvidence("resolve_train_name", "lookup_missing"))
         return train
 
     def resolve_name(self, name, include_archived=False):
@@ -87,7 +92,7 @@ class OpticalTrainService:
             previous = {role: getattr(train, role) for role in ROLES}
             validate_train_components(session, {**previous, **changes}, previous)
             if "name" in changes and queries.name_taken(session, body.name, excluding=train.id):
-                invalid("name", "duplicate")
+                invalid("name", "duplicate", diagnostic=FailureEvidence("update_train", "duplicate_resource"))
             writes.patch(session, train, changes)
             after = queries.describe(session, train, detail=True)
             def visible(item):

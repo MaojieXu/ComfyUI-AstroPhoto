@@ -12,12 +12,13 @@ def create(session, body: CreateDevice):
 
 
 def patch(session, device, body: PatchDevice):
-    revise_record(session, device, "EQUIPMENT_VERSION_CONFLICT", **body.model_dump(exclude_unset=True))
+    revise_record(session, device, "EQUIPMENT_VERSION_CONFLICT", "apply_device_change",
+                  **body.model_dump(exclude_unset=True))
 
 
 def set_archived(session, device, archived):
     archived_at = (device.archived_at_utc or now()) if archived else None
-    revise_record(session, device, "EQUIPMENT_VERSION_CONFLICT", archived_at_utc=archived_at)
+    revise_record(session, device, "EQUIPMENT_VERSION_CONFLICT", "apply_device_change", archived_at_utc=archived_at)
 
 
 def remove(session, device):

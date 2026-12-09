@@ -95,7 +95,7 @@ async function post(path: string, body: unknown, signal?: AbortSignal): Promise<
 }
 
 export async function fetchDiagnostics(body: Record<string, unknown>, signal?: AbortSignal): Promise<DiagnosticsArchive> {
-  const { blob, headers } = await requestBinary('/astrophoto/v1/diagnostics/export', 'POST', body, signal, 30000);
+  const { blob, headers } = await requestBinary('/astrophoto/v1/diagnostics/export', 'POST', body, signal, null);
   const contentType = headers.get('content-type')?.split(';')[0];
   if (contentType !== 'application/zip') throw new ApiError('schema');
   const match = /filename="?([^";]+)"?/i.exec(headers.get('content-disposition') || '');

@@ -66,7 +66,8 @@ export function useStorageLifecycle() {
   let visible = document.visibilityState !== 'hidden';
   let suspended = false;
 
-  function notifyFailure(title: string, reason: string, lines: string[], signature: string, recovery = false) {
+  function notifyFailure(title: string, reason: string, lines: string[], signature: string, recovery = false,
+                         code?: string) {
     if (signature === notifiedFailure) return;
     if (failureToast !== undefined) dismissNotification(failureToast);
     const direct = recovery && !lifecycle.value?.reset?.pending && !canRecoverDatabase.value &&
@@ -75,7 +76,7 @@ export function useStorageLifecycle() {
     failureToast = notifyHost('error', title, {
       description: reason, duration: Infinity,
       action: { label: t(label), onClick: direct ? () => currentRecovery?.(false, lines) : openDetails },
-    });
+    }, { area: 'storage', key: signature, errorCode: code });
     notifiedFailure = signature;
 
     function openDetails() {
@@ -93,7 +94,8 @@ export function useStorageLifecycle() {
         label: t('storageLifecycle.reselectBackup'), run: () => { close?.(); currentRecovery?.(true, detailLines); },
       } : undefined, canRecoverDatabase.value ? {
         label: t('storageLifecycle.selectDatabase'), run: () => { close?.(); void selectDatabase(); },
-      } : undefined);
+      } : undefined, { label: t('diagnostics.copyEvidence'), copied: t('diagnostics.copyEvidenceDone'),
+        failed: t('diagnostics.copyEvidenceFailed') });
     }
   }
 
@@ -115,7 +117,7 @@ export function useStorageLifecycle() {
     if (lifecycle.value) syncNotifications(lifecycle.value);
     // A failed refresh has no state to rebuild from; keep its resident notice in the new language.
     if (pollFailure) notifyFailure(t(pollFailure.titleKey), errorText(pollFailure.code),
-      [errorText(pollFailure.code), pollFailure.code], 'poll');
+      [errorText(pollFailure.code), pollFailure.code], 'poll', false, pollFailure.code);
   }
 
   watch(locale, refreshNotifications);
@@ -156,7 +158,7 @@ export function useStorageLifecycle() {
       // diagnostic ids change on every retry and must not create a second notification.
       notifyFailure(title, reason, lines, JSON.stringify([resetFailed, error?.code, reason, error?.details?.path,
         reset?.backup_path, reset?.backup_available, reset?.backup_reselect,
-        error?.details?.database_recovery_available]), true);
+        error?.details?.database_recovery_available]), true, error?.code);
     } else if (state.lifecycle_status === 'ready') {
       clearFailure();
     }
@@ -223,7 +225,7 @@ export function useStorageLifecycle() {
       const titleKey = lifecycle.value ? 'storageLifecycle.stale' : 'storageLifecycle.error';
       const code = displayError(error).code;
       pollFailure = { titleKey, code };
-      notifyFailure(t(titleKey), errorText(code), [errorText(code), code], 'poll');
+      notifyFailure(t(titleKey), errorText(code), [errorText(code), code], 'poll', false, code);
       schedule(undefined);
     }
   }
@@ -234,7 +236,7 @@ export function useStorageLifecycle() {
       await poll();
     } catch (error) {
       const code = displayError(error).code;
-      notifyFailure(t('storageLifecycle.noticeError'), errorText(code), [code], 'notice:' + code);
+      notifyFailure(t('storageLifecycle.noticeError'), errorText(code), [code], 'notice:' + code, false, code);
     }
   }
 
@@ -263,7 +265,7 @@ export function useStorageLifecycle() {
       notifyFailure(t('storageLifecycle.databaseRecoveryFailed'), reason,
         [reason, problem.code, problem.message && problem.message !== problem.code ? problem.message : null]
           .filter((line): line is string => typeof line === 'string' && Boolean(line)),
-        'database-recovery:' + problem.code, true);
+        'database-recovery:' + problem.code, true, problem.code);
     } finally {
       recoveryBusy.value = false;
     }
@@ -279,7 +281,7 @@ export function useStorageLifecycle() {
       return undefined;
     } catch (error) {
       const code = displayError(error).code;
-      notifyFailure(t('storageLifecycle.resetSteps.failed'), errorText(code), [code], 'reset-request:' + code, true);
+      notifyFailure(t('storageLifecycle.resetSteps.failed'), errorText(code), [code], 'reset-request:' + code, true, code);
       return code;
     } finally {
       recoveryBusy.value = false;

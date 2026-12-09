@@ -767,6 +767,24 @@
       },
       {
         "auth": "diagnostics_write",
+        "handler": "notification_handler",
+        "json_limit": 4096,
+        "method": "POST",
+        "path": "/diagnostics/notifications",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.NotificationReport"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.NotificationReportResponse"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 202
+      },
+      {
+        "auth": "diagnostics_write",
         "handler": "export_handler",
         "json_limit": 8192,
         "method": "POST",
@@ -4230,6 +4248,46 @@
             ],
             "default": null,
             "title": "Error"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Event Id"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason Code"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
           }
         },
         "title": "BatchBindingItem",
@@ -9372,6 +9430,22 @@
             "minLength": 1,
             "title": "Code",
             "type": "string"
+          },
+          "event_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
           }
         },
         "required": [
@@ -9439,54 +9513,13 @@
       "ExportRequest": {
         "additionalProperties": false,
         "properties": {
-          "include_raw_output": {
-            "default": false,
-            "title": "Include Raw Output",
-            "type": "boolean"
-          },
-          "raw_acknowledged": {
-            "default": false,
-            "title": "Raw Acknowledged",
-            "type": "boolean"
-          },
           "selector": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/ExportSelector"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "since": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Since"
-          },
-          "until": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Until"
+            "$ref": "#/http_schemas/$defs/ExportSelector"
           }
         },
+        "required": [
+          "selector"
+        ],
         "title": "ExportRequest",
         "type": "object"
       },
@@ -11187,6 +11220,22 @@
             "exclusiveMinimum": 0,
             "title": "Entry",
             "type": "integer"
+          },
+          "event_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
           }
         },
         "required": [
@@ -11673,10 +11722,36 @@
             ],
             "default": null,
             "title": "Details"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Event Id"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
           }
         },
         "required": [
-          "code"
+          "code",
+          "stage",
+          "reason_code"
         ],
         "title": "ItemError",
         "type": "object"
@@ -13314,6 +13389,208 @@
           "notice_ids"
         ],
         "title": "NoticeAcknowledgement",
+        "type": "object"
+      },
+      "NotificationReport": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "enum": [
+              "app",
+              "assets",
+              "diagnostics",
+              "equipment",
+              "mcp",
+              "nodes",
+              "projects",
+              "sidebar",
+              "storage",
+              "tasks"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "event_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "generation": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Generation",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "error",
+              "info",
+              "success",
+              "warning"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Id"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Occurred At"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Operation Id"
+          },
+          "prompt_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Prompt Id"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_.]{1,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason Code"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_.]{1,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          }
+        },
+        "required": [
+          "event_id",
+          "generation",
+          "kind",
+          "area"
+        ],
+        "title": "NotificationReport",
+        "type": "object"
+      },
+      "NotificationReportResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "duplicate"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "event_id"
+        ],
+        "title": "NotificationReportResponse",
         "type": "object"
       },
       "OperationId": {
@@ -15617,6 +15894,15 @@
             "title": "Limit",
             "type": "integer"
           },
+          "scope": {
+            "default": "failures",
+            "enum": [
+              "failures",
+              "notifications"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
           "since": {
             "anyOf": [
               {
@@ -16334,6 +16620,29 @@
             },
             "title": "Notices",
             "type": "array"
+          },
+          "notification_alias": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notification Alias"
+          },
+          "notification_generation": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Notification Generation",
+            "type": "string"
           },
           "reason": {
             "anyOf": [
@@ -17680,6 +17989,38 @@
           },
           "extension": {
             "$ref": "#/http_schemas/$defs/ExtensionIdentity"
+          },
+          "notification_alias": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Notification Alias"
+          },
+          "notification_generation": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Notification Generation"
           },
           "runtime": {
             "$ref": "#/http_schemas/$defs/Registration"
@@ -19308,6 +19649,14 @@
             "default": null,
             "title": "Details"
           },
+          "event_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Event Id",
+            "type": "string"
+          },
           "master_ids": {
             "items": {
               "format": "uuid",
@@ -19318,6 +19667,14 @@
             },
             "title": "Master Ids",
             "type": "array"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
           }
         },
         "required": [
@@ -19335,6 +19692,14 @@
             "title": "Code",
             "type": "string"
           },
+          "event_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Event Id",
+            "type": "string"
+          },
           "master_ids": {
             "items": {
               "format": "uuid",
@@ -19345,6 +19710,14 @@
             },
             "title": "Master Ids",
             "type": "array"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
           }
         },
         "required": [
@@ -19835,6 +20208,9 @@
       "serialization.astrophoto.system.schemas.GetResponse": {
         "$ref": "#/http_schemas/$defs/GetResponse"
       },
+      "serialization.astrophoto.system.schemas.NotificationReportResponse": {
+        "$ref": "#/http_schemas/$defs/NotificationReportResponse"
+      },
       "serialization.astrophoto.system.schemas.SearchResponse": {
         "$ref": "#/http_schemas/$defs/SearchResponse"
       },
@@ -20134,6 +20510,9 @@
       },
       "validation.astrophoto.system.schemas.GetRequest": {
         "$ref": "#/http_schemas/$defs/GetRequest"
+      },
+      "validation.astrophoto.system.schemas.NotificationReport": {
+        "$ref": "#/http_schemas/$defs/NotificationReport"
       },
       "validation.astrophoto.system.schemas.SearchRequest": {
         "$ref": "#/http_schemas/$defs/SearchRequest"

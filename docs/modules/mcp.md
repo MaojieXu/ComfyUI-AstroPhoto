@@ -34,7 +34,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 诊断与验证边界
 
-统一诊断首版待实施。内置服务由宿主注入事件回调，共用其诊断 SQLite。独立装配 `create_server(..., event_sink=None)` 时无诊断写入端。诊断读取经已绑定宿主的 HTTP 契约，关联使用实际工具、请求和任务编号。 [统一诊断 Feature](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md)
+统一诊断首版已实施。内置服务由宿主注入事件回调，共用其诊断 SQLite。工具回执的 `state`、`status` 与逐项状态决定事件终态，部分完成、失败、拒绝和取消不再记成成功。`diagnostics_search` 的 `scope` 可在主故障（`failures`）与实际呈现的通知（`notifications`）之间切换；通知事件携带运行编号，按 `operation_id` 或 `prompt_id` 的详情会同时返回附属通知。独立装配 `create_server(..., event_sink=None)` 时无诊断写入端。诊断读取经已绑定宿主的 HTTP 契约，关联使用实际工具、请求和任务编号。 [统一诊断 Feature](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md)
 
 若 MCP 不可用，检查 Extension、宿主直连配置、依赖及固定端口，再使用现有重试接口。面板的面向用户故障指引尚未验收。
 

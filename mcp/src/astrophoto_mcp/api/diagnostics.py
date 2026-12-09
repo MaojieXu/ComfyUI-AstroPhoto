@@ -11,6 +11,7 @@ Source = Literal[
     "host", "host.lifecycle", "host.api", "host.storage", "host.node", "host.siril", "host.preview",
     "mcp.server", "mcp.tool", "mcp.http", "frontend", "diagnostics",
 ]
+Scope = Literal["failures", "notifications"]
 Kind = Literal[
     "event_id", "trace_id", "prompt_id", "operation_id", "request_id", "mcp_call_id", "preview_id",
     "siril_run_id", "siril_result_id",
@@ -22,6 +23,7 @@ class SearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     since: str | None = None
     until: str | None = None
+    scope: Scope = "failures"
     source: Source | None = None
     error_code: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,63}$")
     limit: StrictInt = Field(default=20, ge=1, le=50)

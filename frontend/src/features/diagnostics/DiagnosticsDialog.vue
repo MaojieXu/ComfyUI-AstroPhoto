@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
 import Dialog from '@comfyorg/design-system/dialog/Dialog';
 import DialogContent from '@comfyorg/design-system/dialog/DialogContent';
 import DialogDescription from '@comfyorg/design-system/dialog/DialogDescription';
@@ -15,22 +14,18 @@ import {
   type DiagnosticDetail, type DiagnosticSelector,
 } from '../../api/diagnostics';
 import { displayError } from '../../api/client';
-import { confirmAction } from '../../host/dialog';
 import { errorText } from '../../i18n/errorText';
 import './diagnostics.css';
 
 const props = withDefaults(defineProps<{
   open: boolean;
   selector?: DiagnosticSelector | null;
-  since?: string;
-  until?: string;
   title?: string;
-}>(), { selector: null, since: '', until: '', title: '' });
+}>(), { selector: null, title: '' });
 const emit = defineEmits<{ 'update:open': [value: boolean] }>();
 const { t, locale } = useI18n();
 const id = useId();
 const detail = ref<DiagnosticDetail | null>(null);
-const raw = ref(false);
 const busy = ref(false);
 const problem = ref<ReturnType<typeof displayError> | null>(null);
 const queryProblem = ref<string>('');
@@ -50,7 +45,6 @@ const eventLines = computed(() => (detail.value?.events ?? []).slice(0, 8).map(e
 const noteText = computed(() => (detail.value?.evidence_notes ?? []).map(note => note.code));
 
 function reset() {
-  raw.value = false;
   problem.value = null;
   queryProblem.value = '';
   downloaded.value = false;
@@ -77,21 +71,11 @@ async function load() {
 
 async function run() {
   if (busy.value || !props.selector) return;
-  if (raw.value) {
-    const confirmed = await confirmAction(t('diagnostics.rawConfirmTitle'), t('diagnostics.rawConfirmMessage'));
-    if (!confirmed) return;
-  }
   busy.value = true;
   problem.value = null;
   downloaded.value = false;
   try {
-    const body: Record<string, unknown> = {
-      selector: props.selector,
-      include_raw_output: raw.value,
-      raw_acknowledged: raw.value,
-    };
-    if (props.since) body.since = props.since;
-    if (props.until) body.until = props.until;
+    const body: Record<string, unknown> = { selector: props.selector };
     const archive = await fetchDiagnostics(body);
     saveArchive(archive);
     downloaded.value = true;
@@ -129,17 +113,13 @@ onBeforeUnmount(() => controller?.abort());
                 <span>{{ line.text }}</span>
               </li>
             </ul>
-            <label class="ap-diagnostics-raw">
-              <Checkbox v-model="raw" />
-              <span>{{ t('diagnostics.raw') }}</span>
-            </label>
-            <p v-if="raw" class="ap-diagnostics-warning" role="warning">{{ t('diagnostics.rawWarning') }}</p>
+            <p class="ap-diagnostics-warning">{{ t('diagnostics.rawWarning') }}</p>
             <p v-if="problem" class="ap-task-error" role="alert">{{ errorText(t, problem) }}</p>
             <p v-if="downloaded" class="ap-diagnostics-ok" role="status">{{ t('diagnostics.downloaded') }}</p>
             <div class="ap-diagnostics-actions">
               <Button type="button" variant="textonly" size="md" @click="close">{{ t('diagnostics.cancel') }}</Button>
               <Button type="button" variant="primary" size="md" :disabled="busy || !selector" @click="run">
-                {{ t(raw ? 'diagnostics.exportRaw' : 'diagnostics.export') }}
+                {{ t('diagnostics.export') }}
               </Button>
             </div>
           </div>

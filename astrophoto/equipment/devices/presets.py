@@ -3,6 +3,7 @@
 from sqlalchemy import select
 
 from ...assets.catalog.rules import CAPTURE_PROPERTY_NAMES
+from ...core.errors import FailureEvidence
 from ...database.equipment_models import CameraPreset
 from ..rules import invalid
 from . import queries, writes
@@ -46,5 +47,5 @@ def remove(session, camera_id, preset_id):
     require_camera(session, camera_id)
     preset = session.get(CameraPreset, preset_id)
     if preset is None or preset.camera_id != camera_id:
-        invalid("preset_id", "missing_preset")
+        invalid("preset_id", "missing_preset", diagnostic=FailureEvidence("delete_preset", "lookup_missing"))
     writes.remove_preset(session, preset)

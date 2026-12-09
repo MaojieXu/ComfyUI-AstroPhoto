@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 import pytest
 from aiohttp import web
@@ -268,6 +269,36 @@ def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
             replacement = await client.post(TRAINS, headers=write, json={"name": "Updated group"})
             assert replacement.status == 201, await replacement.text()
 
+
+    asyncio.run(exercise())
+
+
+def test_equipment_errors_state_the_stage_and_reason_that_observed_them(tmp_path):
+    async def exercise():
+        async with equipment_client(tmp_path) as (client, runtime):
+            runtime.trusted_local = True
+            write = {"X-AstroPhoto-Agent": "1"}
+            attrs = {"equipment_type": "camera", "name": "Evidence camera", "product_name": "Camera"}
+            created = await client.post(EQUIPMENT, headers=write, json=attrs)
+            assert created.status == 201, await created.text()
+            device = await created.json()
+            missing = await client.get(f"{EQUIPMENT}/{uuid4()}", headers=write)
+            error = (await missing.json())["error"]
+            assert missing.status == 404
+            assert (error["stage"], error["reason_code"]) == ("resolve_device", "lookup_missing")
+            duplicate = await client.post(EQUIPMENT, headers=write, json=attrs)
+            error = (await duplicate.json())["error"]
+            assert duplicate.status == 422
+            assert error["details"]["fields"] == {"name": "duplicate"}
+            assert (error["stage"], error["reason_code"]) == ("create_equipment", "duplicate_resource")
+            unknown_name = await client.post(f"{EQUIPMENT}/resolve", headers=write,
+                                             json={"name": "Absent camera"})
+            error = (await unknown_name.json())["error"]
+            assert unknown_name.status == 404
+            assert (error["stage"], error["reason_code"]) == ("resolve_device_name", "lookup_missing")
+            assert (await client.delete(f"{EQUIPMENT}/{device['id']}", headers=write,
+                                        json={"token": (await (await client.get(
+                                            f"{EQUIPMENT}/{device['id']}/deletion-impact", headers=write)).json())["token"]})).status == 204
 
     asyncio.run(exercise())
 

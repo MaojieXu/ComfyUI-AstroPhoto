@@ -4,7 +4,7 @@ import asyncio
 from time import monotonic
 
 from ...api.contract import Empty, IdPath, RouteSpec
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from .schemas import FileReceipt, JobResponse, PreviewRequest, PreviewResponse, StartRequest, UploadPath, UploadQuery
 
 BODY_IDLE_TIMEOUT = 60
@@ -39,14 +39,16 @@ async def put_file(service, call, request):
             remaining = deadline - monotonic()
             if remaining <= 0:
                 future.cancel()
-                raise StorageError("SOURCE_UNREADABLE")
+                raise StorageError("SOURCE_UNREADABLE",
+                                   diagnostic=FailureEvidence("receive_import_file", "source_unreadable"))
             try:
                 return future.result(timeout=min(1, remaining))
             except TimeoutError:
                 if future.done():
                     return future.result()
         future.cancel()
-        raise StorageError("STORAGE_BUSY" if service.closing.is_set() else "OPERATION_CANCELLED")
+        raise StorageError("STORAGE_BUSY" if service.closing.is_set() else "OPERATION_CANCELLED",
+                           diagnostic=FailureEvidence("receive_import_file", "state_conflict"))
 
     return await asyncio.to_thread(service.direct_imports.put, call.path.id, entry_id,
                                    request.content_length, read, call.query.workspace_id)

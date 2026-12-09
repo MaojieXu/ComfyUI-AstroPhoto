@@ -7,8 +7,9 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from ...api.contract import RouteSpec
+from ...api.dispatch import note_native_response_failure
 from ...api.security import authorize_library
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...host.queue import HostQueue, native_origin
 from ..canvas.schemas import valid_id
 from .schemas import StatusQuery
@@ -28,19 +29,21 @@ ERROR_STATUSES = {
 }
 
 
-def _error(code, message=None):
+def _error(request: web.Request, code: str, evidence: FailureEvidence, message: str | None = None):
+    note_native_response_failure(request, StorageError(code, diagnostic=evidence))
     body = {"error": {"code": code, "message": message or code}}
     return web.json_response(body, status=ERROR_STATUSES.get(code, 500), headers={"Cache-Control": "no-store"})
 
 
 async def _handle(request, *, runtime, service, action):
     if not authorize_library(request, runtime):
-        return _error("UNAUTHORIZED_LIBRARY_OPERATION")
+        return _error(request, "UNAUTHORIZED_LIBRARY_OPERATION", FailureEvidence("authorize_workflow", "authorize"))
     storage = runtime.storage
     instance_id = storage.workspaces.instance_id if storage is not None else None
     identity = request.headers.get("X-AstroPhoto-Instance-ID")
     if identity is not None and identity != instance_id:
-        return _error("TARGET_INSTANCE_MISMATCH")
+        return _error(request, "TARGET_INSTANCE_MISMATCH",
+                      FailureEvidence("bind_workflow_storage", "runtime_binding_rejected"))
     try:
         if action == "status":
             if len(request.query) != len(set(request.query)):
@@ -62,10 +65,23 @@ async def _handle(request, *, runtime, service, action):
         finally:
             await host.close()
     except StorageError as exc:
+        fallback = {
+            "INVALID_REQUEST": ("validate_workflow_request", "validate_input"),
+            "WORKFLOW_REQUEST_UNKNOWN": ("resolve_workflow_job", "lookup_missing"),
+            "ARTIFACT_NOT_FOUND": ("resolve_workflow_artifact", "lookup_missing"),
+            "INVALID_RESPONSE": ("decode_workflow_response", "response_contract_invalid"),
+            "STORAGE_NOT_OPEN": ("resolve_workflow_artifact", "storage_not_open"),
+            "HOST_JOB_UNAVAILABLE": ("read_host_job", "host_job_interface_unavailable"),
+            "JOB_CANCEL_UNAVAILABLE": ("cancel_host_job", "host_job_interface_unavailable"),
+        }
+        stage, reason = fallback.get(exc.code, (f"workflow_{action}", "handler_exception"))
+        evidence = exc.diagnostic or FailureEvidence(stage, reason)
         if exc.code not in ERROR_STATUSES:
             logger.exception("Workflow execution request failed")
-            return _error("INTERNAL_STORAGE_ERROR")
-        return _error(exc.code, str(exc))
+            note_native_response_failure(request, StorageError(exc.code, diagnostic=evidence))
+            return web.json_response({"error": {"code": "INTERNAL_STORAGE_ERROR", "message": "INTERNAL_STORAGE_ERROR"}},
+                                     status=500, headers={"Cache-Control": "no-store"})
+        return _error(request, exc.code, evidence, str(exc))
     return web.json_response(body, headers={"Cache-Control": "no-store"})
 
 

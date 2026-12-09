@@ -1,6 +1,6 @@
 """Resolve a file source into a path for downstream nodes."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, resolve_file
+from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, core_failure_for_host, resolve_file
 
 
 def _source_kind(source):
@@ -31,5 +31,5 @@ FILE_SOURCE = NodeDefinition(
     preview=Preview.files("source", port="file_path", cache_input="source",
                           inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch"),
                       parameters=("stretch_mode", "linked", "factor"))),
-    backend=_execute, with_node_context=True,
+    backend=_execute, with_node_context=True, format_failure=core_failure_for_host,
 )

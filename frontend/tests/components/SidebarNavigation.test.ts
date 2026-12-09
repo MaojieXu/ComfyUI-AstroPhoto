@@ -351,7 +351,8 @@ test('one Vue sidebar starts on Assets, loads its library, follows host locale a
   expect(app.api.fetchApi).toHaveBeenCalled();
   expect(app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => !path.startsWith('/astrophoto/v1/library/') &&
     path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' &&
-    path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage')).toEqual(['/astrophoto/v1/previews/settings']);
+    path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage' &&
+    path !== '/astrophoto/v1/diagnostics/notifications')).toEqual(['/astrophoto/v1/previews/settings']);
   expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(false);
 
   tab(a, 'assets').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
@@ -398,7 +399,8 @@ test('loads the catalog when visited and preserves the search across sidebar tab
   expect(input.value).toBe('Infrared');
   expect(container.querySelectorAll('.ap-node-drag')).toHaveLength(1);
   expect(app.api.fetchApi.mock.calls.filter(([path]) => !path.startsWith('/astrophoto/v1/library/') &&
-    path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage').map(([path]) => path)).toEqual(['/object_info', '/astrophoto/v1/previews/settings']);
+    path !== statusPath && path !== lifecyclePath && path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/storage/operations' && path !== '/astrophoto/v1/storage' &&
+    path !== '/astrophoto/v1/diagnostics/notifications').map(([path]) => path)).toEqual(['/object_info', '/astrophoto/v1/previews/settings']);
 });
 
 test('IME defers debounced search, clear focuses the input and unmount cancels pending updates', async () => {

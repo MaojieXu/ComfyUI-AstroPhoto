@@ -8,7 +8,7 @@ from pydantic import Field, StrictBool, field_validator
 
 from ...api.contract import Empty, InputModel, OutputModel, RouteSpec
 from ...assets.fits import inspect_fits
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ..execution.inputs import resolve_file
 from . import file_chain, settings
 from .display import DisplayRequest, render_source
@@ -110,7 +110,8 @@ def display_fits_preview(storage, call, *, previews=None):
         if port is None and preview and preview.mode == "input":
             port = preview.port
         if port is None:
-            raise StorageError("PREVIEW_NOT_FOUND")
+            raise StorageError("PREVIEW_NOT_FOUND",
+                               diagnostic=FailureEvidence("resolve_preview_cache", "lookup_missing"))
         return _png_response(file_chain.display_cached(storage, body.image_path, body.cache_node, port, request))
     path = resolve_file(storage, body.image_path)
     info, _ = inspect_fits(path)
@@ -144,7 +145,8 @@ def _settings_error(exc, _location):
     if any(error["loc"] and error["loc"][0] in {"canvas", "default_factor"} for error in errors):
         return StorageError("INVALID_PREVIEW_RESOLUTION")
     if all(error["loc"] == ("expected_revision",) for error in errors):
-        return StorageError("REVISION_CONFLICT")
+        return StorageError("REVISION_CONFLICT",
+                            diagnostic=FailureEvidence("save_preview_settings", "revision_mismatch"))
     return StorageError("INVALID_REQUEST")
 
 

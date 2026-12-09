@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ...core.config import write_json_atomically
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.config import load_storage_settings
 from ...storage.initializer import marker_matches
 from ...storage.import_planner import (
@@ -19,6 +20,7 @@ from ...storage.import_planner import (
 from ...storage.manager import fingerprint, publish_object, remove_stage, source_stat, stage_copy
 from ...storage.operations import write_operation
 from ...storage.paths import checked_path, ensure_local_volume, overlaps, safe_join_workspace, system_roots
+from ...system import runlog
 from ..catalog import queries as catalog_queries, rules as catalog_rules, service as catalog_service, writes as catalog_writes
 from ..catalog.planning import preflight
 from ..groups.writes import create_group
@@ -33,6 +35,32 @@ logger = logging.getLogger(__name__)
 COUNTS = {"copied": 0, "skipped": 0, "failed": 0}
 RETRYABLE_FAILURES = {"SOURCE_NOT_FOUND", "SOURCE_UNREADABLE", "FILE_COPY_FAILED", "COPY_VERIFY_FAILED"}
 PUBLICATION_CONFLICTS = {"ASSET_NAME_CONFLICT", "REVISION_CONFLICT", "DUPLICATE_ASSET", "OBJECT_CONFLICT"}
+COPY_FAILURE_REASONS = {
+    "INVALID_STORAGE_PATH": "source_path_invalid",
+    "SOURCE_NOT_AUTHORIZED": "authorize",
+    "SOURCE_NOT_FOUND": "source_file_not_found",
+    "SOURCE_UNREADABLE": "source_unreadable",
+    "SOURCE_CHANGED": "source_changed",
+    "COPY_VERIFY_FAILED": "copy_verification_failed",
+}
+
+
+def _os_error_code(exc: OSError) -> str:
+    """Classify a filesystem failure during import follow-up work."""
+    if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
+        return "INSUFFICIENT_DISK_SPACE"
+    if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
+        return "STORAGE_PATH_UNWRITABLE"
+    return "INTERNAL_STORAGE_ERROR"
+
+
+def _record_follow_up(operation_id, phase, stage, reason, code, receipt):
+    """Keep one independent failure next to the committed import result."""
+    runlog.record("operation.transition", "finished", outcome="failed", stage=stage,
+                  reason_code=reason, error_code=code, failure_role="primary",
+                  operation_id=operation_id, source="host.storage",
+                  attrs={"operation_kind": "import", "operation_phase": phase,
+                         "copied_count": receipt["copied"], "failed_count": receipt["failed"]})
 
 
 class AssetImportService:
@@ -69,9 +97,11 @@ class AssetImportService:
         operation = self.ops.get(operation_id, "import")
         if not (operation.request.get("catalog") or operation.request.get("append_collection_id")
                 or operation.request.get("append_collection_name")):
-            raise StorageError("OPERATION_NOT_FOUND")
+            raise StorageError("OPERATION_NOT_FOUND",
+                               diagnostic=FailureEvidence("resolve_import_job", "lookup_missing"))
         if not isinstance(operation.plan.get("catalog"), dict) or not operation.plan["catalog"]:
-            raise StorageError("RECOVERY_REQUIRED", "Import plan is missing catalog data")
+            raise StorageError("RECOVERY_REQUIRED", "Import plan is missing catalog data",
+                               diagnostic=FailureEvidence("resolve_import_job", "read_failed"))
         return self.ops.status(operation_id, "import")
 
     def validate_selected_source_path(self, value):
@@ -88,7 +118,8 @@ class AssetImportService:
         if "settings_revision" in payload and (
             payload["settings_revision"] != settings["revision"] or "workspace_id" in payload
         ):
-            raise StorageError("REVISION_CONFLICT")
+            raise StorageError("REVISION_CONFLICT",
+                               diagnostic=FailureEvidence("validate_import_sources", "revision_mismatch"))
         target = payload.get("workspace_id", settings["workspace"]["default_workspace_id"])
         paths = [str(self.validate_selected_source_path(path)) for path in sources] if "settings_revision" not in payload else sources
         for value in paths:
@@ -107,7 +138,8 @@ class AssetImportService:
                          "comparison": []}
                 claims = queries.collection_directories(session, append_id)
             if not all((item := self.validate_selected_source_path(path)).is_file() or item.is_dir() for path in paths):
-                raise StorageError("INVALID_SOURCES")
+                raise StorageError("INVALID_SOURCES",
+                                   diagnostic=FailureEvidence("validate_import_sources", "source_file_not_found"))
         elif "catalog" in payload:
             if "settings_revision" not in payload or "attributes" in payload:
                 raise StorageError("INVALID_REQUEST")
@@ -119,7 +151,8 @@ class AssetImportService:
             else:
                 valid = len(selected) == 1 and selected[0].is_file()
             if not valid:
-                raise StorageError("INVALID_SOURCES")
+                raise StorageError("INVALID_SOURCES",
+                                   diagnostic=FailureEvidence("validate_import_sources", "source_path_invalid"))
         attrs = catalog_rules.import_attributes(typed) if typed else payload.get("attributes", {})
         if payload.get("project") and not typed:
             raise StorageError("INVALID_REQUEST", "Project association requires a catalog resource")
@@ -127,7 +160,8 @@ class AssetImportService:
         managed_folder = None
         if append_id:
             if len(claims) != 1:
-                raise StorageError("INVALID_SOURCES", "Expected an existing managed subframe folder")
+                raise StorageError("INVALID_SOURCES", "Expected an existing managed subframe folder",
+                                   diagnostic=FailureEvidence("validate_import_sources", "state_conflict"))
             target = claims[0].workspace_id
             managed_folder = claims[0].relative_key
         return {"sources": paths, "workspace_id": target,
@@ -147,7 +181,8 @@ class AssetImportService:
             code = exc.code if isinstance(exc, StorageError) else "SOURCE_NOT_FOUND" if isinstance(exc, FileNotFoundError) else "SOURCE_UNREADABLE"
             result.append({"source": str(path), "error": code})
             if len(result) > MAX_FILES:
-                raise StorageError("TOO_MANY_FILES")
+                raise StorageError("TOO_MANY_FILES",
+                                   diagnostic=FailureEvidence("validate_import_sources", "validate_input"))
 
         for value in plan["sources"]:
             try:
@@ -160,7 +195,8 @@ class AssetImportService:
                     except StorageError as exc:
                         scan_error(file, exc)
                     if len(result) > MAX_FILES:
-                        raise StorageError("TOO_MANY_FILES")
+                        raise StorageError("TOO_MANY_FILES",
+                                           diagnostic=FailureEvidence("validate_import_sources", "validate_input"))
             except StorageError as exc:
                 scan_error(value, exc)
             except OSError as exc:
@@ -177,7 +213,8 @@ class AssetImportService:
                     for entry in entries:
                         visited += 1
                         if visited > 4 * MAX_FILES:
-                            raise StorageError("TOO_MANY_FILES")
+                            raise StorageError("TOO_MANY_FILES",
+                                               diagnostic=FailureEvidence("validate_import_sources", "validate_input"))
                         path = checked_path(directory) / entry.name
                         try:
                             is_directory = entry.is_dir(follow_symlinks=False)
@@ -204,17 +241,21 @@ class AssetImportService:
     def inspect_folder(self, value):
         root = self.validate_selected_source_path(value)
         if not root.is_dir():
-            raise StorageError("INVALID_SOURCES")
+            raise StorageError("INVALID_SOURCES",
+                               diagnostic=FailureEvidence("validate_import_sources", "source_path_invalid"))
         names = []
         try:
             for file in self._walk(root):
                 names.append(file.relative_to(root).as_posix())
                 if len(names) > MAX_FILES:
-                    raise StorageError("TOO_MANY_FILES")
+                    raise StorageError("TOO_MANY_FILES",
+                                       diagnostic=FailureEvidence("validate_import_sources", "validate_input"))
         except FileNotFoundError as exc:
-            raise StorageError("SOURCE_NOT_FOUND") from exc
+            raise StorageError("SOURCE_NOT_FOUND",
+                               diagnostic=FailureEvidence("validate_import_sources", "source_folder_missing")) from exc
         except OSError as exc:
-            raise StorageError("SOURCE_UNREADABLE") from exc
+            raise StorageError("SOURCE_UNREADABLE",
+                               diagnostic=FailureEvidence("validate_import_sources", "source_unreadable")) from exc
         return sorted(names, key=lambda name: (name.casefold(), name))
 
     def preview(self, request: ImportPreview):
@@ -266,9 +307,11 @@ class AssetImportService:
                     except StorageError as exc:
                         if exc.code != "OPERATION_NOT_FOUND":
                             raise
-                        raise StorageError("RECOVERY_REQUIRED", "Import task reference is missing") from exc
+                        raise StorageError("RECOVERY_REQUIRED", "Import task reference is missing",
+                                           diagnostic=FailureEvidence("commit_import", "lookup_missing")) from exc
                     if alias_id != operation.id:
-                        raise StorageError("RECOVERY_REQUIRED", "Import task reference points to another operation")
+                        raise StorageError("RECOVERY_REQUIRED", "Import task reference points to another operation",
+                                           diagnostic=FailureEvidence("commit_import", "state_conflict"))
             else:
                 payload = request
                 if short_task and "settings_revision" not in request:
@@ -280,13 +323,15 @@ class AssetImportService:
                 if "settings_revision" in payload:
                     preview_id = payload.get("preview_id")
                     if preview_id is None:
-                        raise StorageError("INVALID_REQUEST")
+                        raise StorageError("INVALID_REQUEST",
+                                           diagnostic=FailureEvidence("commit_import", "validate_input"))
                     with self.db.session() as session:
                         preview = queries.preview_data(session, preview_id)
                         if (preview is None or preview["expires"] < time()
                                 or preview["payload"] != {k: v for k, v in payload.items()
                                                                if k not in ("preview_id", "idempotency_key")}):
-                            raise StorageError("PREVIEW_EXPIRED")
+                            raise StorageError("PREVIEW_EXPIRED",
+                                               diagnostic=FailureEvidence("commit_import", "state_conflict"))
                         plan["files"] = [{**item, "id": str(uuid4())} if "stat" in item else item
                                          for item in preview["files"]]
                         if typed := plan["catalog"]:
@@ -294,12 +339,14 @@ class AssetImportService:
                             if (previous is None or
                                     {key: value for key, value in typed.items() if key != "comparison"} !=
                                     {key: value for key, value in previous.items() if key != "comparison"}):
-                                raise StorageError("REVISION_CONFLICT")
+                                raise StorageError("REVISION_CONFLICT",
+                                                   diagnostic=FailureEvidence("commit_import", "revision_mismatch"))
                             plan["allow_duplicate"] = True
                         if "workspace_id" not in payload:
                             plan["workspace_id"] = preview["workspace_id"]
                     if not any("stat" in item for item in plan["files"]):
-                        raise StorageError("INVALID_SOURCES")
+                        raise StorageError("INVALID_SOURCES",
+                                           diagnostic=FailureEvidence("commit_import", "source_file_not_found"))
                 attrs = plan["attributes"]
                 if attrs.get("role") == "raw" and attrs.get("file_kind") != "video":
                     plan["group_id"] = plan.get("append_collection_id") or str(uuid4())
@@ -323,7 +370,8 @@ class AssetImportService:
             details = {"operation_id": operation.id}
             if short_task:
                 details["task"] = "IMP-" + operation.id.replace("-", "")[:8].upper()
-            raise StorageError("IMPORT_SCHEDULING_FAILED", "Import recorded but could not be scheduled", details=details) from exc
+            raise StorageError("IMPORT_SCHEDULING_FAILED", "Import recorded but could not be scheduled", details=details,
+                               diagnostic=FailureEvidence("submit_import", "write_failed")) from exc
         return operation.id
 
     @staticmethod
@@ -346,11 +394,13 @@ class AssetImportService:
             if operation is None:
                 files = self.retryable(original)
                 if not files:
-                    raise StorageError("NO_RETRYABLE_FILES")
+                    raise StorageError("NO_RETRYABLE_FILES",
+                                       diagnostic=FailureEvidence("plan_import_retry", "state_conflict"))
                 revision = original.plan.get("settings_revision")
                 settings = load_storage_settings(self.runtime.root)
                 if revision is not None and settings["revision"] != revision:
-                    raise StorageError("REVISION_CONFLICT")
+                    raise StorageError("REVISION_CONFLICT",
+                                       diagnostic=FailureEvidence("plan_import_retry", "revision_mismatch"))
                 self.registry.require(original.plan["workspace_id"])
                 plan = {**original.plan, "files": files}
                 operation = self.ops.create("import", key, payload, plan)
@@ -365,7 +415,8 @@ class AssetImportService:
         with self.runtime.direct_imports.writers.claim(root, checkpoint=checkpoint):
             with self.registry.lease(workspace, checkpoint=checkpoint):
                 if self.registry.require(workspace) != root:
-                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("stage_import_copy", "state_conflict"))
                 self._run_files(operation, plan, root)
 
     def _run_files(self, operation, plan, root):
@@ -449,13 +500,15 @@ class AssetImportService:
         if not owner.exists() and not any(staging.iterdir()):
             write_json_atomically(owner, ownership)
         if not marker_matches(staging, ".operation.json", ownership):
-            raise StorageError("RECOVERY_REQUIRED")
+            raise StorageError("RECOVERY_REQUIRED",
+                               diagnostic=FailureEvidence("clear_staging", "state_conflict"))
         for item in items:
             current = self.ops.get(operation_id)
             if current.phase != "publishing" and current.cancel_requested:
                 break
             if "error" in item:
-                receipt = self._record(operation_id, receipt, "failed", item["error"])
+                error = StorageError(item["error"], diagnostic=FailureEvidence("plan_import_item", "batch_item_rejected"))
+                receipt = self._record(operation_id, receipt, "failed", error)
             else:
                 if current.phase != "publishing":
                     self.runtime.capacity.recheck(reservation, root, item["stat"][0], item["stat"][0])
@@ -463,7 +516,6 @@ class AssetImportService:
                 if current.phase != "publishing":
                     self.runtime.capacity.materialized(reservation, item["stat"][0])
                 self.runtime.capacity.committed(reservation, item["stat"][0])
-        self._clear_staging(staging, owner, plan)
         if receipt["processed"] != receipt["total"]:
             phase, error = "cancelled", "OPERATION_CANCELLED"
         elif receipt["failed"] and receipt["failed"] == receipt["total"]:
@@ -474,7 +526,8 @@ class AssetImportService:
             with self.db.session(transaction="write") as session:
                 row = queries.collection(session, plan["group_id"])
                 if row is None and receipt["copied"]:
-                    raise StorageError("RECOVERY_REQUIRED", "Imported subframe collection is missing")
+                    raise StorageError("RECOVERY_REQUIRED", "Imported subframe collection is missing",
+                                       diagnostic=FailureEvidence("commit_import", "lookup_missing"))
                 if row:
                     receipt = {**receipt, "collection_id": row.id,
                                "binding_error": catalog_service.finish_bindings(session, row, typed)}
@@ -484,6 +537,14 @@ class AssetImportService:
                        "asset_type": typed["asset_type"],
                        "catalog_name": typed["fields"]["name"]}
         self.ops.advance(operation_id, phase=phase, receipt=receipt, error=error)
+        # Tidy the staging area after the committed result is durable so a
+        # cleanup failure never turns a completed import into a failed one.
+        try:
+            self._clear_staging(staging, owner, plan)
+        except (OSError, StorageError) as exc:
+            code = exc.code if isinstance(exc, StorageError) else _os_error_code(exc)
+            self.ops.advance(operation_id, receipt={**receipt, "cleanup_pending": True})
+            _record_follow_up(operation_id, phase, "clear_staging", "temporary_cleanup_failed", code, receipt)
 
     @staticmethod
     def _clear_staging(staging, owner, plan):
@@ -503,7 +564,8 @@ class AssetImportService:
                 staging = safe_join_workspace(root, f".staging/{operation.id}")
                 ownership = {"instance_id": self.registry.instance_id, "operation_id": operation.id}
                 if staging.exists() and not marker_matches(staging, ".operation.json", ownership):
-                    raise StorageError("RECOVERY_REQUIRED")
+                    raise StorageError("RECOVERY_REQUIRED",
+                                       diagnostic=FailureEvidence("recover_import", "state_conflict"))
                 if staged := operation.receipt.get("_staged"):
                     item = plan["files"][operation.receipt["processed"]]
                     with self.db.session() as session:
@@ -514,7 +576,8 @@ class AssetImportService:
                         if destination.exists():
                             info = fingerprint(source_stat(destination))
                             if [*info[:2], *info[3:]] != [*staged[:2], *staged[3:]]:
-                                raise StorageError("RECOVERY_REQUIRED")
+                                raise StorageError("RECOVERY_REQUIRED",
+                                                   diagnostic=FailureEvidence("recover_import", "source_changed"))
                             destination.unlink()
                         if destination.parent.is_dir() and not any(destination.parent.iterdir()):
                             destination.parent.rmdir()
@@ -523,12 +586,17 @@ class AssetImportService:
         receipt = {key: value for key, value in operation.receipt.items() if key not in {"_staged", "cleanup_pending"}}
         self.ops.advance(operation.id, phase="cancelled", error="IMPORT_SESSION_ENDED", receipt=receipt)
 
-    def _record(self, operation_id, receipt, outcome, code=None, *, session=None):
+    def _record(self, operation_id, receipt, outcome, error: StorageError | None = None, *, session=None):
         next_receipt = {**receipt, "processed": receipt["processed"] + 1, outcome: receipt[outcome] + 1}
-        if code in RETRYABLE_FAILURES:
+        if error is not None and error.code in RETRYABLE_FAILURES:
             next_receipt["_failed_entries"] = [*receipt.get("_failed_entries", ()), next_receipt["processed"]]
-        if code and len(receipt["errors"]) < 100:
-            next_receipt["errors"] = [*receipt["errors"], {"entry": receipt["processed"] + 1, "code": code}]
+        if error is not None:
+            entry = next_receipt["processed"]
+            evidence = runlog.record_item_failure(error, "stage_import_copy",
+                                                  COPY_FAILURE_REASONS.get(error.code, "file_copy_failed"),
+                                                  index=entry, operation_id=operation_id)
+            if len(receipt["errors"]) < 100:
+                next_receipt["errors"] = [*receipt["errors"], {"entry": entry, **evidence}]
         if session is None:
             self.ops.advance(operation_id, receipt=next_receipt, phase="importing", error=None)
         else:
@@ -562,7 +630,8 @@ class AssetImportService:
                 stage_copy(source, temporary, item["stat"], lambda: self.ops.checkpoint(operation_id))
                 os.utime(temporary, ns=(temporary.stat().st_atime_ns, item["stat"][1]))
                 if self.registry.require(workspace) != root:
-                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("stage_import_copy", "state_conflict"))
                 self.ops.checkpoint(operation_id)
             except StorageError as exc:
                 remove_stage(temporary)
@@ -571,7 +640,7 @@ class AssetImportService:
                 if exc.code not in {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE",
                                     "SOURCE_CHANGED", "FILE_COPY_FAILED", "COPY_VERIFY_FAILED"}:
                     raise
-                return self._record(operation_id, receipt, "failed", exc.code)
+                return self._record(operation_id, receipt, "failed", exc)
             try:
                 with self.db.session() as session:
                     owned = queries.group_owns_directory(session, workspace, plan.get("group_id"), relative)
@@ -580,7 +649,8 @@ class AssetImportService:
                 remove_stage(temporary)
                 if exc.code != "OBJECT_CONFLICT":
                     raise
-                return self._record(operation_id, receipt, "failed", exc.code)
+                return self._record(operation_id, receipt, "failed", StorageError(
+                    exc.code, diagnostic=exc.diagnostic or FailureEvidence("check_import_destination", "state_conflict")))
             receipt = {**receipt, "_staged": fingerprint(source_stat(temporary))}
             self.ops.advance(operation_id, phase="publishing", receipt=receipt, error=None)
         expected = receipt["_staged"]
@@ -594,7 +664,8 @@ class AssetImportService:
                     group = queries.collection(session, plan["group_id"]) if plan.get("group_id") else None
                     if (plan.get("append_collection_id") and group is None
                             or group is not None and group.name != typed["fields"]["name"]):
-                        raise StorageError("REVISION_CONFLICT")
+                        raise StorageError("REVISION_CONFLICT",
+                                           diagnostic=FailureEvidence("commit_import", "revision_mismatch"))
                     catalog_queries.check_name(session, typed["fields"]["name"], resource_id)
                 if staged:
                     owned = queries.group_owns_directory(session, workspace, plan.get("group_id"), relative)
@@ -603,19 +674,24 @@ class AssetImportService:
                 if not staged or exc.code not in PUBLICATION_CONFLICTS:
                     raise
                 clean_receipt = {key: value for key, value in receipt.items() if key != "_staged"}
-                return self._record(operation_id, clean_receipt, "failed", exc.code, session=session)
+                return self._record(operation_id, clean_receipt, "failed", StorageError(
+                    exc.code, diagnostic=exc.diagnostic or FailureEvidence("commit_import", "state_conflict")),
+                    session=session)
             if typed:
                 catalog_writes.reserve_name(session, typed["fields"]["name"], resource_id)
             if staged:
                 if fingerprint(source_stat(temporary)) != expected:
-                    raise StorageError("COPY_VERIFY_FAILED")
+                    raise StorageError("COPY_VERIFY_FAILED",
+                                       diagnostic=FailureEvidence("commit_import", "copy_verification_failed"))
                 if self.registry.require(workspace) != root:
-                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                    raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                       diagnostic=FailureEvidence("commit_import", "state_conflict"))
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 publish_object(temporary, destination)
             verified = fingerprint(source_stat(destination))
             if [verified[0], verified[1], *verified[3:]] != [expected[0], expected[1], *expected[3:]]:
-                raise StorageError("COPY_VERIFY_FAILED")
+                raise StorageError("COPY_VERIFY_FAILED",
+                                   diagnostic=FailureEvidence("commit_import", "copy_verification_failed"))
             receipt = {key: value for key, value in receipt.items() if key != "_staged"}
             self._asset(session, item, plan, workspace_id=workspace, relative_key=relative, published_stat=verified)
             if plan.get("project") and not ({"project_reference", "project_error"} & receipt.keys()):

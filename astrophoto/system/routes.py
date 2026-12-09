@@ -7,7 +7,7 @@ from ..api.contract import RouteSpec
 from . import diagnostics
 from .schemas import (
     ExportRequest, FrontendErrorReport, FrontendReportResponse, GetRequest, GetResponse,
-    SearchRequest, SearchResponse, SystemStatus,
+    NotificationReport, NotificationReportResponse, SearchRequest, SearchResponse, SystemStatus,
 )
 from .status import status_payload
 
@@ -32,11 +32,16 @@ def report_handler(runtime, _lifecycle, call):
     return diagnostics.report(runtime, call.body, call.peer or "loopback")
 
 
+def notification_handler(runtime, _lifecycle, call):
+    return diagnostics.report_notification(runtime, call.body, call.peer or "loopback")
+
+
 def export_handler(runtime, _lifecycle, call):
     body, filename = diagnostics.build(runtime, call.body)
     from aiohttp import web
+    from aiohttp.payload import IOBasePayload
 
-    return web.Response(body=body, headers={
+    return web.Response(body=IOBasePayload(body), headers={
         "Content-Type": "application/zip",
         "Content-Disposition": f'attachment; filename="{filename}"',
         "Cache-Control": "no-store",
@@ -61,6 +66,8 @@ def routes(runtime):
                     GetRequest, GetResponse),
         _diagnostic("/diagnostics/frontend-errors", report_handler, "diagnostics_write",
                     FrontendErrorReport, FrontendReportResponse, status=202, limit=4096),
+        _diagnostic("/diagnostics/notifications", notification_handler, "diagnostics_write",
+                    NotificationReport, NotificationReportResponse, status=202, limit=4096),
         _diagnostic("/diagnostics/export", export_handler, "diagnostics_write",
                     ExportRequest, None),
     ]

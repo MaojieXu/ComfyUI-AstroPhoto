@@ -59,7 +59,7 @@ def aggregate(entries, directory, checkpoint=lambda: None, progress=lambda _done
     if snapshots is None:
         snapshots = [fingerprint(source_stat(path)) for path in files]
     directory = checked_path(directory)
-    choose_space(directory, sum(info[0] for info in snapshots))
+    choose_space(directory, sum(info[0] for info in snapshots), stage="aggregate_inputs")
     lease = TemporaryDirectory(prefix="astrophoto-aggregate-", dir=directory)
     try:
         root = Path(lease.name)

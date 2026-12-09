@@ -9,7 +9,7 @@ const selector = { kind: 'operation_id', id: '12345678-1234-1234-1234-123456789a
 const detail = () => Response.json({ status: 'no_match', selector, events: [], evidence_notes: [] });
 const detailPath = '/astrophoto/v1/diagnostics/get';
 
-test('exports a complete default archive and never requests raw output without confirmation', async () => {
+test('exports the selected archive with a warning about raw output', async () => {
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:diagnostics');
   const release = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -30,8 +30,8 @@ test('exports a complete default archive and never requests raw output without c
     const exportButton = buttons.find(button => button.textContent?.includes('Export .zip'));
     expect(exportButton).toBeTruthy();
     exportButton!.click();
-    await vi.waitFor(() => expect(body).toEqual({ include_raw_output: false, raw_acknowledged: false,
-      selector }));
+    expect(document.body.textContent).toContain('Raw output may contain file paths and file names.');
+    await vi.waitFor(() => expect(body).toEqual({ selector }));
     await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(create).toHaveBeenCalledOnce();
     wrapper.unmount();
@@ -40,29 +40,8 @@ test('exports a complete default archive and never requests raw output without c
   }
 });
 
-test('raw output requires an explicit second confirmation before the request', async () => {
-  app.extensionManager.dialog.confirm.mockResolvedValue(false);
-  const fetch = app.api.fetchApi.mockImplementation(async () => detail());
-  const wrapper = mount(DiagnosticsDialog, { props: { open: true, selector }, attachTo: document.body,
-    global: { plugins: [createFrontendI18n()] } });
-  try {
-    await nextTick();
-    const raw = document.querySelector<HTMLInputElement>('button[data-slot="checkbox"]');
-    expect(raw).toBeTruthy();
-    raw!.click();
-    await nextTick();
-    const exportButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent?.includes('Export with raw output'));
-    expect(exportButton).toBeTruthy();
-    exportButton!.click();
-    await vi.waitFor(() => expect(app.extensionManager.dialog.confirm).toHaveBeenCalledOnce());
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual([detailPath]);
-  } finally { wrapper.unmount(); }
-});
-
-test('an error details window exports both bounds and identifies the current error scope', async () => {
-  const since = '2026-12-06T01:18:45.000Z';
-  const until = '2026-12-06T01:28:45.000Z';
+test('an error details window exports the selected error and its timestamp', async () => {
+  const scoped = { ...selector, occurred_at: '2026-12-06T01:23:45.000Z' };
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:diagnostics');
   const release = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -73,7 +52,7 @@ test('an error details window exports both bounds and identifies the current err
     body = JSON.parse(String(request.body));
     return new Response(new Blob(['zip']), { headers: { 'content-type': 'application/zip' } });
   });
-  const wrapper = mount(DiagnosticsDialog, { props: { open: true, selector, since, until },
+  const wrapper = mount(DiagnosticsDialog, { props: { open: true, selector: scoped },
     attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
   try {
     await nextTick();
@@ -82,7 +61,7 @@ test('an error details window exports both bounds and identifies the current err
       .find(button => button.textContent?.includes('Export .zip'));
     exportButton!.click();
     await vi.waitFor(() => expect(body).toEqual({
-      include_raw_output: false, raw_acknowledged: false, selector, since, until,
+      selector: scoped,
     }));
   } finally {
     wrapper.unmount(); create.mockRestore(); release.mockRestore(); click.mockRestore();
@@ -92,7 +71,7 @@ test('an error details window exports both bounds and identifies the current err
 test('a missing diagnostics window keeps the dialog open with the user-facing error', async () => {
   app.api.fetchApi.mockImplementation(async (path: string) => path === detailPath ? detail()
     : Response.json({ error: { code: 'DIAGNOSTICS_NOT_FOUND' } }, { status: 404 }));
-  const wrapper = mount(DiagnosticsDialog, { props: { open: true, selector, since: '2026-12-06T01:18:45.000Z', until: '2026-12-06T01:28:45.000Z' },
+  const wrapper = mount(DiagnosticsDialog, { props: { open: true, selector },
     attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
   try {
     await nextTick();

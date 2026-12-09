@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select, tuple_
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import (
     CATALOG_MODELS, AssetName, CalibrationBinding, CalibrationMaster, ImageResult, ProjectNode, Subframe, SubframeCollection,
 )
@@ -27,14 +27,16 @@ def read_dates(session, resource_id):
 def require(session, model, key):
     row = session.get(model, identifier(key))
     if row is None:
-        raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND",
+                           diagnostic=FailureEvidence("resolve_record", "lookup_missing"))
     return row
 
 
 def check_name(session, name, resource_id=None):
     existing = session.get(AssetName, name_key(name))
     if existing and existing.resource_id != resource_id:
-        raise StorageError("ASSET_NAME_CONFLICT", details={"name": name})
+        raise StorageError("ASSET_NAME_CONFLICT", details={"name": name},
+                           diagnostic=FailureEvidence("reserve_catalog_name", "duplicate_resource"))
 
 
 def name_in_use(session, name):
@@ -45,7 +47,8 @@ def collection_by_name(session, name):
     entry = session.get(AssetName, name_key(name))
     row = session.get(SubframeCollection, entry.resource_id) if entry else None
     if row is None:
-        raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": name})
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": name},
+                           diagnostic=FailureEvidence("resolve_record", "lookup_missing"))
     return row
 
 
@@ -53,7 +56,8 @@ def master_by_name(session, name):
     entry = session.get(AssetName, name_key(name))
     row = session.get(CalibrationMaster, entry.resource_id) if entry else None
     if row is None:
-        raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": name})
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": name},
+                           diagnostic=FailureEvidence("resolve_record", "lookup_missing"))
     return row
 
 
@@ -69,16 +73,20 @@ def optical(session, fields):
     train_id, filter_id = fields.get("equipment_train_id"), fields.get("filter_id")
     state = choice(fields.get("filter_state", "unknown"), {"selected", "none", "unknown"})
     if (filter_id is not None) != (state == "selected"):
-        raise StorageError("INVALID_LIBRARY_REFERENCE")
+        raise StorageError("INVALID_LIBRARY_REFERENCE",
+                           diagnostic=FailureEvidence("resolve_optical_binding", "state_conflict"))
     train = require(session, OpticalTrain, train_id) if train_id is not None else None
     if train and (train.deleted_at_utc or train.archived_at_utc):
-        raise StorageError("INVALID_LIBRARY_REFERENCE")
+        raise StorageError("INVALID_LIBRARY_REFERENCE",
+                           diagnostic=FailureEvidence("resolve_optical_binding", "state_conflict"))
     members = train_members(session, train) if train else None
     if filter_id is not None and (not train or filter_id not in train.filter_ids):
-        raise StorageError("INVALID_LIBRARY_REFERENCE")
+        raise StorageError("INVALID_LIBRARY_REFERENCE",
+                           diagnostic=FailureEvidence("resolve_optical_binding", "lookup_missing"))
     selected = require(session, Equipment, filter_id) if filter_id is not None else None
     if selected and (selected.equipment_type != "filter" or selected.archived_at_utc):
-        raise StorageError("INVALID_LIBRARY_REFERENCE")
+        raise StorageError("INVALID_LIBRARY_REFERENCE",
+                           diagnostic=FailureEvidence("resolve_optical_binding", "state_conflict"))
     snapshot = data(train) if train else None
     if train:
         snapshot["components"] = [data(row) for row in members]
@@ -95,17 +103,21 @@ def inherited_camera_binding(session, snapshot):
     if snapshot is None:
         return None, None
     if not isinstance(snapshot, dict) or "camera_id" not in snapshot or not isinstance(snapshot.get("components"), list):
-        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot")
+        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot",
+                           diagnostic=FailureEvidence("read_historical_optics", "read_failed"))
     camera_id = snapshot["camera_id"]
     components = snapshot["components"]
     if any(not isinstance(item, dict) or "id" not in item or "equipment_type" not in item for item in components):
-        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot components")
+        raise StorageError("RECOVERY_REQUIRED", "Invalid equipment snapshot components",
+                           diagnostic=FailureEvidence("read_historical_optics", "read_failed"))
     historical = next((item for item in components if item["id"] == camera_id), None) if camera_id is not None else None
     if camera_id is not None and historical is None:
-        raise StorageError("RECOVERY_REQUIRED", "Historical camera snapshot is missing")
+        raise StorageError("RECOVERY_REQUIRED", "Historical camera snapshot is missing",
+                           diagnostic=FailureEvidence("read_historical_optics", "read_failed"))
     camera = session.get(Equipment, camera_id) if camera_id else None
     if (historical and historical["equipment_type"] != "camera") or (camera and camera.equipment_type != "camera"):
-        raise StorageError("RECOVERY_REQUIRED", "Historical camera reference has an incorrect type")
+        raise StorageError("RECOVERY_REQUIRED", "Historical camera reference has an incorrect type",
+                           diagnostic=FailureEvidence("read_historical_optics", "read_failed"))
     return camera.id if camera else None, historical
 
 
@@ -114,7 +126,8 @@ def camera_binding(session, camera_id):
         return None, None
     camera = require(session, Equipment, camera_id)
     if camera.equipment_type != "camera" or camera.archived_at_utc:
-        raise StorageError("INVALID_LIBRARY_REFERENCE")
+        raise StorageError("INVALID_LIBRARY_REFERENCE",
+                           diagnostic=FailureEvidence("resolve_camera_binding", "state_conflict"))
     return camera.id, data(camera)
 
 
@@ -122,7 +135,8 @@ def comparisons(session, plan):
     result = []
     masters = [require(session, CalibrationMaster, key) for key in plan["master_ids"]]
     if len({master.type for master in masters}) != len(masters):
-        raise StorageError("INVALID_CALIBRATION_MASTER")
+        raise StorageError("INVALID_CALIBRATION_MASTER",
+                           diagnostic=FailureEvidence("compare_calibration_masters", "duplicate_resource"))
     collection_id = plan["fields"].get("id")
     bound = list(session.scalars(select(CalibrationMaster).join(
         CalibrationBinding, CalibrationBinding.master_id == CalibrationMaster.id
@@ -181,7 +195,8 @@ def collection_members(session, collection_id, *, after=None, limit=None, member
     items = []
     for member, asset, registered, workspace in session.execute(query):
         if registered is None:
-            raise StorageError("ASSET_NOT_FOUND")
+            raise StorageError("ASSET_NOT_FOUND",
+                               diagnostic=FailureEvidence("read_collection_members", "lookup_missing"))
         items.append({"id": member.id, "collection_id": collection_id, "file_name": asset.name,
                       "size_bytes": asset.size_bytes, **location_fields(session, registered, workspace)})
     return items
@@ -346,7 +361,8 @@ def list_resources(session, kind, query):
         from ..projects import queries as project_queries
         project = project_queries.by_name(session, name_key(project_name))
         if project is None:
-            raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": project_name})
+            raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": project_name},
+                               diagnostic=FailureEvidence("resolve_project", "lookup_missing"))
         project_id = project.id
     if project_id:
         from ..projects import queries as project_queries
@@ -362,7 +378,8 @@ def list_resources(session, kind, query):
     if collection_name:
         collection_id = collection_by_name(session, collection_name).id
     if expected_collection_id and expected_collection_id != collection_id:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT",
+                           diagnostic=FailureEvidence("read_catalog", "revision_mismatch"))
     if collection_id:
         if kind != "calibration_master":
             raise StorageError("INVALID_REQUEST")
@@ -394,7 +411,8 @@ def list_members(session, group_id, limit, after):
     if after:
         cursor = session.get(Subframe, after)
         if cursor is None or cursor.collection_id != group.id:
-            raise StorageError("REVISION_CONFLICT")
+            raise StorageError("REVISION_CONFLICT",
+                               diagnostic=FailureEvidence("read_collection_members", "revision_mismatch"))
         cursor_key = (cursor.frame_index, cursor.id)
     members = collection_members(session, group.id, after=cursor_key, limit=limit + 1)
     return {"items": members[:limit], "total": total, "collection_name": group.name,
@@ -405,7 +423,8 @@ def get_member(session, group_id, member_id):
     require(session, SubframeCollection, group_id)
     member = require(session, Subframe, member_id)
     if member.collection_id != group_id:
-        raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND",
+                           diagnostic=FailureEvidence("read_collection_members", "lookup_missing"))
     return collection_members(session, group_id, member_id=member.id)[0]
 
 

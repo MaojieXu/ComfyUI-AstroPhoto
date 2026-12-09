@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from unicodedata import normalize
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 
 CAPTURE_PROPERTY_NAMES = ("exposure_seconds", "iso", "gain", "offset", "binning", "readout_mode", "temperature_c")
 MASTER_TYPES = {"dark", "bias", "dark_flat", "flat"}
@@ -41,9 +41,9 @@ def choice(value, allowed):
     return value
 
 
-def revision(row, expected):
+def revision(row, expected, stage):
     if type(expected) is not int or expected != row.revision:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT", diagnostic=FailureEvidence(stage, "revision_mismatch"))
 
 
 def name_key(name):

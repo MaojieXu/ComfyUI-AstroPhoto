@@ -5,7 +5,7 @@ from threading import Event, Thread, get_ident
 
 import pytest
 
-from astrophoto.core.errors import StorageError
+from astrophoto.core.errors import FailureEvidence, StorageError
 from astrophoto.system import runlog
 from astrophoto.system.log_events import Attachment, Correlation, EventFields, LogEventError, build_event
 from astrophoto.system.log_store import (
@@ -55,6 +55,29 @@ def test_events_and_attachments_are_committed_together(writer, tmp_path):
     assert page.events[0]["attachment"] == {"kind": "siril_output_tail", "stored_utf8_bytes": 7,
                                             "was_truncated": False}
     assert writer.attachment(event_id) == b"exit 1\n"
+
+
+def test_background_retries_update_one_failure_and_recovery_starts_a_new_chain(writer):
+    error = StorageError("STORAGE_BUSY", diagnostic=FailureEvidence("preparing_database", "request_deadline_exceeded"))
+
+    def observe(failure):
+        return writer.record_background("storage.open", "data_root", "host.lifecycle", failure, attrs={"step": "open"})
+
+    event_id = observe(error)
+    writer.flush()
+    assert observe(error) == event_id
+    assert observe(error) == event_id
+    recovery_id = observe(None)
+    assert observe(None) is None
+    assert observe(error) != event_id
+    writer.flush()
+
+    event, = writer.get(DiagnosticSelector("event_id", event_id)).events
+    assert event["attrs"]["occurrences"] == 3
+    assert event["attrs"]["last_observed_ms"] >= event["attrs"]["first_observed_ms"]
+    recovery, = writer.get(DiagnosticSelector("event_id", recovery_id)).events
+    assert recovery["event_name"] == "background.recovered"
+    assert recovery["attrs"] == {"failure_event_id": event_id, "occurrences": 3}
 
 
 def test_checkpoint_pause_retries_and_queue_rejects_unaccepted_event(writer, monkeypatch):

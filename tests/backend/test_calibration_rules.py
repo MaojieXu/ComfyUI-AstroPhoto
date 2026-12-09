@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from astrophoto.assets.catalog.rules import binding_types, comparison
-from astrophoto.core.errors import StorageError
+from astrophoto.core.errors import FailureEvidence, StorageError
 from astrophoto.assets.catalog.service import assign_masters, batch_bindings, finish_bindings
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
 from astrophoto.database.models import Asset
@@ -42,6 +42,29 @@ def test_allowed_types():
     assert binding_types("flat") == {"dark_flat", "bias"}
     assert binding_types("dark") == binding_types("dark_flat") == {"bias"}
     assert binding_types("bias") == set()
+
+
+def test_binding_confirmation_failures_record_the_observed_stage(tmp_path):
+    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
+    group, master = (str(uuid4()) for _ in range(2))
+    try:
+        with runtime.db.session(transaction="write") as session:
+            session.add(SubframeCollection(id=group, name=group, frame_type="light", calibration_state="unknown",
+                                           created_at_utc="now", updated_at_utc="now"))
+            touch_dates(session, group, created=True)
+            session.add(Asset(id=master, name=master, size_bytes=1, mtime_ns=1))
+            session.flush()
+            session.add(CalibrationMaster(id=master, name=master, type="dark", bias_calibration_state="unknown",
+                                          created_at_utc="now", updated_at_utc="now"))
+        with runtime.db.session(transaction="write") as session:
+            with pytest.raises(StorageError) as missing:
+                assign_masters(session, group, [master])
+            assert missing.value.diagnostic == FailureEvidence("verify_binding_confirmation", "validate_input")
+            with pytest.raises(StorageError) as changed:
+                assign_masters(session, group, [master], confirmation_token="stale")
+            assert changed.value.diagnostic == FailureEvidence("verify_binding_confirmation", "revision_mismatch")
+    finally:
+        runtime.close()
 
 
 def test_replacement_batch_partial_failure_and_unbind(tmp_path):

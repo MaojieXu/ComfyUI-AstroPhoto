@@ -64,3 +64,19 @@ def test_trace_headers_follow_the_active_tool_call():
         runlog._active_call.reset(token)
     assert headers["traceparent"].startswith(f"00-{'b' * 32}-")
     assert runlog.trace_headers() == {}
+
+
+def test_tool_receipts_report_the_business_outcome_they_name():
+    from astrophoto_mcp.runtime.runlog import _receipt_outcome
+
+    assert _receipt_outcome({"state": "completed"}) == (None, {})
+    assert _receipt_outcome({"items": [{"status": "succeeded"}]}) == (None, {})
+    assert _receipt_outcome({"state": "partial"})[0] == "partial"
+    assert _receipt_outcome({"status": "failed"})[0] == "failed"
+    assert _receipt_outcome({"items": [{"status": "failed"}]})[0] == "failed"
+    assert _receipt_outcome({"state": "cancelled"}) == ("cancelled", {})
+    outcome, evidence = _receipt_outcome({"state": "rejected"})
+    assert (outcome, evidence["stage"], evidence["reason_code"]) == (
+        "rejected", "execute_tool", "tool_handler_exception")
+    outcome, evidence = _receipt_outcome({"items": [{"status": "partial"}]})
+    assert (outcome, evidence["reason_code"]) == ("partial", "receipt_items_failed")

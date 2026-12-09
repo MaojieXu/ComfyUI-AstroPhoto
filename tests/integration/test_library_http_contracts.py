@@ -233,6 +233,30 @@ def test_agent_folder_import_append_and_calibration_bindings(tmp_path):
     asyncio.run(exercise())
 
 
+def test_library_errors_state_the_stage_and_reason_that_observed_them(tmp_path):
+    async def exercise():
+        async with library_client(tmp_path) as (client, _):
+            unregistered = await request(client, "GET", f"/assets/{uuid4()}/path", 404)
+            error = unregistered["error"]
+            assert (error["stage"], error["reason_code"]) == ("resolve_asset", "lookup_missing")
+
+            stale_settings = await request(client, "POST", "/assets/import/preview", 409, {
+                "sources": [str(tmp_path / "missing.fit")], "settings_revision": 9999,
+            })
+            error = stale_settings["error"]
+            assert (error["stage"], error["reason_code"]) == ("validate_import_sources", "revision_mismatch")
+
+            project = await request(client, "POST", "/catalog/projects", 201, {"name": "Evidence"})
+            duplicate = await request(client, "POST", "/catalog/projects", 409, {"name": "Evidence"})
+            error = duplicate["error"]
+            assert (error["stage"], error["reason_code"]) == ("save_project", "duplicate_resource")
+            unknown_node = await request(client, "GET", f"/catalog/projects/{project['id']}?path=/Missing", 404)
+            error = unknown_node["error"]
+            assert (error["stage"], error["reason_code"]) == ("resolve_tree_node", "lookup_missing")
+
+    asyncio.run(exercise())
+
+
 def test_project_paths_resolve_to_the_project_tree(tmp_path):
     async def exercise():
         async with library_client(tmp_path) as (client, _):

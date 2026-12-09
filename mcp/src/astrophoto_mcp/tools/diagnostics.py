@@ -9,9 +9,10 @@ from ..protocol.annotations import READ
 def register_diagnostics(server: FastMCP, api: DiagnosticsAPI) -> None:
     @server.tool(name="diagnostics_search", annotations=READ)
     async def diagnostics_search(since: str | None = None, until: str | None = None,
+                                 scope: str = "failures",
                                  source: str | None = None, error_code: str | None = None,
                                  limit: int = 20, cursor: str | None = None) -> dict:
-        """List recent diagnostic failures, newest first.
+        """List recent diagnostic failures or presented business notifications.
 
         Omit `since` to search the last 30 minutes; the window may not exceed 14 days.
         Use this when you have no id yet, then call `diagnostics_get` with an `event_id`.
@@ -19,13 +20,15 @@ def register_diagnostics(server: FastMCP, api: DiagnosticsAPI) -> None:
         Args:
             since: Window start as RFC 3339 with a timezone offset.
             until: Window end as RFC 3339 with a timezone offset; defaults to now.
+            scope: `failures` for primary failures, `notifications` for notifications
+                the frontend actually presented; notifications link to their run ids.
             source: Emitting boundary, for example `host.node` or `mcp.tool`.
             error_code: Stable error code such as `FILE_COPY_FAILED`.
             limit: Page size, 1 to 50.
             cursor: `next_cursor` from the previous page.
         """
-        request = SearchInput(since=since, until=until, source=source, error_code=error_code,
-                              limit=limit, cursor=cursor)
+        request = SearchInput(since=since, until=until, scope=scope, source=source,
+                              error_code=error_code, limit=limit, cursor=cursor)
         result = await api.search(request)
         return _with_hint(result)
 

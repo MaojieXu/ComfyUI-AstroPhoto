@@ -56,7 +56,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 def _host_path(value):
     if not isinstance(value, str):
-        raise StorageError("INVALID_STORAGE_PATH")
+        raise ValueError("a host path must be a string")
     return value
 
 
@@ -65,7 +65,7 @@ HostPath = Annotated[str, BeforeValidator(_host_path)]
 
 def _expected_revision(value):
     if type(value) is not int:
-        raise StorageError("REVISION_CONFLICT")
+        raise ValueError("an expected revision must be an integer")
     return value
 
 

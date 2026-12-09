@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { showDetails } from '../host/dialog';
 import { openDiagnostics } from '../features/diagnostics/open';
 import { dismissNotification, notifyHost } from '../host/notify';
+import type { FrontendArea } from '../api/failureReporting';
 
 type Issue = {
   title: string;
@@ -15,6 +16,7 @@ type Issue = {
   operationId?: string;
   runId?: string;
   detailsFirst?: boolean;
+  area?: FrontendArea;
 };
 
 type Shared = { toast: ToastId | 0; owners: Set<object>; retries: Map<object, () => void> };
@@ -72,21 +74,23 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
             ? { kind: 'operation_id' as const, id: issue.operationId }
             : issue.runId ? { kind: 'event_id' as const, id: issue.runId } : undefined;
           openDiagnostics({ selector });
-        } });
+        } }, { label: t('diagnostics.copyEvidence'), copied: t('diagnostics.copyEvidenceDone'),
+          failed: t('diagnostics.copyEvidenceFailed') });
     };
     shared.toast = notifyHost(issue.kind ?? 'error', issue.title, {
       duration: (issue.kind ?? 'error') === 'warning' ? 8000 : Infinity,
       description: issue.description ?? issue.code,
       action: issue.detailsFirst && details ? { label: t('storageLifecycle.diagnostics'), onClick: openDetails }
         : retry ?? (details ? { label: t('storageLifecycle.diagnostics'), onClick: openDetails } : undefined),
-    });
+    }, { area: issue.area ?? 'app', key: issue.operationId ?? issue.runId ?? issue.code ?? issue.title,
+      operationId: issue.operationId, errorCode: issue.code });
     notices.set(next, shared);
     key = next;
   }
 
   watch([getIssue, locale], ([issue, language]) => {
     const next = issue && JSON.stringify([language, issue.kind, issue.title, issue.description, issue.code,
-      Boolean(issue.retry), issue.operationId, issue.runId, Boolean(issue.detailsFirst)]);
+      Boolean(issue.retry), issue.operationId, issue.runId, Boolean(issue.detailsFirst), issue.area]);
     if (next === key) {
       if (issue?.retry && key !== undefined) notices.get(key)?.retries.set(owner, issue.retry);
       return;
@@ -99,6 +103,7 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
 
 export const IssueNotice = defineComponent((props: Issue) => {
   useIssueNotice(() => props.title ? { title: props.title, description: props.description, kind: props.kind, code: props.code,
-    details: props.details, retry: props.retry, operationId: props.operationId, runId: props.runId, detailsFirst: props.detailsFirst } : undefined);
+    details: props.details, retry: props.retry, operationId: props.operationId, runId: props.runId,
+    detailsFirst: props.detailsFirst, area: props.area } : undefined);
   return () => null;
-}, { props: ['title', 'description', 'kind', 'code', 'details', 'retry', 'operationId', 'runId', 'detailsFirst'] });
+}, { props: ['title', 'description', 'kind', 'code', 'details', 'retry', 'operationId', 'runId', 'detailsFirst', 'area'] });

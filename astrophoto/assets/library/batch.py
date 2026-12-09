@@ -5,9 +5,10 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, ValidationError, model_validator
 
 from ...api.contract import CanonicalId, InputModel, OutputModel
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import AssetName, ImageResult, SubframeCollection, Video
 from ...database.equipment_models import CameraPreset
+from ...system.runlog import record_item_failure
 from ..catalog import queries as catalog_queries
 from ..catalog.rules import name_key
 from ..catalog import schemas as catalog_schemas
@@ -71,6 +72,9 @@ class ApplyPreset(InputModel):
 class ItemError(OutputModel):
     code: str
     details: dict[str, JsonValue] | None = None
+    stage: str
+    reason_code: str
+    event_id: CanonicalId | None = None
 
 
 class ItemResult(OutputModel):
@@ -135,9 +139,9 @@ class ResolveResult(OutputModel):
     calibration_masters: catalog_schemas.MasterList | None = None
 
 
-def _apply(runtime, items, action):
+def _apply(runtime, items, action, stage):
     result = []
-    for item in items:
+    for index, item in enumerate(items, 1):
         identity = {"kind": item.kind, "id": item.id, "name": item.name, "member_id": item.member_id}
         try:
             if item.name is not None:
@@ -156,7 +160,8 @@ def _apply(runtime, items, action):
             value = action(item, kind, ident)
             result.append({**identity, "status": "succeeded", "result": value})
         except StorageError as exc:
-            result.append({**identity, "status": "failed", "error": {"code": exc.code, "details": exc.details}})
+            evidence = record_item_failure(exc, stage, "batch_item_rejected", index=index)
+            result.append({**identity, "status": "failed", "error": {**evidence, "details": exc.details}})
     return {"items": result}
 
 
@@ -169,12 +174,13 @@ def edit(runtime, request):
         except ValidationError as exc:
             raise StorageError("INVALID_REQUEST") from exc
         return catalog_service.edit_resource(runtime, kind, ident, patch.model_dump(exclude_unset=True))
-    return _apply(runtime, request.items, apply)
+    return _apply(runtime, request.items, apply, "edit_catalog_item")
 
 
 def impacts(runtime, request):
     return _apply(runtime, request.items,
-                  lambda item, kind, ident: managed_delete.deletion_impact(runtime, kind, ident, item.member_id))
+                  lambda item, kind, ident: managed_delete.deletion_impact(runtime, kind, ident, item.member_id),
+                  "check_catalog_delete_impact")
 
 
 def delete(runtime, request):
@@ -183,7 +189,7 @@ def delete(runtime, request):
         if kind == "subframe_collection" and item.member_id is None:
             return managed_delete.remove_collection(runtime, ident, body)
         return managed_delete.remove_file(runtime, kind, ident, item.member_id, body)
-    return _apply(runtime, request.items, apply)
+    return _apply(runtime, request.items, apply, "delete_catalog_item")
 
 
 def apply_preset(runtime, request):
@@ -202,8 +208,9 @@ def apply_preset(runtime, request):
             else:
                 camera_id = target.camera_id
             if catalog_queries.current_camera_id(session, camera_id) != preset.camera_id:
-                raise StorageError("CAMERA_MISMATCH", details={"camera_id": camera_id, "preset_camera_id": preset.camera_id})
+                raise StorageError("CAMERA_MISMATCH", details={"camera_id": camera_id, "preset_camera_id": preset.camera_id},
+                                   diagnostic=FailureEvidence("apply_camera_preset", "preset_camera_mismatch"))
             patch = {field: getattr(preset, field) for field in catalog_schemas.CaptureFields.model_fields
                      if getattr(preset, field) is not None}
             return catalog_service.update_resource(session, kind, ident, patch, None)
-    return _apply(runtime, request.items, apply)
+    return _apply(runtime, request.items, apply, "apply_camera_preset")

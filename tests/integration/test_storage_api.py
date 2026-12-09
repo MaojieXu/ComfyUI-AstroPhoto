@@ -55,6 +55,20 @@ def coordinated_storage_app(tmp_path, monkeypatch):
         runtime.storage.close()
 
 
+@pytest.mark.parametrize("revision", ["0", 0.0, None])
+def test_settings_reject_a_non_integer_revision_as_input(coordinated_storage_app, revision):
+    app, _storage = coordinated_storage_app
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.patch(BASE + "/storage/settings", headers=LOCAL,
+                                          json={"expected_revision": revision, "imports": {}})
+            assert response.status == 422, await response.text()
+            assert (await response.json())["error"]["code"] == "INVALID_REQUEST"
+
+    asyncio.run(exercise())
+
+
 def test_storage_init_validates_request_before_writing(coordinated_storage_app):
     app, storage = coordinated_storage_app
     workspace_id = storage.initial_workspace_id
@@ -323,6 +337,21 @@ def test_location_removal_requires_current_impact_and_retires_migration_endpoint
             assert removed.status == 200
             assert (await removed.json())["removed"]
             assert [item.id for item in storage.workspaces.list()] == [storage.initial_workspace_id]
+
+    asyncio.run(exercise())
+
+
+def test_location_update_reports_its_stage_and_reason_over_http(coordinated_storage_app):
+    app, storage = coordinated_storage_app
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            path = BASE + "/storage/locations/" + storage.initial_workspace_id
+            stale = await client.patch(path, headers=LOCAL, json={"expected_revision": 99, "name": "Renamed"})
+            assert stale.status == 409, await stale.text()
+            error = (await stale.json())["error"]
+            assert error["code"] == "REVISION_CONFLICT"
+            assert (error["stage"], error["reason_code"]) == ("update_workspace", "revision_mismatch")
 
     asyncio.run(exercise())
 

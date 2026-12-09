@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 
 from ..core.config import read_json, sync_directory, write_json_atomically
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..database.manager import SIDECAR_SUFFIXES, DatabaseManager, require_empty_database_target
 from ..database.models import StorageLocation, StorageOperation
 from .config import load_storage_settings
@@ -56,7 +56,8 @@ def require_idle(storage) -> None:
     if active:
         raise StorageError("STORAGE_BUSY", "Finish or recover active storage jobs before resetting",
                            details={"active_operations": [
-                               {"id": row.id, "kind": row.kind, "phase": row.phase} for row in active]})
+                               {"id": row.id, "kind": row.kind, "phase": row.phase} for row in active]},
+                           diagnostic=FailureEvidence("reset_storage", "state_conflict"))
 
 
 def recovery_hints(root: Path) -> dict:

@@ -66,6 +66,8 @@ class StorageReset(OutputModel):
 
 
 class StorageStatus(OutputModel):
+    notification_generation: CanonicalId | MISSING = MISSING
+    notification_alias: CanonicalId | None | MISSING = MISSING
     status: StoragePhase | Literal["degraded"]
     lifecycle_status: StoragePhase
     step: StorageStep | None

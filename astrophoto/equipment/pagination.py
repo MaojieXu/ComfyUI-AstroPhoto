@@ -8,6 +8,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import and_, func, or_, select
 
 from ..api.contract import CanonicalId
+from ..core.errors import FailureEvidence
 from .rules import invalid, name_key
 
 _cursor_id = TypeAdapter(CanonicalId)
@@ -29,7 +30,7 @@ def sorted_page(session, model, conditions, sort, cursor, limit, filters):
             key, item_id = data["k"], data["i"]
             _cursor_id.validate_python(item_id)
         except (ValueError, TypeError, RecursionError):
-            invalid("after", "invalid_cursor")
+            invalid("after", "invalid_cursor", diagnostic=FailureEvidence("validate_page_cursor", "validate_input"))
         conditions = [*conditions, or_(column < key if descending else column > key,
                                        and_(column == key, model.id > item_id))]
     order = column.desc() if descending else column.asc()

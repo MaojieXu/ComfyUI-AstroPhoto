@@ -23,7 +23,7 @@
 
 | 工具 | 输入与结果 |
 | --- | --- |
-| `diagnostics_search` | 无编号时按时间、来源或错误码搜索主故障，参数与搜索路由一致。结果含 `event_id`、已知关联编号、证据提示、可选续页游标与 `next_step` 提示。 |
+| `diagnostics_search` | 无编号时按时间、来源、错误码搜索主故障，参数与搜索路由一致；`scope="notifications"` 改为列出实际呈现的业务通知。结果含 `event_id`、已知关联编号、证据提示、可选续页游标与 `next_step` 提示。 |
 | `diagnostics_get` | 用具体编号取事件详情。例如按 `prompt_id` 附 `node_id`，或按 `operation_id` 取任务。保留查询状态、可用回执、证据提示及 `request_id`，需要续页时使用返回游标。 |
 
 诊断库不可读用 `DIAGNOSTICS_UNAVAILABLE`；无法确认宿主身份时返回 `INSTANCE_UNAVAILABLE`。已校验的 403/422 保留原业务错误。工具错误沿用 `CODE: English` 格式，并附宿主回传的 `request_id` 与 `event_id`（如有）。 [输入、结果与授权](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)

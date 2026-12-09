@@ -622,7 +622,11 @@ def test_copy_name_race_finishes_without_leaving_staged_bytes(service, tmp_path,
         release.set()
     result = receipt(service, loser)
     assert result["phase"] == "failed"
-    assert result["receipt"]["errors"] == [{"entry": 1, "code": "ASSET_NAME_CONFLICT"}]
+    failure, = result["receipt"]["errors"]
+    assert failure["entry"] == 1
+    assert failure["code"] == "ASSET_NAME_CONFLICT"
+    assert failure["stage"]
+    assert failure["reason_code"]
     other = service.workspaces.require(loser_workspace)
     assert not list((other / ".staging").iterdir())
     assert not (other / "objects/images/Same result").exists()

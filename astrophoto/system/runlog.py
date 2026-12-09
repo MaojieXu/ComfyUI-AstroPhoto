@@ -17,18 +17,19 @@ from collections import Counter, deque
 from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Condition, Event, Thread
 from time import monotonic
 from uuid import uuid4
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .log_events import (
     Attachment, Correlation, EventFields, LogEvent, LogEventError, build_event,
 )
 from .log_store import (
-    DiagnosticSelector, EvidencePage, LogStore, LogStoreError, SearchFilters, SearchPage, diagnostics_reset_blocked,
+    RETENTION_MS, DiagnosticSelector, EvidencePage, LogStore, LogStoreError, SearchFilters, SearchPage,
+    diagnostics_reset_blocked,
 )
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,36 @@ def store_attachment(kind: str, text: str, original_utf8_bytes: int | None = Non
     return Attachment(kind, text, original_utf8_bytes)
 
 
+def record_item_failure(error: StorageError, stage: str, reason: str, *,
+                        index: int | None = None, operation_id: str | None = None) -> dict:
+    """Write a distinct failed item and return the evidence needed by its receipt."""
+    evidence = error.diagnostic or FailureEvidence(stage, reason)
+    result = {"code": error.code, "stage": evidence.stage, "reason_code": evidence.reason_code}
+    event_id = record("operation.item", "observed", outcome="failed", error_code=error.code,
+                      stage=evidence.stage, reason_code=evidence.reason_code, failure_role="primary",
+                      source="host.storage", operation_id=operation_id, attrs={"item_index": index})
+    if event_id is not None:
+        result["event_id"] = event_id
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class _ContinuousFailure:
+    code: str
+    stage: str
+    reason: str
+    event_id: str
+    first_ms: int
+    occurrences: int
+
+
+def record_background(name: str, target: str, source: str, error: StorageError | None, *,
+                      attrs: dict | None = None) -> str | None:
+    """Observe failure or recovery of an operation that is repeated automatically."""
+    writer = _writer_for()
+    return None if writer is None else writer.record_background(name, target, source, error, attrs=attrs)
+
+
 class RunLog:
     """Own the diagnostic queue, writer thread and store for one host runtime."""
 
@@ -161,6 +192,9 @@ class RunLog:
         self.runtime_id = runtime_id or str(uuid4())
         self._signing_key = secrets.token_bytes(32)
         self._generation = 0
+        self._notification_bootstrap_id: str | None = str(uuid4())
+        self._notification_store_id: str | None = None
+        self._continuous_failures: dict[tuple[str, str], _ContinuousFailure] = {}
         self._queue: deque[LogEvent] = deque()
         self._queued_bytes = 0
         self._normal = 0
@@ -226,6 +260,42 @@ class RunLog:
             phase="observed",
         )
         self._enqueue(event)
+
+    def record_background(self, name: str, target: str, source: str, error: StorageError | None, *,
+                          attrs: dict | None = None) -> str | None:
+        """Coalesce repeated observations and link the first verified recovery."""
+        key = (name, target)
+        with self._lock:
+            previous = self._continuous_failures.get(key)
+            observed = _now_ms()
+            if error is None:
+                if previous is None:
+                    return None
+                recovered = self.record(
+                    "background.recovered", "observed", outcome="succeeded", source=source, stage=previous.stage,
+                    attrs={"failure_event_id": previous.event_id, "occurrences": previous.occurrences},
+                )
+                if recovered is not None:
+                    del self._continuous_failures[key]
+                return recovered
+            evidence = error.diagnostic
+            if evidence is None:
+                raise ValueError("A background failure requires specific evidence")
+            if (previous is None or observed - previous.first_ms >= RETENTION_MS or
+                    (previous.code, previous.stage, previous.reason) != (error.code, evidence.stage, evidence.reason_code)):
+                previous = _ContinuousFailure(error.code, evidence.stage, evidence.reason_code, str(uuid4()), observed, 0)
+            current = replace(previous, occurrences=previous.occurrences + 1)
+            recorded = self.record(
+                name, "observed", event_id=current.event_id, outcome="failed", error_code=current.code,
+                stage=current.stage, reason_code=current.reason, failure_role="primary", source=source,
+                attrs={**(attrs or {}), "occurrences": current.occurrences, "first_observed_ms": current.first_ms,
+                       "last_observed_ms": observed},
+            )
+            if recorded is not None or key in self._continuous_failures:
+                self._continuous_failures[key] = current
+                if len(self._continuous_failures) > MAX_QUEUE:
+                    del self._continuous_failures[next(iter(self._continuous_failures))]
+            return recorded
 
     def _count(self, kind: str, count: int) -> None:
         with self._lock:
@@ -351,6 +421,15 @@ class RunLog:
         """Read the export selection and its retention and loss notes."""
         return self._invoke("range", (since_ms, until_ms, limit, selector), "range")
 
+    def export_snapshot(self) -> tuple[int, int | None, int | None, int | None]:
+        """Get the archive's upper event sequence on the owner thread."""
+        return self._invoke("export_snapshot", None, "export")
+
+    def export_page(self, since_ms: int, until_ms: int | None, selector: DiagnosticSelector | None,
+                    snapshot: int, after: tuple[int, int] | None):
+        """Read one bounded page of the archive selection."""
+        return self._invoke("export_page", (since_ms, until_ms, selector, snapshot, after), "export")
+
     def store_generation(self) -> int:
         """Read the active store generation for a request spanning multiple reads."""
         with self._lock:
@@ -358,6 +437,25 @@ class RunLog:
                 raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostics store is not attached",
                                    details={"stage": "export", "reason_code": "store_changed"})
             return self._generation
+
+    def notification_generation(self) -> str:
+        """Identify the data generation even while diagnostics are temporarily unavailable."""
+        return self.notification_identity()["notification_generation"]
+
+    def notification_identity(self) -> dict[str, str | None]:
+        """Expose the current store generation and its pre-attachment alias atomically."""
+        with self._lock:
+            return {
+                "notification_generation": self._notification_store_id or self._notification_bootstrap_id or self.runtime_id,
+                "notification_alias": self._notification_bootstrap_id if self._notification_store_id is not None else None,
+            }
+
+    def reset_notification_generation(self) -> None:
+        """Stop accepting reports from a committed, replaced Data Root."""
+        with self._lock:
+            self._notification_bootstrap_id = str(uuid4())
+            self._notification_store_id = None
+            self._continuous_failures.clear()
 
     def attachment(self, event_id: str) -> bytes | None:
         """Read one stored attachment body on the diagnostic thread."""
@@ -369,22 +467,25 @@ class RunLog:
             found = next((event for event in self._queue if event.event_id == event_id), None)
             return found if found is not None else self._inflight.get(event_id)
 
-    def submit_report(self, event: LogEvent) -> str:
+    def submit_report(self, event: LogEvent, generation: str | None = None) -> str:
         """Compare and accept a browser report on the diagnostic thread."""
-        return self._invoke("report", event, "report")
+        return self._invoke("report", (event, generation), "report")
 
-    def _accept_report(self, store: LogStore, event: LogEvent) -> str:
+    def _accept_report(self, store: LogStore, event: LogEvent, generation: str | None) -> str:
         existing = store.report_identity(event.event_id)
         with self._lock:
             if self._detach_request is not None or self._stopping.is_set():
                 raise LogStoreError("store_closing", "report")
             if self._state != "available":
                 raise LogStoreError(self._reason or "store_io_failed", "report")
+            if generation is not None and generation not in {store.store_id, self._notification_bootstrap_id}:
+                raise StorageError("TARGET_INSTANCE_MISMATCH", "This notification belongs to a previous diagnostic store",
+                                   diagnostic=FailureEvidence("report_notification", "store_changed"))
             queued = self.queued(event.event_id)
             if existing is None and queued is not None:
-                existing = queued.source, queued.request_id, queued.attrs
+                existing = _report_identity(queued)
             if existing is not None:
-                if existing == (event.source, event.request_id, event.attrs):
+                if existing == _report_identity(event):
                     return "duplicate"
                 raise StorageError("IDEMPOTENCY_CONFLICT",
                                    "This event id is already used by a different diagnostic record",
@@ -392,6 +493,7 @@ class RunLog:
             if not self._enqueue(event):
                 raise LogStoreError("report_queue_full", "report")
         return "accepted"
+
 
     def _invoke(self, kind: str, payload, stage: str):
         deadline = monotonic() + READ_WAIT_SECONDS
@@ -488,6 +590,10 @@ class RunLog:
         with self._lock:
             self._store = store
             self._generation = store.generation
+            if self._notification_store_id is not None and self._notification_store_id != store.store_id:
+                self._notification_bootstrap_id = None
+                self._continuous_failures.clear()
+            self._notification_store_id = store.store_id
             self._state = "available"
             self._reason = None
             self._stage = "search"
@@ -502,7 +608,7 @@ class RunLog:
             try:
                 if monotonic() > deadline:
                     raise LogStoreError("request_deadline_exceeded", kind)
-                result = self._accept_report(store, payload) if kind == "report" else _dispatch_read(store, kind, payload)
+                result = self._accept_report(store, *payload) if kind == "report" else _dispatch_read(store, kind, payload)
                 future.set_result(result)
             except (LogStoreError, StorageError) as exc:
                 future.set_exception(exc)
@@ -663,6 +769,10 @@ class RunLog:
 
 
 def _dispatch_read(store: LogStore, kind: str, payload):
+    if kind == "export_snapshot":
+        return store.export_snapshot()
+    if kind == "export_page":
+        return store.export_page(*payload)
     if kind == "search":
         return store.search(payload)
     if kind == "get":
@@ -672,6 +782,11 @@ def _dispatch_read(store: LogStore, kind: str, payload):
     if kind == "attachment":
         return store.attachment(payload)
     raise LogStoreError("invalid_selector", kind)
+
+
+def _report_identity(event: LogEvent) -> tuple:
+    return (event.source, event.event_name, event.request_id, event.operation_id, event.prompt_id,
+            event.node_id, event.error_code, event.stage, event.reason_code, event.attrs)
 
 
 def _now_ms() -> int:

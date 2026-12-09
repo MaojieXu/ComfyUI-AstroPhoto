@@ -2,23 +2,30 @@ import { app } from '../host/comfy';
 import { reportFrontendError } from './failureReporting';
 export class ApiError extends Error {
   constructor(public code: string, public status?: number, public fields?: Record<string, unknown>, public requestId?: string,
-    public details?: Record<string, unknown>) { super(code); }
+    public details?: Record<string, unknown>, public eventId?: string, public stage?: string,
+    public reasonCode?: string) { super(code); }
 }
 export function displayError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   console.error('AstroPhoto unexpected error', error);
-  return new ApiError('unknown');
+  return new ApiError('unexpected');
 }
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 export async function httpError(response: Response): Promise<ApiError> {
-  const result = await response.json?.().catch(() => null);
-  const error = isRecord(result) && isRecord(result.error) ? result.error.code : isRecord(result) ? result.reason : null;
-  const details = isRecord(result) && isRecord(result.error) && isRecord(result.error.details) ? result.error.details : null;
+  const result = await Promise.resolve(response.json?.()).catch(() => null);
+  const record = isRecord(result) && isRecord(result.error) ? result.error : null;
+  const header = (name: string) => response.headers?.get(name);
+  const error = header('X-AstroPhoto-Error-Code') ?? (record ? record.code : isRecord(result) ? result.reason : null);
+  const details = record && isRecord(record.details) ? record.details : null;
+  const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
+  const requestId = text(isRecord(result) ? result.request_id : undefined) ?? text(response.headers?.get('X-Request-ID'));
   return new ApiError(typeof error === 'string' ? error : 'http', response.status,
-    isRecord(details?.fields) ? details.fields : undefined,
-    isRecord(result) && typeof result.request_id === 'string' ? result.request_id : undefined, details ?? undefined);
+    isRecord(details?.fields) ? details.fields : undefined, requestId, details ?? undefined,
+    text(record?.event_id ?? header('X-AstroPhoto-Event-ID')),
+    text(record?.stage ?? header('X-AstroPhoto-Failure-Stage')),
+    text(record?.reason_code ?? header('X-AstroPhoto-Failure-Reason')));
 }
 export async function getJson(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<unknown> {
   return requestJson(path, "GET", undefined, signal, undefined, cache);

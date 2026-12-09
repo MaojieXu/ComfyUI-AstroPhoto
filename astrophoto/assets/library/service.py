@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.manager import source_stat
 from ...storage.paths import safe_join_workspace
 from ...storage.workspace_state import FILE_UNAVAILABLE, UNAVAILABLE, coded
@@ -89,6 +89,11 @@ class PhotographyLibrary:
         roots = {}
         records = {row["id"]: self._check_availability(session, row, placement, roots)
                    for row, placement in queries.file_rows(session, asset_ids=ids)}
+        if missing := next((ident for ident in ids if ident not in records), None):
+            queries.asset(session, missing)
+            raise StorageError("RECOVERY_REQUIRED", "A registered asset has no storage location",
+                               details={"asset_id": missing},
+                               diagnostic=FailureEvidence("resolve_collection_members", "asset_location_missing"))
         return [records[ident] for ident in ids]
 
     def get_asset(self, asset_id):
@@ -99,22 +104,27 @@ class PhotographyLibrary:
         devices = queries.equipment_types(session, attrs)
         if camera := attrs.get("camera_id"):
             if devices.get(camera) != "camera":
-                raise StorageError("INVALID_LIBRARY_REFERENCE")
+                raise StorageError("INVALID_LIBRARY_REFERENCE",
+                                   diagnostic=FailureEvidence("validate_asset_links", "state_conflict"))
         if train_id := attrs.get("optical_train_id"):
             train = queries.optical_train(session, train_id)
             if train is None or (train.deleted_at_utc and (previous or {}).get("optical_train_id") != train_id):
-                raise StorageError("INVALID_LIBRARY_REFERENCE")
+                raise StorageError("INVALID_LIBRARY_REFERENCE",
+                                   diagnostic=FailureEvidence("validate_asset_links", "lookup_missing"))
         if set(attrs.get("equipment_ids") or []) - devices.keys():
-            raise StorageError("INVALID_LIBRARY_REFERENCE")
+            raise StorageError("INVALID_LIBRARY_REFERENCE",
+                               diagnostic=FailureEvidence("validate_asset_links", "lookup_missing"))
         if source := attrs.get("source_asset_id"):
             queries.asset(session, source)
         if group := attrs.get("source_collection_id"):
             if not queries.collection_exists(session, group):
-                raise StorageError("INVALID_LIBRARY_REFERENCE")
+                raise StorageError("INVALID_LIBRARY_REFERENCE",
+                                   diagnostic=FailureEvidence("validate_asset_links", "lookup_missing"))
         if master := attrs.get("calibration_source_asset_id"):
             queries.asset(session, master)
             if queries.attributes(session, master).get("usage") != attrs.get("calibration_method"):
-                raise StorageError("INVALID_CALIBRATION_MASTER")
+                raise StorageError("INVALID_CALIBRATION_MASTER",
+                                   diagnostic=FailureEvidence("validate_asset_links", "state_conflict"))
 
     def validate_import(self, attrs):
         with self.db.session() as session:
@@ -177,7 +187,7 @@ class PhotographyLibrary:
         with self.db.session() as session:
             output = queries.formal_output(session, identifier(output_id))
             if output is None:
-                raise StorageError("OUTPUT_NOT_FOUND")
+                raise StorageError("OUTPUT_NOT_FOUND", diagnostic=FailureEvidence("resolve_output", "lookup_missing"))
             root = self.runtime.workspaces.require(output.workspace_id, write=False)
             path = safe_join_workspace(root, output.relative_key)
         source_stat(path)
@@ -194,21 +204,23 @@ class PhotographyLibrary:
         with self.db.session() as session:
             output = queries.formal_output(session, output_id)
             if output is None:
-                raise StorageError("OUTPUT_NOT_FOUND")
+                raise StorageError("OUTPUT_NOT_FOUND", diagnostic=FailureEvidence("resolve_output", "lookup_missing"))
             workspace_id = output.workspace_id
         with self.runtime.workspaces.lease(workspace_id), self.db.session(transaction="write") as session:
             if existing := queries.existing_asset(session, output_id):
                 return self._asset_data(session, existing)
             output = queries.formal_output(session, output_id)
             if output is None:
-                raise StorageError("OUTPUT_NOT_FOUND")
+                raise StorageError("OUTPUT_NOT_FOUND",
+                                   diagnostic=FailureEvidence("collect_output", "lookup_missing"))
             if output.workspace_id != workspace_id:
-                raise StorageError("REVISION_CONFLICT")
+                raise StorageError("REVISION_CONFLICT",
+                                   diagnostic=FailureEvidence("collect_output", "revision_mismatch"))
             root = self.runtime.workspaces.require(workspace_id, write=False)
             path = safe_join_workspace(root, output.relative_key)
             info = source_stat(path)
             if output.provenance.get("size_bytes", info.st_size) != info.st_size:
-                raise StorageError("SOURCE_CHANGED")
+                raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("collect_output", "source_changed"))
             record = writes.insert_asset(session, output_id, path.name, info.st_size, info.st_mtime_ns)
             writes.insert_location(session, output_id, location_id=str(uuid4()),
                                    workspace_id=workspace_id, relative_key=output.relative_key)

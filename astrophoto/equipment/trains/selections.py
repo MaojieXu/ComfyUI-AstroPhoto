@@ -1,5 +1,6 @@
 """Resolve exact member names to IDs within the train write transaction."""
 
+from ...core.errors import FailureEvidence
 from ..devices.queries import by_names
 from ..rules import invalid, name_key
 
@@ -19,17 +20,18 @@ def resolve(session, submitted):
         if field not in values:
             continue
         if target in values:
-            invalid(field, "duplicate_selector")
+            invalid(field, "duplicate_selector",
+                    diagnostic=FailureEvidence("resolve_train_members", "duplicate_resource"))
         supplied = values.pop(field)
         names = supplied if isinstance(supplied, list) else [] if supplied is None else [supplied]
         keys = [name_key(name) for name in names]
         if len(set(keys)) != len(keys):
-            invalid(field, "duplicate")
+            invalid(field, "duplicate", diagnostic=FailureEvidence("resolve_train_members", "duplicate_resource"))
         selections[field] = keys
     matches = by_names(session, (key for keys in selections.values() for key in keys))
     for field, keys in selections.items():
         if any(key not in matches for key in keys):
-            invalid(field, "missing_equipment")
+            invalid(field, "missing_equipment", diagnostic=FailureEvidence("resolve_train_members", "lookup_missing"))
         ids = [matches[key].id for key in keys]
         target = NAME_FIELDS[field]
         values[target] = ids if target.endswith("_ids") else next(iter(ids), None)

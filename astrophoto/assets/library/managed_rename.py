@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ...core.config import read_json, sync_directory, write_json_atomically
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.import_planner import check_destination, disk_name_key, managed_destination
 from ...storage.paths import checked_path, rename_noreplace, safe_join_workspace
 from . import managed_queries, managed_writes
@@ -26,7 +26,8 @@ def _move(source, destination):
     try:
         rename_noreplace(source, destination)
     except FileExistsError as exc:
-        raise StorageError("OBJECT_CONFLICT") from exc
+        raise StorageError("OBJECT_CONFLICT",
+                           diagnostic=FailureEvidence("rename_managed_directory", "duplicate_resource")) from exc
     sync_directory(source.parent)
     if source.parent != destination.parent:
         sync_directory(destination.parent)
@@ -39,16 +40,19 @@ def _reconcile(runtime, journal):
             directory = managed_queries.registered_directory(session, entry)
             old, temporary, new = _paths(runtime, entry)
             if directory not in {entry["old"], entry["new"]}:
-                raise StorageError("RECOVERY_REQUIRED")
+                raise StorageError("RECOVERY_REQUIRED",
+                                   diagnostic=FailureEvidence("recover_managed_rename", "read_failed"))
             desired = old if directory == entry["old"] else new
             if desired.exists() and desired.name in {item.name for item in desired.parent.iterdir()}:
                 if _identity(desired) != entry["identity"]:
-                    raise StorageError("RECOVERY_REQUIRED")
+                    raise StorageError("RECOVERY_REQUIRED",
+                                       diagnostic=FailureEvidence("recover_managed_rename", "read_failed"))
                 continue
             candidates = (temporary, new if desired is old else old)
             original = next((path for path in candidates if path.exists() and _identity(path) == entry["identity"]), None)
             if original is None:
-                raise StorageError("RECOVERY_REQUIRED")
+                raise StorageError("RECOVERY_REQUIRED",
+                                   diagnostic=FailureEvidence("recover_managed_rename", "read_failed"))
             if original is not temporary:
                 _move(original, temporary)
             _move(temporary, desired)
@@ -102,7 +106,8 @@ def catalog_edit(runtime, rename):
                 actual = {path.name for path in files}
                 if (not old.is_dir() or any(not path.is_file() for path in files)
                         or not names <= actual or (claim is None and actual != names)):
-                    raise StorageError("OBJECT_CONFLICT", "Unexpected or missing files in the material directory")
+                    raise StorageError("OBJECT_CONFLICT", "Unexpected or missing files in the material directory",
+                                       diagnostic=FailureEvidence("rename_managed_directory", "state_conflict"))
                 for filename in actual:
                     managed_destination(root, managed_relative_key(filename, attrs, name))
                 managed_writes.update_file_keys(locations, attrs, name)
@@ -110,7 +115,8 @@ def catalog_edit(runtime, rename):
                     continue
                 if any(item.name != old.name and disk_name_key(item.name) == disk_name_key(new.name)
                        for item in new.parent.iterdir()):
-                    raise StorageError("OBJECT_CONFLICT")
+                    raise StorageError("OBJECT_CONFLICT",
+                                       diagnostic=FailureEvidence("rename_managed_directory", "duplicate_resource"))
                 if claim:
                     managed_writes.move_directory_claim(session, claim, new_key)
                 anchor = {"collection": resource_id} if claim else {"location": locations[0].id}

@@ -4,6 +4,7 @@ import { showDetails } from '../../host/dialog';
 import { displayError, isRecord } from '../../api/client';
 import { fetchOperations, isPartialReceipt, mutate, operationPath, type Receipt } from '../../api/storage';
 import { errorText, type Translate } from '../../i18n/errorText';
+import type { NotificationEvidence } from '../../api/notificationReporting';
 
 export const taskReceipts = shallowRef<Receipt[]>([]);
 export const taskPollError = shallowRef('');
@@ -31,25 +32,28 @@ export function observeTask(id: string) {
 }
 
 export function notifyTask(id: string, state: string, kind: 'success' | 'error' | 'warning', title: string, description?: string,
-  action?: { label: string; onClick: () => unknown }) {
+  action?: { label: string; onClick: () => unknown },
+  evidence?: Omit<NotificationEvidence, 'area' | 'key'>) {
   const key = `${id}:${state}`;
   if (notifications.has(key)) return;
+  const presented: NotificationEvidence = { area: 'tasks', key: state, operationId: id, ...evidence };
   if (kind === 'success') {
     dismissNotification(openNotices.get(id));
     openNotices.delete(id);
-    notifyHost(kind, title, { description, duration: 4000 });
+    notifyHost(kind, title, { description, duration: 4000 }, presented);
   } else {
     dismissNotification(openNotices.get(id));
     openNotices.set(id, notifyHost(kind, title, {
       description, action, duration: kind === 'warning' ? 8000 : Infinity,
-    }));
+    }, presented));
   }
   notifications.add(key);
 }
 
 export function reportTaskError(id: string, code: string, title: string, description?: string) {
   taskLocalErrors.value = { ...taskLocalErrors.value, [id]: code };
-  notifyTask(id, `error:${code}`, 'error', title, description ?? (translate ? errorText(translate, code) : code));
+  notifyTask(id, `error:${code}`, 'error', title, description ?? (translate ? errorText(translate, code) : code),
+    undefined, { errorCode: code });
 }
 
 export function clearTaskError(id: string) {
@@ -90,7 +94,7 @@ export async function retryTask(job: Receipt, signal?: AbortSignal) {
     if (!signal?.aborted && translate) {
       const code = displayError(cause).code;
       notifyTask(job.operation_id, `retry:${code}`, 'error', translate('taskPanel.retryFailed'), errorText(translate, code),
-        { label: translate('actions.retry'), onClick: () => retryTask(job, signal) });
+        { label: translate('actions.retry'), onClick: () => retryTask(job, signal) }, { errorCode: code });
     }
   } finally {
     retrying.delete(job.operation_id);
@@ -105,9 +109,12 @@ function reportOutcome(job: Receipt) {
     ? job.receipt.errors.map(item => [item.entry, errorText(translate!, item.code)].filter(Boolean).join(' · ')) : [];
   const details = (title: string, lines: string[], operationId = job.operation_id) => {
     const t = translate!;
+    const facts = [...lines, `${t('diagnostics.taskId')}: ${operationId}`];
     return { label: t('taskPanel.details'), onClick: () => {
       const latest = taskReceipts.value.find(row => row.operation_id === job.operation_id) ?? job;
-      const close = showDetails(title, lines, canRetryTask(latest) ? { label: t('actions.retry'), run: () => {
+      const copy = { label: t('diagnostics.copyEvidence'), copied: t('diagnostics.copyEvidenceDone'),
+        failed: t('diagnostics.copyEvidenceFailed') };
+      const close = showDetails(title, facts, canRetryTask(latest) ? { label: t('actions.retry'), run: () => {
         close?.();
         const current = taskReceipts.value.find(row => row.operation_id === job.operation_id);
         if (current) void retryTask(current);
@@ -116,17 +123,18 @@ function reportOutcome(job: Receipt) {
         void import('../diagnostics/open').then(module => module.openDiagnostics({
           selector: { kind: 'operation_id', id: operationId },
         }));
-      } });
+      } }, copy);
     } };
   };
   if (job.phase === 'completed' && !job.error) clearTaskError(job.operation_id);
   if (job.error || job.phase === 'failed' || job.receipt.direct_import === true && firstError) {
-    const code = job.error?.code || firstError?.code || 'unknown';
+    const code = job.error?.code || firstError?.code || 'unexpected';
     const title = translate('taskPanel.failedTitle', { name });
     notifyTask(job.operation_id, `error:${code}`, 'error', title, errorText(translate, code),
-      details(title, [errorText(translate, code), code, ...issueDetails]));
+      details(title, [errorText(translate, code), code, ...issueDetails]), { errorCode: code });
   } else if (hasBindingFailure(job)) {
-    notifyTask(job.operation_id, 'partial:binding', 'warning', translate('assetLibrary.bindingFailed'), translate('assetLibrary.bindingFailedHint'));
+    notifyTask(job.operation_id, 'partial:binding', 'warning', translate('assetLibrary.bindingFailed'), translate('assetLibrary.bindingFailedHint'),
+      details(translate('assetLibrary.bindingFailed'), [translate('assetLibrary.bindingFailedHint')]));
   } else if (isPartialReceipt(job)) {
     const title = translate('taskPanel.partial', { name });
     notifyTask(job.operation_id, 'partial', 'warning', title, translate('taskPanel.partialHint'), details(title,

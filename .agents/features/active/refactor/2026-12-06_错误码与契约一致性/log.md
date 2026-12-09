@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 当前状态为活动。2026-12-09 按用户确认恢复，由[全业务错误通知与日志接入](../../feature/2026-12-09_全业务错误通知与日志接入/log.md)承接。下文保留暂缓前的调查和验收记录。
+- 当前状态为活动。2026-12-09 按用户确认恢复，由[全业务错误通知与日志接入](../../../completed/feature/2026-12-09_全业务错误通知与日志接入/log.md)承接。下文保留暂缓前的调查和验收记录。
 - 状态：活动；需求已记录，**未实施**。来源为第四阶段标准化域的调查结论（[report-04-standardization.md](../../../paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-standardization.md)）。
 - 目标：让错误码登记、错误对象契约与日志取值枚举三者与文档主张一致，先补实现缺口，再决定是否加门禁。
 - 范围：`astrophoto/core/error_catalog.py`、`extension/siril/cli.py` 的码登记、`tests/backend/test_error_catalog.py` 的覆盖范围、日志 `outcome` 取值与 [诊断契约](../../../../../docs/modules/diagnostics.md) 的枚举。不含前端交互、不含预览倍率（属预览功能）。

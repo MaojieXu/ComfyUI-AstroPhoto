@@ -40,6 +40,7 @@
     "CODE_MISSING": "MCP 代码包不完整。重新安装 AstroPhoto 可恢复。",
     "START_FAILED": "MCP 服务无法启动。请在诊断详情中查看原因。",
     "HOST_NOT_LOCAL": "MCP 需要本机单用户、未启用 TLS 或 CORS 的 ComfyUI 宿主。",
+    "HOST_URL_UNAVAILABLE": "ComfyUI 未向 AstroPhoto 提供监听地址或端口。",
     "SERVER_STOPPED": "MCP 监听器意外停止。点击重试可重新启动。"
   }
 }

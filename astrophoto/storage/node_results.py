@@ -14,7 +14,7 @@ from shutil import rmtree
 from tempfile import TemporaryDirectory, mkdtemp
 from uuid import UUID
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .manager import fingerprint
 from .paths import checked_path, retry_windows_file_operation, safe_join_workspace
 
@@ -226,10 +226,15 @@ class NodeResultStore:
 
     def check_active(self, scope):
         scope = self._relative_scope(scope)
-        if self._closing or scope in self.retired:
-            raise StorageError("OPERATION_CANCELLED")
+        if self._closing:
+            raise StorageError("OPERATION_CANCELLED",
+                               diagnostic=FailureEvidence("check_result_scope", "storage_closing"))
+        if scope in self.retired:
+            raise StorageError("OPERATION_CANCELLED",
+                               diagnostic=FailureEvidence("check_result_scope", "result_scope_retired"))
         if scope.startswith(TAB_PREFIX) and scope not in self._tab_nodes.get(scope.split("/", 1)[0], ()):
-            raise StorageError("OPERATION_CANCELLED")
+            raise StorageError("OPERATION_CANCELLED",
+                               diagnostic=FailureEvidence("check_result_scope", "result_tab_not_active"))
 
     @contextmanager
     def use(self, scope: str) -> Iterator[None]:

@@ -23,6 +23,8 @@ from .security import REQUEST_POLICIES, direct_local_request, is_agent
 
 logger = logging.getLogger(__name__)
 _ECHO_RUNTIME = web.RequestKey("astrophoto_runtime_echo", bool)
+_NATIVE_FAILURE = web.RequestKey("astrophoto_native_failure", tuple)
+_NATIVE_RESPONSE_FAILURE = web.RequestKey("astrophoto_native_response_failure", StorageError)
 
 _DENIED_OUTCOMES = frozenset({"denied"})
 _REJECTED_OUTCOMES = frozenset({"rejected"})
@@ -32,6 +34,8 @@ _REJECTED_OUTCOMES = frozenset({"rejected"})
 class _Receipt:
     request_id: str
     error: str | None = None
+    stage: str | None = None
+    reason: str | None = None
     operation_id: str | None = None
     event_id: str | None = None
     recorded: bool = False
@@ -110,13 +114,25 @@ def observe(runtime, spec, dispatch):
                                duration_ms=elapsed, source="host.api", attrs={
                                    "method": spec.method, "route": spec.path, "http_status": status})
                     else:
-                        record("http.request", "finished", outcome=outcome,
-                               stage="dispatch_handler", reason_code="handler_exception",
-                               error_code=receipt.error or "INTERNAL_STORAGE_ERROR", failure_role="primary",
+                        code = receipt.error or "INTERNAL_STORAGE_ERROR"
+                        record("http.request", "finished", outcome=_outcome_for(code),
+                               stage=receipt.stage or "dispatch_handler",
+                               reason_code=receipt.reason or "handler_exception",
+                               error_code=code, failure_role="primary",
                                duration_ms=elapsed, source="host.api", attrs={
                                    "method": spec.method, "route": spec.path, "http_status": status})
 
     return wrapped
+
+
+def note_native_failure(request, code, stage, reason):
+    """Let a native route name the real failure it is about to return."""
+    request[_NATIVE_FAILURE] = (code, stage, reason)
+
+
+def note_native_response_failure(request: web.Request, error: StorageError) -> None:
+    """Pass evidence from a native failure without replacing its response."""
+    request[_NATIVE_RESPONSE_FAILURE] = error
 
 
 def native_handler(runtime, spec):
@@ -126,9 +142,42 @@ def native_handler(runtime, spec):
             receipt.error = "TARGET_INSTANCE_MISMATCH"
             return storage_error_response(StorageError(receipt.error), receipt.request_id)
         response = await spec.action(request)
+        if response.status >= 400 and (error := request.get(_NATIVE_RESPONSE_FAILURE)) is not None:
+            evidence = _evidence_for(error)
+            receipt.error, receipt.stage, receipt.reason = error.code, evidence.stage, evidence.reason_code
+            outcome = ("denied" if response.status in {401, 403} else
+                       "failed" if response.status >= 500 else _outcome_for(error.code))
+            receipt.event_id = record(
+                "http.request", "finished", outcome=outcome, stage=evidence.stage,
+                reason_code=evidence.reason_code, error_code=error.code, failure_role="primary",
+                duration_ms=(monotonic() - receipt.started) * 1000, source="host.api",
+                attrs={"method": spec.method, "route": spec.path, "http_status": response.status})
+            receipt.recorded = True
+            if not response.prepared:
+                response.headers["X-AstroPhoto-Error-Code"] = error.code
+                response.headers["X-AstroPhoto-Failure-Stage"] = evidence.stage
+                response.headers["X-AstroPhoto-Failure-Reason"] = evidence.reason_code
+                if receipt.event_id is not None:
+                    response.headers["X-AstroPhoto-Event-ID"] = receipt.event_id
+        if note := request.get(_NATIVE_FAILURE):
+            code, stage, reason = note
+            receipt.error, receipt.stage, receipt.reason = code, stage, reason
+            status = spec_for(code).http_status
+            receipt.event_id = record(
+                "http.request", "finished", outcome=_outcome_for(code), stage=stage,
+                reason_code=reason, error_code=code, failure_role="primary",
+                duration_ms=(monotonic() - receipt.started) * 1000, source="host.api",
+                attrs={"method": spec.method, "route": spec.path, "http_status": status})
+            receipt.recorded = True
+            response = storage_error_response(StorageError(code), receipt.request_id,
+                                              event_id=receipt.event_id,
+                                              evidence=FailureEvidence(stage, reason))
         if (runtime_headers and direct_local_request(request, runtime) and response.status != 403
                 and not response.prepared):
             response.headers["X-AstroPhoto-Runtime-ID"] = runtime.runtime_instance_id
+        if (response.status >= 400 and not response.prepared
+                and "X-Request-ID" not in response.headers):
+            response.headers["X-Request-ID"] = receipt.request_id
         return response
 
     return observe(runtime, spec, dispatch)
@@ -180,7 +229,7 @@ def handler(runtime, spec: RouteSpec):
         receipt.recorded = True
         return storage_error_response(exc, receipt.request_id,
                                       invalid_request_status=spec.invalid_request_status,
-                                      event_id=receipt.event_id)
+                                      event_id=receipt.event_id, evidence=evidence)
 
     def caller(request):
         agent = is_agent(request)

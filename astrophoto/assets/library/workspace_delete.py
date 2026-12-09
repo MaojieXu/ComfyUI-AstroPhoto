@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from ...core.config import read_json
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import CalibrationBinding, CalibrationMaster, CollectionDirectory, Subframe, SubframeCollection
 from ...database.library_models import FormalOutput
 from ...database.models import Asset, AssetLocation
@@ -32,7 +32,8 @@ def remove_workspace(runtime, workspace, revision, approval):
         row = registry.check_removal(session, workspace, revision)
         impact, root, groups, outputs, candidates = _inspect(runtime, session, row)
         if impact["impact_revision"] != approval:
-            raise StorageError("REVISION_CONFLICT", "Storage location deletion impact changed")
+            raise StorageError("REVISION_CONFLICT", "Storage location deletion impact changed",
+                               diagnostic=FailureEvidence("remove_workspace", "revision_mismatch"))
         ids = impact["asset_ids"]
         settings = _remaining_settings(registry, workspace)
         if root is not None:
@@ -54,7 +55,8 @@ def _inspect(runtime, session, row):
     registry = runtime.workspaces
     status = registry.check_status(row, inspect_contents=False)["underlying_status"]
     if status not in {"offline", "online"}:
-        raise StorageError(f"WORKSPACE_{status.upper()}")
+        raise StorageError(f"WORKSPACE_{status.upper()}",
+                           diagnostic=FailureEvidence("remove_workspace", "state_conflict"))
     root = Path(row.root_path) if status == "online" else None
     if root is not None:
         registry.verify_location(row.id, root)
@@ -136,7 +138,8 @@ def _remaining_settings(registry, workspace):
 def _output_files(runtime, root, outputs, asset_keys):
     for output in outputs:
         if not output.relative_key.startswith("outputs/"):
-            raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN")
+            raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN",
+                               diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
         if output.relative_key not in asset_keys:
             yield _output_candidate(runtime, root, output, output.relative_key, "output")
         if key := formal_receipt_key(output):
@@ -149,7 +152,8 @@ def _output_candidate(runtime, root, output, key, kind):
     previous = read_json(marker) if marker.exists() else None
     target = {"workspace": output.workspace_id, "key": key}
     if previous is not None and previous.get("target") != target:
-        raise StorageError("RECOVERY_REQUIRED")
+        raise StorageError("RECOVERY_REQUIRED",
+                           diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
     try:
         info = source_stat(path)
     except StorageError as exc:
@@ -157,17 +161,21 @@ def _output_candidate(runtime, root, output, key, kind):
             raise
         return key, (key, path, marker, previous, False, False)
     if info.st_nlink != 1:
-        raise StorageError("MANAGED_FILE_SHARED")
+        raise StorageError("MANAGED_FILE_SHARED",
+                           diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
     if kind == "receipt":
         receipt = read_json(path)
         expected = {"instance_id": runtime.workspaces.instance_id, "workspace_id": output.workspace_id,
                     "run_id": output.id, "producer": output.provenance["producer"], "state": "completed",
                     "command_id": output.provenance.get("command_id")}
         if any(receipt.get(field) != value for field, value in expected.items()):
-            raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN")
+            raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN",
+                               diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
     elif (info.st_size, info.st_mtime_ns) != (output.provenance.get("size_bytes"), output.provenance.get("mtime_ns")):
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED",
+                           diagnostic=FailureEvidence("verify_managed_file", "source_changed"))
     intent = {"target": target, "identity": fingerprint(info)}
     if previous is not None and previous != intent:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED",
+                           diagnostic=FailureEvidence("verify_managed_file", "source_changed"))
     return key, (key, path, marker, intent, False, True)

@@ -2,10 +2,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from astrophoto.assets.projects import routes, schemas, service, tree
-from astrophoto.core.errors import StorageError
+from astrophoto.core.errors import FailureEvidence, StorageError
 from astrophoto.database.catalog_models import AssetName, Project, ProjectNode, SubframeCollection
 from astrophoto.database.manager import DatabaseManager
 from astrophoto.database.models import Asset
@@ -136,9 +137,12 @@ def test_project_domain_enforces_revision_for_direct_updates(runtime):
     created = create_project(runtime)
     updated = service.save_project(runtime, schemas.UpdateProject(revision=created["revision"], name="Updated"),
                                    created["id"])
-    for invalid in (created["revision"], True, None):
-        with pytest.raises(StorageError, match="REVISION_CONFLICT"):
-            service.save_project(runtime, schemas.UpdateProject(revision=invalid, name="Wrong"), created["id"])
+    with pytest.raises(StorageError, match="REVISION_CONFLICT"):
+        service.save_project(runtime, schemas.UpdateProject(revision=created["revision"], name="Wrong"),
+                             created["id"])
+    for invalid in (True, None):
+        with pytest.raises(ValidationError):
+            schemas.UpdateProject(revision=invalid, name="Wrong")
     with runtime.db.session(transaction="read") as session:
         row = session.get(Project, created["id"])
         assert row.name == "Updated" and row.revision == updated["revision"]
@@ -186,6 +190,24 @@ def test_project_tree_rejects_children_of_non_folder(runtime):
     assert caught.value.code == "RECOVERY_REQUIRED"
     with runtime.db.session(transaction="read") as session:
         assert session.get(ProjectNode, child["id"]) is not None
+
+
+def test_project_tree_failures_record_the_observed_stage(runtime):
+    with pytest.raises(StorageError) as missing:
+        service.read_projects(runtime, schemas.NamedProjectQuery(name="Absent"))
+    assert missing.value.diagnostic == FailureEvidence("resolve_project", "lookup_missing")
+    project_id = create_project(runtime)["id"]
+    folder(runtime, project_id, "Folder")
+    with pytest.raises(StorageError) as duplicate:
+        folder(runtime, project_id, "Folder")
+    assert duplicate.value.diagnostic == FailureEvidence("save_node", "duplicate_resource")
+    with pytest.raises(StorageError) as unresolved:
+        service.add_references(runtime, project_id, schemas.AddReferences(
+            parent_path="/", assets=[{"resource_name": "Absent asset"}]))
+    assert unresolved.value.diagnostic == FailureEvidence("bind_project_assets", "lookup_missing")
+    with pytest.raises(StorageError) as unknown_node:
+        service.read_project(runtime, project_id, schemas.ProjectViewQuery(path="/Missing"))
+    assert unknown_node.value.diagnostic == FailureEvidence("resolve_tree_node", "lookup_missing")
 
 
 def test_project_descendants_keep_hierarchical_order_and_parent_paths():

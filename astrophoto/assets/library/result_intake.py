@@ -4,7 +4,7 @@ import logging
 from uuid import uuid4
 
 from ...core.config import sync_directory
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.import_planner import check_destination, managed_destination, validate_managed_path_length
 from ...storage.manager import fingerprint, publish_object, remove_stage, source_stat, stage_copy
 from ...storage.paths import safe_join_workspace
@@ -36,7 +36,8 @@ def _discard(runtime, root, result_id):
         if intent is None:
             return
         if queries.existing_asset(session, result_id) is not None:
-            raise StorageError("RECOVERY_REQUIRED", "Node result is both pending and registered")
+            raise StorageError("RECOVERY_REQUIRED", "Node result is both pending and registered",
+                               diagnostic=FailureEvidence("recover_node_result", "state_conflict"))
         data = intent.data
         stage, target = _paths(root, result_id, data)
         for file in (stage, target):
@@ -50,7 +51,8 @@ def _discard(runtime, root, result_id):
             if (not is_owned or any(entry != file for entry in folder.iterdir())
                     or (file == target and file.exists()
                         and fingerprint(source_stat(file)) != data.get("fingerprint"))):
-                raise StorageError("RECOVERY_REQUIRED", "Node result intake directory changed")
+                raise StorageError("RECOVERY_REQUIRED", "Node result intake directory changed",
+                                   diagnostic=FailureEvidence("recover_node_result", "state_conflict"))
             remove_stage(file)
             folder.rmdir()
             sync_directory(folder.parent)
@@ -83,7 +85,8 @@ def collect(runtime, path, *, result_id, expected_fingerprint, checkpoint, prove
         existing = queries.existing_asset(session, result_id)
         if existing is not None:
             if queries.attributes(session, result_id).get("node_result_id") != result_id:
-                raise StorageError("IDEMPOTENCY_CONFLICT")
+                raise StorageError("IDEMPOTENCY_CONFLICT",
+                                   diagnostic=FailureEvidence("collect_node_result", "duplicate_resource"))
             return
         intent = queries.node_result_intent(session, result_id)
         prior_workspace = intent.data["workspace_id"] if intent is not None else None
@@ -92,7 +95,7 @@ def collect(runtime, path, *, result_id, expected_fingerprint, checkpoint, prove
     checkpoint()
     expected = list(expected_fingerprint)
     if fingerprint(source_stat(path)) != expected:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("collect_node_result", "source_changed"))
     size = expected[0]
     workspace_id = runtime.capacity.select_workspace(size)
     with runtime.workspaces.lease(workspace_id):
@@ -114,7 +117,8 @@ def _copy_and_register(runtime, root, path, workspace_id, result_id, expected, c
         sync_directory(stage.parent.parent)
         with runtime.db.session(transaction="write") as session:
             if queries.existing_asset(session, result_id) is not None or queries.node_result_intent(session, result_id):
-                raise StorageError("IDEMPOTENCY_CONFLICT")
+                raise StorageError("IDEMPOTENCY_CONFLICT",
+                                   diagnostic=FailureEvidence("collect_node_result", "duplicate_resource"))
             writes.begin_node_result_intake(session, result_id, data)
             intent_attempted = True
         stage_copy(path, stage, expected, checkpoint)
@@ -127,13 +131,15 @@ def _copy_and_register(runtime, root, path, workspace_id, result_id, expected, c
         with runtime.capacity.lock, runtime.db.session(transaction="write") as session:
             runtime.capacity.recheck(reservation, root, 0, info.st_size)
             if runtime.workspaces.require(workspace_id) != root:
-                raise StorageError("WORKSPACE_IDENTITY_MISMATCH")
+                raise StorageError("WORKSPACE_IDENTITY_MISMATCH",
+                                   diagnostic=FailureEvidence("collect_node_result", "state_conflict"))
             intent = queries.node_result_intent(session, result_id)
             if fingerprint(source_stat(stage)) != intent.data["fingerprint"]:
-                raise StorageError("COPY_VERIFY_FAILED")
+                raise StorageError("COPY_VERIFY_FAILED",
+                                   diagnostic=FailureEvidence("collect_node_result", "copy_verification_failed"))
             checkpoint()
             if fingerprint(source_stat(path)) != expected:
-                raise StorageError("SOURCE_CHANGED")
+                raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("collect_node_result", "source_changed"))
             target.parent.parent.mkdir(parents=True, exist_ok=True)
             check_destination(target)
             publish_object(stage.parent, target.parent)

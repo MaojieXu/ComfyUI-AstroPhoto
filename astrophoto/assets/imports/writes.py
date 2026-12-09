@@ -1,7 +1,7 @@
 """Import mutations applied in the job owner's transaction."""
 
 from ...core.clock import utc_now
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import CollectionDirectory
 from ...database.library_models import LibraryRecord
 from ..catalog import writes as catalog_writes
@@ -12,7 +12,8 @@ def register_collection_directory(session, workspace, relative, collection):
     directory = relative.rpartition("/")[0]
     claims = queries.collection_directories(session, collection)
     if any((claim.workspace_id, claim.relative_key) != (workspace, directory) for claim in claims):
-        raise StorageError("OBJECT_CONFLICT", "Subframe group already owns another folder")
+        raise StorageError("OBJECT_CONFLICT", "Subframe group already owns another folder",
+                           diagnostic=FailureEvidence("create_calibration_group", "state_conflict"))
     if not queries.group_owns_directory(session, workspace, collection, relative):
         session.add(CollectionDirectory(workspace_id=workspace, relative_key=directory, collection_id=collection))
 

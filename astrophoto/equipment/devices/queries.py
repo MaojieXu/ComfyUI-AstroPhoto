@@ -2,7 +2,7 @@
 
 from sqlalchemy import or_, select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.equipment_models import Equipment
 from ..queries import archived_condition, columns, name_in_use, named_record, named_records, normalized_name_column, page, search_text
 from ..rules import name_key
@@ -23,7 +23,7 @@ def by_names(session, names):
 def require(session, equipment_id):
     entity = get(session, equipment_id)
     if entity is None:
-        raise StorageError("EQUIPMENT_NOT_FOUND")
+        raise StorageError("EQUIPMENT_NOT_FOUND", diagnostic=FailureEvidence("resolve_device", "lookup_missing"))
     return entity
 
 

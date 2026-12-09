@@ -57,6 +57,8 @@ export const SettingsPage = defineComponent(
             return (
                 <>
                     <div hidden={selected !== null} class="ap-scroll">
+                        {selected === null && statusResource.state === 'error' &&
+                            <Feedback error={statusResource.error} retry={refreshStatus} detailsFirst />}
                         {modules.map((id) => (
                             <button class="ap-module ap-row ap-row-stack" key={id} onClick={() => selectModule(id)}>
                                 <strong>{t(`modules.${id}.title`)}</strong>

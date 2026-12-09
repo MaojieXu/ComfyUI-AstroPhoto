@@ -19,6 +19,8 @@ FrontendArea = Literal[
     "app", "sidebar", "nodes", "tasks", "assets", "equipment", "projects", "storage", "mcp", "diagnostics",
 ]
 FrontendKind = Literal["component_error", "network_error", "response_decode_error"]
+NotificationKind = Literal["success", "info", "warning", "error"]
+SearchScope = Literal["failures", "notifications"]
 _ISO = r"^\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2})$"
 _SHORT = r"^[a-z][a-z0-9_.]{1,63}$"
 _CODE = r"^[A-Z][A-Z0-9_]{0,63}$"
@@ -56,6 +58,7 @@ class Compatibility(OutputModel):
 class SearchRequest(InputModel):
     since: str | None = Field(default=None, pattern=_ISO)
     until: str | None = Field(default=None, pattern=_ISO)
+    scope: SearchScope = "failures"
     source: DiagnosticSource | None = None
     error_code: str | None = Field(default=None, pattern=_CODE)
     limit: int = Field(default=20, ge=1, le=50, strict=True)
@@ -87,11 +90,7 @@ class ExportSelector(InputModel):
 
 
 class ExportRequest(InputModel):
-    selector: ExportSelector | None = None
-    since: str | None = Field(default=None, pattern=_ISO)
-    until: str | None = Field(default=None, pattern=_ISO)
-    include_raw_output: bool = False
-    raw_acknowledged: bool = False
+    selector: ExportSelector
 
 
 class EvidenceNote(OutputModel):
@@ -169,6 +168,27 @@ class FrontendReportResponse(OutputModel):
     request_id: str | None = None
 
 
+class NotificationReport(InputModel):
+    event_id: CanonicalId
+    generation: CanonicalId
+    kind: NotificationKind
+    area: FrontendArea
+    operation_id: CanonicalId | None = None
+    request_id: CanonicalId | None = None
+    prompt_id: str | None = Field(default=None, min_length=1, max_length=128)
+    node_id: str | None = Field(default=None, min_length=1, max_length=128)
+    error_code: str | None = Field(default=None, pattern=_CODE)
+    stage: str | None = Field(default=None, pattern=_SHORT)
+    reason_code: str | None = Field(default=None, pattern=_SHORT)
+    occurred_at: str | None = Field(default=None, pattern=_ISO)
+
+
+class NotificationReportResponse(OutputModel):
+    status: Literal["accepted", "duplicate"]
+    event_id: str
+    request_id: str | None = None
+
+
 class SystemStatus(OutputModel):
     extension: ExtensionIdentity
     api_version: Literal["v1"]
@@ -176,6 +196,8 @@ class SystemStatus(OutputModel):
     runtime: Registration
     data_home: str
     storage_instance_id: CanonicalId | None
+    notification_generation: CanonicalId | None = None
+    notification_alias: CanonicalId | None = None
     storage: StorageStatus
     capabilities: dict[str, Capability]
     compatibility: Compatibility

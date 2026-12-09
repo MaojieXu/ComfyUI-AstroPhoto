@@ -10,6 +10,31 @@ import { sirilBundle } from '../../../extension/siril/frontend';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 
+test('extract reason and copy work without diagnostics', async () => {
+  const i18n = createFrontendI18n();
+  i18n.global.locale.value = 'zh';
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const onExport = vi.fn().mockRejectedValue(new Error('diagnostics unavailable'));
+  const view = mount(NodeErrorDialog, {
+    props: { error: { code: 'SOURCE_NOT_FOUND', nodeType: 'AstroPhotoExtractFiles', nodeTitle: '提取文件',
+      promptId: 'run-1', executionNodeId: '1',
+      extractFailure: { stage: 'resolve_selection', reason: 'selected_files_missing', missingCount: 1 } },
+    onClose: vi.fn(), onExport },
+    global: { plugins: [i18n] },
+  });
+  try {
+    expect(view.text()).toContain('有 1 个已选文件已不在输入目录');
+    await view.findAll('button').find(button => button.text() === '导出日志')!.trigger('click');
+    await vi.waitFor(() => expect(view.text()).toContain('生成或下载日志失败'));
+    await view.findAll('button').find(button => button.text() === '复制排查信息')!.trigger('click');
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('有 1 个已选文件已不在输入目录'));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('run-1'));
+  } finally {
+    view.unmount();
+    writeText.mockRestore();
+  }
+});
+
 type Extension = Parameters<ComfyApp['registerExtension']>[0];
 
 function mountHost() {
@@ -217,9 +242,9 @@ test('the dialog localizes fields and omits run ID and time when the host did no
     global: { plugins: [i18n] },
   });
   expect(view.text()).toContain('错误码');
-  expect(view.text()).toContain('未知');
+  expect(view.text()).toContain('未取得');
   expect(view.text()).toContain('说明');
-  expect(view.text()).toContain('未知错误。');
+  expect(view.text()).toContain('界面还没有这个错误的说明');
   expect(view.text()).toContain('技术详情');
   expect(view.text()).not.toContain('宿主运行 ID');
   expect(view.text()).not.toContain('发生时间');
@@ -235,4 +260,25 @@ test('bundle-specific error codes use the bundle dictionary in the node dialog',
   });
   expect(view.text()).toContain('Siril processing failed.');
   view.unmount();
+});
+
+test('source failure offers copy and direct export', async () => {
+  const exportLogs = vi.fn().mockResolvedValue(undefined);
+  const i18n = createFrontendI18n();
+  i18n.global.locale.value = 'zh';
+  const view = mount(NodeErrorDialog, {
+    props: { error: { code: 'SOURCE_NOT_FOUND', nodeType: 'AstroPhotoFileSource', nodeTitle: '导入文件',
+      promptId: 'prompt-1', executionNodeId: '1' }, onClose: vi.fn(), onExport: exportLogs },
+    global: { plugins: [i18n] },
+  });
+  try {
+    expect(view.text()).toContain('复制排查信息');
+    const button = view.findAll('button').find(item => item.text() === '导出日志');
+    expect(button).toBeDefined();
+    await button!.trigger('click');
+    await vi.waitFor(() => expect(exportLogs).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(view.text()).toContain('诊断已下载。'));
+  } finally {
+    view.unmount();
+  }
 });

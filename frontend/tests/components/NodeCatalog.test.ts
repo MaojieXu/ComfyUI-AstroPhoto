@@ -445,7 +445,10 @@ test('direct node creation uses host notifications', async () => {
     expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('Node created.'), expect.anything());
     graph.add = () => null;
     button.click();
-    expect(toast.error).toHaveBeenCalled();
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      'ComfyUI could not insert the node into the active canvas.',
+      expect.objectContaining({ action: expect.objectContaining({ onClick: expect.any(Function) }) }),
+    ));
     wrapper.unmount();
   } finally { Reflect.deleteProperty(app.extensionManager, 'toast'); }
 });

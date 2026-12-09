@@ -1,12 +1,13 @@
 """Cache and render the Core file source preview."""
 
 from contextlib import contextmanager
+from time import monotonic
 from typing import Annotated
 
 from pydantic import Field
 
 from ...api.contract import CanonicalId, InputModel
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.node_results import tab_node_scope
 from ..execution.inputs import resolve_file
 from .display import DisplayRequest, render_cached
@@ -19,10 +20,18 @@ class CacheNode(InputModel):
     node_type: Annotated[str, Field(min_length=1, max_length=256)]
 
 
+PREVIEW_LOCK_TIMEOUT_SECONDS = 30.0
+
+
 @contextmanager
 def _preview_operation(storage, checkpoint):
+    deadline = monotonic() + PREVIEW_LOCK_TIMEOUT_SECONDS
     while not storage.formal_processing.acquire(timeout=0.1):
         checkpoint()
+        if monotonic() >= deadline:
+            raise StorageError(
+                "STORAGE_BUSY", "A formal result is still being published for this node",
+                diagnostic=FailureEvidence("preview_lock", "result_cache_busy"))
     try:
         checkpoint()
         yield
@@ -37,7 +46,8 @@ def display_cached(storage, source, cache, port, request: DisplayRequest):
 
     def checkpoint():
         if storage.closing.is_set():
-            raise StorageError("OPERATION_CANCELLED")
+            raise StorageError("OPERATION_CANCELLED",
+                               diagnostic=FailureEvidence("generate_preview", "storage_closing"))
         storage.node_results.check_active(scope)
 
     with _preview_operation(storage, checkpoint), storage.node_results.use(scope):
@@ -45,7 +55,8 @@ def display_cached(storage, source, cache, port, request: DisplayRequest):
         if path.is_relative_to(storage.node_results.root):
             parts = path.relative_to(storage.node_results.root).parts
             if parts[0].startswith("tab-") and parts[0] != "tab-" + cache.tab_id:
-                raise StorageError("INVALID_STORAGE_PATH")
+                raise StorageError("INVALID_STORAGE_PATH",
+                                   diagnostic=FailureEvidence("authorize_cache_source", "result_path_unavailable"))
         frame = input_frame(node, port, path, request.factor or 1, checkpoint)
         try:
             png, _ = render_cached(frame.path, request, checkpoint=checkpoint)

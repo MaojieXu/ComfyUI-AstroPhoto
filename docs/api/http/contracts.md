@@ -43,14 +43,15 @@
 
 ## 诊断
 
-**已实现。** 路由声明为 `instance_scope="runtime"` 的 typed action：不读取业务库、不执行 `check_instance`、不获取业务租约，因此业务库未开时仍可读取已打开的诊断库。查询与详情允许同源浏览器和通过私有别名校验的内置 MCP（`X-AstroPhoto-Agent: 1` 与匹配的 `X-AstroPhoto-Runtime-ID`，且没有浏览器来源头）；上报与 ZIP 只允许本机同源浏览器。请求正文上限：搜索/详情/导出 8 KiB，上报 4 KiB。诊断不可用时返回 `503 DIAGNOSTICS_UNAVAILABLE`，`error.details` 附 `stage` 和原因码。 [授权与分发](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
+**已实现。** 路由声明为 `instance_scope="runtime"` 的 typed action：不读取业务库、不执行 `check_instance`、不获取业务租约，因此业务库未开时仍可读取已打开的诊断库。查询与详情允许同源浏览器和通过私有别名校验的内置 MCP（`X-AstroPhoto-Agent: 1` 与匹配的 `X-AstroPhoto-Runtime-ID`，且没有浏览器来源头）；上报、通知与 ZIP 只允许本机同源浏览器。请求正文上限：搜索/详情/导出 8 KiB，上报与通知 4 KiB。诊断不可用时返回 `503 DIAGNOSTICS_UNAVAILABLE`，`error.details` 附 `stage` 和原因码。 [授权与分发](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
 
 | 方法和路由 | 请求与结果 |
 | --- | --- |
-| `POST /diagnostics/search` | 可传 `since, until, source, error_code, limit, cursor`；缺省窗口为最近 30 分钟，最长 14 天，`limit` 为 1–50。按 `(occurred_at_ms, seq)` 倒序返回保留期内、证据齐备的主故障：`items, next_cursor?, evidence_notes, request_id`。成功请求静默，不产生新的诊断事件。 |
+| `POST /diagnostics/search` | 可传 `since, until, scope, source, error_code, limit, cursor`；`scope` 为 `failures`（默认，主故障）或 `notifications`（实际呈现的业务通知）；缺省窗口为最近 30 分钟，最长 14 天，`limit` 为 1–50。按 `(occurred_at_ms, seq)` 倒序返回保留期内的记录：`items, next_cursor?, evidence_notes, request_id`。成功请求静默，不产生新的诊断事件。 |
 | `POST /diagnostics/get` | 接收类型化 `{kind, id, node_id?, occurred_at?, cursor?}`。`kind` 为 `event_id, trace_id, prompt_id, operation_id, request_id, mcp_call_id, preview_id, siril_run_id, siril_result_id`。返回 `status`（`found, partial, no_match, unverifiable`）、事件（含 `ids` 与 `attrs`）、可选 `summary`、业务任务回执 `operation`、`evidence_notes`、`next_cursor?`、`request_id`。 |
 | `POST /diagnostics/frontend-errors` | 接收 `{event_id, kind, area, request_id?, occurred_at?, http_status?}`。202 返回 `{status: accepted|duplicate, event_id, request_id}`；同一编号但来源或内容不同返回 409 `IDEMPOTENCY_CONFLICT`；限频返回 429 `DIAGNOSTICS_REPORT_RATE_LIMITED`；诊断写入不可用返回 503。`http_status` 只允许 200–299，仅用于成功响应解码故障。 |
-| `POST /diagnostics/export` | 接收 `selector?, since?, until?, include_raw_output?, raw_acknowledged?`；缺省窗口为最近 30 分钟，最长 1 天。返回含 `manifest.json`、`events.json`、`tasks.json` 与已确认的 `attachments/<event_id>.siril-output.txt` 的完整 ZIP，最大 25 MiB。两个原文开关必须同时为真，否则 422。无匹配为 404，超限为 413，诊断不可读为 503，封装失败为 500。 |
+| `POST /diagnostics/notifications` | 接收 `{event_id, generation, kind, area, operation_id?, request_id?, prompt_id?, node_id?, error_code?, stage?, reason_code?, occurred_at?}`。浏览器从 `GET /status` 或 `GET /storage/lifecycle` 获取 `notification_generation`，补报携带原代次、编号与呈现时间。原代次已替换时返回 409 `TARGET_INSTANCE_MISMATCH`。同一通知编号重试返回 `duplicate` 并只保留一条记录；同编号的关联或证据字段不一致时返回 409 `IDEMPOTENCY_CONFLICT`。限频返回 429 `DIAGNOSTICS_REPORT_RATE_LIMITED`。时间超出保留期或超前于当前时间时按服务端接收时间记录。 |
+| `POST /diagnostics/export` | 接收必填 `selector`，使用其可选 `occurred_at` 确定错误时间，否则根据匹配故障事件推断；无法确定时以导出时间为准并在清单记录缺口。返回完整关联运行与任务以及错误前 10 分钟至导出时、错误后最多 5 分钟的时间上下文。ZIP 包含 `manifest.json`、`events.json`、`tasks.json` 和已保存的外部工具原始附件；事件标记 `related` 或 `time_context`。无匹配为 404，诊断不可读或导出期间保留水位变化为 503。 |
 | `GET /status` | `capabilities.diagnostics` 报告 `available, reason`，业务库就绪状态独立。 |
 
 分页游标为服务端 HMAC 签名的进程内密钥，绑定 `runtime_id`、`log_store_id`、连接代次和首屏序号上界，有效期 15 分钟；宿主重启或诊断库更换后旧游标返回 422 `INVALID_REQUEST`。具体字段、缺失证据和导出条目见[诊断模块](../../modules/diagnostics.md)。 [Feature 接口设计](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#2-http前端与-mcp-接口) · [错误码登记](../../modules/diagnostics.md#首版诊断错误码)

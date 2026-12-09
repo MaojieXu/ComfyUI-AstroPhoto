@@ -5,7 +5,7 @@ import json
 
 from pydantic import MISSING
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ..catalog.queries import view as catalog_view
 from ...database.catalog_models import AssetName, CATALOG_MODELS
 from ...core.clock import utc_now
@@ -24,7 +24,8 @@ def read_projects(runtime, query: ProjectQuery):
             return filtered_page(queries.all_projects(session), query.model_dump(exclude_unset=True))
         project = queries.by_name(session, name_key(query.name))
         if project is None:
-            raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+            raise StorageError("LIBRARY_RECORD_NOT_FOUND",
+                               diagnostic=FailureEvidence("resolve_project", "lookup_missing"))
         return _project_view(session, project, query)
 
 
@@ -35,7 +36,7 @@ def read_project(runtime, project_id, query: ProjectViewQuery):
 
 def _project_view(session, project, query):
     if query.expected_project_id is not None and query.expected_project_id != project.id:
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT", diagnostic=FailureEvidence("read_project", "revision_mismatch"))
     summary = {"project": data(project, ("name_key",))}
     if query.view == "summary":
         return summary
@@ -48,7 +49,7 @@ def _project_view(session, project, query):
     if (query.expected_node_id is not None and (node is None or node.id != query.expected_node_id)) or (
         query.expected_node_revision is not None and (node is None or node.revision != query.expected_node_revision)
     ):
-        raise StorageError("REVISION_CONFLICT")
+        raise StorageError("REVISION_CONFLICT", diagnostic=FailureEvidence("read_project", "revision_mismatch"))
     if query.view == "node" and node is not None:
         return {"node": queries.describe(session, node)}
     parent_id = node.id if node else None
@@ -90,12 +91,13 @@ def save_project(runtime, body: CreateProject | UpdateProject, project_id=None):
     with runtime.db.session(transaction="write") as session:
         row = queries.project(session, project_id) if project_id else None
         if row is not None and "revision" in body.model_fields_set:
-            revision(row, body.revision)
+            revision(row, body.revision, "update_project")
         name = body.name if row is None or "name" in body.model_fields_set else row.name
         normalized = name_key(name)
         existing = queries.by_name(session, normalized)
         if existing is not None and existing is not row:
-            raise StorageError("REVISION_CONFLICT", details={"name": name})
+            raise StorageError("REVISION_CONFLICT", details={"name": name},
+                               diagnostic=FailureEvidence("save_project", "duplicate_resource"))
         notes = body.notes if row is None or "notes" in body.model_fields_set else row.notes
         row = writes.save_project(session, row, name, normalized, notes, utc_now())
         return data(row, ("name_key",))
@@ -109,9 +111,11 @@ def _store_node(session, rows, project_id, *, row, parent_id, kind, resource_id,
         if item is row:
             continue
         if (item.parent_id, item.name_key) == (parent_id, normalized):
-            raise StorageError("REVISION_CONFLICT", details={"name": name})
+            raise StorageError("REVISION_CONFLICT", details={"name": name},
+                               diagnostic=FailureEvidence("save_node", "duplicate_resource"))
         if resource_id is not None and (item.parent_id, item.kind, item.resource_id) == (parent_id, kind, resource_id):
-            raise StorageError("REVISION_CONFLICT", details={"existing_path": tree.existing_path(index, item)})
+            raise StorageError("REVISION_CONFLICT", details={"existing_path": tree.existing_path(index, item)},
+                               diagnostic=FailureEvidence("save_node", "duplicate_resource"))
     return writes.save_node(session, row, project_id, parent_id, kind, resource_id, name, normalized)
 
 
@@ -126,9 +130,10 @@ def save_node(runtime, project_id, body: CreateNode | UpdateNode, node_id=None):
         else:
             node = next((row for row in rows if row.id == node_id), None)
             if node is None:
-                raise StorageError("LIBRARY_RECORD_NOT_FOUND")
+                raise StorageError("LIBRARY_RECORD_NOT_FOUND",
+                                   diagnostic=FailureEvidence("save_node", "lookup_missing"))
             if "revision" in body.model_fields_set:
-                revision(node, body.revision)
+                revision(node, body.revision, "update_project_node")
             kind, resource_id = node.kind, node.resource_id
         resource = queries.resource(session, kind, resource_id) if kind != "folder" else None
         if body.parent_path is not MISSING:
@@ -154,7 +159,8 @@ def add_folders(runtime, project_id, body: CreateFolders):
                 key = (parent, name_key(name))
                 row = index.get(key)
                 if row is not None and row.kind != "folder":
-                    raise StorageError("REVISION_CONFLICT", details={"path": path})
+                    raise StorageError("REVISION_CONFLICT", details={"path": path},
+                                       diagnostic=FailureEvidence("add_folders", "duplicate_resource"))
                 if row is None:
                     row = writes.save_node(session, None, project_id, parent, "folder", None, name, key[1])
                     index[key] = row
@@ -181,13 +187,15 @@ def add_references_in_session(session, project_id, body: AddReferences):
         if ref.resource_name is not None:
             entry = session.get(AssetName, name_key(ref.resource_name))
             if entry is None:
-                raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name})
+                raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name},
+                                   diagnostic=FailureEvidence("bind_project_assets", "lookup_missing"))
             resource_id = entry.resource_id
             if kind is None:
                 kind = next((key for key in ("subframe_collection", "video", "image_result")
                              if session.get(CATALOG_MODELS[key], resource_id) is not None), None)
                 if kind is None:
-                    raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name})
+                    raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name},
+                                       diagnostic=FailureEvidence("bind_project_assets", "lookup_missing"))
         target = queries.resource(session, kind, resource_id)
         name = ref.name if ref.name is not MISSING else tree.node_name(target.name)
         row = _store_node(session, rows, project_id, row=None, parent_id=parent_id,
@@ -202,12 +210,15 @@ def remove(runtime, project_id, node_id=None, expected_impact=None):
         project = queries.project(session, project_id)
         row = queries.node(session, node_id) if node_id else project
         if node_id is not None and row.project_id != project.id:
-            raise StorageError("INVALID_LIBRARY_REFERENCE")
+            raise StorageError("INVALID_LIBRARY_REFERENCE",
+                               diagnostic=FailureEvidence("delete_tree_node", "lookup_missing"))
         descendants = tree.subtree(queries.project_nodes(session, project.id), node_id)
         counts = _impact(project, row if node_id else None, descendants)
         if descendants and expected_impact is None:
-            raise StorageError("REVISION_CONFLICT", details={"reason": "impact_confirmation_required"})
+            raise StorageError("REVISION_CONFLICT", details={"reason": "impact_confirmation_required"},
+                               diagnostic=FailureEvidence("delete_tree_node", "state_conflict"))
         if expected_impact is not None and expected_impact != counts["impact_token"]:
-            raise StorageError("REVISION_CONFLICT")
+            raise StorageError("REVISION_CONFLICT",
+                               diagnostic=FailureEvidence("delete_tree_node", "revision_mismatch"))
         writes.remove(session, row, descendants)
         return {"id": row.id, "deleted": True, **counts}

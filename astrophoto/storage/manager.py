@@ -8,7 +8,7 @@ import stat
 from pathlib import Path
 
 from ..core.config import sync_directory
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .paths import checked_path, rename_noreplace, safe_join_workspace
 
 CHUNK = 8 * 1024**2
@@ -32,10 +32,11 @@ def source_stat(path: Path):
     return info
 
 
-def choose_space(path: Path, size: int) -> int:
+def choose_space(path: Path, size: int, *, stage: str) -> int:
     free = shutil.disk_usage(path).free
     if free < size:
-        raise StorageError("INSUFFICIENT_DISK_SPACE")
+        raise StorageError("INSUFFICIENT_DISK_SPACE",
+                           diagnostic=FailureEvidence(stage, "insufficient_disk_space"))
     return free
 
 
@@ -43,7 +44,7 @@ def stage_copy(source, target, expected, checkpoint, *, checksum=False):
     """Copy exact bytes, with source identity and stat comparisons before/after I/O."""
     if fingerprint(source_stat(source)) != expected:
         raise StorageError("SOURCE_CHANGED")
-    choose_space(target.parent, expected[0])
+    choose_space(target.parent, expected[0], stage="stage_copy")
     digest = hashlib.sha256() if checksum else None
     try:
         with checked_path(source).open("rb") as reader, checked_path(target).open("xb") as writer:
@@ -64,7 +65,8 @@ def stage_copy(source, target, expected, checkpoint, *, checksum=False):
                 raise StorageError("SOURCE_CHANGED")
     except OSError as exc:
         code = "INSUFFICIENT_DISK_SPACE" if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112 else "FILE_COPY_FAILED"
-        raise StorageError(code) from exc
+        reason = "insufficient_disk_space" if code == "INSUFFICIENT_DISK_SPACE" else "file_copy_failed"
+        raise StorageError(code, diagnostic=FailureEvidence("stage_import_copy", reason)) from exc
     verify_staged(source, target, expected)
     if digest is not None and file_hash(target, checkpoint) != digest.hexdigest():
         raise StorageError("COPY_VERIFY_FAILED")

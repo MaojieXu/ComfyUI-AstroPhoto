@@ -1,3 +1,14 @@
+export const EXTRACT_FILES_NODE = 'AstroPhotoExtractFiles';
+
+export type NodeFailure = {
+  stage: string;
+  reason: string;
+};
+
+export type ExtractFailure = NodeFailure & {
+  missingCount?: number;
+};
+
 export type NodeErrorRecord = {
   code: string;
   nodeType: string;
@@ -7,6 +18,8 @@ export type NodeErrorRecord = {
   executionNodeId?: string;
   timestamp?: number | string;
   exceptionType?: string;
+  extractFailure?: ExtractFailure;
+  failure?: NodeFailure;
 };
 
 /** Parse only the stable prefix or an exact uppercase code; never inspect free text. */
@@ -16,6 +29,20 @@ export function parseErrorCode(message: unknown): string | undefined {
   const prefixed = /^AstroPhoto\/([A-Z][A-Z0-9_]*)\s*:/.exec(text);
   if (prefixed) return prefixed[1];
   return /^[A-Z][A-Z0-9_]*$/.test(text) ? text : undefined;
+}
+
+/** Parse the extract marker only. Host exception text never becomes UI copy. */
+export function parseExtractFailure(message: string | undefined): ExtractFailure | undefined {
+  const match = /^AstroPhoto\/[A-Z][A-Z0-9_]{0,63}: \[extract:([a-z][a-z0-9_]{0,63})\/([a-z][a-z0-9_]{0,63})(?:\/([1-9][0-9]{0,9}))?\]/.exec(message ?? '');
+  if (!match) return undefined;
+  const [, stage, reason, count] = match;
+  return { stage, reason, missingCount: reason === 'selected_files_missing' && count ? Number(count) : undefined };
+}
+
+/** Parse structured Core evidence carried in a host exception. */
+export function parseNodeFailure(message: string | undefined): NodeFailure | undefined {
+  const match = /^AstroPhoto\/[A-Z][A-Z0-9_]{0,63}: \[failure:([a-z][a-z0-9_]{0,63})\/([a-z][a-z0-9_]{0,63})\]/.exec(message ?? '');
+  return match ? { stage: match[1], reason: match[2] } : undefined;
 }
 
 /** Keep only the final class name from the host's exception type. */

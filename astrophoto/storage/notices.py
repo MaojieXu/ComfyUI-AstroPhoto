@@ -6,7 +6,7 @@ from pathlib import Path
 from stat import S_ISREG
 
 from ..core.config import CONFIG_JSON_SIZE_LIMIT, read_json, write_json_atomically
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .initializer import acquire_bootstrap_lock
 from .paths import checked_path
 
@@ -21,7 +21,8 @@ def notice_file(root: Path) -> Path | None:
     except FileNotFoundError:
         return None
     if not S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise StorageError("RECOVERY_REQUIRED", "Invalid storage notices", details={"path": str(path)})
+        raise StorageError("RECOVERY_REQUIRED", "Invalid storage notices", details={"path": str(path)},
+                           diagnostic=FailureEvidence("read_storage_notices", "store_path_unsafe"))
     return path
 
 
@@ -47,13 +48,15 @@ def _read(root: Path) -> dict:
                 raise ValueError("Invalid notice")
         return data
     except (ValueError, TypeError) as exc:
-        raise StorageError("RECOVERY_REQUIRED", "Invalid storage notices", details={"path": str(path)}) from exc
+        raise StorageError("RECOVERY_REQUIRED", "Invalid storage notices", details={"path": str(path)},
+                           diagnostic=FailureEvidence("read_storage_notices", "read_failed")) from exc
 
 
 def _write(root: Path, data: dict) -> None:
     path = checked_path(root / NOTICE_FILE)
     if len(json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > CONFIG_JSON_SIZE_LIMIT:
-        raise StorageError("RECOVERY_REQUIRED", "Storage notices exceed the size limit", details={"path": str(path)})
+        raise StorageError("RECOVERY_REQUIRED", "Storage notices exceed the size limit", details={"path": str(path)},
+                           diagnostic=FailureEvidence("write_storage_notices", "write_failed"))
     write_json_atomically(path, data)
 
 
@@ -94,7 +97,8 @@ def list_notices(root: Path) -> list[dict]:
 
 def acknowledge_notices(root: Path, ids: list[str]) -> dict:
     if not (root / "config").is_dir():
-        raise StorageError("STORAGE_UNAVAILABLE")
+        raise StorageError("STORAGE_UNAVAILABLE",
+                           diagnostic=FailureEvidence("acknowledge_notices", "read_failed"))
     with acquire_bootstrap_lock(root):
         data = _read(root)
         published = {notice["id"] for notice in data["notices"] if not notice.get("pending", False)}

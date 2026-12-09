@@ -155,6 +155,9 @@ class TaskPath(InputModel):
 class ImportErrorEntry(OutputModel):
     entry: PositiveInt
     code: Annotated[str, Field(min_length=1)]
+    stage: str | MISSING = MISSING
+    reason_code: str | MISSING = MISSING
+    event_id: CanonicalId | MISSING = MISSING
 
 
 class PreviewResult(OutputModel):
@@ -179,6 +182,9 @@ class CatalogTask(OperationId):
 
 class ErrorCode(OutputModel):
     code: Annotated[str, Field(min_length=1)]
+    stage: str | MISSING = MISSING
+    reason_code: str | MISSING = MISSING
+    event_id: CanonicalId | MISSING = MISSING
 
 
 class BindingError(ErrorCode):

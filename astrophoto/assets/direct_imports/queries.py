@@ -2,7 +2,7 @@
 
 from sqlalchemy import or_, select
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import SubframeCollection
 from ...database.library_models import LibraryRecord
 from ...database.models import AssetLocation
@@ -15,14 +15,16 @@ ENTRY = "direct_import_entry"
 def record(session, key, kind):
     row = session.get(LibraryRecord, key)
     if row is None or row.kind != kind:
-        raise StorageError("PREVIEW_EXPIRED" if kind == PREVIEW else "OPERATION_NOT_FOUND")
+        raise StorageError("PREVIEW_EXPIRED" if kind == PREVIEW else "OPERATION_NOT_FOUND",
+                           diagnostic=FailureEvidence("resolve_import_job", "lookup_missing"))
     return row
 
 
 def entry(session, job_id, entry_id):
     row = record(session, entry_id, ENTRY)
     if row.data["job_id"] != job_id:
-        raise StorageError("OPERATION_NOT_FOUND")
+        raise StorageError("OPERATION_NOT_FOUND",
+                           diagnostic=FailureEvidence("resolve_import_job", "state_conflict"))
     return row
 
 

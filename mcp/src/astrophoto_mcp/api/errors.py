@@ -74,14 +74,32 @@ def error_details(response):
     try:
         payload = response.json()
     except (ValueError, RecursionError):
-        return "HTTP_ERROR", {}
+        payload = None
     error = payload.get("error") if isinstance(payload, dict) else None
-    if not isinstance(error, dict):
-        return "HTTP_ERROR", {}
-    candidate = error.get("code")
+    headers = getattr(response, "headers", {})
+    error = error if isinstance(error, dict) else {}
+    candidate = headers.get("X-AstroPhoto-Error-Code") or error.get("code")
     details = error.get("details")
     code = candidate if isinstance(candidate, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", candidate) else "HTTP_ERROR"
     return code, details if isinstance(details, dict) else {}
+
+
+_EVIDENCE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def error_evidence(response):
+    """Return the safe stage and reason the host published with a failure."""
+    try:
+        payload = response.json()
+    except (ValueError, RecursionError):
+        payload = None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    headers = getattr(response, "headers", {})
+    error = error if isinstance(error, dict) else {}
+    values = {"stage": error.get("stage") or headers.get("X-AstroPhoto-Failure-Stage"),
+              "reason_code": error.get("reason_code") or headers.get("X-AstroPhoto-Failure-Reason")}
+    parts = [f"{key}={value}" for key, value in values.items() if isinstance(value, str) and _EVIDENCE.fullmatch(value)]
+    return "".join(f" {part}" for part in parts)
 
 
 def error_ids(response):
@@ -93,10 +111,11 @@ def error_ids(response):
         payload = None
     error = payload.get("error") if isinstance(payload, dict) else None
     body_request = payload.get("request_id") if isinstance(payload, dict) else None
-    event_id = error.get("event_id") if isinstance(error, dict) else None
-    return (request_id if re.fullmatch(r"[0-9a-f-]{36}", request_id or "") else
-            body_request if re.fullmatch(r"[0-9a-f-]{36}", body_request or "") else None,
-            event_id if re.fullmatch(r"[0-9a-f-]{36}", event_id or "") else None)
+    event_id = (error.get("event_id") if isinstance(error, dict) else None) or response.headers.get("X-AstroPhoto-Event-ID")
+    pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    return (next((value for value in (request_id, body_request) if isinstance(value, str) and
+                  re.fullmatch(pattern, value)), None),
+            event_id if isinstance(event_id, str) and re.fullmatch(pattern, event_id) else None)
 
 
 def http_error(response):
@@ -106,6 +125,7 @@ def http_error(response):
         fields["existing_path"] = repr(details["existing_path"])
     request_id, event_id = error_ids(response)
     suffix = "".join(f" {key}={value}" for key, value in sorted(fields.items()))
+    suffix += error_evidence(response)
     if request_id:
         suffix += f" request_id={request_id}"
     if event_id:

@@ -7,15 +7,15 @@ from uuid import uuid4
 from aiohttp import web
 
 from ..api.errors import storage_error_response
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from ..storage.routes import storage_routes
 from ..system.routes import routes as status_routes
-from ..system.runlog import record
+from ..system.runlog import Correlation, context, record
 from ..workflow.canvas.routes import canvas_routes
 from ..workflow.preview.routes import routes as preview_routes
 from .contract import RouteSpec
 from .dispatch import handler, native_handler
-from .security import RUNTIME_VERIFIED, direct_local_request
+from .security import RUNTIME_VERIFIED, direct_local_request, is_agent
 
 if TYPE_CHECKING:
     from ..host.bootstrap import Runtime
@@ -133,13 +133,20 @@ def _private_allowed(request, runtime) -> bool:
 def _private_rejection(runtime, spec, request):
     """Reject a private call in the standard envelope and record it at a bounded rate."""
     request_id = str(uuid4())
+    log = getattr(runtime, "runlog", None)
+    event_id = None
     if not request.get(_PRIVATE_REJECTED):
         request[_PRIVATE_REJECTED] = True
         now = monotonic()
-        if now - _private_rejections.get("runtime_binding_rejected", float("-inf")) >= _PRIVATE_REJECTION_INTERVAL:
-            _private_rejections["runtime_binding_rejected"] = now
-            record("http.request", "finished", outcome="denied", stage="authorize_private_route",
-                   reason_code="runtime_binding_rejected", error_code="UNAUTHORIZED_STORAGE_OPERATION",
-                   failure_role="primary", source="host.api",
-                   attrs={"method": spec.method, "route": spec.path, "http_status": 403})
-    return storage_error_response(StorageError("UNAUTHORIZED_STORAGE_OPERATION"), request_id)
+        key = f"{spec.method} {spec.path}"
+        if log is not None and now - _private_rejections.get(key, float("-inf")) >= _PRIVATE_REJECTION_INTERVAL:
+            _private_rejections[key] = now
+            correlation = Correlation(log.runtime_id, initiator="agent" if is_agent(request) else "user",
+                                      request_id=request_id)
+            with context(log, correlation):
+                event_id = record("http.request", "finished", outcome="denied", stage="authorize_private_route",
+                                  reason_code="runtime_binding_rejected", error_code="UNAUTHORIZED_STORAGE_OPERATION",
+                                  failure_role="primary", source="host.api",
+                                  attrs={"method": spec.method, "route": spec.path, "http_status": 403})
+    return storage_error_response(StorageError("UNAUTHORIZED_STORAGE_OPERATION"), request_id, event_id=event_id,
+                                  evidence=FailureEvidence("authorize_private_route", "runtime_binding_rejected"))

@@ -2,7 +2,7 @@
 
 from sqlalchemy import func, select
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 from .pagination import sorted_page
 from .rules import name_key
 
@@ -49,7 +49,8 @@ def named_records(session, model, names, *, conditions=()):
     rows = list(session.scalars(select(model).where(*conditions, column.in_(keys))))
     matches = {name_key(row.name): row for row in rows}
     if len(matches) != len(rows):
-        raise StorageError("RECOVERY_REQUIRED", "Duplicate equipment name")
+        raise StorageError("RECOVERY_REQUIRED", "Duplicate equipment name",
+                           diagnostic=FailureEvidence("resolve_stored_name", "duplicate_resource"))
     return matches
 
 

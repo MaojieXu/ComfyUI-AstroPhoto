@@ -139,7 +139,10 @@ def test_chunked_json_is_limited_before_dispatch_and_output_errors_are_internal(
             failed = await client.post("/entry", json={"value": 1}, headers=BROWSER)
             receipt = await failed.json()
             assert failed.status == 500
-            assert receipt["error"] == {"code": "INTERNAL_STORAGE_ERROR", "message": "INTERNAL_STORAGE_ERROR"}
+            assert receipt["error"]["code"] == "INTERNAL_STORAGE_ERROR"
+            assert receipt["error"]["message"] == "INTERNAL_STORAGE_ERROR"
+            assert receipt["error"]["stage"] == "dispatch_handler"
+            assert receipt["error"]["reason_code"] == "handler_exception"
             assert UUID(receipt["request_id"])
         assert calls == [1]
 
@@ -266,3 +269,104 @@ def test_direct_request_maps_a_full_disk_to_insufficient_space(winerror):
             assert (await response.json())["error"]["code"] == "INSUFFICIENT_DISK_SPACE"
 
     asyncio.run(exercise())
+
+
+def test_route_input_adapters_report_invalid_types_as_input_errors():
+    from astrophoto.api.contract import ExpectedRevision, HostPath
+    from astrophoto.core.errors import StorageError
+
+    class Body(InputModel):
+        expected_revision: ExpectedRevision
+        path: HostPath
+
+    spec = RouteSpec("POST", "/entry", lambda *_args: {"count": 1}, group="library", auth="library",
+                     body_model=Body, body_required=True, response_model=Receipt)
+    with pytest.raises(StorageError) as failure:
+        spec.parse({}, {}, {"expected_revision": "0", "path": "captures"}, agent=False)
+    assert failure.value.code == "INVALID_REQUEST"
+
+
+def test_native_denial_records_the_real_code_and_request_id(tmp_path):
+    from time import monotonic, sleep
+
+    from astrophoto.api.dispatch import native_handler, note_native_failure
+    from astrophoto.system.log_store import DiagnosticSelector
+    from astrophoto.system.runlog import RunLog
+
+    (tmp_path / "runtime/logs").mkdir(parents=True)
+    (tmp_path / "runtime/locks").mkdir(parents=True)
+    log = RunLog()
+    log.attach(tmp_path)
+    deadline = monotonic() + 10
+    while monotonic() < deadline and not log.capabilities()["available"]:
+        sleep(0.02)
+    assert log.capabilities()["available"]
+
+    async def deny(request):
+        note_native_failure(request, "UNAUTHORIZED_STORAGE_OPERATION", "authorize", "authorize")
+        return web.json_response({"error": "UNAUTHORIZED"}, status=403)
+
+    spec = RouteSpec("GET", "/native", deny, group="mcp", auth="public", native=True,
+                     requires_storage=False)
+    runtime = SimpleNamespace(trusted_local=True, runlog=log, runtime_instance_id=str(UUID(int=7)))
+    app = web.Application()
+    app.router.add_get("/native", native_handler(runtime, spec))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get("/native")
+            body = await response.json()
+            assert response.status == 403
+            assert body["error"]["code"] == "UNAUTHORIZED_STORAGE_OPERATION"
+            assert response.headers["X-Request-ID"] == body["request_id"]
+            log.flush()
+            page = log.get(DiagnosticSelector("request_id", body["request_id"]))
+            recorded = [event for event in page.events if event["event_name"] == "http.request"]
+            assert recorded[-1]["error_code"] == "UNAUTHORIZED_STORAGE_OPERATION"
+            assert recorded[-1]["stage"] == "authorize"
+            assert recorded[-1]["outcome"] == "denied"
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        log.close()
+
+
+def test_canvas_native_failure_adds_evidence_without_changing_body_or_http_status(tmp_path):
+    from time import monotonic, sleep
+
+    from astrophoto.api.dispatch import native_handler
+    from astrophoto.system.log_store import DiagnosticSelector
+    from astrophoto.system.runlog import RunLog
+    from astrophoto.workflow.canvas.routes import canvas_routes
+
+    (tmp_path / "runtime/logs").mkdir(parents=True)
+    (tmp_path / "runtime/locks").mkdir(parents=True)
+    log = RunLog()
+    log.attach(tmp_path)
+    deadline = monotonic() + 10
+    while monotonic() < deadline and not log.capabilities()["available"]:
+        sleep(0.02)
+    assert log.capabilities()["available"]
+    runtime = SimpleNamespace(trusted_local=True, runlog=log, runtime_instance_id=str(UUID(int=7)), storage=None)
+    spec = next(item for item in canvas_routes(runtime) if item.path == "/canvas/workflows")
+    app = web.Application()
+    app.router.add_post(spec.path, native_handler(runtime, spec))
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(spec.path, headers={"X-AstroPhoto-Local": "1"}, json={"path": "x.json"})
+            assert response.status == 400
+            assert await response.json() == {"error": {"code": "INVALID_CANVAS_REQUEST"}}
+            assert response.headers["X-AstroPhoto-Failure-Stage"] == "validate_canvas_request"
+            assert response.headers["X-AstroPhoto-Failure-Reason"] == "validate_input"
+            log.flush()
+            page = log.get(DiagnosticSelector("request_id", response.headers["X-Request-ID"]))
+            failure, = (event for event in page.events if event.get("failure_role") == "primary")
+            assert failure["attrs"]["http_status"] == 400
+            assert failure["event_id"] == response.headers["X-AstroPhoto-Event-ID"]
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        log.close()

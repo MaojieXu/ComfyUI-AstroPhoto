@@ -1,6 +1,6 @@
 """Resolve a folder source into a path for downstream nodes."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, resolve_folder
+from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, core_failure_for_host, resolve_folder
 
 
 def _source_kind(source):
@@ -31,5 +31,5 @@ FOLDER_SOURCE = NodeDefinition(
     preview=Preview.files("source", port="folder_path", cache_input="source",
                           inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch"),
                       parameters=("stretch_mode", "linked", "factor"))),
-    backend=_execute, with_node_context=True,
+    backend=_execute, with_node_context=True, format_failure=core_failure_for_host,
 )

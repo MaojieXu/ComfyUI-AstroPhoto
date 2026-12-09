@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from . import managed_queries
 
 
@@ -12,9 +12,11 @@ def check_deletion_approval(session, kind, ident, member_id, body, files):
     impact = inspect_deletion(session, kind, ident, member_id, files=files)
     approval = body.get("impact_revision")
     if approval is not None and approval != impact["impact_revision"]:
-        raise StorageError("REVISION_CONFLICT", "Deletion impact has changed", details=impact)
+        raise StorageError("REVISION_CONFLICT", "Deletion impact has changed", details=impact,
+                           diagnostic=FailureEvidence("check_deletion_approval", "revision_mismatch"))
     if impact["has_associations"] and approval != impact["impact_revision"]:
-        raise StorageError("DELETION_CONFIRMATION_REQUIRED", "Confirm deletion impact first", details=impact)
+        raise StorageError("DELETION_CONFIRMATION_REQUIRED", "Confirm deletion impact first", details=impact,
+                           diagnostic=FailureEvidence("check_deletion_approval", "state_conflict"))
     return impact
 
 

@@ -39,11 +39,15 @@ EVENTS: dict[str, frozenset[str]] = {
     "host.shutdown": frozenset({"host.lifecycle"}),
     "storage.open": frozenset({"host.lifecycle"}),
     "storage.reset": frozenset({"host.lifecycle"}),
+    "background.recovered": frozenset({"host.lifecycle", "host.storage"}),
     "http.request": frozenset({"host.api"}),
+    "canvas.command": frozenset({"host.api"}),
+    "canvas.cache_sync": frozenset({"host.storage"}),
     "node.execute": frozenset({"host.node"}),
     "operation.queued": frozenset({"host.storage"}),
     "operation.transition": frozenset({"host.storage"}),
     "operation.attempt": frozenset({"host.storage"}),
+    "operation.item": frozenset({"host.storage"}),
     "history.compact": frozenset({"host.storage"}),
     "preview.job": frozenset({"host.preview"}),
     "preview.cancel": frozenset({"host.preview"}),
@@ -55,15 +59,19 @@ EVENTS: dict[str, frozenset[str]] = {
     "operation.receipt": frozenset({"mcp.http"}),
     "mcp.tool": frozenset({"mcp.tool"}),
     "frontend.error": frozenset({"frontend"}),
+    "notification.presented": frozenset({"frontend"}),
 }
 
 # Attribute name to the JSON type persisted for it. ``counts`` is a bounded map of error codes.
 ATTR_TYPES: dict[str, dict[str, str]] = {
     "host.startup": {"step": "str"},
     "host.shutdown": {"step": "str"},
-    "storage.open": {"step": "str"},
+    "storage.open": {"step": "str", "occurrences": "int", "first_observed_ms": "int", "last_observed_ms": "int"},
+    "background.recovered": {"failure_event_id": "str", "occurrences": "int"},
     "storage.reset": {"step": "str", "moved": "int"},
     "http.request": {"method": "str", "route": "str", "http_status": "int", "threshold_ms": "int"},
+    "canvas.command": {"command_id": "str"},
+    "canvas.cache_sync": {"occurrences": "int", "first_observed_ms": "int", "last_observed_ms": "int"},
     "node.execute": {
         "source_kind": "str", "input_count": "int", "selected_count": "int", "missing_count": "int",
         "copied_count": "int", "output_file_available": "bool", "catalog_kind": "str",
@@ -73,7 +81,9 @@ ATTR_TYPES: dict[str, dict[str, str]] = {
     "operation.transition": {"operation_kind": "str", "operation_phase": "str", "copied_count": "int",
                              "failed_count": "int", "pending_count": "int", "error_counts": "counts"},
     "operation.attempt": {"operation_kind": "str", "operation_phase": "str", "attempt": "int"},
-    "history.compact": {"compacted_count": "int"},
+    "operation.item": {"item_index": "int"},
+    "history.compact": {"compacted_count": "int", "occurrences": "int",
+                        "first_observed_ms": "int", "last_observed_ms": "int"},
     "preview.job": {"preview_state": "str"},
     "preview.cancel": {"preview_state": "str"},
     "siril.run": {"command": "str", "exit_code": "int", "timeout_ms": "int"},
@@ -86,6 +96,7 @@ ATTR_TYPES: dict[str, dict[str, str]] = {
     "mcp.tool": {"tool_name": "str", "http_status": "int", "threshold_ms": "int",
                   "exception_type": "str"},
     "frontend.error": {"kind": "str", "area": "str", "http_status": "int"},
+    "notification.presented": {"kind": "str", "area": "str", "notification_key": "str"},
 }
 
 # Confirmed reasons, grouped by the producer that owns them.
@@ -94,6 +105,9 @@ REASONS = frozenset({
     "root_not_verified", "legacy_files_present", "unsupported_sqlite", "unsupported_filesystem",
     "store_path_unsafe", "store_lock_held", "store_schema_invalid", "store_io_failed", "store_closing",
     "staged_log_removal_failed", "reset_interrupted", "database_open_failed",
+    "storage_path_permission_denied",
+    "workspace_offline", "workspace_read_only", "workspace_disabled", "workspace_identity_mismatch",
+    "workspace_files_missing", "workspace_access_failed",
     # diagnostics request handling
     "resetting", "request_queue_full", "request_deadline_exceeded", "checkpoint_blocked",
     "report_queue_full", "store_changed", "legacy_diagnostics_root", "store_not_attached",
@@ -102,6 +116,11 @@ REASONS = frozenset({
     "backend_exception", "execute_backend", "validate_input", "authorize", "host_transport_failed",
     "operation_receipt_missing", "tool_handler_exception", "tool_not_registered", "resolve_tool",
     "decode_response", "send_request", "execute_tool", "dispatch_handler", "failure_event_id_unavailable",
+    "canvas_message_too_large", "canvas_connection_limit", "canvas_comparison_rejected",
+    "canvas_dispatch_rejected", "host_job_interface_unavailable",
+    "canvas_receipt_rejected",
+    "mcp_host_policy_rejected", "mcp_host_address_missing", "mcp_port_in_use", "mcp_dependency_missing",
+    "mcp_code_missing", "mcp_start_failed", "mcp_listener_stopped",
     # node business stages
     "source_file_not_found", "source_folder_missing", "source_collection_not_registered",
     "source_path_not_folder", "source_path_invalid", "source_open_failed", "source_unreadable",
@@ -109,6 +128,19 @@ REASONS = frozenset({
     "selection_invalid", "selection_duplicate", "source_changed", "insufficient_disk_space",
     "file_copy_failed", "publish_outputs", "copy", "temporary_cleanup_failed",
     "invalid_import_settings", "catalog_kind_unsupported",
+    "selection_invalid_name", "result_scope_invalid", "storage_not_open", "result_cache_limit_reached",
+    "result_cache_busy", "copy_entry_missing", "copy_verification_failed", "copy_path_rejected",
+    "result_scope_retired", "result_tab_not_active",
+    "asset_location_missing",
+    "result_path_unwritable", "prepare_outputs_failed", "staged_output_missing", "storage_closing",
+    "result_path_unavailable", "publish_path_missing",
+    # domain operations shared by the business lines
+    "lookup_missing", "revision_mismatch", "state_conflict", "duplicate_resource",
+    "read_failed", "write_failed",
+    "batch_item_rejected", "calibration_binding_rejected", "project_association_rejected",
+    "preset_camera_mismatch",
+    "fits_dependency_unavailable", "fits_no_finite_samples", "fits_channel_count_changed",
+    "fits_extension_unsupported", "fits_decode_failed", "quota_exceeded",
     # storage task receipts
     "committed_receipt_not_verified", "receipt_items_failed", "operation_cancelled",
     "operation_receipt_missing_or_invalid", "validate_submission_receipt", "finalize_receipt",
@@ -290,6 +322,8 @@ def _attrs(event_name: str, attrs: Mapping[str, Any]) -> str:
 
 def _level(event_name: str, phase: str, outcome: str | None, error_code: str | None,
            duration_ms: int | None) -> str:
+    if event_name == "mcp.server" and outcome == "failed":
+        return "ERROR"
     if error_code:
         level = spec_for(error_code).level
     elif event_name == "logging.records_lost":

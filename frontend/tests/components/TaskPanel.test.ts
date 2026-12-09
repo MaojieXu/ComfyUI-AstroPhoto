@@ -390,7 +390,8 @@ test('an unrecognized receipt code uses the generic error text', async () => {
     await expect.poll(() => panel.findAll('.ap-task-item').length).toBe(1);
     operations = [failed];
     await expect.poll(() => error.mock.calls.length, { timeout: 5000 }).toBe(1);
-    expect(error.mock.calls[0][1].description).toBe(enSidebar.errors.unknown);
+    expect(error.mock.calls[0][1].description).toBe(enSidebar.errors.unregistered
+      .replace('{stage}', enSidebar.errors.factMissing).replace('{reason}', enSidebar.errors.factMissing));
     expect(error.mock.calls[0][1].description).not.toContain('SOMETHING_NEW');
   } finally {
     panel.unmount();

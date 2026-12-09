@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 
 from ...assets.fits import FitsInfo, inspect_fits, preview_dimensions
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ...storage.manager import fingerprint, source_stat, stage_copy
 from ...storage.node_results import NodeResults
 from ...storage.paths import safe_join_workspace
@@ -46,7 +46,8 @@ def input_frame(
 
     info, _ = inspect_fits(source)
     if source_key[1] != info.revision:
-        raise StorageError("SOURCE_CHANGED")
+        raise StorageError("SOURCE_CHANGED",
+                           diagnostic=FailureEvidence("prepare_preview_cache", "source_changed"))
     size = preview_dimensions(info.width, info.height, 0, resize_factor=factor)
     copy = size == (info.width, info.height)
     with node.store.budget(info.revision[0] if copy else size[0] * size[1] * info.channels * 4 + 65536):
@@ -68,7 +69,8 @@ def input_frame(
             # A rename changes the NTFS change time, so publish the new fingerprint without re-reading the file.
             published = source_stat(target)
             if published.st_size != staged_bytes:
-                raise StorageError("SOURCE_CHANGED")
+                raise StorageError("SOURCE_CHANGED",
+                                   diagnostic=FailureEvidence("publish_preview", "write_failed"))
             published_info = replace(prepared_info, revision=tuple(fingerprint(published)))
             result = PreviewFrame(target, published_info)
             node.store.preview_entries[identity] = (source_key, result)
