@@ -213,20 +213,20 @@ onScopeDispose(() => {
 
 <template>
   <aside class="ap-task-panel" :aria-label="t('taskPanel.title')">
-    <button class="ap-task-toggle" type="button" :aria-expanded="expanded" aria-controls="ap-task-list" @click="toggle">
+    <button class="ap-task-toggle ap-row" type="button" :aria-expanded="expanded" aria-controls="ap-task-list" @click="toggle">
       <DisclosureChevron />
       <strong>{{ t('taskPanel.title') }}</strong>
       <span class="ap-task-summary">{{ summary }}</span>
     </button>
     <div v-show="expanded" id="ap-task-list" class="ap-task-list">
       <div v-if="hasFinished" class="ap-task-list-actions">
-        <Button type="button" class="ap-native-button" variant="textonly" size="sm" @click="clearFinished">{{ t('taskPanel.clearFinished') }}</Button>
+        <Button type="button" variant="textonly" size="sm" @click="clearFinished">{{ t('taskPanel.clearFinished') }}</Button>
       </div>
       <p v-if="!tasks.length" class="ap-task-empty">{{ taskPollError ? t('taskPanel.loadFailed') : t('taskPanel.noTasks') }}</p>
       <article v-for="task in tasks" :key="task.key" class="ap-task-item">
         <div class="ap-task-row">
           <strong>{{ task.name }}</strong>
-          <Button v-if="task.dismissible" type="button" class="ap-native-button ap-task-dismiss" variant="muted-textonly" size="icon"
+          <Button v-if="task.dismissible" type="button" class="ap-task-dismiss" variant="muted-textonly" size="icon"
             :aria-label="t('taskPanel.dismiss', { name: task.name })" @click="dismiss(task)">
             <i class="icon-[lucide--x] size-4" aria-hidden="true" />
           </Button>
@@ -239,30 +239,30 @@ onScopeDispose(() => {
         <span v-else-if="task.progressText" class="ap-task-muted">{{ task.progressText }}</span>
         <p v-for="line in task.errors" :key="line" class="ap-task-error">{{ line }}</p>
         <div class="ap-task-actions">
-          <Button v-if="task.resumable" type="button" class="ap-native-button ap-task-primary" variant="secondary" size="md"
+          <Button v-if="task.resumable" type="button" class="ap-task-primary" variant="secondary" size="md"
             :disabled="!!pending" @click="emit('resume', task.job!.operation_id)">{{ t('taskPanel.openImport') }}</Button>
-          <Button v-else-if="task.cancellable" type="button" class="ap-native-button ap-task-primary" variant="secondary" size="md"
+          <Button v-else-if="task.cancellable" type="button" class="ap-task-primary" variant="secondary" size="md"
             :disabled="!!pending || task.job?.cancel_requested" @click="cancel(task)">{{ t('storage.cancel') }}</Button>
-          <Button v-else-if="task.retryable" type="button" class="ap-native-button ap-task-primary" variant="secondary" size="md"
+          <Button v-else-if="task.retryable" type="button" class="ap-task-primary" variant="secondary" size="md"
             :disabled="!!pending" @click="retry(task)">{{ t('storage.retry') }}</Button>
           <Button v-else-if="task.kind === 'reset'" type="button"
-            class="ap-native-button ap-task-primary" variant="secondary" size="md" @click="openSettings">{{ t('taskPanel.openSettings') }}</Button>
+            class="ap-task-primary" variant="secondary" size="md" @click="openSettings">{{ t('taskPanel.openSettings') }}</Button>
           <PopoverRoot v-if="hasMore(task)">
             <PopoverTrigger as-child>
-              <Button type="button" class="ap-native-button ap-task-more" variant="muted-textonly" size="icon"
+              <Button type="button" class="ap-task-more" variant="muted-textonly" size="icon"
                 :aria-label="t('taskPanel.more')" :title="t('taskPanel.more')">
                 <i class="icon-[lucide--ellipsis] size-4" aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent class="ap-task-more-panel" align="end" :side-offset="4">
               <div class="astrophoto-ui ap-task-more-list">
-                <Button v-if="task.job" type="button" class="ap-native-button" variant="textonly" size="md" @click="diagnostics(task)">
+                <Button v-if="task.job" type="button" variant="textonly" size="md" @click="diagnostics(task)">
                   {{ t('taskPanel.diagnostics') }}
                 </Button>
-                <Button v-if="task.resumable && task.cancellable" type="button" class="ap-native-button" variant="textonly" size="md" @click="cancel(task)">
+                <Button v-if="task.resumable && task.cancellable" type="button" variant="textonly" size="md" @click="cancel(task)">
                   {{ t('storage.cancel') }}
                 </Button>
-                <Button v-if="task.dismissible" type="button" class="ap-native-button" variant="textonly" size="md" @click="dismiss(task)">
+                <Button v-if="task.dismissible" type="button" variant="textonly" size="md" @click="dismiss(task)">
                   {{ t('taskPanel.dismiss', { name: task.name }) }}
                 </Button>
               </div>

@@ -286,7 +286,7 @@ function assetType(asset: Asset) {
 <template>
   <div class="ap-assets-panel" @keydown.esc.stop="form && requestClose()">
     <div v-if="form" class="ap-assets-editor ap-scroll" role="region" aria-labelledby="ap-assets-editor-title">
-      <div class="ap-assets-toolbar">
+      <div class="ap-page-heading">
         <BackButton @back="requestClose" />
         <h2 id="ap-assets-editor-title" ref="heading" tabindex="-1" :class="{ 'ap-catalog-hidden-title': form.kind === 'detail' && !form.asset.import_group_id }">{{ editorTitle }}</h2>
       </div>
@@ -317,21 +317,21 @@ function assetType(asset: Asset) {
         <AssetFilterPopover :filters="filters" :groups="availableFilters" :pending="filterPending" :error="filterError" :advanced-active="advancedIds !== null" @open="openFilters" @change="changeFilter" @clear="clearFilters">
           <AdvancedFilters ref="advancedFilters" :state="advancedState" @result="(ids, query) => { advancedIds = ids; advancedQuery = query; }" />
         </AssetFilterPopover>
-        <Button class="ap-native-button" variant="primary" size="md" type="button" :aria-label="t('assetLibrary.importAssets')" :disabled="importStorage.state === 'loading'" @click="openImport()">{{ t('assetLibrary.importNow') }}</Button>
+        <Button variant="primary" size="md" type="button" :aria-label="t('assetLibrary.importAssets')" :disabled="importStorage.state === 'loading'" @click="openImport()">{{ t('assetLibrary.importNow') }}</Button>
       </div>
       <LibraryError v-if="advancedRefreshError" :error="advancedRefreshError" :retry="reload" />
       <div v-if="selectedImportGroup" class="ap-assets-toolbar">
         <BackButton @back="closeGroup" />
       </div>
       <CatalogDetails v-if="openGroup" :key="openGroup.id" ref="groupDetails" :group-id="openGroup.id" @changed="reload" @removed="selectedImportGroup = ''; reload(); if ($event) showNotice(t('assetLibrary.deletionCleanupPending'))" />
-      <button v-if="openGroup && !groupDetails?.editing" type="button" class="ap-detail-toggle ap-tree-row ap-tree-folder ap-frame-list-toggle"
+      <button v-if="openGroup && !groupDetails?.editing" type="button" class="ap-row ap-detail-toggle ap-tree-folder ap-frame-list-toggle"
         :aria-expanded="groupFramesExpanded" @click="groupFramesExpanded = !groupFramesExpanded">
         <DisclosureChevron /><span>{{ t('assetLibrary.frameCount', { count: openGroup.count }) }}</span>
       </button>
       <LibraryError v-if="importGroups.state === 'error'" :error="importGroups.error" :retry="refreshImportGroups" />
       <ul v-if="browseGroups && matchingGroups.length" class="ap-assets-list" :aria-label="t('assetLibrary.importGroups')">
         <li v-for="row in matchingGroups" :key="row.id" class="ap-assets-row">
-          <button class="ap-assets-truncate ap-asset-main ap-asset-typed" type="button" :title="row.name" draggable="true" @dragstart="startDrag($event, { collectionId: row.id })" @dragend="cancelDrag" @click="selectedImportGroup = row.id">
+          <button class="ap-row ap-row-stack ap-assets-truncate ap-asset-main" type="button" :title="row.name" draggable="true" @dragstart="startDrag($event, { collectionId: row.id })" @dragend="cancelDrag" @click="selectedImportGroup = row.id">
             <strong>{{ row.name }}</strong><span class="ap-asset-type">{{ t('assetLibrary.importTypes.subframe_collection') }}</span>
           </button>
         </li>
@@ -343,12 +343,12 @@ function assetType(asset: Asset) {
         <div v-if="!filteredAssets.length && !(browseGroups && matchingGroups.length)" class="ap-assets-empty" role="status">
           <i class="icon-[lucide--info] size-12" aria-hidden="true" />
           <p>{{ t(query || Object.values(filters).some(values => values.length) ? 'assetLibrary.noMatches' : 'assetLibrary.noAssets') }}</p>
-          <Button v-if="Object.values(filters).some(values => values.length)" type="button" class="ap-native-button" variant="secondary" size="md" @click="clearFilters">{{ t('assetLibrary.clearFilters') }}</Button>
+          <Button v-if="Object.values(filters).some(values => values.length)" type="button" variant="secondary" size="md" @click="clearFilters">{{ t('assetLibrary.clearFilters') }}</Button>
         </div>
         <div>
           <ul class="ap-assets-list">
             <li v-for="asset in filteredAssets" :key="asset.id" class="ap-assets-row" :data-dragging="draggedId === asset.id">
-              <button type="button" class="ap-assets-truncate ap-asset-main" :class="{ 'ap-asset-typed': !selectedImportGroup }" :title="asset.name" :draggable="true"
+              <button type="button" class="ap-row ap-row-stack ap-assets-truncate ap-asset-main" :title="asset.name" :draggable="true"
                 @dragstart="startDrag($event, { asset })" @dragend="cancelDrag" @contextmenu="selectedImportGroup && ($event.preventDefault(), menu = asset.id)" @click="open({ kind: asset.import_group_id || asset.catalog_resource ? 'detail' : 'asset', asset })">
                 <strong>{{ asset.name }}</strong><small v-if="selectedImportGroup">{{ t('assetLibrary.values.' + (asset.available ? 'online' : 'offline')) }}</small><span v-else class="ap-asset-type">{{ assetType(asset) }}</span>
               </button>
@@ -356,7 +356,7 @@ function assetType(asset: Asset) {
                 :items="asset.import_group_id ? [{ label: t('assetLibrary.removeFrame'), disabled: removeFramePending, command: () => removeFrame(asset) }] : []"
                 @update:open="menu = $event ? asset.id : ''">
                 <template #trigger>
-                  <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon"
+                  <Button type="button" variant="muted-textonly" size="icon"
                     icon="icon-[lucide--ellipsis]" :aria-label="t('assetLibrary.more')" />
                 </template>
               </Menu>
@@ -364,7 +364,7 @@ function assetType(asset: Asset) {
           </ul>
         </div>
         <LibraryError v-if="pageError" :error="pageError" :retry="loadMore" />
-        <Button v-if="cursor" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pagePending" @click="loadMore">{{ t('assetLibrary.loadMore') }}</Button>
+        <Button v-if="cursor" type="button" variant="secondary" size="md" :disabled="pagePending" @click="loadMore">{{ t('assetLibrary.loadMore') }}</Button>
       </template>
     </section>
 

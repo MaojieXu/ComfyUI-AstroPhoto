@@ -76,12 +76,12 @@ defineExpose({ discardDraft });
       <AssetAttributes id="ap-edit-asset" v-model="attributes" :saving="pending" />
       <LibraryError v-if="error" :error="error" :retry="current && error instanceof ApiError && error.code === 'REVISION_CONFLICT' ? reload : undefined" />
       <div class="ap-assets-toolbar ap-asset-settings-actions">
-        <Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="pending" @click="discardDraft">{{ t('storage.cancel') }}</Button>
-        <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="pending || !changed">{{ t('assetLibrary.save') }}</Button>
+        <Button type="button" variant="textonly" size="md" :disabled="pending" @click="discardDraft">{{ t('storage.cancel') }}</Button>
+        <Button type="submit" variant="primary" size="md" :disabled="pending || !changed">{{ t('assetLibrary.save') }}</Button>
       </div>
     </form>
     <div v-if="current" class="ap-assets-toolbar">
-      <Button type="button" class="ap-native-button" variant="destructive-textonly" size="md" :disabled="pending" @click="remove()">{{ t('assetLibrary.deleteMaterial') }}</Button>
+      <Button type="button" variant="destructive-textonly" size="md" :disabled="pending" @click="remove()">{{ t('assetLibrary.deleteMaterial') }}</Button>
     </div>
   </section>
 </template>

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import Button from '@comfyorg/design-system/button/Button';
 import { requestJson } from '../../api/client';
 import { fetchOpticalTrains, fetchTrain, type Train } from '../equipment/api';
 import { useResource } from '../../shared/useResource';
+import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import LibraryError from './LibraryError.vue';
 
 type Binding = { revision?: number; equipment_train_id?: string | null; filter_state?: string;
@@ -11,6 +13,8 @@ type Binding = { revision?: number; equipment_train_id?: string | null; filter_s
 const props = defineProps<{ endpoint: string; record: Binding }>();
 const emit = defineEmits<{ changed: [] }>();
 const { t } = useI18n();
+const trainSelectId = useId();
+const filterSelectId = useId();
 const editing = ref(false);
 const busy = ref(false);
 const trainId = ref('');
@@ -30,6 +34,22 @@ const { resource: trains, refresh: refreshTrains } = useResource(async signal =>
 });
 const dirty = computed(() => trainId.value !== (props.record.equipment_train_id || '') ||
   filter.value !== (props.record.filter_state === 'selected' ? props.record.filter_id : props.record.filter_state || 'unknown'));
+const trainOptions = computed(() => {
+  const rows = trains.value.state === 'ready' ? trains.value.data : [];
+  const options: { value: string; label: string; disabled?: boolean }[] =
+    [{ value: '', label: t('assetLibrary.values.unspecified') }];
+  if (trainId.value && !rows.some(item => item.id === trainId.value))
+    options.push({ value: trainId.value, label: props.record.equipment_snapshot?.name || trainId.value, disabled: true });
+  return [...options, ...rows.map(item => ({ value: item.id, label: item.name }))];
+});
+const filterOptions = computed(() => [
+  { value: 'unknown', label: t('assetLibrary.values.unknown') },
+  { value: 'none', label: t('assetLibrary.noFilter') },
+  ...(train.value?.filter_ids ?? []).map((id, index) => ({
+    value: id,
+    label: train.value?.components?.find(item => item.id === id)?.name ?? train.value?.summary.filters[index] ?? id,
+  })),
+]);
 watch(trainId, (id, _old, cleanup) => {
   filter.value = 'unknown';
   train.value = undefined;
@@ -65,27 +85,21 @@ async function save() {
 </script>
 
 <template>
-  <button v-if="!editing" type="button" @click="begin">{{ t('assetLibrary.editEquipmentBinding') }}</button>
+  <Button v-if="!editing" type="button" variant="secondary" size="md" @click="begin">{{ t('assetLibrary.editEquipmentBinding') }}</Button>
   <form v-else class="ap-assets-form" @submit.prevent="save">
-    <label>{{ t('assetLibrary.catalogFields.equipment_train_id') }}
-      <select v-model="trainId" :disabled="busy || trains.state !== 'ready'">
-        <option value="">{{ t('assetLibrary.values.unspecified') }}</option>
-        <option v-if="trainId && trains.state === 'ready' && !trains.data.some(item => item.id === trainId)" :value="trainId" disabled>{{ record.equipment_snapshot?.name || trainId }}</option>
-        <option v-for="item in trains.state === 'ready' ? trains.data : []" :key="item.id" :value="item.id">{{ item.name }}</option>
-      </select>
+    <label :for="trainSelectId">{{ t('assetLibrary.catalogFields.equipment_train_id') }}
+      <ComfySingleSelect :id="trainSelectId" :label="t('assetLibrary.catalogFields.equipment_train_id')" :value="trainId"
+        :options="trainOptions" :disabled="busy || trains.state !== 'ready'" @change="trainId = $event" />
     </label>
     <LibraryError v-if="trains.state === 'error'" :error="trains.error" :retry="refreshTrains" />
-    <label>{{ t('assetLibrary.catalogFields.filter') }}
-      <select v-model="filter" :disabled="busy || trainLoading">
-        <option value="unknown">{{ t('assetLibrary.values.unknown') }}</option>
-        <option value="none">{{ t('assetLibrary.noFilter') }}</option>
-        <option v-for="(id, index) in train?.filter_ids ?? []" :key="id" :value="id">{{ train?.components?.find(item => item.id === id)?.name ?? train?.summary.filters[index] ?? id }}</option>
-      </select>
+    <label :for="filterSelectId">{{ t('assetLibrary.catalogFields.filter') }}
+      <ComfySingleSelect :id="filterSelectId" :label="t('assetLibrary.catalogFields.filter')" :value="filter"
+        :options="filterOptions" :disabled="busy || trainLoading" @change="filter = $event" />
     </label>
     <LibraryError v-if="error" :error="error" />
     <div class="ap-assets-toolbar">
-      <button type="button" :disabled="busy" @click="editing = false">{{ t('equipment.cancel') }}</button>
-      <button type="submit" :disabled="busy || !dirty || trainLoading || trains.state !== 'ready'">{{ t('assetLibrary.save') }}</button>
+      <Button type="button" variant="textonly" size="md" :disabled="busy" @click="editing = false">{{ t('equipment.cancel') }}</Button>
+      <Button type="submit" variant="primary" size="md" :disabled="busy || !dirty || trainLoading || trains.state !== 'ready'">{{ t('assetLibrary.save') }}</Button>
     </div>
   </form>
 </template>

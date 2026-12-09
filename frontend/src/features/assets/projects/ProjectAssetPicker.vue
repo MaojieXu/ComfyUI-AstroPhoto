@@ -60,7 +60,7 @@ function add() {
   <div class="ap-project-picker">
     <div class="ap-project-picker-head">
       <strong>{{ t('assetLibrary.addExistingAssets') }}</strong>
-      <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon"
+      <Button type="button" variant="muted-textonly" size="icon"
         icon="icon-[lucide--x]" :aria-label="t('storage.cancel')" @click="emit('close')" />
     </div>
     <p class="ap-project-picker-target">{{ t('assetLibrary.projectPickerDestination') }}: {{ projectName }}{{ parentPath === '/' ? ' /' : parentPath.replaceAll('/', ' / ') }}</p>
@@ -76,8 +76,8 @@ function add() {
     <p v-if="choices.state === 'loading'" role="status">{{ t('states.loading') }}</p>
     <p v-else-if="choices.state === 'ready' && !results.length" class="ap-project-empty">{{ t('assetLibrary.noMatches') }}</p>
     <div class="ap-project-choices">
-      <label v-for="row in results" :key="row.id" :title="row.name">
-        <Checkbox class="ap-native-button" :model-value="checked.includes(row.id)"
+      <label v-for="row in results" :key="row.id" :title="row.name" class="ap-row">
+        <Checkbox :model-value="checked.includes(row.id)"
           :disabled="alreadyAdded.has(row.id) || (checked.length >= 100 && !checked.includes(row.id))"
           @update:model-value="toggle(row.id, $event)" />
         <span>{{ row.name }}</span>
@@ -87,8 +87,8 @@ function add() {
     </div>
     <p v-if="checked.length >= 100" class="ap-project-picker-target">{{ t('assetLibrary.projectPickerLimit') }}</p>
     <div class="ap-project-actions">
-      <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="emit('close')">{{ t('storage.cancel') }}</Button>
-      <Button type="button" class="ap-native-button" variant="primary" size="md"
+      <Button type="button" variant="textonly" size="md" @click="emit('close')">{{ t('storage.cancel') }}</Button>
+      <Button type="button" variant="primary" size="md"
         :disabled="busy || choices.state !== 'ready' || !checked.length" @click="add">
         {{ t('assetLibrary.projectUi.addSelected', { count: checked.length }) }}
       </Button>
@@ -97,14 +97,14 @@ function add() {
 </template>
 
 <style scoped>
-.ap-project-picker { display:grid; gap:7px; max-width:310px; margin-top:8px; padding:8px; border:1px solid var(--border); border-radius:6px; }
-.ap-project-picker-head { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.ap-project-picker { display:grid; gap:8px; max-width:310px; margin-top:8px; padding:8px; border:1px solid var(--border); border-radius:6px; }
+.ap-project-picker-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .ap-project-picker-target { margin:0; color:var(--muted-foreground); font-size:12px; overflow-wrap:anywhere; }
 .ap-project-picker-search { position:static; padding:0; margin:0; }
 .ap-project-picker-search .ap-search-field { flex:1; min-width:0; }
 .ap-project-choices { max-height:180px; overflow:auto; }
-.ap-project-choices label { display:flex; align-items:center; gap:6px; min-height:28px; }
+.ap-project-choices label { cursor:pointer; }
 .ap-project-choices label > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
 .ap-project-choices small, .ap-project-empty { color:var(--muted-foreground); }
-.ap-project-actions { display:flex; justify-content:flex-end; gap:6px; align-items:center; }
+.ap-project-actions { display:flex; justify-content:flex-end; gap:8px; align-items:center; }
 </style>

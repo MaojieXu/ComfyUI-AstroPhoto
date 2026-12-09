@@ -371,16 +371,21 @@ test('catalog equipment binding can be selected, saved, and explicitly unbound',
     global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => wrapper.unmount());
   await button('Edit equipment train').click();
-  await vi.waitFor(() => expect(wrapper.findAll('select')[0].element.disabled).toBe(false));
-  await wrapper.findAll('select')[0].setValue(trainId);
-  await vi.waitFor(() => expect(wrapper.findAll('select')[1].element.disabled).toBe(false));
-  await wrapper.findAll('select')[1].setValue(filterId);
+  const trainSelect = page.getByRole('combobox', { name: 'Equipment Train', exact: true });
+  await expect.element(trainSelect).toBeEnabled();
+  await trainSelect.click();
+  await page.getByRole('option', { name: 'Imaging train', exact: true }).click();
+  const filterSelect = page.getByRole('combobox', { name: 'Filter', exact: true });
+  await expect.element(filterSelect).toBeEnabled();
+  await filterSelect.click();
+  await page.getByRole('option', { name: 'L', exact: true }).click();
   await button('Save').click();
   await vi.waitFor(() => expect(requests[0]).toEqual({ revision: 1, equipment_train_id: trainId,
     filter_state: 'selected', filter_id: filterId }));
   await wrapper.setProps({ record: { revision: 2, equipment_train_id: trainId, filter_state: 'selected', filter_id: filterId } });
   await button('Edit equipment train').click();
-  await wrapper.findAll('select')[0].setValue('');
+  await page.getByRole('combobox', { name: 'Equipment Train', exact: true }).click();
+  await page.getByRole('option', { name: 'Unspecified', exact: true }).click();
   await button('Save').click();
   await vi.waitFor(() => expect(requests[1]).toEqual({ revision: 2, equipment_train_id: null,
     filter_state: 'unknown', filter_id: null }));

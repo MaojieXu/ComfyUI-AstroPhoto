@@ -187,10 +187,10 @@ onMounted(() => void synchronize(!!props.files.length));
         <p>{{ t('assetLibrary.reselectFiles', { count: missing.length }) }}</p>
         <input ref="recoveryPicker" type="file" multiple hidden @change="recover">
         <input ref="folderPicker" type="file" multiple webkitdirectory hidden @change="recover">
-        <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="pickRecovery()">{{ t('assetLibrary.pickFiles') }}</Button>
-        <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="recoveryIndex = undefined; folderPicker?.click()">{{ t('assetLibrary.pickDirectory') }}</Button>
+        <Button type="button" variant="secondary" size="md" @click="pickRecovery()">{{ t('assetLibrary.pickFiles') }}</Button>
+        <Button type="button" variant="secondary" size="md" @click="recoveryIndex = undefined; folderPicker?.click()">{{ t('assetLibrary.pickDirectory') }}</Button>
         <DetailAccordion :title="t('assetLibrary.missingSelection', { count: missing.length })">
-          <Button v-for="entry in missing" :key="entry.id" type="button" class="ap-native-button ap-recovery-entry" variant="textonly" size="md" @click="pickRecovery(entry.index)">
+          <Button v-for="entry in missing" :key="entry.id" type="button" class="ap-recovery-entry" variant="textonly" size="md" @click="pickRecovery(entry.index)">
             #{{ entry.index + 1 }} {{ entry.name }}
           </Button>
         </DetailAccordion>
@@ -204,10 +204,10 @@ onMounted(() => void synchronize(!!props.files.length));
     <p v-else-if="busy" role="status">{{ t('states.loading') }}</p>
     <LibraryError v-if="error" :error="error" :notify="!reportedTaskError" />
     <div class="ap-assets-toolbar">
-      <Button v-if="!terminal && !busy" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="!!job && remaining.length === missing.length && remaining.length > 0"
+      <Button v-if="!terminal && !busy" type="button" variant="secondary" size="md" :disabled="!!job && remaining.length === missing.length && remaining.length > 0"
         @click="previewExpired ? emit('restart') : synchronize(true)">{{ job ? t('assetLibrary.retryRemaining', { count: remaining.length - missing.length }) : t('actions.retry') }}</Button>
-      <Button v-if="!terminal" type="button" class="ap-native-button" variant="textonly" size="md" :disabled="cancelling" @click="cancel">{{ t('storage.cancel') }}</Button>
-      <Button v-if="!busy" type="button" class="ap-native-button" variant="textonly" size="md" @click="leave">{{ t('assetLibrary.allAssets') }}</Button>
+      <Button v-if="!terminal" type="button" variant="textonly" size="md" :disabled="cancelling" @click="cancel">{{ t('storage.cancel') }}</Button>
+      <Button v-if="!busy" type="button" variant="textonly" size="md" @click="leave">{{ t('assetLibrary.allAssets') }}</Button>
     </div>
   </section>
 </template>

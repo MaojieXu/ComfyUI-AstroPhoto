@@ -48,7 +48,7 @@ export const OpticalTrainEditor = defineComponent((props: {
     const flag = (id: string) => invalid.includes(id) ? ' · ' + t('equipment.invalidDevice') : '';
     const quickAdd = (kind: Kind) => {
       const label = t('equipment.quickAdd', { type: t('equipment.values.' + kind) });
-      return <Button class="ap-native-button ap-equipment-quick-add" variant="textonly" size="icon" aria-label={label}
+      return <Button class="ap-equipment-quick-add" variant="textonly" size="icon" aria-label={label}
         {...{ type: 'button', title: label, onClick: () => addDevice(kind) }}>
         <i class="icon-[lucide--plus] size-4" aria-hidden="true" />
       </Button>;
@@ -122,8 +122,8 @@ export const OpticalTrainEditor = defineComponent((props: {
         }
       }) : undefined} />
       <div class="ap-equipment-actions">
-        <Button class="ap-native-button" variant="textonly" size="md" disabled={pending} {...{ type: 'button', onClick: cancel }}>{t('equipment.cancel')}</Button>
-        <Button class="ap-native-button" variant="primary" size="md" disabled={pending} {...{ type: 'submit' }}>{t('equipment.save')}</Button>
+        <Button variant="textonly" size="md" disabled={pending} {...{ type: 'button', onClick: cancel }}>{t('equipment.cancel')}</Button>
+        <Button variant="primary" size="md" disabled={pending} {...{ type: 'submit' }}>{t('equipment.save')}</Button>
       </div>
       {pending && <small role="status">{t('equipment.saving')}</small>}
     </form>;

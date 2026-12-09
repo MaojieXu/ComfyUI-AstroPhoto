@@ -9,6 +9,7 @@ import { watchLocale } from '../../../frontend/src/host/locale';
 import { attachNodeResultScope } from '../../../frontend/src/host/nodeResultScope';
 import { mountSingleImagePreview } from './SingleImagePreview';
 import { sirilOptionLabel } from './optionLabels';
+import { message, portLabel, portWord, spectralSensor, suffixLabel, type PortSubject } from './nodeLabels';
 import { previewFields, updateNodeParameters, type PreviewField } from '../../../frontend/src/node_components/preview/nodeParameters';
 import { cropRegionWidget } from './CropRegion';
 import { trackDomWidget } from '../../../frontend/src/host/domWidgetMounts';
@@ -43,6 +44,10 @@ const previewActions = new WeakMap<Node, () => void>();
 const pendingPreviewActions = new WeakSet<Node>();
 const COMMAND_RETRY_MS = 1000;
 const COMMAND_RETRY_MAX_MS = 10000;
+
+function pair(locale: 'zh' | 'en', subject: PortSubject): [string, string] {
+    return [portLabel(locale, subject, 'file'), portLabel(locale, subject, 'folder')];
+}
 export function requestSirilPreview(node: Node) {
     if (node.comfyClass !== 'AstroPhotoSirilAutoStretch') return;
     const run = previewActions.get(node);
@@ -54,14 +59,10 @@ export function updateBadPixelOutputLabels(node: Node, locale: 'zh' | 'en') {
     const batch = !!node.getInputLink(1);
     if (node.comfyClass === 'AstroPhotoSirilBadPixelRepair' || node.comfyClass === 'AstroPhotoSirilCalibration') {
         const calibration = node.comfyClass === 'AstroPhotoSirilCalibration';
-        const inputLabels = calibration
-            ? (locale === 'zh' ? ['待校准 · 文件路径', '待校准 · 文件夹路径'] : ['To calibrate · File path', 'To calibrate · Folder path'])
-            : (locale === 'zh' ? ['待修复 · 文件路径', '待修复 · 文件夹路径'] : ['To repair · File path', 'To repair · Folder path']);
-        const outputLabels = calibration
-            ? (locale === 'zh' ? ['校准结果 · 文件路径', '校准结果 · 文件夹路径'] : ['Calibrated · File path', 'Calibrated · Folder path'])
-            : (locale === 'zh' ? ['修复结果 · 文件路径', '修复结果 · 文件夹路径'] : ['Repaired · File path', 'Repaired · Folder path']);
-        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        const inputLabels = calibration ? pair(locale, 'toCalibrate') : pair(locale, 'toRepair');
+        const outputLabels = calibration ? pair(locale, 'calibrated') : pair(locale, 'repaired');
+        const unavailable = suffixLabel(locale, 'unavailable');
+        const conflict = suffixLabel(locale, 'connectOne');
         for (const index of [0, 1]) {
             const otherConnected = index === 0 ? batch : single;
             if (node.inputs?.[index]) node.inputs[index].label = inputLabels[index] + (single && batch ? conflict : otherConnected ? unavailable : '');
@@ -493,7 +494,7 @@ const SirilPreview = defineComponent(
                                         ) : (
                                             <label key={parameter.name} class="ap-inspector-toggle">
                                                 <span>{label} <InfoTip text={help} /></span>
-                                                <Switch class="ap-native-button" aria-label={label}
+                                                <Switch aria-label={label}
                                                     modelValue={Boolean(params[parameter.name]) && !disabled}
                                                     disabled={disabled}
                                                     {...{ title: disabled ? t('siril.mono') : help }}
@@ -504,7 +505,7 @@ const SirilPreview = defineComponent(
                                         );
                                     })}
                                     {receipts.map((id) => (
-                                        <Button {...{ type: 'button', title: id, onClick: () => addToAssets(id) }} key={id} class="ap-native-button" variant="secondary" size="md"
+                                        <Button {...{ type: 'button', title: id, onClick: () => addToAssets(id) }} key={id} variant="secondary" size="md"
                                             disabled={collect.pending.value || collected.value.has(id)}>
                                             {collected.value.has(id) ? t('siril.addedToAssets') : t('siril.addToAssets')}
                                             {receipts.length > 1 && ' · ' + id.slice(0, 8)}
@@ -543,7 +544,7 @@ const NumberParameter = defineComponent(
                 <span>
                     {props.label} <InfoTip text={props.help} />
                 </span>
-                <Input class="ap-native-input" modelValue={draft.value ?? props.value} {...{
+                <Input modelValue={draft.value ?? props.value} {...{
                     type: 'number', min: props.min, max: props.max, step: 0.01,
                     onBlur: () => {
                         draft.value = undefined;
@@ -659,13 +660,11 @@ function trackResultPaths(host: ComfyApp, node: Node) {
         if (batch?.failed) {
             const { total, failed } = batch;
             const locale = normalizeLocale(host.extensionManager.setting.get('Comfy.Locale') || navigator.language);
-            notifyHost('warning', locale === 'zh'
-                ? `批处理完成：${total - failed} 张成功，${failed} 张失败`
-                : `Batch finished: ${total - failed} succeeded, ${failed} failed`);
+            notifyHost('warning', message(locale, 'batchFinished', { ok: total - failed, fail: failed }));
         }
         if (batch?.single_reference) {
             const locale = normalizeLocale(host.extensionManager.setting.get('Comfy.Locale') || navigator.language);
-            notifyHost('warning', locale === 'zh' ? '仅有一颗比较星可用，测光结果可能不稳定。' : 'Only one comparison star is available; photometry may be less stable.');
+            notifyHost('warning', message(locale, 'singleReference'));
         }
     };
 }
@@ -681,10 +680,13 @@ function mountRegistrationStatus(host: ComfyApp, node: Node) {
     let report: { total: number; registered: number; failed: number } | undefined;
     let stale = false;
     const render = () => {
-        element.textContent = !report ? '' : locale === 'zh'
-            ? `${stale ? '上次结果：' : '配准完成：'}${report.registered} / ${report.total}${report.failed ? `，${report.failed} 张未完成` : ''}`
-            : `${stale ? 'Previous result: ' : 'Registered: '}${report.registered} / ${report.total}${report.failed ? `, ${report.failed} not completed` : ''}`;
-        element.title = report?.failed ? (locale === 'zh' ? '未能可靠确定失败文件的名称和原因。' : 'Failed file names and reasons are unavailable.') : '';
+        const state = stale ? 'registrationPrevious' : 'registrationDone';
+        const text = report
+            ? message(locale, state, { registered: report.registered, total: report.total })
+                + (report.failed ? message(locale, 'registrationFailedPart', { failed: report.failed }) : '')
+            : '';
+        element.textContent = text;
+        element.title = report?.failed ? message(locale, 'registrationFailedUnknown') : '';
     };
     const oldExecuted = node.onExecuted;
     node.onExecuted = function (output) {
@@ -692,7 +694,7 @@ function mountRegistrationStatus(host: ComfyApp, node: Node) {
         report = (output as unknown as { astrophoto_registration?: typeof report[] }).astrophoto_registration?.[0];
         stale = false;
         render();
-        if (report?.failed) notifyHost('warning', locale === 'zh' ? `部分图像配准失败：${report.failed} 张未完成` : `Registration incomplete: ${report.failed} images failed`);
+        if (report?.failed) notifyHost('warning', message(locale, 'registrationIncomplete', { failed: report.failed }));
     };
     const refresh = () => {
         const mode = node.widgets?.find(item => item.name === 'mode')?.value;
@@ -807,8 +809,8 @@ function mountExtractionControls(host: ComfyApp, node: Node) {
     const refresh = () => {
         const single = !!node.getInputLink(0);
         const batch = !!node.getInputLink(1);
-        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        const unavailable = suffixLabel(locale, 'unavailable');
+        const conflict = suffixLabel(locale, 'connectOne');
         const matrix = node.comfyClass === 'AstroPhotoSiril_ccm';
         const banding = node.comfyClass === 'AstroPhotoSiril_fixbanding';
         const deconvolution = ['AstroPhotoSiril_wiener', 'AstroPhotoSiril_sb', 'AstroPhotoSiril_rl'].includes(node.comfyClass ?? '');
@@ -816,14 +818,17 @@ function mountExtractionControls(host: ComfyApp, node: Node) {
         const stars = node.comfyClass === 'AstroPhotoSiril_starnet';
         const plate = node.comfyClass === 'AstroPhotoSiril_platesolve';
         const stretch = ['AstroPhotoSiril_ght', 'AstroPhotoSiril_mtf', 'AstroPhotoSiril_modasinh', 'AstroPhotoSiril_linstretch'].includes(node.comfyClass ?? '');
-        const inputs = plate ? (locale === 'zh' ? ['待解析 · 文件路径', '待解析 · 文件夹路径'] : ['To solve · File path', 'To solve · Folder path']) : stars ? (locale === 'zh' ? ['待分离 · 文件路径', '待分离 · 文件夹路径'] : ['To separate · File path', 'To separate · Folder path']) : deconvolution ? (locale === 'zh' ? ['待复原 · 文件路径', '待复原 · 文件夹路径'] : ['To restore · File path', 'To restore · Folder path']) : cfaSplit ? (locale === 'zh' ? ['待分解 · 文件路径', '待分解 · 文件夹路径'] : ['To split · File path', 'To split · Folder path']) : matrix ? (locale === 'zh' ? ['待转换 · 文件路径', '待转换 · 文件夹路径'] : ['To convert · File path', 'To convert · Folder path']) : banding ? (locale === 'zh' ? ['待修正 · 文件路径', '待修正 · 文件夹路径'] : ['To correct · File path', 'To correct · Folder path']) : stretch ? (locale === 'zh' ? ['待拉伸 · 文件路径', '待拉伸 · 文件夹路径'] : ['To stretch · File path', 'To stretch · Folder path']) : (locale === 'zh' ? ['待提取 · 文件路径', '待提取 · 文件夹路径'] : ['To extract · File path', 'To extract · Folder path']);
+        const inputs = plate ? pair(locale, 'toSolve') : stars ? pair(locale, 'toSeparate') : deconvolution ? pair(locale, 'toRestore') : cfaSplit ? pair(locale, 'toSplit') : matrix ? pair(locale, 'toConvert') : banding ? pair(locale, 'toCorrect') : stretch ? pair(locale, 'toStretch') : pair(locale, 'toExtract');
         const dual = node.comfyClass === 'AstroPhotoSiril_extract_HaOIII';
         const green = node.comfyClass === 'AstroPhotoSiril_extract_Green';
-        const outputs = plate ? (locale === 'zh' ? ['解析结果 · 文件路径', '解析结果 · 文件夹路径'] : ['Solved · File path', 'Solved · Folder path']) : stars ? (locale === 'zh' ? ['无星结果 · 文件路径', '星点结果 · 文件路径', '无星结果 · 文件夹路径', '星点结果 · 文件夹路径'] : ['Starless · File path', 'Stars · File path', 'Starless · Folder path', 'Stars · Folder path']) : cfaSplit ? [...Array.from({length: 4}, (_, i) => `CFA${i} · ${locale === 'zh' ? '文件路径' : 'File path'}`), ...Array.from({length: 4}, (_, i) => `CFA${i} · ${locale === 'zh' ? '文件夹路径' : 'Folder path'}`)] : deconvolution ? (locale === 'zh' ? ['复原结果 · 文件路径', '复原结果 · 文件夹路径'] : ['Restored · File path', 'Restored · Folder path']) : matrix ? (locale === 'zh' ? ['转换结果 · 文件路径', '转换结果 · 文件夹路径'] : ['Converted · File path', 'Converted · Folder path']) : banding ? (locale === 'zh' ? ['修正结果 · 文件路径', '修正结果 · 文件夹路径'] : ['Corrected · File path', 'Corrected · Folder path']) : stretch ? (locale === 'zh' ? ['拉伸结果 · 文件路径', '拉伸结果 · 文件夹路径'] : ['Stretched · File path', 'Stretched · Folder path']) : dual
-            ? (locale === 'zh' ? ['Hα 信号 · 文件路径', 'OIII 信号 · 文件路径', 'Hα 信号 · 文件夹路径', 'OIII 信号 · 文件夹路径'] : ['Hα signal · File path', 'OIII signal · File path', 'Hα signal · Folder path', 'OIII signal · Folder path'])
+        const outputs = plate ? pair(locale, 'solved') : stars ? [portLabel(locale, 'starless', 'file'), portLabel(locale, 'stars', 'file'), portLabel(locale, 'starless', 'folder'), portLabel(locale, 'stars', 'folder')] : cfaSplit ? [
+            ...[0, 1, 2, 3].map(i => `CFA${i} · ${portWord(locale, 'file')}`),
+            ...[0, 1, 2, 3].map(i => `CFA${i} · ${portWord(locale, 'folder')}`),
+        ] : deconvolution ? pair(locale, 'restored') : matrix ? pair(locale, 'converted') : banding ? pair(locale, 'corrected') : stretch ? pair(locale, 'stretched') : dual
+            ? [portLabel(locale, 'haSignal', 'file'), portLabel(locale, 'oiiiSignal', 'file'), portLabel(locale, 'haSignal', 'folder'), portLabel(locale, 'oiiiSignal', 'folder')]
             : green
-                ? (locale === 'zh' ? ['绿色信号 · 文件路径', '绿色信号 · 文件夹路径'] : ['Green signal · File path', 'Green signal · Folder path'])
-                : (locale === 'zh' ? ['Hα 信号 · 文件路径', 'Hα 信号 · 文件夹路径'] : ['H-alpha · File path', 'H-alpha · Folder path']);
+                ? pair(locale, 'greenSignal')
+                : pair(locale, 'hAlpha');
         for (const index of [0, 1]) {
             const otherConnected = index === 0 ? batch : single;
             if (node.inputs?.[index]) node.inputs[index].label = inputs[index] + (single && batch ? conflict : otherConnected ? unavailable : '');
@@ -850,10 +855,10 @@ function mountBackgroundControls(host: ComfyApp, node: Node) {
     let locale: 'zh' | 'en' = 'en';
     const refresh = () => {
         const single = !!node.graph && !!node.getInputLink(0), batch = !!node.graph && !!node.getInputLink(1);
-        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
-        const inputs = locale === 'zh' ? ['待提取 · 文件路径', '待提取 · 文件夹路径'] : ['To extract · File path', 'To extract · Folder path'];
-        const outputs = locale === 'zh' ? ['提取结果 · 文件路径', '提取结果 · 文件夹路径'] : ['Extracted · File path', 'Extracted · Folder path'];
+        const unavailable = suffixLabel(locale, 'unavailable');
+        const conflict = suffixLabel(locale, 'connectOne');
+        const inputs = pair(locale, 'toExtract');
+        const outputs = pair(locale, 'extracted');
         for (const index of [0, 1]) {
             const other = index === 0 ? batch : single;
             if (node.inputs?.[index]) node.inputs[index].label = inputs[index] + (single && batch ? conflict : other ? unavailable : '');
@@ -883,11 +888,9 @@ function mountRGBCompositionControls(host: ComfyApp, node: Node) {
     const refresh = () => {
         const channels = [0, 1, 2].some(index => !!node.getInputLink(index));
         const color = !!node.getInputLink(3);
-        const names = locale === 'zh'
-            ? ['红色通道 · 文件路径', '绿色通道 · 文件路径', '蓝色通道 · 文件路径', '彩色图像 · 文件路径', '亮度通道 · 文件路径']
-            : ['Red channel · File path', 'Green channel · File path', 'Blue channel · File path', 'RGB image · File path', 'Luminance · File path'];
-        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const conflict = locale === 'zh' ? '（输入冲突）' : ' (input conflict)';
+        const names = [portLabel(locale, 'redChannel', 'file'), portLabel(locale, 'greenChannel', 'file'), portLabel(locale, 'blueChannel', 'file'), portLabel(locale, 'rgbImage', 'file'), portLabel(locale, 'luminance', 'file')];
+        const unavailable = suffixLabel(locale, 'unavailable');
+        const conflict = suffixLabel(locale, 'inputConflict');
         for (let index = 0; index < names.length; index++) {
             const other = index < 3 ? color : index === 3 && channels;
             if (node.inputs?.[index]) node.inputs[index].label = names[index] + (other ? (color && channels ? conflict : unavailable) : '');
@@ -1016,7 +1019,7 @@ function mountGuideStatus(host: ComfyApp, node: Node) {
     let locale: 'zh' | 'en' = 'en';
     const refresh = () => {
         const active = node.widgets?.find(widget => widget.name === 'mode')?.value === 'guided';
-        if (node.inputs?.[1]) node.inputs[1].label = (locale === 'zh' ? '引导图 · 文件路径' : 'Guide · File path') + (active ? '' : (locale === 'zh' ? '（不可用）' : ' (unavailable)'));
+        if (node.inputs?.[1]) node.inputs[1].label = portLabel(locale, 'guide', 'file') + (active ? '' : suffixLabel(locale, 'unavailable'));
         node.setDirtyCanvas(true, true);
     };
     const mode = node.widgets?.find(widget => widget.name === 'mode');
@@ -1033,9 +1036,9 @@ function mountFourierControls(host: ComfyApp, node: Node) {
     let locale: 'zh' | 'en' = 'en';
     const refresh = () => {
         const inverse = node.widgets?.find(widget => widget.name === 'direction')?.value === 'inverse';
-        const suffix = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const inputs = locale === 'zh' ? ['原图 · 文件路径', '幅值 · 文件路径', '相位 · 文件路径'] : ['Image · File path', 'Modulus · File path', 'Phase · File path'];
-        const outputs = locale === 'zh' ? ['幅值 · 文件路径', '相位 · 文件路径', '重建结果 · 文件路径'] : ['Modulus · File path', 'Phase · File path', 'Reconstructed · File path'];
+        const suffix = suffixLabel(locale, 'unavailable');
+        const inputs = [portLabel(locale, 'image', 'file'), portLabel(locale, 'modulus', 'file'), portLabel(locale, 'phase', 'file')];
+        const outputs = [portLabel(locale, 'modulus', 'file'), portLabel(locale, 'phase', 'file'), portLabel(locale, 'reconstructed', 'file')];
         inputs.forEach((label, i) => { if (node.inputs?.[i]) node.inputs[i].label = label + ((i === 0 ? inverse : !inverse) ? suffix : ''); });
         outputs.forEach((label, i) => { if (node.outputs?.[i]) node.outputs[i].label = label + ((i < 2 ? inverse : !inverse) ? suffix : ''); });
         node.setDirtyCanvas(true, true);
@@ -1058,7 +1061,7 @@ function mountSpccReferences(host: ComfyApp, bundles: readonly FrontendBundle[],
     trackDomWidget(widget);
     const fields: Record<string, string> = { monosensor: 'monosensor', rfilter: 'redfilter', gfilter: 'greenfilter', bfilter: 'bluefilter', oscsensor: 'oscsensor', oscfilter: 'oscfilter', osclpf: 'osclpf', whiteref: 'whiteref' };
     const View = defineComponent(() => {
-        const { locale } = useI18n();
+        const { locale, t } = useI18n();
         const lists = shallowRef<Record<string, string[]>>();
         const status = ref('');
         const tick = ref(0);
@@ -1066,22 +1069,21 @@ function mountSpccReferences(host: ComfyApp, bundles: readonly FrontendBundle[],
         node.onWidgetChanged = function (...args) { changed?.apply(this, args); tick.value++; };
         let request: AbortController | undefined;
         onUnmounted(() => request?.abort());
-        const tr = (zh: string, en: string) => locale.value === 'zh' ? zh : en;
         async function load() {
             request?.abort();
             const controller = new AbortController();
             request = controller;
-            status.value = tr('正在读取光谱数据库…', 'Loading spectral database…');
+            status.value = t('siril.spectralLoading');
             try {
                 const data = await requestJson('/astrophoto/v1/siril/spcc-references', 'GET', undefined, controller.signal, 120000);
                 if (controller.signal.aborted) return;
                 if (!isRecord(data) || Object.values(fields).some(key => !Array.isArray(data[key]) || !(data[key] as unknown[]).every(v => typeof v === 'string'))) throw new Error('invalid lists');
                 lists.value = data as Record<string, string[]>;
                 status.value = '';
-            } catch { if (!controller.signal.aborted) status.value = tr('无法读取 Siril 光谱数据库。', 'Unable to read the Siril spectral database.'); }
+            } catch { if (!controller.signal.aborted) status.value = t('siril.spectralUnreadable'); }
         }
         return () => <div class="ap-inspector-fields">
-            <Button {...{ type: 'button', onClick: () => void load() }} variant="secondary" size="md">{tr('选择光谱条目', 'Choose spectral references')}</Button>
+            <Button {...{ type: 'button', onClick: () => void load() }} variant="secondary" size="md">{t('siril.chooseSpectralReferences')}</Button>
             {status.value && <small role="status">{status.value}</small>}
             {lists.value && Object.entries(fields).map(([name, key]) => {
                 void tick.value;
@@ -1089,7 +1091,7 @@ function mountSpccReferences(host: ComfyApp, bundles: readonly FrontendBundle[],
                 if (!item) return null;
                 const mode = node.widgets?.find(w => w.name === 'sensor_type')?.value;
                 if (name !== 'whiteref' && (mode === 'mono' ? !['monosensor', 'rfilter', 'gfilter', 'bfilter'].includes(name) : !['oscsensor', 'oscfilter', 'osclpf'].includes(name))) return null;
-                const label = tr(({ monosensor: '单色传感器', rfilter: '红色滤镜', gfilter: '绿色滤镜', bfilter: '蓝色滤镜', oscsensor: '彩色传感器', oscfilter: '彩色滤镜', osclpf: '低通滤镜', whiteref: '白参考' } as Record<string, string>)[name], name);
+                const label = spectralSensor(normalizeLocale(locale.value), name);
                 return <label key={name}><span>{label}</span><ComfySingleSelect id={'spcc-' + node.id + '-' + name} label={label} value={String(item.value ?? '')}
                     options={(lists.value?.[key] ?? []).map(value => ({ value, label: value }))}
                     disabled={!!(host.canvas?.read_only || host.canvas?.selectOnly)} onChange={value => { updateNodeParameters(node, host.canvas, { [name]: value }); tick.value++; }} /></label>;
@@ -1118,10 +1120,10 @@ function mountResizeControls(host: ComfyApp, node: Node) {
         }
         const mode = modeWidget?.value;
         const interp = node.widgets?.find(item => item.name === 'interpolation')?.value;
-        const inputs = locale === 'zh' ? ['待缩放 · 文件路径', '待缩放 · 文件夹路径'] : ['To resize · File path', 'To resize · Folder path'];
-        const outputs = locale === 'zh' ? ['缩放结果 · 文件路径', '缩放结果 · 文件夹路径'] : ['Resized · File path', 'Resized · Folder path'];
-        const unavailable = locale === 'zh' ? '（不可用）' : ' (unavailable)';
-        const conflict = locale === 'zh' ? '（请只连接一个输入）' : ' (connect only one input)';
+        const inputs = pair(locale, 'toResize');
+        const outputs = pair(locale, 'resized');
+        const unavailable = suffixLabel(locale, 'unavailable');
+        const conflict = suffixLabel(locale, 'connectOne');
         for (const i of [0, 1]) {
             const other = i === 0 ? batch : single;
             if (node.inputs?.[i]) node.inputs[i].label = inputs[i] + (single && batch ? conflict : other ? unavailable : '');

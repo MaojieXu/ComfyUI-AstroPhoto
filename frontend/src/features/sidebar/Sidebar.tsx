@@ -81,7 +81,7 @@ export const Sidebar = defineComponent(
                             <strong>{t('nav.title')}</strong>
                         </div>
                         {compatibility.value && compatibility.value.state !== 'supported' && (
-                            <Button class="ap-native-button ap-status-trigger ap-compatibility-trigger"
+                            <Button class="ap-status-trigger ap-compatibility-trigger"
                                 {...{ type: 'button', title: t('compatibility.' + compatibility.value.state + 'Hint'),
                                     onClick: () => { void select('settings', 'storage'); } }}
                                 variant="muted-textonly" size="sm"
@@ -93,7 +93,7 @@ export const Sidebar = defineComponent(
                         )}
                             <McpIndicator />
                             <Button
-                                class="ap-native-button ap-refresh-button"
+                                class="ap-refresh-button"
                                 {...{ type: 'button', title: refreshLabel, onClick: () => {
                                     const ready = storageLifecycle.phase.value === 'ready';
                                     void storageLifecycle.refresh(true);
@@ -113,7 +113,7 @@ export const Sidebar = defineComponent(
                     <div class="ap-tab-scroll">
                         <TabList modelValue={active} onUpdate:modelValue={select} aria-label={t('nav.label')}>
                             {views.map((view) => (
-                                <Tab key={view} value={view} class="ap-native-button"
+                                <Tab key={view} value={view}
                                     id={`ap-tab-${view}`} aria-controls={`ap-panel-${view}`}
                                     onClick={() => { if (view === active) void select(view); }}>
                                     {t('nav.' + view)}

@@ -6,7 +6,7 @@ import './detail-accordion.css';
 export const DetailAccordion = defineComponent((props: { title: string; count?: string; initiallyOpen?: boolean }, { slots }: SetupContext) => {
   return () => <CollapsibleRoot as="section" class="ap-detail-section" defaultOpen={props.initiallyOpen ?? false} unmountOnHide={false}>
     <CollapsibleTrigger asChild>
-    <button type="button" class="ap-detail-toggle ap-tree-row ap-tree-folder"
+    <button type="button" class="ap-button ap-detail-toggle ap-tree-row ap-tree-folder"
     >
       <DisclosureChevron /><span>{props.title}</span>{props.count && <small>{props.count}</small>}
     </button>

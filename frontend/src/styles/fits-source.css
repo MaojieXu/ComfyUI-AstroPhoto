@@ -1,5 +1,5 @@
 .astrophoto-ui.ap-fits-source-widget { display: block; height: auto; padding: 4px; }
-.astrophoto-ui.ap-fits-source-widget button:not(.ap-native-button) { background: var(--ap-surface); }
+.astrophoto-ui.ap-fits-source-widget button { background: var(--ap-surface); }
 .astrophoto-ui.ap-fits-source-widget > .ap-comfy-select { width: 100%; min-width: 0; }
 .astrophoto-ui .ap-source-path { display: flex; gap: 4px; margin-top: 4px; }
 .astrophoto-ui .ap-source-path input { flex: 1; min-width: 0; }

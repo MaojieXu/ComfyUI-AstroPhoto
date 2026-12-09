@@ -119,11 +119,11 @@ function removeCurrent() {
     <div v-else class="ap-asset-settings">
       <div v-if="groupId || (asset && !asset.import_group_id)" class="ap-catalog-heading">
         <h2 class="ap-catalog-title" :title="resource.data.data.name">{{ resource.data.data.name }}</h2>
-        <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="editing = true">{{ t('assetLibrary.edit') }}</Button>
+        <Button type="button" variant="textonly" size="md" @click="editing = true">{{ t('assetLibrary.edit') }}</Button>
         <Menu v-model:open="actionMenu" align="end" :items="[
           { label: t('assetLibrary.deleteMaterial'), disabled: busy, variant: 'destructive', command: removeCurrent },
         ]">
-          <template #trigger><Button type="button" class="ap-native-button" variant="muted-textonly" size="icon"
+          <template #trigger><Button type="button" variant="muted-textonly" size="icon"
             icon="icon-[lucide--ellipsis]" :aria-label="t('assetLibrary.more')" /></template>
         </Menu>
       </div>
@@ -134,7 +134,7 @@ function removeCurrent() {
           <div v-if="resource.data.data.master_type"><dt>{{ t('assetLibrary.facet.master_type') }}</dt><dd>{{ resource.data.data.master_type === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + resource.data.data.master_type) }}</dd></div>
           <div v-if="resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as { name?: string }).name) }}</dd></div>
           <div v-if="resource.data.data.source_collection_name"><dt>{{ t('assetLibrary.calibrationSource') }}</dt><dd>{{ value(resource.data.data.source_collection_name) }}</dd></div>
-          <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><Button type="button" class="ap-native-button ap-catalog-group-link" variant="link" size="link" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</Button></dd></div>
+          <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><Button type="button" class="ap-catalog-group-link" variant="link" size="link" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</Button></dd></div>
           <div v-if="resource.data.data.file_name"><dt>{{ t('assetLibrary.originalFileName') }}</dt><dd>{{ resource.data.data.file_name }}</dd></div>
           <div><dt>{{ t('assetLibrary.filePath') }}</dt><dd>{{ filePath(resource.data.frame ?? resource.data.data, resource.data.storage.workspaces) }}</dd></div>
           <div v-if="asset.size_bytes !== undefined"><dt>{{ t('assetLibrary.fileSize') }}</dt><dd>{{ formatBytes(asset.size_bytes) }}</dd></div>

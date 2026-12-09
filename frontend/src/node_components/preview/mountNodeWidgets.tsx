@@ -47,7 +47,7 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
   }
   const mountedExecuted = node.onExecuted;
   const View = defineComponent(() => {
-    const { t, locale } = useI18n();
+    const { t } = useI18n();
     const image = shallowRef<ImageSize & { src: string }>();
     const state = ref('');
     const selectionMode = ref(config.rectangle ? 'rectangle' : 'point');
@@ -140,11 +140,11 @@ export function mountNodeWidgets(host: ComfyApp, node: Node, config: NodeWidget)
         {config.mode === 'both' && <div>
           <Button size="sm" aria-pressed={selectedPreview.value === 'input'}
             {...{ type: 'button', onClick: () => { selectedPreview.value = 'input'; } }}>
-            {locale.value === 'zh' ? '输入' : 'Input'}
+            {t('nodeComponents.input')}
           </Button>
           <Button size="sm" aria-pressed={selectedPreview.value === 'output'}
             {...{ type: 'button', onClick: () => { selectedPreview.value = 'output'; } }}>
-            {locale.value === 'zh' ? '输出' : 'Output'}
+            {t('nodeComponents.output')}
           </Button>
         </div>}
         {frame && config.rectangle && config.point && <div>

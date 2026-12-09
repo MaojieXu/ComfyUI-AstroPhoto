@@ -58,7 +58,7 @@ export const SettingsPage = defineComponent(
                 <>
                     <div hidden={selected !== null} class="ap-scroll">
                         {modules.map((id) => (
-                            <button class="ap-module" key={id} onClick={() => selectModule(id)}>
+                            <button class="ap-module ap-row ap-row-stack" key={id} onClick={() => selectModule(id)}>
                                 <strong>{t(`modules.${id}.title`)}</strong>
                                 <small>{t(`modules.${id}.description`)}</small>
                                 <small>{t(`states.${availability(id)}`)}</small>
@@ -95,7 +95,7 @@ export const SettingsPage = defineComponent(
                                             )}
                                     </p>
                                 )}
-                                <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: refreshStatus }}>
+                                <Button variant="secondary" size="md" {...{ type: 'button', onClick: refreshStatus }}>
                                     {t('actions.refresh')}
                                 </Button>
                             </div>
@@ -107,7 +107,7 @@ export const SettingsPage = defineComponent(
                     )}
                     {activeModule && activeModule !== 'software' && (
                         <div class={activeModule === 'storage' ? 'ap-scroll ap-storage-detail' : 'ap-scroll'}>
-                            <div class="ap-equipment-heading ap-settings-heading">
+                            <div class="ap-page-heading">
                                 <BackButton onBack={() => selectModule(null)} />
                                 <h2>{t('modules.' + String(activeModule) + '.title')}</h2>
                             </div>

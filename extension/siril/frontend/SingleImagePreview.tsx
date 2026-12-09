@@ -11,7 +11,7 @@ import { NodePreview } from '../../../frontend/src/node_components/preview/NodeP
 import { useDisplaySettings } from '../../../frontend/src/node_components/preview/sessionSettings';
 import { InfoTip, Inspector } from '../../../frontend/src/node_components/preview/Inspector';
 import { updateNodeParameters, type ParameterValue, type PreviewField } from '../../../frontend/src/node_components/preview/nodeParameters';
-import { nodeInputLabel, nodeInputTooltip } from '../../../frontend/src/i18n/nodeDefinitions';
+import { loadNodeTranslations, nodeInputLabel, nodeInputTooltip } from '../../../frontend/src/i18n/nodeDefinitions';
 import { usePreviewFactor } from '../../../frontend/src/node_components/preview/previewFactor';
 import { sirilOptionLabel } from './optionLabels';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
@@ -195,6 +195,7 @@ export function mountSingleImagePreview(
 
         watch([expanded, inspector, currentKey, resolution.factor, displaySettings.factor, displaySettings.linked, refreshVersion], ([canvasOpen, inspectorOpen], _, onCleanup) => {
             pending?.abort();
+            if (inspectorOpen) void loadNodeTranslations();
             if ((!canvasOpen && !inspectorOpen) || !currentKey.value) return;
             const timer = window.setTimeout(() => void refresh(), 500);
             onCleanup(() => clearTimeout(timer));
@@ -235,7 +236,7 @@ export function mountSingleImagePreview(
                 </label>;
                 if (typeof field.defaultValue === 'boolean') return <label class="ap-inspector-toggle" key={field.name}>
                     {heading}
-                    <Switch class="ap-native-button" aria-label={label} modelValue={Boolean(value)} disabled={fieldLocked}
+                    <Switch aria-label={label} modelValue={Boolean(value)} disabled={fieldLocked}
                         onUpdate:modelValue={(next: boolean) => update({ [field.name]: next })} />
                 </label>;
                 return <label key={field.name}>{heading}

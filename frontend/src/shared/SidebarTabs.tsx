@@ -12,7 +12,7 @@ export function SidebarTabs<T extends string>({ items, active, prefix, label, ti
 }) {
     return <div class="ap-tab-scroll">
         <TabList modelValue={active} onUpdate:modelValue={select} aria-label={label}>
-            {items.map(item => <Tab key={item} value={item} class="ap-native-button"
+            {items.map(item => <Tab key={item} value={item}
                 id={`${prefix}-tab-${item}`} aria-controls={`${prefix}-panel-${item}`}
                 onClick={() => { if (item === active) select(item); }}
                 onDragenter={(event: DragEvent) => dragOver?.(item, event)}

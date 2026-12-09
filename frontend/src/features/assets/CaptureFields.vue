@@ -24,14 +24,14 @@ function setBinning(value: string) {
     <h3>{{ t('assetLibrary.captureParameters') }}</h3>
     <slot />
     <div class="ap-assets-form ap-asset-fields">
-      <label>{{ t('assetLibrary.catalogFields.exposure_seconds') }}<Input v-model="values.exposure_seconds" class="ap-native-input" type="number" step="any" /></label>
+      <label>{{ t('assetLibrary.catalogFields.exposure_seconds') }}<Input v-model="values.exposure_seconds" type="number" step="any" /></label>
       <label :for="sensitivityId">{{ t('assetLibrary.importCompact.sensitivity') }}<ComfySingleSelect :id="sensitivityId" :label="t('assetLibrary.importCompact.sensitivity')" :value="sensitivity" :options="[{ value: 'gain', label: t('assetLibrary.importCompact.gainOffset') }, { value: 'iso', label: 'ISO' }, { value: 'unknown', label: t('assetLibrary.values.unknown') }]" @change="sensitivity = $event" /></label>
-      <label v-if="sensitivity === 'iso' || values.iso != null && values.iso !== ''">ISO<Input v-model="values.iso" class="ap-native-input" type="number" step="any" /></label>
-      <label v-for="key in ['gain', 'offset']" v-show="sensitivity === 'gain' || values[key] != null && values[key] !== ''" :key="key">{{ t('assetLibrary.catalogFields.' + key) }}<Input v-model="values[key]" class="ap-native-input" type="number" step="any" /></label>
-      <label>{{ t('assetLibrary.catalogFields.temperature_c') }}<Input v-model="values.temperature_c" class="ap-native-input" type="number" step="any" /></label>
+      <label v-if="sensitivity === 'iso' || values.iso != null && values.iso !== ''">ISO<Input v-model="values.iso" type="number" step="any" /></label>
+      <label v-for="key in ['gain', 'offset']" v-show="sensitivity === 'gain' || values[key] != null && values[key] !== ''" :key="key">{{ t('assetLibrary.catalogFields.' + key) }}<Input v-model="values[key]" type="number" step="any" /></label>
+      <label>{{ t('assetLibrary.catalogFields.temperature_c') }}<Input v-model="values.temperature_c" type="number" step="any" /></label>
       <label :for="binningId">{{ t('assetLibrary.catalogFields.binning') }}<ComfySingleSelect :id="binningId" :label="t('assetLibrary.catalogFields.binning')" :value="binValue" :options="[...['1','2','3','4'].map(value => ({ value, label: `${value} × ${value}` })), { value: '', label: t('assetLibrary.values.unknown') }, { value: 'custom', label: t('assetLibrary.importCompact.custom') }]" @change="setBinning" /></label>
-      <label v-if="custom">{{ t('assetLibrary.importCompact.customBinning') }}<Input v-model="values.binning" class="ap-native-input" type="text" @update:model-value="emit('binningConfirmed')" /></label>
-      <label>{{ t('assetLibrary.catalogFields.readout_mode') }}<Input v-model="values.readout_mode" class="ap-native-input" type="text" /></label>
+      <label v-if="custom">{{ t('assetLibrary.importCompact.customBinning') }}<Input v-model="values.binning" type="text" @update:model-value="emit('binningConfirmed')" /></label>
+      <label>{{ t('assetLibrary.catalogFields.readout_mode') }}<Input v-model="values.readout_mode" type="text" /></label>
     </div>
   </section>
 </template>

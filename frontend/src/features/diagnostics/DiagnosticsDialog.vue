@@ -3,6 +3,8 @@ import { computed, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import Checkbox from '@comfyorg/design-system/checkbox/Checkbox';
+import RadioGroup from '@comfyorg/design-system/radio-group/RadioGroup';
+import RadioGroupItem from '@comfyorg/design-system/radio-group/RadioGroupItem';
 import Dialog from '@comfyorg/design-system/dialog/Dialog';
 import DialogContent from '@comfyorg/design-system/dialog/DialogContent';
 import DialogDescription from '@comfyorg/design-system/dialog/DialogDescription';
@@ -90,29 +92,40 @@ async function run() {
         <div class="astrophoto-ui ap-dialog-scope ap-diagnostics-dialog">
           <DialogHeader class="ap-diagnostics-header">
             <DialogTitle>{{ title || t('diagnostics.title') }}</DialogTitle>
-            <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]"
+            <Button type="button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]"
               :aria-label="t('diagnostics.close')" @click="close" />
           </DialogHeader>
           <div class="ap-diagnostics-body">
             <DialogDescription :id="id + '-description'">{{ t('diagnostics.description') }}</DialogDescription>
             <fieldset v-if="hasErrorScope || hasTaskScope" class="ap-diagnostics-scope">
               <legend>{{ t('diagnostics.scope') }}</legend>
-              <label v-if="hasErrorScope"><input v-model="scope" type="radio" value="error" /> {{ t('diagnostics.scopeError') }}</label>
-              <label v-if="hasTaskScope"><input v-model="scope" type="radio" value="task" /> {{ t('diagnostics.scopeTask') }}</label>
-              <label><input v-model="scope" type="radio" value="recent" /> {{ t('diagnostics.scopeRecent') }}</label>
+              <RadioGroup v-model="scope" class="ap-diagnostics-scope-options">
+                <label v-if="hasErrorScope" class="ap-diagnostics-scope-option">
+                  <RadioGroupItem value="error" />
+                  <span>{{ t('diagnostics.scopeError') }}</span>
+                </label>
+                <label v-if="hasTaskScope" class="ap-diagnostics-scope-option">
+                  <RadioGroupItem value="task" />
+                  <span>{{ t('diagnostics.scopeTask') }}</span>
+                </label>
+                <label class="ap-diagnostics-scope-option">
+                  <RadioGroupItem value="recent" />
+                  <span>{{ t('diagnostics.scopeRecent') }}</span>
+                </label>
+              </RadioGroup>
             </fieldset>
             <p class="ap-diagnostics-summary">{{ t('diagnostics.includes', { scope: scopeLabel }) }}</p>
             <p v-if="windowText" class="ap-diagnostics-summary">{{ windowText }}</p>
             <label class="ap-diagnostics-raw">
-              <Checkbox v-model="raw" class="ap-native-button ap-diagnostics-checkbox" />
+              <Checkbox v-model="raw" />
               <span>{{ t('diagnostics.raw') }}</span>
             </label>
             <p v-if="raw" class="ap-diagnostics-warning" role="warning">{{ t('diagnostics.rawWarning') }}</p>
             <p v-if="problem" class="ap-task-error" role="alert">{{ errorText(t, problem) }}</p>
             <p v-if="downloaded" class="ap-diagnostics-ok" role="status">{{ t('diagnostics.downloaded') }}</p>
             <div class="ap-diagnostics-actions">
-              <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="close">{{ t('diagnostics.cancel') }}</Button>
-              <Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="!canExport" @click="run">
+              <Button type="button" variant="textonly" size="md" @click="close">{{ t('diagnostics.cancel') }}</Button>
+              <Button type="button" variant="primary" size="md" :disabled="!canExport" @click="run">
                 {{ t(raw ? 'diagnostics.exportRaw' : 'diagnostics.export') }}
               </Button>
             </div>

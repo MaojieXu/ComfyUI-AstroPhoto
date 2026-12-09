@@ -43,7 +43,7 @@ export const NodeErrorDialog = defineComponent((props: Props) => {
             <dt>{t('nodeErrors.hostRunId')}</dt>
             <dd class="ap-node-error-run-id">
               <code>{error.promptId}</code>
-              <Button class="ap-native-button" variant="textonly" size="sm"
+              <Button variant="textonly" size="sm"
                 aria-label={t('nodeErrors.copyRunId')} {...{ type: 'button', title: t('nodeErrors.copyRunId'), onClick: copy }}>
                 <i class="icon-[lucide--copy] size-3.5" aria-hidden="true" />
               </Button>
@@ -58,10 +58,10 @@ export const NodeErrorDialog = defineComponent((props: Props) => {
         </details>}
         <p class="ap-node-error-next"><strong>{t('nodeErrors.next')}</strong> {t('nodeErrors.nextHint')}</p>
         <div class="ap-node-error-actions">
-          <Button class="ap-native-button" variant="textonly" size="md" {...{ type: 'button', onClick: props.onClose }}>
+          <Button variant="textonly" size="md" {...{ type: 'button', onClick: props.onClose }}>
             {t('nodeErrors.close')}
           </Button>
-          <Button class="ap-native-button" variant="primary" size="md" {...{ type: 'button', onClick: props.onExport }}>
+          <Button variant="primary" size="md" {...{ type: 'button', onClick: props.onExport }}>
             {t('diagnostics.title')}
           </Button>
         </div>

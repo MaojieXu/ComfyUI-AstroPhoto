@@ -18,7 +18,7 @@ export const NodeErrorDetails = defineComponent((props: Props) => {
     return (
       <div class="ap-node-error-details-root">
         <Button
-          class="ap-native-button ap-node-error-trigger"
+          class="ap-node-error-trigger"
           variant="secondary"
           size="sm"
           aria-haspopup="dialog"

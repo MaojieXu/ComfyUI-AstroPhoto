@@ -94,7 +94,7 @@ export const McpIndicator = defineComponent({
     return () => {
       return <PopoverRoot open={details.open.value} onUpdate:open={details.setOpen}>
         <PopoverTrigger asChild>
-          <Button class="ap-native-button ap-status-trigger ap-mcp-trigger" {...{ type: 'button', onPointerenter: details.enter, onPointerleave: details.leave, onFocus: details.focus, onBlur: details.blur, onClick: details.click }} variant="secondary" size="sm" aria-label={t('mcp.connectAI')}>
+          <Button class="ap-status-trigger ap-mcp-trigger" {...{ type: 'button', onPointerenter: details.enter, onPointerleave: details.leave, onFocus: details.focus, onBlur: details.blur, onClick: details.click }} variant="secondary" size="sm" aria-label={t('mcp.connectAI')}>
             <span>{t('mcp.connectAI')}</span>
           </Button>
         </PopoverTrigger>

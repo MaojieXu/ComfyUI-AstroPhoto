@@ -1,57 +1,30 @@
-.ap-siril-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.astrophoto-ui .ap-siril-actions button:not(.ap-native-button), .astrophoto-ui.ap-siril-widget button:not(.ap-native-button) { background: var(--ap-surface); }
+.ap-siril-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .astrophoto-ui.ap-siril-widget { display: block; height: auto; padding: 4px; }
 .astrophoto-ui.ap-siril-preview-widget { padding: 0; }
 .ap-siril-preview-content { display: flow-root; padding: 4px; }
 .ap-siril-widget :is(p,details) { margin: 4px 0; }
 .ap-siril-widget summary { cursor: pointer; }
 
-.ap-siril-log {
-    width: 100%;
-    height: 100%;
-    resize: none;
-    background: var(--comfy-input-bg);
-    color: var(--input-text);
-}
-
-.ap-siril-command-details {
-    padding: 0.35rem 0.5rem;
-    color: var(--input-text);
-    font-size: 0.8rem;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-}
-
-.ap-siril-command-details p {
-    margin: 0 0 0.35rem;
-}
-
-.ap-siril-command-details pre {
-    margin: 0.3rem 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-size: 0.75rem;
-}
-
-.astrophoto-ui .ap-siril-connect, .astrophoto-ui .ap-software-guide { padding-block: 20px 8px; }
-.astrophoto-ui .ap-siril-connect h3, .astrophoto-ui .ap-software-guide h3 { font-size: 1rem; line-height: 1.5rem; }
-.ap-siril-fields { display: grid; gap: 4px; font-size: 0.875rem; line-height: 1.25rem; }
+.astrophoto-ui .ap-siril-connect, .astrophoto-ui .ap-software-guide { padding-block: 16px 8px; }
+.ap-siril-fields { display: grid; gap: 4px; font-size: 14px; line-height: 20px; }
 .ap-siril-field, .ap-siril-guide-link {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 2rem;
+    min-height: 32px;
 }
 .ap-siril-field dt, .astrophoto-ui .ap-siril-connect label { color: var(--muted-foreground, var(--ap-muted)); }
 .ap-siril-field dt, .ap-siril-field dd { min-width: 0; overflow-wrap: anywhere; }
 .ap-siril-field dd { text-align: end; }
 .ap-siril-active-path { display: grid; gap: 4px; }
 .ap-siril-active-path dd { text-align: start; }
-.ap-siril-guide-link { color: inherit; font-size: 0.875rem; }
+.ap-siril-guide-link { color: inherit; font-size: 14px; }
 .ap-siril-guide-link i { flex: none; color: var(--muted-foreground, var(--ap-muted)); }
-.ap-siril-connect > .ap-siril-actions, .ap-siril-connect form .ap-siril-actions { justify-content: flex-end; }
+.ap-siril-guide-link:hover { color: var(--foreground, var(--ap-fg)); text-decoration: underline; }
+.ap-siril-guide-link:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.astrophoto-ui .ap-siril-connect > .ap-siril-actions, .astrophoto-ui .ap-siril-connect form .ap-siril-actions { justify-content: flex-end; }
 .astrophoto-ui .ap-siril-connect form { margin-top: 12px; }
 .astrophoto-ui .ap-siril-connect form label { display: block; }
-.astrophoto-ui .ap-siril-path-row { display: flex; gap: 6px; align-items: center; }
+.astrophoto-ui .ap-siril-path-row { display: flex; gap: 8px; align-items: center; }
 .astrophoto-ui .ap-siril-path-row input { flex: 1; min-width: 0; }

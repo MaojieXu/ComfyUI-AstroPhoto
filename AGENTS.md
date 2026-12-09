@@ -68,7 +68,7 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩
 ## 文档与 Feature
 
 - 修改前搜索 `.agents/features/` 中相关记录，包括历史归档，并按项目内 [Feature Lifespan](.agents/skills/feature-lifespan/SKILL.md) 管理 Feature。历史记录不是现行设计的自动依据。
-- 从 `docs/README.md` 的任务索引选择相关权威文档；新增或修改功能时先阅读 `docs/development.md#新增或修改功能`。节点与宿主接口参考 `.agents/skills/comfyui/SKILL.md`，MCP 开发参考 `.agents/skills/mcp-develop/SKILL.md`，业务 HTTP 参考 `.agents/skills/http-develop/SKILL.md`。
+- 从 `docs/README.md` 的任务索引选择相关权威文档；新增或修改功能时先阅读 `docs/development.md#新增或修改功能`。节点与宿主接口参考 `docs/development.md#节点接口`，MCP 开发参考 `.agents/skills/mcp-develop/SKILL.md`，业务 HTTP 参考 `.agents/skills/http-develop/SKILL.md`，面向模型的接口（MCP 工具定义与返回、Skill 内容与加载结构）参考 `.agents/skills/agent-experience/SKILL.md`。
 - 长期契约变化时同步权威文档、实现、调用方和测试；临时待办、单次执行及阶段证据保留在对应 Feature。
 - 延期事项在当前 Feature 记录中写明内容、原因和后续承接项；后续工作逐项核对。承接 Feature 尚不存在时，记录待确定状态，不虚构承接路径。
 

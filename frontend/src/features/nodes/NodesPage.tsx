@@ -15,7 +15,7 @@ import { buildNodeTree, NodeTree } from './NodeTree';
 import { bookmarkSetting, readNodeBookmarks, readPersistedNodeBookmarks, setNodeBookmark } from '../../host/nodeBookmarks';
 import { app } from '../../host/comfy';
 
-import { localizeNodeCard, nodeCategoryLabel } from '../../i18n/nodeDefinitions';
+import { localizeNodeCard, loadNodeTranslations, nodeCategoryLabel } from '../../i18n/nodeDefinitions';
 
 const sortOrders = ['original', 'alphabetical'] as const;
 
@@ -52,6 +52,7 @@ export const NodesPage = defineComponent(
             () => props.active,
             (active, _, onCleanup) => {
                 if (!active) return;
+                void loadNodeTranslations();
                 const sync = async () => {
                     if (bookmarkPending.value) return;
                     const read = ++bookmarkRead;

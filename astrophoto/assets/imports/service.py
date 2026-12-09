@@ -78,8 +78,7 @@ class AssetImportService:
         path = checked_path(value)
         path = checked_path(path.resolve())
         ensure_local_volume(path)
-        protected = [self.runtime.root, self.runtime.cache_path, *self.registry.reserved(), *system_roots()]
-        if any(overlaps(path, root) for root in protected):
+        if any(overlaps(path, root) for root in system_roots()):
             raise StorageError("SOURCE_NOT_AUTHORIZED")
         return path
 

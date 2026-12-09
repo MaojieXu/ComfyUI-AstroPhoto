@@ -31,7 +31,7 @@ const candidates = computed(() => resource.value.state === 'ready' ? resource.va
   <p v-else-if="!candidates.length" role="status">{{ t('assetLibrary.noMatches') }}</p>
   <ul v-else class="ap-assets-list ap-assets-picker-list">
     <li v-for="asset in candidates" :key="asset.id">
-      <button type="button" class="ap-assets-truncate" :title="asset.name" @click="emit('pick', asset)">{{ asset.name }}</button>
+      <button type="button" class="ap-row ap-assets-truncate" :title="asset.name" @click="emit('pick', asset)">{{ asset.name }}</button>
     </li>
   </ul>
   <small v-if="resource.state === 'ready' && resource.data.next">{{ t('assetLibrary.narrowSearch') }}</small>

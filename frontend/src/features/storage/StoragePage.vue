@@ -303,7 +303,7 @@ function drop(event: DragEvent, target: Workspace) {
 <template>
   <template v-if="resource.state === 'error'">
     <StorageError :code="resource.error.code" :retry="refresh" />
-    <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">{{ t('actions.refresh') }}</Button>
+    <Button type="button" variant="secondary" size="md" @click="refresh()">{{ t('actions.refresh') }}</Button>
   </template>
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
   <div v-else class="ap-storage">
@@ -311,24 +311,24 @@ function drop(event: DragEvent, target: Workspace) {
     <p v-if="locationLimitError" role="alert">{{ t(locationLimitError) }}</p>
     <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" />
     <StorageError v-if="error && !removalOpen" :code="error" :notify="typeof details?.operation_id !== 'string'" />
-    <Button v-if="error === 'REVISION_CONFLICT'" type="button" class="ap-native-button" variant="secondary" size="md" @click="refresh()">
+    <Button v-if="error === 'REVISION_CONFLICT'" type="button" variant="secondary" size="md" @click="refresh()">
       {{ t('actions.refresh') }}
     </Button>
     <section class="ap-storage-group ap-storage-first-group">
       <div class="ap-storage-group-heading">
         <h3>{{ t('storage.workspaces') }}</h3>
-        <Button type="button" class="ap-native-button ap-workspace-add" variant="secondary" size="md" :aria-expanded="adding" :aria-controls="addId"
+        <Button type="button" class="ap-workspace-add" variant="secondary" size="md" :aria-expanded="adding" :aria-controls="addId"
           :disabled="disabled" @click="adding = !adding">
           <i :class="adding ? 'icon-[lucide--minus]' : 'icon-[lucide--plus]'" class="size-4" aria-hidden="true" /> {{ t('storage.add') }}
         </Button>
       </div>
       <form :id="addId" :hidden="!adding" @submit.prevent="add">
         <fieldset class="ap-storage-fields ap-location-form-fields" :disabled="disabled">
-          <label>{{ t('storage.name') }}<Input v-model="name" class="ap-native-input" required /></label>
-          <label>{{ t('storage.path') }}<Input v-model="path" class="ap-native-input" required /></label>
+          <label>{{ t('storage.name') }}<Input v-model="name" required /></label>
+          <label>{{ t('storage.path') }}<Input v-model="path" required /></label>
           <div class="ap-storage-actions ap-location-form-actions">
-            <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="pickNativeDirectory">{{ t('storage.browseDirectories') }}</Button>
-            <Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="!name.trim() || !path.trim()">
+            <Button type="button" variant="secondary" size="md" @click="pickNativeDirectory">{{ t('storage.browseDirectories') }}</Button>
+            <Button type="submit" variant="primary" size="md" :disabled="!name.trim() || !path.trim()">
               {{ t('storage.save') }}
             </Button>
           </div>
@@ -340,37 +340,37 @@ function drop(event: DragEvent, target: Workspace) {
             <div class="astrophoto-ui ap-dialog-scope">
             <DialogHeader>
               <DialogTitle>{{ t('storage.browseDirectories') }}</DialogTitle>
-              <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]" :aria-label="t('storage.closeDirectory')" @click="browsing = false" />
+              <Button type="button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]" :aria-label="t('storage.closeDirectory')" @click="browsing = false" />
             </DialogHeader>
             <div class="ap-directory-dialog-body">
           <nav class="ap-directory-breadcrumbs" :aria-label="t('storage.currentPath')">
-            <Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories()">{{ t('storage.directoryRoots') }}</Button>
+            <Button type="button" class="ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories()">{{ t('storage.directoryRoots') }}</Button>
             <template v-for="crumb in breadcrumbs" :key="crumb.path">
               <span aria-hidden="true">/</span>
-              <Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories(crumb.path)">{{ crumb.name }}</Button>
+              <Button type="button" class="ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories(crumb.path)">{{ crumb.name }}</Button>
             </template>
           </nav>
           <StorageError v-if="error" :code="error" />
-          <Button v-if="directoryPath !== null" type="button" class="ap-native-button" variant="textonly" size="md"
+          <Button v-if="directoryPath !== null" type="button" variant="textonly" size="md"
             :disabled="pending" @click="browseDirectories(directoryParent)">{{ t('storage.directoryUp') }}</Button>
           <p v-if="pending" role="status">{{ t('states.loading') }}</p>
           <ul v-else class="ap-directory-list">
             <li v-for="directory in directories" :key="directory.path">
-              <Button type="button" class="ap-native-button ap-directory-entry" variant="textonly" size="md" @click="browseDirectories(directory.path)"><i class="icon-[lucide--folder] size-4" aria-hidden="true" />{{ directory.name }}</Button>
+              <Button type="button" class="ap-directory-entry" variant="textonly" size="md" @click="browseDirectories(directory.path)"><i class="icon-[lucide--folder] size-4" aria-hidden="true" />{{ directory.name }}</Button>
             </li>
           </ul>
           <p v-if="directoryPath" class="ap-storage-path">{{ directoryPath }}</p>
           <div v-if="directoryPath !== null" class="ap-storage-actions">
-            <Button v-if="!creatingDirectory" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="creatingDirectory = true">{{ t('storage.newFolder') }}</Button>
+            <Button v-if="!creatingDirectory" type="button" variant="secondary" size="md" :disabled="pending" @click="creatingDirectory = true">{{ t('storage.newFolder') }}</Button>
             <template v-else>
-              <label>{{ t('storage.folderName') }} <Input v-model="directoryName" class="ap-native-input" :disabled="pending" /></label>
-              <Button type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="creatingDirectory = false">{{ t('storage.cancelDirectory') }}</Button>
-              <Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="pending || !directoryName.trim()" @click="createDirectory">{{ t('storage.createFolder') }}</Button>
+              <label>{{ t('storage.folderName') }} <Input v-model="directoryName" :disabled="pending" /></label>
+              <Button type="button" variant="secondary" size="md" :disabled="pending" @click="creatingDirectory = false">{{ t('storage.cancelDirectory') }}</Button>
+              <Button type="button" variant="primary" size="md" :disabled="pending || !directoryName.trim()" @click="createDirectory">{{ t('storage.createFolder') }}</Button>
             </template>
           </div>
           <div class="ap-storage-actions">
-            <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="browsing = false">{{ t('storage.cancelDirectory') }}</Button>
-            <Button type="button" class="ap-native-button" variant="primary" size="md" :disabled="pending || directoryPath === null"
+            <Button type="button" variant="textonly" size="md" @click="browsing = false">{{ t('storage.cancelDirectory') }}</Button>
+            <Button type="button" variant="primary" size="md" :disabled="pending || directoryPath === null"
               @click="chooseDirectory">{{ t('storage.chooseDirectory') }}</Button>
           </div>
             </div>
@@ -399,8 +399,8 @@ function drop(event: DragEvent, target: Workspace) {
             </details>
           </template>
           <div class="ap-storage-actions">
-            <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="removalOpen = false">{{ t('storage.cancelDirectory') }}</Button>
-            <Button type="button" class="ap-native-button" variant="primary" size="md"
+            <Button type="button" variant="textonly" size="md" @click="removalOpen = false">{{ t('storage.cancelDirectory') }}</Button>
+            <Button type="button" variant="primary" size="md"
               :disabled="disabled || !removalImpact" @click="confirmRemoval">
               {{ t('storage.confirmRemove') }}
             </Button>
@@ -415,7 +415,7 @@ function drop(event: DragEvent, target: Workspace) {
           :class="{ 'ap-location-drop-target': dragTarget === workspace.id }"
           @dragover="dragOver($event, workspace)" @drop="drop($event, workspace)" @dragend="endDrag">
           <div class="ap-storage-meta">
-            <Button class="ap-native-button ap-location-drag" variant="muted-textonly" size="icon-sm" as-child>
+            <Button class="ap-location-drag" variant="muted-textonly" size="icon-sm" as-child>
             <button type="button" :draggable="!disabled && storage.workspaces.length > 1"
               :aria-label="t('storage.dragLocation', { name: workspace.name })"
               :title="t('storage.dragLocation', { name: workspace.name })"
@@ -424,14 +424,14 @@ function drop(event: DragEvent, target: Workspace) {
             <strong>{{ workspace.name }}</strong>
             <Badge v-if="index === 0" variant="square" severity="secondary">{{ t('storage.preferred') }}</Badge>
             <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
-              <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon-sm"
+              <Button type="button" variant="muted-textonly" size="icon-sm"
                 icon="icon-[lucide--info]" :aria-label="t('storage.path')" :tooltip="workspace.root_path" />
             </TooltipProvider>
             <PopoverRoot :open="locationOpen && editing?.id === workspace.id" @update:open="setLocationOpen($event, workspace)">
-              <PopoverTrigger as-child><Button type="button" class="ap-native-button ap-location-trigger" variant="muted-textonly" size="icon" icon="icon-[lucide--ellipsis]" :aria-label="t('storage.workspaceActions', { name: workspace.name })" /></PopoverTrigger>
+              <PopoverTrigger as-child><Button type="button" class="ap-location-trigger" variant="muted-textonly" size="icon" icon="icon-[lucide--ellipsis]" :aria-label="t('storage.workspaceActions', { name: workspace.name })" /></PopoverTrigger>
               <PopoverContent class="ap-location-popover" align="end" :side-offset="4" @interact-outside="pending && $event.preventDefault()" @escape-key-down="pending && $event.preventDefault()">
               <div class="astrophoto-ui ap-dialog-scope ap-location-popover-scope">
-                  <Button type="button" class="ap-native-button" variant="textonly" size="sm" :disabled="disabled || storage.workspaces.length <= 1" :title="storage.workspaces.length <= 1 ? t('storage.lastLocation') : undefined" @click="previewRemoval(workspace)">{{ t('storage.remove') }}</Button>
+                  <Button type="button" variant="textonly" size="sm" :disabled="disabled || storage.workspaces.length <= 1" :title="storage.workspaces.length <= 1 ? t('storage.lastLocation') : undefined" @click="previewRemoval(workspace)">{{ t('storage.remove') }}</Button>
               </div>
               </PopoverContent>
             </PopoverRoot>
@@ -457,12 +457,12 @@ function drop(event: DragEvent, target: Workspace) {
               :model-value="locationLimit(workspace) ? Number(locationLimit(workspace)) : undefined"
               :min="0" :step="1" :allow-invalid="true" :focus-on-change="false" :disabled="disabled"
               @update:model-value="value => updateLocationLimit(workspace, String(value))">
-              <NumberFieldDecrement class="ap-native-button" :aria-label="t('storage.decrement')" @click="saveLocationLimit(workspace)" />
-              <NumberFieldInput class="ap-native-input" :aria-label="t('storage.locationLimit')"
+              <NumberFieldDecrement :aria-label="t('storage.decrement')" @click="saveLocationLimit(workspace)" />
+              <NumberFieldInput :aria-label="t('storage.locationLimit')"
                 :placeholder="workspace.free_bytes == null ? '—' : (workspace.free_bytes / 1073741824).toFixed(2)"
                 @input="updateLocationLimit(workspace, ($event.target as HTMLInputElement).value)"
                 @blur="saveLocationLimit(workspace)" @keydown.enter.prevent="saveLocationLimit(workspace)" />
-              <NumberFieldIncrement class="ap-native-button" :aria-label="t('storage.increment')" @click="saveLocationLimit(workspace)" />
+              <NumberFieldIncrement :aria-label="t('storage.increment')" @click="saveLocationLimit(workspace)" />
             </NumberField>
           </div>
         </li>
@@ -484,7 +484,7 @@ function drop(event: DragEvent, target: Workspace) {
           <div class="ap-cache-label">
             <label :id="`${addId}-cache-label`" :for="`${addId}-cache`">{{ t('storage.limit') }}</label>
             <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
-              <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon-sm"
+              <Button type="button" variant="muted-textonly" size="icon-sm"
                 icon="icon-[lucide--info]" :aria-label="t('storage.cacheLimitHelpTitle')"
                 :tooltip="t('storage.cacheLimitHelp')" />
             </TooltipProvider>
@@ -495,11 +495,11 @@ function drop(event: DragEvent, target: Workspace) {
             @value-commit="commitCacheSlider" />
           <NumberField :id="`${addId}-cache`" class="ap-cache-number" :model-value="cacheLimitValue"
             :disabled="disabled" :step="1" :allow-invalid="true" :focus-on-change="false" @update:model-value="updateCacheLimit">
-            <NumberFieldDecrement class="ap-native-button" :aria-label="t('storage.decrement')" @click="saveCacheLimit" />
-            <NumberFieldInput class="ap-native-input" :aria-invalid="cacheLimitTouched && !cacheLimitValid"
+            <NumberFieldDecrement :aria-label="t('storage.decrement')" @click="saveCacheLimit" />
+            <NumberFieldInput :aria-invalid="cacheLimitTouched && !cacheLimitValid"
               @input="cacheLimit = ($event.target as HTMLInputElement).value"
               @blur="saveCacheLimit" @keydown.enter.prevent="saveCacheLimit" />
-            <NumberFieldIncrement class="ap-native-button" :aria-label="t('storage.increment')" @click="saveCacheLimit" />
+            <NumberFieldIncrement :aria-label="t('storage.increment')" @click="saveCacheLimit" />
           </NumberField>
         </div>
         <p v-if="cacheLimitTouched && !cacheLimitValid" role="alert">{{ t('storage.invalidCacheLimit') }}</p>

@@ -16,6 +16,7 @@ export async function outputFiles(host: ComfyApp, node: LGraphNode, type: string
 export async function connectedFiles(host: ComfyApp, node: LGraphNode, index: number, signal: AbortSignal): Promise<PreviewFile[]> {
   const link = node.getInputLink(index);
   const upstream = link && node.getInputNode(index);
-  const type = node.inputs[index].type;
+  // A multi-type input reports every accepted type; the link's own output decides the source.
+  const type = link ? upstream?.outputs?.[link.origin_slot]?.type ?? node.inputs[index].type : node.inputs[index].type;
   return link && upstream ? outputFiles(host, upstream, String(type), link.origin_slot, signal) : [];
 }

@@ -93,13 +93,13 @@ function retryRemaining() {
     <template v-if="Array.isArray(totals?.errors)">
       <div v-for="item in totals.errors" :key="item.entry">#{{ item.entry }} <StorageError :code="item.code" :notify="false" /></div>
     </template>
-    <Button v-if="phase !== 'committed' && !terminal.includes(phase)" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending"
+    <Button v-if="phase !== 'committed' && !terminal.includes(phase)" type="button" variant="secondary" size="md" :disabled="pending"
       @click="changeOperation('cancel')">{{ t('storage.cancel') }}</Button>
-    <Button v-if="code" type="button" class="ap-native-button" variant="secondary" size="md" @click="restart++">{{ t('actions.refresh') }}</Button>
-    <Button v-if="receipt?.error && !terminal.includes(phase)" type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending"
+    <Button v-if="code" type="button" variant="secondary" size="md" @click="restart++">{{ t('actions.refresh') }}</Button>
+    <Button v-if="receipt?.error && !terminal.includes(phase)" type="button" variant="secondary" size="md" :disabled="pending"
       @click="changeOperation('retry')">{{ t('storage.retry') }}</Button>
     <Button v-if="job.kind === 'import' && onRetryRemaining && terminal.includes(phase) && retryable > 0"
-      type="button" class="ap-native-button" variant="secondary" size="md" :disabled="pending" @click="retryRemaining">
+      type="button" variant="secondary" size="md" :disabled="pending" @click="retryRemaining">
       {{ t('assetLibrary.retryRemaining', { count: retryable }) }}
     </Button>
   </section>

@@ -517,26 +517,26 @@ function dismissPointMenu() {
 <template>
   <section ref="root" class="ap-projects" tabindex="0" :aria-label="t('assetLibrary.projects')" @keydown="onKey" @contextmenu="backgroundContextMenu" @click.self="selected = null">
     <template v-if="detail">
-      <div class="ap-detail-heading"><BackButton @back="detail = undefined" /><h2>{{ t('assetLibrary.projects') }}</h2></div>
+      <div class="ap-page-heading"><BackButton @back="detail = undefined" /><h2>{{ t('assetLibrary.projects') }}</h2></div>
       <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" />
       <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" />
       <LibraryError v-if="error" :error="error" />
     </template>
     <template v-else>
       <div ref="projectToolbar" class="ap-assets-search-row ap-project-toolbar">
-        <div class="ap-search-field ap-native-search ap-project-tree-search">
+        <div class="ap-search-field ap-project-tree-search">
           <SearchInput v-model="query"
             :accessible-label="t('assetLibrary.projectUi.searchTree')" :clear-label="t('browse.clear')"
             :placeholder="t('assetLibrary.projectUi.searchTree')" />
         </div>
       </div>
       <Menu v-bind="menuProps" class="ap-project-context-menu" :items="pointItems" @escape-key-down.prevent="dismissPointMenu" @close-auto-focus.prevent>
-        <template #trigger><span aria-hidden="true" style="display:none" /></template>
+        <template #trigger><span aria-hidden="true" hidden /></template>
       </Menu>
       <form v-if="mode === 'project' || mode === 'move'" class="ap-project-editor" @submit.prevent="mode === 'project' ? saveProject() : saveMove()">
-        <template v-if="mode === 'project'"><label>{{ t('assetLibrary.fields.name') }}<Input v-model="name" class="ap-native-input" maxlength="120" required /></label><label>{{ t('assetLibrary.fields.notes') }}<Input v-model="notes" class="ap-native-input" maxlength="4000" /></label></template>
+        <template v-if="mode === 'project'"><label>{{ t('assetLibrary.fields.name') }}<Input v-model="name" maxlength="120" required /></label><label>{{ t('assetLibrary.fields.notes') }}<Input v-model="notes" maxlength="4000" /></label></template>
         <label v-else for="ap-project-move-target">{{ t('assetLibrary.projectUi.moveTo') }}<ComfySingleSelect id="ap-project-move-target" :label="t('assetLibrary.projectUi.moveTo')" :value="moveParent" :options="[{ value: '', label: '/' }, ...tree(editingProject).filter(validMoveTarget).map(item => ({ value: item.row.id, label: item.path }))]" @change="moveParent = $event" /></label>
-        <div class="ap-project-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" @click="mode = ''">{{ t('storage.cancel') }}</Button><Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="busy || (mode === 'move' && moveParent === (target?.parent_id || ''))">{{ t('assetLibrary.save') }}</Button></div>
+        <div class="ap-project-actions"><Button type="button" variant="textonly" size="md" @click="mode = ''">{{ t('storage.cancel') }}</Button><Button type="submit" variant="primary" size="md" :disabled="busy || (mode === 'move' && moveParent === (target?.parent_id || ''))">{{ t('assetLibrary.save') }}</Button></div>
       </form>
       <ProjectAssetPicker v-if="mode === 'assets' && pickerTarget" :project-name="pickerTarget.projectName"
         :parent-id="pickerTarget.parentId" :parent-path="pickerTarget.parentPath" :already-added="alreadyAdded"
@@ -548,18 +548,18 @@ function dismissPointMenu() {
       <p v-else-if="projects.state === 'loading'" class="ap-project-empty" role="status">{{ t('states.loading') }}</p>
       <p v-else-if="query.trim() && projectRows.length && !projectRows.some(projectVisible)" class="ap-project-empty">{{ t('assetLibrary.projectUi.noResults') }}</p>
       <ul class="ap-project-tree" @click.self="selected = null" @focusin="revealTreeFocus">
-        <li v-if="edit?.type === 'create-project'" class="ap-project-inline"><form @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
+        <li v-if="edit?.type === 'create-project'" class="ap-project-inline"><form @submit.prevent="saveInline"><Input v-model="editName" class="h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
         <template v-for="project in projectRows.filter(projectVisible)" :key="project.id">
           <li :class="{ selected: selected?.projectId === project.id && !selected.nodeId, 'drop-target': dropTarget === project.id + ':root' }" @contextmenu="contextMenu($event, project.id)" @dragover="dragOver($event, project.id, null)" @dragleave="dragLeave" @drop="drop($event, project.id, null)">
-            <form v-if="edit?.type === 'rename-project' && edit.projectId === project.id" class="ap-project-inline-form" @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form>
-            <button v-else type="button" class="ap-project-row-name" :data-project-row="project.id" :title="project.name" :aria-expanded="expandedProjects.includes(project.id) || !!query.trim()" @focus="select(project.id)" @click="clickRow(project.id)" @dblclick="doubleClickProject(project)">{{ project.name }}</button>
+            <form v-if="edit?.type === 'rename-project' && edit.projectId === project.id" class="ap-project-inline-form" @submit.prevent="saveInline"><Input v-model="editName" class="h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form>
+            <button v-else type="button" class="ap-row ap-project-row-name" :data-project-row="project.id" :title="project.name" :aria-expanded="expandedProjects.includes(project.id) || !!query.trim()" @focus="select(project.id)" @click="clickRow(project.id)" @dblclick="doubleClickProject(project)">{{ project.name }}</button>
           </li>
           <template v-if="expandedProjects.includes(project.id) || query.trim()">
-            <li v-if="edit?.type === 'create-folder' && edit.projectId === project.id && !edit.parentId" class="ap-project-inline" :style="{ paddingInlineStart: '14px' }"><form @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.folderName')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
+            <li v-if="edit?.type === 'create-folder' && edit.projectId === project.id && !edit.parentId" class="ap-project-inline ap-project-inline-root"><form @submit.prevent="saveInline"><Input v-model="editName" class="h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.folderName')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
             <template v-for="item in visibleTree(project.id)" :key="item.row.id">
               <li :class="{ selected: selected?.projectId === project.id && selected.nodeId === item.row.id, 'drop-target': dropTarget === project.id + ':' + item.row.id }" :style="{ paddingInlineStart: Math.min(item.depth + 1, 7) * 14 + 'px' }" :draggable="!edit && !busy" @contextmenu="contextMenu($event, project.id, item.row)" @dragstart="startDrag($event, project.id, item.row)" @dragend="endDrag" @dragover="item.row.kind === 'folder' && dragOver($event, project.id, item.row.id)" @dragleave="dragLeave" @drop="item.row.kind === 'folder' && drop($event, project.id, item.row.id)">
-                <form v-if="edit?.type === 'rename-node' && edit.nodeId === item.row.id" class="ap-project-inline-form" @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form>
-                <button v-else type="button" class="ap-project-row-name" :class="{ 'ap-project-collection': isCollection(item.row) }" :data-project-row="project.id" :data-node-row="item.row.id" :title="item.path" :aria-expanded="rowExpanded(item.row)" @focus="select(project.id, item.row.id)" @click="clickRow(project.id, item.row)" @dblclick="doubleClickNode(project.id, item.row)">
+                <form v-if="edit?.type === 'rename-node' && edit.nodeId === item.row.id" class="ap-project-inline-form" @submit.prevent="saveInline"><Input v-model="editName" class="h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.fields.name')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form>
+                <button v-else type="button" class="ap-row ap-project-row-name" :class="{ 'ap-project-collection': isCollection(item.row) }" :data-project-row="project.id" :data-node-row="item.row.id" :title="item.path" :aria-expanded="rowExpanded(item.row)" @focus="select(project.id, item.row.id)" @click="clickRow(project.id, item.row)" @dblclick="doubleClickNode(project.id, item.row)">
                   <DisclosureChevron v-if="isCollection(item.row)" /><span>{{ item.row.name }}</span>
                 </button>
                 <span v-if="item.row.kind !== 'folder'" class="ap-project-kind">{{ t('assetLibrary.importTypes.' + item.row.asset_type) }}<template v-if="isCollection(item.row) && frameCounts[item.row.id] !== undefined"> · {{ t('assetLibrary.frameCount', { count: frameCounts[item.row.id] }) }}</template></span>
@@ -569,7 +569,7 @@ function dismissPointMenu() {
                 <ProjectSubframes :collection-id="item.row.resource_id" @count="frameCounts[item.row.id] = $event"
                   @source-drag="(event, id) => emit('sourceDrag', event, id, false)" @source-drag-end="emit('sourceDragEnd')" />
               </li>
-              <li v-if="edit?.type === 'create-folder' && edit.projectId === project.id && edit.parentId === item.row.id" class="ap-project-inline" :style="{ paddingInlineStart: Math.min(item.depth + 2, 7) * 14 + 'px' }"><form @submit.prevent="saveInline"><Input v-model="editName" class="ap-native-input h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.folderName')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
+              <li v-if="edit?.type === 'create-folder' && edit.projectId === project.id && edit.parentId === item.row.id" class="ap-project-inline" :style="{ paddingInlineStart: Math.min(item.depth + 2, 7) * 14 + 'px' }"><form @submit.prevent="saveInline"><Input v-model="editName" class="h-8 px-2 py-1 text-xs" maxlength="120" :aria-label="t('assetLibrary.folderName')" @blur="blurEdit" @contextmenu.stop @keydown.enter="guardComposition" @keydown.esc.prevent="cancelEdit" /></form></li>
             </template>
           </template>
         </template>
@@ -580,26 +580,25 @@ function dismissPointMenu() {
 </template>
 
 <style scoped>
-.ap-projects { min-width:0; min-height:100%; font-size:13px; }
-.ap-project-actions { display:flex; align-items:center; gap:6px; }
-.ap-project-editor input:not([type=checkbox], .ap-native-input),.ap-project-editor select { box-sizing:border-box; height:30px; padding:3px 8px; font-size:13px; border:1px solid var(--border); border-radius:6px; background:var(--secondary); color:var(--foreground); }
-.ap-projects button:not(.ap-native-button) { font-size:13px; cursor:pointer; }
+.ap-projects { min-width:0; min-height:100%; }
+.ap-project-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; }
+.ap-project-tree { list-style:none; margin:8px 0 0; padding:0; }
+.ap-project-tree li { box-sizing:border-box; display:flex; align-items:center; min-width:0; min-height:32px; }
 .ap-project-tree li:hover { background:var(--accent); }
-.ap-project-tree { list-style:none; margin:6px 0 0; padding:0; }
-.ap-project-tree li { box-sizing:border-box; display:flex; align-items:center; min-width:0; min-height:28px; }
 .ap-project-tree li.selected { background:var(--accent); border-radius:4px; }
 .ap-project-tree li.drop-target { outline:1px solid var(--primary, #1689dc); outline-offset:-1px; border-radius:4px; }
-.ap-project-row-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; border:0; background:transparent; color:inherit; padding:5px 2px; }
-.ap-project-collection { display:flex; align-items:center; gap:3px; }
+.ap-project-row-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:start; cursor:pointer; }
+.ap-project-collection { display:flex; align-items:center; gap:4px; }
 .ap-project-collection span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .ap-project-collection :deep(.ap-tree-chevron) { flex:none; width:12px; height:12px; }
 .ap-project-collection[aria-expanded="false"] :deep(.ap-tree-chevron) { transform:rotate(-90deg); }
 .ap-project-tree > .ap-project-branch:hover { background:transparent; }
-.ap-project-kind { color:var(--muted-foreground); font-size:11px; white-space:nowrap; margin-left:5px; }
+.ap-project-tree .ap-project-row-name { width:auto; }
+.ap-project-kind { color:var(--muted-foreground); font-size:12px; white-space:nowrap; margin-left:4px; }
 .ap-project-inline form,.ap-project-inline-form { flex:1; min-width:0; }
-.ap-project-editor label { display:grid; grid-template-columns:70px minmax(0,1fr); align-items:center; gap:6px; }
-.ap-project-editor input,.ap-project-editor select,.ap-project-editor :deep(.ap-comfy-select) { width:100%; }
-.ap-project-actions { justify-content:flex-end; margin-top:4px; }
+.ap-project-inline-root { padding-inline-start:14px; }
+.ap-project-editor label { display:grid; grid-template-columns:70px minmax(0,1fr); align-items:center; gap:8px; }
+.ap-project-editor :deep(.ap-comfy-select) { width:100%; }
 .ap-project-empty { margin:12px 4px; }
-.ap-project-message { margin:6px 4px; color:var(--muted-foreground); }
+.ap-project-message { margin:8px 4px; color:var(--muted-foreground); }
 </style>

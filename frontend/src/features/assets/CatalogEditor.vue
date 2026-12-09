@@ -172,7 +172,7 @@ async function save() {
       <div class="ap-asset-field">
         <label :for="nameInputId">{{ t('assetLibrary.name') }}</label>
         <div class="ap-asset-field-value">
-          <Input :id="nameInputId" v-model="draft.name" class="ap-native-input" required :disabled="busy" :aria-invalid="nameConflict || undefined"
+          <Input :id="nameInputId" v-model="draft.name" required :disabled="busy" :aria-invalid="nameConflict || undefined"
             :aria-describedby="nameConflict ? 'ap-edit-name-error' : 'ap-edit-name-hint'" />
           <small id="ap-edit-name-hint" class="ap-catalog-meta">{{ t('assetLibrary.uniqueAssetName') }}</small>
           <small v-if="nameConflict" id="ap-edit-name-error" class="ap-asset-field-error">{{ t('errors.ASSET_NAME_CONFLICT') }}</small>
@@ -207,9 +207,9 @@ async function save() {
       <CameraPresetSelect :camera-id="trainId ? (train?.camera_id || null) : (draft.camera_id || null)" :values="draft" @binning-confirmed="binningConfirmed = true" />
     </CaptureFields>
     <section class="ap-asset-section ap-asset-fields">
-      <label>{{ t('assetLibrary.fields.notes') }}<Textarea v-model="draft.notes" class="ap-native-input" :rows="2" /></label>
+      <label>{{ t('assetLibrary.fields.notes') }}<Textarea v-model="draft.notes" :rows="2" /></label>
     </section>
     <LibraryError v-if="error" :error="error" />
-    <div class="ap-assets-toolbar ap-asset-settings-actions"><Button type="button" class="ap-native-button" variant="textonly" size="md" :disabled="busy" @click="discard">{{ t('storage.cancel') }}</Button><Button type="submit" class="ap-native-button" variant="primary" size="md" :disabled="busy || !dirty || !draft.name.trim()">{{ t('assetLibrary.save') }}</Button></div>
+    <div class="ap-assets-toolbar ap-asset-settings-actions"><Button type="button" variant="textonly" size="md" :disabled="busy" @click="discard">{{ t('storage.cancel') }}</Button><Button type="submit" variant="primary" size="md" :disabled="busy || !dirty || !draft.name.trim()">{{ t('assetLibrary.save') }}</Button></div>
   </form>
 </template>

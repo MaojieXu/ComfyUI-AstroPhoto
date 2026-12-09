@@ -63,7 +63,7 @@ export const EquipmentList = defineComponent((props: {
               select: () => setSearch({ ...search, filter: search.filter === 'archived' ? '' : 'archived' }) },
           ]} />}
         </div>
-        <Button class="ap-native-button ap-equipment-add" variant="primary" size="md" {...{ type: 'button', onClick: add }}>{t('equipment.' + (mode === 'devices' ? 'addDevice' : 'addTrain'))}</Button>
+        <Button class="ap-equipment-add" variant="primary" size="md" {...{ type: 'button', onClick: add }}>{t('equipment.' + (mode === 'devices' ? 'addDevice' : 'addTrain'))}</Button>
       </div>
       {mode === 'trains' && search.filter === 'archived' && <small>{t('equipment.archivedTrains')}</small>}
       <ResourceContent resource={result} loadingLabel={t('states.loading')} retry={() => { more.value = undefined; refresh(); }} renderError={renderEquipmentError} renderContent={data => {
@@ -73,15 +73,15 @@ export const EquipmentList = defineComponent((props: {
         const next = extra ? extra.next : data.next;
         return <>
           <RecordRows<EquipmentRecord> records={items} recordKey={item => item.id} renderRecord={item =>
-            <button type="button" onClick={() => open(item.id)} class="ap-equipment-row">
+            <button type="button" onClick={() => open(item.id)} class="ap-row ap-row-stack ap-equipment-row">
               <strong title={item.name}>{item.name}</strong>
               {'equipment_type' in item ? <DeviceSummary device={item} /> : <TrainSummary train={item} />}
             </button>} renderEmpty={() => <>
               <p>{t('equipment.' + (query.value || search.filter ? 'noMatches' : mode === 'devices' ? 'emptyDevices' : 'emptyTrains'))}</p>
-              {(search.q || search.filter) && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: () => setSearch({ q: '', filter: '' }) }}>{t('equipment.resetSearch')}</Button>}
+              {(search.q || search.filter) && <Button variant="secondary" size="md" {...{ type: 'button', onClick: () => setSearch({ q: '', filter: '' }) }}>{t('equipment.resetSearch')}</Button>}
             </>} />
           <EquipmentError error={append.error.value} />
-          {next && <Button class="ap-native-button" variant="secondary" size="md" disabled={append.pending.value} {...{ type: 'button', onClick: () => void append.run(async signal => {
+          {next && <Button variant="secondary" size="md" disabled={append.pending.value} {...{ type: 'button', onClick: () => void append.run(async signal => {
             const page = await request(signal, next);
             if (!signal.aborted && load.value === request) {
               more.value = { request, items: (extra?.items ?? []).concat(page.items), next: page.next };

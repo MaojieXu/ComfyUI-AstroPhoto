@@ -53,8 +53,8 @@ export const EquipmentForm = defineComponent((props: {
       </fieldset>}
       <EquipmentError error={error} retry={error?.status === 409 && original ? () => reload(original) : undefined} />
       <div class="ap-equipment-actions">
-        <Button class="ap-native-button" variant="textonly" size="md" disabled={pending} {...{ type: 'button', onClick: back }}>{t('equipment.cancel')}</Button>
-        <Button class="ap-native-button" variant="primary" size="md" disabled={pending} {...{ type: 'submit' }}>{t(pending ? 'equipment.saving' : 'equipment.save')}</Button>
+        <Button variant="textonly" size="md" disabled={pending} {...{ type: 'button', onClick: back }}>{t('equipment.cancel')}</Button>
+        <Button variant="primary" size="md" disabled={pending} {...{ type: 'submit' }}>{t(pending ? 'equipment.saving' : 'equipment.save')}</Button>
       </div>
     </form>;
   };

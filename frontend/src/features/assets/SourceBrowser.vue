@@ -11,7 +11,6 @@ import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
 import { displayError } from '../../api/client';
 import { browseDirectory } from '../../api/storage';
 import StorageError from '../storage/StorageError.vue';
-import '../storage/storage.css';
 
 const props = defineProps<{ allowDirectory: boolean; directoryOnly?: boolean }>();
 const emit = defineEmits<{ close: []; choose: [path: string] }>();
@@ -59,34 +58,34 @@ function choose(path: string) { emit('choose', path); emit('close'); }
   <Dialog :open="true" @update:open="value => { if (!value) emit('close'); }">
     <DialogPortal><DialogOverlay />
       <DialogContent size="sm" :aria-describedby="undefined">
-        <div class="astrophoto-ui ap-dialog-scope">
+        <div class="astrophoto-ui ap-source-dialog">
       <DialogHeader>
         <DialogTitle>{{ t('assetLibrary.browseSources') }}</DialogTitle>
-        <Button type="button" class="ap-native-button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]" :aria-label="t('storage.closeDirectory')" @click="emit('close')" />
+        <Button type="button" variant="muted-textonly" size="icon" icon="icon-[lucide--x]" :aria-label="t('storage.closeDirectory')" @click="emit('close')" />
       </DialogHeader>
-    <div class="ap-directory-dialog-body">
-      <nav class="ap-directory-breadcrumbs" :aria-label="t('storage.currentPath')">
-        <Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browse()">{{ t('storage.directoryRoots') }}</Button>
+    <div class="ap-source-body">
+      <nav class="ap-source-breadcrumbs" :aria-label="t('storage.currentPath')">
+        <Button type="button" class="ap-source-crumb" variant="textonly" size="sm" :disabled="pending" @click="browse()">{{ t('storage.directoryRoots') }}</Button>
         <template v-for="crumb in breadcrumbs" :key="crumb.path">
-          <span aria-hidden="true">/</span><Button type="button" class="ap-native-button ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browse(crumb.path)">{{ crumb.name }}</Button>
+          <span aria-hidden="true">/</span><Button type="button" class="ap-source-crumb" variant="textonly" size="sm" :disabled="pending" @click="browse(crumb.path)">{{ crumb.name }}</Button>
         </template>
       </nav>
       <StorageError v-if="error" :code="error" />
-      <Button v-if="current !== null" type="button" class="ap-native-button" variant="textonly" size="md" :disabled="pending" @click="browse(parent)">{{ t('storage.directoryUp') }}</Button>
+      <Button v-if="current !== null" type="button" variant="textonly" size="md" :disabled="pending" @click="browse(parent)">{{ t('storage.directoryUp') }}</Button>
       <p v-if="pending" role="status">{{ t('states.loading') }}</p>
-      <p v-else-if="current && !directories.length && !files.length" class="ap-storage-path" role="status">{{ t('fits.emptyFolder') }}</p>
-      <ul v-else class="ap-directory-list">
+      <p v-else-if="current && !directories.length && !files.length" class="ap-source-path" role="status">{{ t('fits.emptyFolder') }}</p>
+      <ul v-else class="ap-source-list">
         <li v-for="directory in directories" :key="directory.path">
-          <Button type="button" class="ap-native-button ap-directory-entry" variant="textonly" size="md" @click="browse(directory.path)"><i class="icon-[lucide--folder] size-4" aria-hidden="true" />{{ directory.name }}</Button>
+          <Button type="button" class="ap-source-entry" variant="textonly" size="md" @click="browse(directory.path)"><i class="icon-[lucide--folder] size-4" aria-hidden="true" />{{ directory.name }}</Button>
         </li>
         <li v-for="file in files" :key="file.path">
-          <Button v-if="!directoryOnly" type="button" class="ap-native-button ap-directory-entry" variant="textonly" size="md" @click="choose(file.path)"><i class="icon-[lucide--file] size-4" aria-hidden="true" />{{ file.name }}</Button>
+          <Button v-if="!directoryOnly" type="button" class="ap-source-entry" variant="textonly" size="md" @click="choose(file.path)"><i class="icon-[lucide--file] size-4" aria-hidden="true" />{{ file.name }}</Button>
         </li>
       </ul>
-      <p v-if="current" class="ap-storage-path">{{ current }}</p>
-      <div class="ap-storage-actions">
-        <Button type="button" class="ap-native-button" variant="textonly" size="md" @click="emit('close')">{{ t('storage.cancelDirectory') }}</Button>
-        <Button v-if="props.allowDirectory" type="button" class="ap-native-button" variant="primary" size="md"
+      <p v-if="current" class="ap-source-path">{{ current }}</p>
+      <div class="ap-source-actions">
+        <Button type="button" variant="textonly" size="md" @click="emit('close')">{{ t('storage.cancelDirectory') }}</Button>
+        <Button v-if="props.allowDirectory" type="button" variant="primary" size="md"
           :disabled="pending || !current" @click="current && choose(current)">{{ t('storage.chooseDirectory') }}</Button>
       </div>
     </div>

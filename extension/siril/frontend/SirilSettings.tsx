@@ -58,7 +58,7 @@ export const SirilSummary = defineComponent(
             return (
                 <>
                     <div class="ap-software-item">
-                        <button type="button" class="ap-software-open" onClick={props.onOpen}>
+                        <button type="button" class="ap-button ap-software-open" onClick={props.onOpen}>
                             <span class="ap-software-item-icon" aria-hidden="true">
                                 <i class="icon-[lucide--app-window]" />
                             </span>
@@ -89,7 +89,6 @@ export const SirilSummary = defineComponent(
                         <div class="ap-software-switch">
                             <span class="ap-software-switch-label">{t('software.enabled')}</span>
                             <Switch
-                                class="ap-native-button"
                                 aria-label={t('software.enableNamed', { name: 'Siril' })}
                                 modelValue={Boolean(current?.enabled)}
                                 disabled={
@@ -188,9 +187,9 @@ export const SirilSettings = defineComponent(() => {
                 </dl>
                 {configured && <>
                     {!editing.value && <div class="ap-siril-actions">
-                        <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                        <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                             {...{ onClick: () => { path.value = status?.path ?? ''; editing.value = true; manual.value = false; } }}>{t('siril.change')}</Button>
-                        <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                        <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                             {...{ onClick: () => void perform('clear', async signal => {
                                 saved.value = await clearSiril(signal); path.value = ''; candidates.value = undefined; editing.value = false;
                             }) }}>{t('siril.clear')}</Button>
@@ -198,7 +197,7 @@ export const SirilSettings = defineComponent(() => {
                 </>}
                 {formVisible && <>
                     <div class="ap-siril-actions">
-                        <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                        <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                             {...{ onClick: () => void perform('detect', async signal => {
                                 candidates.value = undefined;
                                 const found = await discoverSiril(signal);
@@ -213,17 +212,17 @@ export const SirilSettings = defineComponent(() => {
                             }) }}>
                             {t('siril.detect')}
                         </Button>
-                        {resource.value.state === 'error' && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                        {resource.value.state === 'error' && <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                             {...{ onClick: () => { saved.value = undefined; refresh(); } }}>{t('actions.refresh')}</Button>}
                     </div>
                     {candidates.value && (candidates.value.length ? <><p role="status">{t(candidates.value.some(row => row.state === 'ready') ? 'siril.chooseCandidate' : 'siril.noUsable')}</p><ul class="ap-software-candidates">
                         {candidates.value.map(row => <li key={row.path}>
                             <code>{row.path}</code> · {row.version ?? row.detected ?? '—'} · {row.state === 'ready' ? t('siril.candidateReady') : stateText(row.state)}{' '}
-                            {row.state === 'ready' && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                            {row.state === 'ready' && <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                                 {...{ onClick: () => void perform('save', async signal => { await connect(row.path, signal); }) }}>{t('siril.connectAction')}</Button>}
                         </li>)}
                     </ul></> : <p class="ap-software-muted" role="status">{t('siril.noUsable')}</p>)}
-                    {!manual.value && <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                    {!manual.value && <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                         {...{ onClick: () => { manual.value = true; } }}>{t('siril.manual')}</Button>}
                     {manual.value && <form onSubmit={event => {
                         event.preventDefault();
@@ -233,8 +232,8 @@ export const SirilSettings = defineComponent(() => {
                     }}>
                         <label for="ap-siril-path">{t('siril.path')}</label>
                         <div class="ap-siril-path-row">
-                            <Input {...{ id: 'ap-siril-path', disabled: busy.value }} class="ap-native-input" modelValue={path.value} onUpdate:modelValue={(value: string | number | undefined) => { path.value = String(value ?? ''); }} />
-                            <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
+                            <Input {...{ id: 'ap-siril-path', disabled: busy.value }} modelValue={path.value} onUpdate:modelValue={(value: string | number | undefined) => { path.value = String(value ?? ''); }} />
+                            <Button variant="secondary" size="md" {...{ type: 'button' }} disabled={busy.value}
                                 {...{ onClick: () => void perform('picker', async signal => {
                                     const result = await nativePicker('file', signal, locale.value.startsWith('zh') ? 'zh' : 'en');
                                     if (result.status === 'selected' && result.path) path.value = result.path;
@@ -244,8 +243,8 @@ export const SirilSettings = defineComponent(() => {
                         </div>
                         <small>{t('siril.pathHelp')}</small>
                         <div class="ap-siril-actions">
-                            <Button class="ap-native-button" variant="primary" size="md" {...{ type: 'submit' }} disabled={busy.value || !path.value.trim()}>{t('siril.save')}</Button>
-                            {configured && <Button class="ap-native-button" variant="textonly" size="md" {...{ type: 'button' }} disabled={busy.value}
+                            <Button variant="primary" size="md" {...{ type: 'submit' }} disabled={busy.value || !path.value.trim()}>{t('siril.save')}</Button>
+                            {configured && <Button variant="textonly" size="md" {...{ type: 'button' }} disabled={busy.value}
                                 {...{ onClick: () => { editing.value = false; error.value = undefined; } }}>{t('siril.cancelChange')}</Button>}
                         </div>
                     </form>}

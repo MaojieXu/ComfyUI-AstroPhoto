@@ -87,7 +87,7 @@ AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节�
 图像处理节点可复用 `frontend/src/node_components/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
 4. 预览就绪后更新节点当前结果。运行 ComfyUI 队列时，若输入版本、参数和 Siril 未变化，节点复用同一份 FITS；否则生成新结果再交给下游。工作流保存输入、参数和连线。
 
-自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域的 `versions/<版本>` 下发布 FITS 和 PNG。正式队列可以复用全分辨率且符合当前输入与参数的候选结果。交付给队列的版本保留到作用域清理，已被当前队列借用的版本保留到队列结束。下游处理和导出通过 `IMAGE_PATH` 接收结果文件绝对路径，结果入库通过 `ASTROPHOTO_FORMAL_RESULT` 接收本次队列确认的版本。
+自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域的 `versions/<版本>` 下发布 FITS 和 PNG。正式队列可以复用全分辨率且符合当前输入与参数的候选结果。交付给队列的版本保留到作用域清理，已被当前队列借用的版本保留到队列结束。下游处理和导出通过 `IMAGE_PATH` 接收结果文件绝对路径，结果入库不再依赖 `ASTROPHOTO_FORMAL_RESULT`，直接接收上游提供的文件或文件夹路径。
 
 现有正式收录结果在收录时记录来源、归一化处理参数、命令、Siril 版本、软件验证时间、节点/工作流标识和输出 SHA-256；来源为已登记素材时记录素材 ID，外部路径只记录来源类别和内容哈希，不写入绝对路径。其他 Siril 节点统一收录与追溯属于后续独立工作，本次不扩大到所有节点。
 

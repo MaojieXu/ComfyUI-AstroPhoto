@@ -28,7 +28,7 @@ export const SearchField = defineComponent(
             onCleanup(() => window.clearTimeout(timer));
         }, { immediate: true });
 
-        return () => <div class="ap-search-field ap-native-search"
+        return () => <div class="ap-search-field"
             onCompositionstart={() => { composing.value = true; }}
             onCompositionend={(event: CompositionEvent) => {
                 value.value = (event.target as HTMLInputElement).value;

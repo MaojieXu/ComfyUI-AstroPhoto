@@ -30,7 +30,7 @@ export const CompatibilitySection = defineComponent((props: Props) => {
                     </div>
                 ))}
             </dl>
-            <Button class="ap-native-button" variant="secondary" size="md" {...{ type: 'button', onClick: () => openDiagnostics() }}>
+            <Button variant="secondary" size="md" {...{ type: 'button', onClick: () => openDiagnostics() }}>
                 {t('diagnostics.title')}
             </Button>
             <p class="ap-software-muted">{t('diagnostics.privacy')}</p>

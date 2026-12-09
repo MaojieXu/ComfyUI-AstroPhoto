@@ -77,7 +77,7 @@ const NodeRow = defineComponent((props: TreeProps & { entry: Leaf }) => {
                 <i class="icon-[lucide--grip-vertical] size-4" aria-hidden="true" />
                 <span>{entry.label}</span>
             </span>
-            <Button class="ap-native-button ap-tree-bookmark" variant="muted-textonly" size="icon-sm"
+            <Button class="ap-tree-bookmark" variant="muted-textonly" size="icon-sm"
                 aria-label={bookmarkLabel(isBookmarked(entry.bookmarkPath))} aria-pressed={isBookmarked(entry.bookmarkPath)} disabled={props.bookmarkPending}
                 {...{ type: 'button', draggable: false, title: bookmarkLabel(isBookmarked(entry.bookmarkPath)), onClick: (event: MouseEvent) => {
                     event.stopPropagation(); anchor.value = null;

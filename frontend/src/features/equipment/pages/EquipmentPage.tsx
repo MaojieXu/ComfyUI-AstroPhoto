@@ -194,7 +194,7 @@ export const EquipmentPage = defineComponent((props: {
   return () => {
     const current = page.value;
     return <div class="ap-equipment" ref={parent}>
-      <div class="ap-equipment-heading">
+      <div class="ap-page-heading">
         <BackButton onBack={() => void back()} />
         <h2>{t('modules.equipment.title')}</h2>
       </div>
@@ -218,7 +218,7 @@ export const EquipmentPage = defineComponent((props: {
           {view === active.value && !isList &&
             <div class="ap-scroll" data-current="true" tabindex={-1} key={current.name}>
               {current.name === 'equipment-type' && <><h2>{t('equipment.chooseType')}</h2><ul class="ap-equipment-list">
-                {kinds.map(kind => <li key={kind}><button class="ap-equipment-row" type="button" onClick={() => editDevice(kind, null)}>
+                {kinds.map(kind => <li key={kind}><button class="ap-row ap-row-stack ap-equipment-row" type="button" onClick={() => editDevice(kind, null)}>
                   <strong>{t('equipment.values.' + kind)}</strong><small>{t('equipment.typeHint.' + kind)}</small>
                 </button></li>)}
               </ul></>}

@@ -58,7 +58,7 @@ defineExpose({ clear });
       <ComfySingleSelect v-if="cameras.state === 'ready'" id="ap-filter-camera" :label="t('assetLibrary.catalogFields.camera_id')" :value="camera" :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...cameras.data.map(item => ({ value: item.id, label: item.name }))]" @change="camera = $event" />
       <LibraryError v-else-if="cameras.state === 'error'" :error="cameras.error" />
       <div v-for="key in fields" :key="key">
-        <label>{{ t('assetLibrary.catalogFields.' + key) }}<Input v-model="values[key]" class="ap-native-input" :disabled="unknown.includes(key)" :type="numeric.has(key) ? 'number' : 'text'" /></label>
+        <label>{{ t('assetLibrary.catalogFields.' + key) }}<Input v-model="values[key]" :disabled="unknown.includes(key)" :type="numeric.has(key) ? 'number' : 'text'" /></label>
         <label><Checkbox :model-value="unknown.includes(key)" @update:model-value="unknown = $event === true ? [...unknown, key] : unknown.filter(item => item !== key)" /> {{ t('assetLibrary.advancedFilters.unknown') }}</label>
       </div>
       <Button type="button" variant="primary" size="md" :disabled="busy" @click="apply">{{ t('assetLibrary.advancedFilters.apply') }}</Button>

@@ -49,7 +49,7 @@ export const EquipmentDetails = defineComponent((props: {
         <section class="ap-equipment-detail-section">
           <h3>{t('equipment.usage')}</h3>
           {usage.length ? <ul class="ap-equipment-references">{usage.map(item => <li key={item.train_id}>
-            <Button class="ap-native-button ap-equipment-related" variant="link" size="link" {...{ type: 'button', onClick: () => openTrain(item.train_id) }}>{item.name}</Button>
+            <Button class="ap-equipment-related" variant="link" size="link" {...{ type: 'button', onClick: () => openTrain(item.train_id) }}>{item.name}</Button>
           </li>)}</ul> : <p>{t('equipment.noUsage')}</p>}
         </section>
         {device.equipment_type === 'camera' && <CameraPresets cameraId={device.id} />}

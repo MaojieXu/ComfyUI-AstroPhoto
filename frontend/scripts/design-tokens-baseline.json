@@ -1,0 +1,21 @@
+{
+  "extension/siril/frontend/cropRegion.css|border-radius": 1,
+  "extension/siril/frontend/cropRegion.css|literal-color": 1,
+  "extension/siril/frontend/cropRegion.css|spacing": 2,
+  "frontend/src/features/assets/assets.css|literal-color": 9,
+  "frontend/src/features/assets/assets.css|spacing": 1,
+  "frontend/src/features/assets/CatalogProjects.vue|literal-color": 1,
+  "frontend/src/features/assets/CatalogProjects.vue|spacing": 1,
+  "frontend/src/features/equipment/components/equipment.css|rem-em": 8,
+  "frontend/src/features/equipment/components/equipment.css|spacing": 14,
+  "frontend/src/features/nodes/errors/nodeErrors.css|literal-color": 2,
+  "frontend/src/features/nodes/errors/nodeErrors.css|rem-em": 1,
+  "frontend/src/features/storage/StorageLifecyclePanel.vue|rem-em": 1,
+  "frontend/src/node_components/preview/imagePreview.css|literal-color": 1,
+  "frontend/src/node_components/preview/inspector.css|literal-color": 4,
+  "frontend/src/node_components/preview/nodePreview.css|literal-color": 2,
+  "frontend/src/shared/detail-accordion.css|spacing": 1,
+  "frontend/src/styles/theme.css|literal-color": 10,
+  "frontend/src/styles/theme.css|rem-em": 3,
+  "frontend/src/styles/theme.css|spacing": 9
+}

@@ -24,7 +24,7 @@ export const SearchOptions = defineComponent((props: Props) => {
     const open = ref(false);
     return () => <Menu open={open.value} onUpdate:open={(value: boolean) => { open.value = value; }}
         align="end" aria-label={props.label} v-slots={{
-            trigger: () => <Button class="ap-native-button" variant="secondary" size="icon"
+            trigger: () => <Button variant="secondary" size="icon"
                 disabled={props.disabled} aria-label={props.label} {...{ type: 'button', title: props.label }}>
                 <i class={[icons[props.icon], 'size-4']} aria-hidden="true" />
             </Button>,

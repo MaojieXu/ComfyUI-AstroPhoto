@@ -76,10 +76,10 @@ function selectOptions(rows: { id: string; name: string }[], key: string) {
           @change="set(key, $event || null)" />
       </label>
       <label v-for="key in details" :key="key">{{ t('assetLibrary.fields.' + key) }}
-        <Input class="ap-native-input" :model-value="String(model[key] ?? '')" @input="set(key, ($event.target as HTMLInputElement).value || null)" />
+        <Input :model-value="String(model[key] ?? '')" @input="set(key, ($event.target as HTMLInputElement).value || null)" />
       </label>
       <label v-for="key in numbers" :key="key">{{ t('assetLibrary.fields.' + key) }}
-        <Input class="ap-native-input" type="number" step="any" :model-value="String(model[key] ?? '')" @input="setNumber(key, $event)" />
+        <Input type="number" step="any" :model-value="String(model[key] ?? '')" @input="setNumber(key, $event)" />
       </label>
       <label :for="props.id + '-camera'">{{ t('assetLibrary.fields.camera_id') }}
         <ComfySingleSelect :id="props.id + '-camera'" :value="String(model.camera_id ?? '')" :label="t('assetLibrary.fields.camera_id')"

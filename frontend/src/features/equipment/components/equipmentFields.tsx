@@ -48,9 +48,9 @@ export const Field = defineComponent((props: FieldProps) => {
     return <div class="ap-equipment-field"><label for={id}>{label}{required ? ' *' : ''}</label>
       <div class="ap-equipment-field-value">
         <div class="ap-equipment-field-control">
-          {control ? control(id, Boolean(reason)) : type === 'textarea' ? <Textarea class="ap-native-input" {...{ ...attributes, maxlength: 4000, rows: 2 }}
+          {control ? control(id, Boolean(reason)) : type === 'textarea' ? <Textarea {...{ ...attributes, maxlength: 4000, rows: 2 }}
             modelValue={value ?? ''} onUpdate:modelValue={(next: string | number | undefined) => onChange?.(String(next ?? ''))} /> :
-            <Input class="ap-native-input" {...{ ...attributes, type, min, max, step, maxlength: 120 }} modelValue={value ?? ''}
+            <Input {...{ ...attributes, type, min, max, step, maxlength: 120 }} modelValue={value ?? ''}
               onUpdate:modelValue={(next: string | number | undefined) => onChange?.(String(next ?? ''))} />}
           {action}
         </div>

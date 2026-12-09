@@ -42,7 +42,7 @@ async function retry() {
   <div v-if="!done || newBinding" role="status">
     <p v-if="!newBinding">{{ t('assetLibrary.bindingFailed') }}</p>
     <LibraryError v-if="error" :error="error" />
-    <Button type="button" class="ap-native-button" variant="secondary" size="md" :disabled="busy || !masterIds.length" @click="retry">
+    <Button type="button" variant="secondary" size="md" :disabled="busy || !masterIds.length" @click="retry">
       {{ t(newBinding ? 'assetLibrary.bindCalibration' : 'assetLibrary.retryBinding') }}
     </Button>
   </div>

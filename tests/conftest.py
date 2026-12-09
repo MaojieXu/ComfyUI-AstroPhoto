@@ -30,7 +30,14 @@ def extension(monkeypatch, tmp_path):
 
     def custom(io_type):
         return SimpleNamespace(Input=type("CustomInput", (Input,), {"io_type": io_type}),
+                               io_type=io_type,
                                Output=lambda **kwargs: SimpleNamespace(io_type=io_type, **kwargs))
+
+    class MultiTypeInput(Input):
+        def __init__(self, id, types, **kwargs):
+            super().__init__(id, **kwargs)
+            self.types = types
+            self.io_type = ",".join(port.io_type for port in types)
 
     class NodeOutput:
         def __init__(self, *args, **kwargs):
@@ -53,6 +60,7 @@ def extension(monkeypatch, tmp_path):
         CacheProvider=object, register_provider=register_provider, unregister_provider=unregister_provider))
     latest.io = SimpleNamespace(ComfyNode=type("ComfyNode", (), {}), Schema=SimpleNamespace,
                                 Custom=custom, Image=SimpleNamespace(Output=Output), NodeOutput=NodeOutput,
+                                MultiType=SimpleNamespace(Input=MultiTypeInput),
                                 Float=custom("FLOAT"), Int=custom("INT"), Boolean=custom("BOOLEAN"), String=custom("STRING"), Combo=custom("COMBO"), AnyType=custom("*"),
                                 Autogrow=SimpleNamespace(Input=Input, TemplatePrefix=lambda *args, **kwargs: None),
                                 Hidden=SimpleNamespace(unique_id="UNIQUE_ID"))

@@ -16,7 +16,7 @@ const { t } = useI18n();
       ? 'storageLifecycle.newWorkspace' : 'storageLifecycle.reusedWorkspace', { path: lifecycle.reset.workspace_path }) }}</p>
   </div>
   <div v-if="showReset && (canReset || phase === 'resetting')" class="ap-storage-actions">
-    <Button class="ap-native-button" variant="secondary" size="md" type="button"
+    <Button variant="secondary" size="md" type="button"
       :disabled="recoveryBusy || confirmingReset || phase === 'resetting'" @click="confirmReset()">
       {{ t('storageLifecycle.reset') }}
     </Button>

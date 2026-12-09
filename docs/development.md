@@ -60,6 +60,8 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 
 后台启动日常宿主时使用 [启动脚本](../scripts/start_astrophoto_dev_host.ps1)。脚本先检查 8188，端口已占用时报告监听地址和进程并退出，需另行核实实例与数据根；端口空闲时启动并最多等待 120 秒，直到 ComfyUI 状态接口响应。需要排查启动失败时，使用上方的前台命令查看输出。扩展结构化日志保存在数据根中。
 
+前端 `watch` 的产物 `js/` 立即生效，刷新浏览器即可；`astrophoto/`、`extension/`、`nodes/` 的 Python 代码、节点注册和依赖变化必须重启宿主。只刷新浏览器会让新前端配上旧后端，表现为接口字段或响应格式与文档不符（例如预览返回旧格式）。重启前核对监听 `8188` 的进程与数据根，停止该进程后用启动脚本重新拉起。
+
 ## 常用命令
 
 从仓库根执行。前端使用自己的锁文件，安装 Playwright 时 Linux CI 需额外传 `--with-deps` 安装 Chromium 系统依赖，见 [CI 配置](../.github/workflows/ci.yml)。
@@ -186,8 +188,8 @@ pnpm -C frontend test:host --nodes-2
 | 变更 | 首先阅读 | 实际落点 |
 | --- | --- | --- |
 | HTTP 业务能力 | [http-develop](../.agents/skills/http-develop/SKILL.md)、[接口参考](api/README.md)、[架构总览](architecture.md) | `RouteSpec`、领域 `routes.py`、`dispatch.py`；修改后重新生成清单与参考页 |
-| 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md) | `frontend/src/features/`、`host/`、已有设计系统适配；用户可见方案先确认 |
-| ComfyUI 节点或 Widget | [comfyui 节点基础](../.agents/skills/comfyui/references/node-basics.md)、[前端扩展](../.agents/skills/comfyui/references/node-frontend.md)、[节点接口](#节点接口)、[节点清单](modules/nodes.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
+| 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
+| ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
 | Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `extension/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
 | MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `mcp/src/astrophoto_mcp/tools/`，只经宿主和扩展公开 HTTP；重新生成工具参考 |
 
@@ -237,8 +239,6 @@ pnpm -C frontend check:proxy
 公共声明入口为 `astrophoto/workflow/node_definition.py`，共享画布控件在 `frontend/src/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md)。
 
 `NodeDefinition` 将节点 ID、分组、中英文名称和说明、输入输出、参数、预览配置与 Python `backend` 放在一处。`Input`、`Output` 使用 V3 类型名或自定义类型，`LocalizedText` 提供英文与中文；声明生成 V3 Schema 和中文节点翻译。普通后端接收声明的输入和参数；单输出直接返回值，多输出按顺序返回元组。需要宿主上下文的节点可声明 `with_node_context=True`，由后端接收节点类，并可返回原生 `NodeOutput`。目前自动同步中文资源的脚本只消费 Siril 注册表，其他能力模块的声明尚未接入该流程。
-
-公共单图预览适用于一个 `IMAGE_PATH` 输入、声明参数以及可在临时目录安全运行的节点。使用 `Preview.parameter_change("image_path", candidate)` 绑定输入与候选函数。函数接收源路径、候选 FITS 路径、取消检查和声明参数，必须验证业务参数、响应取消，并只向候选路径写处理结果。正式后端和候选函数可复用相同处理算法。批处理、多图输入和正式结果生命周期由各自的执行入口处理。
 
 ## 发行与安装
 

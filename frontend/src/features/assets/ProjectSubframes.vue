@@ -83,7 +83,7 @@ watch(sentinel, (element, _, cleanup) => {
 <template>
   <ul class="ap-project-subframes">
     <li v-for="frame in frames" :key="frame.id">
-      <button type="button" class="ap-project-frame-name" :title="frame.file_name" draggable="true"
+      <button type="button" class="ap-row ap-project-frame-name" :title="frame.file_name" draggable="true"
               @dragstart.stop="emit('sourceDrag', $event, frame.id)" @dragend.stop="emit('sourceDragEnd')"
               :aria-expanded="selected?.id === frame.id" @click="selected = selected?.id === frame.id ? undefined : frame">
         {{ frame.file_name }}
@@ -104,7 +104,7 @@ watch(sentinel, (element, _, cleanup) => {
     <li v-else-if="!frames.length" role="status">{{ t('assetLibrary.projectEmptySubframes') }}</li>
     <li v-else-if="cursor">
       <span ref="sentinel" class="ap-project-frame-sentinel" aria-hidden="true"></span>
-      <Button type="button" class="ap-native-button" variant="secondary" size="md" @click="loadMore">{{ t('assetLibrary.loadMore') }}</Button>
+      <Button type="button" variant="secondary" size="md" @click="loadMore">{{ t('assetLibrary.loadMore') }}</Button>
     </li>
   </ul>
 </template>
@@ -112,8 +112,8 @@ watch(sentinel, (element, _, cleanup) => {
 <style scoped>
 .ap-project-subframes { width:100%; min-width:0; margin:0; padding:0; list-style:none; }
 .ap-project-subframes li { display:block; }
-.ap-project-subframes .ap-project-frame-name { display:block; width:100%; overflow:hidden; text-overflow:ellipsis;
-  white-space:nowrap; text-align:left; padding:4px 2px; border:0; background:transparent; color:inherit; font-size:12px; }
-.ap-project-frame-facts { margin:0 4px 6px; overflow-wrap:anywhere; }
+.ap-project-subframes .ap-project-frame-name { width:100%; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; text-align:start; cursor:pointer; font-size:12px; }
+.ap-project-frame-facts { margin:0 4px 8px; overflow-wrap:anywhere; }
 .ap-project-frame-sentinel { display:block; height:1px; }
 </style>

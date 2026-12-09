@@ -10,6 +10,7 @@ import { Button } from '../../../frontend/src/shared/designSystem';
 import { ComfySingleSelect } from '../../../frontend/src/shared/ComfySingleSelect';
 import { NodePreview } from '../../../frontend/src/node_components/preview/NodePreview';
 import { Inspector } from '../../../frontend/src/node_components/preview/Inspector';
+import { cropMessage } from './nodeLabels';
 import { usePreviewFactor } from '../../../frontend/src/node_components/preview/previewFactor';
 import { renderCandidate, type Preview as DisplayPreview } from './api';
 import './cropRegion.css';
@@ -51,7 +52,7 @@ export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string):
     trackDomWidget(widget);
     const View = defineComponent(() => {
         const locale = ref<'zh' | 'en'>('en');
-        const tr = (zh: string, en: string) => locale.value === 'zh' ? zh : en;
+        const tr = (key: Parameters<typeof cropMessage>[1], values?: Record<string, string | number>) => cropMessage(locale.value, key, values);
         const stop = watchLocale(host, element, value => { locale.value = value; });
         const image = shallowRef<Preview>();
         const expanded = ref(true);
@@ -200,8 +201,8 @@ export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string):
         const badge = () => {
             const result = displayPreview;
             if (!result?.inputFactor || !result.width || !result.height) return undefined;
-            const label = result.inputFactor === 1 ? tr('原图', 'Original') : '1/' + result.inputFactor;
-            return [status.value === 'loading' ? tr('正在更新预览', 'Updating preview') : '', label,
+            const label = result.inputFactor === 1 ? tr('original') : '1/' + result.inputFactor;
+            return [status.value === 'loading' ? tr('updatingPreview') : '', label,
                 result.width + ' × ' + result.height].filter(Boolean).join(' · ');
         };
         watch(resolution.factor, () => {
@@ -217,7 +218,7 @@ export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string):
                 '--ap-crop-max-width': `${280 * current.width / current.height}px`, '--ap-crop-dialog-width': `${100 * current.width / current.height}cqh` }}
                 onPointerdown={e => onPointer(e, current)} onPointermove={e => onPointer(e, current)}
                 onPointerup={e => onPointer(e, current)} onPointercancel={e => onPointer(e, current)}>
-                <img src={current.url} draggable={false} alt={node.comfyClass === 'AstroPhotoSiril_star_psf' ? tr('选择星点的图像', 'Image for star selection') : node.comfyClass === 'AstroPhotoSiril_fill' ? tr('待填充图像', 'Image to fill') : tr('待裁剪图像', 'Image to crop')} />
+                <img src={current.url} draggable={false} alt={node.comfyClass === 'AstroPhotoSiril_star_psf' ? tr('imageForStarSelection') : node.comfyClass === 'AstroPhotoSiril_fill' ? tr('imageToFill') : tr('imageToCrop')} />
                 {isValid && box && <div class="ap-crop-box" data-handle="move" style={{
                     left: `${box[0] / current.width * 100}%`, top: `${box[1] / current.height * 100}%`,
                     width: `${box[2] / current.width * 100}%`, height: `${box[3] / current.height * 100}%`,
@@ -225,8 +226,8 @@ export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string):
                     <span key={handle} data-handle={handle} class={`ap-crop-handle ap-crop-${handle}`} />)}</div>}
             </div> : undefined;
             const coordinates = () => current && box && <div class="ap-crop-coordinates">
-                {['X', 'Y', tr('宽度', 'Width'), tr('高度', 'Height')].map((label, index) => <label key={index}>
-                    {label}<input type="number" value={box[index]} step={current.period} disabled={locked()}
+                {['X', 'Y', tr('width'), tr('height')].map((label, index) => <label key={index}>
+                    {label}<input class="ap-input" type="number" value={box[index]} step={current.period} disabled={locked()}
                         onChange={event => {
                             const value = (event.currentTarget as HTMLInputElement).valueAsNumber;
                             if (!Number.isSafeInteger(value)) return;
@@ -235,13 +236,13 @@ export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string):
                 </label>)}
             </div>;
             const frameSelect = (location: string) => !!current?.frames.length && <ComfySingleSelect id={`crop-frame-${node.id}-${location}`}
-                label={tr('预览参考帧', 'Preview frame')} value={current.frame}
+                label={tr('previewFrame')} value={current.frame}
                 options={current.frames.map(frame => ({ value: frame, label: frame }))}
                 onChange={frame => void reload(frame)} />;
-            const message = status.value === 'loading' ? tr('正在加载预览…', 'Loading preview…')
-                : status.value === 'missing' ? tr('请先运行上游节点', 'Run the upstream node first')
-                : status.value === 'failed' ? tr('无法读取 FITS 预览', 'Could not load the FITS preview')
-                : tr('连接一个文件或文件夹', 'Connect one file or folder');
+            const message = status.value === 'loading' ? tr('loadingPreview')
+                : status.value === 'missing' ? tr('runUpstream')
+                : status.value === 'failed' ? tr('previewFailed')
+                : tr('connectSource');
             return <>
                 {frameSelect('canvas')}
                 <NodePreview expanded={expanded.value} status={message} content={surface()}
@@ -253,15 +254,15 @@ export const cropRegionWidget = (host: ComfyApp, newPreviewOwner: () => string):
                 {coordinates()}
                 {inspector.value && current && <Inspector title={node.title} preview={{ width: current.width, height: current.height }}
                     imageEditor={surface(true)} parameters={<div class="ap-crop-dialog-parameters">{frameSelect('dialog')}{coordinates()}
-                        {current.period > 1 && <small>{tr(`CFA 选区按 ${current.period} 像素对齐`, `CFA crop aligns to ${current.period} pixels`)}</small>}
-                        {box && !isValid && <small role="status">{tr('请调整选区，使其符合图像边界和像素网格', 'Adjust the crop to fit the image and pixel grid')}</small>}
+                        {current.period > 1 && <small>{tr('cfaAlign', { period: current.period })}</small>}
+                        {box && !isValid && <small role="status">{tr('adjustRegion')}</small>}
                     </div>}
                     onReset={() => update(fullRegion(current))} onClose={() => { inspector.value = false; }} />}
-                {current && current.period > 1 && <small>{tr(`CFA 选区按 ${current.period} 像素对齐`, `CFA crop aligns to ${current.period} pixels`)}</small>}
+                {current && current.period > 1 && <small>{tr('cfaAlign', { period: current.period })}</small>}
                 {current && box && !isValid && <div role="status">
-                    {tr('请调整选区，使其符合图像边界和像素网格', 'Adjust the crop to fit the image and pixel grid')}
+                    {tr('adjustRegion')}
                     <Button variant="secondary" size="sm" disabled={locked()} {...{ onClick: () => update(fullRegion(current)) }}>
-                        {tr('重置选区', 'Reset region')}
+                        {tr('resetRegion')}
                     </Button>
                 </div>}
             </>;

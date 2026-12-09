@@ -11,7 +11,7 @@
 | 修改数据根、工作区或任务 | [存储模块](modules/storage.md) | `astrophoto/storage/`；`tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` |
 | 新增或修改节点、路径端口、预览倍率 | [工作流模块](modules/workflow.md)、[节点清单](modules/nodes.md) | `extension/core/nodes/`、`extension/siril/nodes/`、`astrophoto/workflow/`、`frontend/src/node_components/`；`tests/nodes/`、`frontend/tests/components/` |
 | 修改 Siril 处理、预览或结果收录 | [Siril 模块](modules/siril.md) | `extension/siril/`；`tests/backend/test_siril*.py`、`tests/integration/test_siril_api.py` |
-| 修改前端界面、宿主适配或交互 | [前端模块](modules/frontend.md) | `frontend/src/`；方案先确认，按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 复核 |
+| 修改前端界面、宿主适配或交互 | [前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md)、[组件选型](modules/frontend-components.md) | `frontend/src/`；方案先确认，按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 复核 |
 | 修改错误码、日志、诊断或版本提示 | [诊断模块](modules/diagnostics.md) | `astrophoto/core/error_catalog.py`、`astrophoto/system/`；`tests/backend/test_runlog.py`、`tests/integration/test_diagnostics.py` |
 | 修改 MCP 工具、部署或 Skills | [MCP 模块](modules/mcp.md)、[MCP 契约](api/mcp/contracts.md) | `mcp/src/astrophoto_mcp/`；`mcp/tests/`、`tests/packaging/test_mcp_boundary.py` |
 | 新增或修改 HTTP 业务接口 | [接口参考](api/README.md)、[HTTP 契约](api/http/contracts.md) | `astrophoto/api/`、各领域 `routes.py`；`tests/integration/`、`tests/packaging/test_api_inventory.py` |
@@ -28,7 +28,9 @@
 | 业务规则与不变量 | `modules/` 下对应模块 | 领域行为或异常边界变化 |
 | 跨边界输入、结果、错误与副作用 | `docs/api/` | 接口或 Schema 变化 |
 | 错误码、日志、诊断与版本 | [诊断模块](modules/diagnostics.md) | 错误契约或导出边界变化 |
-| 前端宿主边界与长期交互规范 | [前端模块](modules/frontend.md) | 宿主能力或交互规范变化 |
+| 前端宿主边界、状态归属与交互契约 | [前端模块](modules/frontend.md) | 宿主能力或交互规范变化 |
+| 字体、字号、间距、控件尺寸、圆角与颜色取值 | [宿主视觉基线](modules/frontend-design.md) | 宿主版本、调色板或基线取值变化 |
+| 组件选型、适配例外与禁止项 | [前端组件选型](modules/frontend-components.md) | 已安装设计系统能力或项目适配变化 |
 | MCP 部署、工具面与连接 | [MCP 模块](modules/mcp.md) | 进程、注册或连接边界变化 |
 
 同一规则只在一处维护，其他页面链接到该小节；无效输入、状态变化、副作用和清理等跨边界规则由对应模块与接口契约共同覆盖，各自只写本层责任。源码描述实际实现，测试描述覆盖范围，二者都不自动覆盖已确认设计；差异记录在承接 Feature 中。

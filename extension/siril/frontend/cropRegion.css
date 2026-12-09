@@ -1,5 +1,4 @@
 .ap-crop { display: grid; gap: 8px; padding: 6px 10px; }
-.ap-crop-actions { display: flex; gap: 6px; }
 .ap-crop-surface {
     position: relative;
     width: min(100%, var(--ap-crop-max-width));
@@ -40,13 +39,9 @@
 .ap-crop-e, .ap-crop-w { top: 50%; cursor: ew-resize; }
 .ap-crop-ne, .ap-crop-sw { cursor: nesw-resize; }
 .ap-crop-nw, .ap-crop-se { cursor: nwse-resize; }
-.ap-crop-coordinates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
-.ap-crop-coordinates label { display: grid; gap: 3px; }
-.ap-crop-coordinates input {
-    min-width: 0;
-    background: var(--comfy-input-bg, #212228);
-    color: inherit;
-    border: 1px solid var(--border-color, #4c4d53);
-    border-radius: 4px;
-    padding: 3px;
-}
+.ap-crop-coordinates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.ap-crop-coordinates label { display: grid; gap: 4px; }
+/* Compact number fields: the shared input height would overflow the 4-column grid. */
+.ap-crop-coordinates .ap-input { min-width: 0; height: 32px; padding: 4px; text-align: center; }
+.ap-crop-coordinates .ap-input:hover:not(:disabled) { background: var(--accent, var(--ap-surface)); }
+.ap-crop-coordinates .ap-input:disabled { opacity: .5; cursor: not-allowed; }

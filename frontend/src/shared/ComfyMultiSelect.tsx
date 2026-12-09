@@ -15,7 +15,7 @@ type Props = {
 export const ComfyMultiSelect = defineComponent(
     (props: Props) => () => (
         <MultiSelect
-            class="ap-comfy-select ap-native-button"
+            class="ap-comfy-select"
             accessibleLabel={props.label}
             label={props.placeholder}
             emptyText={props.emptyText}

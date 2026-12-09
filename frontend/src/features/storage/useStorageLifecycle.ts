@@ -311,7 +311,7 @@ export function useStorageLifecycle() {
       picking,
       render: () => h('div', { class: 'space-y-2' }, [
         h('label', { class: 'block' }, [t('storageLifecycle.backupPath'), h(Input, {
-          class: 'ap-native-input w-full', modelValue: directory.value, disabled: picking.value,
+          modelValue: directory.value, disabled: picking.value,
           'onUpdate:modelValue': value => { directory.value = String(value ?? ''); },
         })]),
         action(t('storage.browseDirectories'), browse, 'secondary', picking.value),

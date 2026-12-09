@@ -1,52 +1,50 @@
-# 官方组件路由
+# 组件路由
 
-先按场景查本表，再看项目实例。组件包为项目安装的 `@comfyorg/design-system 1.2.0`；使用前查看对应 `frontend/node_modules/@comfyorg/design-system/dist/<目录>/*.vue.d.ts` 和 `frontend/node_modules/@comfyorg/design-system/package.json` 的导出。官方参考源码的默认分支可能比宿主更新，不等同于当前安装包。
+按需求查宿主组件包目录、宿主源码和项目实例。选型规则（何时用哪个、能否自建）见[前端组件选型](../../../../docs/modules/frontend-components.md)；本页只负责定位。
 
-官方组件总入口：[ComfyUI Frontend 官方仓库](https://github.com/Comfy-Org/ComfyUI_frontend) 的 `packages/design-system`。源码用于理解 API 和行为；组件是否可导入以已安装包的导出和类型为准。
+已安装包为 `@comfyorg/design-system` 1.2.0，组件目录在 `frontend/node_modules/@comfyorg/design-system/dist/`。是否可导入以该包的 `package.json` 的 `exports` 和 `dist/*.vue.d.ts` 为准；参考仓库默认分支可能比宿主新，只用于理解行为。
 
-| 需求 | 官方组件目录 | 项目实例 |
-|---|---|---|
-| 操作按钮、图标按钮 | `button` | [AssetsPanel.vue](../../../../frontend/src/features/assets/AssetsPanel.vue) |
-| 文本、数值、多行输入 | `input`、`number-field`、`textarea` | [equipmentFields.tsx](../../../../frontend/src/features/equipment/components/equipmentFields.tsx) |
-| 开关、复选、单选按钮 | `switch`、`checkbox`、`radio-group` | [ImportAssets.vue](../../../../frontend/src/features/assets/ImportAssets.vue)、[StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
-| 下拉单选 | `single-select` | [ComfySingleSelect.tsx](../../../../frontend/src/shared/ComfySingleSelect.tsx)；当前项目适配支持禁用单个选项 |
-| 下拉多选 | `multi-select` | [ComfyMultiSelect.tsx](../../../../frontend/src/shared/ComfyMultiSelect.tsx) |
-| 搜索框 | `search-input` | [SearchField.tsx](../../../../frontend/src/shared/SearchField.tsx) |
-| 菜单、右键菜单、筛选和排序 | `menu` | [SearchOptions.tsx](../../../../frontend/src/shared/SearchOptions.tsx) |
-| 树、分类目录 | `tree` | [NodeTree.tsx](../../../../frontend/src/features/nodes/NodeTree.tsx) |
-| 导航标签 | `tab` | [SidebarTabs.tsx](../../../../frontend/src/shared/SidebarTabs.tsx) |
-| 对话框、确认操作 | `dialog` | [StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
-| 弹出面板 | `popover` | [AssetFilterPopover.vue](../../../../frontend/src/features/assets/AssetFilterPopover.vue) |
-| 悬停帮助 | `tooltip` | [Inspector.tsx](../../../../frontend/src/node_components/preview/Inspector.tsx) |
-| 页面错误与重试 | `message` | [Feedback.tsx](../../../../frontend/src/shared/Feedback.tsx) |
-| 状态标识、加载中 | `badge`、`spinner`、`skeleton` | [TaskPanel.vue](../../../../frontend/src/features/tasks/TaskPanel.vue)、[StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
-| 可调整大小的面板 | `splitter` | [Inspector.tsx](../../../../frontend/src/node_components/preview/Inspector.tsx) |
-| 可展开分区 | `accordion` | [DetailAccordion.tsx](../../../../frontend/src/shared/DetailAccordion.tsx) |
-| 表格、分页、滑块、图表 | `table`、`pagination`、`slider`、`chart` | 按需求搜索项目调用 |
-| 图标操作组、互斥工具和视图切换 | `button-group`、`toggle-group` | [图像比较器](../../../../frontend/src/node_components/preview/Inspector.tsx) |
-| 数字步进、旋钮、带单位的输入组 | `number-field`、`knob`、`input-group` | [设备表单](../../../../frontend/src/features/equipment/components/equipmentFields.tsx)；节点普通数值优先宿主 Widget |
-| 标签、帮助与错误关联 | `field`、`label` | [设备表单](../../../../frontend/src/features/equipment/components/equipmentFields.tsx)；保留输入与错误描述关联 |
-| 异步搜索、自动补全 | `search-input` 中 `AsyncSearchInput`、`SearchAutocomplete` | [SearchField.tsx](../../../../frontend/src/shared/SearchField.tsx)；按需处理请求取消、空值与输入法 |
-| 筛选标签、自由标签输入 | `chip`、`tags-input` | 按需求搜索素材筛选与项目标签 |
-| 信息卡片、媒体标题 | `card`、`content-card`、`media` | 按素材列表、详情场景搜索项目调用 |
-| 鼠标悬停的补充内容 | `hover-card` | 参数文字提示优先 tooltip；复杂详情再查 hover-card |
-| 操作确认内容 | `confirm`、`dialog` | [useMutation.ts](../../../../frontend/src/host/dialog.ts)；宿主对话框参见[宿主路由](host-ui.md) |
-| 折叠内容的动画 | `transition` | [DetailAccordion.tsx](../../../../frontend/src/shared/DetailAccordion.tsx) |
-| 颜色选择 | 官方宿主内部 `src/components/ui/color-picker/ColorPicker.vue`；当前已安装组件包 `dist` 中无独立 `color-picker` 导出 | 内部源码仅作行为参考 |
-| 名称行内编辑 | `EditableText` | [CatalogProjects.vue](../../../../frontend/src/features/assets/CatalogProjects.vue)；核对 Enter、Escape、输入法和失焦行为 |
-| 整块内容加载遮罩 | `LoadingOverlay` | 导入或存储场景仍保留状态文字及取消能力 |
-| 节点或画布中的状态横幅 | `CanvasBanner` | [NodePreview.tsx](../../../../frontend/src/node_components/preview/NodePreview.tsx)；区分页面错误和事件通知 |
-| 单图平移缩放 | `ZoomPane` | [Inspector.tsx](../../../../frontend/src/node_components/preview/Inspector.tsx)；前后图同步和对比仍由现有业务实现 |
-| Markdown 说明内容 | `MarkdownText` | 先核对内容来源、链接及净化，不把任意 HTML 当作安全内容 |
+官方组件总入口：[ComfyUI Frontend 官方仓库](https://github.com/Comfy-Org/ComfyUI_frontend) 的 `packages/design-system`，以及 `reference/ComfyUI_frontend/src/components/ui/`。
 
-具体组件的键盘、焦点恢复、禁用项和输入法行为，查看对应组件测试与项目调用；跨筛选保留多选等业务状态由调用方管理。
+## 按需求定位
 
-搜索官方使用示例及已安装包：
+| 需求 | 包目录 | 宿主源码 | 项目实例 |
+| --- | --- | --- | --- |
+| 操作按钮、图标按钮 | `button` | `src/components/ui/button/` | [AssetsPanel.vue](../../../../frontend/src/features/assets/AssetsPanel.vue) |
+| 按钮组、互斥工具、视图切换 | `button-group`、`toggle-group` | `src/components/ui/button-group/` | [Inspector.tsx](../../../../frontend/src/node_components/preview/Inspector.tsx) |
+| 文本输入 | `input` | `src/components/ui/input/` | [equipmentFields.tsx](../../../../frontend/src/features/equipment/components/equipmentFields.tsx) |
+| 数值输入与步进 | `number-field` | `src/components/ui/number-field/`、`src/components/common/FormNumberField.vue` | [equipmentFields.tsx](../../../../frontend/src/features/equipment/components/equipmentFields.tsx) |
+| 多行输入 | `textarea` | `src/components/ui/textarea/` | [CatalogEditor.vue](../../../../frontend/src/features/assets/CatalogEditor.vue) |
+| 开关 | `switch` | `src/components/ui/switch/`、`src/components/common/FormItem.vue` | [StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue) |
+| 复选框 | `checkbox` | `src/components/ui/checkbox/` | [ImportAssets.vue](../../../../frontend/src/features/assets/ImportAssets.vue) |
+| 单选按钮组 | `radio-group` | `src/components/ui/radio-group/`、`src/components/common/FormRadioGroup.vue` | 按素材筛选场景查找 |
+| 下拉单选 | `single-select` | `src/components/ui/single-select/`、`src/components/common/AppSingleSelect.vue` | [ComfySingleSelect.tsx](../../../../frontend/src/shared/ComfySingleSelect.tsx)；本项目支持单项禁用，见[例外](../../../../docs/modules/frontend-components.md#允许的自建与适配例外) |
+| 下拉多选 | `multi-select` | `src/components/ui/multi-select/` | [ComfyMultiSelect.tsx](../../../../frontend/src/shared/ComfyMultiSelect.tsx) |
+| 搜索框 | `search-input` | `src/components/ui/search-input/` | [SearchField.tsx](../../../../frontend/src/shared/SearchField.tsx) |
+| 菜单、右键菜单、筛选排序 | `menu` | `src/components/ui/menu/`、`src/components/common/FormItem.vue` | [SearchOptions.tsx](../../../../frontend/src/shared/SearchOptions.tsx) |
+| 树与分类目录 | `tree` | `src/components/ui/tree/`、`src/components/common/TreeExplorerV2.vue` | [NodeTree.tsx](../../../../frontend/src/features/nodes/NodeTree.tsx) |
+| 导航标签 | `tab` | `src/components/ui/tabs/` | [SidebarTabs.tsx](../../../../frontend/src/shared/SidebarTabs.tsx) |
+| 对话框与确认 | `dialog`、`confirm` | `src/components/ui/dialog/`、`src/components/dialog/content/ConfirmationDialogContent.vue` | [StoragePage.vue](../../../../frontend/src/features/storage/StoragePage.vue)、[dialog.ts](../../../../frontend/src/host/dialog.ts) |
+| 弹出面板 | `popover` | `src/components/ui/popover/`、`src/components/common/SidebarTopArea.vue` | [AssetFilterPopover.vue](../../../../frontend/src/features/assets/AssetFilterPopover.vue) |
+| 悬停说明 | `tooltip`、`hover-card` | `src/components/ui/tooltip/` | [Inspector.tsx](../../../../frontend/src/node_components/preview/Inspector.tsx) |
+| 页面错误与空态 | `message` | `src/components/common/NoResultsPlaceholder.vue` | [Feedback.tsx](../../../../frontend/src/shared/Feedback.tsx) |
+| 状态标识、加载 | `badge`、`spinner`、`skeleton` | `src/components/ui/badge/`、`src/components/sidebar/tabs/NodeLibrarySidebarTab.vue` | [TaskPanel.vue](../../../../frontend/src/features/tasks/TaskPanel.vue) |
+| 可调整分区 | `splitter` | `src/components/ui/splitter/` | [Inspector.tsx](../../../../frontend/src/node_components/preview/Inspector.tsx) |
+| 滑块 | `slider` | `src/components/common/InputSlider.vue` | [preview/settings.ts](../../../../frontend/src/node_components/preview/settings.ts) |
+| 可展开分区 | 无（用 Reka Collapsible） | `src/components/ui/transition/` 仅作动画参考 | [DetailAccordion.tsx](../../../../frontend/src/shared/DetailAccordion.tsx) |
+| 表格与分页 | `table`、`pagination` | `src/components/common/AppPagination.vue` | [AssetsPanel.vue](../../../../frontend/src/features/assets/AssetsPanel.vue) |
+| 标签与 chip | `chip`、`tags-input` | `src/components/searchbox/SearchFilterChip.vue` | 按素材筛选场景查找 |
+| 内容卡片与媒体 | `card`、`content-card`、`media` | `src/components/common/ImageLightbox.vue` | 按素材详情场景查找 |
+| 设置页字段行与分组 | 无独立组件 | `src/components/common/FormItem.vue`、`src/platform/settings/components/SettingGroup.vue` | 设备与 Siril 设置页按此布局 |
+| 名称行内编辑 | 无独立包导出 | 宿主内部 `EditableText` | [CatalogProjects.vue](../../../../frontend/src/features/assets/CatalogProjects.vue) |
+| Markdown 内容 | 无独立包导出 | `packages/design-system/src/css/_markdown.css` | 先核对内容来源与净化 |
+
+## 核对命令
 
 ```powershell
-rg -n '@comfyorg/design-system/(button|dialog|tooltip)' frontend/src extension
-Get-ChildItem frontend/node_modules/@comfyorg/design-system/dist/tooltip
-rg -n 'TooltipContent|TooltipTrigger' reference/ComfyUI_frontend/src
+Get-ChildItem frontend/node_modules/@comfyorg/design-system/dist/<目录>
+rg -n "@comfyorg/design-system/(button|dialog|tooltip)" frontend/src extension/siril/frontend
+git -C reference/ComfyUI_frontend show v1.59.6:src/components/ui/menu/menuStyles.ts
 ```
 
-不要因为源码存在就直接从宿主内部导入；优先使用包的公开导出或现有项目适配。
+宿主内部组件只作行为与布局参考，不直接从宿主内部路径导入。项目已用到的导入见 `frontend/src/shared/designSystem.ts` 与各组件文件。

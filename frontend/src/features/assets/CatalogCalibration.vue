@@ -101,7 +101,7 @@ async function unlink(master: string) {
           <RetryCalibrationBinding :key="row.candidate.id" :collection-id="id" :master-ids="[row.candidate.id]"
             new-binding @busy-change="busy = $event" @changed="reload" />
         </div>
-        <Button v-else-if="row.bound" type="button" class="ap-native-button ap-calibration-unlink" variant="textonly" size="md"
+        <Button v-else-if="row.bound" type="button" class="ap-calibration-unlink" variant="textonly" size="md"
           :disabled="busy" @click="unlink(row.bound.id)">{{ t('assetLibrary.remove') }}</Button>
       </div>
     </div>

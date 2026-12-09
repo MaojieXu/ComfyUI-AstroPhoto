@@ -17,19 +17,37 @@
   border-bottom: 1px solid var(--border, var(--ap-border));
   font: 16px Inter, Arial, sans-serif;
 }
-.astrophoto-ui :is(button:not(.ap-native-button), select, input:not(.ap-native-input, [type="radio"], [type="checkbox"])):not(:where(.ap-native-search *, .ap-node-tree *)) { font: inherit; color: inherit; border: 1px solid transparent; border-radius: 5px; min-height: 32px; }
-.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *, .ap-node-tree *)) { background: transparent; padding: 5px 9px; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
-.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *, .ap-node-tree *)):hover:not(:disabled) { background: var(--ap-surface); }
-.astrophoto-ui button:not(.ap-native-button):not(:where(.ap-native-search *, .ap-node-tree *)):disabled { opacity: .5; cursor: not-allowed; }
-.astrophoto-ui :focus-visible:not(.ap-native-button, .ap-native-input):not(:where(.ap-native-search *)) { outline: 2px solid var(--ring); outline-offset: -2px; }
-.astrophoto-ui .ap-tab-scroll { flex-shrink: 0; overflow-x: auto; padding: 8px 16px 1px; }
-.astrophoto-ui .ap-detail-heading { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border, var(--ap-border)); padding: 8px 12px; }
-.astrophoto-ui .ap-detail-heading h2 { margin: 0; font-size: 1rem; font-weight: 600; }
-.astrophoto-ui :is(input:not(.ap-native-input, [type="radio"], [type="checkbox"]), select):not(:where(.ap-native-search *)) { background: var(--ap-surface); width: 100%; padding: 6px 8px; border-color: var(--ap-border); min-width: 0; }
-.astrophoto-ui > section[role="tabpanel"] { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; padding: 10px; gap: 10px; }
+/* 交互控件外观只作用于显式类；设计系统组件保持自身样式。 */
+.astrophoto-ui .ap-button,
+.astrophoto-ui .ap-row {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 32px; padding: 6px 12px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+  text-align: start; overflow-wrap: anywhere;
+}
+.astrophoto-ui .ap-row { width: 100%; min-height: 44px; padding: 8px 12px; }
+.astrophoto-ui .ap-row-stack { flex-direction: column; align-items: stretch; gap: 2px; }
+.astrophoto-ui :is(.ap-button, .ap-row):hover:not(:disabled) { background: var(--accent, var(--ap-surface)); }
+.astrophoto-ui :is(.ap-button, .ap-row):disabled { opacity: .5; cursor: not-allowed; }
+.astrophoto-ui .ap-input {
+  display: block; width: 100%; min-width: 0; min-height: 40px;
+  padding: 8px 12px; border: 1px solid transparent; border-radius: 8px;
+  background: var(--secondary, var(--ap-surface)); color: inherit; font: inherit;
+}
+.astrophoto-ui .ap-input[aria-invalid="true"] { border-color: var(--destructive); }
+.astrophoto-ui .ap-input:disabled { opacity: .5; cursor: not-allowed; }
+.astrophoto-ui :is(.ap-button, .ap-row, .ap-input):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.astrophoto-ui .ap-page-heading {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding-block: 4px 8px; margin-bottom: 8px;
+  border-bottom: 1px solid var(--border, var(--ap-border));
+}
+.astrophoto-ui .ap-page-heading h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; overflow-wrap: anywhere; }
+.astrophoto-ui .ap-tab-scroll { flex-shrink: 0; overflow-x: auto; padding: 8px 16px 0; }
+.astrophoto-ui > section[role="tabpanel"] { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; padding: 12px; gap: 12px; }
 .astrophoto-ui .ap-search-toolbar {
   position: relative; z-index: 3; display: flex; flex-shrink: 0; align-items: center; gap: 8px;
-  margin: -10px -10px 0; padding: 8px 16px; font: 12px/16px Inter, Arial, sans-serif;
+  margin: -12px -12px 0; padding: 8px 16px; font: 12px/16px Inter, Arial, sans-serif;
 }
 .astrophoto-ui .ap-search-field { flex: 1; min-width: 0; }
 .astrophoto-ui .ap-scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; flex: 1; scrollbar-gutter: stable; }
@@ -63,9 +81,8 @@
   .astrophoto-ui .ap-tree-item-leaf:is(:hover, :focus-within) .ap-tree-bookmark { opacity: 1; }
 }
 .astrophoto-ui small { display: block; color: var(--ap-muted); font-size: 12px; }
-.astrophoto-ui .ap-module { display: block; width: 100%; padding: 10px 6px; }
-.astrophoto-ui h2 { font-size: 15px; margin: 12px 0 6px; }
-.astrophoto-ui h3 { font-size: 13px; margin: 10px 0 5px; }
+.astrophoto-ui h2 { font-size: 16px; line-height: 24px; margin: 12px 0 8px; }
+.astrophoto-ui h3 { font-size: 16px; line-height: 24px; font-weight: 700; margin: 16px 0 8px; }
 .astrophoto-ui p { margin: 8px 0; overflow-wrap: anywhere; }
 .astrophoto-ui code, .astrophoto-ui dt, .astrophoto-ui dd { overflow-wrap: anywhere; }
 .astrophoto-ui dd { margin: 0 0 8px 12px; color: var(--ap-muted); }
@@ -119,7 +136,7 @@
 
 .ap-storage :is(form, fieldset) { display: grid; gap: .6rem; margin: .65rem 0; min-width: 0; }
 .ap-storage :is(label, small) { display: block; }
-.ap-storage :is(input:not([type="radio"], .ap-native-input), textarea, select) {
+.ap-storage :is(input:not([type="radio"], [type="checkbox"]), textarea, select) {
   display: block;
   width: 100%;
   min-width: 0;
@@ -129,10 +146,7 @@
   padding: .35rem;
 }
 .ap-storage ul { padding: 0; list-style: none; }
-.ap-storage-path, .ap-storage-card { overflow-wrap: anywhere; }
-.ap-import-dialog { color: var(--input-text, CanvasText); background: var(--comfy-menu-bg, Canvas);
-  border: 1px solid var(--border-color, GrayText); width: min(32rem, 90vw); max-height: 90vh; overflow: auto; padding: 1rem; }
-.ap-import-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.ap-storage-path { overflow-wrap: anywhere; }
 .ap-canvas-preview {
   inline-size: min(100%, var(--astrophoto-canvas-preview-width, 480px));
   margin-block: 5px;
@@ -152,34 +166,14 @@
   max-height: var(--astrophoto-canvas-preview-max-height, 320px);
   object-fit: contain;
 }
-.astrophoto-ui .ap-agent-canvas-status {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 0;
-  color: var(--ap-muted);
-  font: 12px/16px Inter, Arial, sans-serif;
-}
 .astrophoto-ui .ap-sidebar-heading { flex: 1; min-width: 0; }
 .astrophoto-ui .ap-status-trigger { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap; font: 500 12px/16px Inter, Arial, sans-serif; color: var(--ap-fg); }
-.astrophoto-ui .ap-mcp-dot { display: block; width: 9px; height: 9px; border-radius: 50%; background: #888; }
-.astrophoto-ui .ap-status-dot-inactive { background: transparent; border: 1px solid currentColor; }
-.astrophoto-ui .ap-mcp-dot-ready { background: #35c98a; box-shadow: 0 0 0 3px rgb(53 201 138 / 14%), 0 0 8px rgb(53 201 138 / 30%); }
-.astrophoto-ui .ap-mcp-dot-unavailable { background: #dd5353; box-shadow: 0 0 0 3px rgb(221 83 83 / 14%); }
 .ap-mcp-detail { z-index: 1000; width: min(320px, calc(100vw - 32px)); max-height: min(70vh, 600px); overflow: auto; padding: 12px; background: var(--background, #171717); color: var(--foreground, #eee); border: 1px solid var(--border, #555); border-radius: 8px; font: 12px/1.5 Inter, Arial, sans-serif; }
 .ap-mcp-detail p { margin: 4px 0; overflow-wrap: anywhere; }
 .ap-mcp-detail ul { padding-left: 18px; }
 .ap-mcp-detail pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ap-mcp-detail select { display: block; max-width: 100%; color: inherit; background: var(--secondary, #333); }
 .ap-mcp-section { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .ap-mcp-role { min-width: 0; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-sidebar-heading > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.astrophoto-ui .ap-sidebar-header { position: relative; z-index: 4; min-height: 4rem; gap: .5rem; font: 1rem/normal Inter, Arial, sans-serif; }
+.astrophoto-ui .ap-sidebar-header { position: relative; z-index: 4; min-height: 64px; gap: 8px; font: 16px/24px Inter, Arial, sans-serif; }
 .astrophoto-ui .ap-sidebar-heading > strong { font-weight: 700; }
-.ap-canvas-details-panel {
-  z-index: 1000; width: min(240px, calc(100vw - 32px));
-  padding: 10px; border: 1px solid var(--border, #555); border-radius: 8px;
-  background: var(--background, #171717); color: var(--foreground, #eee); overflow-wrap: anywhere;
-  font: 12px/16px Inter, Arial, sans-serif;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 25%);
-}

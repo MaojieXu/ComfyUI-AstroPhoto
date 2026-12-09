@@ -1,7 +1,7 @@
 .ap-node-component-preview {
   display: grid;
   justify-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   width: 100%;
 }
 

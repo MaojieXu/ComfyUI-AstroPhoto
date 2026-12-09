@@ -16,10 +16,10 @@ export const SoftwarePage = defineComponent(
             if (selected.value)
                 return (
                     <div class="ap-software">
-                        <header class="ap-software-heading">
+                        <div class="ap-page-heading">
                             <BackButton onBack={() => { selected.value = undefined; }} />
                             <h2>{bundle?.name ?? 'PixInsight'}</h2>
-                        </header>
+                        </div>
                         {bundle ? (
                             h(bundle.settings)
                         ) : (
@@ -31,7 +31,7 @@ export const SoftwarePage = defineComponent(
                 );
 
             return (<>
-                <div class="ap-equipment-heading ap-settings-heading">
+                <div class="ap-page-heading">
                     <BackButton onBack={props.onBack} />
                     <h2>{t('modules.software.title')}</h2>
                 </div>
@@ -47,7 +47,7 @@ export const SoftwarePage = defineComponent(
                     <div class="ap-software-item">
                         <button
                             type="button"
-                            class="ap-software-open"
+                            class="ap-software-open ap-row"
                             onClick={() => {
                                 selected.value = 'pixinsight';
                             }}
@@ -67,7 +67,6 @@ export const SoftwarePage = defineComponent(
                         <div class="ap-software-switch">
                             <span class="ap-software-switch-label">{t('software.enabled')}</span>
                             <Switch
-                                class="ap-native-button"
                                 aria-label={t('software.enableNamed', { name: 'PixInsight' })}
                                 disabled
                             />
