@@ -16,7 +16,7 @@
   },
   "AstroPhotoFolderSource": {
     "display_name": "导入文件夹",
-    "description": "选择本地文件夹或已登记的子帧组，向下游提供文件夹路径。",
+    "description": "选择本地文件夹，预览其中包含的图像并向下游提供文件夹路径。",
     "inputs": {
       "source": {
         "name": "文件夹"
@@ -31,12 +31,13 @@
   },
   "AstroPhotoAggregate": {
     "display_name": "汇集文件",
+    "description": "复制文件并保留原文件。文件夹只取第一层，同名文件自动加后缀。",
     "inputs": {
       "files": {
-        "name": "待汇集文件"
+        "name": "待汇集 · 文件路径"
       },
       "folders": {
-        "name": "待汇集文件夹"
+        "name": "待汇集 · 文件夹路径"
       }
     },
     "outputs": {
@@ -44,8 +45,7 @@
         "name": "汇集结果 · 文件夹路径",
         "tooltip": "包含汇集文件的文件夹路径。"
       }
-    },
-    "description": "复制文件并保留原文件。文件夹只取第一层，同名文件自动加后缀。"
+    }
   },
   "AstroPhotoExtractFiles": {
     "display_name": "提取文件",
@@ -71,16 +71,14 @@
   },
   "AstroPhotoCollectResult": {
     "display_name": "结果入库",
-    "description": "将本次工作流运行的正式结果添加到素材库。",
+    "description": "将连接的文件导入素材库。",
     "inputs": {
-      "formal_result": {
-        "name": "正式结果"
-      }
-    },
-    "outputs": {
-      "0": {
-        "name": "素材 ID",
-        "tooltip": "入库后素材的标识。"
+      "source": {
+        "name": "待入库 · 文件路径",
+        "tooltip": "连接文件路径。"
+      },
+      "catalog": {
+        "name": "入库设置"
       }
     }
   },

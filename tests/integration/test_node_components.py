@@ -178,7 +178,7 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                             assert abs(image.width - 131 / factor) < 1 and abs(image.height - 75 / factor) < 1
                             if factor == 16:
                                 variants.append(image.tobytes())
-                        path = node / "preview/input/source/image.fit"
+                        path = next((node / "preview/input/source").glob("*/image.fit"))
                         assert list((node / "preview").rglob("*.fit")) == [path]
                         revisions = path.stat().st_mtime_ns
                         if mode == "none":
@@ -193,7 +193,7 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                 response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin,
                                              json={**options, "display_factor": 16, "display_stretch_mode": "none"})
                 assert response.status == 200, await response.text()
-                path = node / "preview/input/source/image.fit"
+                path = next((node / "preview/input/source").glob("*/image.fit"))
                 assert [path.stat().st_mtime_ns] != first
                 assert list((node / "preview").rglob("*.fit")) == [path]
 
@@ -220,6 +220,113 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                 async with asyncio.timeout(3):
                     while hung.exists():
                         await asyncio.sleep(0.01)
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()
+
+
+def test_folder_preview_caches_each_viewed_image_and_keeps_the_last_eight(extension, monkeypatch):
+    api = import_module(f"{extension.module.__name__}.astrophoto.api.routes")
+    boot = import_module(f"{extension.module.__name__}.astrophoto.host.bootstrap")
+    folder_node = import_module(f"{extension.module.__name__}.extension.core.nodes.folder_source").FOLDER_SOURCE
+    runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", extension.home / "data"))
+    runtime.trusted_local = True
+    runtime.previews = {folder_node.node_id: folder_node}
+    boot.initialize_storage_runtime(runtime)
+    store = runtime.storage.node_results
+    api.register_routes(extension.routes, runtime)
+    app = web.Application()
+    app.add_routes(extension.routes)
+
+    frames = extension.home / "frames"
+    frames.mkdir()
+    sources = []
+    for index in range(10):
+        source = frames / f"frame{index}.fits"
+        fits.writeto(source, np.linspace(0.1, 0.25 + index / 100, 64 * 40, dtype=np.float32).reshape(40, 64))
+        sources.append(source)
+    tab = str(uuid4())
+    node = store.root / f"tab-{tab}" / "node-1"
+    entry = node / "preview/input/source"
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            origin = {"Origin": str(client.make_url("/").origin())}
+            async with client.ws_connect(api.BASE + "/canvas/socket", headers=origin) as page:
+                await page.receive_json(timeout=3)
+                await page.send_json({"cache_snapshot": {"revision": 1, "tabs": {tab: ["1"]}}})
+                assert (await page.receive_json(timeout=3))["cache_result"]["error"] is None
+
+                async def preview(source):
+                    response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin, json={
+                        "image_path": str(source), "display_factor": 2,
+                        "cache_node": {"tab_id": tab, "node_id": "1", "node_type": folder_node.node_id}})
+                    await read_preview(response)
+                    return {path.parent.name: path.stat().st_mtime_ns for path in entry.glob("*/image.fit")}
+
+                first = await preview(sources[0])
+                assert len(first) == 1
+                assert first == await preview(sources[0]), "the same image must reuse its cached linear file"
+
+                second = await preview(sources[1])
+                assert len(second) == 2, "viewing another image adds one entry"
+                assert {key: second[key] for key in first} == first, "the previous image keeps its cache"
+                assert (entry / next(iter(first)) / "meta.json").is_file()
+
+                for source in sources[2:]:
+                    await preview(source)
+                kept = {path.parent.name for path in entry.glob("*/image.fit")}
+                assert len(kept) == 8, "one port keeps the eight most recently viewed images"
+                assert next(iter(second)) not in kept or next(iter(first)) not in kept
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()
+
+def test_extract_files_reuses_its_per_file_preview_cache(extension, monkeypatch):
+    api = import_module(f"{extension.module.__name__}.astrophoto.api.routes")
+    boot = import_module(f"{extension.module.__name__}.astrophoto.host.bootstrap")
+    extract = import_module(f"{extension.module.__name__}.extension.core.nodes.extract_files").EXTRACT_FILES
+    runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", extension.home / "data2"))
+    runtime.trusted_local = True
+    runtime.previews = {extract.node_id: extract}
+    boot.initialize_storage_runtime(runtime)
+    store = runtime.storage.node_results
+    api.register_routes(extension.routes, runtime)
+    app = web.Application()
+    app.add_routes(extension.routes)
+
+    folder = extension.home / "extract"
+    folder.mkdir()
+    first, second = folder / "one.fits", folder / "two.fits"
+    for index, path in enumerate((first, second)):
+        fits.writeto(path, np.linspace(0.1, 0.3 + index / 10, 64 * 40, dtype=np.float32).reshape(40, 64))
+    tab = str(uuid4())
+    entry = store.root / f"tab-{tab}" / "node-1" / "preview/input/folder_path"
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            origin = {"Origin": str(client.make_url("/").origin())}
+            async with client.ws_connect(api.BASE + "/canvas/socket", headers=origin) as page:
+                await page.receive_json(timeout=3)
+                await page.send_json({"cache_snapshot": {"revision": 1, "tabs": {tab: ["1"]}}})
+                assert (await page.receive_json(timeout=3))["cache_result"]["error"] is None
+
+                async def preview(source):
+                    response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin, json={
+                        "image_path": str(source), "display_factor": 2,
+                        "cache_node": {"tab_id": tab, "node_id": "1", "node_type": extract.node_id}})
+                    await read_preview(response)
+                    return {path.parent.name: path.stat().st_mtime_ns for path in entry.glob("*/image.fit")}
+
+                one = await preview(first)
+                assert len(one) == 1
+                assert one == await preview(first)
+                both = await preview(second)
+                assert len(both) == 2 and set(one) <= set(both)
 
     try:
         asyncio.run(exercise())

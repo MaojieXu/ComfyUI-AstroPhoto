@@ -100,6 +100,7 @@ def test_built_frontend_external_urls_preserve_proxy_prefix():
 
 
 def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path):
+    from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
     from extension.siril.registry import NODE_DEFINITIONS
 
     files = registry_files()
@@ -109,13 +110,9 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path)
         "extension/__init__.py",
         "extension/core/__init__.py",
         "extension/core/bundle.py",
+        "extension/core/_dependencies.py",
         "extension/core/nodes/__init__.py",
         "extension/core/nodes/registry.py",
-        "extension/core/nodes/file_source.py",
-        "extension/core/nodes/folder_source.py",
-        "extension/core/nodes/aggregate.py",
-        "extension/core/nodes/extract_files.py",
-        "extension/core/nodes/collect_result.py",
         "extension/siril/__init__.py",
         "extension/siril/_dependencies.py",
         "extension/siril/bundle.py",
@@ -135,6 +132,7 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path)
         "extension/siril/nodes/__init__.py",
     }
     expected.update(definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
+    expected.update(definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
     assert expected <= shipped
     assert {
         "astrophoto/workflow/node_definition.py",

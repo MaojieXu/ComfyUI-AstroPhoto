@@ -147,3 +147,21 @@ def test_session_cache_cleanup_propagates_internal_storage_error(tmp_path, monke
         monkeypatch.setattr(storage.cache, '_clear_owned_entries', original)
         storage.cache.session_path = None
         storage.close()
+
+
+def test_aggregate_copies_a_file_reached_twice_only_once(tmp_path):
+    folder, destination = tmp_path / "frames", tmp_path / "work"
+    folder.mkdir()
+    destination.mkdir()
+    (folder / "one.fit").write_bytes(b"one")
+    (folder / "two.fit").write_bytes(b"two")
+
+    # The folder already contains one.fit; passing it again must not copy it twice.
+    lease, mapping = aggregate([folder, folder / "one.fit"], destination)
+    try:
+        output = Path(lease.name)
+        assert sorted(path.name for path in output.iterdir()) == ["one.fit", "two.fit"]
+        assert [Path(target).name for _, target in mapping] == ["one.fit", "two.fit"]
+    finally:
+        lease.cleanup()
+

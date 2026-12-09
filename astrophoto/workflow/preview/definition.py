@@ -3,6 +3,22 @@
 from dataclasses import dataclass
 from typing import Literal
 
+INSPECTOR_ANALYSIS = frozenset({"source", "size", "channels", "bitpix", "stretch", "factor"})
+INSPECTOR_PARAMETERS = frozenset({"stretch_mode", "linked", "factor"})
+
+
+@dataclass(frozen=True, slots=True)
+class Inspector:
+    """Declare which sections the node's detail window shows."""
+
+    analysis: tuple[str, ...] = ()
+    parameters: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        unknown = (set(self.analysis) - INSPECTOR_ANALYSIS) | (set(self.parameters) - INSPECTOR_PARAMETERS)
+        if unknown:
+            raise ValueError(f"Unknown inspector section: {sorted(unknown)}")
+
 
 @dataclass(frozen=True, slots=True)
 class Preview:
@@ -14,10 +30,9 @@ class Preview:
     point: str | None = None
     output_port: str | None = None
     origin: Literal["source", "inputs", "result"] | None = None
-    selection: str | None = None
     result_key: str | None = None
     cache_input: str | None = None
-    action: Literal["copy"] | None = None
+    inspector: Inspector | None = None
 
     @classmethod
     def input(cls, port: str, *, rectangle: str | None = None, point: str | None = None):
@@ -38,9 +53,8 @@ class Preview:
     @classmethod
     def files(
         cls, origin: Literal["source", "inputs", "result"], *, port: str | None = None,
-        selection: str | None = None, result_key: str | None = None,
-        cache_input: str | None = None, action: Literal["copy"] | None = None,
+        result_key: str | None = None, cache_input: str | None = None, inspector: Inspector | None = None,
     ):
-        """Display selected files, connected input files, or a registered result."""
-        return cls("files", port, origin=origin, selection=selection,
-                   result_key=result_key, cache_input=cache_input, action=action)
+        """Display connected input files or a registered result."""
+        return cls("files", port, origin=origin, result_key=result_key,
+                   cache_input=cache_input, inspector=inspector)

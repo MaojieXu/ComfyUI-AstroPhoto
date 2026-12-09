@@ -20,6 +20,7 @@ import TooltipContent from '@comfyorg/design-system/tooltip/TooltipContent';
 import TooltipTrigger from '@comfyorg/design-system/tooltip/TooltipTrigger';
 import { TooltipProvider } from 'reka-ui';
 import { useMediaQuery } from '@vueuse/core';
+import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 import './inspector.css';
 
 export type ComparisonImages = {
@@ -39,6 +40,20 @@ const paths: Record<Mode, string> = {
 };
 const clamp = (number: number, min: number, max: number) => Math.max(min, Math.min(max, number));
 
+const MIN_SIZE = { width: 480, height: 360 };
+type Size = { width: number; height: number };
+
+function clampSize(size: Size): Size {
+    return {
+        width: Math.round(clamp(size.width, MIN_SIZE.width, window.innerWidth * 0.96)),
+        height: Math.round(clamp(size.height, MIN_SIZE.height, window.innerHeight * 0.94)),
+    };
+}
+
+function defaultSize(): Size {
+    return clampSize({ width: window.innerWidth * 0.96, height: window.innerHeight * 0.94 });
+}
+
 type Props = {
     preview?: ComparisonImages;
     singleImage?: boolean;
@@ -46,6 +61,11 @@ type Props = {
     description?: string;
     details?: { label: string; value: string }[];
     parameters?: VNodeChild;
+    tools?: VNodeChild;
+    analysis?: VNodeChild;
+    files?: { value: string; label: string }[];
+    fileValue?: string;
+    onFileChange?: (value: string) => void;
     imageEditor?: VNodeChild;
     status?: string;
     onRefresh?: () => void;
@@ -64,6 +84,11 @@ export const Inspector = defineComponent(
         const narrow = useMediaQuery('(max-width: 600px)');
         const viewPanel = ref<{ resize: (size: number) => void } | null>(null);
         let wideShare = 73;
+        const size = ref<Size>(defaultSize());
+        const resized = ref(false);
+        const resetSize = () => { resized.value = false; size.value = defaultSize(); };
+        const keepSizeInView = () => { size.value = resized.value ? clampSize(size.value) : defaultSize(); };
+        window.addEventListener('resize', keepSizeInView);
         watch(narrow, async value => {
             await nextTick();
             viewPanel.value?.resize(value ? 58 : wideShare);
@@ -103,10 +128,36 @@ export const Inspector = defineComponent(
             close.value?.focus();
         });
         onUnmounted(() => {
+            window.removeEventListener('resize', keepSizeInView);
             if (previous?.isConnected) previous.focus();
         });
+        function resizeBy(axis: 'x' | 'y' | 'both') {
+            let start: { x: number; y: number; size: Size } | undefined;
+            const move = (event: PointerEvent) => {
+                if (!start) return;
+                size.value = clampSize({
+                    width: axis === 'y' ? start.size.width : start.size.width + event.clientX - start.x,
+                    height: axis === 'x' ? start.size.height : start.size.height + event.clientY - start.y,
+                });
+            };
+            const stop = () => { start = undefined; };
+            return {
+                onPointerdown: (event: PointerEvent) => {
+                    if (event.button !== 0) return;
+                    event.preventDefault();
+                    start = { x: event.clientX, y: event.clientY, size: { ...size.value } };
+                    resized.value = true;
+                    // A programmatic pointer id has nothing to capture; the drag still tracks the pointer.
+                    try { (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); }
+                    catch { /* no active pointer */ }
+                },
+                onPointermove: move,
+                onPointerup: stop,
+                ...{ onLostpointercapture: stop },
+            };
+        }
         return () => {
-            const { preview, title, description, details, parameters, imageEditor, status, onRefresh, onReset, onClose } =
+            const { preview, title, description, details, parameters, tools, analysis, imageEditor, status, onRefresh, onReset, onClose } =
                 props;
             const canWipe = Boolean(preview?.before && preview.after && preview.aligned);
             const activeMode = props.singleImage ? 'single' : mode.value === 'wipe' && !canWipe ? 'side' : mode.value;
@@ -189,6 +240,7 @@ export const Inspector = defineComponent(
                     <dialog
                         ref={dialog}
                         class="astrophoto-ui ap-inspector"
+                        style={{ width: size.value.width + 'px', height: size.value.height + 'px' }}
                         aria-label={t('nodePreview.compare')}
                         {...{ onCancel: onClose }}
                         onKeydown={(event) => {
@@ -204,7 +256,7 @@ export const Inspector = defineComponent(
                                 <strong>{title}</strong>
                                 {description && <InfoTip text={description} />}
                             </div>
-                            <Button class="ap-native-button" variant="muted-textonly" size="icon" asChild>
+                            <Button variant="muted-textonly" size="icon" asChild>
                             <button
                                 ref={close}
                                 type="button"
@@ -217,15 +269,24 @@ export const Inspector = defineComponent(
                             </Button>
                         </header>
                         <SplitterGroup class="ap-inspector-layout" direction={narrow.value ? 'vertical' : 'horizontal'} keyboardResizeBy={3}
-                            onLayout={(sizes: number[]) => { if (!narrow.value && sizes[0] !== undefined) wideShare = sizes[0]; }}>
+                            onLayout={(sizes: number[]) => {
+                                if (!narrow.value && sizes[0] !== undefined) wideShare = sizes[0];
+                            }}>
                             <SplitterPanel ref={viewPanel} defaultSize={narrow.value ? 58 : 73} minSize={40} maxSize={80}>
                             <section id={panelId + '-view'} class="ap-inspector-view">
                                 <div class="ap-inspector-toolbar">
+                                    {props.files && props.files.length > 1 && props.onFileChange && (
+                                        <div class="ap-inspector-files">
+                                            <ComfySingleSelect id={panelId + '-files'} label={t('nodeComponents.previewFile')}
+                                                value={props.fileValue ?? ''} options={props.files} compact
+                                                onChange={value => props.onFileChange?.(value)} />
+                                        </div>
+                                    )}
                                     {!imageEditor && !props.singleImage && <div class="ap-inspector-modes">
                                         {modes.map((item) => (
                                             <Button
                                                 key={item}
-                                                class="ap-native-button" size="icon" variant={activeMode === item ? 'primary' : 'secondary'}
+                                                size="icon" variant={activeMode === item ? 'primary' : 'secondary'}
                                                 {...{ type: 'button', title: t('nodePreview.' + item), onClick: () => setMode(item) }}
                                                 aria-label={t('nodePreview.' + item)}
                                                 aria-pressed={activeMode === item}
@@ -244,18 +305,10 @@ export const Inspector = defineComponent(
                                             </Button>
                                         ))}
                                     </div>}
-                                    <div class="ap-inspector-zoom">
-                                        {onRefresh && (
-                                            <Button class="ap-native-button" variant="secondary" size={props.refreshLabel ? 'sm' : 'icon'} disabled={props.refreshDisabled}
-                                                {...{ type: 'button', title: props.refreshLabel ?? t('actions.refresh'), onClick: onRefresh }}
-                                                aria-label={props.refreshLabel ?? t('actions.refresh')}
-                                            >
-                                                <i class="icon-[lucide--refresh-cw] size-4" aria-hidden="true" />
-                                                {props.refreshLabel}
-                                            </Button>
-                                        )}
+                                    <div class="ap-inspector-actions">
+                                        {tools}
                                         {!imageEditor && !props.singleImage && activeMode === 'single' && (
-                                            <Button class="ap-native-button" variant="secondary" size="sm"
+                                            <Button variant="secondary" size="md"
                                                 {...{ type: 'button', onClick: () => setSingle(single.value === 'before' ? 'after' : 'before') }}
                                             >
                                                 {t(
@@ -265,24 +318,15 @@ export const Inspector = defineComponent(
                                                 )}
                                             </Button>
                                         )}
-                                        <Button class="ap-native-button" variant="secondary" size="icon"
-                                            {...{ type: 'button', title: t('nodePreview.zoomOut'), onClick: () => scale(0.8) }}
-                                            aria-label={t('nodePreview.zoomOut')}
-                                        >
-                                            −
-                                        </Button>
-                                        <Button class="ap-native-button" variant={native.value ? 'primary' : 'secondary'} size="sm" {...{ type: 'button', onClick: pixels }} aria-pressed={native.value}>
-                                            {native.value ? Math.round(zoom.value * 100) + '%' : '100%'}
-                                        </Button>
-                                        <Button class="ap-native-button" variant="secondary" size="icon"
-                                            {...{ type: 'button', title: t('nodePreview.zoomIn'), onClick: () => scale(1.25) }}
-                                            aria-label={t('nodePreview.zoomIn')}
-                                        >
-                                            +
-                                        </Button>
-                                        <Button class="ap-native-button" variant="secondary" size="sm" {...{ type: 'button', onClick: fit }}>
-                                            {t('nodePreview.fit')}
-                                        </Button>
+                                        {onRefresh && (
+                                            <Button variant="secondary" size="md" disabled={props.refreshDisabled}
+                                                {...{ type: 'button', title: props.refreshLabel ?? t('actions.refresh'), onClick: onRefresh }}
+                                                aria-label={props.refreshLabel ?? t('actions.refresh')}
+                                            >
+                                                <i class="icon-[lucide--refresh-cw] size-4" aria-hidden="true" />
+                                                {props.refreshLabel}
+                                            </Button>
+                                        )}
                                     </div>
                                 </div>
                                 <div
@@ -378,6 +422,27 @@ export const Inspector = defineComponent(
                                 {!canWipe && preview?.before && preview.after && (
                                     <small>{t('nodePreview.unaligned')}</small>
                                 )}
+                                <div class="ap-inspector-zoom-hud">
+                                    <Button variant="secondary" size="icon"
+                                        {...{ type: 'button', title: t('nodePreview.zoomOut'), onClick: () => scale(0.8) }}
+                                        aria-label={t('nodePreview.zoomOut')}
+                                    >
+                                        −
+                                    </Button>
+                                    <Button variant={native.value ? 'primary' : 'secondary'} size="md"
+                                        {...{ type: 'button', onClick: pixels }} aria-pressed={native.value}>
+                                        {native.value ? Math.round(zoom.value * 100) + '%' : '100%'}
+                                    </Button>
+                                    <Button variant="secondary" size="icon"
+                                        {...{ type: 'button', title: t('nodePreview.zoomIn'), onClick: () => scale(1.25) }}
+                                        aria-label={t('nodePreview.zoomIn')}
+                                    >
+                                        +
+                                    </Button>
+                                    <Button variant="secondary" size="md" {...{ type: 'button', onClick: fit }}>
+                                        {t('nodePreview.fit')}
+                                    </Button>
+                                </div>
                             </section>
                             </SplitterPanel>
                             <SplitterResizeHandle class="ap-inspector-splitter ap-inspector-splitter-x" disabled={narrow.value}
@@ -387,7 +452,7 @@ export const Inspector = defineComponent(
                                 <SplitterPanel defaultSize={50} minSize={15} maxSize={75}>
                                 <section id={panelId + '-analysis'}>
                                     <h3>{t('nodePreview.analysis')}</h3>
-                                    <p>{t('nodePreview.analysisEmpty')}</p>
+                                    {analysis ?? <p>{t('nodePreview.analysisEmpty')}</p>}
                                 </section>
                                 </SplitterPanel>
                                 <SplitterResizeHandle class="ap-inspector-splitter ap-inspector-splitter-y" aria-label={t('nodePreview.adjustHeight')} />
@@ -395,14 +460,10 @@ export const Inspector = defineComponent(
                                 <section>
                                     <div class="ap-inspector-parameters-header">
                                         <h3>
-                                            {t(
-                                                parameters
-                                                    ? 'nodePreview.parameters'
-                                                    : 'nodePreview.readonly',
-                                            )}
+                                            {t(parameters ? 'nodePreview.parameters' : 'nodePreview.status')}
                                         </h3>
                                         {onReset && (
-                                            <Button class="ap-native-button" variant="muted-textonly" size="icon-sm"
+                                            <Button variant="muted-textonly" size="icon-sm"
                                                 {...{ type: 'button', title: t('nodePreview.reset'), onClick: onReset }}
                                                 aria-label={t('nodePreview.reset')}
                                             >
@@ -432,6 +493,12 @@ export const Inspector = defineComponent(
                             </SplitterGroup>
                             </SplitterPanel>
                         </SplitterGroup>
+                        {!narrow.value && <>
+                            <div class="ap-inspector-resize ap-inspector-resize-e" {...resizeBy('x')} />
+                            <div class="ap-inspector-resize ap-inspector-resize-s" {...resizeBy('y')} />
+                            <div class="ap-inspector-resize ap-inspector-resize-se" {...resizeBy('both')}
+                                onDblclick={resetSize} />
+                        </>}
                     </dialog>
                 </Teleport>
             );
@@ -445,6 +512,11 @@ export const Inspector = defineComponent(
             'description',
             'details',
             'parameters',
+            'tools',
+            'analysis',
+            'files',
+            'fileValue',
+            'onFileChange',
             'imageEditor',
             'status',
             'onRefresh',

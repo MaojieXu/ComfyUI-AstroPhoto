@@ -202,8 +202,8 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 | 方法和路由 | 请求、结果与副作用 |
 | --- | --- |
-| `GET /node-components/widgets` | 列出已注册节点的公共控件声明。`input`、`output` 和 `both` 模式绑定图像端口及可选的框选、点选控件，`files` 模式声明文件预览来源、关联端口、缓存及可选复制动作。查询无需打开素材库。 |
-| `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。成功时返回 `image/png` 正文，尺寸和通道数位于 `X-Preview-Width`、`X-Preview-Height`、`X-Preview-Channels` 响应头。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
+| `GET /node-components/widgets` | 列出已注册节点的公共控件声明。`input`、`output` 和 `both` 模式绑定图像端口及可选的框选、点选控件，`files` 模式声明文件预览来源、关联端口、缓存，以及详情窗口声明的分析项与参数项（`inspector`，未声明时为 `null`）。运行节点使用宿主自身的执行入口。查询无需打开素材库。 |
+| `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。成功时返回 `image/png` 正文，尺寸、通道数与位深位于 `X-Preview-Width`、`X-Preview-Height`、`X-Preview-Channels`、`X-Preview-Bitpix` 响应头。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
 | `GET /previews/settings`、`PUT /previews/settings` | 读取或保存默认倍率 `default_factor`。档位为 1、2、4、8、16。 |
 
 以下路径相对于 `/astrophoto/v1`。信任边界和错误封装见[通用约定](../README.md#http-通用约定)，处理结果及资源生命周期见[Siril 领域](../../modules/siril.md)。

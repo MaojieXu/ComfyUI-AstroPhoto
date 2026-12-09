@@ -87,3 +87,54 @@ def test_render_view_rejects_unknown_region(tmp_path):
 
     with pytest.raises(StorageError):
         render_view(path, DisplayRequest(), "middle")
+
+
+def test_node_inspector_declaration_must_use_known_sections():
+    import pytest
+
+    from astrophoto.workflow.preview.definition import Inspector, Preview
+
+    with pytest.raises(ValueError, match="Unknown inspector section"):
+        Inspector(analysis=("size", "histogram"))
+    with pytest.raises(ValueError, match="Unknown inspector section"):
+        Inspector(parameters=("brightness",))
+
+    preview = Preview.files("source", port="file_path", inspector=Inspector(
+        analysis=("size", "bitpix"), parameters=("stretch_mode",)))
+    assert preview.inspector.analysis == ("size", "bitpix")
+    assert preview.inspector.parameters == ("stretch_mode",)
+
+
+def test_node_widgets_publish_the_declared_inspector():
+    from astrophoto.workflow.preview.definition import Inspector
+    from astrophoto.workflow.preview.routes import get_node_widgets
+
+    class Declaration:
+        preview = __import__("astrophoto.workflow.preview.definition", fromlist=["Preview"]).Preview.files(
+            "source", port="file_path", cache_input="source",
+            inspector=Inspector(analysis=("size", "channels"), parameters=("linked",)))
+        inputs = ()
+        outputs = (type("Port", (), {"id": "file_path"})(),)
+
+    widgets = get_node_widgets(None, None, previews={"AstroPhotoFileSource": Declaration()})["nodes"]
+    binding = widgets[0]
+    assert binding.mode == "files"
+    assert binding.cached is True
+    assert [(item.analysis, item.parameters) for item in [binding.inspector]] == [
+        (["size", "channels"], ["linked"])]
+
+
+def test_collect_node_names_the_missing_import_setting():
+    from pydantic import ValidationError
+
+    from astrophoto.host.node_import import _Settings, _settings_details, _settings_message
+
+    with pytest.raises(ValidationError) as empty_name:
+        _Settings.model_validate_json('{"catalog": {"kind": "image_result", "name": ""}}')
+    assert _settings_message(empty_name.value) == "Fill in the import settings: name"
+    assert _settings_details(empty_name.value) == {"fields": ["name"]}
+
+    with pytest.raises(ValidationError) as nothing:
+        _Settings.model_validate_json("{}")
+    assert _settings_message(nothing.value) == "Fill in the import settings: catalog (Field required)"
+    assert _settings_details(nothing.value) == {"errors": [{"loc": "catalog", "type": "missing"}]}

@@ -24,16 +24,20 @@ class NodeWidget(OutputModel):
     output_port: str | None = None
 
 
+class InspectorBinding(OutputModel):
+    analysis: list[str]
+    parameters: list[str]
+
+
 class FileNodeWidget(OutputModel):
     node_type: str
     mode: Literal["files"]
     origin: Literal["source", "inputs", "result"]
     port: str | None
     source_slot: int | None
-    selection: str | None
     result_key: str | None
     cached: bool
-    action: Literal["copy"] | None
+    inspector: InspectorBinding | None
 
 
 class NodeWidgets(OutputModel):
@@ -64,10 +68,13 @@ def get_node_widgets(_lifecycle, _call, *, previews):
             slot = None
             if preview.origin == "source":
                 slot = next(index for index, port in enumerate(declaration.outputs) if port.id == preview.port)
+            inspector = preview.inspector
             nodes.append(FileNodeWidget(
                 node_type=node_id, mode="files", origin=preview.origin, port=preview.port,
-                source_slot=slot, selection=preview.selection, result_key=preview.result_key,
-                cached=preview.cache_input is not None, action=preview.action,
+                source_slot=slot, result_key=preview.result_key,
+                cached=preview.cache_input is not None,
+                inspector=InspectorBinding(analysis=list(inspector.analysis),
+                                           parameters=list(inspector.parameters)) if inspector else None,
             ))
         else:
             nodes.append(NodeWidget(
@@ -81,6 +88,7 @@ def _png_response(preview):
     # The widget consumes the PNG body directly; dimensions travel in headers.
     return web.Response(body=preview["png"], content_type="image/png", headers={
         "Cache-Control": "no-store",
+        "X-Preview-Bitpix": str(preview["bitpix"]),
         "X-Preview-Width": str(preview["width"]),
         "X-Preview-Height": str(preview["height"]),
         "X-Preview-Channels": str(preview["channels"]),
@@ -107,7 +115,8 @@ def display_fits_preview(storage, call, *, previews=None):
     path = resolve_file(storage, body.image_path)
     info, _ = inspect_fits(path)
     png, _ = render_source(path, request)
-    return _png_response({"width": info.width, "height": info.height, "channels": info.channels, "png": png})
+    return _png_response({"width": info.width, "height": info.height, "channels": info.channels,
+                          "bitpix": info.bitpix, "png": png})
 
 
 def get_preview_settings(storage, _call):

@@ -24,6 +24,14 @@ def test_business_node_descriptions_and_output_tooltips_are_bilingual(extension)
             assert translation.get("outputs", {}).get(str(index), {}).get("tooltip"), f"{schema.node_id} output {index}: Chinese tooltip"
 
 
+def test_node_catalog_lists_every_registered_node(extension):
+    plugin = asyncio.run(extension.module.comfy_entrypoint())
+    catalog = (extension.root / "docs/modules/nodes.md").read_text(encoding="utf-8")
+    for node in asyncio.run(plugin.get_node_list()):
+        node_id = node.define_schema().node_id
+        assert f"`{node_id}`" in catalog, f"docs/modules/nodes.md is missing {node_id}"
+
+
 def test_bad_pixel_repair_routes_inputs_and_outputs(extension, monkeypatch):
     import sys
     from threading import Lock
@@ -139,7 +147,7 @@ def test_v3_registration_and_definition(extension):
     from extension.siril.command_presentation import PRESENTATION, SEQUENCE_VARIANTS
     from extension.siril.commands import COMMANDS, catalogue
 
-    from scripts.siril_locales import sync
+    from scripts.node_locales import sync
 
     assert sync(check=True)
     assert COMMANDS.keys() == PRESENTATION.keys()

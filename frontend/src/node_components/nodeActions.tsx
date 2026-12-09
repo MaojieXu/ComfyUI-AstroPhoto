@@ -1,24 +1,13 @@
 import type { ComfyApp } from '@/host/comfy';
-import { notifyHost } from '@/host/notify';
-import { runFileNode } from '@/host/runFileNode';
 import { watchLocale } from '@/host/locale';
 import en from '@/i18n/locales/en/sidebar.json';
 import zh from '@/i18n/locales/zh/sidebar.json';
 
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 
-export function mountCopyAction(host: ComfyApp, node: Node) {
+/** Label the autogrow collect ports; running the node is the host's own action. */
+export function mountCollectLabels(host: ComfyApp, node: Node) {
   let locale: 'zh' | 'en' = 'en';
-  const button = node.addWidget('button', 'Start copying', undefined, () => {
-    if (host.canvas?.read_only || host.canvas?.selectOnly) return;
-    void runFileNode(host, node).catch(error => {
-      const missing = error instanceof Error && error.message === 'SOURCE_UNAVAILABLE';
-      notifyHost('error', locale === 'zh'
-        ? (missing ? '没有可用的上游文件或文件夹，无法启动复制' : '无法启动复制')
-        : (missing ? 'No upstream file or folder is available' : 'Could not start copying'));
-    });
-  });
-  button.serialize = false;
   const labelInput = (input: { name: string; label?: string; localized_name?: string }) => {
     const match = /^(files\.file|folders\.folder)(\d+)$/.exec(input.name);
     if (!match) return;
@@ -27,7 +16,6 @@ export function mountCopyAction(host: ComfyApp, node: Node) {
     input.label = input.localized_name = label.replace('{index}', String(Number(match[2]) + 1));
   };
   const refreshLabels = () => {
-    button.name = locale === 'zh' ? '开始复制' : 'Start copying';
     for (const input of node.inputs ?? []) labelInput(input);
     node.setDirtyCanvas(true, true);
   };

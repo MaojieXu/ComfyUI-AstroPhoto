@@ -5,12 +5,13 @@ import { nodeResultKey, sourceWidget } from '@/host/runFileNode';
 import { cacheNode, workflowCache } from '@/host/workflowCache';
 import { mountWidget } from '@/host/mountWidget';
 import { trackDomWidget } from '@/host/domWidgetMounts';
-import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 import { NodePreview } from './NodePreview';
 import { Inspector } from './Inspector';
+import { ParameterControls, type ParametersState } from './previewParameters';
+import { analysisRows } from './inspectorSections';
 import { ApiError, isRecord } from '@/api/client';
 import { errorText } from '@/i18n/errorText';
-import { defaultPreviewFactor } from './settings';
+import { defaultPreviewFactor, isDisplayFactor, type DisplayFactor } from './settings';
 import { canPreviewFile, renderFitsPreview, stretchModes, type StretchMode } from './fitsPreview';
 import type { FileNodeWidget } from '../bindings';
 import { connectedFiles, outputFiles, type PreviewFile } from './inputFiles';
@@ -63,14 +64,7 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
     if (config.port) {
       const index = inputs.findIndex(input => input.name === config.port);
       if (index < 0) return [];
-      if (!config.selection) return connectedFiles(host, node, index, signal);
-      const value = node.widgets?.find(widget => widget.name === config.selection)?.value;
-      let selected: unknown;
-      try { selected = JSON.parse(String(value)); }
-      catch { return []; }
-      if (!Array.isArray(selected) || !selected.length) return [];
-      const names = new Set<unknown>(selected);
-      return (await connectedFiles(host, node, index, signal)).filter(file => names.has(file.label));
+      return connectedFiles(host, node, index, signal);
     }
     const files: PreviewFile[] = [];
     for (const [index] of inputs.entries()) {
@@ -85,7 +79,7 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
   }
 
   const View = defineComponent(() => {
-    const { locale, t } = useI18n();
+    const { t } = useI18n();
     const readMode = () => stretchModes.find(mode => mode === node.properties?.astrophoto_preview_stretch_mode)
       ?? (node.properties?.astrophoto_preview_auto_stretch === false ? 'none' : 'normal');
     const stretchMode = ref<StretchMode>(readMode());
@@ -95,6 +89,8 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
       configure?.call(this, serialized);
       stretchMode.value = readMode();
       linked.value = node.properties?.astrophoto_preview_linked !== false;
+      override.value = isDisplayFactor(node.properties?.astrophoto_preview_factor)
+        ? node.properties.astrophoto_preview_factor : undefined;
     };
     function setStretchMode(mode: StretchMode) {
       if (!node.graph || host.canvas?.read_only || host.canvas?.selectOnly) return;
@@ -108,16 +104,36 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
       linked.value = value;
       node.graph.change();
     }
+    const readonly = computed(() => Boolean(host.canvas?.read_only || host.canvas?.selectOnly));
+    const declared = config.inspector ?? { analysis: [], parameters: [] };
+    const parameters = declared.parameters;
+    // A node-level choice wins; otherwise the node follows the library default resolution.
+    const override = ref<DisplayFactor | undefined>(
+        isDisplayFactor(node.properties?.astrophoto_preview_factor) ? node.properties.astrophoto_preview_factor : undefined);
+    const factor = computed<DisplayFactor>(() => override.value ?? defaultPreviewFactor.value);
+    function setFactor(next: DisplayFactor) {
+        if (!node.graph || host.canvas?.read_only || host.canvas?.selectOnly) return;
+        (node.properties ??= {}).astrophoto_preview_factor = next;
+        override.value = next;
+        node.graph.change();
+    }
+    const state: ParametersState = {
+        stretchMode, linked, factor, setStretchMode, setLinked, setFactor,
+        get readonly() { return readonly.value; },
+    };
     const expanded = ref(false), inspector = ref(false), selected = ref('');
+    const before = ref('');
+    let beforeKey = '';
     const choices = shallowRef<PreviewFile[]>([]), image = ref(''), statusKey = ref<StatusKey>(''), statusCode = ref('');
-    const metadata = shallowRef<{ width?: number; height?: number; channels?: number }>();
+    const metadata = shallowRef<{ width?: number; height?: number; channels?: number; bitpix?: number;
+      sourceWidth?: number; sourceHeight?: number }>();
     const refresh = ref(0);
     const cache = workflowCache(host);
     let lastKey = '';
-    const zh = () => locale.value === 'zh';
     const status = computed(() => statusCode.value ? errorText(t, statusCode.value)
       : statusKey.value ? t(STATUS_KEYS[statusKey.value]) : '');
     const clearImage = () => { if (image.value) URL.revokeObjectURL(image.value); image.value = ''; };
+    const clearBefore = () => { if (before.value) URL.revokeObjectURL(before.value); before.value = ''; beforeKey = ''; };
     const inputChoices = async (signal: AbortSignal) => {
       if (!node.graph) return [];
       const files = await loadFiles(signal);
@@ -160,7 +176,7 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
     };
     host.api.addEventListener('executed', executed);
     host.api.addEventListener('executing', executing);
-    onUnmounted(() => { clearInterval(timer); host.api.removeEventListener('executed', executed); host.api.removeEventListener('executing', executing); clearImage(); });
+    onUnmounted(() => { clearInterval(timer); host.api.removeEventListener('executed', executed); host.api.removeEventListener('executing', executing); clearImage(); clearBefore(); });
     let resolvedRevision = -1;
     let renderedKey = '';
     let recoveredSource = '';
@@ -180,7 +196,7 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
         else statusKey.value = '';
       } catch { if (!controller.signal.aborted) { choices.value = []; clearImage(); statusKey.value = 'unreadable'; } }
     });
-    watch([choices, selected, () => expanded.value || inspector.value, defaultPreviewFactor, stretchMode, linked,
+    watch([choices, selected, () => expanded.value || inspector.value, factor, stretchMode, linked,
       () => config.cached ? cache?.generation.value : undefined], async ([list, value, open, factor, mode, linkChannels], _, cleanup) => {
       if (!open) return;
       const item = list.find(choice => choice.source === value);
@@ -215,23 +231,60 @@ export function mountFileNodePreview(host: ComfyApp, node: LGraphNode, config: F
         if (after) URL.revokeObjectURL(after);
       }
     });
+    watch([() => inspector.value, selected, factor, stretchMode,
+      () => config.cached ? cache?.generation.value : undefined], async ([open, value, factor, mode], _, cleanup) => {
+      if (!open || mode === 'none') return clearBefore();
+      const item = choices.value.find(choice => choice.source === value);
+      if (!item) return;
+      const comparisonKey = JSON.stringify([item.source, factor]);
+      if (beforeKey === comparisonKey) return;
+      const controller = new AbortController();
+      cleanup(() => controller.abort());
+      const scope = config.cached ? await cacheNode(host, node) : undefined;
+      try {
+        const unstretched = await renderFitsPreview(item.source, factor, linked.value, 'none', controller.signal,
+          scope ? { ...scope, node_type: config.node_type } : undefined);
+        if (controller.signal.aborted) { URL.revokeObjectURL(unstretched.after); return; }
+        clearBefore();
+        before.value = unstretched.after;
+        beforeKey = comparisonKey;
+      } catch { /* the comparison pane stays empty when the unstretched render fails */ }
+    });
     function openInspector() {
       inspector.value = true;
       if (!expanded.value) scan(true);
     }
     return () => <>
       <NodePreview expanded={expanded.value} images={image.value ? { after: image.value } : undefined}
-        stretchMode={stretchMode.value} onStretchModeChange={setStretchMode}
-        displayLinked={linked.value} onDisplayLinkedChange={metadata.value?.channels === 3 ? setLinked : undefined}
+        stretchMode={parameters.includes('stretch_mode') ? stretchMode.value : undefined}
+        onStretchModeChange={parameters.includes('stretch_mode') ? setStretchMode : undefined}
+        displayLinked={parameters.includes('linked') ? linked.value : undefined}
+        onDisplayLinkedChange={parameters.includes('linked') && metadata.value?.channels === 3 ? setLinked : undefined}
         badge={metadata.value?.width && metadata.value.height ? `${metadata.value.width} × ${metadata.value.height}` : undefined}
-        imageAlt={zh() ? '文件预览' : 'File preview'}
+        imageAlt={t('nodeComponents.filePreview')}
+        files={choices.value.map(item => ({ value: item.source, label: item.label }))}
+        fileValue={selected.value} filesId={`common-preview-${node.id}`} onFileChange={value => { selected.value = value; }}
         status={status.value || t('nodePreview.chooseFile')}
         onToggle={() => { expanded.value = !expanded.value; if (expanded.value && !scan(true)) invalidate(); }}
-        onCompare={openInspector} />
-      {expanded.value && choices.value.length > 1 && <ComfySingleSelect id={`common-preview-${node.id}`} label={zh() ? '预览文件' : 'Preview file'}
-        value={selected.value} options={choices.value.map(item => ({ value: item.source, label: item.label }))}
-        onChange={value => { selected.value = value; }} />}
-      {inspector.value && <Inspector title={node.title} singleImage preview={{ after: image.value }} status={status.value} onClose={() => { inspector.value = false; }} />}
+        onCompare={config.inspector ? openInspector : undefined} />
+      {inspector.value && config.inspector && <Inspector title={node.title}
+        preview={{ before: stretchMode.value === 'none' ? undefined : before.value || undefined, after: image.value,
+          aligned: true, width: metadata.value?.width, height: metadata.value?.height }}
+        analysis={declared.analysis.length ? <dl>{analysisRows(declared.analysis, {
+          sourceLabel: choices.value.find(item => item.source === selected.value)?.label ?? selected.value,
+          width: metadata.value?.sourceWidth, height: metadata.value?.sourceHeight,
+          channels: metadata.value?.channels, bitpix: metadata.value?.bitpix,
+          stretchMode: stretchMode.value, factor: factor.value,
+        }, t).map(row => <div class="ap-inspector-value" key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl> : undefined}
+        files={choices.value.map(item => ({ value: item.source, label: item.label }))}
+        fileValue={selected.value} onFileChange={value => { selected.value = value; }}
+        tools={parameters.length ? <ParameterControls kinds={parameters} state={state} inline
+          linkable={metadata.value?.channels === 3} /> : undefined}
+        status={status.value}
+        refreshLabel={t('actions.refresh')}
+        refreshDisabled={statusKey.value === 'reading' || statusKey.value === 'generating'}
+        onRefresh={() => { if (!scan(true)) invalidate(); }}
+        onClose={() => { inspector.value = false; }} />}
     </>;
   });
   const dispose = mountWidget(host, element, View, {});

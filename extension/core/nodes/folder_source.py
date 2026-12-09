@@ -1,8 +1,6 @@
 """Resolve a folder source into a path for downstream nodes."""
 
-from ....astrophoto.workflow.execution.inputs import resolve_folder
-from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output
-from ....astrophoto.workflow.preview.definition import Preview
+from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, resolve_folder
 
 
 def _execute(node, source):
@@ -12,11 +10,13 @@ def _execute(node, source):
 FOLDER_SOURCE = NodeDefinition(
     node_id="AstroPhotoFolderSource", category="AstroPhoto/Common Nodes",
     display_name=LocalizedText("Import Folder", "导入文件夹"),
-    description=LocalizedText("Provide the absolute path of a local folder or a registered subframe group.",
-                              "从本地文件夹或已登记子帧组取得绝对路径。"),
+    description=LocalizedText("Provide the absolute path of a local folder and preview the images it contains.",
+                              "选择本地文件夹，预览其中包含的图像并向下游提供文件夹路径。"),
     inputs=(Input("source", "ASTRO_FOLDER_SOURCE", display_name=LocalizedText("Folder", "文件夹")),),
     outputs=(Output("folder_path", "FOLDER_PATH", display_name=LocalizedText("Source · Folder path", "来源 · 文件夹路径"),
                     tooltip=LocalizedText("Path of the selected folder.", "所选文件夹的路径。")),),
-    preview=Preview.files("source", port="folder_path"),
+    preview=Preview.files("source", port="folder_path", cache_input="source",
+                          inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch"),
+                      parameters=("stretch_mode", "linked", "factor"))),
     backend=_execute, with_node_context=True,
 )

@@ -24,11 +24,12 @@ export async function requestFitsPreview(source: string, signal: AbortSignal, op
   const channels = declared('X-Preview-Channels');
   const width = declared('X-Preview-Width');
   const height = declared('X-Preview-Height');
+  const bitpix = declared('X-Preview-Bitpix');
   if (!blob.size || blob.type !== 'image/png' || ![channels, width, height].every(Number.isFinite)) {
     throw new ApiError('schema');
   }
   signal.throwIfAborted();
-  return { blob, width, height, channels };
+  return { blob, width, height, channels, bitpix: Number.isFinite(bitpix) ? bitpix : undefined };
 }
 
 export async function renderFitsPreview(source: string, factor: number, linked: boolean, mode: StretchMode, signal: AbortSignal,
@@ -42,5 +43,6 @@ export async function renderFitsPreview(source: string, factor: number, linked: 
   const height = image.height;
   image.close();
   signal.throwIfAborted();
-  return { after: URL.createObjectURL(reply.blob), width, height, channels: reply.channels };
+  return { after: URL.createObjectURL(reply.blob), width, height, channels: reply.channels, bitpix: reply.bitpix,
+    sourceWidth: reply.width, sourceHeight: reply.height };
 }

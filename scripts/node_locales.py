@@ -1,34 +1,34 @@
-"""Sync native ComfyUI Chinese node and category messages with the Siril catalogue."""
+"""Sync native ComfyUI Chinese node and category messages with the node declarations."""
 
 import argparse
 import json
 from pathlib import Path
 
+from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
 from extension.siril.command_presentation import GROUPS
-from extension.siril.registry import NODE_DEFINITIONS
+from extension.siril.registry import NODE_DEFINITIONS as SIRIL_DEFINITIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCALES = ROOT / "locales/zh"
 
 
 def localized_definitions():
-    return {definition.node_id: definition.locale for definition in NODE_DEFINITIONS}
+    """Return the Chinese node entry declared by every bundled node."""
+    return {definition.node_id: definition.locale for definition in (*CORE_DEFINITIONS, *SIRIL_DEFINITIONS)}
 
 
 def sync(check=False):
     path = LOCALES / "nodeDefs.json"
     source = json.loads(path.read_text(encoding="utf-8"))
-    nodes = localized_definitions()
-    other = {key: value for key, value in source.items() if not key.startswith("AstroPhotoSiril") and key != "AstroPhotoBadPixelMapSource"}
-    categories = {"Siril": "Siril"}
-    for category, (zh, _) in GROUPS.items():
-        segments = (segment.replace(".", "_") for segment in category.split("/"))
-        categories.update(zip(segments, zh.split("/"), strict=True))
-    expected = {**other, **nodes}
+    expected = localized_definitions()
     if check and source != expected:
         return False
     if not check:
         path.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    categories = {"Siril": "Siril"}
+    for category, (zh, _) in GROUPS.items():
+        segments = (segment.replace(".", "_") for segment in category.split("/"))
+        categories.update(zip(segments, zh.split("/"), strict=True))
     for locale in ("en", "zh"):
         categories_path = LOCALES.parent / locale / "main.json"
         main = json.loads(categories_path.read_text(encoding="utf-8"))
@@ -49,4 +49,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     if not sync(parser.parse_args().check):
-        raise SystemExit("Run python -m scripts.siril_locales to refresh the native locale resources")
+        raise SystemExit("Run python -m scripts.node_locales to refresh the native locale resources")

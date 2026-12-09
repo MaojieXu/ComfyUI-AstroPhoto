@@ -55,7 +55,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("node", choices=sorted(definition.describe()["id"] for definition in NODE_DEFINITIONS))
     args = parser.parse_args()
-    run(sys.executable, "-m", "scripts.siril_locales", "--check")
+    run(sys.executable, "-m", "scripts.node_locales", "--check")
     artifacts = ROOT / ".artifact"
     artifacts.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="node-check-", dir=artifacts) as work:

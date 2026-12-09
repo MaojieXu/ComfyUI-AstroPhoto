@@ -53,7 +53,8 @@ def display_cached(storage, source, cache, port, request: DisplayRequest):
             if error.code != "FITS_INVALID":
                 raise
             # A cached file that cannot be read must not stay pinned by its index entry.
-            forget(node, port)
+            forget(node, port, path)
             frame = input_frame(node, port, path, request.factor or 1, checkpoint)
             png, _ = render_cached(frame.path, request, checkpoint=checkpoint)
-        return {"width": frame.info.width, "height": frame.info.height, "channels": frame.info.channels, "png": png}
+        return {"width": frame.info.width, "height": frame.info.height, "channels": frame.info.channels,
+                "bitpix": frame.info.bitpix, "png": png}

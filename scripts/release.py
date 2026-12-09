@@ -71,6 +71,8 @@ def registry_files(root: Path = ROOT) -> list[str]:
 
 
 def check_registry(path: Path, version: str) -> list[str]:
+    from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         required = {"__init__.py",
@@ -88,11 +90,8 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "astrophoto/assets/fits.py", "astrophoto/assets/library/fits_routes.py",
                     "astrophoto/workflow/preview/routes.py", "astrophoto/host/bundles.py",
                     "extension/__init__.py", "extension/siril/__init__.py",
-                    "extension/core/__init__.py", "extension/core/bundle.py",
+                    "extension/core/__init__.py", "extension/core/bundle.py", "extension/core/_dependencies.py",
                     "extension/core/nodes/__init__.py", "extension/core/nodes/registry.py",
-                    "extension/core/nodes/file_source.py", "extension/core/nodes/folder_source.py",
-                    "extension/core/nodes/aggregate.py", "extension/core/nodes/extract_files.py",
-                    "extension/core/nodes/collect_result.py",
                     "astrophoto/host/scientific_node.py", "astrophoto/workflow/node_definition.py",
                     "astrophoto/workflow/preview/definition.py",
                     "extension/siril/_dependencies.py", "extension/siril/bundle.py", "extension/siril/node.py",
@@ -110,6 +109,7 @@ def check_registry(path: Path, version: str) -> list[str]:
         library_modules = ("assets/imports", "assets/direct_imports", "assets/library", "assets/catalog",
                            "assets/projects", "equipment/devices", "equipment/trains")
         required.update(f"astrophoto/{module}/routes.py" for module in library_modules)
+        required.update(definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
         if not required.issubset(names):
             raise ValueError(f"Missing Registry files: {required - set(names)}")
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:

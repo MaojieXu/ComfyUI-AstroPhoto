@@ -11,6 +11,7 @@ export function pngResponse(size: { width: number; height: number }, declared = 
       'X-Preview-Width': String(declared.width),
       'X-Preview-Height': String(declared.height),
       'X-Preview-Channels': String(channels),
+      'X-Preview-Bitpix': '-32',
     },
   });
 }

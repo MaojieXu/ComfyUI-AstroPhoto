@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..core.errors import StorageError
-from ..storage.manager import file_hash, fingerprint, source_stat
 
 if TYPE_CHECKING:
     from ..app import AstroPhotoRuntime
@@ -95,26 +94,3 @@ def publish_formal_result(storage: "AstroPhotoRuntime", *, scope: str, version: 
     return result
 
 
-def collect_formal_result(storage: "AstroPhotoRuntime", result: FormalResult, *, checkpoint) -> dict:
-    """Collect the exact file the producer supplied to the current prompt."""
-    prompt = _current_prompt()
-    publication = prompt.publications.get(result.id) if isinstance(result, FormalResult) else None
-    if publication is None or publication.result is not result or publication.storage is not storage:
-        raise StorageError("FORMAL_RESULT_UNAVAILABLE", "Connect a formal result produced in this workflow run")
-
-    def check_cancelled():
-        checkpoint()
-        if storage.closing.is_set():
-            raise StorageError("OPERATION_CANCELLED")
-
-    with storage.formal_processing:
-        check_cancelled()
-        if fingerprint(source_stat(publication.path)) != publication.revision:
-            raise StorageError("SOURCE_CHANGED")
-        provenance = dict(publication.provenance or {})
-        provenance.setdefault("output_sha256", file_hash(publication.path, checkpoint))
-        provenance.setdefault("size_bytes", source_stat(publication.path).st_size)
-        return storage.library.collect_node_result(
-            publication.path, result_id=result.id, expected_fingerprint=publication.revision,
-            checkpoint=check_cancelled, provenance=provenance,
-        )

@@ -13,7 +13,7 @@ vi.mock('../../src/host/workflowCache', () => ({
 const mountFileSource = mountFiles('AstroPhotoFileSource', { origin: 'source', source_slot: 0, cached: true }, 'IMAGE_PATH');
 const mountFolderSource = mountFiles('AstroPhotoFolderSource', { origin: 'source', source_slot: 0 }, 'FOLDER_PATH');
 const mountAggregate = mountFiles('AstroPhotoAggregate');
-const mountExtractFiles = mountFiles('AstroPhotoExtractFiles', { port: 'folder_path', selection: 'selection' });
+const mountExtractFiles = mountFiles('AstroPhotoExtractFiles', { port: 'folder_path', cached: true });
 const mountCollectResult = mountFiles('AstroPhotoCollectResult', { origin: 'result', result_key: 'astrophoto_asset_id' });
 
 function mountFiles(node_type: string, preview: Partial<FileNodeWidget> = {}, output?: string) {
@@ -21,7 +21,7 @@ function mountFiles(node_type: string, preview: Partial<FileNodeWidget> = {}, ou
     if (output) Object.assign(node, { outputs: [{ type: output }] });
     mountFileNodePreview(host, node, {
       node_type, mode: 'files', origin: 'inputs', port: null, source_slot: null,
-      selection: null, result_key: null, cached: false, action: null, ...preview,
+      result_key: null, cached: false, inspector: { analysis: ['size', 'channels'], parameters: ['stretch_mode', 'linked'] }, ...preview,
     });
   };
 }
@@ -43,7 +43,7 @@ test.each([
   ['AstroPhotoFileSource', 'C:/source.fit'],
   ['AstroPhotoFolderSource', 'C:/frames/one.fit'],
   ['AstroPhotoAggregate', 'C:/frames/one.fit'],
-  ['AstroPhotoExtractFiles', 'C:/frames/two.fit'],
+  ['AstroPhotoExtractFiles', 'C:/frames/one.fit'],
   ['AstroPhotoCollectResult', '00000000-0000-4000-8000-000000000001'],
 ])('%s previews its selected input or collected result', async (id, expected) => {
   vi.useFakeTimers();
@@ -220,7 +220,7 @@ test('a preview request failure is shown in the file widget', async () => {
   } finally { widget.onRemove(); }
 });
 
-test('the single-image viewer does not request another preview or show an empty before pane', async () => {
+test('the viewer compares the stretched result with the unstretched frame', async () => {
   vi.useFakeTimers();
   let requests = 0;
   app.api.fetchApi.mockImplementation(async (path: string) => {
@@ -234,15 +234,15 @@ test('the single-image viewer does not request another preview or show an empty 
   container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click();
   await vi.advanceTimersByTimeAsync(500);
   const dialog = document.querySelector('.ap-inspector')!;
-  expect(dialog.querySelectorAll('.ap-inspector-pane')).toHaveLength(1);
-  expect(dialog.querySelector('.ap-inspector-pane img')).not.toBeNull();
-  expect(requests).toBe(1);
+  expect(dialog.querySelectorAll('.ap-inspector-pane')).toHaveLength(2);
+  expect(dialog.querySelectorAll('.ap-inspector-pane img')).toHaveLength(2);
+  expect(requests).toBe(2);
   dialog.querySelector<HTMLButtonElement>('header button')!.click();
   container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click();
   container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click();
   await vi.advanceTimersByTimeAsync(500);
-  await vi.waitFor(() => expect(document.querySelector('.ap-inspector-pane img')).not.toBeNull());
-  expect(requests).toBe(1);
+  await vi.waitFor(() => expect(document.querySelectorAll('.ap-inspector-pane img')).toHaveLength(2));
+  expect(requests).toBe(2);
   widget.onRemove();
 });
 
@@ -290,7 +290,7 @@ test('a subgraph result cannot resolve to a root node with the same local id', a
 test('host executing event refreshes a source whose path has not changed', async () => {
   vi.useFakeTimers();
   let requests = 0;
-  app.api.fetchApi.mockImplementation(async (path: string) => {
+  app.api.fetchApi.mockImplementation(async (path: string, request?: RequestInit) => {
     if (path === filePreviewPath) { requests++; return filePreview(); }
     if (path.endsWith('/cancel') || path.includes('/node-results/')) return Response.json({});
     throw new Error(path);
@@ -302,4 +302,32 @@ test('host executing event refreshes a source whose path has not changed', async
   await vi.advanceTimersByTimeAsync(500);
   await vi.waitFor(() => expect(requests).toBe(2));
   widget.onRemove();
+});
+
+test('the detail window switches the previewed file of a folder', async () => {
+  vi.useFakeTimers();
+  const requests: Record<string, unknown>[] = [];
+  app.api.fetchApi.mockImplementation(async (path: string, request?: RequestInit) => {
+    if (path.includes('/storage/directories')) return Response.json({ path: 'C:/frames', parent: 'C:/', directories: [], files: [
+      { name: 'one.fit', path: 'C:/frames/one.fit' }, { name: 'two.fit', path: 'C:/frames/two.fit' },
+    ] });
+    if (path === filePreviewPath) { requests.push(JSON.parse(String(request?.body))); return filePreview(); }
+    if (path.endsWith('/cancel') || path.includes('/node-results/')) return Response.json({});
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const { container, widget } = mountFilePreview(true);
+  try {
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ image_path: 'C:/frames/one.fit' }));
+    container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click();
+    await vi.advanceTimersByTimeAsync(500);
+    const select = document.querySelector<HTMLElement>('.ap-inspector-files [role="combobox"]')!;
+    select.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    await vi.waitFor(() => expect([...document.querySelectorAll('[role="option"]')].some(item => item.textContent?.includes('two.fit'))).toBe(true));
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('two.fit'))!;
+    option.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+    option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ image_path: 'C:/frames/two.fit' }));
+  } finally { widget.onRemove(); }
 });

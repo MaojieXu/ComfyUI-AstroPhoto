@@ -1,0 +1,118 @@
+.astrophoto-ui.ap-import-settings {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.astrophoto-ui .ap-import-source {
+  min-width: 0;
+  color: var(--ap-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.astrophoto-ui .ap-import-source-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astrophoto-ui .ap-import-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.astrophoto-ui .ap-import-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.astrophoto-ui .ap-import-summary-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.astrophoto-ui .ap-import-summary-type {
+  color: var(--ap-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.astrophoto-ui .ap-import-summary-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.astrophoto-ui.ap-import-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  max-height: 84vh;
+}
+
+.astrophoto-ui .ap-import-dialog-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.astrophoto-ui .ap-import-dialog-body {
+  display: grid;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline: 16px;
+}
+
+.astrophoto-ui .ap-import-kinds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.astrophoto-ui .ap-import-kind {
+  justify-content: flex-start;
+  min-height: 44px;
+  height: auto;
+  padding-block: 8px;
+  text-align: start;
+  white-space: normal;
+}
+
+.astrophoto-ui .ap-import-kind-text {
+  display: grid;
+  gap: 4px;
+}
+
+.astrophoto-ui .ap-import-kind-description {
+  color: var(--ap-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.astrophoto-ui .ap-import-warning {
+  margin: 0;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.astrophoto-ui .ap-import-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+
+.astrophoto-ui .ap-import-warning { display: block; margin-block-start: 4px; color: var(--ap-warn, var(--ap-muted)); font-size: 12px; }

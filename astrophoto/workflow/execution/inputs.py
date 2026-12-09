@@ -71,8 +71,9 @@ def extract_files(storage, folder_path, selection, owner, checkpoint, progress):
             or len(set(names)) != len(names)):
         raise StorageError("INVALID_REQUEST", "Select files from the input folder")
     entries = [folder / name for name in names]
-    if any(not path.is_file() for path in entries):
-        raise StorageError("SOURCE_NOT_FOUND", "Selected file not found")
+    missing = [path.name for path in entries if not path.is_file()]
+    if missing:
+        raise StorageError("SOURCE_NOT_FOUND", "Selected file not found", details={"files": missing[:10]})
     directory, names = _publish_collection(storage, entries, owner, checkpoint, progress)
     return directory, directory / names[0] if len(names) == 1 else None
 

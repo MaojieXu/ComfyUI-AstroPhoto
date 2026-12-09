@@ -61,6 +61,15 @@ def _port_factory(type_name, direction, options):
 
 def Input(id, type_name, *, display_name=None, tooltip=None, **options):
     """Declare a native input or widget by its V3 class name or custom socket type."""
+    if isinstance(type_name, (tuple, list)):
+        types = tuple(type_name)
+
+        def build(id, **text):
+            from comfy_api.latest import io
+
+            return io.MultiType.Input(id, [io.Custom(name) for name in types], **options, **text)
+
+        return Port(id, build, display_name, tooltip, ",".join(types))
     return Port(id, _port_factory(type_name, "Input", options), display_name, tooltip, type_name)
 
 
@@ -107,7 +116,7 @@ class NodeDefinition:
             ):
                 raise ValueError(f"{self.node_id} has no file preview port {self.preview.port}")
             input_ids = {port.id for port in fields}
-            for binding in (self.preview.cache_input, self.preview.selection):
+            for binding in (self.preview.cache_input,):
                 if binding is not None and binding not in input_ids:
                     raise ValueError(f"{self.node_id} has no file preview input {binding}")
             return

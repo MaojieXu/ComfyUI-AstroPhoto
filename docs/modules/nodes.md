@@ -9,10 +9,12 @@
 | 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
 | --- | --- | --- | --- | --- | --- |
 | 导入文件 | `AstroPhotoFileSource` | 选择素材或本地文件，将路径交给下游。 | 无连线输入 | 来源文件 `IMAGE_PATH` | [file_source.py](../../extension/core/nodes/file_source.py) |
-| 导入文件夹 | `AstroPhotoFolderSource` | 选择登记的子帧组或本地文件夹，将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../extension/core/nodes/folder_source.py) |
+| 导入文件夹 | `AstroPhotoFolderSource` | 选择本地文件夹，预览其中的图像并将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../extension/core/nodes/folder_source.py) |
 | 汇集文件 | `AstroPhotoAggregate` | 将文件和所选目录第一层的文件复制到同一结果目录。 | 文件 `IMAGE_PATH`（可扩展），文件夹 `FOLDER_PATH`（可扩展） | 汇集结果文件夹 `FOLDER_PATH` | [aggregate.py](../../extension/core/nodes/aggregate.py) |
 | 提取文件 | `AstroPhotoExtractFiles` | 从目录中选择并复制所需文件。 | 来源文件夹 `FOLDER_PATH` | 提取结果文件 `IMAGE_PATH`（仅选一项时），提取结果文件夹 `FOLDER_PATH` | [extract_files.py](../../extension/core/nodes/extract_files.py) |
-| 结果入库 | `AstroPhotoCollectResult` | 将本次工作流的正式结果添加到素材库。 | 正式结果 `ASTROPHOTO_FORMAL_RESULT` | 素材 ID `STRING` | [collect_result.py](../../extension/core/nodes/collect_result.py) |
+| 结果入库 | `AstroPhotoCollectResult` | 将连接的文件按入库设置导入素材库。 | 文件路径 `IMAGE_PATH`，入库设置控件 | 无 | [collect_result.py](../../extension/core/nodes/collect_result.py) |
+
+结果入库首次打开「编辑入库设置」时，先选择主帧或图像结果，再填写对应表单。已保存设置的节点直接打开原表单，可用「返回」重新选择类型。「应用」保存设置，运行节点时提交导入任务。
 
 ## Siril
 
@@ -70,7 +72,7 @@
 
 | 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
 | --- | --- | --- | --- | --- | --- |
-| 自动拉伸 | `AstroPhotoSirilAutoStretch` | 按图像背景计算非线性拉伸，显示暗弱细节。 | 待拉伸文件 `IMAGE_PATH` | 拉伸结果文件 `IMAGE_PATH`，供结果入库连接的 `ASTROPHOTO_FORMAL_RESULT` | [autostretch.py](../../extension/siril/nodes/autostretch.py) |
+| 自动拉伸 | `AstroPhotoSirilAutoStretch` | 按图像背景计算非线性拉伸，显示暗弱细节。 | 待拉伸文件 `IMAGE_PATH` | 拉伸结果文件 `IMAGE_PATH`， `ASTROPHOTO_FORMAL_RESULT` | [autostretch.py](../../extension/siril/nodes/autostretch.py) |
 | 反双曲正弦拉伸 | `AstroPhotoSiril_asinh` | 调整单张图像的暗弱信号与亮部表现。 | 待拉伸文件 `IMAGE_PATH` | 拉伸结果文件 `IMAGE_PATH` | [asinh.py](../../extension/siril/nodes/asinh.py) |
 | 自动广义双曲拉伸 | `AstroPhotoSiril_autoghs` | 根据图像统计自动选择对称点并应用广义双曲拉伸。 | 待拉伸文件 `IMAGE_PATH` | 拉伸结果文件 `IMAGE_PATH` | [auto_ghs.py](../../extension/siril/nodes/auto_ghs.py) |
 | 广义双曲拉伸 | `AstroPhotoSiril_ght` | 对单张或一组图像执行广义双曲正向或逆向变换。 | 待拉伸文件 `IMAGE_PATH` 或文件夹 `FOLDER_PATH` | 拉伸结果文件 `IMAGE_PATH` 或文件夹 `FOLDER_PATH` | [ght.py](../../extension/siril/nodes/ght.py) |

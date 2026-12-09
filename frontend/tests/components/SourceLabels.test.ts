@@ -1,11 +1,8 @@
 import { expect, test, vi } from 'vitest';
-import { mountCopyAction } from '../../src/node_components/nodeActions';
+import { mountCollectLabels } from '../../src/node_components/nodeActions';
 import { configureResultScope } from '../../src/host/nodeResultScope';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
-import { runFileNode } from '../../src/host/runFileNode';
-
-vi.mock('../../src/host/runFileNode', () => ({ runFileNode: vi.fn().mockResolvedValue(undefined) }));
 
 test('collection input labels follow newly added inputs and language without changing their keys', async () => {
   settings.set('Comfy.Locale', 'zh');
@@ -16,29 +13,27 @@ test('collection input labels follow newly added inputs and language without cha
   const widget = { onRemove: vi.fn(), serialize: true };
   const scope: { name: string; value: string; hidden?: boolean; serialize?: boolean; serializeValue?: () => Promise<string> } =
     { name: 'astrophoto_result_scope', value: '' };
-  let start: (() => void) | undefined;
   const node = {
     id: 9, comfyClass: 'AstroPhotoAggregate', inputs: [first], widgets: [scope], graph: null,
-    addWidget: (_type: string, name: string, _value: unknown, callback: () => void) => { start = callback; return { name, callback }; },
+    addWidget: (_type: string, name: string) => ({ name }),
     setDirtyCanvas: vi.fn(), addDOMWidget: (_name: string, _type: string, element: HTMLElement) => {
       document.body.append(element);
       return Object.assign(widget, { node, element, name: _name });
     },
   };
   configureResultScope(node as never);
-  mountCopyAction(host, node as never);
+  mountCollectLabels(host, node as never);
   expect(await scope.serializeValue?.()).toBe('');
   expect(scope.hidden).toBe(true);
-  expect(first).toEqual({ name: 'files.file0', label: '文件 1 · 路径', localized_name: '文件 1 · 路径' });
-  start?.();
-  expect(runFileNode).toHaveBeenCalledWith(host, node);
+  expect(first).toEqual({ name: 'files.file0', label: '待汇集 1 · 文件路径', localized_name: '待汇集 1 · 文件路径' });
+  expect(node.widgets.map(item => item.name)).toEqual(['astrophoto_result_scope']);
   const second = { name: 'folders.folder0', label: '', localized_name: '' };
   node.inputs.push(second);
   (node as typeof node & { onInputAdded: (input: typeof second) => void }).onInputAdded(second);
-  expect(second).toEqual({ name: 'folders.folder0', label: '文件夹 1 · 路径', localized_name: '文件夹 1 · 路径' });
+  expect(second).toEqual({ name: 'folders.folder0', label: '待汇集 1 · 文件夹路径', localized_name: '待汇集 1 · 文件夹路径' });
   settings.set('Comfy.Locale', 'en');
   app.ui.settings.dispatchEvent(new Event('Comfy.Locale.change'));
-  expect(node.inputs.map(input => input.label)).toEqual(['File 1 · Path', 'Folder 1 · Path']);
+  expect(node.inputs.map(input => input.label)).toEqual(['To collect 1 · File path', 'To collect 1 · Folder path']);
   (node as typeof node & { onRemoved: () => void }).onRemoved();
   settings.delete('Comfy.Locale');
 });

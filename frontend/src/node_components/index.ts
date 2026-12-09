@@ -1,7 +1,7 @@
 import type { ComfyApp } from '@/host/comfy';
 import { nodeBindings } from './bindings';
 import { registerFileWidgets } from './fileWidgets';
-import { mountCopyAction } from './nodeActions';
+import { mountCollectLabels } from './nodeActions';
 import { mountFileNodePreview } from './preview/FileNodePreview';
 import { mountNodeWidgets } from './preview/mountNodeWidgets';
 
@@ -55,7 +55,7 @@ export function registerNodeComponents(host: ComfyApp) {
         if (!config || (owner && node.graph !== owner)) return;
         try {
           if (config.mode === 'files') {
-            if (config.action === 'copy') mountCopyAction(host, node);
+            mountCollectLabels(host, node);
             mountFileNodePreview(host, node, config);
           } else {
             mountNodeWidgets(host, node, config);

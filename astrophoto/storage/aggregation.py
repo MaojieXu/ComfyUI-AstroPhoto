@@ -12,17 +12,23 @@ logger = logging.getLogger(__name__)
 
 
 def collect_files(entries, checkpoint=lambda: None):
-    """Expand directories one level only, preserving input and filename order."""
+    """Expand directories one level only, keeping input order and dropping repeats."""
     files = []
+    seen = set()
     for value in entries:
         checkpoint()
         path = checked_path(value)
-        if path.is_dir():
-            files.extend(sorted((child for child in path.iterdir() if child.is_file()),
-                                key=lambda child: (child.name.casefold(), child.name)))
-        else:
-            source_stat(path)
-            files.append(path)
+        candidates = (sorted((child for child in path.iterdir() if child.is_file()),
+                             key=lambda child: (child.name.casefold(), child.name))
+                      if path.is_dir() else [path])
+        for candidate in candidates:
+            if not path.is_dir():
+                source_stat(candidate)
+            key = candidate.resolve()
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append(candidate)
     if not files:
         raise StorageError("SOURCE_NOT_FOUND", "No input files")
     return files

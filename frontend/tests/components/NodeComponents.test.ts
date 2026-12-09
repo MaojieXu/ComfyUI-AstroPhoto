@@ -42,7 +42,7 @@ function bindingFixture() {
 function fileBindingResponse() {
   return Response.json({ nodes: [{
     node_type: 'AstroPhotoFileSource', mode: 'files', origin: 'source', port: 'file_path',
-    source_slot: 0, selection: null, result_key: null, cached: true, action: null,
+    source_slot: 0, selection: null, result_key: null, cached: true, inspector: { analysis: ['size', 'channels'], parameters: ['stretch_mode', 'linked'] },
   }] });
 }
 

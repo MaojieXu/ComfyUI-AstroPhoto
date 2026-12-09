@@ -1,28 +1,26 @@
-"""Collect a formal workflow result in the asset library."""
+"""Collect a connected file in the asset library."""
 
-from comfy_api.latest import io
-
-from ....astrophoto.workflow.results import collect_formal_result
-from ....astrophoto.workflow.node_definition import Input, LocalizedText, NodeDefinition, Output
-from ....astrophoto.workflow.preview.definition import Preview
+from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Preview, import_source
 
 
-def _execute(node, formal_result):
-    from comfy.model_management import throw_exception_if_processing_interrupted
+def _execute(node, source, catalog):
+    from comfy_api.latest import io
 
-    asset = collect_formal_result(node.storage(), formal_result, checkpoint=throw_exception_if_processing_interrupted)
-    return io.NodeOutput(asset["id"], ui={"astrophoto_asset_id": [asset["id"]]})
+    operation = import_source(node.storage(), source, catalog)
+    return io.NodeOutput(ui={"astrophoto_import_task": [operation]})
 
 
 COLLECT_RESULT = NodeDefinition(
     node_id="AstroPhotoCollectResult", category="AstroPhoto/Common Nodes",
     display_name=LocalizedText("Collect Result", "结果入库"),
-    description=LocalizedText("Add the formal result of this workflow run to the asset library.",
-                              "将这次工作流的正式结果加入素材库。"),
-    inputs=(Input("formal_result", "ASTROPHOTO_FORMAL_RESULT",
-                  display_name=LocalizedText("Formal result", "正式结果")),),
-    outputs=(Output("asset_id", "String", display_name=LocalizedText("Asset ID", "素材 ID"),
-                    tooltip=LocalizedText("Identifier of the collected library asset.", "入库素材的标识。")),),
-    preview=Preview.files("result", result_key="astrophoto_asset_id"),
+    description=LocalizedText("Import the connected file into the asset library.",
+                              "将连接的文件导入素材库。"),
+    inputs=(Input("source", "IMAGE_PATH",
+                  display_name=LocalizedText("To import · File path", "待入库 · 文件路径"),
+                  tooltip=LocalizedText("Connect a file path.", "连接文件路径。")),
+            Input("catalog", "ASTRO_IMPORT_CATALOG", display_name=LocalizedText("Import settings", "入库设置"))),
+    preview=Preview.files("inputs", port="source",
+                          inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch", "factor"),
+                      parameters=("stretch_mode", "linked"))),
     backend=_execute, with_node_context=True, not_idempotent=True, is_output_node=True,
 )
