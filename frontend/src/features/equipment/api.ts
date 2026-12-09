@@ -1,4 +1,4 @@
-import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
+import { ApiError, isRecord, requestJson, requestParsedJson } from '../../api/client';
 
 export const kinds = ['camera', 'primary_optics', 'optical_accessory', 'filter', 'other'] as const;
 export type Kind = typeof kinds[number];
@@ -70,12 +70,14 @@ function page<T>(value: unknown, parse: (entry: unknown) => T): Page<T> {
 const devicePath = (key: string) => `${base}/equipment/${encodeURIComponent(key)}`;
 const trainPath = (key: string) => `${base}/optical-trains/${encodeURIComponent(key)}`;
 export async function fetchEquipmentList(options: Options, signal: AbortSignal) {
-  return page(await getJson(`${base}/equipment?${query(options)}`, signal), assertDevice);
+  return requestParsedJson(`${base}/equipment?${query(options)}`, 'GET', value => page(value, assertDevice), { signal });
 }
 export async function fetchEquipment(key: string, signal: AbortSignal): Promise<DeviceDetail> {
-  const result = assertDevice(await getJson(devicePath(key), signal));
-  if (result.usage_summary === undefined || result.id !== key) throw new ApiError('schema');
-  return result as DeviceDetail;
+  return requestParsedJson(devicePath(key), 'GET', value => {
+    const result = assertDevice(value);
+    if (result.usage_summary === undefined || result.id !== key) throw new ApiError('schema');
+    return result as DeviceDetail;
+  }, { signal });
 }
 function changedFields<T extends DeviceInput | Draft>(input: T, original: T): Partial<T> {
   const patch: Partial<T> = {};
@@ -93,41 +95,44 @@ function changedFields<T extends DeviceInput | Draft>(input: T, original: T): Pa
 export async function saveEquipment(kind: Kind, input: DeviceInput, device: Device | null, signal: AbortSignal) {
   const patch = device ? changedFields(input, device) : input;
   if (device && Object.keys(patch).length === 0) return device;
-  return assertDevice(await requestJson(device ? devicePath(device.id) : `${base}/equipment`, device ? 'PATCH' : 'POST',
-    device ? patch : { ...input, equipment_type: kind }, signal));
+  return requestParsedJson(device ? devicePath(device.id) : `${base}/equipment`, device ? 'PATCH' : 'POST',
+    assertDevice, { body: device ? patch : { ...input, equipment_type: kind }, signal });
 }
 export async function setEquipmentArchived(device: Device, signal: AbortSignal) {
-  return assertDevice(await requestJson(devicePath(device.id) + (device.archived_at_utc ? '/restore' : '/archive'),
-    'POST', {}, signal));
+  return requestParsedJson(devicePath(device.id) + (device.archived_at_utc ? '/restore' : '/archive'),
+    'POST', assertDevice, { body: {}, signal });
 }
 export type DeletionImpact = { token: string; references: Record<string, { name?: string }[]> };
 export async function equipmentDeletionImpact(path: string, signal?: AbortSignal): Promise<DeletionImpact> {
-  const value = await getJson(path + '/deletion-impact', signal);
-  if (!isRecord(value) || typeof value.token !== 'string' || !isRecord(value.references) ||
-    !Object.values(value.references).every(Array.isArray)) throw new ApiError('schema');
-  return value as DeletionImpact;
+  return requestParsedJson(path + '/deletion-impact', 'GET', value => {
+    if (!isRecord(value) || typeof value.token !== 'string' || !isRecord(value.references) ||
+      !Object.values(value.references).every(Array.isArray)) throw new ApiError('schema');
+    return value as DeletionImpact;
+  }, { signal });
 }
 export async function deleteEquipment(device: Device, signal: AbortSignal, token: string) {
   await requestJson(devicePath(device.id), 'DELETE', { token }, signal);
 }
 export async function fetchOpticalTrains(options: Options, signal: AbortSignal) {
-  return page(await getJson(`${base}/optical-trains?${query(options)}`, signal), train);
+  return requestParsedJson(`${base}/optical-trains?${query(options)}`, 'GET', value => page(value, train), { signal });
 }
-export async function fetchTrain(key: string, signal: AbortSignal) { return train(await getJson(trainPath(key), signal)); }
+export async function fetchTrain(key: string, signal: AbortSignal) {
+  return requestParsedJson(trainPath(key), 'GET', train, { signal });
+}
 export async function deleteTrain(current: Train, signal: AbortSignal, token: string) {
   await requestJson(trainPath(current.id), 'DELETE', { token }, signal);
 }
 export async function createTrain(draft: Draft, signal: AbortSignal) {
-  return train(await requestJson(`${base}/optical-trains`, 'POST', draft, signal));
+  return requestParsedJson(`${base}/optical-trains`, 'POST', train, { body: draft, signal });
 }
 export async function saveTrainDraft(key: string, draft: Draft, original: Draft, signal: AbortSignal) {
   const patch = changedFields(draft, original);
   if (Object.keys(patch).length === 0) return;
-  return train(await requestJson(trainPath(key), 'PATCH', patch, signal));
+  return requestParsedJson(trainPath(key), 'PATCH', train, { body: patch, signal });
 }
 export async function setTrainArchived(current: Train, signal: AbortSignal) {
-  return train(await requestJson(trainPath(current.id) + (current.status === 'archived' ? '/restore' : '/archive'), 'POST',
-    {}, signal));
+  return requestParsedJson(trainPath(current.id) + (current.status === 'archived' ? '/restore' : '/archive'), 'POST',
+    train, { body: {}, signal });
 }
 export async function fetchSelectable(signal: AbortSignal) {
   const result: Device[] = [];

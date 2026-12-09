@@ -49,8 +49,12 @@ function fileBindingResponse() {
 describe('shared node components', () => {
   it('retries a failed declaration for the existing node on reconnect and only mounts once', async () => {
     const { connection, node, create } = bindingFixture();
-    const fetchApi = app.api.fetchApi.mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(fileBindingResponse());
+    let attempts = 0;
+    const fetchApi = app.api.fetchApi.mockImplementation(async (path: string) => {
+      if (path === '/astrophoto/v1/diagnostics/frontend-errors') return new Response(null, { status: 202 });
+      if (++attempts === 1) throw new Error('offline');
+      return fileBindingResponse();
+    });
     try {
       await create();
       node.graph = {};
@@ -59,7 +63,7 @@ describe('shared node components', () => {
       connection.dispatchEvent(new Event('reconnected'));
       await vi.waitFor(() => expect(node.addDOMWidget).toHaveBeenCalledTimes(1));
       await create();
-      expect(fetchApi).toHaveBeenCalledTimes(2);
+      expect(attempts).toBe(2);
       expect(node.addDOMWidget).toHaveBeenCalledTimes(1);
     } finally {
       node.addDOMWidget.mock.results[0]?.value.onRemove();

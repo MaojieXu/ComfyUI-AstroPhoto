@@ -135,5 +135,5 @@ def compact_tasks(runtime, *, now=None, dry_run=False):
         raise
     if not dry_run:
         runlog.record("history.compact", "finished", outcome="succeeded", source="host.storage",
-                      stage="history", count=counts["compacted"])
+                      stage="history", attrs={"compacted_count": int(counts["compacted"])})
     return counts

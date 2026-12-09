@@ -1,7 +1,8 @@
 import { createApp, defineComponent, h } from 'vue';
+import { reportComponentErrors } from '../../../api/failureReporting';
 import type { FrontendBundle } from '../../../bundles/types';
 import { app } from '../../../host/comfy';
-import { createFrontendI18n } from '../../../i18n';
+import { createFrontendI18n, normalizeLocale } from '../../../i18n';
 import { watchLocale } from '../../../host/locale';
 import { openDiagnostics } from '../../diagnostics/open';
 import { NodeErrorDialog } from './NodeErrorDialog';
@@ -13,6 +14,7 @@ export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly Fr
   const trigger = document.activeElement;
   let closeDialog = () => {};
   const i18n = createFrontendI18n(bundles);
+  i18n.global.locale.value = normalizeLocale(app.extensionManager.setting.get('Comfy.Locale') || navigator.language);
   let stopLocale: (() => void) | undefined;
   const content = createApp(NodeErrorDialog, {
     error,
@@ -20,9 +22,16 @@ export function openNodeErrorDialog(error: NodeErrorRecord, bundles: readonly Fr
     onExport: () => {
       closeDialog();
       const range = diagnosticsWindow(error.timestamp);
-      openDiagnostics({ since: range.since, until: range.until });
+      openDiagnostics({
+        selector: error.promptId
+          ? { kind: 'prompt_id', id: error.promptId, node_id: error.executionNodeId || undefined }
+          : undefined,
+        since: range.since,
+        until: range.until,
+      });
     },
   });
+  reportComponentErrors(content, 'nodes');
   content.use(i18n);
   const dialog = app.extensionManager.dialog.showExtensionDialog({
     key: 'extension-astrophoto.node-error.' + crypto.randomUUID(),

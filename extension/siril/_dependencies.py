@@ -12,6 +12,7 @@ if __package__ == "extension.siril":
     from astrophoto.assets import fits
     from astrophoto.assets.library import locations
     from astrophoto.core import config, errors
+    from astrophoto.core.errors import FailureEvidence
     from astrophoto.host.bundles import StorageHooks
     from astrophoto.host.integration import ExtensionLifecycle
     from astrophoto.storage import config as storage_config
@@ -24,6 +25,7 @@ else:
     from ...astrophoto.assets import fits
     from ...astrophoto.assets.library import locations
     from ...astrophoto.core import config, errors
+    from ...astrophoto.core.errors import FailureEvidence
     from ...astrophoto.host.bundles import StorageHooks
     from ...astrophoto.host.integration import ExtensionLifecycle
     from ...astrophoto.storage import config as storage_config
@@ -32,7 +34,7 @@ else:
     from ...astrophoto.workflow.preview.stretch import DisplayStretch, render_preview_png
 
 __all__ = [
-    "DisplayStretch", "ExtensionLifecycle", "Input", "LocalizedText", "NodeDefinition", "Output", "StorageHooks",
+    "DisplayStretch", "FailureEvidence", "ExtensionLifecycle", "Input", "LocalizedText", "NodeDefinition", "Output", "StorageHooks",
     "config", "contract", "errors", "fits", "locations", "manager", "paths", "render_preview_png",
     "runlog", "storage_config",
 ]

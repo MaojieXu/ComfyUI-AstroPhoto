@@ -46,7 +46,7 @@ describe('collect node import settings', () => {
     expect(element.textContent).toContain('Subframe Group');
   });
 
-  it('opens the import form with every catalog type', async () => {
+  it('offers only Master Frame and Image Result when choosing an import type', async () => {
     const { create } = settingsWidget();
     const { widget } = create();
     const element = widget.element;
@@ -54,11 +54,11 @@ describe('collect node import settings', () => {
     const button = [...element.querySelectorAll('button')]
       .find(item => item.textContent?.includes('Edit import settings'));
     button!.click();
-    await vi.waitFor(() => expect(document.querySelector('.ap-import-dialog')).not.toBeNull());
-    const dialog = document.querySelector('.ap-import-dialog')!.textContent ?? '';
-    for (const label of ['Subframe Group', 'Video', 'Master Frame', 'Image Result', 'Apply']) {
-      expect(dialog).toContain(label);
-    }
+    await vi.waitFor(() => {
+      const labels = [...document.querySelectorAll('.ap-import-dialog button.ap-import-kind .ap-import-kind-text > span')]
+        .map(label => label.textContent?.trim());
+      expect(labels).toEqual(['Master Frame', 'Image Result']);
+    });
     expect(JSON.parse(String(widget.value)).catalog.kind).toBe('image_result');
   });
 });

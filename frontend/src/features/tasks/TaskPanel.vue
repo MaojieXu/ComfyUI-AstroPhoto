@@ -194,7 +194,10 @@ async function cancel(task: PanelTask) {
 }
 function diagnostics(task: PanelTask) {
   const id = task.job?.operation_id;
-  void import('../diagnostics/open').then(module => module.openDiagnostics(id ? { operationId: id } : {}));
+  if (!id) return;
+  void import('../diagnostics/open').then(module => module.openDiagnostics({
+    selector: { kind: 'operation_id', id },
+  }));
 }
 function openSettings() {
   emit('settings');

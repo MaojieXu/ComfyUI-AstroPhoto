@@ -3,6 +3,10 @@
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
+from aiohttp import web
+
+RUNTIME_VERIFIED = web.RequestKey("astrophoto_runtime_verified", bool)
+
 
 def loopback(address):
     if address == "localhost":
@@ -70,12 +74,24 @@ def authorize_library(request, runtime):
     return request.headers.get("Sec-Fetch-Site") == "same-origin" and request.headers.get("X-AstroPhoto-Local") == "1"
 
 
+def authorize_diagnostics_read(request, runtime):
+    """Diagnostic reads accept a same-origin browser or the verified built-in MCP."""
+    return authorize_storage_open(request, runtime) or bool(request.get(RUNTIME_VERIFIED))
+
+
+def authorize_diagnostics_write(request, runtime):
+    """Diagnostic export and browser reports come only from the same-origin UI."""
+    return authorize_storage_open(request, runtime)
+
+
 # Direct uploads share the library trust boundary. Their additional caller
 # restriction is checked after decoding the request envelope.
 REQUEST_POLICIES = {
     "public": (lambda _request, _runtime: True, "UNAUTHORIZED_STORAGE_OPERATION"),
     "storage": (authorize_storage_operation, "UNAUTHORIZED_STORAGE_OPERATION"),
     "storage_open": (authorize_storage_open, "UNAUTHORIZED_STORAGE_OPERATION"),
+    "diagnostics_read": (authorize_diagnostics_read, "UNAUTHORIZED_STORAGE_OPERATION"),
+    "diagnostics_write": (authorize_diagnostics_write, "UNAUTHORIZED_STORAGE_OPERATION"),
     "equipment": (authorize_equipment_request, "UNAUTHORIZED_EQUIPMENT_OPERATION"),
     "library": (authorize_library, "UNAUTHORIZED_LIBRARY_OPERATION"),
     "direct": (authorize_library, "UNAUTHORIZED_LIBRARY_OPERATION"),

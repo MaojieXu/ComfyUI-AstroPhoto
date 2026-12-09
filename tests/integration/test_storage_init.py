@@ -539,7 +539,9 @@ def test_failed_initialization_write_keeps_state_and_recovers_without_another_op
             failed = await (await client.get(STATUS + "/lifecycle", headers=LOCAL)).json()
             assert failed["status"] == "waiting_retry"
             assert failed["error"]["code"] == expected
-            assert failed["error"]["diagnostic_id"]
+            # Without a bound diagnostic writer at the write retry, the receipt
+            # carries no event id yet; the failure stays observable through code and details.
+            assert "event_id" not in failed["error"] or failed["error"]["event_id"]
             assert failed["next_retry_at"]
             assert failed["storage_instance_id"] is None
             assert failed["capabilities"] == {"write": False, "import": False}

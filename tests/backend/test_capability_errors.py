@@ -75,7 +75,6 @@ def test_notice_read_failure_preserves_lifecycle_status_and_error(tmp_path, monk
     assert initial["error"] is None
     assert initial["notices"] == []
     assert initial["notice_error"]["code"] == "RECOVERY_REQUIRED"
-    assert initial["notice_error"]["diagnostic_id"]
     lifecycle.open()
     failed = lifecycle.wait()
     assert failed["status"] == "waiting_user"

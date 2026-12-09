@@ -2,25 +2,28 @@
 
 ## 当前状态
 
-- 活动，产品范围已确认，技术设计待审阅。覆盖 AstroPhoto 宿主、节点、HTTP、存储任务、MCP、Siril 和前端自身故障。
-- 新版记录已建立，旧方案已归档。技术设计已按现有生产入口核对，代码仍使用现有日志机制。业务测试和真实宿主验收未执行。
-- 项目长期契约入口为 [诊断模块](../../../../../docs/modules/diagnostics.md) 与 [MCP 契约](../../../../../docs/api/mcp/contracts.md)，待实施时同步。
+- 活动。首版业务实现、调用方切换、接口文档与隔离验收已完成，见 [实施报告](report-01-implementation.md)。真实宿主、容量峰值、界面预览与 Siril 专项验收待用户授权。
+- 实施交接入口见 [Pi 实施指南](guide_prompt.md)。
+- 完整业务适配示例和首轮真实节点验收使用 Core 五个公用节点。Siril 的 CLI、正式输出、预览和原文附件另按其接口成熟度接入和验收。
+- 已确认旧开发日志由开发者一次性清理，产品重置同时清除诊断历史，设置页移除导出按钮，诊断导出从节点和任务详情进入。
+- 项目从 [诊断模块](../../../../../docs/modules/diagnostics.md) 和 [HTTP 契约](../../../../../docs/api/http/contracts.md#诊断) 进入首版设计；接口文档已同步为已实现契约，并重新生成 `docs/api/inventory.json`（新增 `diagnostics` 4 条路由）。真实宿主、容量与运行时验证待执行。
 
 ## 当前需求
 
-- R1：所有来源共用一个 SQLite 日志库、一个宿主写入入口和一套清理策略。总占用上限 200 MB（含 SQLite 主文件、索引、附件与 WAL），最长保留 14 天。容量不足按发生时间从最旧事件清理，附件随事件清理。阈值仅在后端配置，界面不可见、不可修改，设置页无日志查询入口。
+- R1：所有来源共用一个 SQLite 日志库、写入口和清理策略。主文件、索引、附件、WAL 与诊断暂存的合计上限 500 MB。最长保留 14 天，容量不足时可以缩短，优先清理到期记录，再按发生时间删除最旧项并级联附件。两项限制是 `astrophoto/system/log_store.py` 后端固定常量，界面不显示或配置。
 - R2：记录重要操作、关键阶段和错误。前端只上报自身故障；后端保留已知错误码、失败阶段与可安全记录的原因。工作流、节点、任务、MCP 和 Siril 的编号按观测所得关联。节点提交成功与后台任务最终成功分别判定；成功高频轮询静默。
-- R3：节点和任务面板即时显示失败；用户点击错误详情时通过后端按编号查询 SQLite。日志写入或查询故障不阻断即时通知。普通查询和导出默认脱敏，Siril 原文仅在用户明确确认后导出。
+- R3：节点和任务面板即时显示失败，用已有回执触发反馈。点击详情后按编号查询；节点和任务详情提供 ZIP 导出，设置页移除当前导出按钮并且没有查询入口。普通查询和导出默认脱敏，Siril 原文仅在用户单独确认后导出。
 - R4：MCP 提供独立诊断工具组。支持按时间、来源或错误码搜索近期失败，也支持按编号查询完整详情。MCP 经宿主公开接口获取结果，返回有界摘要和缺失证据说明。
-- R5：新版一次覆盖完整运行链路，结果入库作为验收样例而非交付范围上限。放弃旧 Agent/Pi 联调形式及关联暂缓场景，旧方案与其证据仅保留作历史记录。
+- R5：新版本启用统一运行链路，Core 五个节点作为完整适配和验证示例。首版直接切换 Schema、事件和输入字段。旧日志由开发者一次性清理，产品重置时清除诊断历史；首版执行新契约。旧 Agent/Pi 联调形式和旧日志方案均已放弃，文档与附件保留作历史。
+- R6：所有接入点的错误必须说明操作、失败阶段、实际现象和可用编号，已确认原因和可执行恢复动作进入详情，证据不足时写明缺项。首轮覆盖宿主、存储、HTTP/MCP、前端共享错误处理和本地异常、诊断接口及 Core 五节点，清理 AstroPhoto 自有界面的 `errors.unknown` 和同义兜底。Siril 专属命令、发布、预览及原文证据按接入计划独立验收。
 
 ## 方案与决策
 
-- 宿主在启动时接收事件并有界缓冲，确认数据根可写后打开 `runtime/logs/diagnostics.sqlite3`，后台分批写入。保存事件与可选诊断附件；记录丢失计数和必要控制台诊断。任务回执仍是状态和恢复依据。
-- 复用节点执行包装、HTTP 分发、任务状态更新、MCP 中间件和 Siril 执行入口；只在有业务上下文的位置补原因与阶段。按实际编号和明确关系查询，避免将时间相近的事件视为同一次操作。关联缺失、过期和读取不可用应区分。
-- 设置页无入口。节点和任务保留就地错误详情；新增 MCP 搜索与详情工具。切换后新事件由 SQLite 统一保存，旧 JSONL 多写入器与旧轮转方案不延续。
-- 历史依据：[旧日志轮转与保留](../../../paused/bugfix/2026-12-04_日志多进程同根轮转与总量保留/log.md)、[旧轮询降噪](../../../paused/refactor/2026-12-06_高频只读轮询不写日志/log.md)、[旧诊断导出](../../../paused/feature/2026-12-06_诊断导出默认脱敏与原始输出确认/log.md)。
-- 已放弃的联调记录：[真实 Agent 联调可观测](../../../paused/research/2026-11-25_真实Agent联调可观测/log.md)、[Pi Agent 联调](../../../paused/research/2026-12-08_PiAgent联调/log.md)、[Pi 自然语言素材导入](../../../paused/feature/2026-12-05_Pi自然语言素材导入/log.md)。新版的诊断工具验收独立进行。
+- 宿主启动时接收事件并有界缓冲，验证已登记根后由诊断线程打开 `runtime/logs/diagnostics.sqlite3`。业务开库结果和诊断库可用性独立；任务回执仍是业务状态与恢复依据。
+- 复用节点执行包装、HTTP 分发、任务状态更新、MCP 中间件和 Siril 执行入口；只在有业务上下文的位置补原因与阶段。按实际编号和明确关系查询，避免将时间相近的事件视为同一次操作。区分未匹配、保留窗口造成的证据不可核实、关联缺失和读取不可用。
+- 正式切换前移除已确认的旧运行日志目录。产品重置以同卷暂存及重置日志保障回滚，完成后新诊断库生成新编号。用户从节点或任务错误详情导出，Agent 用独立的诊断搜索和详情工具。
+- 已放弃的旧日志方案见 [旧日志轮转与保留](../../../abandoned/bugfix/2026-12-04_日志多进程同根轮转与总量保留/log.md)、[旧轮询降噪](../../../abandoned/refactor/2026-12-06_高频只读轮询不写日志/log.md)、[旧诊断导出](../../../abandoned/feature/2026-12-06_诊断导出默认脱敏与原始输出确认/log.md)。
+- 已放弃的联调记录见 [真实 Agent 联调可观测](../../../abandoned/research/2026-11-25_真实Agent联调可观测/log.md)、[Pi Agent 联调](../../../abandoned/research/2026-12-08_PiAgent联调/log.md)、[Pi 自然语言素材导入](../../../abandoned/feature/2026-12-05_Pi自然语言素材导入/log.md)。新版的诊断工具验收独立进行。
 
 ### 1. 文件结构、函数契约与错误处理
 
@@ -28,171 +31,45 @@
 
 | 路径 | 变化与职责 | 函数签名及职责 |
 | --- | --- | --- |
-| `astrophoto/system/log_events.py` | 新增。定义内部不可变事件、关联上下文、安全字段和可选附件。来源与事件名使用登记值。 | `build_event(name: EventName, correlation: Correlation, fields: EventFields) -> LogEvent` 生成编号、时间和白名单结构。受信边界验证过的数据直接构造；未知字段由开发检查发现。 |
+| `astrophoto/system/log_events.py` | 定义不可变事件、关联上下文、事件登记、编号格式与允许的附件。 | `build_event(name: EventName, correlation: Correlation, fields: EventFields, event_id: UUID \| None = None) -> LogEvent` 构造编号、时间与允许字段。 |
 | `astrophoto/system/runlog.py` | 改造。保留业务生产者的模块入口，接管有限队列、启动缓冲、批写、丢失统计和关闭。移除 JSONL 轮转、扫描及分离的原始输出目录。 | `record(name: EventName, phase: Phase, *, …) -> str \| None` 返回接收的事件编号，编号不代表已提交。 `context(writer: RunLog, correlation: Correlation) -> AbstractContextManager[None]` 绑定当前调用。 `RunLog.attach(root: Path) -> None` 将已验证根交给诊断工作线程。`detach() -> None` 关闭当前根并等待诊断连接释放。`close() -> None` 有界排空及关闭；所有内部处置失败由日志系统计数。 |
 | `astrophoto/system/log_store.py` | 新增。由诊断工作线程持有 SQLite 连接，包办建表、批事务、容量限制、索引查询和清理。 | `LogStore.open(root: Path) -> LogStore` 打开并核对 Schema 和现有占用。`append_batch(events: Sequence[LogEvent]) -> BatchResult` 原子提交事件及附件。`prune(now_ms: int) -> RetentionResult` 执行过期与容量清理。`search(filters: SearchFilters) -> SearchPage`、`get(selector: DiagnosticSelector, cursor: str \| None) -> EvidencePage` 读取有限结果；关闭由所有者调用。 |
-| `astrophoto/system/diagnostics.py`、`schemas.py`、`routes.py` | 替换 JSONL 查询。服务组装证据、任务回执及缺失状态；Schemas 声明各入口；Routes 使用统一分发与错误封装。 | `search(runtime: Runtime, filters: SearchFilters) -> SearchPage`、`get(runtime: Runtime, selector: DiagnosticSelector, cursor: str \| None = None) -> DiagnosticDetail`、`build(runtime: Runtime, request: DiagnosticsExportRequest) -> tuple[bytes, str]`。前两项共用查询和脱敏，最后一项只在浏览器确认后读取相关原始附件并打包。 |
-| `astrophoto/host/bootstrap.py`、`extension.py`、`astrophoto/storage/lifecycle.py` | 复用宿主装配、开库成功、关闭和产品重置入口。在宿主开始接收事件；仅在确认数据根后 attach。 | 沿用 `bootstrap(... ) -> Runtime`、`storage_ready(storage: AstroPhotoRuntime) -> None` 及生命周期回调。重置移动目录前等待诊断连接释放；成功或恢复后按实际生效的根重新 attach。 |
-| `astrophoto/api/dispatch.py`、`api/security.py`、`api/routes.py` | 复用 HTTP 观察、权限与正式扩展 API 路由；应用请求编号、受信 Trace、错误码、模板路由和耗时。 | 沿用 `observe(runtime, spec: RouteSpec, dispatch)`。只记录入口结果，保留 `RouteSpec.quiet` 行为；为 JSON 诊断查询明确浏览器和内置 MCP 权限，导出和前端上报采用浏览器权限。 |
-| `astrophoto/workflow/results.py`、`node_definition.py`、`astrophoto/host/node_import.py`、`astrophoto/assets/imports/service.py`、`astrophoto/storage/operations.py` | 由执行包装取得真实编号；创建任务时原子持久化来源；任务运行及恢复时重建上下文。 | 沿用 `begin_prompt(prompt_id: str) -> None`、`end_prompt(prompt_id: str) -> None`、节点 `execute` 与任务现有提交、状态转换入口；在现有任务计划的内部字段保存允许的 `OperationOrigin`，回执提交后记录 `accepted` 或最终状态。 |
-| `extension/siril/processing.py`、`previews.py`、`cli.py` | 在处理和预览入口记录命令阶段、退出状态、超时或取消。CLI 仍负责执行及进程回收。 | 在现有处理、预览入口使用 `record(..., siril_run_id=..., attachment=...)` 或 `record(..., preview_id=...)`。失败的关键事件和有界输出在同一批入库；移除 `store_diagnostic` 的独立文件写入。 |
-| `mcp/src/astrophoto_mcp/runtime/runlog.py`、`server.py`、`astrophoto/host/mcp_runtime.py` | 内置 MCP 同进程装配。移除 MCP 的落盘逻辑与数据根依赖，保留工具及 HTTP 调用上下文。 | `create_server(..., event_sink: McpEventSink \| None = None) -> FastMCP` 接收宿主注入的类型化回调。 `ToolRunLog.on_call_tool(...)` 记录工具结果和关联编号。MCP 包不依赖宿主内部模块；诊断读取仍走 HTTP。 |
-| `mcp/src/astrophoto_mcp/api/diagnostics.py`、`tools/diagnostics.py`、`server.py` | 新增正式 API 客户端与独立工具组，利用现有分类发现和本机实例检查。 | `register_diagnostics(server: FastMCP, api: DiagnosticsAPI) -> None` 注册工具。客户端 `search(filters: DiagnosticsSearchInput) -> DiagnosticsSearchResult`、`get(selector: DiagnosticSelector, cursor: str \| None) -> DiagnosticsGetResult` 为异步方法，校验公开响应。 |
-| `frontend/src/api/diagnostics.ts`、`features/diagnostics/`、`features/nodes/errors/`、`features/tasks/taskState.ts`（后三项位于 `frontend/src/`） | 复用节点/任务入口及现有导出对话框。手动点详情时查询并展示证据、缺失或查询失败。 | `getDiagnostics(selector: DiagnosticSelector, signal?: AbortSignal): Promise<DiagnosticDetail>`、现有导出函数和节点/任务打开函数。节点传原始执行编号和任务运行编号，任务传 `operation_id`；查询随关闭/切换取消，使用已有本地化错误词条。 |
+| `astrophoto/system/diagnostics.py`、`astrophoto/system/schemas.py`、`astrophoto/system/routes.py`、`astrophoto/system/status.py` | 安全证据、任务回执、诊断可用性、ZIP 合同、浏览器上报和 HTTP 分发。 | `search(runtime: Runtime, filters: SearchFilters) -> SearchPage`、`get(runtime: Runtime, selector: DiagnosticSelector, cursor: str \| None = None) -> DiagnosticDetail`、`report(runtime: Runtime, report: FrontendErrorReport) -> FrontendReportReceipt`、`build(runtime: Runtime, request: DiagnosticsExportRequest) -> tuple[bytes, str]`。typed 包装绑定 Runtime，任务投影读取使用短业务租约。 |
+| `astrophoto/host/bootstrap.py`、`astrophoto/host/extension.py`、`astrophoto/storage/lifecycle.py`、`astrophoto/storage/data_root.py`、`astrophoto/storage/runtime.py`、`astrophoto/storage/reset.py` | 复用宿主启动、目录验证、业务开库与产品重置流程。 | `on_diagnostics_root(validated_root: Path) -> None` 独立提交诊断 attach；重置协调负责停接收、排空、关闭和记录恢复线索，见存储契约。云端与其他目录均不参与。 |
+| `astrophoto/api/dispatch.py`、`astrophoto/api/contract.py`、`astrophoto/api/security.py`、`astrophoto/api/routes.py`、`astrophoto/api/errors.py` | typed 授权、私有运行时标记与业务/运行时作用域；使用同一错误信封携带可用 `event_id`。 | `observe(runtime, spec: RouteSpec, dispatch)` 保留入口结果与 `quiet`。授权与实例核验顺序见运行契约；`storage_error_response` 接收已生成的可选原因编号。 |
+| `astrophoto/workflow/results.py`、`astrophoto/workflow/node_definition.py`、`astrophoto/host/node_diagnostics.py`、`astrophoto/host/node_import.py`、`astrophoto/assets/imports/service.py`、`astrophoto/storage/operations.py` | 宿主执行身份、节点提交回执、持久任务来源与恢复。 | `read_execution_identity(node) -> ExecutionIdentity`、现有节点 `execute` 及任务创建/状态转换入口。任务创建原子保存 `OperationOrigin`，回执提交后才记录受理或确定终态。 |
+| `extension/siril/processing.py`、`extension/siril/previews.py`、`extension/siril/cli.py` | Siril 的 CLI、正式输出与预览证据分别使用对应编号。 | `run_script(..., command: SirilCommand, ...) -> SirilScriptResult` 为后续适配契约，接入时替换分散原文入口与旧日志写点。 |
+| `mcp/src/astrophoto_mcp/runtime/runlog.py`、`mcp/src/astrophoto_mcp/server.py`、`astrophoto/host/mcp_runtime.py` | 宿主注入统一事件回调，MCP 只持有工具及 HTTP 上下文。 | `create_server(..., event_sink: McpEventSink \| None = None) -> FastMCP` 接收类型化回调；`ToolRunLog.on_call_tool(...)` 按已验证的因果关系记录工具结果。 |
+| `mcp/src/astrophoto_mcp/api/diagnostics.py`、`mcp/src/astrophoto_mcp/api/http.py`、`mcp/src/astrophoto_mcp/api/errors.py`、`mcp/src/astrophoto_mcp/tools/diagnostics.py`、`mcp/src/astrophoto_mcp/discovery.py` | 复用有运行时绑定的公开 HTTP 契约、分类发现与错误信封。 | `register_diagnostics(server: FastMCP, api: DiagnosticsAPI) -> None`；`search(filters: DiagnosticsSearchInput) -> DiagnosticsSearchResult` 与 `get(selector: DiagnosticSelector, cursor: str \| None) -> DiagnosticsGetResult` 均校验宿主响应。 |
+| `frontend/src/api/diagnostics.ts`、`frontend/src/features/diagnostics/`、`frontend/src/features/nodes/errors/`、`frontend/src/features/tasks/taskState.ts`、`frontend/src/features/sidebar/CompatibilitySection.tsx` | 从节点和任务查询证据与导出；移除设置页旧导出按钮。 | `getDiagnostics(selector: DiagnosticSelector, signal?: AbortSignal): Promise<DiagnosticDetail>` 与已有节点、任务和导出入口。节点使用执行编号，任务使用 `operation_id`，关闭详情时取消查询。 |
 | `frontend/src/main.ts`、`frontend/src/api/client.ts`、`frontend/src/api/diagnostics.ts` | 记录扩展自己能归属的界面异常、网络失败或协议解析失败。 | `reportFrontendError(report: FrontendErrorReport): void` 接受枚举化故障，短时间去重并限频，尽力异步发送。上报自身失败直接结束。 |
 | `astrophoto/core/error_catalog.py`、前端公共与 Siril 对应的中英文词条 | 统一登记适用错误码、HTTP 状态、严重性和可见性。 | 复用 `spec_for(code)`、`StorageError` 与前端 `errors.<CODE>`。仅增加确实需要的诊断错误码及映射，已有业务错误继续使用登记值。 |
 
 | 触发 | 业务与用户反馈 | 诊断结果 |
 | --- | --- | --- |
-| 节点抛出已有业务错误，如 `INVALID_SOURCES` 或 `SOURCE_UNREADABLE` | 保留 `AstroPhoto/<CODE>: <短摘要>` 包装和 ComfyUI `execution_error` 流程。节点以现有错误详情入口显示，任务 ID 仅在确实创建后可用。 | 保存节点失败阶段、安全原因和 `prompt_id`。未知异常保留原始异常传播行为，诊断使用已登记的通用错误码和安全摘要。 |
+| 节点抛出已有业务错误，如 `INVALID_SOURCES` 或 `SOURCE_UNREADABLE` | 保留 `AstroPhoto/<CODE>: <短摘要>` 包装和 ComfyUI `execution_error` 流程。节点摘要写出操作、失败阶段和实际现象，任务 ID 仅在确实创建后可用。 | 保存节点失败阶段、安全原因和 `prompt_id`。意外异常保留异常链用于定位，在对外边界提供安全的异常类型、实际阶段及已知编号。无结果回执时说明缺少回执。 |
 | 节点已提交，后台复制失败 | 节点仍显示受理，任务面板依据回执显示 `FILE_COPY_FAILED` 等原有错误。 | 保存操作的终态与持久化来源，允许分别按 `prompt_id` 和 `operation_id` 查到关联。 |
-| HTTP 或 MCP 调用失败 | HTTP 继续返回 `{error: {code, message, details?}, request_id}`，MCP 校验失败仍用 FastMCP 的工具错误。 | 保留模板路由、工具名、稳定码及已获得的请求编号。HTTP 与 MCP 各记调用结果，借真实关联指向原因，避免生成两条主故障。 |
+| HTTP 或 MCP 调用失败 | 错误信封保留 `{error: {code, message, details?, event_id?}, request_id}`；MCP 沿用工具错误格式。 | 责任边界记录主因，其他层通过已确认的编号引用。已收到上游失败但没有编号时仅记录可核实的上游观测。 |
 | Siril 非零退出、超时、取消 | 保留原有 `SIRIL_RUN_FAILED`、`SIRIL_RUN_TIMEOUT` 或现行取消语义。 | 记录 `siril_run_id`、退出码、阶段与受控附件。无法取得附件时标记缺失。 |
-| 本地前端异常或断连 | 界面立即按现有通知或错误状态提示。成功后端错误响应已经有来源和编号，由原通知逻辑消费。 | 组件异常、传输失败、响应解码失败使用约定的前端分类。断连时可能只有本地通知，详情应如实反映。 |
-| 排队满、磁盘写满、权限异常、重置期间查询 | 业务原有通知与回执照常。详情暂不可用返回拟新增的 `DIAGNOSTICS_UNAVAILABLE`（503）；权限复用 403，输入 422，导出过大 413。 | 内存丢失计数及限频控制台警告；恢复后汇总入库。禁止在存储异常处理里递归调用写入路径。 |
+| 本地前端异常或断连 | 界面立即显示所属操作、安全原因和可用编号。 | 宿主按固定映射接受独立组件、网络及成功响应解码故障。前端断连时可能暂时无持久记录。 |
+| 排队满、磁盘写满、权限异常、重置期间查询 | 业务通知和回执继续。诊断请求可能返回 `DIAGNOSTICS_UNAVAILABLE`（503）及安全原因。 | 有界的丢失计数、状态与限频控制台证据；恢复后汇总入库。 |
 
-#### SQLite 数据结构
-
-拟定首版使用三张表，`PRAGMA user_version=1`。`log_events` 保存事件，`log_attachments` 保存事件附带的原文，`log_meta` 保存一个有界的维护状态行。诊断写连接启用外键，Schema 在确认数据根后由诊断线程事务化初始化。遇到不支持的版本或损坏，查询标记不可用；保留文件供排查，业务继续运行。
-
-```sql
-PRAGMA foreign_keys = ON;
-BEGIN;
-
-CREATE TABLE log_events (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL UNIQUE CHECK (length(event_id) = 36),
-    occurred_at_ms INTEGER NOT NULL CHECK (occurred_at_ms >= 0),
-    ingested_at_ms INTEGER NOT NULL CHECK (ingested_at_ms >= 0),
-    runtime_id TEXT NOT NULL CHECK (length(runtime_id) = 36),
-    source TEXT NOT NULL CHECK (source IN (
-        'host', 'host.lifecycle', 'host.api', 'host.storage', 'host.node',
-        'host.siril', 'host.preview', 'mcp.server', 'mcp.tool', 'mcp.http',
-        'frontend', 'diagnostics'
-    )),
-    event_name TEXT NOT NULL CHECK (length(event_name) BETWEEN 1 AND 96),
-    level TEXT NOT NULL CHECK (level IN ('INFO', 'WARNING', 'ERROR')),
-    phase TEXT NOT NULL CHECK (phase IN ('started', 'progress', 'finished', 'observed')),
-    outcome TEXT CHECK (outcome IN (
-        'accepted', 'succeeded', 'failed', 'denied', 'rejected', 'cancelled', 'partial', 'unknown'
-    )),
-    stage TEXT CHECK (length(stage) BETWEEN 1 AND 64),
-    duration_ms INTEGER CHECK (duration_ms >= 0 AND phase = 'finished'),
-    initiator TEXT NOT NULL CHECK (initiator IN ('user', 'agent', 'system', 'unknown')),
-    user_visible INTEGER NOT NULL DEFAULT 0 CHECK (user_visible IN (0, 1)),
-    failure_role TEXT CHECK (failure_role IN ('primary', 'propagated')),
-    error_code TEXT CHECK (length(error_code) BETWEEN 1 AND 64),
-    reason_code TEXT CHECK (length(reason_code) BETWEEN 1 AND 64),
-    trace_id TEXT CHECK (length(trace_id) = 32),
-    span_id TEXT CHECK (length(span_id) = 16),
-    parent_span_id TEXT CHECK (length(parent_span_id) = 16),
-    prompt_id TEXT CHECK (length(prompt_id) BETWEEN 1 AND 128),
-    node_id TEXT CHECK (length(node_id) BETWEEN 1 AND 128),
-    node_type TEXT CHECK (length(node_type) BETWEEN 1 AND 128),
-    operation_id TEXT CHECK (length(operation_id) = 36),
-    request_id TEXT CHECK (length(request_id) = 36),
-    mcp_call_id TEXT CHECK (length(mcp_call_id) = 36),
-    preview_id TEXT CHECK (length(preview_id) = 36),
-    siril_run_id TEXT CHECK (length(siril_run_id) IN (32, 36)),
-    cause_event_id TEXT CHECK (length(cause_event_id) = 36 AND cause_event_id <> event_id),
-    attrs_json TEXT NOT NULL DEFAULT '{}' CHECK (
-        length(CAST(attrs_json AS BLOB)) <= 2048
-        AND CASE WHEN json_valid(attrs_json) THEN json_type(attrs_json) = 'object' ELSE 0 END
-    ),
-    CHECK ((phase IN ('finished', 'observed')) = (outcome IS NOT NULL)),
-    CHECK (failure_role IS NULL OR (outcome IS NOT NULL AND outcome IN ('failed', 'denied', 'rejected'))),
-    CHECK (failure_role IS NOT 'propagated' OR cause_event_id IS NOT NULL),
-    CHECK (span_id IS NULL OR trace_id IS NOT NULL),
-    CHECK (parent_span_id IS NULL OR (span_id IS NOT NULL AND parent_span_id <> span_id))
-) STRICT;
-
-CREATE TABLE log_attachments (
-    attachment_id INTEGER PRIMARY KEY,
-    event_seq INTEGER NOT NULL UNIQUE REFERENCES log_events(seq) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind = 'siril_output_tail'),
-    payload BLOB NOT NULL CHECK (length(payload) BETWEEN 1 AND 131072),
-    was_truncated INTEGER NOT NULL CHECK (was_truncated IN (0, 1))
-) STRICT;
-
-CREATE TABLE log_meta (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    log_store_id TEXT NOT NULL UNIQUE CHECK (length(log_store_id) = 36),
-    last_pruned_at_ms INTEGER CHECK (last_pruned_at_ms >= 0),
-    time_cutoff_ms INTEGER CHECK (time_cutoff_ms >= 0),
-    capacity_cutoff_ms INTEGER CHECK (capacity_cutoff_ms >= 0),
-    capacity_cutoff_seq INTEGER CHECK (capacity_cutoff_seq > 0),
-    lost_queue_full INTEGER NOT NULL DEFAULT 0 CHECK (lost_queue_full >= 0),
-    lost_write_failure INTEGER NOT NULL DEFAULT 0 CHECK (lost_write_failure >= 0),
-    lost_shutdown INTEGER NOT NULL DEFAULT 0 CHECK (lost_shutdown >= 0),
-    CHECK ((capacity_cutoff_ms IS NULL) = (capacity_cutoff_seq IS NULL))
-) STRICT;
-
-CREATE INDEX ix_logs_time ON log_events(occurred_at_ms, seq);
-CREATE INDEX ix_logs_failures ON log_events(occurred_at_ms DESC, seq DESC) WHERE failure_role = 'primary';
-CREATE INDEX ix_logs_failure_source ON log_events(source, occurred_at_ms DESC, seq DESC) WHERE failure_role = 'primary';
-CREATE INDEX ix_logs_failure_code ON log_events(error_code, occurred_at_ms DESC, seq DESC) WHERE failure_role = 'primary';
-CREATE INDEX ix_logs_prompt ON log_events(prompt_id, occurred_at_ms, seq) WHERE prompt_id IS NOT NULL;
-CREATE INDEX ix_logs_prompt_node ON log_events(prompt_id, node_id, occurred_at_ms, seq) WHERE prompt_id IS NOT NULL AND node_id IS NOT NULL;
-CREATE INDEX ix_logs_trace ON log_events(trace_id, occurred_at_ms, seq) WHERE trace_id IS NOT NULL;
-CREATE INDEX ix_logs_operation ON log_events(operation_id, occurred_at_ms, seq) WHERE operation_id IS NOT NULL;
-CREATE INDEX ix_logs_request ON log_events(request_id, occurred_at_ms, seq) WHERE request_id IS NOT NULL;
-CREATE INDEX ix_logs_mcp_call ON log_events(mcp_call_id, occurred_at_ms, seq) WHERE mcp_call_id IS NOT NULL;
-CREATE INDEX ix_logs_preview ON log_events(preview_id, occurred_at_ms, seq) WHERE preview_id IS NOT NULL;
-CREATE INDEX ix_logs_siril_run ON log_events(siril_run_id, occurred_at_ms, seq) WHERE siril_run_id IS NOT NULL;
-CREATE INDEX ix_logs_cause ON log_events(cause_event_id, occurred_at_ms, seq) WHERE cause_event_id IS NOT NULL;
-
-PRAGMA user_version = 1;
-COMMIT;
-```
-
-| 结构 | 生成及更新约定 | 读取约定 |
-| --- | --- | --- |
-| `log_events` — 编号与时间 | 入口生成 UUID `event_id`，同一事件重试复用编号。诊断线程为首次提交填 `ingested_at_ms` 并分配 `seq`，`occurred_at_ms` 是产生事件时的 UTC 毫秒。宿主每次启动产生新的 `runtime_id`。保存后仅执行保留删除。 | `event_id` 为复制给用户或 Agent 的编号，`seq` 只供排序、分页和内部关联。同一毫秒的事件依 `seq` 排序。时间保留使用发生时间，写入延迟可由发生时间与入库时间解释。 |
-| `log_events` — 状态与错误 | `started/progress` 的结果为 NULL。`observed` 用于没有配对起点的已知事件，如浏览器本地故障。结束时填写实际结果，耗时以单调钟换算为整数毫秒。失败的责任边界标 `primary`，上层已知同一原因时标 `propagated` 并保留 `cause_event_id`。错误码来自现行目录，`reason_code` 和 `stage` 从事件登记表选取。 | `accepted` 是本次提交的结果，后台是否完成由任务回执和后续事件确定。`user_visible` 表示该事件对应用户可见反馈，设置为 0 的安全投影仍可供诊断查询。近期搜索只纳入主故障，详情可看到传播结果。 |
-| `log_events` — 执行关联 | 平常可选字段为 NULL。Trace、Span、父 Span 为小写十六进制，标准编号为小写 UUID；执行节点 ID 按宿主字符串原样保存。Siril 已有 32 位和规范 UUID 两种入口，保留其原始格式。仅接收通过各生产入口验证的编号；同一 Trace 下才解释父 Span。 | 只在命中选择器或明确关联时扩展详情。追踪具体节点用 `prompt_id + node_id`，访问任务用 `operation_id`。原因事件允许先提交或被清理，因果编号保留为非外键，找不到时报告证据缺口。 |
-| `log_attachments` | 单条 Siril 执行事件至多关联一份 UTF-8 输出尾部（128 KiB）。`was_truncated` 表示保存前发生裁切，按完整 UTF-8 边界截取。编号由 SQLite 分配，事件及附件同事务提交。 | 清理事件时外键级联。普通详情、搜索和 MCP 投影省略附件内容；原文走已确认的 ZIP 导出。附件缺失或截断用安全提示描述。 |
-| `log_meta` | 首次开库插入 `singleton=1` 并生成 `log_store_id`。清理删除和对应水位同事务更新。容量水位保存实际移除的最旧前缀的末尾 `(occurred_at_ms, seq)`。批写恢复后累计丢失计数，同事务生成 `logging.records_lost` 汇总事件。 | 库实例编号绑定游标；重启保留，数据根重建更换。丢失计数表示已知全库损失，无法证明某个编号丢失。崩溃前尚未刷新到库的内存计数可能丢失。 |
-
-**事件登记与属性。** 在 `log_events.py` 以事件名登记生产者、允许的阶段和有类型的属性。常用条目如下。字符串为登记值，整数用有界非负数，Siril `exit_code` 允许负数；无值省略该属性。各事件属性总长度按 UTF-8 字节数限制为 2 KiB。
-
-| `event_name` | 生产者 / 阶段 | `attrs_json` 白名单 |
-| --- | --- | --- |
-| `host.startup`、`host.shutdown`、`storage.open`、`storage.reset` | 宿主生命周期 / 初始化、打开、重置与关闭 | `step`（生命周期登记值） |
-| `http.request` | 统一 HTTP 分发 / 授权、执行、响应用 `stage` | `method`、`route`（模板）、`http_status`、`threshold_ms` |
-| `node.execute` | 节点执行包装 / 输入校验、提交、执行 | `submission_state`（`not_created`、`accepted`、`unknown`），只在有可靠证据时写已知状态 |
-| `operation.queued`、`operation.transition` | 存储任务 / 排队、执行、复制、登记、恢复 | `operation_kind`、`operation_phase`（回执枚举）、`attempt`、`item_count` |
-| `preview.job`、`siril.run` | 预览与 Siril / 输入检查、子进程、输出验证 | `command`（登记操作）、`exit_code`、`timeout_ms` |
-| `mcp.tool`、`mcp.http`、`mcp.server` | MCP 工具、宿主请求与内置监听 | `tool_name`（登记工具）、`method`、`route`（模板）、`http_status` |
-| `frontend.error` | 前端故障上报 / `observed` | `kind`、`area`（前端上报的枚举） |
-| `logging.records_lost` | 诊断写入 / `observed`、`partial` | `queue_full`、`write_failure`、`shutdown`（本次汇总增量） |
-
-**事务和保留。** 入库使用 `ON CONFLICT(event_id) DO NOTHING`，仅当事件首次插入时插入附件。重复 ID 保留首次提交内容；不会对较早事件追加新附件。按 `(occurred_at_ms, seq)` 决定容量清理顺序。同一批删除同时更新清理元数据；随容量清理的历史前缀以下，迟到的旧事件按已清理范围处置，避免重新占用。仅靠水位或客户端提供时间无法证明任意编号曾经存在；只有实际关联或可信回执的时间证据才可解释已知旧范围。
-
-**业务回执和查询投影。** 任务计划中新增内部 `_origin` 对象，字段为 `initiator` 和当时明确存在的 `trace_id, parent_span_id, prompt_id, node_id, node_type, request_id, mcp_call_id`。创建任务与保存该对象同事务，执行/恢复时从该对象与任务自身 `operation_id` 重建上下文。公开查询结果省去 SQLite 主键与原文，只投影事件编号、时间、来源、严重性、阶段、结果、登记的错误及原因、可公开的关联编号和属性；任务部分独立投影真实回执。证据提示以 `{code, event_id?, id_kind?, id?}` 表达，省略未取得的字段。游标由服务端生成，含库实例、查询指纹、首屏序号上界和末项 `(occurred_at_ms, seq)`，校验后用于继续同一查询。
-
-**结果入库示例。** 下表只展开相关列。P1、P2 和 O1 代表真实编号，B 表示另一条执行链。提交前拒绝与另一次后台失败可分别查到。
-
-| 事件 | `prompt_id / operation_id` | 结果及查询含义 |
-| --- | --- | --- |
-| 节点来源校验失败 | P1 / NULL | `finished / failed`，`INVALID_SOURCES`，`stage=validate_source`，`submission_state=not_created`。P1 的详情只展示此链路。 |
-| 节点提交成功 | P2 / O1 | `finished / accepted`，没有业务错误。P2 的详情可追到任务 O1。 |
-| 后台复制失败 | P2 / O1 | `finished / failed`，`FILE_COPY_FAILED`，`stage=copy`，回执状态为失败。按 P2 或 O1 可查到同一条失败。 |
-| 另一节点同时报错 | B / NULL | 进入近期搜索，可以按自己的编号回查。时间相近不改变 P1、P2 或 O1 的结果。 |
+**表结构与证据。** 完整 SQLite DDL、字段验证、附件、索引、丢失元数据和查询投影见 [SQLite 诊断数据结构](sqlite-schema.md)。任务部分成功可作为主故障搜索，系统损失计数的 partial 只作证据。
 
 ### 2. HTTP、前端与 MCP 接口
 
-HTTP 路径前缀为 `/astrophoto/v1`。JSON 请求使用严格 Pydantic Schema，驳回额外字段并按现有约定附 `X-Request-ID`、`Cache-Control: no-store`。搜索/详情共用生产查询，现有同源浏览器可调用，内置 MCP 走现有授权的实例路由与实例身份验证。浏览器上报与 ZIP 导出沿用仅本机同源浏览器边界。公网绑定、代理转发、跨域与未通过实例核验的 Agent 请求均不提供诊断。
+HTTP 前缀 `/astrophoto/v1`，JSON 请求使用严格 Schema。所有诊断请求走授权分发，身份核验与业务实例作用域见 [HTTP/MCP 运行契约](runtime-contract.md#httpmcp-身份和诊断结果)。搜索与详情允许同源浏览器及内置 MCP 运行时，导出与前端上报由同源浏览器调用。业务库未开仍可查询已打开的诊断库。
 
 | 接口 | 请求 Schema | 返回与错误 |
 | --- | --- | --- |
-| `POST /diagnostics/search` | `since?`、`until?`（有时区的 RFC 3339）；`source?`（登记值）；`error_code?`（登记错误码）；`limit?`（默认 20，1–50）；`cursor?`。默认最近 30 分钟，查询区间最多 14 天。仅找失败/拒绝的主故障，过滤字段之间取交集。 | `200 {items, next_cursor?, evidence_notes, request_id}`。条目含 `event_id, occurred_at_ms, source, event_name, error_code?, stage?, ids`，默认按 `occurred_at_ms DESC, seq DESC`。零项正常返回空列表。 |
-| `POST /diagnostics/get` | `{kind, id, node_id?, occurred_at?, cursor?}`。`kind=event_id, trace_id, prompt_id, operation_id, request_id, mcp_call_id, preview_id, siril_run_id` 之一；按各编号来源验证格式，`node_id` 仅用于 `prompt_id`，不将 ComfyUI 执行 ID 强制解析为 UUID。`occurred_at` 仅作解释缺失证据的时间提示。 | `200 {status, selector, summary?, events, operation?, evidence_notes, next_cursor?, request_id}`。`status` 为 `found`、`partial`、`no_match` 或 `expired`。最多 50 条安全事件/页，按时间和序号稳定正序。详情支持通过游标读完受保留的相关记录；服务不可用用 503。 |
-| `POST /diagnostics/frontend-errors` | `{event_id, kind, area, request_id?, occurred_at?}`。`kind` 仅 `component_error, network_error, response_decode_error`；`area` 仅登记的功能区域；编号需合法，只允许 4 KiB JSON。时间无效或偏差大时用宿主收到时间。 | `202` 表示接收上报，复用 `event_id` 去重。服务器按浏览器会话/来源限频，超限返回拟新增的 `DIAGNOSTICS_REPORT_RATE_LIMITED`（429），队列无法接收 503。发送端停止，不做无限重试或向用户弹出二次错误。 |
-| `POST /diagnostics/export` | 沿用 `include_raw_output` 和 `raw_acknowledged`。就地入口新增同一类型化 `selector`；保留已公开的导出过滤字段，并拒绝和 `selector` 混用。时间默认最近 30 分钟或沿用已有任务窗口，最大 1 天。 | `200 application/zip`，最多 25 MiB。只有两个原文开关都为真才读取相关附件；默认导出按同一投影脱敏。沿用 `DIAGNOSTICS_NOT_FOUND`、`DIAGNOSTICS_TOO_LARGE` 与 `DIAGNOSTICS_EXPORT_FAILED`。 |
+| `POST /diagnostics/search` | `{since?, until?, source?, error_code?, limit?, cursor?}`。末尾默认当前 UTC，起点默认末尾前 30 分钟，最多 14 天。`limit` 默认 20，范围 1–50。 | `200 {items, next_cursor?, evidence_notes, request_id}`。条目为 `SearchItem`，只包含主故障，稳定倒序，零条正常返回。 |
+| `POST /diagnostics/get` | `{kind, id, node_id?, occurred_at?, cursor?}`。`kind` 及关联集合见[选择器契约](runtime-contract.md#选择器和分页)。 | `200 {status, selector, summary?, events, operation?, evidence_notes, next_cursor?, request_id}`。详情支持续页，查询不可用返回 503。 |
+| `POST /diagnostics/frontend-errors` | `{event_id, kind, area, request_id?, occurred_at?, http_status?}`，限制 4 KiB，按[前端上报契约](runtime-contract.md#前端上报)验证。 | `202 {status, event_id, request_id}`。冲突返回 409，超限返回 `429 DIAGNOSTICS_REPORT_RATE_LIMITED`，暂不可接收返回 503。 |
+| `POST /diagnostics/export` | `{selector?, since?, until?, include_raw_output?, raw_acknowledged?}`。默认最近 30 分钟，最多 1 天。 | `200 application/zip`，最多 25 MiB，响应以[ZIP 契约](runtime-contract.md#zip-导出)的清单及安全投影完整返回。无记录 404、超限 413、不可用 503、打包失败 500。 |
 
-`summary` 保存可核实的错误码、阶段、安全原因和相关编号。`operation` 来自真实任务回执，含 `operation_id, kind, phase, error_code?` 等允许字段。缺失提示采用稳定枚举，例如 `retention_cutoff`、`missing_link`、`records_dropped`、`receipt_unavailable`；仅在有相应证据时返回。分页游标与归一化查询和数据根实例绑定，固定首屏已写入序号上界；每次仍过滤过期记录。两种 JSON 查询按序列化大小裁切，单页拟设 128 KiB，裁切处提供续页游标。
+查询字段由[统一数据库投影](sqlite-schema.md#查询投影)定义。搜索与详情共用[证据提示表](runtime-contract.md#证据提示)。游标和首屏快照按[选择器和分页](runtime-contract.md#选择器和分页)处理，限制值集中在[首版运行参数](release-verification.md#首版运行参数)。
 
-**筛选和编号约束。** 搜索和详情请求上限拟为 8 KiB，游标和不透明标识均限制长度，游标由服务端验证绑定条件与实例。`event_id`、`operation_id` 和 `request_id` 复用规范 UUID，`trace_id` 沿用 32 位小写十六进制。`mcp_call_id`、`preview_id`、`siril_run_id` 匹配各生产者的已登记格式。`prompt_id` 和 `node_id` 作为长度受限、禁止控制字符的宿主标识处理。仅依据可信宿主记录或回执确认 `expired`，客户端时间提示可用于描述查询范围。
+`GET /status` 在 `capabilities.diagnostics` 发布读可用性与安全原因。业务健康与阈值设置各沿原有责任。
 
 | MCP 工具 | 输入与输出 | Agent 操作 |
 | --- | --- | --- |
@@ -203,47 +80,95 @@ HTTP 路径前缀为 `/astrophoto/v1`。JSON 请求使用严格 Pydantic Schema�
 
 ### 3. 实施注意点与验收边界
 
-1. **物理上限。** 技术方案按十进制 `200_000_000` 字节计算，累计数据库主文件（含索引与原始附件）、WAL、SHM 和该库产生的临时持久文件。给各项分预算，主库用页上限，单批事务按最大可能改写页数为 WAL 留足空间。写入前在无长读者时完成 checkpoint，监测真实文件大小；余量不足先清理最旧事件并复用或回收页，仍无法保证时拒绝该批并计数。不得仅用行数、`DELETE`、`journal_size_limit` 或提交后检查证明硬上限；闭环测量写入峰值。
-2. **时间清理。** 以事件发生时间计算 `14 × 24` 小时，开库时、定时及容量压力下清理。读取同样应用保留时间截止线，避免低流量时读出过期记录。先删过期，再按 `occurred_at_ms, seq` 删最旧事件；附件外键同事务移除。查询在根未验证、重置或关闭阶段返回明确状态。
-3. **线程、批写与恢复。** 拟定启动和正常写入共享最多 1,024 条且 8 MiB 的队列，批量最多 64 条，未达批量约 250 ms 刷新；原文每事件最多 128 KiB，普通属性 2 KiB。队列满优先丢普通事件，并为重要失败保留容量。写入、保留和短读由诊断线程协调，超时/中断及时释放读取；调用者在业务热路径只做非阻塞入队。失败批有界重试并复用事件编号，重试耗尽计数。任务来源和回执用业务事务提交，SQLite 日志无需和业务数据库跨库事务。
-4. **关联准确性。** 先验证目标宿主公共提示词生命周期与 V3 隐藏字段 `io.Hidden.unique_id` 在普通图、子图、列表映射与并发执行的语义。确实需要宿主内部能力时只放宿主适配器并记录版本覆盖，无法获取的编号保持空。任务可能在节点返回前启动，因此创建事务必须先保存 `OperationOrigin`。只沿已知编号、Span/因果关系和任务来源取证，时间窗口只作过滤；不能用画布当前 ID 或节点类型代替宿主执行 ID。
-5. **权限与内容。** 记录稳定事件码、必要 ID、枚举化阶段和白名单属性。禁止请求/响应正文、工作流 JSON、完整路径、任意异常文本、凭据或中间素材进入普通日志。原文仅保存现有授权策略允许的有界尾部，留在数据库的附件内，由用户明确确认后导出。MCP、详情 JSON 和前端上报不提供原文。日志查询自身的常规成功请求标记静默，失败限频，避免诊断调用制造反复可见的错误。
-6. **切换与分工。** 生效后统一走 SQLite。停止旧 host/MCP JSONL 写入与 Siril 单独持久化，旧格式与废弃 Agent/Pi 验收不接入查询。随实现同步 `docs/architecture.md`、`docs/modules/diagnostics.md`、`docs/api/http/contracts.md`、`docs/api/mcp/contracts.md` 及受影响的开发指南、前端和 MCP 模块文档；日志只维护 Feature 决策与证据。先完成日志 Schema/生命周期，再接入业务来源，然后同步 HTTP、MCP 和前端。按 AGENTS.md 在闭环阶段更新与运行测试，区分自动化、真实宿主和用户对界面的确认。
+1. **宿主编号、事件和错误。** [运行与接口契约](runtime-contract.md) 定义宿主上下文、内部提交回执、全部当前事件到新枚举的迁移、直接导入与部分失败、前端缺词条及 MCP 身份和 Trace 传播。
+2. **物理上限与读取。** [存储、切换与验证](release-verification.md) 定义 SQLite 最低能力、单连接和主库/WAL 上界、拒绝继续写入的条件、短查询、离线 ZIP 打包和丢失去重。
+3. **切换与分工。** 按[存储与分阶段验证](release-verification.md#实施顺序同步文件和验证)接入生产者后统一发布。Core 五节点为首轮真实宿主验证，Siril 专属接入与验收保留独立记录。
 
-上述队列、批量、单页大小及新路由是拟定实现值，属于这版技术设计。保留规则、查询入口和覆盖范围以 R1–R5 为准。待实施核对项为宿主实际执行编号的可用性，以及 SQLite 峰值容量和真实重置期间的文件释放，验证纳入 S1、S2、S4。
+### 4. 完整适配实例：Core 五个公用节点
+
+**共有入口。** 五个节点均由 `astrophoto/workflow/node_definition.py` 的 `NodeDefinition.load → DeclaredNode.execute` 执行。记录 `node.execute` 开始和终态，在现行源码把声明的 `node_id` 记为 `node_type`，从宿主取实际 `node_id` 与 `prompt_id`。`get_executing_context()` 为主入口，`io.Hidden.unique_id` 等为实测后可用的后备，缺失时明确缺口；具体真值和降级顺序见运行契约。节点 ID、端口与结果行为照现行声明。见 [Core 节点评估](../../../completed/research/2026-12-08_core节点整体优化评估/log.md)。
+
+| 节点与执行入口 | 输入、结果与成功条件 | 阶段、实际错误与用户提示 |
+| --- | --- | --- |
+| **导入文件** `AstroPhotoFileSource`。 `file_source.py::_execute → resolve_file` | `ASTRO_FILE_SOURCE` 接受本地文件路径或已登记素材 ID，`IMAGE_PATH` 返回可读文件路径。验证能打开后记 `succeeded`。 | `resolve_source` 区分无效路径、素材查无记录与路径指向的文件不存在。`read_source` 保留 `SOURCE_UNREADABLE` 及可安全区分的文件类型或打开失败原因。示例「导入文件在读取来源时停止。已选文件存在，但无法打开读取。」 |
+| **导入文件夹** `AstroPhotoFolderSource`。 `folder_source.py::_execute → resolve_folder` | `ASTRO_FOLDER_SOURCE` 解析目录路径，后端也可以从登记的集合 UUID 解析文件夹。目录通过检查后输出 `FOLDER_PATH`。空目录的路径输出仍成功。 | `resolve_source / SOURCE_NOT_FOUND / source_folder_missing` 用于确知目录不存在时。路径格式、集合未登记及路径非目录分别说明实际现象。示例「导入文件夹在检查来源时停止。所选路径没有可用的文件夹。」 |
+| **汇集文件** `AstroPhotoAggregate`。 `aggregate.py::_execute → inputs.collect_files → _publish_collection → storage.aggregation.aggregate` | 接收多路 `IMAGE_PATH`、`FOLDER_PATH`。文件夹展开第一层，重复来源去重，同名不同文件保留并改名。完整汇集目录发布后输出 `FOLDER_PATH`。 | `expand_inputs` 无可复制文件用 `SOURCE_NOT_FOUND / no_input_files`。 `copy_files` 区分 `SOURCE_CHANGED`、`INSUFFICIENT_DISK_SPACE`、`FILE_COPY_FAILED`；发布失败单独标 `publish_outputs`。示例「汇集文件在复制时停止。其中一个来源在复制期间发生变化，本次汇集目录未发布。」 |
+| **提取文件** `AstroPhotoExtractFiles`。 `extract_files.py::_execute → inputs.extract_files → _publish_collection` | 接收 `FOLDER_PATH` 和 `ASTRO_FILE_SELECTION`。校验选项后复制选中文件。始终输出提取目录；只选一项时同时输出 `IMAGE_PATH`，多选时文件端口保持宿主阻断语义，整次提取仍可成功。 | `validate_selection / INVALID_REQUEST` 说明未选择、列表重复或无效条目；已选文件消失时用 `resolve_selection / SOURCE_NOT_FOUND / selected_files_missing`，记录缺失数量。复制及发布复用汇集的阶段。示例「提取文件在核对选项时停止。所选文件中有 1 个已不在来源文件夹，请重新选择。」 |
+| **结果入库** `AstroPhotoCollectResult`。 `collect_result.py::_execute → host.node_import.import_source → storage.imports.import_catalog` | 仅接受 `IMAGE_PATH` 与 `ASTRO_IMPORT_CATALOG`，只允许主帧或图像结果，可选项目。任务受理后用现有 `astrophoto_import_task` 回传 `operation_id`，节点记 `accepted`；后台提交完复制及登记回执后才记任务成功。 | `validate_source` 说明未连接文件或来源不可读；`validate_catalog / INVALID_REQUEST` 说明缺哪项登记字段或类型不受支持。创建任务事务持久化 `OperationOrigin`。后台复制失败用真实回执错误码和 `operation_id`，如「结果入库已受理，后台复制文件时失败。可在任务详情查看原因和编号。」 |
+
+**Schema 和所有者。** `node.execute` 的 Core 属性仅登记 `source_kind`（本地文件、已登记素材、本地目录、集合）、`input_count`、`selected_count`、`missing_count`、`copied_count`、`output_file_available`、`catalog_kind` 和 `submission_state` 中实际已知且适用的项。数量取业务已有的选择、复制和回执结果，解析成功与发布成功分别记在所对应的阶段。共享来源、复制、发布逻辑在掌握事实的地方填原因码、安全参数与阶段；包装层记录节点终态。取消记录 `cancelled` 和实际阶段，临时目录仍由现行所有者清理。编号缺失时按实际证据报告；只有确认本次未创建任务时才标 `not_created`。
+
+**通知与接口。** 五个节点的同步失败通过现有 `execution_error` 显示具体说明，点详情以 `prompt_id + node_id` 请求 `POST /astrophoto/v1/diagnostics/get`。结果入库的异步失败走任务回执与现有任务面板，点详情传 `operation_id`。首次失败向用户显示时不依赖诊断库。MCP 用 `diagnostics_search` 按时间、来源和错误码找主故障，再以 `event_id`、`prompt_id` 或 `operation_id` 调 `diagnostics_get`，读到与前端同一条证据。资料预览失败按独立 HTTP 请求编号回查，只有真实持有预览编号时才附 `preview_id`；单独的预览失败不改写节点执行结果。
+
+**端到端示例。** 导入文件夹连接提取文件，提取单张图再连接结果入库。已选图在提取前移走时，提取节点记录 `selected_files_missing`，下游入库任务尚未创建。恢复来源后运行第二次，提取发布成功，入库节点记录已受理。若此后任务复制失败，操作者从任务面板用 `operation_id` 查复制失败；Agent 用同一次工作流的 `prompt_id` 也能查到该任务。两次运行与同时间的其他失败按真实编号分开，普通日志与详情均不包含实际路径、文件名、选项原始 JSON 或素材内容。
 
 ## 验收场景
 
 ### S1：统一写入、重启与保留（关联 R1、R5）
 
-- 在隔离数据根启动宿主，并由多个来源产生事件、预置超过 14 天的事件、带附件事件和接近 200 MB 的占用。重启后可查未清理记录；过期及容量清理按规则执行，附件随事件删除。计量包含 WAL；验证数据根未就绪、日志写入失败和滞留队列时业务仍可按原路径反馈。
-- 当前验证：未执行。
+- 在隔离数据根构造多来源、过期事件、附件和接近页上限的主库。按[真实文件容量验收](release-verification.md#实施顺序同步文件和验证)在非空 WAL 提交后、TRUNCATE 前测峰值。验证重启、空闲清理、附件级联、诊断异常时业务反馈独立、开发旧目录未清时拒绝启用，以及产品重置回滚和成功清除历史。
+- 当前验证：隔离环境部分通过。`acceptance.py` 验证 41 条多来源事件与 1 份附件同事务写入、重启后可读、降 `RETENTION_MS` 后到期记录不再返回、旧目录存在时 `legacy_files_present`、重置暂存移动/回滚恢复/提交删除。缩放容量样本 10 秒 62,272 条（≈6,227 条/秒），主库 + 非空 WAL 峰值 35,253,040 B，页数 8,495/23,000，零队列丢失。此前 200 MB 预算下的峰值已测；现 500 MB 预算下的 458855840 B 峰值结果见关键变化。慢盘与常规写入附件密集场景、HTTP 触发的产品重置端到端仍未完成。
 
 ### S2：结果入库提交前失败和提交后失败（关联 R2、R3、R4、R5）
 
-- 分别制造来源检查失败与后台复制失败。前者由工作流编号定位到原因并给出未创建任务的证据，后者保留节点提交成功并通过编号定位后台任务的失败。两种错误都应能从 MCP 最近错误搜索发现，再按编号获取同一详情。
-- 当前验证：未执行。
+- 分别制造来源检查失败与后台复制失败。前者由工作流编号定位到原因并给出未创建任务的证据，后者保留节点提交成功并通过编号定位后台任务的失败。两种错误都应能从 MCP 最近错误搜索发现，再按编号获取同一详情。 节点按 prompt/node 回查，后台按 operation_id 回查；同时验证后台早于节点返回时的关联、直接导入来源持久化与部分失败可搜索。
+- 当前验证：部分通过。节点包装按 prompt/执行节点记录，结果入库识别 `astrophoto_import_task` 受理回执并在缺失时记 `unconfirmed`；`Operations.create` 在 `plan._origin` 原子保存 initiator 与 trace/prompt/node/request/MCP 编号，后台与恢复用 `origin_context` 重建。未在真实工作流执行提交前/提交后两种失败，后台早于节点返回、直接导入来源与部分失败搜索待验。
 
-### S3：通用错误覆盖和通知（关联 R2、R3、R5）
+### S3：错误覆盖和通知（关联 R2、R3、R5、R6）
 
-- 在真实宿主触发开库、HTTP、Siril、预览、MCP 和前端独立故障。确认同一失败关联可回查，常规轮询没有重复成功日志或通知。前端断连时即时提示，留存情况按实际结果报告；设置页没有日志入口或保留阈值展示。
-- 当前验证：未执行。
+- 触发开库、HTTP/MCP、Core 五节点、普通任务和直接导入、诊断读写、前端组件/断连/成功响应解码故障。验证错误即刻出现，共用 formatter 清掉通用兜底，高频成功轮询静默，前端只为独立故障上报。设置页没有日志查询和导出，节点/任务详情提供现有样式的导出操作。Siril 专属 CLI、预览、发布及原文附件待专项验收。
+- 注入意外内部异常、响应缺少回执和前端词条缺失。逐一检查节点、任务、HTTP、MCP 及诊断输出包含具体操作、阶段、安全证据和可用编号。验证结果未确认的情形说明证据缺口，且未泄露原始异常文本、路径或凭据。
+- 当前验证：部分通过。节点/HTTP/任务/Siril/MCP 共用 `FailureEvidence`（阶段、原因、白名单属性），HTTP 错误信封附 `event_id`，生命周期回执以实际接收的事件号替代独立生成的 `diagnostic_id`。设置页导出入口已移除，节点与任务详情改为选择器查询 + 导出。前端新增组件/断连/成功响应解码三类上报与本地去重限频。静默成功查询由 `tests/integration/test_runlog_quiet.py` 与诊断集成用例覆盖。真实宿主即时通知、意外异常注入、词条缺失与真实断网未执行。
 
 ### S4：诊断权限、脱敏和证据缺口（关联 R3、R4）
 
-- 分别从节点、任务、MCP 查询已关联与缺失的编号。默认结果脱敏、MCP 响应有界，时间接近的无关任务不混入。按现有流程明确确认后才能导出可用的 Siril 原文；过期或暂不可读明确标示。
-- 当前验证：未执行。
+- 从节点、任务和内置 MCP 查询已关联与缺失的编号。覆盖同源通过、缺来源头/跨站/伪造 Agent 被拒绝、私有路由拒绝、业务库未开但诊断已可读、503 与无匹配、游标重启失效、ZIP 内容及 25 MiB 上限。默认输出只有安全投影；原文授权先用附件样本验证，Siril 真实输出随专项验收。
+- 当前验证：隔离环境通过。`tests/integration/test_diagnostics.py` 覆盖同源通过、缺来源头/跨站/伪造 Agent 403、未附加诊断的 503、无匹配 200、前端上报 202/409/429、导出原文开关与清单投影、默认投影不含敏感键；`acceptance.py` 验证重启后旧游标 `INVALID_REQUEST`。私有路由拒绝由 `tests/integration/test_mcp_runtime.py` 覆盖。25 MiB 实体样本未构造，上限由代码预算与错误码处理。
+
+### S5：Core 五个节点端到端诊断（关联 R1、R2、R3、R4、R6）
+
+- 导入文件覆盖可读文件、素材 ID、来源丢失或不可读。导入文件夹覆盖有效空目录、集合与不存在目录。汇集覆盖第一层混合输入、同名文件、来源变化、取消与发布失败。提取覆盖单选、多选、无效选择、已选文件移除，并核对两种输出。结果入库按 S2 验证提交前失败及提交后失败，并检查两类可选入库类型。
+- 用 `tests/nodes/test_registration.py`、`tests/backend/test_aggregation.py`、`tests/backend/test_node_import.py`、`tests/integration/test_node_components.py` 作为闭环入口。真实宿主逐节点核对简短错误与按编号详情，MCP 验证同一故障只搜索到一次且能回查，写日志失败时核对原节点或任务通知仍出现。
+- 当前验证：业务实现与单元/集成层通过。五节点记录 `source_kind`、`input_count`、`selected_count`、`output_file_available`、`catalog_kind`、`submission_state`，共享解析与复制逻辑填写原因码与阶段；顺带修正导入目录接入与数据根重叠授权两个既有失败用例。真实宿主逐节点运行、按编号回查与「写日志失败时通知仍出现」未执行。
 
 ## 影响文件
+
+- 2026-12-09｜新增｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/guide_prompt.md｜记录首版实施顺序、授权边界、验收与交付要求。
+- 2026-12-09｜新增｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/sqlite-schema.md、.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md、.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/release-verification.md｜记录数据结构、事件迁移、接口及容量与切换约束。
+- 2026-12-09｜修改｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md、.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/sqlite-schema.md、.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md、.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/release-verification.md｜按两份审查修正数据完整性、生命周期、接口、安全与验收契约。生产文件与测试的计划清单见[实施顺序](release-verification.md#实施顺序同步文件和验证)。
 
 - 2026-12-09｜新增｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md｜新版需求、设计与验收记录。
 - 2026-12-09｜修改｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md｜补充文件与函数契约、错误行为、HTTP/MCP 接口及实施注意点。
 - 2026-12-09｜修改｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md｜细化三张表、字段约束、索引、事件样例与业务回执关联。
-- 2026-12-09｜移动并更新｜方案与决策中列出的六个旧 Feature，由 paused 移至 abandoned，原工作性质、日志及附件保留；各旧日志记录完整原路径与新路径。
-- 2026-12-09｜修改｜.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-05-build-agent.md｜更新旧 Agent 联调证据的可查路径。
+- 2026-12-09｜修改｜AGENTS.md、docs/development.md、docs/modules/diagnostics.md、.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md｜加入可诊断错误的项目规则，替换通用兜底设计并补充 R6 及验收。
+- 2026-12-09｜修改｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md｜补充 Core 五个节点的适配与端到端验收。
+- 2026-12-09｜移动｜.agents/features/paused/bugfix/2026-12-04_日志多进程同根轮转与总量保留/ → .agents/features/abandoned/bugfix/2026-12-04_日志多进程同根轮转与总量保留/｜保留原日志和附件，更新归档状态与承接依据。
+- 2026-12-09｜移动｜.agents/features/paused/refactor/2026-12-06_高频只读轮询不写日志/ → .agents/features/abandoned/refactor/2026-12-06_高频只读轮询不写日志/｜保留原日志和附件，更新归档状态与承接依据。
+- 2026-12-09｜移动｜.agents/features/paused/feature/2026-12-06_诊断导出默认脱敏与原始输出确认/ → .agents/features/abandoned/feature/2026-12-06_诊断导出默认脱敏与原始输出确认/｜保留原日志和附件，更新归档状态与承接依据。
+- 2026-12-09｜移动｜.agents/features/paused/research/2026-11-25_真实Agent联调可观测/ → .agents/features/abandoned/research/2026-11-25_真实Agent联调可观测/｜保留原日志和附件，更新归档状态与承接依据。
+- 2026-12-09｜移动｜.agents/features/paused/research/2026-12-08_PiAgent联调/ → .agents/features/abandoned/research/2026-12-08_PiAgent联调/｜保留原日志和附件，更新归档状态与承接依据。
+- 2026-12-09｜移动｜.agents/features/paused/feature/2026-12-05_Pi自然语言素材导入/ → .agents/features/abandoned/feature/2026-12-05_Pi自然语言素材导入/｜保留原日志和附件，更新归档状态与承接依据。
+- 2026-12-09｜修改｜.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-05-build-agent.md｜更新旧 Agent 联调证据与清单中各现存场景的可查路径。
 - 2026-12-09｜修改｜.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-05.md｜更新旧 Agent 联调回执路径。
 - 2026-12-09｜修改｜.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-06-references.md｜更新附件索引路径。
 - 2026-12-09｜修改｜.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-07-inventory.md｜更新证据目录路径。
+- 2026-12-09｜修改｜docs/modules/diagnostics.md、docs/development.md、docs/architecture.md｜改为首版诊断入口与错误码登记，注明现行源码与实施状态。
+- 2026-12-09｜修改｜docs/api/README.md、docs/api/http/contracts.md、docs/api/mcp/contracts.md｜补权限边界、可用性、错误信封、诊断路由及 MCP 工具，替换旧导出说明。
+- 2026-12-09｜修改｜docs/modules/frontend.md、docs/modules/storage.md、docs/modules/mcp.md、docs/modules/siril.md｜同步首版入口、重置、内置运行边界及 Siril 验收范围。
+- 2026-12-09｜新增｜astrophoto/system/log_events.py、astrophoto/system/log_store.py｜事件登记与 SQLite 诊断存储。
+- 2026-12-09｜重写｜astrophoto/system/runlog.py、astrophoto/system/diagnostics.py、astrophoto/system/schemas.py、astrophoto/system/routes.py、astrophoto/api/dispatch.py｜有界队列与单写线程、查询投影与导出、运行时作用域路由与错误编号。
+- 2026-12-09｜修改｜astrophoto/system/status.py、astrophoto/api/{contract,errors,routes,security}.py、astrophoto/core/{errors,error_catalog}.py、astrophoto/host/{bootstrap,extension,mcp_runtime}.py、astrophoto/storage/{lifecycle,operations,history,reset,schemas}.py、astrophoto/workflow/{node_definition,execution/inputs}.py、astrophoto/host/node_import.py、astrophoto/assets/imports/service.py、extension/siril/{processing,previews,_dependencies}.py｜能力发布、运行时作用域、证据与关联编号、重置暂存与生产者切换。
+- 2026-12-09｜新增｜astrophoto/host/node_diagnostics.py｜宿主执行身份读取。
+- 2026-12-09｜新增｜mcp/src/astrophoto_mcp/api/diagnostics.py、mcp/src/astrophoto_mcp/tools/diagnostics.py｜诊断工具客户端与注册。
+- 2026-12-09｜重写｜mcp/src/astrophoto_mcp/runtime/runlog.py｜宿主事件回调替代 MCP 自有 JSONL。
+- 2026-12-09｜修改｜mcp/src/astrophoto_mcp/{server,discovery}.py、mcp/src/astrophoto_mcp/api/{http,errors}.py｜事件注入、诊断分类与运行时只读请求、错误编号。
+- 2026-12-09｜修改｜extension/core/nodes/{file_source,folder_source,aggregate,extract_files,collect_result}.py｜Core 五节点诊断属性与受理回执键。
+- 2026-12-09｜重写｜frontend/src/api/diagnostics.ts、frontend/src/features/diagnostics/{DiagnosticsDialog.vue,open.ts}｜选择器查询、证据摘要与导出。
+- 2026-12-09｜修改｜frontend/src/{main.ts,api/status.ts,shared/IssueNotice.ts}、frontend/src/features/{nodes/errors/*,tasks/*,sidebar/CompatibilitySection.tsx,storage/useStorageLifecycle.ts}、frontend/src/i18n/locales/{en,zh}/sidebar.json｜执行节点编号、详情查询、移除设置页导出、前端故障上报、`event_id` 与词条。
+- 2026-12-09｜修改｜scripts/render_api_reference.py、docs/api/inventory.json、docs/modules/{diagnostics,frontend,storage}.md、docs/api/http/contracts.md、docs/api/mcp/contracts.md、docs/development.md、docs/architecture.md｜同步已实现契约、诊断分类与生成清单。
+- 2026-12-09｜重写｜tests/backend/test_runlog.py、tests/integration/test_diagnostics.py、mcp/tests/runtime/logging/*｜统一 SQLite 与新接口的行为测试。
+- 2026-12-09｜修改｜tests/backend/test_capability_errors.py、tests/integration/{test_runlog_quiet,test_status_api,test_storage_init,test_library_mcp}.py、mcp/tests/protocol/discovery/test_disclosure.py｜字段与日志入口切换后的断言。
+- 2026-12-09｜新增｜.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/{acceptance.py,report-01-implementation.md}｜隔离验收脚本与实施报告。
 
 ## 关键变化
 
@@ -253,3 +178,25 @@ HTTP 路径前缀为 `/astrophoto/v1`。JSON 请求使用严格 Pydantic Schema�
 - 2026-12-09：完成技术设计稿。核对当前宿主、HTTP、MCP、节点执行及任务关联入口，待审阅；本轮未执行实现或业务验收。
 - 2026-12-09：细化 SQLite 表、字段及索引，补充事件登记、清理元数据、任务来源和实际记录示例。
 - 2026-12-09：在 SQLite 3.53.1 内存库执行设计稿 DDL，验证事件编号去重、状态与 JSON 约束、节点查询索引及附件级联删除。文档导航检查 4 项通过。运行时写入、物理容量、真实宿主和业务验收未执行。
+- 2026-12-09：用户要求每个错误充分描述。统一诊断 Feature 承接旧通用兜底清理，已登记到项目开发规则及验收场景，待实施。
+- 2026-12-09：按用户要求，完整适配实例和 S5 改为导入文件、导入文件夹、汇集文件、提取文件、结果入库。
+- 2026-12-09：按审查补充宿主执行编号、入库任务回执、事件映射、错误证据、SQLite 写入上限、导出及闭环计划。按用户确认，首版不兼容旧数据。
+- 2026-12-09：以项目和宿主的 Python 环境验证修订后的 DDL 与真实文件 WAL 小型样例，均为 SQLite 3.53.1。验证进度事件可写、非法状态拒绝、业务 partial 可入库、独占连接不产生 SHM、TRUNCATE 清零 WAL、附件级联删除。文档导航检查 4 项通过。200 MB 峰值、真实宿主节点和业务验收尚未执行。
+- 2026-12-09：复核发现历史记录把六个 Feature 的移动提前写成已完成。本轮已移动六个目录，移动前后核对 12 个文件，另核对保留的六份附件、四个历史报告和当前活动入口的路径。
+- 2026-12-09：确认旧日志由开发者一次清理、产品重置清除诊断历史、设置页移除导出。从首版契约补齐重置恢复、浏览器与 MCP 授权、已确认的错误事件传递、ZIP 投影、游标、队列和吞吐门槛。保留空 WAL 写入门槛，启用前仍须完成 200 MB 峰值验收。
+- 2026-12-09：SQLite 3.53.1 内存库验证修订后 DDL 的 34 个状态与编号场景、主故障投影和附件级联。文档导航检查 4 项通过。业务代码、真实宿主、实际容量峰值和全量测试未执行，现有 native 导出授权缺口待实施阶段修复。
+- 2026-12-09：完成首版业务实现与调用方切换。新增事件登记与 SQLite 存储，重写宿主写入器、诊断服务与四条运行时作用域路由；内置 MCP 改为宿主事件回调并新增 `diagnostics_search`/`diagnostics_get`；Core 五节点与 Siril 生产者切到统一证据；前端改为选择器查询与导出并移除设置页入口。
+- 2026-12-09：隔离验收完成。S4 通过；S1/S2/S3 部分通过（缩放容量 6,227 条/秒、峰值 35,253,040 B、零丢失；未执行 180 MB 峰值、HTTP 重置端到端与真实宿主注入）；S5 业务层通过、真实宿主未执行。后端/节点/集成 1,127 通过、MCP 384 通过、打包 33 通过 1 个既有失败、Ruff 与前端类型/lint/build 通过。
+- 2026-12-09：修复实现期发现的两处缺陷：诊断文件锁须 `thread_local=False` 才能由关闭线程释放；保留时间必须在读取时生效，而不只依赖周期清理。
+- 2026-12-09：按用户要求修复首轮审查的六项问题。诊断线程退避重试受阻写入并独占关闭与排空。队列拒收不返回事件号。续页固定首屏时间、序号和过期时间。ZIP 导出完整选定窗口，超限返回 413。浏览器仅从 AstroPhoto Vue 应用和业务请求边界上报组件、网络和响应解码故障。
+- 2026-12-09：诊断后端和 HTTP 隔离回归 29 项通过，包含 checkpoint 失败注入、队列拒收、在途写入关闭、固定分页及导出。前端 API 浏览器回归 13 项通过。真实宿主、发布容量峰值和使用真实 SQLite 锁的 checkpoint 专项验收仍待执行。
+- 2026-12-09：本轮后端、节点与非宿主集成全量运行 1,131 通过、58 跳过、1 排除，随后对最终后端版本复跑诊断和文档导航共 33 项通过。MCP 384 项通过。前端受影响的浏览器用例 46 项通过，全量 429 项通过、1 项失败（旧 ImportSettings 用例期望全部素材类型，HEAD 的结果收录表单只提供 Master Frame 与 Image Result）。打包 33 项通过、1 项失败（HEAD 已有的 `check.ts` 词表含 Siril）。Ruff、前端类型检查、lint 和监听构建通过。
+- 2026-12-09：按独立复审修复五项问题。诊断排空、checkpoint 或文件锁不能确认时以 `DIAGNOSTICS_RESET_BLOCKED` 停止重置，保留待写事件。上报在诊断线程原子比较与入队。搜索续页复用省略的首屏时间。直传与已迁移的业务响应校验共用请求上报，保留 HTTP 状态及请求号。ZIP 清单标记已知关联任务缺失回执。
+- 2026-12-09：诊断、重置、错误码词条和文档导航专项 64 通过、2 跳过。全量前端 429 通过、1 个已知 ImportSettings 断言失败，最后一次取消分支更新后相关浏览器用例 40 通过。Ruff、类型检查、lint 与前端监听构建通过。真实 ComfyUI 宿主与容量峰值验收未执行。
+- 2026-12-09：用户确认结果收录节点的导入设置只提供 Master Frame 和 Image Result。已修正此前失败的 ImportSettings 断言，浏览器专项 2 项通过。
+- 2026-12-09：归档检查：后端、节点及非宿主集成 1136 通过、58 跳过、1 排除；MCP 384 通过；前端浏览器 430 通过；打包 33 通过、1 失败（check.ts 词表含 Siril，既有失败）；Ruff、typecheck、lint 通过。180 MB 峰值、真实宿主节点和用户预览仍未完成，Feature 保持活动。
+- 2026-12-09：用户决定暂不处理打包测试 test_public_sources_stay_independent_of_the_processing_bundle 因 frontend/src/i18n/check.ts 词表包含 Siril 而失败。该测试仍为失败，后续承接项待确定。
+- 2026-12-09：按用户要求使用一次性临时脚本和临时数据根执行容量峰值验证。SQLite 3.53.1，742 个 120000 字节附件，主库 22020 / 23000 页；checkpoint 清空 WAL 后以单事务改写附件内容，提交后主库 90193920 B、WAL 90182712 B、合计 180376632 B，低于 200000000 B。前后附件行数均为 742，checkpoint 后 WAL 为 0 B，耗时 3.75 秒。该事务是为了覆盖物理峰值而构造的压力场景，不代表常规写批吞吐。脚本和临时数据已清理；其他容量、慢盘、真实阻塞及重置验收仍按原记录。
+
+- 2026-12-09：用户将日志总上限从 200 MB 调整至 500 MB，最长保留 14 天不变。主库上限 59000 页，单事务空 WAL 最坏预算下主库与 WAL 合计至多 484744032 B。临时隔离实测 SQLite 3.53.1、56003 页、1888 份 120000 B 附件；单事务改写附件后主库 229388288 B、WAL 229467552 B、采样合计 458855840 B，低于 500000000 B；附件行数不变，checkpoint 后 WAL 为零。该测试为物理容量压力场景，不代表常规吞吐；慢盘、真实阻塞及重置端到端仍按既有记录。临时脚本和数据已删除。
+- 2026-12-09：真实 8188 宿主以不存在的文件执行导入文件节点，界面与 MCP 按同一 prompt_id/node_id 查到 SOURCE_NOT_FOUND / source_file_not_found。用户指出不应实现诊断 ZIP 导出，移除方案与其他错误通知适配尚未完成；SOURCE_NOT_FOUND 当前仅实现复制排查信息的单场景预览。五节点、后台任务失败、诊断不可用及用户完整界面验收仍待执行，Feature 保持活动。

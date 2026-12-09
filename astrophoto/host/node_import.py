@@ -3,8 +3,8 @@
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..assets.imports.schemas import AgentImportCatalog, ProjectTarget
-from ..core.errors import StorageError
-from ..workflow.execution.inputs import resolve_file
+from ..core.errors import FailureEvidence, StorageError
+from ..workflow.execution.inputs import resolve_import_source
 
 
 class _Settings(BaseModel):
@@ -62,16 +62,25 @@ def _settings_details(exc: ValidationError):
 
 
 def import_source(storage, source, settings):
-    """Queue the connected file and return the import operation id."""
+    """Queue the connected file or folder and return the import operation id."""
     if not isinstance(source, str) or not source:
-        raise StorageError("INVALID_STORAGE_PATH", "Connect a file path")
-    path = resolve_file(storage, source)
+        raise StorageError("INVALID_STORAGE_PATH", "Connect a file path",
+                           diagnostic=FailureEvidence("validate_source", "source_path_invalid"))
+    path = resolve_import_source(storage, source)
     try:
         values = _Settings.model_validate_json(settings if isinstance(settings, str) and settings else "{}")
     except ValidationError as exc:
-        raise StorageError("INVALID_REQUEST", _settings_message(exc), details=_settings_details(exc)) from exc
-    if values.catalog.kind in {"subframe_collection", "video"}:
-        raise StorageError("INVALID_REQUEST", "Choose a master frame or image result")
+        raise StorageError("INVALID_REQUEST", _settings_message(exc), details=_settings_details(exc),
+                           diagnostic=FailureEvidence("validate_catalog", "invalid_import_settings")) from exc
+    collection = values.catalog.kind == "subframe_collection"
+    if collection and not path.is_dir():
+        raise StorageError("INVALID_REQUEST", "Choose a folder for a subframe collection",
+                           diagnostic=FailureEvidence("validate_catalog", "catalog_kind_unsupported",
+                                                      {"catalog_kind": values.catalog.kind}))
+    if not collection and not path.is_file():
+        raise StorageError("INVALID_REQUEST", "Choose a master frame or image result file",
+                           diagnostic=FailureEvidence("validate_catalog", "catalog_kind_unsupported",
+                                                      {"catalog_kind": values.catalog.kind}))
     project = values.project.model_dump(exclude_unset=True) if values.project is not None else None
     operation = storage.imports.import_catalog([str(path)], values.catalog, project=project)
     return operation["operation_id"]

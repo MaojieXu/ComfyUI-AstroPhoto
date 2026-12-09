@@ -156,7 +156,7 @@
 | V1 审计台账 `AUDIT.md`（1,205 行） | `2026-12-06_V1遗留收尾/evidence/V1-AUDIT-台账.md` |
 | 标准化 6 篇唯一载体 | 5 篇入 `2026-12-06_标准化历史验证台账与Pi审查缺口/evidence/`，`NODE-ERRORS.md` 入 `2026-12-06_节点失败单次提示与节点内错误详情/evidence/` |
 | RUN-001/002/003 截图、脚本与 JUnit（11-24-03） | `2026-12-06_素材导入与设备表单/evidence/asset-import-run-001/`（含逐文件索引 README） |
-| RUN-chat1-001 回执（11-25-04） | `2026-11-25_真实Agent联调可观测/evidence/` |
+| RUN-chat1-001 回执（11-25-04） | [已放弃 Feature 的历史证据](../../../abandoned/research/2026-11-25_真实Agent联调可观测/evidence/) |
 | 评审快照与 RUN-001 环境基线（11-22-01） | `2026-11-22_空数据根首建四个目录与两份配置/evidence/{reviews,RUN-001}/` |
 | 契约治理 4 张截图 | B17 按场景分派 |
 

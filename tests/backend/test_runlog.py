@@ -1,131 +1,272 @@
-"""The JSONL writer uses the same retention conditions as the independent MCP."""
+"""The one SQLite diagnostic writer, its retention and its query projections."""
 
-import json
-import os
-from time import time
+import sqlite3
+from threading import Event, Thread, get_ident
 
-from filelock import FileLock
+import pytest
 
+from astrophoto.core.errors import StorageError
 from astrophoto.system import runlog
+from astrophoto.system.log_events import Attachment, Correlation, EventFields, LogEventError, build_event
+from astrophoto.system.log_store import (
+    DiagnosticSelector, LogStore, LogStoreError, SearchFilters,
+)
 
 
-def test_host_retention_preserves_active_mcp_files_and_discards_expired_closed_ones(tmp_path):
-    mcp = tmp_path / "runtime/logs/mcp"
-    mcp.mkdir(parents=True)
-    old = mcp / f"2000-01-01-{'0' * 32}-000001.jsonl"
-    old.write_text("{}\n", encoding="utf-8")
-    expired = time() - 8 * 86400
-    os.utime(old, (expired, expired))
-    active = mcp / f"2000-01-01-{'1' * 32}-000001.jsonl.active"
-    active.write_text("{}\n", encoding="utf-8")
-    os.utime(active, (expired, expired))
-    unrelated = mcp / "custom-file.jsonl"
-    unrelated.write_text("{}\n", encoding="utf-8")
-    os.utime(unrelated, (expired, expired))
+def _wait_available(writer, torn_down=False):
+    from time import monotonic, sleep
 
-    with FileLock(str(active) + ".lock"):
-        writer = runlog.RunLog()
-        writer.record("host.startup", "started")
-        writer.attach(tmp_path)
-        writer.close()
-
-        assert not old.exists()
-        assert active.exists()
-        assert unrelated.exists()
-    (saved,) = (mcp.parent / "host").glob("*.jsonl")
-    event = json.loads(saved.read_text(encoding="utf-8"))
-    assert event["event"] == "host.startup" and event["phase"] == "started"
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        available = writer.capabilities()["available"]
+        if available != torn_down:
+            return available
+        sleep(0.02)
+    return writer.capabilities()["available"]
 
 
-def test_reattach_writes_new_events_to_the_new_root(tmp_path):
-    from time import sleep
-    from time import monotonic
+def _root(tmp_path):
+    (tmp_path / "runtime/logs").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime/locks").mkdir(parents=True, exist_ok=True)
+    return tmp_path
 
-    def eventually(predicate):
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            if predicate():
-                return True
-            sleep(0.02)
-        return False
 
-    def entries(root):
-        directory = root / "runtime/logs/host"
-        if not directory.is_dir():
-            return []
-        return [json.loads(path.read_text(encoding="utf-8"))
-                for path in (*directory.glob("*.jsonl"), *directory.glob("*.jsonl.active"))]
+@pytest.fixture
+def writer(tmp_path):
+    instance = runlog.RunLog()
+    instance.attach(_root(tmp_path))
+    assert _wait_available(instance)
+    yield instance
+    instance.close()
 
-    writer = runlog.RunLog()
-    source, target = tmp_path / "source", tmp_path / "target"
-    writer.attach(source)
-    writer.record("storage.reset", "started")
+
+def test_events_and_attachments_are_committed_together(writer, tmp_path):
+    event_id = writer.record(
+        "siril.run", "finished", outcome="failed", stage="run_script",
+        reason_code="siril_nonzero_exit", error_code="SIRIL_RUN_FAILED", failure_role="primary",
+        source="host.siril", siril_run_id="a" * 32,
+        attachment=Attachment("siril_output_tail", "exit 1\n"),
+        attrs={"command": "stack"})
+    assert event_id is not None
+    writer.flush()
+    page = writer.get(DiagnosticSelector("event_id", event_id))
+    assert page.status == "found"
+    assert page.events[0]["ids"]["siril_run_id"] == "a" * 32
+    assert page.events[0]["attachment"] == {"kind": "siril_output_tail", "stored_utf8_bytes": 7,
+                                            "was_truncated": False}
+    assert writer.attachment(event_id) == b"exit 1\n"
+
+
+def test_checkpoint_pause_retries_and_queue_rejects_unaccepted_event(writer, monkeypatch):
+    monkeypatch.setattr(runlog, "MAX_QUEUE", 1)
+    blocked, attempted = Event(), Event()
+    blocked.set()
+    checkpoint = LogStore._checkpoint
+
+    def inject(store):
+        if blocked.is_set():
+            attempted.set()
+            raise LogStoreError("checkpoint_blocked", "write")
+        checkpoint(store)
+
+    monkeypatch.setattr(LogStore, "_checkpoint", inject)
+    fields = dict(outcome="failed", stage="copy", reason_code="file_copy_failed",
+                  error_code="FILE_COPY_FAILED", failure_role="primary", source="host.node")
+    accepted = writer.record("node.execute", "finished", **fields)
+    assert attempted.wait(2)
+    assert not _wait_available(writer, torn_down=True)
+    assert writer.capabilities()["reason"] == "checkpoint_blocked"
+    assert writer.record("node.execute", "finished", **fields) is None
+    blocked.clear()
+    assert _wait_available(writer)
+    writer.flush()
+    assert [row["event_id"] for row in writer.search(SearchFilters(0, 2 ** 62)).items] == [accepted]
+
+
+def test_detach_with_blocked_checkpoint_keeps_pending_events(writer, monkeypatch):
+    monkeypatch.setattr(runlog, "DETACH_WAIT_SECONDS", 0.1)
+    blocked, attempted = Event(), Event()
+    blocked.set()
+    checkpoint = LogStore._checkpoint
+
+    def inject(store):
+        if blocked.is_set():
+            attempted.set()
+            raise LogStoreError("checkpoint_blocked", "write")
+        checkpoint(store)
+
+    monkeypatch.setattr(LogStore, "_checkpoint", inject)
+    event_id = writer.record("host.startup", "finished", outcome="succeeded")
+    assert event_id is not None and attempted.wait(2)
     try:
-        assert eventually(lambda: [row["phase"] for row in entries(source)] == ["started"])
-        writer.attach(target)
-        writer.record("storage.reset", "finished")
-        assert eventually(lambda: [row["phase"] for row in entries(target)] == ["finished"])
+        with pytest.raises(StorageError) as exc:
+            writer.detach()
+        assert exc.value.code == "DIAGNOSTICS_RESET_BLOCKED"
+        assert exc.value.details == {"stage": "drain_diagnostics", "reason_code": "checkpoint_blocked"}
+        assert writer.queued(event_id) is not None
     finally:
-        writer.close()
-    assert [row["phase"] for row in entries(source)] == ["started"]
-    assert sorted(path.name for path in (source / "runtime/logs/host").iterdir())[0].endswith(".jsonl")
+        blocked.clear()
+    assert _wait_available(writer)
+    writer.flush()
+    assert writer.get(DiagnosticSelector("event_id", event_id)).status == "found"
 
 
-def test_attached_writer_records_without_a_request_context(tmp_path):
-    writer = runlog.RunLog()
-    writer.attach(tmp_path)
+def test_detach_waits_for_the_inflight_write_and_closes_on_the_owner(writer, monkeypatch):
+    started, release, detached = Event(), Event(), Event()
+    owners = []
+    append = LogStore.append_batch
+    close = LogStore.close
+
+    def write(store, batch):
+        owners.append(get_ident())
+        started.set()
+        assert release.wait(3)
+        return append(store, batch)
+
+    def close_on_owner(store):
+        owners.append(get_ident())
+        close(store)
+
+    def detach():
+        writer.detach()
+        detached.set()
+
+    monkeypatch.setattr(LogStore, "append_batch", write)
+    monkeypatch.setattr(LogStore, "close", close_on_owner)
+    assert writer.record("host.startup", "finished", outcome="succeeded")
+    assert started.wait(2)
+    thread = Thread(target=detach)
+    thread.start()
     try:
-        runlog.record("node.execute", "finished", source="host.node", node_id="AstroPhotoTest",
-                      outcome="succeeded", duration_ms=12.5, count=2)
+        assert not detached.wait(0.1)
     finally:
-        writer.close()
-    (path,) = (tmp_path / "runtime/logs/host").glob("*.jsonl")
-    event = json.loads(path.read_text(encoding="utf-8"))
-    assert event["source"] == "host.node"
-    assert event["node_id"] == "AstroPhotoTest"
-    assert event["duration_ms"] == 12.5
-    assert event["count"] == 2
+        release.set()
+        thread.join(5)
+    assert detached.is_set()
+    assert len(owners) == 2 and owners[0] == owners[1]
 
 
-def test_error_level_comes_from_the_shared_catalog(tmp_path):
-    writer = runlog.RunLog()
-    writer.attach(tmp_path)
-    try:
-        runlog.record("siril.run", "finished", source="host.siril", outcome="failed",
-                      error_code="SIRIL_RUN_FAILED", run_id="a" * 32)
-        runlog.record("storage.open", "finished", source="host.storage", outcome="denied",
-                      error_code="INVALID_REQUEST")
-    finally:
-        writer.close()
-    (path,) = (tmp_path / "runtime/logs/host").glob("*.jsonl")
-    events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    assert [event["level"] for event in events] == ["ERROR", "WARNING"]
-    assert all("route" not in event for event in events)
+def test_invalid_events_are_counted_and_never_written(writer):
+    assert writer.record("node.execute", "finished", outcome="succeeded", source="host.node",
+                         attrs={"unknown": 1}) is None
+    assert writer.record("node.execute", "finished", outcome="failed", source="host.node") is None
+    assert writer.record("mcp.tool", "finished", outcome="succeeded", source="host.api") is None
+    assert writer.losses()["invalid_event"] == 3
+    writer.flush()
+    page = writer.search(SearchFilters(0, 2 ** 62))
+    assert page.items == []
 
 
-def test_raw_siril_diagnostics_are_bounded_and_separate_from_jsonl(tmp_path):
-    writer = runlog.RunLog()
-    writer.attach(tmp_path)
-    run_id = "b" * 32
-    try:
-        runlog.store_diagnostic(run_id, "raw C:/Users/Alice/private.fit")
-    finally:
-        writer.close()
-    raw = tmp_path / "runtime/logs/siril" / f"{run_id}.log"
-    assert raw.read_text(encoding="utf-8") == "raw C:/Users/Alice/private.fit"
-    assert not list((tmp_path / "runtime/logs/host").glob("*.jsonl"))
+def test_search_returns_only_primary_failures_newest_first(writer):
+    writer.record("node.execute", "finished", outcome="succeeded", source="host.node",
+                  attrs={"submission_state": "succeeded"})
+    first = writer.record("node.execute", "finished", outcome="failed", stage="resolve_source",
+                          reason_code="source_file_not_found", error_code="SOURCE_NOT_FOUND",
+                          failure_role="primary", source="host.node", prompt_id="p", node_id="1")
+    second = writer.record("node.execute", "finished", outcome="failed", stage="copy",
+                          reason_code="file_copy_failed", error_code="FILE_COPY_FAILED",
+                          failure_role="primary", source="host.node", prompt_id="p", node_id="2")
+    writer.flush()
+    page = writer.search(SearchFilters(0, 2 ** 62))
+    assert [item["event_id"] for item in page.items] == [second, first]
+    filtered = writer.search(SearchFilters(0, 2 ** 62, error_code="SOURCE_NOT_FOUND"))
+    assert [item["event_id"] for item in filtered.items] == [first]
 
 
-def test_unknown_and_sensitive_fields_are_not_written(tmp_path):
-    writer = runlog.RunLog()
-    writer.attach(tmp_path)
-    try:
-        runlog.record("node.execute", "finished", source="host.node", path="C:/Users/Alice/private.fit",
-                      unknown=1, outcome="succeeded")
-    finally:
-        writer.close()
-    (path,) = (tmp_path / "runtime/logs/host").glob("*.jsonl")
-    event = json.loads(path.read_text(encoding="utf-8"))
-    assert "path" not in event
-    assert "unknown" not in event
-    assert event["outcome"] == "succeeded"
+def test_prompt_detail_is_scoped_to_the_execution_node(writer):
+    writer.record("node.execute", "finished", outcome="failed", stage="resolve_source",
+                  reason_code="source_file_not_found", error_code="SOURCE_NOT_FOUND",
+                  failure_role="primary", source="host.node", prompt_id="p", node_id="1")
+    writer.record("node.execute", "finished", outcome="accepted", operation_id="123e4567-e89b-12d3-a456-426614174000",
+                  source="host.node", prompt_id="p", node_id="2")
+    writer.flush()
+    page = writer.get(DiagnosticSelector("prompt_id", "p", "1"))
+    assert page.status == "found"
+    assert [event["ids"]["node_id"] for event in page.events] == ["1"]
+    other = writer.get(DiagnosticSelector("operation_id", "123e4567-e89b-12d3-a456-426614174000"))
+    assert [event["ids"].get("node_id") for event in other.events] == ["2"]
+
+
+def test_cursor_is_signed_and_bound_to_the_running_store(writer):
+    for index in range(3):
+        writer.record("node.execute", "finished", outcome="failed", stage="copy",
+                      reason_code="file_copy_failed", error_code="FILE_COPY_FAILED",
+                      failure_role="primary", source="host.node", node_id=str(index))
+    writer.flush()
+    page = writer.search(SearchFilters(0, 2 ** 62, limit=2))
+    assert page.next_cursor is not None
+    remaining = writer.search(SearchFilters(0, 2 ** 62, limit=2, cursor=page.next_cursor))
+    assert len(remaining.items) == 1
+    tampered = page.next_cursor[:-4] + "AAAA"
+    with pytest.raises(StorageError) as failure:
+        writer.search(SearchFilters(0, 2 ** 62, limit=2, cursor=tampered))
+    assert failure.value.code == "INVALID_REQUEST"
+
+
+def test_legacy_log_directories_block_the_store(tmp_path):
+    _root(tmp_path)
+    (tmp_path / "runtime/logs/host").mkdir()
+    instance = runlog.RunLog()
+    instance.attach(tmp_path)
+    from time import monotonic, sleep
+
+    deadline = monotonic() + 5
+    while monotonic() < deadline and instance.capabilities()["reason"] != "legacy_files_present":
+        sleep(0.02)
+    assert instance.capabilities() == {"available": False, "reason": "legacy_files_present"}
+    instance.close()
+
+
+def test_queries_fail_with_a_stable_reason_when_no_root_is_attached(tmp_path):
+    instance = runlog.RunLog()
+    with pytest.raises(StorageError) as failure:
+        instance.search(SearchFilters(0, 2 ** 62))
+    assert failure.value.code == "DIAGNOSTICS_UNAVAILABLE"
+    assert failure.value.details == {"stage": "open", "reason_code": "root_not_verified"}
+    instance.close()
+
+
+def test_rewriting_the_same_event_id_keeps_the_first_record(tmp_path):
+    store = LogStore.open(_root(tmp_path), runtime_id="11111111-1111-1111-1111-111111111111",
+                          generation=1, signing_key=b"1" * 32)
+    correlation = Correlation("0" * 8 + "-0000-0000-0000-" + "0" * 12, initiator="system")
+    event = build_event(
+        "host.startup", correlation,
+        EventFields(outcome="succeeded", source="host.lifecycle", attrs={"step": "ready"}),
+        event_id="123e4567-e89b-12d3-a456-426614174000")
+    assert store.append_batch([event]).inserted == 1
+    assert store.append_batch([event]).duplicates == 1
+    assert store.get(DiagnosticSelector("event_id", event.event_id)).events[0]["event_name"] == "host.startup"
+    store.close()
+
+
+def test_store_rejects_unsupported_schema(tmp_path):
+    _root(tmp_path)
+    root = tmp_path / "runtime/logs"
+    path = root / "diagnostics.sqlite3"
+    connection = sqlite3.connect(str(path))
+    connection.execute("PRAGMA user_version=9")
+    connection.commit()
+    connection.close()
+    with pytest.raises(LogStoreError) as failure:
+        LogStore.open(tmp_path, runtime_id="0" * 8 + "-0000-0000-0000-" + "0" * 12,
+                      generation=1, signing_key=b"0" * 32)
+    assert failure.value.reason == "store_schema_invalid"
+
+
+def test_records_lost_is_stored_as_a_diagnostic_observation(writer):
+    writer.record_losses({"queue_full": 2})
+    writer.flush()
+    page = writer.search(SearchFilters(0, 2 ** 62))
+    assert page.items == []
+    assert any(note["code"] == "records_dropped" for note in page.evidence_notes)
+
+
+def test_event_registry_rejects_unregistered_shapes():
+    correlation = Correlation("0" * 8 + "-0000-0000-0000-" + "0" * 12)
+    with pytest.raises(LogEventError):
+        build_event("node.execute", correlation, EventFields(source="host.api"))
+    with pytest.raises(LogEventError):
+        build_event("node.execute", correlation,
+                    EventFields(outcome="failed", source="host.node", stage="copy",
+                                reason_code="file_copy_failed", error_code="FILE_COPY_FAILED"))

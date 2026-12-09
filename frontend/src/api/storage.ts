@@ -1,4 +1,4 @@
-import { ApiError, isRecord, requestJson } from './client';
+import { ApiError, isRecord, requestParsedJson } from './client';
 
 export type Workspace = {
   id: string; name: string; root_path: string; status: string; enabled: boolean;
@@ -37,7 +37,11 @@ export async function browseDirectory(path: string | null, includeFiles: boolean
   if (includeFiles) params.set('files', '1');
   if (path !== null) params.set('path', path);
   const query = params.toString();
-  const data = await requestJson(prefix + '/storage/directories' + (query ? '?' + query : ''), 'GET', undefined, signal);
+  return requestParsedJson(prefix + '/storage/directories' + (query ? '?' + query : ''), 'GET',
+    data => parseDirectory(data, path, includeFiles), { signal });
+}
+
+function parseDirectory(data: unknown, path: string | null, includeFiles: boolean): DirectoryListing {
   const validEntries = (value: unknown): value is { name: string; path: string }[] => Array.isArray(value) && value.every(item =>
     isRecord(item) && typeof item.name === 'string' && typeof item.path === 'string');
   if (!isRecord(data) || !(data.path === null || typeof data.path === 'string') ||
@@ -58,8 +62,11 @@ function operation(value: unknown): value is Operation {
     value.kind === 'import';
 }
 
-export async function fetchStorage(signal?: AbortSignal): Promise<Storage> {
-  const data = await requestJson(prefix + '/storage', 'GET', undefined, signal);
+export function fetchStorage(signal?: AbortSignal): Promise<Storage> {
+  return requestParsedJson(prefix + '/storage', 'GET', parseStorage, { signal });
+}
+
+function parseStorage(data: unknown): Storage {
   if (isRecord(data) && typeof data.reason === 'string') throw new ApiError(data.reason);
   if (!isRecord(data) || typeof data.status !== 'string' || !['ready', 'degraded'].includes(data.status) ||
     !isRecord(data.data_root) || !strings(data.data_root, ['path', 'source']) ||
@@ -80,14 +87,21 @@ export async function fetchStorage(signal?: AbortSignal): Promise<Storage> {
 }
 
 export async function mutate(path: string, body: Record<string, unknown>, signal: AbortSignal, method = 'POST', timeoutMs?: number | null) {
-  const data = await requestJson(prefix + path, method, body, signal, timeoutMs);
+  return requestParsedJson(prefix + path, method, mutationReceipt, { body, signal, timeoutMs });
+}
+
+function mutationReceipt(data: unknown) {
   if (!isRecord(data) || typeof data.request_id !== 'string') throw new ApiError('schema');
   return data;
 }
 
 export async function removalPreview(id: string, revision: number, signal: AbortSignal) {
-  const data = await mutate('/storage/locations/' + encodeURIComponent(id) + '/removal-impact',
-    { expected_revision: revision }, signal);
+  return requestParsedJson(prefix + '/storage/locations/' + encodeURIComponent(id) + '/removal-impact',
+    'POST', parseRemovalPreview, { body: { expected_revision: revision }, signal });
+}
+
+function parseRemovalPreview(value: unknown) {
+  const data = mutationReceipt(value);
   const { path, offline, impact_revision, files, projects, calibrations } = data;
   const entries = (value: unknown): value is string[] =>
     Array.isArray(value) && value.every(entry => typeof entry === 'string');
@@ -128,8 +142,11 @@ function validStatus(value: Record<string, unknown>): boolean {
     ['queued', 'running', 'completed', 'partial', 'failed', 'cancelled'].includes(value.status);
 }
 
-export async function fetchReceipt(job: Operation, signal: AbortSignal): Promise<Receipt> {
-  const data = await requestJson(prefix + operationPath(job), 'GET', undefined, signal);
+export function fetchReceipt(job: Operation, signal: AbortSignal): Promise<Receipt> {
+  return requestParsedJson(prefix + operationPath(job), 'GET', data => parseReceipt(data, job), { signal });
+}
+
+function parseReceipt(data: unknown, job: Operation): Receipt {
   if (!isRecord(data) || !validStatus(data) || data.operation_id !== job.operation_id || data.kind !== job.kind ||
     (data.origin !== undefined && data.origin !== 'agent' && data.origin !== 'browser') ||
     (data.cancel_requested !== undefined && typeof data.cancel_requested !== 'boolean') ||
@@ -138,8 +155,11 @@ export async function fetchReceipt(job: Operation, signal: AbortSignal): Promise
   return data as Receipt;
 }
 
-export async function fetchOperations(signal: AbortSignal): Promise<Receipt[]> {
-  const data = await requestJson(prefix + '/storage/operations', 'GET', undefined, signal);
+export function fetchOperations(signal: AbortSignal): Promise<Receipt[]> {
+  return requestParsedJson(prefix + '/storage/operations', 'GET', parseOperations, { signal });
+}
+
+function parseOperations(data: unknown): Receipt[] {
   if (!isRecord(data) || !Array.isArray(data.operations) || !data.operations.every(value => {
     if (!isRecord(value)) return false;
     const { receipt, error } = value;

@@ -12,7 +12,7 @@
 
 | SC id | 场景名 | 前置条件 | 操作/输入 | 可观察预期 | 需求依据 | 实现证据 | 测试证据 | 用户确认 | 建议状态 | 建议工作性质 | 建议目录名 | 证据附件 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SC-B15-01 | 真实 Agent 联调可观测 | 隔离数据根、内置 HTTP MCP、选定客户端 | 自然语言完成设备/素材/项目并故意重复建项目 | 事件与调用可对应、回读一致、冲突有回执、缺口标示 | /用/报 | 现行内置 HTTP 见 astrophoto/host/mcp_runtime.py；历史脚本已迁 evidence/ | 未运行（历史记录为通过，前置已失效） | 无 | active-未验证 | feature | 2026-11-25_真实Agent联调可观测 | 脚本+2 JSON |
+| SC-B15-01 | 真实 Agent 联调可观测 | 隔离数据根、内置 HTTP MCP、选定客户端 | 自然语言完成设备/素材/项目并故意重复建项目 | 事件与调用可对应、回读一致、冲突有回执、缺口标示 | /用/报 | 现行内置 HTTP 见 astrophoto/host/mcp_runtime.py；历史脚本已迁 evidence/ | 未运行（历史记录为通过，前置已失效） | 无 | 已放弃（当时未验证） | research | 2026-11-25_真实Agent联调可观测 | 脚本+2 JSON |
 | SC-B15-02 | 产品 Skill 随包可读取 | MCP 服务已注册业务工具 | 列出并读取产品 Skill，与注册工具比对 | Skill 可读、与工具一致、非法 Skill 启动失败 | 用/码 | mcp/src/astrophoto_mcp/server.py:115 | mcp/tests/protocol/skills 实测 8 passed | 无 | completed | feature | archive/completed/feature/2026-11-25_产品Skill随包可读取 | 无 |
 | SC-B15-03 | MCP 工具按类别披露 | 业务工具已注册、客户端已连接 | 读初始列表、类别列表、按名直接调用 | 初始只有发现入口、类别与注册一致、调用一致 | 用/码 | mcp/src/astrophoto_mcp/discovery.py:22,41-69 | mcp/tests/protocol/discovery 实测 8 passed | 无 | completed | feature | archive/completed/feature/2026-11-25_MCP工具按类别披露 | 无 |
 | SC-B15-04 | 本机直连不要求业务令牌 | 回环单用户宿主、无令牌 | Agent 读写并附 Authorization 重试 | 无令牌可用、带 Authorization 直连被拒 | 用/码 | astrophoto/api/dispatch.py:113-119 | test_agent_direct_rules 31 passed；test_http_dispatch 6 passed | 无 | completed | feature | archive/completed/feature/2026-11-25_本机直连不要求业务令牌 | 无 |
@@ -66,7 +66,7 @@
 
 | 旧路径 | 新路径 | 大小 | 所属场景 |
 | --- | --- | ---: | --- |
-| archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature_acceptance_agent.py | .agents/features/archive/paused/research/2026-11-25_真实Agent联调可观测/evidence/feature_acceptance_agent.py | 5,593 B | SC-01 |
+| archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/feature_acceptance_agent.py | .agents/features/abandoned/research/2026-11-25_真实Agent联调可观测/evidence/feature_acceptance_agent.py | 5,593 B | SC-01 |
 | 同目录 feature-close-verified-agent.json | 同上 evidence/feature-close-verified-agent.json | 4,530 B | SC-01 |
 | 同目录 feature-close-baseline.json | 同上 evidence/feature-close-baseline.json | 9,246 B | SC-01 |
 
@@ -78,7 +78,7 @@
 
 | SC id | 目标路径 | 状态 | 六章节齐全 | 附件搬入 | 并入已有 |
 | --- | --- | --- | --- | --- | --- |
-| SC-B15-01 | .agents/features/archive/paused/research/2026-11-25_真实Agent联调可观测 | active-未验证 | 是（45 行） | 3 | — |
+| SC-B15-01 | .agents/features/abandoned/research/2026-11-25_真实Agent联调可观测 | 已放弃（当时未验证） | 是（45 行） | 3 | — |
 | SC-B15-02 | archive/completed/feature/2026-11-25_产品Skill随包可读取 | completed | 是（41 行） | — | — |
 | SC-B15-03 | archive/completed/feature/2026-11-25_MCP工具按类别披露 | completed | 是（41 行） | — | — |
 | SC-B15-04 | archive/completed/feature/2026-11-25_本机直连不要求业务令牌 | completed | 是（41 行） | — | — |
@@ -90,15 +90,15 @@
 | SC-B15-10 | archive/abandoned/feature/2026-11-25_按软件操作清单生成节点 | abandoned | 是（41 行） | — | — |
 | SC-B15-11 | archive/completed/feature/2026-11-26_素材变更仅在提交后通知 | completed | 是（41 行） | — | — |
 | SC-B15-12 | archive/completed/bugfix/2026-11-26_通知失败不误报已提交写入 | completed | 是（39 行） | — | — |
-| SC-B15-13 | .agents/features/archive/paused/bugfix/2026-11-26_素材变更后侧栏与来源节点自动刷新 | active-未验证 | 是（41 行） | — | — |
-| SC-B15-14 | .agents/features/archive/paused/bugfix/2026-11-26_所选素材移除提示与离线区分 | active-未验证 | 是（41 行） | — | — |
-| SC-B15-15 | .agents/features/archive/paused/feature/2026-11-26_画布读取当前图与节点 | active-未验证 | 是（41 行） | — | — |
-| SC-B15-16 | .agents/features/archive/paused/feature/2026-11-26_画布编辑与占用替换 | active-需用户界面验收 | 是（41 行） | — | — |
+| SC-B15-13 | .agents/features/paused/bugfix/2026-11-26_素材变更后侧栏与来源节点自动刷新 | active-未验证 | 是（41 行） | — | — |
+| SC-B15-14 | .agents/features/paused/bugfix/2026-11-26_所选素材移除提示与离线区分 | active-未验证 | 是（41 行） | — | — |
+| SC-B15-15 | .agents/features/paused/feature/2026-11-26_画布读取当前图与节点 | active-未验证 | 是（41 行） | — | — |
+| SC-B15-16 | .agents/features/paused/feature/2026-11-26_画布编辑与占用替换 | active-需用户界面验收 | 是（41 行） | — | — |
 | SC-B15-17 | archive/completed/feature/2026-11-26_画布目标失效时拒绝写入 | completed | 是（40 行） | — | — |
-| SC-B15-18 | .agents/features/archive/paused/feature/2026-11-26_节点单轮调参预览与对照 | active-未验证 | 是（42 行） | — | — |
+| SC-B15-18 | .agents/features/paused/feature/2026-11-26_节点单轮调参预览与对照 | active-未验证 | 是（42 行） | — | — |
 | SC-B15-19 | archive/completed/bugfix/2026-11-26_源文件变化后拒绝旧预览写回 | completed | 是（40 行） | — | — |
-| SC-B15-20 | .agents/features/archive/paused/feature/2026-11-26_工作流文件另存与读取 | active-未验证 | 是（41 行） | — | — |
-| SC-B15-21 | .agents/features/archive/paused/feature/2026-11-26_工作流执行提交与任务回执 | active-未验证 | 是（42 行） | — | — |
+| SC-B15-20 | .agents/features/paused/feature/2026-11-26_工作流文件另存与读取 | active-未验证 | 是（41 行） | — | — |
+| SC-B15-21 | .agents/features/paused/feature/2026-11-26_工作流执行提交与任务回执 | active-未验证 | 是（42 行） | — | — |
 | SC-B15-22 | archive/completed/bugfix/2026-11-26_同名工作流并发创建冲突 | completed | 是（39 行） | — | — |
 | SC-B15-23 | .agents/features/2026-12-06_工作流历史版本（追加 S3） | active-待决定候选 | 原有六章节保持 | — | 是 |
 | SC-B15-24 | .agents/features/2026-12-06_用户记忆与个性化（追加 S3） | active-待决定候选 | 原有六章节保持 | — | 是 |

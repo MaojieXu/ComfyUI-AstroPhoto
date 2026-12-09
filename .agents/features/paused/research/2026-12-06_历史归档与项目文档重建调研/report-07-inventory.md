@@ -34,11 +34,12 @@
 
 ```sh
 python -c "import hashlib,json
-p='.agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-file-inventory.json'
+p='.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-file-inventory.json'
 b=open(p,'rb').read()
 print(len(b), b.count(b'\n'), hashlib.sha256(b).hexdigest(), hashlib.sha1(b).hexdigest(), hashlib.md5(b).hexdigest())
 d=json.loads(b.decode('utf-8')); print(type(d).__name__, len(d), sorted({k for x in d for k in x}))
 print('_note' in b.decode('utf-8'))"
+# 以下为当时的 Git 核对命令和结果，保留历史路径。
 git ls-files --error-unmatch ".agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-file-inventory.json"   # 退出码 1
 git status --porcelain ".agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-file-inventory.json"          # 退出码 0，输出 "?? …"
 ```
@@ -91,7 +92,7 @@ git show HEAD:<旧路径>                                                       
 
 | 项 | 实测 | 结论 |
 | --- | --- | --- |
-| 路径 | `.agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-file-inventory.json` | — |
+| 路径 | `.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-file-inventory.json` | — |
 | 字节数 | **49 698** | — |
 | 行数（LF 计数） | 1 423 | — |
 | SHA-256 | `bbf62e3d5939ee759599c9f95daa1a33c58cffd93ff12f902c29e1a6ef2ab3a8` | 本轮唯一权威摘要 |
@@ -182,7 +183,7 @@ git show HEAD:<旧路径>                                                       
 | `2026-11-22-01` | `2026-11-22_空数据根首建四个目录与两份配置/evidence/**`（28 条：`reviews/`、`host/d`、`host/o`、`RUN-001`、`RUN-003`）、`2026-12-06_素材导入与设备表单/evidence` | 附件 28/35 有字节副本；7 条 Markdown 记录仅 Git＋来源级引用（18 处）。`07_CLOSE.md` 记 44 份与 35 份的差额仍未查明（§9-3） |
 | `2026-11-22-02` | `2026-11-22_设备五类档案新增与编辑保存/evidence`（`environment.md`、`host-pytest.xml`）、`2026-11-22_新增存储位置拒绝卷根与重叠路径/evidence`（`storage-drive-root.png`） | 14 条有副本；`storage-path-conflict.png` 有**文字记录**（`storage-path-conflict-说明.md`，明确写原件不在仓库、脱敏约定）；`RUN-003/backend-integration.xml` 由日志记「未搬」；其余为仅 Git |
 | `2026-11-24-03` | `2026-12-06_素材导入与设备表单/evidence/asset-import-run-001/`（19 件，含 `README.md` 索引）、`2026-11-24_导入页不选项目`、`2026-11-24_子帧组详情共享参数与只读单帧`、`archive/completed/feature/2026-11-24_复制导入按可读路径落盘/evidence/`（6 件已改名 `head-RUN-00x.txt`）、`2026-11-24_素材筛选分区按全库实际值` | 53 条中 45 条有副本（全部 37 张 PNG 里唯一无副本的 `storage-path-conflict.png` 属 11-22-02）；其余 8 条为记录级 |
-| `2026-11-25-04` | `2026-11-25_真实Agent联调可观测/evidence/`（6 件：2 JSON＋2 TXT＋1 PY＋`retest-hashes.json`） | 验收脚本与 JSON 唯一证据已入证据目录；记录级 8 |
+| `2026-11-25-04` | [已放弃 Feature 的历史证据](../../../abandoned/research/2026-11-25_真实Agent联调可观测/evidence/)（6 件：2 JSON＋2 TXT＋1 PY＋`retest-hashes.json`） | 验收脚本与 JSON 唯一证据已入证据目录；记录级 8 |
 | `2026-11-25-05` | `archive/completed/refactor/2026-11-25_文档知识权责入口与非空权威页`、`2026-11-25_文档区分历史规划与未验证` | 7 条记录级；无副本 |
 | `2026-11-25-06` | `2026-12-06_V1遗留收尾/evidence/V1-AUDIT-台账.md`（1205 行，字节相同） | 1 条整文承接＋6 条记录级 |
 | `2026-11-25-07` | `2026-12-06_契约治理索引/evidence/agent-knowledge-software/{TECH,CLOSE}.md`（第六阶段恢复） | 记录级：`2026-12-06_知识检索`、`用户记忆与个性化`、`工作流历史版本` 等；6 条仅 Git |
@@ -216,7 +217,7 @@ git show HEAD:<旧路径>                                                       
 | JSON 测试输入/回执 | 23 | 22 | 0 | 0 | 1 | 未入证据的 `DEV_117_REVIEW_INPUTS.json` 无任何引用 |
 | 文本记录 TXT | 13 | 13 | 0 | 0 | 0 | 全部有副本（含改名的 `head-RUN-00x.txt`） |
 | JUnit/XML | 12 | 11 | 0 | 0 | 1 | 未入证据的 `RUN-003/backend-integration.xml`，日志已记「未搬」 |
-| 验收脚本 PY | 6 | 6 | 0 | 0 | 0 | `2026-11-25_真实Agent联调可观测/evidence` |
+| 验收脚本 PY | 6 | 6 | 0 | 0 | 0 | [已放弃 Feature 的历史证据](../../../abandoned/research/2026-11-25_真实Agent联调可观测/evidence/) |
 | SHA-256 基线 | 2 | 2 | 0 | 0 | 0 | `snapshot-before.sha256`、`media-check-script.sha256` |
 | 补丁 PATCH | 1 | 1 | 0 | 0 | 0 | `REVIEW-001_diff.patch` |
 | **合计** | **237** | **106** | **12** | **14** | **105** | — |

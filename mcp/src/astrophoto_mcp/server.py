@@ -18,9 +18,11 @@ from .api.workflow import WorkflowClient
 from .config import direct_url, resolve_comfy_url
 from .discovery import CategoryDisclosure, register_discovery
 from .runtime.connections import ConnectionMiddleware, ConnectionRegistry, SessionObserver, session_id
-from .runtime.runlog import RunLog, ToolRunLog, log_root
+from .api.diagnostics import DiagnosticsAPI
+from .runtime.runlog import McpEventSink, RunLog, ToolRunLog
 from .runtime.task_origins import TaskOrigins
 from .tools.canvas import register_canvas_tools
+from .tools.diagnostics import register_diagnostics
 from .tools.equipment import register_equipment
 from .tools.equipment_groups import register_equipment_groups
 from .tools.library import register_library
@@ -45,7 +47,8 @@ Categories: equipment
 imports, subframes, source folders and calibration bindings), projects (projects, logical
 folders and asset references),
 canvas (find node types, inspect and edit open graphs), workflow (files, execution and job outputs),
-and node (inspect a node input and compare one parameter preview at a time).
+node (inspect a node input and compare one parameter preview at a time),
+and diagnostics (search recent failures and read one diagnostic chain by an exact id).
 Before your first AstroPhoto tool call, call connect once with the role
 parameter set to a recognizable name of your choice, such as "Codex" or
 "Workflow Assistant". Keep the name within 120 characters and do not
@@ -62,10 +65,11 @@ to identify a live page before editing. Canvas edits do not submit a workflow to
 
 
 def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None,
-                  connections: ConnectionRegistry | None = None, host_instance_id: str | None = None, root_provider=None, route_prefix=None) -> FastMCP:
+                  connections: ConnectionRegistry | None = None, host_instance_id: str | None = None,
+                  route_prefix=None, event_sink: McpEventSink | None = None) -> FastMCP:
     disclosure = CategoryDisclosure()
     http = HTTPSession(transport, host_instance_id=host_instance_id, route_prefix=route_prefix)
-    runlog = RunLog(log_root(), root_provider=(root_provider or (lambda: None)) if host_instance_id is not None else None)
+    runlog = RunLog(event_sink)
 
     @asynccontextmanager
     async def lifespan(server):
@@ -106,6 +110,8 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
         register_canvas_tools(server, canvas, connections)
         register_workflow_tools(server, WorkflowClient(canvas))
         register_node_tools(server, canvas)
+        if host_instance_id is not None:
+            register_diagnostics(server, DiagnosticsAPI(url, transport, session=http))
     # Only package-owned business skills can be served. Never discover .agents/
     # or user home directories. The official provider validates each skill and
     # fails startup for invalid content.
@@ -114,7 +120,8 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     return server
 
 
-def create_http_app(host_url: str, host_instance_id: str, connections: ConnectionRegistry, *, route_prefix, root_provider=None):
+def create_http_app(host_url: str, host_instance_id: str, connections: ConnectionRegistry, *, route_prefix, event_sink=None):
     """Create a stateful HTTP endpoint bound to the host that started it."""
-    server = create_server(host_url, connections=connections, host_instance_id=host_instance_id, root_provider=root_provider, route_prefix=route_prefix)
+    server = create_server(host_url, connections=connections, host_instance_id=host_instance_id,
+                           route_prefix=route_prefix, event_sink=event_sink)
     return SessionObserver(server.http_app(path="/mcp", stateless_http=False), connections)

@@ -68,7 +68,10 @@ export function useIssueNotice(getIssue: () => Issue | undefined) {
         retry && { label: t('actions.retry'), run: () => { if (notices.get(next) === shared) runAll(shared); } },
         undefined, { label: t('diagnostics.export'), run: () => {
           closeDetails?.();
-          openDiagnostics({ operationId: issue.operationId, runId: issue.runId });
+          const selector = issue.operationId
+            ? { kind: 'operation_id' as const, id: issue.operationId }
+            : issue.runId ? { kind: 'event_id' as const, id: issue.runId } : undefined;
+          openDiagnostics({ selector });
         } });
     };
     shared.toast = notifyHost(issue.kind ?? 'error', issue.title, {

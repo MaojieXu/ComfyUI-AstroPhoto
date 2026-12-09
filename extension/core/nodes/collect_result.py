@@ -3,11 +3,25 @@
 from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Preview, import_source
 
 
+def _catalog_kind(catalog):
+    import json
+
+    try:
+        value = json.loads(catalog if isinstance(catalog, str) and catalog else "{}")
+    except (TypeError, ValueError):
+        return "unreadable"
+    kind = value.get("catalog", {}).get("kind") if isinstance(value, dict) else None
+    return kind if isinstance(kind, str) and 1 <= len(kind) <= 64 else "unreadable"
+
+
 def _execute(node, source, catalog):
     from comfy_api.latest import io
 
     operation = import_source(node.storage(), source, catalog)
-    return io.NodeOutput(ui={"astrophoto_import_task": [operation]})
+    return io.NodeOutput(ui={
+        "astrophoto_import_task": [operation],
+        "astrophoto_event_attrs": {"catalog_kind": _catalog_kind(catalog)},
+    })
 
 
 COLLECT_RESULT = NodeDefinition(
@@ -23,4 +37,5 @@ COLLECT_RESULT = NodeDefinition(
                           inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch", "factor"),
                       parameters=("stretch_mode", "linked"))),
     backend=_execute, with_node_context=True, not_idempotent=True, is_output_node=True,
+    receipt_key="astrophoto_import_task",
 )

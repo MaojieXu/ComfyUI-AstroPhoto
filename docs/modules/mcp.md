@@ -20,6 +20,8 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 本机直连部署注册 75 个工具：71 个业务工具，加上 `connect`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。[MCP 工具参考](../api/README.md) 的分类页由 `docs/api/inventory.json` 生成，只列 71 个业务工具；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
 
+统一诊断 Feature 启用后，已绑定的内置服务会多两个只读工具。按相同基线合计应为 77，当前数量以实际生成清单为准。 [诊断工具](../api/mcp/contracts.md#诊断工具)
+
 服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 不导入 `astrophoto` 或 `extension`，素材、设备、项目、画布和工作流能力都经公开 HTTP API 取得，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)，该边界由 `tests/packaging/test_mcp_boundary.py` 检查。
 
 ## 连接与会话
@@ -32,7 +34,9 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 诊断与验证边界
 
-嵌入服务在数据根就绪后将 MCP 日志写入其 `runtime/logs/mcp/`。数据根未就绪前，事件保存在进程内有界缓冲（1024 条 / 1 MiB，超限丢最旧，单条超过字节上限整条丢弃），不创建数据目录；就绪后按入队顺序交接并沿用既有轮转与保留规则。交接失败保留缓冲并重试，至少一次写入，可能重复；进程异常退出时未交接事件丢失，正常退出但始终未开库时丢弃并写一条标准错误诊断。若 MCP 不可用，先检查 Extension 是否成功加载、宿主是否为受支持的本机配置、依赖是否安装完整以及固定端口是否被占用；处理后可使用已实现的重试接口。面板中面向用户的故障指引尚未验收。
+统一诊断首版待实施。内置服务由宿主注入事件回调，共用其诊断 SQLite。独立装配 `create_server(..., event_sink=None)` 时无诊断写入端。诊断读取经已绑定宿主的 HTTP 契约，关联使用实际工具、请求和任务编号。 [统一诊断 Feature](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md)
+
+若 MCP 不可用，检查 Extension、宿主直连配置、依赖及固定端口，再使用现有重试接口。面板的面向用户故障指引尚未验收。
 
 构件清单、从解压构件导入及部分回环 HTTP 会话行为已通过自动化测试；它们不能替代真实 ComfyUI 宿主、Manager 安装或用户预览。Codex、Pi、DeepSeek Harness、OpenCode 和腾讯 WorkBuddy 的各自 HTTP 配置、连接、断开和角色兼容尚需逐项实测。
 

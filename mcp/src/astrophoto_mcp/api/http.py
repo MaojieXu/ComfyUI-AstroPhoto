@@ -160,6 +160,25 @@ class PublicHTTP:
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected host response")
         return payload
 
+    async def request_runtime_object(self, method, route, *, body=None, timeout=2.0):
+        """Call a read-only diagnostic route bound to the built-in host runtime."""
+        identity = self.session.host_instance_id
+        if identity is None:
+            raise ToolError("INSTANCE_UNAVAILABLE: diagnostics require the built-in AstroPhoto host")
+        headers = {RUNTIME_HEADER: identity, "X-AstroPhoto-Agent": "1"}
+        try:
+            async with self.session.session() as client:
+                response = await self.send(client, method, self.base_url, self.route(PREFIX + route),
+                                           body=body, headers=headers, timeout=timeout)
+        except httpx.TimeoutException:
+            raise HostTransportError("TIMEOUT: the AstroPhoto host did not answer the diagnostic request") from None
+        except httpx.HTTPError:
+            raise HostTransportError("NETWORK_ERROR: the AstroPhoto host could not be reached") from None
+        self.verify_runtime(response)
+        if response.status_code >= 400:
+            raise self._http_error(response)
+        return self.json_object(response)
+
     async def request_object(self, method, route, *, params=None, body=None, expected_instance=None):
         response = await self._response(method, PREFIX + route, params=params, body=body,
                                         expected_instance=expected_instance)

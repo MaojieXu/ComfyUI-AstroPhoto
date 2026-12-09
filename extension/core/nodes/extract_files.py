@@ -3,6 +3,20 @@
 from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, extract_files, result_scope
 
 
+def _selected_count(selection):
+    import json
+
+    try:
+        names = json.loads(selection)
+    except (TypeError, ValueError):
+        return 0
+    return len(names) if isinstance(names, list) else 0
+
+
+def path_available(directory):
+    return bool(str(directory))
+
+
 def _hidden():
     from comfy_api.latest import io
 
@@ -23,7 +37,11 @@ def _execute(node, folder_path, selection, astrophoto_result_scope=""):
     return io.NodeOutput(
         file_path if file_path is not None else ExecutionBlocker(None),
         str(directory),
-        ui={"astrophoto_paths": [file_path, str(directory)]},
+        ui={
+            "astrophoto_paths": [file_path, str(directory)],
+            "astrophoto_event_attrs": {"selected_count": _selected_count(selection),
+                                       "output_file_available": bool(path_available(directory))},
+        },
     )
 
 

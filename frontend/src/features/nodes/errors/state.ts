@@ -3,6 +3,8 @@ export type NodeErrorRecord = {
   nodeType: string;
   nodeTitle: string;
   promptId?: string;
+  /** Host execution node id, normalised from the failure event. */
+  executionNodeId?: string;
   timestamp?: number | string;
   exceptionType?: string;
 };

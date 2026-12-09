@@ -38,8 +38,9 @@ def classify_status(result):
 def write_operation(session, operation_id, **changes):
     """Persist a job transition in the transaction owned by its caller."""
     row = session.get(StorageOperation, operation_id)
-    if "plan" in changes and (trace_id := row.plan.get("_trace_id")) is not None:
-        changes["plan"] = {**changes["plan"], "_trace_id": trace_id}
+    if "plan" in changes and isinstance(row.plan, dict):
+        kept = {key: value for key, value in row.plan.items() if key.startswith("_")}
+        changes["plan"] = {**changes["plan"], **kept}
     if changes.get("phase") in TERMINAL:
         receipt = changes.get("receipt")
         changes["receipt"] = {**(receipt if isinstance(receipt, dict) else row.receipt or {}),
@@ -81,16 +82,17 @@ class Operations:
                         break
                 else:
                     raise StorageError("STORAGE_BUSY")
-            trace_id = runlog.trace_id()
-            if trace_id is not None:
-                plan = {**plan, "_trace_id": trace_id}
+            origin = runlog.origin_fields()
+            if origin:
+                plan = {**plan, "_origin": origin}
             operation = StorageOperation(id=operation_id, kind=kind, key=key, phase="queued",
                                          request=request, plan=plan, receipt={}, created_ns=time_ns())
             session.add(operation)
             if short_task:
                 session.add(LibraryRecord(id=task, kind="catalog_task", data={"operation_id": operation_id}))
-        runlog.record("operation.queued", "finished", outcome="succeeded", operation_id=operation_id,
-                      source="host.storage", stage=kind)
+        runlog.record("operation.queued", "finished", outcome="accepted", operation_id=operation_id,
+                      source="host.storage", stage="create",
+                      attrs={"operation_kind": kind})
         return operation
 
     def get(self, operation_id, kind=None):
@@ -203,11 +205,18 @@ class Operations:
         with self.db.session() as session:
             write_operation(session, operation_id, **changes)
         if (phase := changes.get("phase")) is not None:
-            runlog.record("operation.transition", "finished",
+            terminal = phase in TERMINAL
+            runlog.record("operation.transition", "finished" if terminal else "progress",
                           outcome={"completed": "succeeded", "failed": "failed",
-                                   "cancelled": "cancelled"}.get(phase),
-                          error_code=changes.get("error"), operation_id=operation_id,
-                          source="host.storage", stage=phase)
+                                   "cancelled": "cancelled"}.get(phase) if terminal else None,
+                          error_code=changes.get("error") if terminal else None,
+                          stage=phase if terminal else None,
+                          failure_role="primary" if terminal and changes.get("error") else None,
+                          reason_code=("operation_cancelled" if changes.get("error") == "OPERATION_CANCELLED"
+                                       else "task_failed")
+                          if terminal and changes.get("error") else None,
+                          operation_id=operation_id, source="host.storage",
+                          attrs={"operation_phase": phase})
 
     def cancel(self, operation_id, kind):
         row = self.get(operation_id, kind)
@@ -241,7 +250,7 @@ class Operations:
             self._recover_import(operation)
 
     def _recover_import(self, operation):
-        with runlog.operation_context(operation.plan.get("_trace_id")):
+        with runlog.origin_context(operation.plan.get("_origin")):
             try:
                 self.runtime.imports.recover_interrupted(operation)
             except (StorageError, OSError) as exc:
@@ -282,7 +291,7 @@ class Operations:
                 row = self.get(operation_id)
                 if row.phase in TERMINAL:
                     return
-                with runlog.operation_context(row.plan.get("_trace_id")):
+                with runlog.origin_context(row.plan.get("_origin")):
                     self._run_worker(row)
         except Timeout:
             return
@@ -291,10 +300,11 @@ class Operations:
 
     def _run_worker(self, row):
         operation_id = row.id
-        event = f"{row.kind}.attempt"
         started = monotonic()
-        runlog.record(event, "started", operation_id=operation_id)
-        outcome, code = "pending", None
+        runlog.record("operation.attempt", "started", operation_id=operation_id, source="host.storage",
+                      attrs={"operation_kind": row.kind, "operation_phase": row.phase})
+        outcome, code = None, None
+        current = row
         worker = self.runtime.imports
         try:
             try:
@@ -303,14 +313,22 @@ class Operations:
                 self._record_worker_failure(operation_id, exc)
             current = self.get(operation_id)
             code = current.error
-            outcome = {"completed": "succeeded", "cancelled": "cancelled", "failed": "failed"}.get(current.phase, "pending")
+            outcome = {"completed": "succeeded", "cancelled": "cancelled", "failed": "failed",
+                       "partial": "partial"}.get(current.phase)
         except Exception:
             outcome = "failed"
             code = "INTERNAL_STORAGE_ERROR"
             raise
         finally:
-            runlog.record(event, "finished", outcome=outcome, error_code=code, operation_id=operation_id,
-                          duration_ms=(monotonic() - started) * 1000)
+            attrs = {"operation_kind": current.kind, "operation_phase": current.phase}
+            runlog.record(
+                "operation.attempt", "finished", outcome=outcome, error_code=code,
+                stage=current.phase if outcome in {"failed", "partial"} else None,
+                failure_role="primary" if outcome in {"failed", "partial"} else None,
+                reason_code=(_receipt_reason({"receipt": current.receipt, "phase": current.phase})
+                             if outcome in {"failed", "partial"} else None),
+                operation_id=operation_id, duration_ms=(monotonic() - started) * 1000,
+                source="host.storage", attrs=attrs)
 
     def _record_worker_failure(self, operation_id, exc):
         code = exc.code if isinstance(exc, StorageError) else "INTERNAL_STORAGE_ERROR"
@@ -332,3 +350,12 @@ class Operations:
         else:
             self.advance(operation_id, phase="failed", error=code)
 
+
+def _receipt_reason(changes: dict) -> str:
+    """Describe a terminal task failure from its receipt evidence."""
+    receipt = changes.get("receipt") if isinstance(changes.get("receipt"), dict) else {}
+    if receipt.get("cleanup_pending"):
+        return "temporary_cleanup_failed"
+    if any(receipt.get(key) for key in ("failed", "skipped", "binding_error", "project_error")):
+        return "receipt_items_failed"
+    return "committed_receipt_not_verified"

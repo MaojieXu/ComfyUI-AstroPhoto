@@ -1,8 +1,6 @@
 import { defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AstroStatus } from '../../api/status';
-import Button from '@comfyorg/design-system/button/Button';
-import { openDiagnostics } from '../diagnostics/open';
 import './software.css';
 
 type Props = { compatibility: AstroStatus['compatibility'] };
@@ -30,10 +28,7 @@ export const CompatibilitySection = defineComponent((props: Props) => {
                     </div>
                 ))}
             </dl>
-            <Button variant="secondary" size="md" {...{ type: 'button', onClick: () => openDiagnostics() }}>
-                {t('diagnostics.title')}
-            </Button>
-            <p class="ap-software-muted">{t('diagnostics.privacy')}</p>
+            <p class="ap-software-muted">{t('diagnostics.settingsHint')}</p>
         </section>
     );
 }, { props: ['compatibility'] });

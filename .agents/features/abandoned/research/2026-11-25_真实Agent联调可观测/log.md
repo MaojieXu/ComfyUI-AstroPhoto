@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 归档状态：暂缓（2026-12-08，按用户要求批量整理）。下列状态与进度为暂缓时的记录。
+- 归档状态：已放弃（2026-12-09）。按用户决定放弃旧 Agent 联调形式。原脚本和凭据作为历史保留；[统一 SQLite 日志与 MCP 诊断](../../../active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md) 使用内置 HTTP 诊断工具验收。以下内容保留暂缓时的进度和证据。
 
 - 状态：活动，未验证。历史记录（2026-11-25）为通过，但前置条件已不成立，需按现行内置 HTTP 重新设计验收。目标与范围：真实 Agent 经 MCP 完成一次素材/设备/项目任务，客户端工具事件与服务侧业务回读对应到同一次任务；证据链含客户端会话、MCP 调用、公开 HTTP 回读与导入任务号，不含删除语义与连接发现。
 - 当前进度：验收脚本与回执已迁入 evidence/；现行 MCP 由扩展内置 HTTP 提供，不再由客户端启动 stdio 进程。
@@ -37,12 +37,14 @@
 
 ## 影响文件
 
+- 2026-12-09｜移动｜.agents/features/paused/research/2026-11-25_真实Agent联调可观测/ → .agents/features/abandoned/research/2026-11-25_真实Agent联调可观测/｜随新版方案放弃本项，保留原记录和附件。
 - 2026-11-25｜新增｜.agents/features/archive/2026-11-25-04-agent-asset-management/assets/test-runs/RUN-chat1-001/｜历史验收脚本 feature_acceptance_agent.py、验收摘要回执 feature-close-verified-agent.json、基线哈希 feature-close-baseline.json。
 - 2026-12-06｜移动｜.agents/features/paused/research/2026-11-25_真实Agent联调可观测/evidence/｜上述三份附件由旧归档目录普通移动至此。
 - 未改动：astrophoto/、mcp/、tests/、frontend/、docs/。
 
 ## 关键变化
 
+- 2026-12-09：按用户确认转入已放弃状态。
 - 2026-12-08：按用户要求批量暂缓。保留上列进度、未完成事项及验证证据，后续按相关 Feature 的承接决定恢复。
 
 - 2026-12-06：从旧 Feature 2026-11-25-04-agent-asset-management 的场景「真实 Agent 联调可观测」拆出（同场景也被 2026-11-25_Agent素材管理与分类披露 的 S1 记录）。判为活动：现行版本没有该场景的实测证据，且 stdio 前置已被 2026-12-05 决定取代。

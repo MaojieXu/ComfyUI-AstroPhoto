@@ -78,6 +78,7 @@ class HttpCall:
     query: Any
     body: Any
     agent: bool
+    peer: str = ""
 
 
 @cache
@@ -105,12 +106,19 @@ class RouteSpec:
     caller: str | None = None
     typed: bool = True
     requires_storage: bool = True
+    instance_scope: str = "business"
     body_required: bool = False
     unauthorized_response: Callable | None = None
     validation_error: Callable[[ValidationError, str], StorageError] | None = None
     single_query_values: bool = False
     invalid_request_status: int = 422
     quiet: bool = False
+
+    def __post_init__(self):
+        if self.instance_scope not in {"business", "runtime"}:
+            raise ValueError(f"{self.path} has an unknown instance scope {self.instance_scope}")
+        if self.instance_scope == "runtime" and self.requires_storage:
+            raise ValueError(f"{self.path} cannot require the business library in runtime scope")
 
     def _input(self, model, value, location, context):
         if model is None:

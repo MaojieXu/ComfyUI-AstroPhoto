@@ -21,7 +21,6 @@
 | `POST /storage/open` | 空对象 | 可信本机前端发起或复用后台开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage` 查询。 |
 | `POST /storage/recovery/database` | `source_path` | 可信本机前端提交宿主数据库路径；受理返回 202，后台验证并复制，源文件保留。状态通过 `GET /storage` 查询。 |
 | `POST /storage/notices/acknowledge` | `notice_ids` | 确认指定且已发布的通知，忽略未知或待发布 ID。重复确认安全，未指定的新通知保留。 |
-| `POST /diagnostics/export` | `trace_id?`、`operation_id?`、`request_id?`、`run_id?`、`since?`、`until?`、`include_raw_output?`、`raw_acknowledged?` | 仅本机同源浏览器主动调用，返回 zip。默认最近 30 分钟；提供 `operation_id` 且未给 `since` 时从该任务创建时间前 5 分钟开始；最多 1 天，默认脱敏；原始 Siril 输出必须显式选择并确认。无匹配为 `DIAGNOSTICS_NOT_FOUND`，超 25 MiB 为 `DIAGNOSTICS_TOO_LARGE`。 |
 | `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空；`cancel_requested` 表示已请求取消但尚未确认，`cancellable` 表示当前任务是否支持取消，`uncertain` 表示结果可能已提交但无法确认，`created_ns` 为任务创建时间，`receipt.finished_ns` 为终态完成时间。列表返回全部进行中及已结束任务摘要，供任务面板保留到用户清除显示；摘要不因面板清除而删除。 |
 | `POST /storage/init` | 空对象 | 返回 `status`、`data_root`、`created` 和 `checks`。成功时 `checks` 下的 `config`、`database`、`storage` 和 `runtime` 均为 `ready`。只核验活动实例并在确认归属后补齐空子目录。旧开发库返回 `DEV_SCHEMA_RESET_REQUIRED`。 |
 | `PATCH /storage/settings` | `expected_revision`，至少一项 `workspace.default_workspace_id` 或 `cache.max_size_gb` | 返回更新后的设置和 `revision`。配置过期为 `REVISION_CONFLICT`。 |
@@ -41,6 +40,20 @@
 前端的两个目录浏览入口共用响应解析：根入口请求必须得到 `path: null`，指定路径请求必须得到非 null 路径；文件浏览还要求指定路径的响应包含有效 `files`。
 
 [存储规则](../../modules/storage.md) · [存储 API 测试](../../../tests/integration/test_storage_api.py) · [初始化测试](../../../tests/integration/test_storage_init.py)
+
+## 诊断
+
+**已实现。** 路由声明为 `instance_scope="runtime"` 的 typed action：不读取业务库、不执行 `check_instance`、不获取业务租约，因此业务库未开时仍可读取已打开的诊断库。查询与详情允许同源浏览器和通过私有别名校验的内置 MCP（`X-AstroPhoto-Agent: 1` 与匹配的 `X-AstroPhoto-Runtime-ID`，且没有浏览器来源头）；上报与 ZIP 只允许本机同源浏览器。请求正文上限：搜索/详情/导出 8 KiB，上报 4 KiB。诊断不可用时返回 `503 DIAGNOSTICS_UNAVAILABLE`，`error.details` 附 `stage` 和原因码。 [授权与分发](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
+
+| 方法和路由 | 请求与结果 |
+| --- | --- |
+| `POST /diagnostics/search` | 可传 `since, until, source, error_code, limit, cursor`；缺省窗口为最近 30 分钟，最长 14 天，`limit` 为 1–50。按 `(occurred_at_ms, seq)` 倒序返回保留期内、证据齐备的主故障：`items, next_cursor?, evidence_notes, request_id`。成功请求静默，不产生新的诊断事件。 |
+| `POST /diagnostics/get` | 接收类型化 `{kind, id, node_id?, occurred_at?, cursor?}`。`kind` 为 `event_id, trace_id, prompt_id, operation_id, request_id, mcp_call_id, preview_id, siril_run_id, siril_result_id`。返回 `status`（`found, partial, no_match, unverifiable`）、事件（含 `ids` 与 `attrs`）、可选 `summary`、业务任务回执 `operation`、`evidence_notes`、`next_cursor?`、`request_id`。 |
+| `POST /diagnostics/frontend-errors` | 接收 `{event_id, kind, area, request_id?, occurred_at?, http_status?}`。202 返回 `{status: accepted|duplicate, event_id, request_id}`；同一编号但来源或内容不同返回 409 `IDEMPOTENCY_CONFLICT`；限频返回 429 `DIAGNOSTICS_REPORT_RATE_LIMITED`；诊断写入不可用返回 503。`http_status` 只允许 200–299，仅用于成功响应解码故障。 |
+| `POST /diagnostics/export` | 接收 `selector?, since?, until?, include_raw_output?, raw_acknowledged?`；缺省窗口为最近 30 分钟，最长 1 天。返回含 `manifest.json`、`events.json`、`tasks.json` 与已确认的 `attachments/<event_id>.siril-output.txt` 的完整 ZIP，最大 25 MiB。两个原文开关必须同时为真，否则 422。无匹配为 404，超限为 413，诊断不可读为 503，封装失败为 500。 |
+| `GET /status` | `capabilities.diagnostics` 报告 `available, reason`，业务库就绪状态独立。 |
+
+分页游标为服务端 HMAC 签名的进程内密钥，绑定 `runtime_id`、`log_store_id`、连接代次和首屏序号上界，有效期 15 分钟；宿主重启或诊断库更换后旧游标返回 422 `INVALID_REQUEST`。具体字段、缺失证据和导出条目见[诊断模块](../../modules/diagnostics.md)。 [Feature 接口设计](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#2-http前端与-mcp-接口) · [错误码登记](../../modules/diagnostics.md#首版诊断错误码)
 
 ## 设备与设备组合
 

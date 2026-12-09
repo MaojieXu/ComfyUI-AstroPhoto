@@ -49,6 +49,8 @@ def storage_capabilities(runtime, snapshot, storage) -> dict:
         "processing": {"available": processing_reason is None, "reason": processing_reason},
         "storage": {"available": ready, "reason": reason},
         "database": {"available": ready, "reason": reason},
+        "diagnostics": (runtime.runlog.capabilities() if getattr(runtime, "runlog", None) is not None
+                        else {"available": False, "reason": "store_not_attached"}),
         "assets": {"available": ready and runtime.trusted_local,
                    "reason": reason or (None if runtime.trusted_local else "local_storage_disabled")},
     }

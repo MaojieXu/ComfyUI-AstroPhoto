@@ -1,4 +1,4 @@
-import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
+import { ApiError, isRecord, requestParsedJson } from '../../api/client';
 
 const base = '/astrophoto/v1';
 export type AssetAttribute = string | number | string[] | null;
@@ -38,16 +38,19 @@ export async function allCatalogRows<T extends { id: string; name: string }>(pat
   const ids = new Set<string>();
   let after: string | null = null;
   do {
-    const page = parsePageEnvelope(await getJson(path + '?after=' + encodeURIComponent(after ?? ''), signal));
-    if (!page.items.every(row => isRecord(row) && typeof row.id === 'string' && !!row.id &&
-      typeof row.name === 'string' && !!row.name && valid(row))) throw new ApiError('schema');
-    for (const row of page.items as T[]) {
-      if (ids.has(row.id)) throw new ApiError('schema');
-      ids.add(row.id);
-      rows.push(row);
-    }
+    const page: Page<unknown> = await requestParsedJson(path + '?after=' + encodeURIComponent(after ?? ''), 'GET', value => {
+      const page = parsePageEnvelope(value);
+      if (!page.items.every(row => isRecord(row) && typeof row.id === 'string' && !!row.id &&
+        typeof row.name === 'string' && !!row.name && valid(row))) throw new ApiError('schema');
+      for (const row of page.items as T[]) {
+        if (ids.has(row.id)) throw new ApiError('schema');
+        ids.add(row.id);
+        rows.push(row);
+      }
+      if (page.next && cursors.has(page.next)) throw new ApiError('schema');
+      return page;
+    }, { signal });
     after = page.next;
-    if (after && cursors.has(after)) throw new ApiError('schema');
     if (after) cursors.add(after);
   } while (after);
   return rows;
@@ -101,8 +104,10 @@ export async function allCollectionAssets(id: string, signal: AbortSignal) {
 }
 
 async function readPage<K extends DocumentKind>(kind: K, url: string, signal: AbortSignal): Promise<Page<Documents[K]>> {
-  const data = parsePageEnvelope(await getJson(url, signal, 'no-store'));
-  return { items: data.items.map(row => parse(kind, row)), next: data.next };
+  return requestParsedJson(url, 'GET', value => {
+    const data = parsePageEnvelope(value);
+    return { items: data.items.map(row => parse(kind, row)), next: data.next };
+  }, { signal, cache: 'no-store' });
 }
 
 export async function allDocuments<K extends DocumentKind>(kind: K, query: Query, signal: AbortSignal) {
@@ -122,13 +127,14 @@ export async function allDocuments<K extends DocumentKind>(kind: K, query: Query
 }
 
 export async function readDocument<K extends DocumentKind>(kind: K, id: string, signal: AbortSignal) {
-  return parse(kind, await getJson(path(kind, id), signal, 'no-store'));
+  return requestParsedJson(path(kind, id), 'GET', data => parse(kind, data), { signal, cache: 'no-store' });
 }
 
 export async function writeDocument<K extends DocumentKind>(kind: K, fields: Record<string, unknown>,
     signal: AbortSignal, row?: Document) {
-  return parse(kind, await requestJson(path(kind, row?.id), row ? 'PATCH' : 'POST',
-    row && kind !== 'assets' ? { ...fields, revision: row.revision } : fields, signal));
+  return requestParsedJson(path(kind, row?.id), row ? 'PATCH' : 'POST', data => parse(kind, data), {
+    body: row && kind !== 'assets' ? { ...fields, revision: row.revision } : fields, signal,
+  });
 }
 
 export type CalibrationComparison = {

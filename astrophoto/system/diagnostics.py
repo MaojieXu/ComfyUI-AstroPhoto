@@ -1,241 +1,318 @@
-"""User-triggered, redacted diagnostics assembled from existing JSONL logs."""
+"""Diagnostic queries, frontend reports and redacted ZIP export.
+
+All reads go through ``RunLog``, which owns the SQLite connection. Business
+task receipts are read separately under the existing short storage lease so a
+closed library only removes the receipt, not the diagnostic evidence.
+"""
 
 from __future__ import annotations
 
 import io
 import json
-import platform
-import re
+import logging
 import zipfile
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from time import monotonic
 
 from ..core.errors import StorageError
-from ..host.compatibility import payload as compatibility_payload
+from .log_events import Correlation, EventFields, build_event
+from .log_store import DiagnosticSelector, EvidencePage, SearchFilters, SearchPage
+from .runlog import RunLog, current_correlation
+from .schemas import ExportRequest, ExportSelector, FrontendErrorReport, GetRequest, SearchRequest
 
-MAX_BYTES = 25 * 1024 * 1024
-MAX_RANGE = timedelta(days=1)
-_SENSITIVE = {"path", "source_path", "target_path", "root_path", "file_name", "name",
-              "relative_key", "backup_path", "workspace_path", "log_tail", "raw", "raw_log",
-              "stdout", "stderr", "request_body", "response_body", "authorization", "cookie"}
-_WINDOWS_PATH = re.compile(r"(?i)\b[A-Z]:[\\/][^\s\"'<>|]+")
-_UNC_PATH = re.compile(r"\\\\[^\s\"'<>|]+")
-_POSIX_PATH = re.compile(r"(?<![A-Za-z0-9])/(?:[A-Za-z0-9._-]+/){2,}[A-Za-z0-9._-]+")
+logger = logging.getLogger(__name__)
 
+MAX_RANGE = timedelta(days=14)
+SEARCH_RANGE = timedelta(minutes=30)
+EXPORT_RANGE = timedelta(days=1)
+EXPORT_BYTES = 25 * 1024 * 1024
+SKEW = timedelta(minutes=5)
+EXPORT_EVENTS = 2000
+REPORT_WINDOW_SECONDS = 60
+REPORT_PER_AREA = 12
+REPORT_GLOBAL = 60
 
-def _redact_text(value, roots=()):
-    text = str(value)
-    for root in sorted((str(item) for item in roots if item), key=len, reverse=True):
-        text = text.replace(root, "<data-root>")
-    text = _WINDOWS_PATH.sub("<path>", text)
-    text = _UNC_PATH.sub("<path>", text)
-    return _POSIX_PATH.sub("<path>", text)
-
-
-def _redact(value, roots):
-    if isinstance(value, str):
-        return _redact_text(value, roots)
-    if isinstance(value, (list, tuple, set)):
-        return [_redact(item, roots) for item in value]
-    if isinstance(value, dict):
-        return {key: _redact(item, roots) for key, item in value.items()
-                if key not in _SENSITIVE}
-    return value
+_FRONTEND = {
+    "component_error": ("render_component", "component_exception", "FRONTEND_COMPONENT_FAILED", "render_component"),
+    "network_error": ("send_request", "response_not_received", "FRONTEND_NETWORK_FAILED", "network"),
+    "response_decode_error": ("decode_response", "response_contract_invalid",
+                              "FRONTEND_RESPONSE_DECODE_FAILED", "decode"),
+}
 
 
-def _parse_time(value):
+@dataclass
+class _Window:
+    area: list[float]
+    total: list[float]
+
+
+_windows: dict[str, _Window] = {}
+
+
+def _ms(value: datetime) -> int:
+    return int(value.timestamp() * 1000)
+
+
+def _parse(value: str | None, now: datetime, name: str) -> datetime | None:
     if value is None:
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     except ValueError as exc:
-        raise StorageError("INVALID_REQUEST", "Invalid diagnostics time range") from exc
+        raise StorageError("INVALID_REQUEST", f"The {name} time is not a valid RFC 3339 value") from exc
+    if parsed.tzinfo is None:
+        raise StorageError("INVALID_REQUEST", f"The {name} time requires a timezone offset")
+    return parsed.astimezone(UTC)
 
 
-def _task_created_ns(runtime, operation_id):
-    storage = getattr(runtime, "storage", None)
-    if storage is None or not operation_id:
-        return None
+def _window(since: str | None, until: str | None, *, now: datetime, maximum: timedelta,
+            default: timedelta) -> tuple[datetime, datetime]:
+    end = _parse(until, now, "until") or now
+    if end - now > SKEW:
+        raise StorageError("INVALID_REQUEST", "The diagnostics window starts in the future")
+    start = _parse(since, now, "since") or end - default
+    if start >= end:
+        raise StorageError("INVALID_REQUEST", "The diagnostics window must start before it ends")
+    if end - start > maximum:
+        raise StorageError("INVALID_REQUEST", "The diagnostics window exceeds the supported range",
+                           details={"maximum_days": maximum.days})
+    return start, end
+
+
+def _selector(request: GetRequest | ExportSelector) -> DiagnosticSelector:
+    occurred = _parse(request.occurred_at, datetime.now(UTC), "occurred_at")
+    return DiagnosticSelector(request.kind, request.id, request.node_id,
+                              None if occurred is None else _ms(occurred),
+                              request.cursor if isinstance(request, GetRequest) else None)
+
+
+def search(runtime, request: SearchRequest) -> dict:
+    """Search recent primary failures."""
+    now = datetime.now(UTC)
+    if request.cursor is None:
+        start, end = _window(request.since, request.until, now=now, maximum=MAX_RANGE, default=SEARCH_RANGE)
+    else:
+        # The store verifies any explicit times and restores the signed first page window.
+        start = _parse(request.since, now, "since") or now
+        end = _parse(request.until, now, "until") or now
+    page: SearchPage = _runlog(runtime).search(SearchFilters(
+        _ms(start), _ms(end), request.source, request.error_code, request.limit, request.cursor,
+        default_since=request.since is None, default_until=request.until is None))
+    return {"items": page.items, "evidence_notes": page.evidence_notes,
+            "next_cursor": page.next_cursor}
+
+
+def get(runtime, request: GetRequest) -> dict:
+    """Fetch one selector's evidence plus its task receipt when one exists."""
+    selector = _selector(request)
+    page: EvidencePage = _runlog(runtime).get(selector)
+    notes = list(page.evidence_notes)
+    operation, receipt_note = _operation(runtime, page.operation_id)
+    if receipt_note is not None and page.status == "found":
+        page = EvidencePage("partial", page.events, page.next_cursor, notes, page.operation_id)
+    notes.extend(receipt_note or [])
+    summary = _summary(page.events)
+    return {
+        "status": page.status,
+        "selector": request.model_dump(),
+        "events": page.events,
+        "evidence_notes": notes,
+        "summary": summary,
+        "operation": operation,
+        "next_cursor": page.next_cursor,
+    }
+
+
+def report(runtime, report: FrontendErrorReport, peer: str) -> dict:
+    """Accept one independent browser failure, deduplicated by its event id."""
+    stage, reason, code, kind = _FRONTEND[report.kind]
+    _check_rate(f"{getattr(runtime, 'runtime_instance_id', 'host')}|{peer}", report.area)
+    log = _runlog(runtime)
+    attrs = {"kind": kind, "area": report.area}
+    if report.http_status is not None:
+        attrs["http_status"] = report.http_status
+    context = current_correlation() or Correlation(log.runtime_id, initiator="user")
+    correlation = replace(context, runtime_id=log.runtime_id, request_id=report.request_id, user_visible=True)
+    now = datetime.now(UTC)
+    occurred = _parse(report.occurred_at, now, "occurred_at")
+    event = build_event(
+        "frontend.error", correlation,
+        EventFields(outcome="failed", stage=stage, reason_code=reason, error_code=code,
+                    failure_role="primary", source="frontend", attrs=attrs),
+        report.event_id, phase="observed",
+        occurred_at_ms=_ms(occurred if occurred is not None and abs(occurred - now) <= SKEW else now),
+    )
+    return {"status": log.submit_report(event), "event_id": event.event_id}
+
+
+def _check_rate(peer: str, area: str) -> None:
+    now = monotonic()
+    window = _windows.setdefault(peer, _Window([], []))
+    for bucket in (window.area, window.total):
+        while bucket and now - bucket[0] > REPORT_WINDOW_SECONDS:
+            bucket.pop(0)
+    if len(window.area) >= REPORT_PER_AREA or len(window.total) >= REPORT_GLOBAL:
+        raise StorageError("DIAGNOSTICS_REPORT_RATE_LIMITED",
+                           "Too many browser error reports; retry after the current window",
+                           details={"retry_after_seconds": REPORT_WINDOW_SECONDS})
+    window.area.append(now)
+    window.total.append(now)
+
+
+def build(runtime, request: ExportRequest) -> tuple[bytes, str]:
+    """Build a redacted diagnostics archive for one selector or time window."""
+    now = datetime.now(UTC)
+    if request.include_raw_output != request.raw_acknowledged:
+        raise StorageError("INVALID_REQUEST",
+                           "Raw Siril output requires both the include and acknowledgement flags")
+    log = _runlog(runtime)
+    generation = log.store_generation()
+    start, end = _window(request.since, request.until, now=now, maximum=EXPORT_RANGE, default=SEARCH_RANGE)
+    selector = None
+    if request.selector is not None:
+        selector = _selector(request.selector)
+    events, notes = log.export_events(_ms(start), _ms(end), EXPORT_EVENTS + 1, selector)
+    if len(events) > EXPORT_EVENTS:
+        raise StorageError("DIAGNOSTICS_TOO_LARGE", "More than 2,000 events match; narrow the export window")
+    operation_ids = {event["ids"]["operation_id"] for event in events if "operation_id" in event["ids"]}
+    if selector is not None and selector.kind == "operation_id":
+        operation_ids.add(selector.id)
+    tasks = []
+    for operation_id in sorted(operation_ids):
+        projection, note = _operation(runtime, operation_id)
+        if projection is not None:
+            tasks.append(projection)
+        elif note:
+            notes.extend(note)
+    if not events and not tasks:
+        raise StorageError("DIAGNOSTICS_NOT_FOUND", "No diagnostic events or task receipts match this export")
+    attachments = [
+        {"event_id": event["event_id"], "path": f'attachments/{event["event_id"]}.siril-output.txt',
+         **event["attachment"]}
+        for event in events if request.include_raw_output and "attachment" in event
+    ]
+    manifest = {
+        "schema_version": 1,
+        "created_at_ms": _ms(now),
+        "since_ms": _ms(start),
+        "until_ms": _ms(end),
+        "event_count": len(events),
+        "task_count": len(tasks),
+        "attachment_count": len(attachments),
+        "evidence_notes": notes,
+        "attachments": attachments,
+        "raw_output_included": bool(attachments),
+    }
+    if request.selector is not None:
+        manifest["selector"] = request.selector.model_dump()
+    files = {name: json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
+             for name, value in (("manifest.json", manifest), ("events.json", events), ("tasks.json", tasks))}
+    entries = [(name, len(content)) for name, content in files.items()]
+    entries.extend((item["path"], item["stored_utf8_bytes"]) for item in attachments)
+    # Stored ZIP entries have a local header and a central directory record.
+    if 22 + sum(size + 76 + 2 * len(name.encode("utf-8")) for name, size in entries) > EXPORT_BYTES:
+        raise StorageError("DIAGNOSTICS_TOO_LARGE", "The selected diagnostics exceed the 25 MiB export limit")
+    buffer = io.BytesIO()
     try:
-        from ..database.library_models import LibraryRecord
-        from ..database.models import StorageOperation
-        with storage.db.session() as session:
-            row = session.get(StorageOperation, operation_id)
-            if row is not None:
-                return row.created_ns
-            job = session.get(LibraryRecord, operation_id)
-            if job is not None and job.kind == "direct_import" and isinstance(job.data, dict):
-                return job.data.get("created_ns")
-    except Exception:
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+            for item in attachments:
+                payload = log.attachment(item["event_id"])
+                if payload is None or len(payload) != item["stored_utf8_bytes"]:
+                    raise StorageError("DIAGNOSTICS_UNAVAILABLE", "A selected attachment changed during export",
+                                       details={"stage": "read_attachment", "reason_code": "store_changed"})
+                archive.writestr(item["path"], payload)
+    except StorageError:
+        raise
+    except Exception as exc:
+        logger.exception("AstroPhoto diagnostics export failed")
+        raise StorageError("DIAGNOSTICS_EXPORT_FAILED", "The diagnostics archive could not be built",
+                           details={"stage": "package"}) from exc
+    body = buffer.getvalue()
+    if generation != log.store_generation():
+        raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostics store changed during export",
+                           details={"stage": "export", "reason_code": "store_changed"})
+    if len(body) > EXPORT_BYTES:
+        raise StorageError("DIAGNOSTICS_TOO_LARGE", "The selected diagnostics exceed the 25 MiB export limit")
+    stamp = now.strftime("%Y%m%d-%H%M%S")
+    return body, f"astrophoto-diagnostics-{stamp}.zip"
+
+
+def _runlog(runtime) -> RunLog:
+    log = getattr(runtime, "runlog", None)
+    if not isinstance(log, RunLog):
+        raise StorageError("DIAGNOSTICS_UNAVAILABLE", "This runtime has no diagnostics",
+                           details={"stage": "open", "reason_code": "store_not_attached"})
+    return log
+
+
+def _summary(events: list[dict]) -> dict | None:
+    primary = next((event for event in events if event.get("failure_role") == "primary"), None)
+    if primary is None:
         return None
-    return None
+    item = {key: primary[key] for key in
+            ("event_id", "occurred_at_ms", "source", "event_name", "level") if key in primary}
+    for key in ("outcome", "stage", "error_code", "reason_code"):
+        if primary.get(key) is not None:
+            item[key] = primary[key]
+    item["ids"] = primary["ids"]
+    return item
 
 
-def _window(filters, now, runtime):
-    since = _parse_time(filters.get("since"))
-    if since is None:
-        created = _task_created_ns(runtime, filters.get("operation_id"))
-        if isinstance(created, int):
-            since = datetime.fromtimestamp(created / 1_000_000_000, UTC) - timedelta(minutes=5)
-        else:
-            since = now - timedelta(minutes=30)
-    until = _parse_time(filters.get("until")) or now
-    if since > until or until - since > MAX_RANGE:
-        raise StorageError("INVALID_REQUEST", "Diagnostics time range is invalid or too large")
-    return since, until
-
-
-def _record_time(record):
+def _operation(runtime, operation_id: str | None) -> tuple[dict | None, list[dict] | None]:
+    """Read the task receipt under a short business lease."""
+    if not operation_id:
+        return None, None
+    lifecycle = getattr(runtime, "lifecycle", None)
+    if lifecycle is None:
+        return None, [{"code": "receipt_unavailable", "id_kind": "operation_id", "id": operation_id}]
     try:
-        return datetime.fromisoformat(str(record.get("timestamp")).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
+        with lifecycle.storage_request() as storage:
+            if storage is None:
+                return None, [{"code": "receipt_unavailable", "id_kind": "operation_id", "id": operation_id}]
+            return _read_operation(storage, operation_id)
+    except StorageError:
+        return None, [{"code": "receipt_unavailable", "id_kind": "operation_id", "id": operation_id}]
 
 
-def _matches(record, filters, since, until):
-    stamp = _record_time(record)
-    if stamp is None or not since <= stamp <= until:
-        return False
-    keys = ("trace_id", "operation_id", "request_id", "run_id")
-    wanted = {key: filters.get(key) for key in keys if filters.get(key)}
-    return not wanted or any(record.get(key) == value for key, value in wanted.items())
-
-
-def _log_files(root):
-    directory = root / "runtime/logs"
-    for name in ("host", "mcp"):
-        folder = directory / name
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.jsonl*")):
-            if path.is_file() and not path.name.endswith(".lock"):
-                yield name, path
-
-
-def _selected(root, filters, since, until):
-    host, mcp = [], []
-    for source, path in _log_files(root):
-        try:
-            with path.open(encoding="utf-8") as stream:
-                for line in stream:
-                    try:
-                        record = json.loads(line)
-                    except (TypeError, ValueError):
-                        continue
-                    if not isinstance(record, dict) or not _matches(record, filters, since, until):
-                        continue
-                    (host if source == "host" else mcp).append(record)
-        except OSError:
-            continue
-    return host, mcp
-
-
-def _task_summary(runtime, operation_id):
-    storage = getattr(runtime, "storage", None)
-    if storage is None or not operation_id:
-        return None
+def _read_operation(storage, operation_id: str) -> tuple[dict | None, list[dict] | None]:
+    from ..database.library_models import LibraryRecord
+    from ..database.models import StorageOperation
     try:
-        from ..database.library_models import LibraryRecord
-        from ..database.models import StorageOperation
         with storage.db.session() as session:
             row = session.get(StorageOperation, operation_id)
             if row is not None:
                 receipt = row.receipt if isinstance(row.receipt, dict) else {}
-                return {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
-                        "created_ns": row.created_ns, "cancel_requested": row.cancel_requested,
-                        "error": row.error,
-                        "receipt": {key: receipt[key] for key in
-                                    ("processed", "total", "copied", "skipped", "failed",
-                                     "verification", "completed_bytes", "finished_ns")
-                                    if key in receipt}}
+                counts = {key: receipt[key] for key in
+                          ("processed", "total", "copied", "failed", "pending")
+                          if isinstance(receipt.get(key), int)}
+                finished = receipt.get("finished_ns")
+                return ({
+                    "operation_id": row.id,
+                    "kind": row.kind,
+                    "phase": row.phase,
+                    "counts": counts,
+                    "error_code": row.error,
+                    "created_at_ms": row.created_ns // 1_000_000 if isinstance(row.created_ns, int) else None,
+                    "finished_at_ms": finished // 1_000_000 if isinstance(finished, int) else None,
+                }, None)
             job = session.get(LibraryRecord, operation_id)
-            if job is not None and job.kind == "direct_import":
-                data = job.data if isinstance(job.data, dict) else {}
-                return {"operation_id": job.id, "kind": "import", "phase": data.get("phase"),
-                        "created_ns": data.get("created_ns"), "finished_ns": data.get("finished_ns"),
-                        "total": data.get("total"), "copied": data.get("copied"),
-                        "binding_error": data.get("binding_error"), "project_error": data.get("project_error")}
+            if job is not None and job.kind == "direct_import" and isinstance(job.data, dict):
+                data = job.data
+                finished = data.get("finished_ns")
+                return ({
+                    "operation_id": job.id,
+                    "kind": "direct_import",
+                    "phase": data.get("phase") or "unknown",
+                    "counts": {key: data[key] for key in ("total", "copied") if isinstance(data.get(key), int)},
+                    "error_code": (data.get("binding_error") or {}).get("code")
+                    if isinstance(data.get("binding_error"), dict) else None,
+                    "created_at_ms": data.get("created_ns", 0) // 1_000_000
+                    if isinstance(data.get("created_ns"), int) else None,
+                    "finished_at_ms": finished // 1_000_000 if isinstance(finished, int) else None,
+                }, None)
     except Exception:
-        return None
-    return None
-
-
-def _raw_siril(root, filters, records):
-    if not filters.get("include_raw_output"):
-        return {}
-    ids = {record.get("run_id") for record in records if isinstance(record.get("run_id"), str)}
-    if filters.get("run_id"):
-        ids.add(filters["run_id"])
-    result = {}
-    directory = root / "runtime/logs/siril"
-    for run_id in sorted(ids):
-        if not re.fullmatch(r"[0-9a-f]{32}", run_id or ""):
-            continue
-        path = directory / f"{run_id}.log"
-        try:
-            result[f"siril/{run_id}.log"] = path.read_bytes()
-        except OSError:
-            continue
-    return result
-
-
-def build(runtime, filters):
-    root = getattr(getattr(runtime, "runlog", None), "root", None)
-    if root is None:
-        root = getattr(getattr(runtime, "storage", None), "root", None)
-    if root is None:
-        root = getattr(getattr(runtime, "config", None), "data_home", None)
-    if root is None:
-        raise StorageError("DIAGNOSTICS_NOT_FOUND", "No data root is available")
-    if filters.get("include_raw_output") and not filters.get("raw_acknowledged"):
-        raise StorageError("INVALID_REQUEST", "Raw Siril output requires explicit confirmation")
-    now = datetime.now(UTC)
-    since, until = _window(filters, now, runtime)
-    host, mcp = _selected(Path(root), filters, since, until)
-    records = host + mcp
-    raw = _raw_siril(Path(root), filters, records)
-    if not host and not mcp and not raw:
-        raise StorageError("DIAGNOSTICS_NOT_FOUND", "No matching diagnostics were found")
-    roots = {Path(root)}
-    redacted_host = [_redact(record, roots) for record in host]
-    redacted_mcp = [_redact(record, roots) for record in mcp]
-    errors = [record for record in records if record.get("error_code")]
-    siril = [record for record in records if record.get("source") == "host.siril"
-             or str(record.get("event", "")).startswith(("siril.", "preview."))]
-    task = _task_summary(runtime, filters.get("operation_id"))
-    manifest = {
-        "format": "astrophoto-diagnostics",
-        "generated_at": now.isoformat(),
-        "range": {"since": since.isoformat(), "until": until.isoformat()},
-        "filters": {key: value for key, value in filters.items() if value not in (None, False)},
-        "counts": {"host": len(host), "mcp": len(mcp), "errors": len(errors), "siril": len(siril)},
-        "redaction": "default: paths and sensitive detail keys removed; raw Siril output optional",
-        "raw_siril_included": bool(filters.get("include_raw_output")),
-        "environment": _redact(compatibility_payload(runtime), roots),
-        "platform": {"os": platform.system(), "release": platform.release()},
-    }
-    files = {
-        "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2).encode(),
-        "host.jsonl": b"".join(json.dumps(row, ensure_ascii=False).encode() + b"\n" for row in redacted_host),
-        "mcp.jsonl": b"".join(json.dumps(row, ensure_ascii=False).encode() + b"\n" for row in redacted_mcp),
-        "errors.json": json.dumps([_redact(row, roots) for row in errors], ensure_ascii=False, indent=2).encode(),
-        "siril.json": json.dumps([_redact(row, roots) for row in siril], ensure_ascii=False, indent=2).encode(),
-        "tasks.json": json.dumps([_redact(task, roots)] if task else [], ensure_ascii=False, indent=2).encode(),
-        "README.txt": ("AstroPhoto diagnostics. Default redaction removes paths, request/response bodies, "
-                       "asset content and workflow data. Raw Siril output is included only when explicitly "
-                       "selected and may contain paths and file names.\n").encode(),
-    }
-    files.update(raw)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, content in files.items():
-            if sum(len(item) for item in files.values()) > MAX_BYTES:
-                raise StorageError("DIAGNOSTICS_TOO_LARGE", "Diagnostics exceed the size limit")
-            archive.writestr(name, content)
-    return buffer.getvalue(), f"astrophoto-diagnostics-{now.strftime('%Y%m%d-%H%M%S')}.zip"
-
-
-def request_model():
-    from .schemas import DiagnosticsRequest
-    return DiagnosticsRequest
+        logger.exception("AstroPhoto diagnostic receipt read failed for %s", operation_id)
+    return None, [{"code": "receipt_unavailable", "id_kind": "operation_id", "id": operation_id}]

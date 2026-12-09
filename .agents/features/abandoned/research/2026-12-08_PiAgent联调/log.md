@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+- 归档状态：已放弃（2026-12-09）。按用户决定放弃 Pi Agent 联调。以下范围和验收均停留在建档阶段；诊断工具另见 [统一 SQLite 日志与 MCP 诊断](../../../active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md)。
+
 - 状态：活动，已建档。联调方案、执行批次与环境待定。
 - 目标：建立 Pi Agent 与 AstroPhoto MCP 的联调工作目录，覆盖实际客户端从连接、发现到完成业务操作的流程。
 
@@ -27,8 +29,10 @@
 
 ## 影响文件
 
+- 2026-12-09｜移动｜.agents/features/paused/research/2026-12-08_PiAgent联调/ → .agents/features/abandoned/research/2026-12-08_PiAgent联调/｜随新版方案放弃本项，保留原记录和附件。
 - 2026-12-08｜新增｜`.agents/features/paused/research/2026-12-08_PiAgent联调/log.md`｜记录联调目标、范围与待定事项。
 
 ## 关键变化
 
+- 2026-12-09：按用户确认转入已放弃状态。
 - 2026-12-08：用户要求先建档，明确联调范围不限于校准主帧。

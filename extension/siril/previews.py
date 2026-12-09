@@ -193,7 +193,8 @@ class PreviewService:
 
     def _run_worker(self, job):
         started = time.monotonic()
-        runlog.record("preview.job", "started", source="host.siril", run_id=job.id)
+        runlog.record("preview.job", "started", source="host.preview", preview_id=job.id,
+                      attrs={"preview_state": job.state})
         try:
             self._run(job)
         finally:
@@ -202,8 +203,13 @@ class PreviewService:
                 job.early_png = None
             runlog.record("preview.job", "finished",
                           outcome="succeeded" if state == "ready" else "cancelled" if state == "cancelled" else "failed",
-                          error_code=job.result.get("error"), duration_ms=(time.monotonic() - started) * 1000,
-                          source="host.siril", run_id=job.id, stage=state)
+                          error_code=job.result.get("error"),
+                          stage=state if state not in {"ready", "cancelled"} else None,
+                          reason_code="siril_output_invalid" if state not in {"ready", "cancelled"} else None,
+                          failure_role="primary" if state not in {"ready", "cancelled"} else None,
+                          duration_ms=(time.monotonic() - started) * 1000,
+                          source="host.preview", preview_id=job.id,
+                          attrs={"preview_state": state})
             job.displayed.set()
             job.ready.set()
             with self.lock:
@@ -436,9 +442,15 @@ class PreviewService:
                 job.superseded = False
                 job.stop.set()
             result = {"job_id": job.id, "state": job.state, "cancel_requested": job.stop.is_set()}
-        runlog.record("preview.cancel", "finished",
-                      outcome="succeeded" if result["cancel_requested"] else "denied",
-                      source="host.siril", run_id=job_id, stage=result["state"])
+        runlog.record(
+            "preview.cancel", "observed",
+            outcome="accepted" if result["cancel_requested"] else "denied",
+            stage="cancel_preview" if not result["cancel_requested"] else None,
+            reason_code="preview_has_active_readers" if not result["cancel_requested"] else None,
+            error_code="PREVIEW_CANCEL_UNAVAILABLE" if not result["cancel_requested"] else None,
+            failure_role="primary" if not result["cancel_requested"] else None,
+            source="host.preview", preview_id=job_id,
+            attrs={"preview_state": result["state"]})
         return result
 
     def read(self, job_id, side, *, validate_only=False):

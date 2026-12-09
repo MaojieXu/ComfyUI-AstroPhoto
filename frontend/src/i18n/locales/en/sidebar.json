@@ -260,7 +260,14 @@
     "nodeExecutionFailed": "The node could not finish. Check its inputs and parameters, then open the host error details if needed.",
     "schema": "The server response does not match the supported contract.",
     "timeout": "The request timed out.",
-    "unknown": "An unexpected error occurred."
+    "unknown": "An unexpected error occurred.",
+    "DIAGNOSTICS_UNAVAILABLE": "Diagnostics are not readable right now. Node and task results are unaffected.",
+    "DIAGNOSTICS_RESET_BLOCKED": "Storage reset stopped while preparing the diagnostic database. Check the failure details and retry.",
+    "DIAGNOSTICS_REPORT_RATE_LIMITED": "Too many error reports arrived. Try again in a minute.",
+    "FRONTEND_COMPONENT_FAILED": "An AstroPhoto interface component stopped. Reload the page if it stays broken.",
+    "FRONTEND_NETWORK_FAILED": "AstroPhoto could not reach ComfyUI. Check the host and try again.",
+    "FRONTEND_RESPONSE_DECODE_FAILED": "AstroPhoto received a response it could not read. Check the host version.",
+    "OPERATION_UNCONFIRMED": "The task may have finished but its result was not confirmed. Check the task before retrying."
   },
   "taskPanel": {
     "title": "Tasks",
@@ -378,7 +385,11 @@
     "removeLocationTitle": "Remove storage location",
     "removeOnline": "Managed files and related database records will be deleted. Other files will be kept.",
     "removeOffline": "This location is offline. Related database records will be deleted. Files will remain on the original drive.",
-    "removalImpact": {"files": "Managed files ({count})", "projects": "Project references ({count})", "calibrations": "Calibration links ({count})"},
+    "removalImpact": {
+      "files": "Managed files ({count})",
+      "projects": "Project references ({count})",
+      "calibrations": "Calibration links ({count})"
+    },
     "removeHelp": "Review the storage path and affected items before removing “{name}”.",
     "removalTarget": "Move files to",
     "chooseTarget": "Choose a storage location",
@@ -705,7 +716,11 @@
     "linkChannels": "Link RGB channels",
     "autoStretch": "Preview auto stretch",
     "previewOptions": "Preview options",
-    "stretchModes": { "none": "No stretch", "normal": "Stretch", "strong": "Strong stretch" },
+    "stretchModes": {
+      "none": "No stretch",
+      "normal": "Stretch",
+      "strong": "Strong stretch"
+    },
     "loading": "Generating preview…",
     "failed": "Preview failed. Check the input and try again.",
     "before": "Before",
@@ -873,7 +888,16 @@
     "close": "Close",
     "downloaded": "Diagnostics downloaded.",
     "privacy": "Default exports omit full paths, request bodies, asset content and workflow data. ComfyUI’s own “Show report” is separate and may contain more data.",
-    "window": "Diagnostic window: {since} – {until}"
+    "window": "Diagnostic window: {since} – {until}",
+    "status": {
+      "found": "Diagnostic records were found for this reference.",
+      "partial": "Some diagnostic evidence is available; the notes explain the gaps.",
+      "no_match": "No diagnostic record matches this reference within the retained range.",
+      "unverifiable": "This reference cannot be verified because its range was already cleaned up."
+    },
+    "queryFailed": "Querying diagnostics failed:",
+    "evidence": "Evidence notes",
+    "settingsHint": "Node and task details provide diagnostics for their own reference. There is no log browser or export in settings."
   },
   "compatibility": {
     "title": "Version compatibility",
@@ -886,7 +910,10 @@
     "unsupportedHint": "Current version is outside the verified range. You can continue, but some features may not work.",
     "unverifiedHint": "AstroPhoto cannot identify this version. Some features may be unverified.",
     "openSettings": "Open version details",
-    "component": {"backend": "ComfyUI", "frontend": "Frontend"},
+    "component": {
+      "backend": "ComfyUI",
+      "frontend": "Frontend"
+    },
     "supportedHint": "Host versions are within the verified range. Unavailable tools are listed below.",
     "notConfigured": "Not configured"
   },
@@ -902,12 +929,21 @@
     "hostRunId": "Host run ID",
     "copyRunId": "Copy host run ID",
     "copied": "Copied",
+    "copyEvidence": "Copy troubleshooting information",
+    "agentHelp": "Copy the troubleshooting information and send it to an Agent to investigate.",
+    "copyFailed": "Could not copy troubleshooting information. Check browser clipboard permissions.",
+    "sourceMissingSummary": "File import failed: the source file does not exist.",
+    "sourceMissingNext": "Check the node's file path and select an existing file before retrying.",
+    "noRunId": "Host run ID was not provided.",
+    "noNodeId": "Execution node ID was not provided.",
+    "noTime": "Failure time was not provided.",
     "time": "Time",
     "technical": "Technical details",
     "exceptionType": "Exception type",
     "next": "Next step",
     "nextHint": "Check the node inputs. If the cause is unclear, export diagnostics.",
-    "close": "Close"
+    "close": "Close",
+    "executionNode": "Execution node id"
   },
   "nodeImport": {
     "title": "Import settings",

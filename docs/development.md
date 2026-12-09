@@ -197,9 +197,9 @@ pnpm -C frontend test:host --nodes-2
 
 ### 跨边界检查
 
-- **错误与文案。** 领域抛 `StorageError(code)`，生产码登记在 `astrophoto/core/error_catalog.py`；未知码不能伪装成已知业务错误。可选 `message` 只作 `str(error)` 的短英文诊断，不作为前端主文案。节点包装层使用 `AstroPhoto/<CODE>: <≤200 字符摘要>`，原始外部输出留在诊断路径。用户文案统一为 `errors.<CODE>`，中英文同时维护；公共前端只拥有共享词条，Siril 专属词条由 Bundle 合并到同一命名空间；无法确定时回退 `errors.unknown`，不显示裸键或伪造状态。不要恢复旧的 `storage.errors`、`assetLibrary.errors` 或把错误放进 `siril.states`。
+- **错误与文案。** 新增和改动的错误路径说明实际操作、阶段、安全证据及可用编号。领域使用 `StorageError(code)`，生产码登记在 `astrophoto/core/error_catalog.py`，共享与 Siril 文案统一为 `errors.<CODE>` 并维护中英文。响应码或词条缺失时使用已有的协议现象和业务上下文。通用兜底已在首版诊断切换中清理。 [错误契约](modules/diagnostics.md#错误契约)
 - **双语。** 新增 `t('literal')` 时同时检查公共字典和适用的 Bundle 字典；新词条中英文非空且键对称。动态键（如 `t('storage.phases.' + phase)`、`errorText(t, code)`）不能靠静态扫描证明完整，必须由组件测试、状态矩阵或真实宿主预览覆盖。节点参数、枚举和显示名使用 `LocalizedText`/注册表生成，不在前端硬编码一套节点翻译。语言切换后重新读取，不缓存某一语言下的最终文案。
-- **结构化日志。** 复用 `astrophoto.system.runlog` / MCP `runtime.runlog`；事件名、`source`、`phase`、`outcome` 和关联 ID 按[诊断模块](modules/diagnostics.md)选择。只写白名单字段和可关联 ID，不写请求/响应正文、凭据、素材内容、任意异常文本或完整路径；高频成功轮询走 `RouteSpec.quiet`，失败、拒绝和慢请求仍留证据。字段拼错会被白名单静默丢弃，新增字段时同步白名单、文档和测试。
+- **结构化日志。** 以宿主 `astrophoto.system.runlog` 为唯一事件入口，事件名、来源、阶段、结果、原因码和属性白名单登记在 `astrophoto/system/log_events.py`。只记录允许的安全字段，成功高频轮询沿用 `RouteSpec.quiet`。内置 MCP 通过 `event_sink` 回调把事件交给宿主，独立装配不写文件。 [结构化日志](modules/diagnostics.md#结构化日志)
 - **通知、局部反馈与去重。** 成功 4 秒、警告 8 秒、需要用户处理的错误持续到关闭，`info` 默认 4 秒；只有持续进度或待确认的 `info` 可用 `Infinity` 且必须由拥有者清除。同任务/页面同错误只保留一条，成功清除同任务旧错误，同一条件由多个控件报告时合并。普通表单保存优先原处反馈；后台任务、跨页面操作和不可逆操作才发成功通知。Agent 导入只在任务面板已打开并观察到该任务时通知成功。错误详情先给可执行动作，没有真实重试时不伪造重试按钮。
 - **长任务、进度、取消与历史。** 只有实际异步、可恢复或需要回查的操作才建模为任务；同步查询和短请求不要套任务框架。进度只来自服务端回执的 `processed/total` 或明确阶段；只有后端提供真实取消能力时才显示取消，`cancel_requested` 不等于终态。任务面板、业务页局部进度和持久摘要读同一回执，清除面板展示不删除持久摘要。成功详情 30 天、失败/部分成功 90 天；需恢复、重试、清理或结果未确认的任务不精简，规则见[存储模块](modules/storage.md#任务历史与精简)。
 - **诊断与隐私。** 默认导出不含完整路径、请求/响应正文、素材内容、业务数据库或工作流 JSON；原始外部工具输出必须显式勾选确认，默认关闭，并提示可能包含路径和文件名。单次导出上限 25 MiB，服务端完成整个归档后才下载。ComfyUI 自带 “Show report” 是另一项功能，扩展不能控制或宣称其已脱敏。
@@ -207,9 +207,9 @@ pnpm -C frontend test:host --nodes-2
 
 ### 现有例子
 
-- **新增用户可见错误。** 抛出点使用稳定码，例如 `StorageError("SIRIL_RUN_FAILED", "Siril reported an error while running this step.")`；码由 `astrophoto/core/error_catalog.py` 分类。节点包装层自动加前缀，不拼原始输出。前端经 `errorText(t, code)` 取 `errors.SIRIL_RUN_FAILED`，Siril 专属码放在 Siril Bundle。为错误码、两种语言、节点短消息和真实调用方补测试；动态码另写行为测试。入口：[错误目录](../astrophoto/core/error_catalog.py)、[节点包装](../astrophoto/workflow/node_definition.py)、[错误文案](../frontend/src/i18n/errorText.ts)、[词条测试](../tests/packaging/test_error_catalog_translations.py)。
+- **新增用户可见错误。** 例如 Siril 在执行叠加时退出且返回码为 1，使用已登记的 `SIRIL_RUN_FAILED`，附实际命令阶段、退出码和运行编号。节点首屏可显示「Siril 叠加在命令执行阶段中止，退出码为 1」，在详情展示编号及安全证据。为错误码、中英文、节点短消息和实际调用方补测试，覆盖无匹配词条与意外异常路径。入口：[错误目录](../astrophoto/core/error_catalog.py)、[节点包装](../astrophoto/workflow/node_definition.py)、[错误文案](../frontend/src/i18n/errorText.ts)、[词条测试](../tests/packaging/test_error_catalog_translations.py)。
 - **新增长任务。** 持久任务拥有 `operation_id`、`phase`、`receipt.processed/total`、`created_ns`、`finished_ns`、`cancel_requested`，失败保留 `error.code`，部分完成用真实计数。后端只声明真实具备的能力，前端 `canCancelTask`/重试/继续入口按回执显示。入口：[任务面板](../frontend/src/features/tasks/TaskPanel.vue)、[任务状态](../frontend/src/features/tasks/taskState.ts)、[操作调度](../astrophoto/storage/operations.py)、[历史精简](../astrophoto/storage/history.py)。
-- **新增需要诊断的操作。** 在处理开始/结束记录 `siril.run`，只写 `run_id`、`outcome`、`error_code`、`duration_ms`、`source="host.siril"` 等白名单字段；原始输出经 `store_diagnostic(run_id, text)` 写入独立文件。失败异常只带稳定码、短消息和必要 `details`（如 `run_id`）。导出时由 `diagnostics.build` 按范围筛选、默认脱敏。入口：[诊断构建](../astrophoto/system/diagnostics.py)、[诊断对话框](../frontend/src/features/diagnostics/DiagnosticsDialog.vue)、[日志写入](../astrophoto/system/runlog.py)、[诊断测试](../tests/integration/test_diagnostics.py)。
+- **首版诊断接入示例。** Core「结果入库」节点用执行编号记录来源验证结果，创建任务时原子保留来源，收到任务号记录已受理。后台按实际回执报告失败阶段、失败码和任务号。节点与任务通知沿原渠道出现，点详情按编号读取安全证据。 [Core 五节点适配](../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#4-完整适配实例core-五个公用节点)
 
 ### 门禁与人工审查
 
@@ -228,7 +228,7 @@ pnpm -C frontend check:proxy
 
 自动门禁的边界：`test_frontend_translation_keys.py` 只校验字面量键；`test_mcp_boundary.py` 证明 `mcp/src` 不导入 `astrophoto`/`extension`，不证明运行时没有绕过；`test_error_catalog_translations.py` 覆盖登记的生产码和旧命名空间；`tests/backend/test_error_catalog.py` 扫描字面量 `StorageError("...")` 首参；`tests/backend/test_runlog.py` 证明当前白名单行为，不证明所有新字段都被人工归类。
 
-需要人工或真实环境验证的内容：通知时长、去重与窄布局（组件场景测试 + 用户预览）；动态翻译键和运行时错误码（状态矩阵 + 真实错误路径）；日志新增字段的敏感性（审查 + 诊断样本）；取消与进度是否真实（隔离集成 + 真实 Siril/任务）；真实宿主节点关联、Widget 布局与焦点（8188 预览）；MCP 客户端连接与角色（真实客户端）；非 Windows、7 天日志容量和历史格式（当前环境不具备条件，记录未验证）。
+需要人工或真实环境验证的内容：通知时长、去重与窄布局（组件场景测试 + 用户预览）；动态翻译键和运行时错误码（状态矩阵 + 真实错误路径）；日志新增字段的敏感性（审查 + 诊断样本）；取消与进度是否真实（隔离集成 + 真实 Siril/任务）；真实宿主节点关联、Widget 布局与焦点（8188 预览）；MCP 客户端连接与角色（真实客户端）；支持的本机卷与统一诊断文件峰值（按 Feature 的独立容量场景验证）。
 
 ### 完成定义
 

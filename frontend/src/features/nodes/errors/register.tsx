@@ -139,6 +139,7 @@ export function registerNodeErrors(host: ComfyApp, bundles: readonly FrontendBun
           nodeType: node.comfyClass,
           nodeTitle: String(node.title ?? ''),
           promptId: promptId(detail.prompt_id),
+          executionNodeId: promptId(detail.node_id),
           timestamp: detail.timestamp,
           exceptionType: exceptionClassName(detail.exception_type),
         });

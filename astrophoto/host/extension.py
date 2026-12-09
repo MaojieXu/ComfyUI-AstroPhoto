@@ -14,7 +14,7 @@ from ..workflow.results import prompt_result_cache_provider
 from .bootstrap import Runtime, bootstrap
 from .bundles import ProcessingBundle
 from .events import bind_library_events
-from .mcp_runtime import McpRuntime
+from .mcp_runtime import McpRuntime, make_event_sink
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,8 @@ class AstroPhotoExtension(ComfyExtension):
             declaration = getattr(node_type, "astrophoto_definition", None)
             if declaration is not None and declaration.preview is not None:
                 runtime.previews[declaration.node_id] = declaration
-        runtime.runlog.record("host.startup", "started", source="host.lifecycle")
+        runtime.runlog.record("host.startup", "started", source="host.lifecycle",
+                                  attrs={"step": "register"})
         try:
             from comfy.cli_args import args
         except ImportError:
@@ -75,11 +76,8 @@ class AstroPhotoExtension(ComfyExtension):
         host_name = f"[{listen}]" if ":" in listen else listen
         host_url = f"http://{host_name}:{port}" if listen and port else None
         allowed = runtime.trusted_local and not getattr(args, "tls_keyfile", None) and not getattr(args, "tls_certfile", None)
-        def ready_root():
-            snapshot, storage = runtime.lifecycle.view()
-            return storage.root if snapshot["status"] == "ready" and storage is not None else None
-
-        runtime.mcp = McpRuntime(host_url, runtime.runtime_instance_id, allowed=allowed, root_provider=ready_root,
+        runtime.mcp = McpRuntime(host_url, runtime.runtime_instance_id, allowed=allowed,
+                                 event_sink=make_event_sink(runtime.runlog),
                                  route_prefix=runtime.mcp_route_prefix + "/")
         caching = ComfyAPI().caching
         provider = prompt_result_cache_provider(caching.CacheProvider)
@@ -88,9 +86,13 @@ class AstroPhotoExtension(ComfyExtension):
             registered_runtime = register_routes(host.routes, runtime)
         except Exception:
             await caching.unregister_provider(provider)
-            runtime.runlog.record("host.startup", "finished", outcome="failed", error_code="INTERNAL_STORAGE_ERROR", source="host.lifecycle")
+            runtime.runlog.record("host.startup", "finished", outcome="failed",
+                                  error_code="ROUTE_REGISTRATION_FAILED", stage="register_routes",
+                                  reason_code="handler_exception", failure_role="primary",
+                                  source="host.lifecycle", attrs={"step": "register"})
             raise
-        runtime.runlog.record("host.startup", "finished", outcome="succeeded", source="host.lifecycle")
+        runtime.runlog.record("host.startup", "finished", outcome="succeeded",
+                              source="host.lifecycle", attrs={"step": "ready"})
         if registered_runtime is runtime:
             _install_cleanup(host, runtime, caching, provider)
             await runtime.mcp.start()
@@ -104,14 +106,19 @@ class AstroPhotoExtension(ComfyExtension):
 
 def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:
     def close() -> bool:
-        runtime.runlog.record("host.shutdown", "started", source="host.lifecycle")
+        runtime.runlog.record("host.shutdown", "started", source="host.lifecycle",
+                              attrs={"step": "closing"})
         try:
             runtime.lifecycle.close()
         except Exception:
             logger.exception("Could not close the AstroPhoto library")
-            runtime.runlog.record("host.shutdown", "finished", outcome="failed", source="host.lifecycle")
+            runtime.runlog.record("host.shutdown", "finished", outcome="failed",
+                                  error_code="STORAGE_UNAVAILABLE", stage="close_storage",
+                                  reason_code="store_closing", failure_role="primary",
+                                  source="host.lifecycle", attrs={"step": "close_storage"})
             return False
-        runtime.runlog.record("host.shutdown", "finished", outcome="succeeded", source="host.lifecycle")
+        runtime.runlog.record("host.shutdown", "finished", outcome="succeeded",
+                              source="host.lifecycle", attrs={"step": "closed"})
         runtime.runlog.close()
         atexit.unregister(close)
         return True

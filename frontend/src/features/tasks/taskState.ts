@@ -113,7 +113,9 @@ function reportOutcome(job: Receipt) {
         if (current) void retryTask(current);
       } } : undefined, undefined, { label: t('diagnostics.export'), run: () => {
         close?.();
-        void import('../diagnostics/open').then(module => module.openDiagnostics({ operationId }));
+        void import('../diagnostics/open').then(module => module.openDiagnostics({
+          selector: { kind: 'operation_id', id: operationId },
+        }));
       } });
     } };
   };

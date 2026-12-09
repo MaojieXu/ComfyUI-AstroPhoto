@@ -1,4 +1,4 @@
-import { ApiError, getJson, isRecord, requestJson } from './client';
+import { ApiError, isRecord, requestJson, requestParsedJson } from './client';
 export interface AstroStatus {
   extension: { id: string; version: string };
   api_version: 'v1'; status: 'ok' | 'degraded';
@@ -28,21 +28,26 @@ export function parseStatus(value: unknown): AstroStatus {
     throw new ApiError('schema');
   return value as unknown as AstroStatus;
 }
-export async function fetchStatus(signal?: AbortSignal) { return parseStatus(await getJson('/astrophoto/v1/status', signal)); }
+export function fetchStatus(signal?: AbortSignal) {
+  return requestParsedJson('/astrophoto/v1/status', 'GET', parseStatus, { signal });
+}
 
-type StorageFailure = { code: string; message: string; details?: Record<string, unknown>; diagnostic_id?: string | null };
+type StorageFailure = { code: string; message: string; details?: Record<string, unknown>; event_id?: string | null };
 export type StorageLifecycle = {
   status: string; lifecycle_status: string; step: string | null;
   data_root: { path: string }; error: StorageFailure | null;
-  notice_error?: { code: string; message: string; diagnostic_id?: string | null } | null;
+  notice_error?: { code: string; message: string; event_id?: string | null } | null;
   next_retry_at: string | null; notices: { id: string; type: string; created_at: string; details: Record<string, unknown> }[];
   reset?: { step: string; backup_path: string | null; moved: string[]; error?: StorageFailure | null;
     copied_bytes?: number | null; total_bytes?: number | null;
     workspace_path?: string | null; workspace_created?: boolean; pending?: boolean;
     backup_available?: boolean; backup_reselect?: boolean } | null;
 };
-export async function fetchStorageLifecycle(signal?: AbortSignal): Promise<StorageLifecycle> {
-  const value = await getJson('/astrophoto/v1/storage/lifecycle', signal);
+export function fetchStorageLifecycle(signal?: AbortSignal): Promise<StorageLifecycle> {
+  return requestParsedJson('/astrophoto/v1/storage/lifecycle', 'GET', parseLifecycle, { signal });
+}
+
+function parseLifecycle(value: unknown): StorageLifecycle {
   if (!isRecord(value) || typeof value.lifecycle_status !== 'string' || !isRecord(value.data_root) ||
       typeof value.data_root.path !== 'string') throw new ApiError('schema');
   if (value.reset !== undefined && value.reset !== null) {

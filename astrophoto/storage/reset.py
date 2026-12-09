@@ -23,6 +23,7 @@ from ..core.errors import StorageError
 from ..database.manager import SIDECAR_SUFFIXES, DatabaseManager, require_empty_database_target
 from ..database.models import StorageLocation, StorageOperation
 from .config import load_storage_settings
+from ..system.log_store import drop_reset, guard_reset, restore_reset, stage_reset
 from .initializer import (
     DATABASE_FILE, DATABASE_RECOVERY_GUARD, DEFAULT_CACHE, DEFAULT_CACHE_LIMIT_GIB, WORKSPACE_MARKER,
     claim_directory, load_manifest, marker_matches,
@@ -143,6 +144,12 @@ def reset_storage(root: Path, *, backup_directory: str | Path | None = None, bac
     if not manifest["initialized"]:
         raise StorageError("RECOVERY_REQUIRED", "Cannot reset before storage initialization")
     require_no_database_recovery_guard(root)
+    with guard_reset(root):
+        return _reset_guarded(root, manifest, backup_directory, backup_id, progress)
+
+
+def _reset_guarded(root: Path, manifest: dict, backup_directory: str | Path | None,
+                   backup_id: str | None, progress) -> dict:
     instance = manifest["instance_id"]
     marker = load_reset(root)
     try:
@@ -171,7 +178,21 @@ def reset_storage(root: Path, *, backup_directory: str | Path | None = None, bac
         else:
             _verify_backup(root, marker)
         _report(progress, "rebuilding")
-        _rebuild(root, manifest, workspace, marker)
+        staged = stage_reset(root)
+        try:
+            _rebuild(root, manifest, workspace, marker)
+        except BaseException:
+            restore_reset(root)
+            raise
+        if staged:
+            try:
+                drop_reset(root)
+            except OSError as exc:
+                raise StorageError(
+                    "DIAGNOSTICS_UNAVAILABLE",
+                    "The rebuilt library is ready but the previous diagnostic history could not be removed",
+                    details={"stage": "cleanup_diagnostics", "staged": staged},
+                ) from exc
         return {"backup_path": marker["backup"], "moved": list(marker["moved"]), "workspace": workspace}
     except StorageError as exc:
         details = dict(exc.details or {})

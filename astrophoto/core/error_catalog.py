@@ -44,13 +44,16 @@ LIMIT = frozenset({
 TOO_LARGE = frozenset({"DIAGNOSTICS_TOO_LARGE"})
 
 UNAVAILABLE = frozenset({
-    "DATABASE_INVALID", "DEV_SCHEMA_RESET_REQUIRED", "IMPORT_SCHEDULING_FAILED",
+    "DATABASE_INVALID", "DEV_SCHEMA_RESET_REQUIRED", "DIAGNOSTICS_RESET_BLOCKED", "DIAGNOSTICS_UNAVAILABLE", "IMPORT_SCHEDULING_FAILED",
     "MIGRATION_SCHEDULING_FAILED", "STORAGE_INITIALIZATION_FAILED", "STORAGE_NOT_OPEN",
     "STORAGE_UNAVAILABLE", "EQUIPMENT_UNAVAILABLE", "WAL_UNAVAILABLE",
 })
 
+RATE_LIMIT = frozenset({"DIAGNOSTICS_REPORT_RATE_LIMITED"})
+
 INTERNAL = frozenset({
     "ATOMIC_PUBLISH_UNAVAILABLE", "DIAGNOSTICS_EXPORT_FAILED", "FILE_COPY_FAILED",
+    "FRONTEND_COMPONENT_FAILED", "FRONTEND_NETWORK_FAILED", "FRONTEND_RESPONSE_DECODE_FAILED",
     "INTERNAL_STORAGE_ERROR", "ROUTE_REGISTRATION_FAILED",
 })
 
@@ -85,13 +88,14 @@ INPUT = frozenset({
 
 CATEGORY_STATUS = {
     "denied": 403, "not_found": 404, "conflict": 409, "uncertain": 409,
-    "busy": 423, "limit": 507, "too_large": 413, "unavailable": 503, "internal": 500,
+    "busy": 423, "rate": 429, "limit": 507, "too_large": 413, "unavailable": 503, "internal": 500,
     "external": 422, "input": 422,
 }
 CATEGORY_LEVEL = {
     "denied": "WARNING", "not_found": "WARNING", "conflict": "WARNING",
-    "uncertain": "ERROR", "busy": "WARNING", "limit": "WARNING", "too_large": "WARNING",
-    "unavailable": "ERROR", "internal": "ERROR", "external": "ERROR", "input": "WARNING",
+    "uncertain": "ERROR", "busy": "WARNING", "rate": "WARNING", "limit": "WARNING",
+    "too_large": "WARNING", "unavailable": "ERROR", "internal": "ERROR", "external": "ERROR",
+    "input": "WARNING",
 }
 
 
@@ -115,6 +119,7 @@ ERRORS = {
     **_group("conflict", CONFLICT),
     **_group("uncertain", UNCERTAIN),
     **_group("busy", BUSY),
+    **_group("rate", RATE_LIMIT),
     **_group("limit", LIMIT),
     **_group("too_large", TOO_LARGE),
     **_group("unavailable", UNAVAILABLE),

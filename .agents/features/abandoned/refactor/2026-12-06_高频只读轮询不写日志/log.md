@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 归档状态：暂缓（2026-12-08，按用户要求批量整理）。下列状态与进度为暂缓时的记录。
+- 归档状态：已放弃（2026-12-09）。按用户决定停止旧 JSONL 方案；保留成功轮询静默的要求，由 [统一 SQLite 日志与 MCP 诊断](../../../active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md) 重新验收。以下内容保留暂缓时的进度和证据。
 
 - 状态：**活动 / 未验证**（feature，2026-12-06 建档）。降噪与事件命名已实现；本轮未运行测试、未启动宿主。
 - 目标与范围：成功的高频只读轮询不写运行日志，失败与慢请求仍逐条记录；日志事件统一为 `http.request` 并带来源与白名单字段。范围限 `astrophoto/system/runlog.py`、路由声明 `quiet` 与生命周期/作业日志写入点。
@@ -36,11 +36,13 @@
 
 ## 影响文件
 
+- 2026-12-09｜移动｜.agents/features/paused/refactor/2026-12-06_高频只读轮询不写日志/ → .agents/features/abandoned/refactor/2026-12-06_高频只读轮询不写日志/｜随新版方案放弃本项，保留原记录和附件。
 - 2026-12-06｜新增｜`.agents/features/paused/refactor/2026-12-06_高频只读轮询不写日志/log.md`｜建立单场景记录。
 - 2026-12-06｜核对未改｜`astrophoto/api/contract.py:113`、`astrophoto/system/runlog.py:28,31-32`、`astrophoto/storage/routes.py:159,172`、`astrophoto/host/mcp_runtime.py:171`｜静态核对 quiet 覆盖范围与字段白名单。
 
 ## 关键变化
 
+- 2026-12-09：按用户确认转入已放弃状态。
 - 2026-12-08：按用户要求批量暂缓。保留上列进度、未完成事项及验证证据，后续按相关 Feature 的承接决定恢复。
 
 - 2026-12-06：从 `archive/2026-12-05-01-standardization/` 的 PRD.md R2、DEV.md R2 实施记录拆出本场景。判为活动：实现存在但当前版本未复测。

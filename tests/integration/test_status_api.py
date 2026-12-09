@@ -1,7 +1,6 @@
 """HTTP integration at the ComfyUI V3 registration boundary."""
 
 import asyncio
-import json
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -86,14 +85,14 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             assert [notice["type"] for notice in receipt["notices"]] == ["storage_created"]
             plugin.runtime.storage.db.on_library_changed()
             assert events == [("astrophoto.library_changed", {})]
+        plugin.runtime.runlog.flush()
+        entries = plugin.runtime.runlog.range_events(0, 2 ** 62, 200)
         plugin.runtime.lifecycle.close()
         plugin.runtime.runlog.close()
         assert plugin.runtime.lifecycle.phase == "closed"
-        (log,) = list((root / "runtime/logs/host").glob("*.jsonl"))
-        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-        correlated = [entry for entry in entries if entry.get("trace_id") == trace_id]
+        correlated = [entry for entry in entries if entry["ids"].get("trace_id") == trace_id]
         assert [entry["phase"] for entry in correlated] == ["started", "finished"]
-        assert all(entry["request_id"] == after["request_id"] for entry in correlated)
+        assert all(entry["ids"].get("request_id") == after["request_id"] for entry in correlated)
         assert any(entry.get("outcome") == "denied" for entry in entries)
     asyncio.run(exercise())
 

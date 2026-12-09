@@ -22,6 +22,7 @@
 .astrophoto-ui .ap-workspace-row .ap-cache-row label { flex: 1; min-width: 0; }
 .astrophoto-ui .ap-cache-slider { width: 80px; max-width: 25%; }
 .astrophoto-ui .ap-cache-number { width: 128px; max-width: 60%; }
+.astrophoto-ui .ap-cache-number [data-slot="number-field-input"] { background: transparent; }
 .astrophoto-ui .ap-storage-group-heading, .astrophoto-ui .ap-storage-meta, .astrophoto-ui .ap-storage-actions {
   display: flex;
   flex-wrap: wrap;

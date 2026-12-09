@@ -710,6 +710,77 @@
         "status": 200
       }
     ],
+    "diagnostics": [
+      {
+        "auth": "diagnostics_read",
+        "handler": "search_handler",
+        "json_limit": 8192,
+        "method": "POST",
+        "path": "/diagnostics/search",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.SearchRequest"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.SearchResponse"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "diagnostics_read",
+        "handler": "get_handler",
+        "json_limit": 8192,
+        "method": "POST",
+        "path": "/diagnostics/get",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.GetRequest"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.GetResponse"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "diagnostics_write",
+        "handler": "report_handler",
+        "json_limit": 4096,
+        "method": "POST",
+        "path": "/diagnostics/frontend-errors",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.FrontendErrorReport"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.FrontendReportResponse"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 202
+      },
+      {
+        "auth": "diagnostics_write",
+        "handler": "export_handler",
+        "json_limit": 8192,
+        "method": "POST",
+        "path": "/diagnostics/export",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.ExportRequest"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 200
+      }
+    ],
     "direct-import": [
       {
         "auth": "direct",
@@ -1866,16 +1937,6 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.SystemStatus"
           }
         },
-        "source": "astrophoto/system/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "storage_open",
-        "handler": "export_diagnostics",
-        "method": "POST",
-        "path": "/diagnostics/export",
-        "request_body": "none",
-        "schemas": {},
         "source": "astrophoto/system/routes.py",
         "status": 200
       }
@@ -9005,6 +9066,176 @@
         "title": "DeviceUpdateResult",
         "type": "object"
       },
+      "DiagnosticEvent": {
+        "additionalProperties": true,
+        "properties": {
+          "attachment": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Attachment"
+          },
+          "attrs": {
+            "additionalProperties": true,
+            "title": "Attrs",
+            "type": "object"
+          },
+          "cause_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cause Event Id"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_name": {
+            "title": "Event Name",
+            "type": "string"
+          },
+          "failure_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Failure Role"
+          },
+          "ids": {
+            "additionalProperties": true,
+            "title": "Ids",
+            "type": "object"
+          },
+          "ingested_at_ms": {
+            "title": "Ingested At Ms",
+            "type": "integer"
+          },
+          "level": {
+            "enum": [
+              "ERROR",
+              "INFO",
+              "WARNING"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "node_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Type"
+          },
+          "occurred_at_ms": {
+            "title": "Occurred At Ms",
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outcome"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason Code"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          }
+        },
+        "required": [
+          "event_id",
+          "occurred_at_ms",
+          "ingested_at_ms",
+          "source",
+          "event_name",
+          "level",
+          "phase",
+          "ids",
+          "attrs"
+        ],
+        "title": "DiagnosticEvent",
+        "type": "object"
+      },
       "DirectoryEntry": {
         "additionalProperties": true,
         "properties": {
@@ -9149,6 +9380,176 @@
         "title": "ErrorCode",
         "type": "object"
       },
+      "EvidenceNote": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "enum": [
+              "missing_link",
+              "receipt_unavailable",
+              "records_dropped",
+              "retention_window"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Event Id"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "id_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id Kind"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "EvidenceNote",
+        "type": "object"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "include_raw_output": {
+            "default": false,
+            "title": "Include Raw Output",
+            "type": "boolean"
+          },
+          "raw_acknowledged": {
+            "default": false,
+            "title": "Raw Acknowledged",
+            "type": "boolean"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/ExportSelector"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "since": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "ExportRequest",
+        "type": "object"
+      },
+      "ExportSelector": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[0-9a-zA-Z][0-9a-zA-Z-]{0,127}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "event_id",
+              "mcp_call_id",
+              "operation_id",
+              "preview_id",
+              "prompt_id",
+              "request_id",
+              "siril_result_id",
+              "siril_run_id",
+              "trace_id"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Id"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Occurred At"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "ExportSelector",
+        "type": "object"
+      },
       "ExtensionIdentity": {
         "additionalProperties": true,
         "properties": {
@@ -9205,21 +9606,19 @@
       "FileNodeWidget": {
         "additionalProperties": true,
         "properties": {
-          "action": {
+          "cached": {
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "inspector": {
             "anyOf": [
               {
-                "const": "copy",
-                "type": "string"
+                "$ref": "#/http_schemas/$defs/InspectorBinding"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Action"
-          },
-          "cached": {
-            "title": "Cached",
-            "type": "boolean"
+            ]
           },
           "mode": {
             "const": "files",
@@ -9261,17 +9660,6 @@
             ],
             "title": "Result Key"
           },
-          "selection": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Selection"
-          },
           "source_slot": {
             "anyOf": [
               {
@@ -9290,10 +9678,9 @@
           "origin",
           "port",
           "source_slot",
-          "selection",
           "result_key",
           "cached",
-          "action"
+          "inspector"
         ],
         "title": "FileNodeWidget",
         "type": "object"
@@ -9586,6 +9973,289 @@
           "resource_id"
         ],
         "title": "FolderRecord",
+        "type": "object"
+      },
+      "FrontendErrorReport": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "enum": [
+              "app",
+              "assets",
+              "diagnostics",
+              "equipment",
+              "mcp",
+              "nodes",
+              "projects",
+              "sidebar",
+              "storage",
+              "tasks"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "event_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "maximum": 299,
+                "minimum": 200,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Http Status"
+          },
+          "kind": {
+            "enum": [
+              "component_error",
+              "network_error",
+              "response_decode_error"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Occurred At"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          }
+        },
+        "required": [
+          "event_id",
+          "kind",
+          "area"
+        ],
+        "title": "FrontendErrorReport",
+        "type": "object"
+      },
+      "FrontendReportResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "status": {
+            "enum": [
+              "accepted",
+              "duplicate"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "event_id"
+        ],
+        "title": "FrontendReportResponse",
+        "type": "object"
+      },
+      "GetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[0-9a-zA-Z][0-9a-zA-Z-]{0,127}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "event_id",
+              "mcp_call_id",
+              "operation_id",
+              "preview_id",
+              "prompt_id",
+              "request_id",
+              "siril_result_id",
+              "siril_run_id",
+              "trace_id"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Id"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Occurred At"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "GetRequest",
+        "type": "object"
+      },
+      "GetResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/DiagnosticEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "evidence_notes": {
+            "default": [],
+            "items": {
+              "$ref": "#/http_schemas/$defs/EvidenceNote"
+            },
+            "title": "Evidence Notes",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Cursor"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/OperationProjection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          },
+          "selector": {
+            "$ref": "#/http_schemas/$defs/GetRequest"
+          },
+          "status": {
+            "enum": [
+              "found",
+              "no_match",
+              "partial",
+              "unverifiable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/SearchItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "status",
+          "selector",
+          "events"
+        ],
+        "title": "GetResponse",
         "type": "object"
       },
       "GroupQuery": {
@@ -10955,6 +11625,31 @@
           "idempotency_key"
         ],
         "title": "ImportSubmission",
+        "type": "object"
+      },
+      "InspectorBinding": {
+        "additionalProperties": true,
+        "properties": {
+          "analysis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Analysis",
+            "type": "array"
+          },
+          "parameters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parameters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "analysis",
+          "parameters"
+        ],
+        "title": "InspectorBinding",
         "type": "object"
       },
       "ItemError": {
@@ -12654,6 +13349,72 @@
           "operations"
         ],
         "title": "OperationList",
+        "type": "object"
+      },
+      "OperationProjection": {
+        "additionalProperties": true,
+        "properties": {
+          "counts": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "created_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At Ms"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "finished_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Finished At Ms"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "kind",
+          "phase"
+        ],
+        "title": "OperationProjection",
         "type": "object"
       },
       "OperationStatus": {
@@ -14712,6 +15473,255 @@
         "title": "ResultOwner",
         "type": "object"
       },
+      "SearchItem": {
+        "additionalProperties": true,
+        "properties": {
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_name": {
+            "title": "Event Name",
+            "type": "string"
+          },
+          "ids": {
+            "additionalProperties": true,
+            "title": "Ids",
+            "type": "object"
+          },
+          "level": {
+            "enum": [
+              "ERROR",
+              "INFO",
+              "WARNING"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "occurred_at_ms": {
+            "title": "Occurred At Ms",
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outcome"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason Code"
+          },
+          "source": {
+            "enum": [
+              "diagnostics",
+              "frontend",
+              "host",
+              "host.api",
+              "host.lifecycle",
+              "host.node",
+              "host.preview",
+              "host.siril",
+              "host.storage",
+              "mcp.http",
+              "mcp.server",
+              "mcp.tool"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stage"
+          }
+        },
+        "required": [
+          "event_id",
+          "occurred_at_ms",
+          "source",
+          "event_name",
+          "level",
+          "ids"
+        ],
+        "title": "SearchItem",
+        "type": "object"
+      },
+      "SearchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Code"
+          },
+          "limit": {
+            "default": 20,
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "diagnostics",
+                  "frontend",
+                  "host",
+                  "host.api",
+                  "host.lifecycle",
+                  "host.node",
+                  "host.preview",
+                  "host.siril",
+                  "host.storage",
+                  "mcp.http",
+                  "mcp.server",
+                  "mcp.tool"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Until"
+          }
+        },
+        "title": "SearchRequest",
+        "type": "object"
+      },
+      "SearchResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "evidence_notes": {
+            "default": [],
+            "items": {
+              "$ref": "#/http_schemas/$defs/EvidenceNote"
+            },
+            "title": "Evidence Notes",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/SearchItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Cursor"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Request Id"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SearchResponse",
+        "type": "object"
+      },
       "Selection": {
         "additionalProperties": false,
         "properties": {
@@ -15043,7 +16053,7 @@
             "default": null,
             "title": "Details"
           },
-          "diagnostic_id": {
+          "event_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -15053,7 +16063,7 @@
               }
             ],
             "default": null,
-            "title": "Diagnostic Id"
+            "title": "Event Id"
           },
           "message": {
             "title": "Message",
@@ -18819,6 +19829,15 @@
       "serialization.astrophoto.storage.schemas.VolumeStatus": {
         "$ref": "#/http_schemas/$defs/VolumeStatus"
       },
+      "serialization.astrophoto.system.schemas.FrontendReportResponse": {
+        "$ref": "#/http_schemas/$defs/FrontendReportResponse"
+      },
+      "serialization.astrophoto.system.schemas.GetResponse": {
+        "$ref": "#/http_schemas/$defs/GetResponse"
+      },
+      "serialization.astrophoto.system.schemas.SearchResponse": {
+        "$ref": "#/http_schemas/$defs/SearchResponse"
+      },
       "serialization.astrophoto.system.schemas.SystemStatus": {
         "$ref": "#/http_schemas/$defs/SystemStatus"
       },
@@ -19106,6 +20125,18 @@
       },
       "validation.astrophoto.storage.schemas.VolumeUpdate": {
         "$ref": "#/http_schemas/$defs/VolumeUpdate"
+      },
+      "validation.astrophoto.system.schemas.ExportRequest": {
+        "$ref": "#/http_schemas/$defs/ExportRequest"
+      },
+      "validation.astrophoto.system.schemas.FrontendErrorReport": {
+        "$ref": "#/http_schemas/$defs/FrontendErrorReport"
+      },
+      "validation.astrophoto.system.schemas.GetRequest": {
+        "$ref": "#/http_schemas/$defs/GetRequest"
+      },
+      "validation.astrophoto.system.schemas.SearchRequest": {
+        "$ref": "#/http_schemas/$defs/SearchRequest"
       },
       "validation.astrophoto.workflow.preview.routes.FitsPreviewInput": {
         "$ref": "#/http_schemas/$defs/FitsPreviewInput"

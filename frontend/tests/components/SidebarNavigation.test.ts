@@ -38,7 +38,11 @@ const lifecycle = (phase: 'not_open' | 'opening' | 'waiting_retry' | 'waiting_us
   next_retry_at: null, notices: [],
 });
 const defaultResponse = (path: string) => path === statusPath ? Response.json(status)
-  : path === lifecyclePath ? Response.json(lifecycle('ready')) : assetList();
+  : path === lifecyclePath ? Response.json(lifecycle('ready'))
+  : path === '/astrophoto/v1/mcp' ? Response.json({
+    status: 'stopped', url: '', error: null, connections: [], registrations: [],
+    unassociated_registration: false, canvas_changes: [],
+  }) : assetList();
 
 test('header offers connect AI and refresh without canvas or agent indicators', async () => {
   app.api.fetchApi.mockImplementation(async (path: string) => defaultResponse(path));

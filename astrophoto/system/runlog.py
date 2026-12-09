@@ -1,46 +1,60 @@
-"""Bounded host diagnostics, correlated with independent MCP requests."""
+"""The single diagnostic event pipeline shared by every AstroPhoto producer.
+
+Producers only enqueue immutable events. One daemon thread owns the SQLite
+store, batch commits, retention and bounded read requests, so no other layer
+touches the file. Failures inside the pipeline are counted, summarised into
+``logging.records_lost`` and reported through the availability snapshot; they
+never interrupt business work.
+"""
 
 from __future__ import annotations
 
-import json
 import logging
 import re
+import secrets
+import sqlite3
+from collections import Counter, deque
+from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from dataclasses import replace
 from pathlib import Path
-from queue import Empty, Full, Queue
-from threading import Event, Lock, Thread
-from time import monotonic, time
+from threading import Condition, Event, Thread
+from time import monotonic
 from uuid import uuid4
 
-from filelock import FileLock, Timeout
-
-from ..core.error_catalog import spec_for
 from ..core.errors import StorageError
-from ..storage.paths import checked_path
+from .log_events import (
+    Attachment, Correlation, EventFields, LogEvent, LogEventError, build_event,
+)
+from .log_store import (
+    DiagnosticSelector, EvidencePage, LogStore, LogStoreError, SearchFilters, SearchPage, diagnostics_reset_blocked,
+)
 
 logger = logging.getLogger(__name__)
-_TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
-_LOG_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active)?$")
-_RAW_FILE = re.compile(r"^[0-9a-f]{32}\.log$")
-_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
-_SOURCE = re.compile(r"[a-z][a-z0-9_.]{1,63}")
-_ROUTE = re.compile(r"[A-Za-z0-9_./{}:-]{1,160}")
-_LEVELS = {"INFO", "WARNING", "ERROR"}
-_FIELDS = {"method", "route", "http_status", "count", "threshold_ms", "slow",
-           "call_id", "run_id", "node_id", "prompt_id", "stage"}
-_FILE_BYTES = 5 * 1024**2
-_TOTAL_BYTES = 100 * 1024**2
-_KEEP_SECONDS = 7 * 24 * 60 * 60
 
-_writer: ContextVar[RunLog | None] = ContextVar("astrophoto_log_writer", default=None)
+MAX_QUEUE = 1024
+MAX_QUEUE_BYTES = 8 * 1024 * 1024
+NORMAL_SHARE = 0.75
+MAX_BATCH = 64
+MAX_BATCH_BYTES = 1 * 1024 * 1024
+DETACH_WAIT_SECONDS = 5
+BATCH_WAIT_SECONDS = 0.25
+READ_WAIT_SECONDS = 2.0
+RETRY_SECONDS = (0.1, 0.2, 0.4, 1.0)
+FATAL_REASONS = frozenset({"legacy_files_present", "unsupported_sqlite", "unsupported_filesystem",
+                           "store_path_unsafe", "store_schema_invalid"})
+
+_TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
+_HEX32 = re.compile(r"[0-9a-f]{32}")
+
+_correlation: ContextVar[Correlation | None] = ContextVar("astrophoto_correlation", default=None)
+_writer: ContextVar[RunLog | None] = ContextVar("astrophoto_writer", default=None)
 _bound: "RunLog | None" = None
-_trace: ContextVar[str | None] = ContextVar("astrophoto_trace_id", default=None)
-_request: ContextVar[str | None] = ContextVar("astrophoto_request_id", default=None)
 
 
 def new_trace_id(header: str | None) -> str:
+    """Reuse a valid upstream trace id or start a new one."""
     match = _TRACEPARENT.fullmatch(header or "")
     if match and int(match[1], 16) and int(match[2], 16):
         return match[1]
@@ -48,61 +62,199 @@ def new_trace_id(header: str | None) -> str:
 
 
 @contextmanager
-def context(writer: RunLog | None, trace_id: str, request_id: str | None = None):
-    tokens = (_writer.set(writer), _trace.set(trace_id), _request.set(request_id))
+def context(writer: "RunLog | None", correlation: Correlation):
+    """Bind one call's correlation and writer for nested producers."""
+    tokens = (_writer.set(writer), _correlation.set(correlation))
     try:
         yield
     finally:
-        _request.reset(tokens[2])
-        _trace.reset(tokens[1])
+        _correlation.reset(tokens[1])
         _writer.reset(tokens[0])
 
 
-def trace_id() -> str | None:
-    return _trace.get()
+def current_correlation() -> Correlation | None:
+    return _correlation.get()
 
 
 @contextmanager
 def operation_context(original_trace_id: str | None):
-    # A resumed operation keeps the trace attached to its durable receipt.
-    change = original_trace_id is not None and original_trace_id != trace_id()
-    token = _trace.set(original_trace_id) if change else None
+    """Restore the trace recorded by a durable task receipt."""
+    correlation = _correlation.get()
+    if correlation is None or original_trace_id is None or original_trace_id == correlation.trace_id:
+        yield
+        return
+    token = _correlation.set(replace(correlation, trace_id=original_trace_id))
     try:
         yield
     finally:
-        if token is not None:
-            _trace.reset(token)
+        _correlation.reset(token)
 
+
+@contextmanager
+def origin_context(origin: dict | None):
+    """Restore the correlation a durable task stored when it was created."""
+    writer = _writer_for()
+    if writer is None or not isinstance(origin, dict):
+        yield
+        return
+    fields = {key: origin.get(key) for key in
+              ("trace_id", "span_id", "parent_span_id", "prompt_id", "node_id", "operation_id",
+               "request_id", "mcp_call_id", "preview_id", "siril_run_id", "siril_result_id")}
+    correlation = Correlation(
+        writer.runtime_id,
+        initiator=origin.get("initiator") if origin.get("initiator") in
+        {"user", "agent", "system", "unknown"} else "system",
+        **{key: value for key, value in fields.items() if value is not None},
+    )
+    with context(writer, correlation):
+        yield
+
+
+def origin_fields() -> dict:
+    """Describe the current correlation for persistence on a task row."""
+    correlation = _correlation.get()
+    if correlation is None:
+        return {}
+    origin = {"initiator": correlation.initiator}
+    for key in ("trace_id", "span_id", "parent_span_id", "prompt_id", "node_id", "request_id",
+                "mcp_call_id", "preview_id"):
+        value = getattr(correlation, key)
+        if value is not None:
+            origin[key] = value
+    return origin
 
 def bind(writer: "RunLog | None") -> None:
     global _bound
     _bound = writer
 
 
-def store_diagnostic(run_id: str, text: str) -> None:
-    writer = _writer.get() or _bound
-    if writer is not None:
-        writer.store_diagnostic(run_id, text)
+def _writer_for() -> "RunLog | None":
+    return _writer.get() or _bound
 
 
-def record(event, phase, *, outcome=None, error_code=None, operation_id=None, duration_ms=None,
-           source=None, level=None, **fields):
-    writer = _writer.get() or _bound
-    if writer is not None:
-        writer.record(event, phase, outcome=outcome, error_code=error_code, operation_id=operation_id,
-                      duration_ms=duration_ms, trace_id=_trace.get(), request_id=_request.get(),
-                      source=source, level=level, **fields)
+def record(name: str, phase: str, *, outcome: str | None = None, stage: str | None = None,
+           duration_ms: float | None = None, error_code: str | None = None, reason_code: str | None = None,
+           failure_role: str | None = None, cause_event_id: str | None = None, source: str | None = None,
+           attrs: dict | None = None, attachment: Attachment | None = None,
+           initiator: str | None = None, user_visible: bool | None = None,
+           correlation: Correlation | None = None, event_id: str | None = None, **ids) -> str | None:
+    """Enqueue one event and return its id when the pipeline accepted it."""
+    writer = _writer_for()
+    if writer is None:
+        return None
+    return writer.record(name, phase, outcome=outcome, stage=stage, duration_ms=duration_ms,
+                         error_code=error_code, reason_code=reason_code, failure_role=failure_role,
+                         cause_event_id=cause_event_id, source=source, attrs=attrs, attachment=attachment,
+                         initiator=initiator, user_visible=user_visible, correlation=correlation,
+                         event_id=event_id, **ids)
+
+
+def store_attachment(kind: str, text: str, original_utf8_bytes: int | None = None) -> Attachment:
+    """Build a bounded attachment for a failure event produced next to it."""
+    return Attachment(kind, text, original_utf8_bytes)
 
 
 class RunLog:
-    def __init__(self):
-        self._entries: Queue[dict] = Queue(maxsize=2048)
+    """Own the diagnostic queue, writer thread and store for one host runtime."""
+
+    def __init__(self, runtime_id: str | None = None):
+        self.runtime_id = runtime_id or str(uuid4())
+        self._signing_key = secrets.token_bytes(32)
+        self._generation = 0
+        self._queue: deque[LogEvent] = deque()
+        self._queued_bytes = 0
+        self._normal = 0
+        self._lock = Condition()
+        self._reads: deque[tuple[str, object, Future, float]] = deque()
+        self._root: Path | None = None
+        self._store: LogStore | None = None
+        self._state = "unavailable"
+        self._stage = "open"
+        self._reason = "root_not_verified"
         self._stopping = Event()
         self._worker: Thread | None = None
-        self._root: Path | None = None
-        self._lock = Lock()
-        self._lost = 0
+        self._losses: Counter = Counter()
+        self._inflight: dict[str, LogEvent] = {}
+        self._pending_items = 0
+        self._writing = False
         self._warning_at = float("-inf")
+        self._pruned_at = 0.0
+        self._fatal = False
+        self._detach_request: tuple[Future, float] | None = None
+
+    # -- producer surface -------------------------------------------------
+
+    def record(self, name: str, phase: str, *, outcome: str | None = None, stage: str | None = None,
+               duration_ms: float | None = None, error_code: str | None = None,
+               reason_code: str | None = None, failure_role: str | None = None,
+               cause_event_id: str | None = None, source: str | None = None,
+               attrs: dict | None = None, attachment: Attachment | None = None,
+               initiator: str | None = None, user_visible: bool | None = None,
+               correlation: Correlation | None = None, event_id: str | None = None,
+               **ids) -> str | None:
+        """Build, validate and enqueue one event; the id only proves receipt."""
+        if self._stopping.is_set():
+            self._count("shutdown", 1)
+            return None
+        base = correlation or _correlation.get()
+        try:
+            event = build_event(
+                name,
+                _correlate(base, self.runtime_id, ids, initiator, user_visible),
+                EventFields(
+                    outcome=outcome, stage=stage,
+                    duration_ms=None if duration_ms is None else max(0, round(duration_ms)),
+                    error_code=error_code, reason_code=reason_code, failure_role=failure_role,
+                    cause_event_id=cause_event_id, node_type=ids.get("node_type"), source=source or _default_source(name),
+                    attrs=attrs or {}, attachment=attachment,
+                ),
+                phase=phase,
+                event_id=event_id,
+            )
+        except LogEventError as exc:
+            self._count("invalid_event", 1)
+            self._warn("AstroPhoto dropped an invalid %s event (%s)", name, exc)
+            return None
+        return event.event_id if self._enqueue(event) else None
+
+    def record_losses(self, counts: dict[str, int]) -> None:
+        """Summarise a loss increment as one diagnostic event."""
+        event = build_event(
+            "logging.records_lost",
+            Correlation(self.runtime_id, initiator="system"),
+            EventFields(outcome="partial", source="diagnostics", attrs=dict(counts)),
+            phase="observed",
+        )
+        self._enqueue(event)
+
+    def _count(self, kind: str, count: int) -> None:
+        with self._lock:
+            self._losses[kind] += count
+
+    def _enqueue(self, event: LogEvent) -> bool:
+        size = event.encode_size()
+        with self._lock:
+            if self._stopping.is_set() or self._detach_request is not None:
+                self._losses["shutdown"] += 1
+                return False
+            normal = event.failure_role is None and event.event_name != "logging.records_lost"
+            over_items = self._pending_items >= MAX_QUEUE
+            over_bytes = self._queued_bytes + size > MAX_QUEUE_BYTES
+            over_normal = normal and (self._normal >= int(MAX_QUEUE * NORMAL_SHARE)
+                                      or self._queued_bytes >= MAX_QUEUE_BYTES * NORMAL_SHARE)
+            if over_items or over_bytes or over_normal:
+                self._losses["queue_full"] += 1
+                self._warn("AstroPhoto diagnostic queue is full; an event was dropped (%s)", event.event_name)
+                return False
+            self._queue.append(event)
+            self._pending_items += 1
+            self._queued_bytes += size
+            if normal:
+                self._normal += 1
+            self._lock.notify_all()
+            return True
+
+    # -- lifecycle --------------------------------------------------------
 
     @property
     def root(self) -> Path | None:
@@ -110,237 +262,454 @@ class RunLog:
             return self._root
 
     def attach(self, root: Path) -> None:
-        """Drain into the active Data Root, switching files when it moves."""
+        """Hand one verified Data Root to the diagnostic thread."""
         with self._lock:
+            if self._stopping.is_set():
+                return
+            if self._root == root and self._store is not None:
+                return
             self._root = root
-            if self._worker is None and not self._stopping.is_set():
-                thread = Thread(target=self._drain, name="AstroPhoto run log", daemon=True)
-                thread.start()
-                self._worker = thread
+            self._state = "opening"
+            self._stage = "open"
+            self._reason = "opening_store"
+            self._fatal = False
+            if self._worker is None:
+                self._worker = Thread(target=self._run, name="AstroPhoto diagnostics", daemon=True)
+                self._worker.start()
+            self._lock.notify_all()
         bind(self)
 
-    def store_diagnostic(self, run_id: str, text: str) -> None:
-        """Persist raw external output for an explicit diagnostics export."""
-        if not re.fullmatch(r"[0-9a-f]{32}", run_id or "") or not text:
-            return
-        with self._lock:
-            root = self._root
-        if root is None:
-            return
-        try:
-            directory = checked_path(root / "runtime/logs/siril")
-            directory.mkdir(parents=True, exist_ok=True)
-            path = checked_path(directory / f"{run_id}.log")
-            path.write_text(text, encoding="utf-8", errors="replace")
-        except (OSError, StorageError):
-            self._warn("AstroPhoto could not persist Siril diagnostics (%s)", run_id)
+    def detach(self) -> None:
+        """Drain accepted events and release the store before the root changes."""
+        self._detach()
 
-    def record(self, event, phase, *, outcome=None, error_code=None, operation_id=None, duration_ms=None,
-               trace_id=None, request_id=None, source=None, level=None, **fields):
-        if self._stopping.is_set():
-            return
-        if level is None:
-            level = spec_for(error_code).level if error_code else (
-                "WARNING" if outcome in {"failed", "denied", "partial"} else "INFO")
-        if level not in _LEVELS:
-            level = "INFO"
-        entry = {
-            "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "source": source if isinstance(source, str) and _SOURCE.fullmatch(source) else "host",
-            "level": level,
-            "event": event,
-            "phase": phase,
-        }
-        for field, value in {
-            "outcome": outcome, "error_code": error_code, "operation_id": operation_id,
-            "trace_id": trace_id, "request_id": request_id,
-        }.items():
-            if isinstance(value, str) and _ID.fullmatch(value):
-                entry[field] = value
-        if duration_ms is not None:
-            entry["duration_ms"] = round(duration_ms, 2)
-        for field, value in fields.items():
-            if field not in _FIELDS:
+    def close(self) -> None:
+        """Stop accepting events, drain within the batch budget and close the store."""
+        self._detach(stop=True)
+
+    def _detach(self, *, stop: bool = False) -> None:
+        with self._lock:
+            if self._stopping.is_set():
+                return
+            if stop:
+                self._stopping.set()
+            if self._worker is None:
+                return
+            if self._detach_request is None:
+                self._detach_request = (Future(), monotonic() + DETACH_WAIT_SECONDS)
+            future, _ = self._detach_request
+            self._lock.notify_all()
+        try:
+            future.result(timeout=15)
+        except TimeoutError as exc:
+            with self._lock:
+                if self._detach_request is not None and self._detach_request[0] is future and not stop:
+                    self._detach_request = None
+                    future.cancel()
+                    self._lock.notify_all()
+            raise diagnostics_reset_blocked("drain_diagnostics", "request_deadline_exceeded") from exc
+        if _bound is self:
+            bind(None)
+
+    def flush(self) -> None:
+        """Write every accepted event now; used before reading or a root change."""
+        with self._lock:
+            if not self._lock.wait_for(
+                lambda: not (self._pending_items or self._writing or any(self._losses.values())),
+                timeout=5,
+            ):
+                raise TimeoutError("The diagnostic writer did not flush within five seconds")
+
+    def losses(self) -> dict:
+        """Return the in-memory loss counters that are not yet summarised."""
+        with self._lock:
+            return {key: value for key, value in self._losses.items() if value}
+
+    def capabilities(self) -> dict:
+        """Publish read availability and its stable reason."""
+        with self._lock:
+            available = self._state == "available" and self._store is not None
+            reason = None if available else self._reason
+        return {"available": available, "reason": reason}
+
+    # -- reads ------------------------------------------------------------
+
+    def search(self, filters: SearchFilters) -> SearchPage:
+        """Read one bounded page of recent primary failures."""
+        return self._read("search", filters, filters.limit)
+
+    def get(self, selector: DiagnosticSelector) -> EvidencePage:
+        """Read one bounded page of a diagnostic selector."""
+        return self._read("get", selector, 50)
+
+    def range_events(self, since_ms: int, until_ms: int, limit: int) -> list[dict]:
+        """Read an ascending event slice for a bounded export."""
+        return self.export_events(since_ms, until_ms, limit, None)[0]
+
+    def export_events(self, since_ms: int, until_ms: int, limit: int,
+                      selector: DiagnosticSelector | None) -> tuple[list[dict], list[dict]]:
+        """Read the export selection and its retention and loss notes."""
+        return self._invoke("range", (since_ms, until_ms, limit, selector), "range")
+
+    def store_generation(self) -> int:
+        """Read the active store generation for a request spanning multiple reads."""
+        with self._lock:
+            if self._store is None or self._detach_request is not None:
+                raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostics store is not attached",
+                                   details={"stage": "export", "reason_code": "store_changed"})
+            return self._generation
+
+    def attachment(self, event_id: str) -> bytes | None:
+        """Read one stored attachment body on the diagnostic thread."""
+        return self._invoke("attachment", event_id, "attachment")
+
+    def queued(self, event_id: str) -> LogEvent | None:
+        """Find an event that is accepted but not yet committed."""
+        with self._lock:
+            found = next((event for event in self._queue if event.event_id == event_id), None)
+            return found if found is not None else self._inflight.get(event_id)
+
+    def submit_report(self, event: LogEvent) -> str:
+        """Compare and accept a browser report on the diagnostic thread."""
+        return self._invoke("report", event, "report")
+
+    def _accept_report(self, store: LogStore, event: LogEvent) -> str:
+        existing = store.report_identity(event.event_id)
+        with self._lock:
+            if self._detach_request is not None or self._stopping.is_set():
+                raise LogStoreError("store_closing", "report")
+            if self._state != "available":
+                raise LogStoreError(self._reason or "store_io_failed", "report")
+            queued = self.queued(event.event_id)
+            if existing is None and queued is not None:
+                existing = queued.source, queued.request_id, queued.attrs
+            if existing is not None:
+                if existing == (event.source, event.request_id, event.attrs):
+                    return "duplicate"
+                raise StorageError("IDEMPOTENCY_CONFLICT",
+                                   "This event id is already used by a different diagnostic record",
+                                   details={"event_id": event.event_id})
+            if not self._enqueue(event):
+                raise LogStoreError("report_queue_full", "report")
+        return "accepted"
+
+    def _invoke(self, kind: str, payload, stage: str):
+        deadline = monotonic() + READ_WAIT_SECONDS
+        future: Future = Future()
+        with self._lock:
+            if self._state != "available" or self._store is None or self._detach_request is not None:
+                raise StorageError("DIAGNOSTICS_UNAVAILABLE", "Diagnostics are not readable",
+                                   details={"stage": self._stage, "reason_code": self._reason})
+            self._reads.append((kind, payload, future, deadline))
+            self._lock.notify_all()
+        try:
+            return future.result(timeout=max(0.0, deadline - monotonic()) + 0.5)
+        except TimeoutError as exc:
+            with self._lock:
+                self._reads = deque(item for item in self._reads if item[2] is not future)
+            raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostic query expired",
+                               details={"stage": stage, "reason_code": "request_deadline_exceeded"}) from exc
+        except LogStoreError as exc:
+            if exc.reason == "invalid_cursor":
+                raise StorageError("INVALID_REQUEST",
+                                   "The diagnostic cursor is invalid or out of scope; start from the first page",
+                                   details={"stage": exc.stage, "reason_code": exc.reason}) from exc
+            raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The diagnostic store could not be read",
+                               details={"stage": exc.stage, "reason_code": exc.reason}) from exc
+
+    def _read(self, kind: str, payload, limit: int):
+        return self._invoke(kind, payload, kind)
+
+    # -- writer thread ----------------------------------------------------
+
+    def _run(self) -> None:
+        retry = 0
+        while True:
+            with self._lock:
+                work = bool(self._queue) or bool(self._reads) or any(self._losses.values())
+                detach = self._detach_request
+                close_requested = detach is not None and (
+                    not work or self._store is None or monotonic() >= detach[1])
+                needs_open = self._store is None and self._root is not None and not self._fatal
+                maintenance_due = self._store is not None and monotonic() - self._pruned_at >= 60
+                if not close_requested and not work and not needs_open and not maintenance_due:
+                    self._lock.wait(BATCH_WAIT_SECONDS)
+                    continue
+                store = self._store
+                root = self._root
+                if not close_requested and store is None and (root is None or self._fatal):
+                    self._lock.wait(BATCH_WAIT_SECONDS)
+                    continue
+                if not close_requested and store is not None:
+                    read = self._reads.popleft() if self._reads else None
+                    batch = self._take_batch()
+                    losses = {key: value for key, value in self._losses.items() if value}
+                    self._losses.clear()
+                    self._writing = bool(batch or losses)
+            if close_requested:
+                if self._finish_detach(detach[0]):
+                    return
                 continue
-            if field == "route" and isinstance(value, str) and _ROUTE.fullmatch(value):
-                entry[field] = value
-            elif isinstance(value, str) and _ID.fullmatch(value):
-                entry[field] = value
-            elif isinstance(value, (int, float)) and not isinstance(value, bool):
-                entry[field] = value
-            elif isinstance(value, bool):
-                entry[field] = value
+            if store is None:
+                if self._open(root) is None:
+                    with self._lock:
+                        self._lock.wait(RETRY_SECONDS[min(retry, 3)])
+                    retry += 1
+                else:
+                    retry = 0
+                continue
+            try:
+                retry = self._serve(store, read, batch, losses, retry)
+            finally:
+                with self._lock:
+                    self._writing = False
+                    self._lock.notify_all()
+
+    def _open(self, root: Path) -> LogStore | None:
         try:
-            self._entries.put_nowait(entry)
-        except Full:
-            self._note_loss(1)
-        if level == "WARNING" and self._worker is None:
-            self._warn("AstroPhoto log directory not ready (%s)", error_code or outcome)
-
-    def _note_loss(self, count, detail="queue full"):
+            store = LogStore.open(root, runtime_id=self.runtime_id, generation=self._generation + 1,
+                                  signing_key=self._signing_key)
+        except LogStoreError as exc:
+            with self._lock:
+                self._state = "unavailable"
+                self._stage = exc.stage
+                self._reason = exc.reason
+                self._fatal = exc.reason in FATAL_REASONS
+            self._warn("AstroPhoto diagnostics are unavailable (%s during %s)", exc.reason, exc.stage)
+            return None
+        except Exception as exc:
+            with self._lock:
+                self._state = "unavailable"
+                self._stage = "open"
+                self._reason = "store_io_failed"
+                self._fatal = False
+            self._warn("AstroPhoto diagnostics could not open (%s)", type(exc).__name__)
+            return None
         with self._lock:
-            self._lost += count
-        self._warn("AstroPhoto could not persist run log entries (%s)", detail)
+            self._store = store
+            self._generation = store.generation
+            self._state = "available"
+            self._reason = None
+            self._stage = "search"
+            self._fatal = False
+            self._pruned_at = 0.0
+        return store
 
-    def _warn(self, message, detail):
+    def _serve(self, store: LogStore, read, batch: list[LogEvent], losses: dict,
+               retry: int) -> int:
+        if read is not None:
+            kind, payload, future, deadline = read
+            try:
+                if monotonic() > deadline:
+                    raise LogStoreError("request_deadline_exceeded", kind)
+                result = self._accept_report(store, payload) if kind == "report" else _dispatch_read(store, kind, payload)
+                future.set_result(result)
+            except (LogStoreError, StorageError) as exc:
+                future.set_exception(exc)
+            except Exception as exc:
+                future.set_exception(LogStoreError("store_io_failed", kind))
+                self._warn("AstroPhoto diagnostic read failed (%s)", type(exc).__name__)
+        persisted_losses = False
+        try:
+            if losses:
+                event = None
+                if batch or not losses.get("shutdown"):
+                    event = build_event(
+                        "logging.records_lost",
+                        Correlation(self.runtime_id, initiator="system"),
+                        EventFields(outcome="partial", source="diagnostics", attrs=losses),
+                        phase="observed",
+                    )
+                store.record_losses(event, losses)
+                persisted_losses = True
+            if batch:
+                store.append_batch(batch)
+                with self._lock:
+                    for event in batch:
+                        self._release_event(event)
+        except LogStoreError as exc:
+            with self._lock:
+                for event in reversed(batch):
+                    self._queue.appendleft(event)
+                    self._inflight.pop(event.event_id, None)
+                if not persisted_losses:
+                    for key, value in losses.items():
+                        self._losses[key] += value
+                self._stage = exc.stage
+                if exc.reason in {"checkpoint_blocked", "capacity_exhausted", "store_io_failed"}:
+                    self._reason = exc.reason
+                    self._state = "unavailable"
+            self._warn("AstroPhoto diagnostics paused (%s during %s)", exc.reason, exc.stage)
+            with self._lock:
+                self._lock.wait(RETRY_SECONDS[min(retry, 3)])
+            return retry + 1
+        except Exception as exc:
+            self._warn("AstroPhoto diagnostic write failed (%s)", type(exc).__name__)
+            with self._lock:
+                if self._detach_request is not None and not self._stopping.is_set():
+                    future, _ = self._detach_request
+                    self._detach_request = None
+                    for event in reversed(batch):
+                        self._queue.appendleft(event)
+                        self._inflight.pop(event.event_id, None)
+                    if not persisted_losses:
+                        self._losses.update(losses)
+                    future.set_exception(diagnostics_reset_blocked("drain_diagnostics", "store_io_failed"))
+                    return retry + 1
+                for event in batch:
+                    self._release_event(event)
+                if not persisted_losses:
+                    self._losses.update(losses)
+                self._losses["write_failure"] += len(batch)
+                self._lock.wait(RETRY_SECONDS[min(retry, 3)])
+            return retry + 1
+        with self._lock:
+            if self._state == "unavailable" and (batch or losses):
+                self._state = "available"
+                self._reason = None
+        if monotonic() - self._pruned_at >= 60:
+            self._pruned_at = monotonic()
+            try:
+                store.prune(_now_ms())
+            except Exception as exc:
+                self._warn("AstroPhoto diagnostic cleanup failed (%s)", type(exc).__name__)
+        return 0
+
+    def _take_batch(self) -> list[LogEvent]:
+        batch: list[LogEvent] = []
+        size = 0
+        while self._queue and len(batch) < MAX_BATCH:
+            event = self._queue[0]
+            event_size = event.encode_size()
+            if batch and size + event_size > MAX_BATCH_BYTES:
+                break
+            self._queue.popleft()
+            batch.append(event)
+            self._inflight[event.event_id] = event
+            size += event_size
+        return batch
+
+    def _release_event(self, event: LogEvent) -> None:
+        self._inflight.pop(event.event_id, None)
+        self._pending_items -= 1
+        self._queued_bytes -= event.encode_size()
+        if event.failure_role is None and event.event_name != "logging.records_lost":
+            self._normal -= 1
+
+    def _finish_detach(self, future: Future) -> bool:
+        """Close on the owning thread before allowing the data root to move."""
+        with self._lock:
+            if self._detach_request is None or self._detach_request[0] is not future:
+                return False
+            stopping = self._stopping.is_set()
+            store = self._store
+            if not stopping and (self._pending_items or any(self._losses.values())):
+                self._detach_request = None
+                future.set_exception(diagnostics_reset_blocked("drain_diagnostics", self._reason or "request_deadline_exceeded"))
+                self._lock.notify_all()
+                return False
+        if store is not None and not stopping:
+            try:
+                store.checkpoint_for_reset()
+            except (LogStoreError, OSError, sqlite3.Error) as exc:
+                with self._lock:
+                    if self._detach_request is not None and self._detach_request[0] is future:
+                        self._detach_request = None
+                        future.set_exception(diagnostics_reset_blocked(
+                            "checkpoint_diagnostics", getattr(exc, "reason", "store_io_failed")))
+                        self._lock.notify_all()
+                return False
+        with self._lock:
+            if self._detach_request is None or self._detach_request[0] is not future:
+                return False
+            pending = self._pending_items
+            for kind, _, read, _ in self._reads:
+                read.set_exception(LogStoreError("store_changed", kind))
+            store, self._store = self._store, None
+            self._state, self._stage, self._reason = "unavailable", "close", "store_closing"
+            self._queue.clear()
+            self._reads.clear()
+            self._queued_bytes = self._normal = self._pending_items = 0
+        try:
+            if store is not None:
+                store.close()
+        except Exception as exc:
+            error = exc
+        else:
+            error = None
+        with self._lock:
+            stopping = self._stopping.is_set()
+            self._root = None
+            self._reason = "store_not_attached"
+            self._losses.clear()
+            self._detach_request = None
+            if not future.cancelled():
+                if error is None:
+                    future.set_result(None)
+                else:
+                    future.set_exception(diagnostics_reset_blocked("close_diagnostics", "store_io_failed"))
+            self._lock.notify_all()
+        if pending:
+            self._warn("AstroPhoto dropped %s diagnostic events while closing the store", pending)
+        return stopping
+
+    def _warn(self, message: str, *detail) -> None:
         now = monotonic()
         with self._lock:
             if now - self._warning_at < 30:
                 return
             self._warning_at = now
-        logger.warning(message, detail)
-
-    def _drain(self):
-        files = None
-        active_root = None
-        while not self._stopping.is_set() or not self._entries.empty():
-            try:
-                first = self._entries.get(timeout=.15)
-            except Empty:
-                continue
-            with self._lock:
-                root = self._root
-            if files is None or root != active_root:
-                if files is not None:
-                    try:
-                        files.close()
-                    except Exception as exc:
-                        self._warn("AstroPhoto log close failed (%s)", type(exc).__name__)
-                files, active_root = _LogFiles(root / "runtime/logs"), root
-            batch = [first]
-            while len(batch) < 64:
-                try:
-                    batch.append(self._entries.get_nowait())
-                except Empty:
-                    break
-            with self._lock:
-                lost = self._lost
-                self._lost = 0
-            if lost:
-                batch.insert(0, {"timestamp": first["timestamp"], "source": "host", "level": "WARNING",
-                                 "event": "logging.records_lost", "phase": "finished", "count": lost})
-            try:
-                files.append(batch)
-            except Exception as exc:
-                self._note_loss(len(batch) - bool(lost) + lost, type(exc).__name__)
-        try:
-            if files is not None:
-                files.close()
-        except Exception as exc:
-            self._warn("AstroPhoto log close failed (%s)", type(exc).__name__)
-
-    def close(self):
-        with self._lock:
-            self._stopping.set()
-            worker = self._worker
-        if worker is not None:
-            worker.join()
-        if _bound is self:
-            bind(None)
+        logger.warning(message, *detail)
 
 
-class _LogFiles:
-    def __init__(self, root: Path):
-        self.root = root
-        self.run_id = uuid4().hex
-        self.sequence = 0
-        self.active: Path | None = None
-        self.guard: FileLock | None = None
-        self.size = 0
+def _dispatch_read(store: LogStore, kind: str, payload):
+    if kind == "search":
+        return store.search(payload)
+    if kind == "get":
+        return store.get(payload)
+    if kind == "range":
+        return store.range_events(*payload)
+    if kind == "attachment":
+        return store.attachment(payload)
+    raise LogStoreError("invalid_selector", kind)
 
-    def _retention_lock(self):
-        return FileLock(checked_path(self.root / ".retention.lock"), timeout=.2)
 
-    def _rotate(self):
-        if self.active is not None:
-            if self.active.exists():
-                self.active.rename(self.active.with_suffix(""))
-            guard = self.guard
-            self.active = self.guard = None
-            self.size = 0
-            guard.release()
-            Path(guard.lock_file).unlink(missing_ok=True)
+def _now_ms() -> int:
+    from .log_events import now_ms
+    return now_ms()
 
-    def _recover(self, candidate):
-        lock_path = checked_path(Path(str(candidate) + ".lock"))
-        guard = FileLock(lock_path, timeout=0)
-        try:
-            with guard:
-                closed = candidate.with_suffix("")
-                candidate.rename(closed)
-        except Timeout:
-            return candidate
-        lock_path.unlink(missing_ok=True)
-        return closed
 
-    def _make_space(self, amount):
-        cutoff = time() - _KEEP_SECONDS
-        closed = []
-        used = 0
-        for name in ("host", "mcp", "siril"):
-            directory = self.root / name
-            if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
-                continue
-            for candidate in directory.iterdir():
-                if candidate.is_symlink() or candidate.is_junction():
-                    continue
-                if name == "siril":
-                    if not _RAW_FILE.fullmatch(candidate.name):
-                        continue
-                    info = candidate.stat()
-                    if not candidate.is_file() or info.st_nlink != 1:
-                        continue
-                    if info.st_mtime < cutoff:
-                        candidate.unlink()
-                        continue
-                    closed.append((info.st_mtime, info.st_size, candidate))
-                    used += info.st_size
-                    continue
-                if not _LOG_FILE.fullmatch(candidate.name):
-                    continue
-                info = candidate.stat()
-                if not candidate.is_file() or info.st_nlink != 1:
-                    continue
-                if candidate.suffix == ".active" and candidate != self.active:
-                    candidate = self._recover(candidate)
-                if candidate.suffix == ".jsonl":
-                    if info.st_mtime < cutoff:
-                        candidate.unlink()
-                        continue
-                    closed.append((info.st_mtime, info.st_size, candidate))
-                used += info.st_size
-        for _, size, path in sorted(closed):
-            if used + amount <= _TOTAL_BYTES:
-                break
-            path.unlink()
-            used -= size
-        if used + amount > _TOTAL_BYTES:
-            raise OSError("AstroPhoto logs exceed retention limit")
+def _default_source(name: str) -> str:
+    if name.startswith("mcp.") or name == "operation.receipt":
+        return "mcp.tool" if name == "mcp.tool" else "mcp.http" if name != "mcp.server" else "mcp.server"
+    if name.startswith("node."):
+        return "host.node"
+    if name.startswith("operation.") or name == "history.compact":
+        return "host.storage"
+    if name.startswith("storage.") or name.startswith("host."):
+        return "host.lifecycle"
+    if name == "http.request":
+        return "host.api"
+    if name.startswith("frontend."):
+        return "frontend"
+    if name == "logging.records_lost":
+        return "diagnostics"
+    return "host"
 
-    def append(self, entries):
-        payload = b"".join(json.dumps(row, ensure_ascii=False).encode("utf-8") + b"\n" for row in entries)
-        day = datetime.now(UTC).date().isoformat()
-        directory = checked_path(self.root / "host")
-        directory.mkdir(parents=True, exist_ok=True)
-        with self._retention_lock():
-            if self.active is not None and (self.size + len(payload) > _FILE_BYTES or not self.active.name.startswith(day)):
-                self._rotate()
-            self._make_space(len(payload))
-            if self.active is None:
-                self.sequence += 1
-                path = directory / f"{day}-{self.run_id}-{self.sequence:06d}.jsonl.active"
-                guard = FileLock(checked_path(Path(str(path) + ".lock")), timeout=0)
-                guard.acquire()
-                self.active, self.guard = path, guard
-            with self.active.open("ab") as stream:
-                stream.write(payload)
-            self.size += len(payload)
 
-    def close(self):
-        if self.active is not None:
-            try:
-                with self._retention_lock():
-                    self._rotate()
-            finally:
-                if self.guard is not None:
-                    self.guard.release()
+def _correlate(base: Correlation | None, runtime_id: str, ids: dict, initiator: str | None,
+               user_visible: bool | None) -> Correlation:
+    values = {
+        "runtime_id": runtime_id,
+        "initiator": initiator if initiator is not None else (base.initiator if base else "system"),
+        "user_visible": user_visible if user_visible is not None else (base.user_visible if base else False),
+    }
+    for key in ("trace_id", "span_id", "parent_span_id", "prompt_id", "node_id", "operation_id",
+                "request_id", "mcp_call_id", "preview_id", "siril_run_id", "siril_result_id"):
+        value = ids.get(key)
+        if value is None and base is not None:
+            value = getattr(base, key)
+        values[key] = value
+    if values["siril_run_id"] is None and isinstance(ids.get("run_id"), str) and _HEX32.fullmatch(ids["run_id"]):
+        values["siril_run_id"] = ids["run_id"]
+    return Correlation(**values)

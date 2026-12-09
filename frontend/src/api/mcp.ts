@@ -1,10 +1,13 @@
-import { ApiError, getJson, isRecord, requestJson } from './client';
+import { ApiError, isRecord, requestJson, requestParsedJson } from './client';
 
 export type McpConnection = { id: string; role: string | null; state: string; operation: string | null };
 export type McpStatus = { status: 'stopped' | 'starting' | 'running' | 'failed' | 'stopping'; url: string; error: { code: string; message: string; repair_command?: string } | null; connections: McpConnection[]; registrations: (string | null)[]; unassociated_registration: boolean; canvas_changes: { session_id: string; target_id: string; role: string | null }[] };
 
-export async function fetchMcp(signal?: AbortSignal): Promise<McpStatus> {
-  const value = await getJson('/astrophoto/v1/mcp', signal);
+export function fetchMcp(signal?: AbortSignal): Promise<McpStatus> {
+  return requestParsedJson('/astrophoto/v1/mcp', 'GET', parseMcp, { signal });
+}
+
+function parseMcp(value: unknown): McpStatus {
   if (!isRecord(value) || typeof value.status !== 'string' || !['stopped', 'starting', 'running', 'failed', 'stopping'].includes(value.status) ||
       typeof value.url !== 'string' || !Array.isArray(value.connections) || !Array.isArray(value.registrations) || typeof value.unassociated_registration !== 'boolean' || !Array.isArray(value.canvas_changes) ||
       !value.registrations.every(row => row === null || typeof row === 'string') ||

@@ -15,6 +15,26 @@ from ..api.contract import RouteSpec
 from ..api.security import direct_local_request
 
 logger = logging.getLogger(__name__)
+
+
+def make_event_sink(log):
+    """Adapt typed MCP events to the host's one diagnostic writer."""
+    def sink(record):
+        if not isinstance(record, dict):
+            return
+        name = record.get("event_name")
+        phase = record.get("phase")
+        if not isinstance(name, str) or not isinstance(phase, str):
+            return
+        attrs = record.get("attrs") if isinstance(record.get("attrs"), dict) else {}
+        ids = record.get("ids") if isinstance(record.get("ids"), dict) else {}
+        log.record(
+            name, phase, source=record.get("source"), outcome=record.get("outcome"),
+            stage=record.get("stage"), reason_code=record.get("reason_code"),
+            error_code=record.get("error_code"), failure_role=record.get("failure_role"),
+            cause_event_id=record.get("cause_event_id"), duration_ms=record.get("duration_ms"),
+            attrs=attrs, initiator="agent", user_visible=True, **ids)
+    return sink
 MCP_PORT = 8765
 MCP_URL = f"http://127.0.0.1:{MCP_PORT}/mcp"
 
@@ -54,11 +74,11 @@ class LocalOnly:
 
 
 class McpRuntime:
-    def __init__(self, host_url, host_instance_id, *, allowed=True, root_provider=None, route_prefix=None):
+    def __init__(self, host_url, host_instance_id, *, allowed=True, event_sink=None, route_prefix=None):
         self.host_url = host_url
         self.host_instance_id = host_instance_id
         self.allowed = allowed
-        self.root_provider = root_provider
+        self.event_sink = event_sink
         self.route_prefix = route_prefix
         self.phase = "stopped"
         self.error = None
@@ -93,7 +113,7 @@ class McpRuntime:
 
                 self.connections = ConnectionRegistry()
                 app = create_http_app(self.host_url, self.host_instance_id, self.connections,
-                                      root_provider=self.root_provider, route_prefix=self.route_prefix)
+                                      route_prefix=self.route_prefix, event_sink=self.event_sink)
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

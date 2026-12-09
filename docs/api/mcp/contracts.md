@@ -17,6 +17,17 @@
 
 [披露测试](../../../mcp/tests/protocol/discovery/test_disclosure.py)
 
+## 诊断工具
+
+**已实现。** 从 `list_tool_categories` 找到 `diagnostics`，用 `list_category_tools` 读取定义，再经 `call_tool` 或 MCP 同名工具调用。两个工具标 `readOnlyHint`，只走内置于当前宿主的 MCP 实例：请求使用私有别名、`X-AstroPhoto-Agent: 1` 和匹配的 `X-AstroPhoto-Runtime-ID`，跳过实例头与 `/status` 探测。独立装配的 `create_server` 不注册这两个工具，也没有事件写入端。业务库未开时仍可查询已打开的诊断库。
+
+| 工具 | 输入与结果 |
+| --- | --- |
+| `diagnostics_search` | 无编号时按时间、来源或错误码搜索主故障，参数与搜索路由一致。结果含 `event_id`、已知关联编号、证据提示、可选续页游标与 `next_step` 提示。 |
+| `diagnostics_get` | 用具体编号取事件详情。例如按 `prompt_id` 附 `node_id`，或按 `operation_id` 取任务。保留查询状态、可用回执、证据提示及 `request_id`，需要续页时使用返回游标。 |
+
+诊断库不可读用 `DIAGNOSTICS_UNAVAILABLE`；无法确认宿主身份时返回 `INSTANCE_UNAVAILABLE`。已校验的 403/422 保留原业务错误。工具错误沿用 `CODE: English` 格式，并附宿主回传的 `request_id` 与 `event_id`（如有）。 [输入、结果与授权](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
+
 ## 设备与设备组合
 
 设备摘要含名称、设备类型、产品名、备注、归档状态和时间。组合摘要含名称、备注、状态及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效、已归档对象不能编辑和目标实例变化。

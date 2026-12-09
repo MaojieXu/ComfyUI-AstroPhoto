@@ -3,8 +3,21 @@
 from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, resolve_folder
 
 
+def _source_kind(source):
+    try:
+        from uuid import UUID
+
+        UUID(str(source))
+    except (AttributeError, TypeError, ValueError):
+        return "local_folder"
+    return "registered_collection"
+
+
 def _execute(node, source):
-    return str(resolve_folder(node.storage(), source))
+    from comfy_api.latest import io
+
+    path = resolve_folder(node.storage(), source)
+    return io.NodeOutput(str(path), ui={"astrophoto_event_attrs": {"source_kind": _source_kind(source)}})
 
 
 FOLDER_SOURCE = NodeDefinition(

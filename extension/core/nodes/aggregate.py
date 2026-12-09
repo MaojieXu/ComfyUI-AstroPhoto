@@ -39,7 +39,10 @@ def _execute(node, files=None, folders=None, astrophoto_result_scope=""):
         ComfyAPISync().execution.set_progress,
     )
     path = str(directory)
-    return io.NodeOutput(path, ui={"astrophoto_paths": [path]})
+    return io.NodeOutput(path, ui={
+        "astrophoto_paths": [path],
+        "astrophoto_event_attrs": {"input_count": len(entries), "output_file_available": bool(path)},
+    })
 
 
 AGGREGATE = NodeDefinition(

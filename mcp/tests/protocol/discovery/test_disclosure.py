@@ -24,7 +24,9 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             assert all(t.name in ENTRY_POINTS or category_for(t.name) for t in underlying)
             result = await client.call_tool('list_tool_categories', {})
             categories = {item['name'] for item in result.data['categories']}
-            assert categories == (set(DESCRIPTIONS) if address != 'http://example.test' else set())
+            # Diagnostics tools need the built-in host binding.
+            assert categories == (set(DESCRIPTIONS) - {'diagnostics'}
+                                  if address != 'http://example.test' else set())
             names = set()
             for category in categories:
                 page = (await client.call_tool('list_category_tools', {'category': category})).data

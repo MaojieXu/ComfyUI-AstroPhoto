@@ -13,7 +13,7 @@
 
 ## 错误与文案
 
-前端 JSON 与文件流共享错误封装；已知 API 错误保留状态、错误码、详情及请求 ID，意外异常记录诊断并显示通用错误。用户文案统一通过 `errors.<CODE>` 解析，中英文键保持对称；后端 `message` 只作短诊断，不作为前端主文案。错误摘要只按错误码取词条，`errors.http` 使用同一封装保留的 HTTP 状态；原始异常、系统错误与 Siril 原文只出现在诊断详情。
+前端 JSON 与文件流共享错误封装。已知 API 错误保留状态、错误码、详情及请求 ID，用户文案通过 `errors.<CODE>` 解析，中英文键保持对称。已知 API 错误保留具体操作、失败阶段、观察到的现象与编号，在响应码或词条缺失时也使用这些事实。 [错误契约](diagnostics.md#错误契约)
 
 项目树在进入前端缓存前检查项目身份、必需字段、类型和重复 ID；后端拥有父子关系不变量。目录分页消费者检查游标和重复记录，校准候选还核对绑定引用和比较回执，不把不完整响应当作完整结果。请求序列化在网络调用前进行，序列化异常不能伪装成网络故障。
 
@@ -49,11 +49,11 @@
 
 ## 诊断、版本与节点错误边界
 
-任务项与错误详情提供诊断入口。诊断对话框默认脱敏、默认不包含原始 Siril 输出，原始输出需单独勾选并二次确认；导出先由服务端完成整个 zip，再触发下载，失败不产生半文件。
+统一诊断首版已接入。用户从节点和任务详情查询、导出；设置页只保留一句说明，没有日志查询或导出按钮。节点详情用 `prompt_id + 执行节点 ID`、任务详情用 `operation_id` 调用 `POST /astrophoto/v1/diagnostics/get`，详情对话框显示查询状态、事件摘要与证据提示，导出沿用同一选择器。默认输出为安全投影，原文尾部需勾选并二次确认。浏览器仍按原失败回执通知，点击详情后才发查询；诊断不可用时对话框说明安全原因并保留原错误与编号。独立的前端故障（组件异常、断网、成功响应无法解析）由 `frontend/src/api/diagnostics.ts::reportFrontendError` 就近、去重并限频上报，上报自身的失败不再递归。 [统一诊断实施报告](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/report-01-implementation.md)
 
 侧栏只在 `unsupported` 或 `unverified` 时显示兼容性提示点。设置中的详情列出检测版本、已验证范围和三态；无法识别显示“未验证”，不写成“不兼容”，不阻断使用。当前验证矩阵仅覆盖实际验证过的版本，Siril 目标版本不因测试夹具成功而视为真实 Siril 验收。
 
-当前宿主公开 API 不能向错误面板注入 AstroPhoto 详情入口；节点失败保留宿主面板的短原因，不发送重复 AstroPhoto toast。扩展通过宿主公开的 `executionIdToCurrentId` 和当前工作流 `lastExecutionError` 关联事件，在 AstroPhoto 节点底部挂载可隐藏的 DOM Widget；详情对话框只展示可靠字段、可折叠技术类型和诊断导出，诊断默认取错误前后 5 分钟或最近 30 分钟。具体字段和交互以实现中的[节点错误详情组件](../../frontend/src/features/nodes/errors/NodeErrorDetails.tsx)和[诊断导出契约](diagnostics.md#诊断导出)为准。
+当前宿主公开 API 不能向错误面板注入 AstroPhoto 详情入口。节点失败保留宿主面板的短原因，扩展利用 `executionIdToCurrentId` 定位节点底部的错误 Widget。首版查询保留原始执行节点 ID 与 `prompt_id`，任务使用 `operation_id`。 [节点错误详情组件](../../frontend/src/features/nodes/errors/NodeErrorDetails.tsx) · [诊断首版契约](diagnostics.md)
 
 ## 设计确认与验收
 
@@ -65,7 +65,7 @@
 | --- | --- | --- |
 | 现有界面按视觉基线整改（字体、字号、间距、圆角） | 控件、页头、间距、圆角已统一；残留项由 `check:design` 基线跟踪 | [已完成的整改 Feature](../../.agents/features/completed/feature/2026-12-08_前端界面按宿主基线整改/log.md)、[现状差距](frontend-design.md#与宿主基线的现状差距) |
 | 真实宿主界面预览：主题、窄侧栏、中英文、键盘与可到达状态 | 未验收，由用户预览 | 按 [comfy-frontend](../../.agents/skills/comfy-frontend/SKILL.md) 与[用户可见前端改动流程](../../AGENTS.md#用户可见前端改动) |
-| 节点错误详情、任务面板与诊断入口 | 已实现，真实宿主未预览 | 见下方测试入口 |
+| 按编号查节点与任务、移除设置页导出和通用错误兜底 | 业务实现完成；真实界面预览未验收 | [统一诊断实施报告](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/report-01-implementation.md) |
 | 设备表单与非子帧多文件导入交互 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) |
 
 ## 代码与测试入口

@@ -1,7 +1,6 @@
 """FastMCP against the real extension catalog and storage API."""
 
 import asyncio
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,16 +33,11 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
                           mode="legacy") as agent:
             result = await agent.call_tool("project_create", {"name": "offline"}, raise_on_error=False)
             assert result.is_error and "PROJECT_CREATE_UNCONFIRMED" in result.content[0].text
-        assert {entry.name for entry in root.iterdir()} == {"runtime"}
-        log_file, = (root / "runtime" / "logs" / "mcp").glob("*.jsonl")
-        logs = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
-        failure, = (item for item in logs if item.get("event") == "project_create" and item.get("phase") == "finished")
-        assert failure["error_code"] == "PROJECT_CREATE_UNCONFIRMED"
-        assert any(item.get("trace_id") == failure["trace_id"] and item.get("error_code") == "NETWORK_ERROR"
-                   for item in logs)
+        # A standalone MCP server has no host event sink and must not create log files.
+        assert not root.exists()
 
         runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", root),
-                            host_temp=tmp_path / "host-temp")
+                            host_temp=tmp_path / "host-temp", on_ready=lambda _storage: None)
         runtime.trusted_local = True
         routes = web.RouteTableDef()
         register_routes(routes, runtime)
@@ -66,7 +60,8 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
                         assert resp.status == 200, await resp.text()
                 async with Client(create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy") as agent:
                     assert (await agent.call_tool("library_list", {})).data["items"] == []
-            assert (root / "database" / "assets.db").is_file() and log_file.is_file()
+            assert (root / "database" / "assets.db").is_file()
+            assert (root / "runtime/logs/diagnostics.sqlite3").is_file()
         finally:
             runtime.lifecycle.close()
             runtime.runlog.close()

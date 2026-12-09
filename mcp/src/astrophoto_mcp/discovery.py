@@ -8,7 +8,7 @@ from fastmcp.server.transforms.catalog import CatalogTransform
 from fastmcp.server.transforms.search import serialize_tools_for_output_json
 from fastmcp.tools import ToolResult
 
-Category = Literal['equipment', 'equipment_groups', 'library', 'projects', 'canvas', 'workflow', 'node']
+Category = Literal['equipment', 'equipment_groups', 'library', 'projects', 'canvas', 'workflow', 'node', 'diagnostics']
 DESCRIPTIONS = {
     'equipment': 'Individual equipment records.',
     'equipment_groups': 'Equipment groups and their members.',
@@ -17,6 +17,7 @@ DESCRIPTIONS = {
     'canvas': 'Installed node definitions and editing an open ComfyUI workflow.',
     'workflow': 'Native workflow files, submissions, task status and outputs.',
     'node': 'Look at one node input and compare individual parameter previews.',
+    'diagnostics': 'Recent failures and one diagnostic chain by its exact id.',
 }
 ENTRY_POINTS = {'list_tool_categories', 'list_category_tools', 'call_tool', 'connect'}
 
@@ -32,6 +33,8 @@ def category_for(name: str) -> str | None:
         return 'workflow'
     if name.startswith('node_'):
         return 'node'
+    if name.startswith('diagnostics_'):
+        return 'diagnostics'
     return None
 
 

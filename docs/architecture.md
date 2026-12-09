@@ -78,6 +78,8 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 
 宿主适配器注册和卸载使用 ComfyUI 提示词生命周期回调的 provider；正式结果的文件租约可在同一次工作流执行中保持，由执行结束回调释放，见 `astrophoto/workflow/results.py`。宿主关闭时，扩展通过应用清理回调关闭存储并刷新运行日志。
 
+统一诊断由宿主 `astrophoto/system/` 持有诊断 SQLite 和独立的诊断线程，事件登记、存储、查询投影与 ZIP 导出分层实现。诊断可用性、业务库就绪及调用方反馈各有所有者，浏览器和 MCP 只经宿主 API 读取。关闭宿主时先结束生产者，再写结束事件和排空诊断。 [诊断模块](modules/diagnostics.md#结构化日志)
+
 `extension/frontend-entry.ts` 装配公共 Vue 前端和 Siril Bundle，宿主以 `WEB_DIRECTORY` 加载构建产物。浏览器使用宿主公开的侧栏注册、Widget 和 API，不修改宿主源码；Widget 移除时释放扩展资源并保留宿主清理。Vite 将 `comfy:app`、`comfy:api` 映射到宿主相对路径，保持反向代理前缀，见[前端模块](modules/frontend.md)。
 
 扩展业务 API 与宿主共享 Web 服务；外部 MCP 只能调用公开 API，不能访问宿主内部实现或扩展业务数据库。宿主回归需使用隔离数据根并区分真实宿主、浏览器替身和模拟 HTTP，操作方法见[开发指南](development.md#宿主验证)。

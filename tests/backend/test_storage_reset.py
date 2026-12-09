@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
+from filelock import FileLock
 from sqlalchemy import select
 
 from astrophoto.app import AstroPhotoRuntime
@@ -84,6 +85,19 @@ def test_reset_leaves_originals_intact_when_default_backup_location_is_occupied(
     assert failed.value.code == "INVALID_STORAGE_PATH"
     assert load_reset(root) is None
     assert default.read_bytes() == b"existing content"
+    assert all((root / relative).read_bytes() == contents for relative, contents in originals.items())
+
+
+def test_reset_with_held_diagnostics_lock_never_moves_business_files(storage):
+    root = storage.root
+    storage.close()
+    originals = {relative: (root / relative).read_bytes() for relative in reset_module._reset_files(root)}
+    with FileLock(str(root / "runtime/locks/diagnostics.lock")):
+        with pytest.raises(StorageError) as exc:
+            reset_storage(root)
+    assert exc.value.code == "DIAGNOSTICS_RESET_BLOCKED"
+    assert exc.value.details == {"stage": "lock_diagnostics", "reason_code": "store_lock_held"}
+    assert load_reset(root) is None and backups(root) == []
     assert all((root / relative).read_bytes() == contents for relative, contents in originals.items())
 
 

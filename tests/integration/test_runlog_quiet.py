@@ -1,5 +1,4 @@
 import asyncio
-import json
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -26,8 +25,14 @@ def _client(runtime, *specs):
 
 
 def test_quiet_success_is_not_recorded_but_failure_is(tmp_path):
+    (tmp_path / "runtime/logs").mkdir(parents=True)
+    (tmp_path / "runtime/locks").mkdir(parents=True)
     writer = runlog.RunLog()
     writer.attach(tmp_path)
+    from time import monotonic, sleep
+    deadline = monotonic() + 10
+    while not writer.capabilities()["available"] and monotonic() < deadline:
+        sleep(0.02)
     runtime = SimpleNamespace(trusted_local=True, storage=object(), runlog=writer,
                               lifecycle=SimpleNamespace(storage_request=lambda: nullcontext(object())))
 
@@ -46,13 +51,11 @@ def test_quiet_success_is_not_recorded_but_failure_is(tmp_path):
 
     try:
         asyncio.run(exercise())
+        writer.flush()
+        events = writer.range_events(0, 2 ** 62, 10)
     finally:
         writer.close()
-    (path,) = (tmp_path / "runtime/logs/host").glob("*.jsonl")
-    events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert len(events) == 1
-    assert events[0]["event"] == "http.request"
-    assert events[0]["outcome"] == "failed"
-    assert events[0]["http_status"] == 422
-    assert events[0]["method"] == "GET"
-    assert events[0]["route"] == "/quiet-fail"
+    assert events[0]["event_name"] == "http.request"
+    assert events[0]["outcome"] == "rejected"
+    assert events[0]["attrs"] == {"method": "GET", "route": "/quiet-fail", "http_status": 422}

@@ -6,7 +6,7 @@ import json
 import logging
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from uuid import uuid4
 
@@ -14,14 +14,18 @@ from aiohttp import web
 from filelock import Timeout
 from sqlalchemy.exc import OperationalError
 
-from ..core.errors import StorageError
-from ..system.runlog import context, new_trace_id, record
+from ..core.error_catalog import spec_for
+from ..core.errors import FailureEvidence, StorageError
+from ..system.runlog import Correlation, context, new_trace_id, record
 from .contract import RouteSpec
 from .errors import storage_error_response
 from .security import REQUEST_POLICIES, direct_local_request, is_agent
 
 logger = logging.getLogger(__name__)
-_RUNTIME_VERIFIED = web.RequestKey("astrophoto_runtime_verified", bool)
+_ECHO_RUNTIME = web.RequestKey("astrophoto_runtime_echo", bool)
+
+_DENIED_OUTCOMES = frozenset({"denied"})
+_REJECTED_OUTCOMES = frozenset({"rejected"})
 
 
 @dataclass
@@ -29,17 +33,54 @@ class _Receipt:
     request_id: str
     error: str | None = None
     operation_id: str | None = None
+    event_id: str | None = None
+    recorded: bool = False
+    started: float = 0.0
+
+
+def _evidence_for(exc: StorageError) -> FailureEvidence:
+    if exc.diagnostic is not None:
+        return exc.diagnostic
+    category = spec_for(exc.code).category
+    if category == "denied":
+        return FailureEvidence("authorize", "authorize")
+    if category in {"input", "not_found"}:
+        return FailureEvidence("validate_input", "validate_input")
+    if category == "conflict":
+        return FailureEvidence("apply_change", "handler_exception")
+    return FailureEvidence("dispatch_handler", "handler_exception")
+
+
+def _outcome_for(code: str) -> str:
+    category = spec_for(code).category
+    if category == "denied":
+        return "denied"
+    if category in {"input", "not_found", "conflict", "too_large", "limit", "rate", "external"}:
+        return "rejected"
+    return "failed"
 
 
 def observe(runtime, spec, dispatch):
+    log = getattr(runtime, "runlog", None)
+
     async def wrapped(request):
-        receipt = _Receipt(str(uuid4()))
-        trace_id = new_trace_id(request.headers.get("traceparent"))
-        started = monotonic()
+        receipt = _Receipt(str(uuid4()), started=monotonic())
+        if log is None:
+            response = await dispatch(request, receipt)
+            if not response.prepared:
+                response.headers["X-Request-ID"] = receipt.request_id
+            return response
+        correlation = Correlation(
+            log.runtime_id,
+            initiator="agent" if is_agent(request) else "user",
+            trace_id=new_trace_id(request.headers.get("traceparent")),
+            request_id=receipt.request_id,
+        )
         outcome = "failed"
-        with context(runtime.runlog, trace_id, receipt.request_id):
+        with context(log, correlation):
             if not spec.quiet:
-                record("http.request", "started", source="host.api", method=spec.method, route=spec.path)
+                record("http.request", "started", source="host.api", attrs={
+                    "method": spec.method, "route": spec.path})
             try:
                 response = await dispatch(request, receipt)
                 if not response.prepared:
@@ -53,14 +94,27 @@ def observe(runtime, spec, dispatch):
                 outcome = "cancelled"
                 raise
             finally:
-                elapsed = (monotonic() - started) * 1000
+                elapsed = (monotonic() - receipt.started) * 1000
                 keep = not spec.quiet or outcome != "succeeded" or elapsed >= 1000
-                if keep:
-                    record("http.request", "finished", outcome=outcome, error_code=receipt.error,
-                           operation_id=receipt.operation_id, duration_ms=elapsed, source="host.api",
-                           level="WARNING" if spec.quiet and outcome == "succeeded" else None,
-                           method=spec.method, route=spec.path, http_status=getattr(locals().get("response"), "status", None),
-                           threshold_ms=1000 if spec.quiet and outcome == "succeeded" else None)
+                if keep and not receipt.recorded:
+                    status = getattr(locals().get("response"), "status", None)
+                    if outcome == "succeeded":
+                        record("http.request", "finished", outcome="succeeded", duration_ms=elapsed,
+                               source="host.api", attrs={
+                                   "method": spec.method, "route": spec.path, "http_status": status,
+                                   **({"threshold_ms": 1000} if elapsed >= 1000 and spec.quiet else {})})
+                    elif outcome == "cancelled":
+                        record("http.request", "finished", outcome="cancelled",
+                               stage="dispatch_handler", reason_code="handler_exception",
+                               error_code="INVALID_REQUEST", failure_role="primary",
+                               duration_ms=elapsed, source="host.api", attrs={
+                                   "method": spec.method, "route": spec.path, "http_status": status})
+                    else:
+                        record("http.request", "finished", outcome=outcome,
+                               stage="dispatch_handler", reason_code="handler_exception",
+                               error_code=receipt.error or "INTERNAL_STORAGE_ERROR", failure_role="primary",
+                               duration_ms=elapsed, source="host.api", attrs={
+                                   "method": spec.method, "route": spec.path, "http_status": status})
 
     return wrapped
 
@@ -90,7 +144,7 @@ async def _read_json_bytes(request, limit):
         if len(data) + len(chunk) > limit:
             raise StorageError("INVALID_REQUEST")
         data.extend(chunk)
-    return data
+    return bytes(data)
 
 
 def _json_payload(data, *, required):
@@ -98,10 +152,15 @@ def _json_payload(data, *, required):
         if required:
             raise StorageError("INVALID_REQUEST")
         return {}
+    if not data.strip():
+        if required:
+            raise StorageError("INVALID_REQUEST")
+        return {}
     try:
         return json.loads(data)
     except (ValueError, RecursionError) as exc:
-        raise StorageError("INVALID_REQUEST") from exc
+        raise StorageError("INVALID_REQUEST", "The request body is not valid JSON",
+                           diagnostic=FailureEvidence("validate_input", "validate_input")) from exc
 
 
 def handler(runtime, spec: RouteSpec):
@@ -109,7 +168,19 @@ def handler(runtime, spec: RouteSpec):
 
     def respond(exc, receipt):
         receipt.error = exc.code
-        return storage_error_response(exc, receipt.request_id, invalid_request_status=spec.invalid_request_status)
+        evidence = _evidence_for(exc)
+        status = spec.invalid_request_status if exc.code == "INVALID_REQUEST" else spec_for(exc.code).http_status
+        elapsed = (monotonic() - receipt.started) * 1000
+        receipt.event_id = record(
+            "http.request", "finished", outcome=_outcome_for(exc.code),
+            stage=evidence.stage, reason_code=evidence.reason_code, error_code=exc.code,
+            failure_role="primary", duration_ms=elapsed, source="host.api",
+            attrs={"method": spec.method, "route": spec.path, "http_status": status},
+        )
+        receipt.recorded = True
+        return storage_error_response(exc, receipt.request_id,
+                                      invalid_request_status=spec.invalid_request_status,
+                                      event_id=receipt.event_id)
 
     def caller(request):
         agent = is_agent(request)
@@ -120,13 +191,17 @@ def handler(runtime, spec: RouteSpec):
 
     def success(result, receipt):
         if isinstance(result, web.Response):
+            if not result.prepared:
+                result.headers.setdefault("X-Request-ID", receipt.request_id)
             return result
         if spec.status == 204:
             return web.Response(status=204, headers={"Cache-Control": "no-store"})
         if "operation_id" in result:
             receipt.operation_id = result["operation_id"]
-        return web.json_response({**result, "request_id": receipt.request_id}, status=spec.status_from_result(result) if spec.status_from_result else spec.status,
-                                 headers={"Cache-Control": "no-store"})
+        return web.json_response(
+            {**result, "request_id": receipt.request_id},
+            status=spec.status_from_result(result) if spec.status_from_result else spec.status,
+            headers={"Cache-Control": "no-store"})
 
     def check_instance(request, service):
         expected = request.headers.get("X-AstroPhoto-Instance-ID")
@@ -135,6 +210,9 @@ def handler(runtime, spec: RouteSpec):
 
     @contextmanager
     def storage_scope(request):
+        if spec.instance_scope == "runtime":
+            yield None
+            return
         if not spec.requires_storage:
             service = runtime.storage
             check_instance(request, service)
@@ -151,8 +229,12 @@ def handler(runtime, spec: RouteSpec):
             payload = _json_payload(data, required=spec.body_required)
             if spec.typed:
                 call = spec.parse(request.match_info, request.query, payload, agent=agent)
-                target = service if spec.requires_storage else runtime.lifecycle
-                result = spec.action(target, call)
+                if spec.instance_scope == "runtime":
+                    call = replace(call, peer=request.remote or "")
+                    result = spec.action(runtime, runtime.lifecycle, call)
+                else:
+                    target = service if spec.requires_storage else runtime.lifecycle
+                    result = spec.action(target, call)
                 if spec.status != 204 and not isinstance(result, web.Response):
                     result = spec.serialize(result)
             else:
@@ -178,15 +260,13 @@ def handler(runtime, spec: RouteSpec):
                 if len(runtime_headers) != 1 or runtime_headers[0] != runtime.runtime_instance_id:
                     raise StorageError("TARGET_INSTANCE_MISMATCH")
                 if direct_local_request(request, runtime):
-                    request[_RUNTIME_VERIFIED] = True
+                    request[_ECHO_RUNTIME] = True
             if spec.raw:
                 data = await _read_json_bytes(request, spec.json_limit) if spec.body_model is not None else None
                 task = asyncio.create_task(dispatch_raw(request, data, receipt, agent))
                 try:
                     return await asyncio.shield(task)
                 except asyncio.CancelledError:
-                    # A raw action may be waiting on a worker. Keep its lease
-                    # until the worker releases the storage resources.
                     outcome = (await asyncio.gather(task, return_exceptions=True))[0]
                     if isinstance(outcome, Exception) and not isinstance(outcome, StorageError):
                         logger.error("Interrupted AstroPhoto request failed during cleanup", exc_info=outcome)
@@ -205,17 +285,26 @@ def handler(runtime, spec: RouteSpec):
             return respond(StorageError("DATABASE_INVALID"), receipt)
         except OSError as exc:
             if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
-                return respond(StorageError("INSUFFICIENT_DISK_SPACE"), receipt)
+                return respond(StorageError("INSUFFICIENT_DISK_SPACE",
+                                            diagnostic=FailureEvidence("write_file", "insufficient_disk_space")),
+                               receipt)
             if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
-                return respond(StorageError("STORAGE_PATH_UNWRITABLE"), receipt)
+                return respond(StorageError("STORAGE_PATH_UNWRITABLE",
+                                            diagnostic=FailureEvidence("write_file", "source_path_invalid")),
+                               receipt)
             logger.exception("AstroPhoto filesystem request %s failed", receipt.request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), receipt)
+            return respond(StorageError("INTERNAL_STORAGE_ERROR",
+                                        diagnostic=FailureEvidence("dispatch_handler", "handler_exception")),
+                           receipt)
         except Exception:
             logger.exception("AstroPhoto API request %s failed", receipt.request_id)
-            return respond(StorageError("INTERNAL_STORAGE_ERROR"), receipt)
+            return respond(StorageError("INTERNAL_STORAGE_ERROR",
+                                        diagnostic=FailureEvidence("dispatch_handler", "handler_exception")),
+                           receipt)
+
     async def confirm_runtime(request, receipt):
         response = await dispatch(request, receipt)
-        if request.get(_RUNTIME_VERIFIED) and not response.prepared:
+        if request.get(_ECHO_RUNTIME) and not response.prepared:
             response.headers["X-AstroPhoto-Runtime-ID"] = runtime.runtime_instance_id
         return response
 

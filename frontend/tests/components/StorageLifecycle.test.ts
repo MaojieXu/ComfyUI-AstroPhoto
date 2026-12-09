@@ -325,7 +325,7 @@ test('a configuration error opens one confirmation with the default backup locat
 test('open failure details list the latest unrecognized names on separate lines', async () => {
   vi.useFakeTimers();
   let state = lifecycle('waiting_user', { code: 'TARGET_NOT_EMPTY', message: 'Directory contains unrecognized items.',
-    details: { path: 'C:/fixture', entries: ['first.fit', '旧目录'] }, diagnostic_id: 'entries-test' });
+    details: { path: 'C:/fixture', entries: ['first.fit', '旧目录'] }, event_id: '12345678-1234-1234-1234-123456789abc' });
   app.api.fetchApi.mockImplementation(async () => Response.json(state));
   const error = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
   const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
@@ -335,7 +335,7 @@ test('open failure details list the latest unrecognized names on separate lines'
     await flushRequest();
     expect(error).toHaveBeenCalledTimes(1);
     state = lifecycle('waiting_user', { code: 'TARGET_NOT_EMPTY', message: 'Directory contains unrecognized items.',
-      details: { path: 'C:/fixture', entries: ['new.fit', '目录'] }, diagnostic_id: 'entries-test' });
+      details: { path: 'C:/fixture', entries: ['new.fit', '目录'] }, event_id: '12345678-1234-1234-1234-123456789abc' });
     await vi.advanceTimersByTimeAsync(10000);
     expect(error).toHaveBeenCalledTimes(1);
     error.mock.calls.at(-1)![1].action.onClick();
@@ -344,7 +344,7 @@ test('open failure details list the latest unrecognized names on separate lines'
     const heading = lines.indexOf('Unrecognized files and folders');
     expect(heading).toBeGreaterThanOrEqual(0);
     expect(lines.slice(heading, heading + 3)).toEqual(['Unrecognized files and folders', 'new.fit', '目录']);
-    expect(lines).toContain('Diagnostic ID: entries-test');
+    expect(lines).toContain('Diagnostic ID: 12345678-1234-1234-1234-123456789abc');
     expect(lines).not.toContain('first.fit');
     details.unmount();
   } finally {

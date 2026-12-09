@@ -1,5 +1,4 @@
-import { app } from '../../../host/comfy';
-import { ApiError, getJson, httpError, isRecord, requestJson } from '../../../api/client';
+import { ApiError, isRecord, requestParsedJson, uploadParsedJson } from '../../../api/client';
 import type { CalibrationComparison } from '../api';
 
 export type ImportPreview = {
@@ -26,7 +25,10 @@ const count = (value: unknown): value is number => Number.isSafeInteger(value) &
 const path = (id: string) => base + '/' + encodeURIComponent(id);
 
 export async function previewDirectImport(fields: Record<string, unknown>, signal: AbortSignal): Promise<DirectPreview> {
-  const data = await requestJson(base + '/preview', 'POST', fields, signal, 60000);
+  return requestParsedJson(base + '/preview', 'POST', parsePreview, { body: fields, signal, timeoutMs: 60000 });
+}
+
+function parsePreview(data: unknown): DirectPreview {
   if (!isRecord(data) || typeof data.preview_id !== 'string' || !count(data.file_count) || !count(data.failed) ||
       !count(data.size_bytes) || !Array.isArray(data.workspaces) || !data.workspaces.every(row =>
         isRecord(row) && typeof row.workspace_id === 'string' && typeof row.lane === 'string' && count(row.file_count) && count(row.size_bytes)))
@@ -54,33 +56,20 @@ function job(data: unknown, expectedId: string): DirectJob {
   return data as DirectJob;
 }
 export async function startDirectImport(ticket: ImportTicket, signal: AbortSignal) {
-  return job(await requestJson(base, 'POST', ticket, signal, 60000), ticket.preview_id);
+  return requestParsedJson(base, 'POST', data => job(data, ticket.preview_id), { body: ticket, signal, timeoutMs: 60000 });
 }
 export async function readDirectImport(id: string, signal: AbortSignal) {
-  return job(await getJson(path(id), signal, 'no-store'), id);
+  return requestParsedJson(path(id), 'GET', data => job(data, id), { signal, cache: 'no-store' });
 }
 export async function cancelDirectImport(id: string, signal: AbortSignal) {
-  return job(await requestJson(path(id), 'DELETE', undefined, signal, null), id);
+  return requestParsedJson(path(id), 'DELETE', data => job(data, id), { signal, timeoutMs: null });
 }
 export async function writeDirectFile(id: string, entry: DirectEntry, file: File, workspace: string, signal: AbortSignal) {
   const query = workspace === entry.workspace_id ? '' : '?workspace_id=' + encodeURIComponent(workspace);
   const dest = path(id) + '/files/' + encodeURIComponent(entry.id) + query;
-  let response: Response;
-  try {
-    response = await app.api.fetchApi(dest, { method: 'PUT', body: file, signal,
-      headers: { 'X-AstroPhoto-Local': '1', 'Content-Type': 'application/octet-stream' } });
-  } catch (reason) {
-    if (signal.aborted) throw reason;
-    throw new ApiError('network');
-  }
-  if (!response.ok) {
-    const error = await httpError(response);
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    throw error;
-  }
-  const data = await response.json().catch(() => null);
-  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  if (!isRecord(data) || data.id !== entry.id || data.status !== 'copied' || typeof data.workspace_id !== 'string')
-    throw new ApiError('schema');
-  return data.workspace_id;
+  return uploadParsedJson(dest, file, signal, data => {
+    if (!isRecord(data) || data.id !== entry.id || data.status !== 'copied' || typeof data.workspace_id !== 'string')
+      throw new ApiError('schema');
+    return data.workspace_id;
+  });
 }

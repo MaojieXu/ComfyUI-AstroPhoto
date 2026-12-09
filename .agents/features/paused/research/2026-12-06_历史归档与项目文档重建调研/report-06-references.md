@@ -63,15 +63,15 @@
 
 ```sh
 # 汇总（本报告 §4 的数据）
-python .agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py
+python .agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py
 # 逐条清单（失效链接、锚点、历史标识、待复查、旧清单）
-python .agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --detail
+python .agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --detail
 # 逐文件计数（历史载体聚合表）
-python .agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --per-file
+python .agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --per-file
 # 机器可读明细
-python .agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --json OUT.json
+python .agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --json OUT.json
 # 正反例自检
-python .agents/features/archive/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --selftest
+python .agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/check-06-references.py --selftest
 ```
 
 ### 2.3 实跑记录（时间点快照）
@@ -242,7 +242,7 @@ git show HEAD:<旧路径>                                               # 逐份
 
 - 9 份字节相同（换行归一），6 份仅改路径深度/加迁移说明/把失效自链改为文字。**没有一份载体的正文被改写**，`DESIGN_SYSTEM.md` 的迁移说明还主动声明了改动范围（可作范例）。
 - 其余 233 个旧文件的内容以场景日志的需求/验收条目承接，原文只在 Git 历史中；`git show HEAD:<路径>` 可恢复，237 条路径的清单见 `report-04-file-inventory.json`。
-- 附件批次实测存在：`2026-12-06_素材导入与设备表单/evidence/asset-import-run-001/`（25 文件 / 405,848 B，含 16 张 RUN-001 截图、`README.md` 索引、`DEV-111-backend.xml`、`RUN-003/`）、`2026-11-22_空数据根首建四个目录与两份配置/evidence/`（23 文件 / 194,640 B）、`2026-11-25_真实Agent联调可观测/evidence/`（6 文件 / 21,071 B）、`2026-12-05-01` 相关 5 文件 / 46,811 B。全部路径真实存在、可打开。
+- 附件批次实测存在：`2026-12-06_素材导入与设备表单/evidence/asset-import-run-001/`（25 文件 / 405,848 B，含 16 张 RUN-001 截图、`README.md` 索引、`DEV-111-backend.xml`、`RUN-003/`）、`2026-11-22_空数据根首建四个目录与两份配置/evidence/`（23 文件 / 194,640 B）、[已放弃 Feature 的历史证据](../../../abandoned/research/2026-11-25_真实Agent联调可观测/evidence/)（6 文件 / 21,071 B）、`2026-12-05-01` 相关 5 文件 / 46,811 B。全部路径真实存在、可打开。
 
 ## 7. 正反例自检（`--selftest`，退出码 0）
 

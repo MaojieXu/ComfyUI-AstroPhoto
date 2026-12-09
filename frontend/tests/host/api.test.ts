@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { getJson, requestJson } from '../../src/api/client';
 import { writeDirectFile } from '../../src/features/assets/imports/api';
-import { parseStatus } from '../../src/api/status';
+import { fetchStatus, parseStatus } from '../../src/api/status';
 import { nodeCatalog } from '../../src/features/nodes/api';
 import { status, definitions } from './fixtures';
 import { app } from '../host';
@@ -10,10 +10,40 @@ test.each([401, 403, 404, 500])('preserves HTTP %s', async code => {
   await expect(getJson('/astrophoto/v1/status')).rejects.toMatchObject({ code: 'http', status: code });
 });
 test('bad JSON and disconnection differ', async () => {
-  app.api.fetchApi.mockResolvedValue({ ok: true, json: () => { throw new Error(); } });
+  app.api.fetchApi.mockResolvedValue(new Response('invalid JSON', { status: 200 }));
   await expect(getJson('/status')).rejects.toMatchObject({ code: 'json' });
   app.api.fetchApi.mockRejectedValue(new TypeError());
   await expect(getJson('/status')).rejects.toMatchObject({ code: 'network' });
+});
+test('caught business request failures report actual response evidence and exclude diagnostic calls', async () => {
+  const reportPath = '/astrophoto/v1/diagnostics/frontend-errors';
+  let invalidSyntax = true;
+  app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === reportPath) return new Response(null, { status: 202 });
+    if (path.endsWith('/status')) {
+      return new Response(invalidSyntax ? 'invalid JSON' : '{}', {
+        status: 201, headers: { 'X-Request-ID': invalidSyntax ? 'request-1' : 'request-2' },
+      });
+    }
+    throw new TypeError('connection unavailable');
+  });
+  await expect(getJson('/astrophoto/v1/status')).rejects.toMatchObject({ code: 'json', status: 201 });
+  invalidSyntax = false;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
+  try {
+    await expect(fetchStatus()).rejects.toMatchObject({ code: 'schema', status: 201, requestId: 'request-2' });
+  } finally { clock.mockRestore(); }
+  await expect(writeDirectFile('job', { id: 'entry', index: 0, name: 'a.fit', size_bytes: 1,
+    workspace_id: 'disk', lane: 'disk', status: 'pending', error: null },
+  new File(['1'], 'a.fit'), 'disk', new AbortController().signal)).rejects.toMatchObject({ code: 'network' });
+  await expect(getJson('/astrophoto/v1/diagnostics/get')).rejects.toMatchObject({ code: 'network' });
+  const reports = app.api.fetchApi.mock.calls.filter(([path]) => path === reportPath)
+    .map(([, options]) => JSON.parse(options.body));
+  expect(reports).toEqual([
+    expect.objectContaining({ kind: 'response_decode_error', request_id: 'request-1', http_status: 201 }),
+    expect.objectContaining({ kind: 'response_decode_error', request_id: 'request-2', http_status: 201 }),
+    expect.objectContaining({ kind: 'network_error' }),
+  ]);
 });
 test('request serialization errors are not reported as network failures', async () => {
   const body: Record<string, unknown> = {};

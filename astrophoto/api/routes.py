@@ -1,22 +1,30 @@
 """Route registration on ComfyUI's own RouteTableDef."""
 
+from time import monotonic
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from aiohttp import web
 
+from ..api.errors import storage_error_response
+from ..core.errors import StorageError
 from ..storage.routes import storage_routes
 from ..system.routes import routes as status_routes
+from ..system.runlog import record
 from ..workflow.canvas.routes import canvas_routes
 from ..workflow.preview.routes import routes as preview_routes
 from .contract import RouteSpec
 from .dispatch import handler, native_handler
-from .security import direct_local_request
+from .security import RUNTIME_VERIFIED, direct_local_request
 
 if TYPE_CHECKING:
     from ..host.bootstrap import Runtime
 
 BASE = "/astrophoto/v1"
 STATUS_PATH = f"{BASE}/status"
+_PRIVATE_REJECTION_INTERVAL = 60.0
+_private_rejections: dict[str, float] = {}
+_PRIVATE_REJECTED = web.RequestKey("astrophoto_private_rejected", bool)
 
 
 def contributed_routes(definitions, group, auth="storage", *, native=False):
@@ -98,10 +106,10 @@ def register_routes(routes, runtime: "Runtime") -> "Runtime":
         if private:
             original = action
 
-            async def private_action(request, dispatch=original):
-                if (not direct_local_request(request, runtime) or request.headers.get("X-AstroPhoto-Agent") != "1"
-                        or request.headers.getall("X-AstroPhoto-Runtime-ID", []) != [runtime.runtime_instance_id]):
-                    return web.json_response({"error": "UNAUTHORIZED"}, status=403)
+            async def private_action(request, dispatch=original, spec=spec):
+                if not _private_allowed(request, runtime):
+                    return _private_rejection(runtime, spec, request)
+                request[RUNTIME_VERIFIED] = True
                 return await dispatch(request)
 
             action = private_action
@@ -111,3 +119,27 @@ def register_routes(routes, runtime: "Runtime") -> "Runtime":
         routes.route(spec.method, path)(action)
     runtime.routes_registered = True
     return runtime
+
+
+def _private_allowed(request, runtime) -> bool:
+    """Accept only the built-in Agent binding: header identity plus no browser origin."""
+    return (direct_local_request(request, runtime)
+            and request.headers.getall("X-AstroPhoto-Agent", []) == ["1"]
+            and request.headers.getall("X-AstroPhoto-Runtime-ID", []) == [runtime.runtime_instance_id]
+            and request.headers.get("Origin") is None
+            and request.headers.get("Sec-Fetch-Site") is None)
+
+
+def _private_rejection(runtime, spec, request):
+    """Reject a private call in the standard envelope and record it at a bounded rate."""
+    request_id = str(uuid4())
+    if not request.get(_PRIVATE_REJECTED):
+        request[_PRIVATE_REJECTED] = True
+        now = monotonic()
+        if now - _private_rejections.get("runtime_binding_rejected", float("-inf")) >= _PRIVATE_REJECTION_INTERVAL:
+            _private_rejections["runtime_binding_rejected"] = now
+            record("http.request", "finished", outcome="denied", stage="authorize_private_route",
+                   reason_code="runtime_binding_rejected", error_code="UNAUTHORIZED_STORAGE_OPERATION",
+                   failure_role="primary", source="host.api",
+                   attrs={"method": spec.method, "route": spec.path, "http_status": 403})
+    return storage_error_response(StorageError("UNAUTHORIZED_STORAGE_OPERATION"), request_id)

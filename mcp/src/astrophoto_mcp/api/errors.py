@@ -33,11 +33,13 @@ def safe_fields(details):
 
 
 class HostResponseError(ToolError):
-    def __init__(self, message, status, *, code=None, fields=None):
+    def __init__(self, message, status, *, code=None, fields=None, request_id=None, event_id=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.fields = fields or {}
+        self.request_id = request_id
+        self.event_id = event_id
 
 
 class HostTransportError(ToolError):
@@ -82,11 +84,31 @@ def error_details(response):
     return code, details if isinstance(details, dict) else {}
 
 
+def error_ids(response):
+    """Return the request and evidence ids the host published for this failure."""
+    request_id = response.headers.get("X-Request-ID")
+    try:
+        payload = response.json()
+    except (ValueError, RecursionError):
+        payload = None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    body_request = payload.get("request_id") if isinstance(payload, dict) else None
+    event_id = error.get("event_id") if isinstance(error, dict) else None
+    return (request_id if re.fullmatch(r"[0-9a-f-]{36}", request_id or "") else
+            body_request if re.fullmatch(r"[0-9a-f-]{36}", body_request or "") else None,
+            event_id if re.fullmatch(r"[0-9a-f-]{36}", event_id or "") else None)
+
+
 def http_error(response):
     code, details = error_details(response)
     fields = safe_fields(details)
     if code == "REVISION_CONFLICT" and isinstance(details.get("existing_path"), str):
         fields["existing_path"] = repr(details["existing_path"])
+    request_id, event_id = error_ids(response)
     suffix = "".join(f" {key}={value}" for key, value in sorted(fields.items()))
+    if request_id:
+        suffix += f" request_id={request_id}"
+    if event_id:
+        suffix += f" event_id={event_id}"
     return HostResponseError(f"{code}: AstroPhoto HTTP {response.status_code}{suffix}", response.status_code,
-                             code=code, fields=fields)
+                             code=code, fields=fields, request_id=request_id, event_id=event_id)

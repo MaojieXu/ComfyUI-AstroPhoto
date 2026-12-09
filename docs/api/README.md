@@ -45,6 +45,8 @@ uv run pytest tests/packaging/test_api_inventory.py -q
 
 通用处理器限量读取 JSON 正文，默认上限 65536 字节；宿主路径导入及预检上限 512 KiB，浏览器直传预检上限 16 MiB，上传流发送原始字节。JSON 结果含 `request_id`，204 返回 `X-Request-ID`。错误响应为 `{"error": {...}, "request_id": ...}`：`error.code` 是稳定错误码，`error.message` 是短英文诊断（取自 `str(exc)`，未提供时等于错误码），`error.details` 只在领域给出结构化细节时出现。
 
+统一诊断首版拟在错误信封增加可选的 `error.event_id`，用同一编号串联宿主、MCP 和浏览器。既有错误反馈继续使用原有 `request_id`。 [首版诊断](http/contracts.md#诊断)
+
 输入解析和领域服务以明确的业务错误报告可预期的拒绝。通用处理器不根据 `ValueError`、`TypeError` 或 `KeyError` 推断请求有误：未预期异常返回 `500 INTERNAL_STORAGE_ERROR`，服务端日志记录请求 ID 和诊断，响应不含内部细节。SQLite 返回 busy 或 locked 时报告 `STORAGE_BUSY`，其他数据库错误报告 `DATABASE_INVALID`。已退役路径返回 404。共用业务错误包括 403 信任边界、404 不存在、409 冲突、422 字段/业务校验、423 存储占用、503 未就绪和 507 容量不足。
 
 关键操作边界：

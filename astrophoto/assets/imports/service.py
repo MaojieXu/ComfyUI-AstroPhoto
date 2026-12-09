@@ -91,6 +91,9 @@ class AssetImportService:
             raise StorageError("REVISION_CONFLICT")
         target = payload.get("workspace_id", settings["workspace"]["default_workspace_id"])
         paths = [str(self.validate_selected_source_path(path)) for path in sources] if "settings_revision" not in payload else sources
+        for value in paths:
+            if overlaps(Path(value), self.runtime.root):
+                raise StorageError("SOURCE_NOT_AUTHORIZED")
         typed = None
         append_id = payload.get("append_collection_id")
         append_name = payload.get("append_collection_name")

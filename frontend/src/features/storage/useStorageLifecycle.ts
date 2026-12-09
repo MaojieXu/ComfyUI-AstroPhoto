@@ -144,7 +144,7 @@ export function useStorageLifecycle() {
         : !resetFailed && error?.details?.config_invalid === true ? t('storageLifecycle.configInvalid')
           : error ? errorText(error.code) : title;
       const lines = [reason, error?.code, error?.message === error?.code ? null : error?.message,
-        error?.diagnostic_id && t('storageLifecycle.diagnostic') + ': ' + error.diagnostic_id,
+        error?.event_id && t('storageLifecycle.diagnostic') + ': ' + error.event_id,
         t('storageLifecycle.location') + ': ' + state.data_root.path,
         typeof error?.details?.path === 'string' ? error.details.path : null,
         reset?.backup_path && t('storageLifecycle.backupPath') + ': ' + reset.backup_path,

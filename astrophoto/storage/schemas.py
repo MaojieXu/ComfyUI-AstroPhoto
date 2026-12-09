@@ -24,7 +24,7 @@ class StorageFailure(OutputModel):
     code: str
     message: str
     details: dict | None = None
-    diagnostic_id: str | None = None
+    event_id: str | None = None
 
 
 class Notice(OutputModel):

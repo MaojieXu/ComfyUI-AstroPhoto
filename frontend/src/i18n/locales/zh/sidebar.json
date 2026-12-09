@@ -260,7 +260,14 @@
     "nodeExecutionFailed": "节点执行失败。请检查输入和参数，必要时打开宿主错误详情。",
     "schema": "服务器响应不符合当前支持的接口契约。",
     "timeout": "请求超时。",
-    "unknown": "发生未知错误。"
+    "unknown": "发生未知错误。",
+    "DIAGNOSTICS_UNAVAILABLE": "当前无法读取诊断记录。节点和任务结果不受影响。",
+    "DIAGNOSTICS_RESET_BLOCKED": "存储重置在准备诊断数据库时停止。请查看失败详情后重试。",
+    "DIAGNOSTICS_REPORT_RATE_LIMITED": "错误上报过于频繁，请在一分钟后重试。",
+    "FRONTEND_COMPONENT_FAILED": "AstroPhoto 界面组件已停止工作。若持续异常请刷新页面。",
+    "FRONTEND_NETWORK_FAILED": "AstroPhoto 无法连接 ComfyUI。请检查宿主后重试。",
+    "FRONTEND_RESPONSE_DECODE_FAILED": "AstroPhoto 收到的响应无法解析。请检查宿主版本。",
+    "OPERATION_UNCONFIRMED": "任务可能已完成但结果未确认。重试前请先检查任务状态。"
   },
   "taskPanel": {
     "title": "任务",
@@ -378,7 +385,11 @@
     "removeLocationTitle": "移除存储位置",
     "removeOnline": "将删除受管文件和相关数据库记录，其他文件保留。",
     "removeOffline": "此位置离线。将删除相关数据库记录，文件仍保留在原磁盘。",
-    "removalImpact": {"files": "受管文件（{count}）", "projects": "项目引用（{count}）", "calibrations": "校准关联（{count}）"},
+    "removalImpact": {
+      "files": "受管文件（{count}）",
+      "projects": "项目引用（{count}）",
+      "calibrations": "校准关联（{count}）"
+    },
     "removeHelp": "确认移除「{name}」前，请查看存储路径和受影响的内容。",
     "removalTarget": "迁移到",
     "chooseTarget": "选择存储位置",
@@ -705,7 +716,11 @@
     "linkChannels": "联动 RGB 通道",
     "autoStretch": "预览自动拉伸",
     "previewOptions": "预览选项",
-    "stretchModes": { "none": "不拉伸", "normal": "拉伸", "strong": "强拉伸" },
+    "stretchModes": {
+      "none": "不拉伸",
+      "normal": "拉伸",
+      "strong": "强拉伸"
+    },
     "loading": "正在生成预览…",
     "failed": "预览失败，请检查输入后重试。",
     "before": "处理前",
@@ -873,7 +888,16 @@
     "close": "关闭",
     "downloaded": "诊断已下载。",
     "privacy": "默认导出不包含完整路径、请求正文、素材内容和工作流数据。ComfyUI 自带的“Show report”是另一项功能，可能包含更多数据。",
-    "window": "诊断范围：{since} – {until}"
+    "window": "诊断范围：{since} – {until}",
+    "status": {
+      "found": "已找到该编号对应的诊断记录。",
+      "partial": "有部分诊断证据，说明中列出了缺失项。",
+      "no_match": "在保留范围内没有与该编号对应的诊断记录。",
+      "unverifiable": "该编号对应的范围已被清理，无法核实。"
+    },
+    "queryFailed": "查询诊断记录失败：",
+    "evidence": "证据说明",
+    "settingsHint": "节点和任务详情会按各自的编号提供诊断。设置页没有日志查询或导出入口。"
   },
   "compatibility": {
     "title": "版本兼容性",
@@ -886,7 +910,10 @@
     "unsupportedHint": "当前版本超出已验证范围，仍可继续使用，但部分功能可能不可用。",
     "unverifiedHint": "AstroPhoto 无法识别该版本，部分功能可能未经验证。",
     "openSettings": "打开版本详情",
-    "component": {"backend": "ComfyUI", "frontend": "前端"},
+    "component": {
+      "backend": "ComfyUI",
+      "frontend": "前端"
+    },
     "supportedHint": "宿主版本均在已验证范围内；不可用的工具列在下方。",
     "notConfigured": "未配置"
   },
@@ -902,12 +929,21 @@
     "hostRunId": "宿主运行 ID",
     "copyRunId": "复制宿主运行 ID",
     "copied": "已复制",
+    "copyEvidence": "复制排查信息",
+    "agentHelp": "可复制排查信息并发送给 Agent，帮助查找原因。",
+    "copyFailed": "无法复制排查信息，请检查浏览器剪贴板权限。",
+    "sourceMissingSummary": "导入文件失败：源文件不存在。",
+    "sourceMissingNext": "检查节点中的文件路径，选择存在的文件后重试。",
+    "noRunId": "宿主运行 ID 未提供。",
+    "noNodeId": "执行节点编号未提供。",
+    "noTime": "发生时间未提供。",
     "time": "发生时间",
     "technical": "技术详情",
     "exceptionType": "异常类型",
     "next": "下一步",
     "nextHint": "检查节点输入；原因不明时导出诊断。",
-    "close": "关闭"
+    "close": "关闭",
+    "executionNode": "执行节点编号"
   },
   "nodeImport": {
     "title": "入库设置",

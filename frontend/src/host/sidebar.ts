@@ -1,4 +1,5 @@
 import { createApp, type App } from 'vue';
+import { reportComponentErrors } from '../api/failureReporting';
 import type { ComfyApp } from './comfy';
 import type { FrontendBundle } from '../bundles/types';
 import type { EquipmentSession } from '../features/equipment/pages/EquipmentPage';
@@ -37,6 +38,7 @@ export function registerSidebar(host: ComfyApp, bundles: readonly FrontendBundle
       const i18n = createFrontendI18n(bundles);
       stopLocale = watchLocale(host, element, locale => { i18n.global.locale.value = locale; });
       root = createApp(Sidebar, { equipmentSession, bundles });
+      reportComponentErrors(root, 'sidebar');
       root.use(i18n).mount(element);
     },
     destroy,
