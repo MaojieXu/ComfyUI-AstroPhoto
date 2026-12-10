@@ -210,10 +210,6 @@ def optical_train(session, train_id):
     return session.get(OpticalTrain, train_id)
 
 
-def collection_exists(session, collection_id):
-    return session.get(SubframeCollection, collection_id) is not None
-
-
 def edit_target(session, asset_id):
     return (asset(session, asset_id), session.get(AssetAttributes, asset_id), session.get(Subframe, asset_id),
             session.get(CalibrationMaster, asset_id), session.get(ImageResult, asset_id))

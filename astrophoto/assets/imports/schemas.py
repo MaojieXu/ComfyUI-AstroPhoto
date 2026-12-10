@@ -25,6 +25,8 @@ class NamedImport(OpticalSelection):
 
 class SubframeSource(NamedImport, CaptureFields):
     kind: Literal["subframe_collection"]
+    camera_id: CanonicalId | None | MISSING = MISSING
+    camera: Name | None | MISSING = MISSING
     frame_type: FrameType | MISSING = MISSING
     calibration_state: CalibrationState | MISSING = MISSING
 
@@ -45,8 +47,7 @@ class ImageImport(NamedImport, CaptureFields):
 
 
 class MasterFields(NamedImport, CaptureFields):
-    source_collection_id: CanonicalId | None | MISSING = MISSING
-    source_collection_name: Name | None | MISSING = MISSING
+    camera: Name | None | MISSING = MISSING
 
 
 class OrdinaryMasterImport(MasterFields):
@@ -57,7 +58,6 @@ class OrdinaryMasterImport(MasterFields):
 
 
 class CalibrationFields(MasterFields):
-    bias_calibration_state: CalibrationState | MISSING = MISSING
     master_type: CalibrationType
     camera_id: CanonicalId | None | MISSING = MISSING
 

@@ -509,7 +509,7 @@
     "editDevice": "Edit equipment",
     "addTrain": "Create equipment group",
     "editTrain": "Edit equipment group",
-    "searchDevice": "Search device or product name",
+    "searchDevice": "Search by equipment name or product model",
     "searchTrain": "Search group or equipment",
     "filterList": "Filter records",
     "trainListOptions": "Equipment group options",
@@ -574,7 +574,8 @@
     "rebaseTrainConfirm": "Keep your edits and use the current saved configuration as the baseline? Review your changes before saving again.",
     "fields": {
       "name": "Name",
-      "product_name": "Product name",
+      "deviceName": "Equipment name",
+      "product_name": "Product model",
       "other_ids": "Other equipment",
       "manufacturer": "Manufacturer",
       "model": "Model",

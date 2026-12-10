@@ -34,8 +34,6 @@ def register_file(session, library, file: PublishedFile, attributes, *, catalog,
     if catalog:
         resource = catalog_service.publish(session, file.id, catalog, group_id, index)
         attributes = {**attributes, "notes": resource.notes}
-    elif group is not None:
-        resource = catalog_service.publish_unclassified_subframe(session, file.id, group, index)
     if group_id is not None:
         attributes = {**attributes, **rules.subframe_usage(resource.frame_type, resource.calibration_state)}
         register_collection_directory(session, file.workspace_id, file.relative_key, resource.id)

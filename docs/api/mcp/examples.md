@@ -4,29 +4,9 @@
 
 以下删除操作先预检，确认后使用返回的确认句柄与 `confirmed: true` 再次调用。预设 ID 使用隔离实例的实际 ID。
 
-### equipment-preset-list
-```json
-{"camera":"Demo Camera"}
-```
-
 ### equipment-deletion-impact
 ```json
 {"name":"Demo Camera"}
-```
-
-### equipment-preset-deletion-impact
-```json
-{"camera":"Demo Camera","preset_id":"12345678-1234-1234-1234-123456789abc"}
-```
-
-### equipment-preset-create
-```json
-{"camera":"Demo Camera","parameters":{"gain":100}}
-```
-
-### equipment-preset-delete
-```json
-{"camera":"Demo Camera","preset_id":"12345678-1234-1234-1234-123456789abc"}
 ```
 
 ### optical-train-deletion-impact
@@ -36,7 +16,7 @@
 
 ### library-find-import-calibration
 ```json
-{"frame_type":"light"}
+{"frame_type":"light","equipment":{"equipment_group":"Demo Train"}}
 ```
 
 ### library-batch-calibration
@@ -110,14 +90,6 @@
 {"equipment_type":"camera","name":"Demo Camera","product_name":"Fixture Camera"}
 ```
 
-### equipment-update
-
-预先创建临时相机。用 `equipment_get` 核对备注。
-
-```json
-{"name":"Demo Camera","notes":"isolated fixture"}
-```
-
 ### equipment-delete
 
 只使用专门创建的临时相机。检查 `deleted`，再按名称确认条目已消失。
@@ -148,14 +120,6 @@
 
 ```json
 {"name":"Demo Train","camera":"Demo Camera"}
-```
-
-### optical-train-update
-
-预先创建装有临时相机的组合。确认组合的相机字段已清空。
-
-```json
-{"name":"Demo Train","camera":null}
 ```
 
 ### optical-train-delete

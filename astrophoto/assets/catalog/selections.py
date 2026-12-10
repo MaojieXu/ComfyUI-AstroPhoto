@@ -3,7 +3,6 @@
 from ...core.errors import StorageError
 from ...equipment.devices import queries as devices
 from ...equipment.trains import queries as trains
-from .queries import collection_by_name
 
 
 def _resolve(fields, session, name_field, id_field, lookup):
@@ -23,8 +22,8 @@ def resolve(session, fields):
     values = dict(fields)
     uses_filter_name = "filter_name" in values
     _resolve(values, session, "equipment_group", "equipment_train_id", trains.by_name)
+    _resolve(values, session, "camera", "camera_id", devices.by_name)
     _resolve(values, session, "filter_name", "filter_id", devices.by_name)
-    _resolve(values, session, "source_collection_name", "source_collection_id", collection_by_name)
     if uses_filter_name:
         values.setdefault("filter_state", "selected" if values["filter_id"] is not None else "unknown")
     if values.get("filter_state") in {"none", "unknown"}:

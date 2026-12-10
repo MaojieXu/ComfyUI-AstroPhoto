@@ -81,7 +81,7 @@ def _inspect(runtime, session, row):
         if mid in ids_set or cid in empty_groups
     )
     projects = sorted(managed_queries.affected_projects(session, sorted(related)), key=lambda item: item["id"])
-    sources = managed_queries.affected_sources(session, None, ids_set, related)
+    sources = managed_queries.affected_sources(session, ids_set, related)
     candidates = []
     if root is not None:
         files = ManagedDeletion(runtime, None)

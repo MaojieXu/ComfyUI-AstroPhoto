@@ -92,15 +92,10 @@ def add_bindings(session, collection_id, new_masters):
         touch_dates(session, collection_id)
 
 
-def change_frame_type(session, group, frame_type, compatible_types, incompatible_images):
+def change_frame_type(session, group, frame_type, compatible_types):
     incompatible_masters = select(CalibrationMaster.id).where(CalibrationMaster.type.not_in(compatible_types))
     session.execute(delete(CalibrationBinding).where(
         CalibrationBinding.collection_id == group.id, CalibrationBinding.master_id.in_(incompatible_masters)))
-    session.execute(update(CalibrationMaster).where(
-        CalibrationMaster.source_collection_id == group.id, CalibrationMaster.type != frame_type
-    ).values(source_collection_id=None))
-    for image in incompatible_images:
-        image.source_collection_id = None
     group.frame_type = frame_type
 
 
@@ -130,7 +125,7 @@ def revise_record(session, row, values):
 def remove_master_role(session, image, master):
     remove_master_bindings(session, [master.id])
     image.revision = master.revision
-    for key in (*CAPTURE_PROPERTY_NAMES, "binning_confirmed", "camera_id", "camera_snapshot", "source_collection_id"):
+    for key in (*CAPTURE_PROPERTY_NAMES, "binning_confirmed", "camera_id", "camera_snapshot"):
         setattr(image, key, getattr(master, key))
     session.delete(master)
     session.flush()
@@ -141,7 +136,7 @@ def add_master_role(session, image, fields):
     master = CalibrationMaster(id=image.id, revision=image.revision, created_at_utc=stamp, updated_at_utc=stamp, **fields)
     session.add(master)
     session.flush()
-    for key in (*CAPTURE_PROPERTY_NAMES, "source_collection_id"):
+    for key in CAPTURE_PROPERTY_NAMES:
         setattr(image, key, None)
     image.binning_confirmed = False
     return master
@@ -190,7 +185,7 @@ def touch_collection(session, row):
 
 def detach_equipment(session, equipment_id):
     """Clear live references when a device is deleted, retaining the capture-time snapshots."""
-    for model in (CalibrationMaster, ImageResult):
+    for model in (CalibrationMaster, ImageResult, SubframeCollection):
         session.execute(update(model).where(model.camera_id == equipment_id).values(camera_id=None))
     for model in (CalibrationMaster, ImageResult, SubframeCollection, Video):
         session.execute(update(model).where(model.filter_id == equipment_id).values(filter_id=None, filter_state="unknown"))

@@ -30,11 +30,11 @@ export const EquipmentForm = defineComponent((props: {
       <h2>{t('equipment.' + (original ? 'editDevice' : 'addDevice'))} · {t('equipment.values.' + kind)}</h2>
       <fieldset disabled={pending}><legend>{t('equipment.basics')}</legend>
         <div class="ap-equipment-form-rows">
+          <Field label={t('equipment.fields.deviceName')} name="name" value={input.name} hint={t('equipment.uniqueDeviceNameHint')} required
+            error={error} onChange={name => { nameEdited.value = true; change({ ...input, name }); }} />
           <Field label={t('equipment.fields.product_name')} name="product_name" value={input.product_name} required
             error={error} onChange={product_name => change({ ...input, product_name,
               name: nameEdited.value ? input.name : product_name })} />
-          <Field label={t('equipment.fields.name')} name="name" value={input.name} hint={t('equipment.uniqueDeviceNameHint')} required
-            error={error} onChange={name => { nameEdited.value = true; change({ ...input, name }); }} />
           <Field label={t('equipment.fields.notes')} name="notes" type="textarea" value={input.notes}
             error={error} onChange={notes => change({ ...input, notes: notes || null })} />
         </div>

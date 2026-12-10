@@ -133,7 +133,6 @@ function removeCurrent() {
         <dl class="ap-catalog-facts">
           <div v-if="resource.data.data.master_type"><dt>{{ t('assetLibrary.facet.master_type') }}</dt><dd>{{ resource.data.data.master_type === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + resource.data.data.master_type) }}</dd></div>
           <div v-if="resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as { name?: string }).name) }}</dd></div>
-          <div v-if="resource.data.data.source_collection_name"><dt>{{ t('assetLibrary.calibrationSource') }}</dt><dd>{{ value(resource.data.data.source_collection_name) }}</dd></div>
           <div v-if="asset.import_group_id"><dt>{{ t('assetLibrary.importGroups') }}</dt><dd><Button type="button" class="ap-catalog-group-link" variant="link" size="link" @click="emit('group', asset.import_group_id!)">{{ resource.data.data.name }}</Button></dd></div>
           <div v-if="resource.data.data.file_name"><dt>{{ t('assetLibrary.originalFileName') }}</dt><dd>{{ resource.data.data.file_name }}</dd></div>
           <div><dt>{{ t('assetLibrary.filePath') }}</dt><dd>{{ filePath(resource.data.frame ?? resource.data.data, resource.data.storage.workspaces) }}</dd></div>
@@ -142,10 +141,11 @@ function removeCurrent() {
         </dl>
       </section>
       <template v-if="groupId || (asset && !asset.import_group_id)">
-        <section class="ap-asset-section">
+        <section v-if="groupId || resource.data.data.asset_type === 'master_frame'" class="ap-asset-section">
           <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
           <dl class="ap-catalog-facts">
-            <div><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot?.name) }}</dd></div>
+            <div v-if="resource.data.data.equipment_snapshot"><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot.name) }}</dd></div>
+            <div v-else-if="groupId && resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as { name?: string }).name) }}</dd></div>
             <div v-for="item in equipment(resource.data.data.equipment_snapshot)" :key="item.id">
               <dt>{{ t('equipment.values.' + item.equipment_type, item.equipment_type) }}</dt>
               <dd>{{ item.name }}<small v-if="item.product_name && item.product_name !== item.name" class="ap-catalog-product">{{ item.product_name }}</small></dd>
@@ -156,13 +156,13 @@ function removeCurrent() {
             </dd></div>
           </dl>
         </section>
-        <section v-if="groupId || ['master_frame', 'image_result'].includes(resource.data.data.asset_type)" class="ap-asset-section">
+        <section v-if="groupId || resource.data.data.asset_type === 'master_frame'" class="ap-asset-section">
           <h3>{{ t('assetLibrary.captureParameters') }}</h3>
           <dl class="ap-catalog-facts">
             <div v-for="key in capture" :key="key"><dt>{{ t('assetLibrary.catalogFields.' + key) }}</dt><dd>{{ value(resource.data.data[key]) }}</dd></div>
           </dl>
         </section>
-        <CatalogCalibration v-if="groupId && ['light', 'flat'].includes(resource.data.data.frame_type || '')" :id="groupId" />
+        <CatalogCalibration v-if="groupId && ['light', 'flat', 'dark', 'dark_flat'].includes(resource.data.data.frame_type || '')" :id="groupId" />
         <p v-else-if="groupId && resource.data.data.frame_type === 'unknown'" class="ap-catalog-meta">{{ t('assetLibrary.chooseFrameFirst') }}</p>
         <section class="ap-asset-section">
           <h3>{{ t('assetLibrary.fields.notes') }}</h3>

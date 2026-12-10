@@ -8,14 +8,12 @@ from sqlalchemy import select
 from ..core.errors import FailureEvidence, StorageError
 from ..database.catalog_models import CalibrationMaster, ImageResult, SubframeCollection, Video
 from ..database.library_models import AssetAttributes
-from .queries import columns
-from .devices import presets
 from .devices.service import detail as device_detail
 from .trains import queries as trains
 
 
 def _empty():
-    return {"trains": [], "assets": [], "attributes": [], "presets": []}
+    return {"trains": [], "assets": [], "attributes": []}
 
 
 def _receipt(target, references):
@@ -45,8 +43,6 @@ def device(session, device):
     for row in session.scalars(select(AssetAttributes)):
         if row.attributes.get("camera_id") == device.id or device.id in (row.attributes.get("equipment_ids") or []):
             refs["attributes"].append({"asset_id": row.asset_id, "revision": row.revision})
-    if device.equipment_type == "camera":
-        refs["presets"] = [columns(item) for item in presets.list_presets(session, device.id)]
     refs["trains"].sort(key=lambda x: x["id"])
     refs["attributes"].sort(key=lambda x: x["asset_id"])
     return _receipt(device_detail(session, device), refs)
@@ -58,15 +54,6 @@ def train(session, train):
     refs = _empty()
     refs["assets"] = sorted(_assets(session, "equipment_train_id", train.id), key=lambda x: (x["kind"], x["id"]))
     return _receipt(trains.describe(session, train, detail=True), refs)
-
-
-def preset(session, camera_id, preset_id):
-    presets.require_camera(session, camera_id)
-    item = next((item for item in presets.list_presets(session, camera_id) if item.id == preset_id), None)
-    if item is None:
-        from .rules import invalid
-        invalid("preset_id", "missing_preset", diagnostic=FailureEvidence("resolve_preset", "lookup_missing"))
-    return _receipt(columns(item), _empty())
 
 
 def verify(receipt, token):

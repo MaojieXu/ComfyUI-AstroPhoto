@@ -2,7 +2,7 @@
 
 ## 目标与依据
 
-先阅读本 Feature 的 [log.md](log.md)、项目 AGENTS.md、feature-lifespan skill、`docs/architecture.md`、`docs/modules/storage.md`、`docs/modules/frontend.md`，以及[存储界面状态与通知的用户预览验收](../../../paused/research/2026-12-05_存储界面状态与通知的用户预览验收/log.md)。核对当前代码及测试，并以用户已确认的需求为准；历史报告不能替代当前验证。
+先阅读本 Feature 的 [log.md](log.md)、项目 AGENTS.md、feature-lifespan skill、`docs/architecture.md`、`docs/modules/storage.md`、`docs/modules/frontend.md`，以及[存储界面状态与通知的用户预览验收](../../research/2026-12-09_前后端总体验收/sources/2026-12-05_存储界面状态与通知的用户预览验收/log.md)。核对当前代码及测试，并以用户已确认的需求为准；历史报告不能替代当前验证。
 
 已确认：`waiting_user` 可见时每 10 秒检查；页面重新显示或用户显式刷新时立即检查；其他页面或外部操作恢复后，下次检查反映当前状态；重复检查不得重复堆积失败通知，恢复后旧通知撤销。侧栏与设置页应反映同一生命周期状态。
 

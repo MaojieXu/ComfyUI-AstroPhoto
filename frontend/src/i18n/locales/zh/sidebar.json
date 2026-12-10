@@ -509,7 +509,7 @@
     "editDevice": "编辑设备",
     "addTrain": "创建设备组合",
     "editTrain": "编辑设备组合",
-    "searchDevice": "搜索设备名称或产品名",
+    "searchDevice": "搜索设备名称或产品型号",
     "searchTrain": "搜索设备组合名称或设备",
     "filterList": "筛选记录",
     "trainListOptions": "设备组合选项",
@@ -574,7 +574,8 @@
     "rebaseTrainConfirm": "保留当前编辑并以最新保存的配置为基准？再次保存前请检查修改。",
     "fields": {
       "name": "名称",
-      "product_name": "产品名",
+      "deviceName": "设备名称",
+      "product_name": "产品型号",
       "other_ids": "其他设备",
       "manufacturer": "制造商",
       "model": "型号",

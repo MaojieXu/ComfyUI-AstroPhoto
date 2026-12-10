@@ -39,8 +39,8 @@ function formFromSettings(settings: Settings): ImportFormState {
   Object.assign(form, {
     name: text('name'), notes: text('notes'), projectId: settings.project?.project_id ?? '',
     frameType: text('frame_type') || 'unknown', masterType: text('master_type') || 'unknown',
-    calibrationState: text('calibration_state') || 'unknown', sourceCollection: text('source_collection_id'),
-    cameraId: text('camera_id'), biasCalibrationState: text('bias_calibration_state') || 'unknown',
+    calibrationState: text('calibration_state') || 'unknown',
+    cameraId: text('camera_id'),
     trainId: text('equipment_train_id'),
     filter: text('filter_state') === 'selected' ? text('filter_id') : text('filter_state') || 'unknown',
     masterIds: Array.isArray(catalog.master_ids) ? catalog.master_ids.filter((id): id is string => typeof id === 'string') : [],

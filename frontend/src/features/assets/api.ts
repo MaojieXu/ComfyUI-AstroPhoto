@@ -38,7 +38,7 @@ export async function allCatalogRows<T extends { id: string; name: string }>(pat
   const ids = new Set<string>();
   let after: string | null = null;
   do {
-    const page: Page<unknown> = await requestParsedJson(path + '?after=' + encodeURIComponent(after ?? ''), 'GET', value => {
+    const page: Page<unknown> = await requestParsedJson(path + (path.includes('?') ? '&' : '?') + 'after=' + encodeURIComponent(after ?? ''), 'GET', value => {
       const page = parsePageEnvelope(value);
       if (!page.items.every(row => isRecord(row) && typeof row.id === 'string' && !!row.id &&
         typeof row.name === 'string' && !!row.name && valid(row))) throw new ApiError('schema');

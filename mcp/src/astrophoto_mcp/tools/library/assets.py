@@ -58,8 +58,7 @@ def register_library_asset_tools(server: FastMCP, client):
     async def library_update(name: Name, new_name: Name | MISSING = UNSET, notes: Notes | None | MISSING = UNSET,
                              equipment: EquipmentBinding | None | MISSING = UNSET, frame_type: FrameType | MISSING = UNSET,
                              calibration_state: CalibrationState | MISSING = UNSET, master_type: FrameType | MISSING = UNSET,
-                             source_collection_name: Name | None | MISSING = UNSET, capture: CaptureParameters | None = None,
-                             bias_calibration_state: CalibrationState | MISSING = UNSET) -> dict:
+                             capture: CaptureParameters | None = None) -> dict:
         """Update explicitly supplied fields by unique asset name; omit unchanged fields.
 
         Example: name='M31 Light', notes=null clears notes; omitting notes keeps it.
@@ -74,10 +73,9 @@ def register_library_asset_tools(server: FastMCP, client):
             frame_type: Frame type for a subframe collection.
             calibration_state: Calibration state for a subframe collection.
             master_type: Purpose of a master frame.
-            source_collection_name: Source subframe collection name, or null to clear it.
             capture: Capture fields to update; null clears each individual field.
         """
         return await assets.update_asset(client, name=name, new_name=new_name, notes=notes, equipment=equipment,
                                          frame_type=frame_type, calibration_state=calibration_state,
-                                         master_type=master_type, source_collection_name=source_collection_name,
-                                         capture=capture, bias_calibration_state=bias_calibration_state)
+                                         master_type=master_type,
+                                         capture=capture)

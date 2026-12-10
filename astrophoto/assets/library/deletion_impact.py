@@ -28,7 +28,7 @@ def inspect_deletion(session, kind, ident, member_id=None, *, files):
     related_ids = members | {collection_id} if collection_id is not None else members
     projects = managed_queries.affected_projects(session, sorted(related_ids))
     bindings = managed_queries.affected_bindings(session, kind, ident, member_id)
-    sources = managed_queries.affected_sources(session, collection_id, members, related_ids)
+    sources = managed_queries.affected_sources(session, members, related_ids)
     registered_files = files.inspect(session, ids)
     for items in (projects, bindings, sources, registered_files):
         items.sort(key=lambda item: json.dumps(item, sort_keys=True, ensure_ascii=False))

@@ -37,7 +37,6 @@ class AssetProperties(InputModel):
     camera_id: CanonicalId | None = None
     optical_train_id: CanonicalId | None = None
     source_asset_id: CanonicalId | None = None
-    source_collection_id: CanonicalId | None = None
     calibration_source_asset_id: CanonicalId | None = None
     equipment_ids: EquipmentIds | None = None
     exposure: NonNegative | None = None

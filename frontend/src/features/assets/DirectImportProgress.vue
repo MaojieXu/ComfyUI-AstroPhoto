@@ -6,14 +6,13 @@ import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef, 
 import { useI18n } from 'vue-i18n';
 import { ApiError, displayError } from '../../api/client';
 import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from './imports/api';
-import type { Workspace } from '../../api/storage';
 import { notifyHost } from '../../host/notify';
 import { errorText } from '../../i18n/errorText';
 import LibraryError from './LibraryError.vue';
 import { matchesFile, saveTicket, transferDirectFiles } from './directTransfer';
 import { clearTaskError, notifyTask, observeTask, reportTaskError } from '../tasks/taskState';
 
-const props = defineProps<{ ticket: ImportTicket; files: File[]; workspaces: Workspace[] }>();
+const props = defineProps<{ ticket: ImportTicket; files: File[] }>();
 const emit = defineEmits<{ changed: []; close: []; restart: [] }>();
 const { t } = useI18n();
 const job = ref<DirectJob>();
@@ -38,20 +37,6 @@ onScopeDispose(() => controller?.abort());
 const remaining = computed(() => job.value?.entries.filter(entry => entry.status !== 'copied') || []);
 const copied = computed(() => (job.value?.entries.length || 0) - remaining.value.length);
 const missing = computed(() => remaining.value.filter(entry => !sources.has(entry.index)));
-const locations = computed(() => {
-  const counts = new Map<string, { id: string; name: string; copied: number; count: number }>();
-  for (const entry of job.value?.entries || []) {
-    let row = counts.get(entry.workspace_id);
-    if (!row) {
-      const id = entry.workspace_id;
-      row = { id, name: props.workspaces.find(ws => ws.id === id)?.name || id, copied: 0, count: 0 };
-      counts.set(id, row);
-    }
-    row.count++;
-    if (entry.status === 'copied') row.copied++;
-  }
-  return [...counts.values()];
-});
 const terminal = computed(() => job.value?.phase === 'completed' || job.value?.phase === 'cancelled');
 // The preview is consumed by the server; a rejected start cannot be retried with it.
 const previewExpired = computed(() => !job.value &&
@@ -175,11 +160,6 @@ onMounted(() => void synchronize(!!props.files.length));
 <template>
   <section class="ap-operation" :aria-label="t('storage.operation')">
     <template v-if="job">
-      <p role="status">{{ t('assetLibrary.directProgress', { copied, total: job.entries.length }) }}</p>
-      <progress :value="copied" :max="job.entries.length || 1" :aria-label="t('storage.operation')" />
-      <ul class="ap-assets-list">
-        <li v-for="row in locations" :key="row.id">{{ row.name }} · {{ row.copied }} / {{ row.count }}</li>
-      </ul>
       <p v-if="job.phase === 'cancelled'">{{ t('storage.phases.cancelled') }}</p>
       <RetryCalibrationBinding v-if="job.group_id && job.binding_error" :collection-id="job.group_id"
         :master-ids="job.binding_error.master_ids" @changed="emit('changed')" />

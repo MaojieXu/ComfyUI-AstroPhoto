@@ -92,7 +92,7 @@ extension/{core,siril}/nodes/<name>.py      单一来源：NodeDefinition 声明
 
 把 `command_presentation.py` 的 `PRESENTATION`/`GROUPS` 与 `commands.py` 的 `COMMANDS` 条目内联进节点模块，`Command` 只保留 CLI 语法与前置条件。完成后 `commands.py` 退化为"命令表 → describe()"的薄层。
 
-这一步等于 [节点接口单轨迁移](../../../paused/refactor/2026-12-06_节点接口单轨迁移/log.md) 的 R4/R5，也是该项暂缓工作中 64 个节点迁移的必要前置。**是否合并实施必须由用户决定**，见 D3。
+这一步等于 [节点接口单轨迁移](../../../completed/refactor/2026-12-06_节点接口单轨迁移/log.md) 的 R4/R5，也是该项暂缓工作中 64 个节点迁移的必要前置。**是否合并实施必须由用户决定**，见 D3。
 
 ### P4 脚手架（可选，最后做）
 

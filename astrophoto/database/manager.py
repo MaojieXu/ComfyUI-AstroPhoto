@@ -26,7 +26,7 @@ from . import catalog_models, library_models  # noqa: F401 - register the asset 
 from .equipment_models import TRIGGERS
 from .models import Base
 
-SCHEMA_REVISION = 1
+SCHEMA_REVISION = 3
 logger = logging.getLogger(__name__)
 LIBRARY_TABLES = frozenset({"assets", "asset_locations", "asset_attributes", "asset_import_frames",
                             "subframe_collections", "subframes", "videos", "image_results",
@@ -121,7 +121,7 @@ class DatabaseManager:
                                    diagnostic=FailureEvidence(stage, "store_path_unsafe"))
 
     @staticmethod
-    def _require_v1(revision, stage: str):
+    def _require_schema_revision(revision, stage: str):
         if revision != SCHEMA_REVISION:
             raise StorageError(
                 "DEV_SCHEMA_RESET_REQUIRED",
@@ -139,7 +139,7 @@ class DatabaseManager:
             ).fetchall()
             if not objects and creating:
                 return
-            self._require_v1(connection.execute("PRAGMA user_version").fetchone()[0], "open_asset_database")
+            self._require_schema_revision(connection.execute("PRAGMA user_version").fetchone()[0], "open_asset_database")
 
     def initialize(self, instance_id: str, *, creating: bool) -> None:
         path = checked_path(self.path)
@@ -166,7 +166,7 @@ class DatabaseManager:
                     fresh = True
                 else:
                     fresh = False
-                    self._require_v1(revision, "open_asset_database")
+                    self._require_schema_revision(revision, "open_asset_database")
                     self._check_schema(connection, "open_asset_database")
                     identity = connection.exec_driver_sql(
                         "SELECT instance_id FROM storage_identity WHERE id=1"
@@ -201,7 +201,7 @@ class DatabaseManager:
             "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL"
         ).all())
         if any(normalize_sql(schema.get(name, "")) != sql for name, sql in expected_schema().items()):
-            raise StorageError("DEV_SCHEMA_RESET_REQUIRED", "Asset database does not match the V1 schema",
+            raise StorageError("DEV_SCHEMA_RESET_REQUIRED", "Asset database does not match the current schema",
                                diagnostic=FailureEvidence(stage, "store_schema_invalid"))
 
     @contextmanager
@@ -228,7 +228,7 @@ class DatabaseManager:
         try:
             with self.engine.connect() as conn:
                 revision = conn.exec_driver_sql("PRAGMA user_version").scalar_one()
-                self._require_v1(revision, "check_asset_database")
+                self._require_schema_revision(revision, "check_asset_database")
                 self._check_schema(conn, "check_asset_database")
                 identity = conn.exec_driver_sql("SELECT instance_id FROM storage_identity WHERE id=1").scalar()
                 if identity is None or (instance_id is not None and identity != instance_id):

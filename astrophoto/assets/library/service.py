@@ -102,6 +102,9 @@ class PhotographyLibrary:
             return self._asset_data(session, queries.asset(session, asset_id))
 
     def _check_asset_links(self, session, attrs, *, previous=None):
+        if attrs.get("role") in {"master_frame", "calibration_master"} and "calibration_state" in attrs:
+            raise StorageError("INVALID_REQUEST", details={"field": "calibration_state", "reason": "not_applicable"},
+                               diagnostic=FailureEvidence("validate_asset_links", "validate_input"))
         devices = queries.equipment_types(session, attrs)
         if camera := attrs.get("camera_id"):
             if devices.get(camera) != "camera":
@@ -117,10 +120,6 @@ class PhotographyLibrary:
                                diagnostic=FailureEvidence("validate_asset_links", "lookup_missing"))
         if source := attrs.get("source_asset_id"):
             queries.asset(session, source)
-        if group := attrs.get("source_collection_id"):
-            if not queries.collection_exists(session, group):
-                raise StorageError("INVALID_LIBRARY_REFERENCE",
-                                   diagnostic=FailureEvidence("validate_asset_links", "lookup_missing"))
         if master := attrs.get("calibration_source_asset_id"):
             queries.asset(session, master)
             if queries.attributes(session, master).get("usage") != attrs.get("calibration_method"):
@@ -151,17 +150,15 @@ class PhotographyLibrary:
                 raise StorageError("INVALID_REQUEST")
             previous = details.attributes if details else {}
             merged = {**previous, **changes}
-            reclassified = None
             if master is not None and merged.get("role") != "master_frame":
                 raise StorageError("INVALID_REQUEST", "Calibration masters require a master_frame role")
             if image is not None and master is None:
                 self._validate_image_role(merged)
                 if merged["role"] != previous.get("role"):
-                    reclassified = image
-                    if merged["role"] == "master_frame":
-                        merged.setdefault("master_type", "unknown")
+                    raise StorageError("INVALID_REQUEST", details={"field": "role", "reason": "immutable"},
+                                       diagnostic=FailureEvidence("update_asset", "state_conflict"))
             self._check_asset_links(session, merged, previous=previous)
-            writes.set_attributes(session, asset_id, details, merged, reclassified_image=reclassified)
+            writes.set_attributes(session, asset_id, details, merged)
             change_log.stage(session, "asset.change", "update_asset", action="update", entity_type="asset",
                              entity_id=asset_id, before=previous, after=merged)
             return self._asset_data(session, record)

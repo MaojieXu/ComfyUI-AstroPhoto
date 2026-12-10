@@ -15,9 +15,7 @@ export type ImportForm = {
     frameType: string;
     masterType: string;
     calibrationState: string;
-    sourceCollection: string;
     cameraId: string;
-    biasCalibrationState: string;
     trainId: string;
     filter: string;
     masterIds: string[];
@@ -28,7 +26,7 @@ export type ImportForm = {
 export function emptyForm(kind: ImportKind = 'image_result'): ImportForm {
     return {
         kind, name: '', notes: '', projectId: '', frameType: 'unknown', masterType: 'unknown',
-        calibrationState: 'unknown', sourceCollection: '', cameraId: '', biasCalibrationState: 'unknown',
+        calibrationState: 'unknown', cameraId: '',
         trainId: '', filter: 'unknown', masterIds: [], parameters: { binning: '1' }, binningConfirmed: false,
     };
 }
@@ -36,14 +34,14 @@ export function emptyForm(kind: ImportKind = 'image_result'): ImportForm {
 /** Build the catalog payload the library accepts for the current form. */
 export function catalogFromForm(form: ImportForm): Record<string, unknown> {
     const grouped = form.kind === 'subframe_collection';
-    const capture = grouped || form.kind === 'master_frame' || form.kind === 'image_result';
+    const capture = grouped || form.kind === 'master_frame';
     const catalog: Record<string, unknown> = {
         kind: form.kind === 'master_frame' ? 'image_result' : form.kind,
         name: form.name.trim(), notes: form.notes.trim() || null,
     };
     if (form.kind === 'master_frame' || form.kind === 'image_result') catalog.asset_type = form.kind;
     if (form.kind === 'master_frame') catalog.master_type = form.masterType;
-    if (!form.sourceCollection || form.trainId || form.filter !== 'unknown') Object.assign(catalog, {
+    if (capture) Object.assign(catalog, {
         equipment_train_id: form.trainId || null,
         filter_state: ['unknown', 'none'].includes(form.filter) ? form.filter : 'selected',
         filter_id: ['unknown', 'none'].includes(form.filter) ? null : form.filter,
@@ -56,12 +54,10 @@ export function catalogFromForm(form: ImportForm): Record<string, unknown> {
     }
     if (grouped) Object.assign(catalog, {
         frame_type: form.frameType, calibration_state: form.calibrationState, master_ids: form.masterIds,
+        ...(!form.trainId && form.cameraId ? { camera_id: form.cameraId } : {}),
     });
     if (form.kind === 'master_frame') {
-        if (form.sourceCollection) catalog.source_collection_id = form.sourceCollection;
         if (!form.trainId && form.cameraId) catalog.camera_id = form.cameraId;
-        if (['dark', 'flat', 'dark_flat', 'bias'].includes(form.masterType)) catalog.bias_calibration_state = form.biasCalibrationState;
     }
-    if (form.kind === 'image_result' && !form.trainId && form.cameraId) catalog.camera_id = form.cameraId;
     return catalog;
 }

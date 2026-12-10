@@ -17,7 +17,7 @@ from ..library.queries import location as asset_location
 from ..library_rules import identifier
 from ..pagination import filtered_page
 from .rules import (
-    CAPTURE_PROPERTY_NAMES, binding_types, choice, comparison, data, date_fields, name_key, result_type_from_attributes,
+    CAPTURE_PROPERTY_NAMES, calibration_candidate, choice, comparison, data, date_fields, name_key, result_type_from_attributes,
 )
 
 
@@ -150,30 +150,18 @@ def comparisons(session, plan):
     bound = list(session.scalars(select(CalibrationMaster).join(
         CalibrationBinding, CalibrationBinding.master_id == CalibrationMaster.id
     ).where(CalibrationBinding.collection_id == collection_id))) if collection_id else []
-    effective = [row for row in bound if row.type not in {master.type for master in masters}] + masters
     for master in masters:
         previous = next((row for row in bound if row.type == master.type and row.id != master.id), None)
         result.append({"id": master.id, "name": master.name, "fields": comparison(plan["fields"], master),
                        "previous_master_id": previous.id if previous else None,
                        "previous_master_name": previous.name if previous else None,
                        "bias_exposure_seconds": master.exposure_seconds if master.type == "bias" else None,
-                       "warnings": calibration_warnings(master, effective)})
+                       "warnings": calibration_warnings(master)})
     return result
 
 
-def calibration_warnings(master, bound):
-    warnings = []
-    if master.type == "bias":
-        warnings.append("check_bias_exposure")
-        others = [row for row in bound if row.type != "bias"]
-    else:
-        others = [master] if any(row.type == "bias" for row in bound) else []
-    for row in others:
-        if row.bias_calibration_state == "calibrated":
-            warnings.append("possible_duplicate_bias")
-        elif row.bias_calibration_state == "unknown":
-            warnings.append("bias_calibration_unknown")
-    return sorted(set(warnings))
+def calibration_warnings(master):
+    return ["check_bias_exposure"] if master.type == "bias" else []
 
 
 def location(session, key):
@@ -247,15 +235,8 @@ def view(session, kind, row, *, detail=False, bindings=False):
             result["master_type"] = master.type if master else (attrs.attributes["master_type"] if result["asset_type"] == "master_frame" else None)
             if master:
                 result["revision"] = master.revision
-                for key in ("camera_id", "camera_snapshot", "source_collection_id", "bias_calibration_state", *CAPTURE_PROPERTY_NAMES):
+                for key in ("camera_id", "camera_snapshot", *CAPTURE_PROPERTY_NAMES):
                     result[key] = getattr(master, key)
-                source = session.get(SubframeCollection, master.source_collection_id) if master.source_collection_id else None
-                result["source_collection_name"] = source.name if source else None
-            elif result["asset_type"] == "master_frame":
-                source = session.get(SubframeCollection, row.source_collection_id) if row.source_collection_id else None
-                result["source_collection_name"] = source.name if source else None
-            else:
-                result.pop("source_collection_id", None)
     return result
 
 
@@ -325,25 +306,25 @@ def filter_listing(rows, kind, filters):
     return rows
 
 
-def describe_candidate(summary, master, fields, selected):
+def describe_candidate(summary, master, fields):
     compared = comparison(fields, master)
     states = {item["status"] for item in compared.values()}
-    summary.update(comparison=compared, warnings=calibration_warnings(master, selected),
+    summary.update(comparison=compared, warnings=calibration_warnings(master),
                    status="difference" if "difference" in states else "unknown" if "unknown" in states else "match")
 
 
 def calibration_candidates(session, fields, selected_ids, query):
-    selected = [require(session, CalibrationMaster, key) for key in selected_ids]
-    allowed = binding_types(fields["frame_type"])
+    for key in selected_ids:
+        require(session, CalibrationMaster, key)
     rows = []
     records = {}
     for row, summary in listing_rows(session, "calibration_master"):
-        if row.type not in allowed:
+        if not calibration_candidate(fields, row):
             continue
-        describe_candidate(summary, row, fields, selected)
+        describe_candidate(summary, row, fields)
         records[row.id] = row
         rows.append(summary)
-    rows.sort(key=lambda row: (row["status"], name_key(row["name"]), row["id"]))
+    rows.sort(key=lambda row: (name_key(row["name"]), row["id"]))
     result = filtered_page(rows, query)
     items = []
     for summary in result["items"]:
@@ -393,15 +374,14 @@ def list_resources(session, kind, query):
         if kind != "calibration_master":
             raise StorageError("INVALID_REQUEST")
         collection = require(session, SubframeCollection, collection_id)
-        allowed = binding_types(collection.frame_type)
         bound = set(session.scalars(select(CalibrationBinding.master_id).where(
             CalibrationBinding.collection_id == collection.id)))
-        rows = [row for row in rows if row["id"] not in bound and row["master_type"] in allowed]
         capture = data(collection)
-        bound_masters = list(session.scalars(select(CalibrationMaster).where(CalibrationMaster.id.in_(bound))))
+        rows = [row for row in rows if row["id"] not in bound
+                and calibration_candidate(capture, records[row["id"]][1])]
         for summary in rows:
-            describe_candidate(summary, records[summary["id"]][1], capture, bound_masters)
-        rows.sort(key=lambda row: (row["status"], name_key(row["name"]), row["id"]))
+            describe_candidate(summary, records[summary["id"]][1], capture)
+        rows.sort(key=lambda row: (name_key(row["name"]), row["id"]))
     result = filtered_page(filter_listing(rows, kind, query), query)
     items = []
     for summary in result["items"]:
@@ -448,7 +428,7 @@ def linked_masters(session, group_id):
         states = {item["status"] for item in fields.values()}
         item = view(session, "calibration_master", row)
         item.update(comparison=fields, status="difference" if "difference" in states else "unknown" if "unknown" in states else "match",
-                    warnings=calibration_warnings(row, masters))
+                    warnings=calibration_warnings(row))
         items.append(item)
     return {"items": items}
 
@@ -464,14 +444,3 @@ def edit_records(session, kind, resource_id):
     if kind == "image_result":
         return row, row, session.get(CalibrationMaster, row.id)
     return row, None, None
-
-
-def images_from_collection(session, group_id):
-    return session.execute(select(ImageResult, AssetAttributes.attributes).outerjoin(
-        AssetAttributes, ImageResult.id == AssetAttributes.asset_id
-    ).where(ImageResult.source_collection_id == group_id))
-
-
-def image_metadata(session, image_id):
-    record = session.get(AssetAttributes, image_id)
-    return record.attributes if record else None

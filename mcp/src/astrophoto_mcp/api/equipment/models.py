@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
 from ..contracts import CanonicalID, HTTPModel, Nonempty
 
@@ -51,31 +51,6 @@ class EquipmentDetail(EquipmentRecord):
     usage_summary: list[EquipmentUsage]
 
 
-class Preset(HTTPModel):
-    id: CanonicalID
-    camera_id: CanonicalID
-    exposure_seconds: float | None
-    iso: float | None
-    gain: float | None
-    offset: float | None
-    binning: StrictStr | None
-    readout_mode: StrictStr | None
-    temperature_c: float | None
-    created_at_utc: StrictStr
-
-
-class PresetResult(HTTPModel):
-    preset: Preset
-    created: StrictBool
-
-
-class EquipmentUpdateResult(HTTPModel):
-    before: EquipmentDetail
-    after: EquipmentDetail
-    changed: list[StrictStr]
-    cleared: list[StrictStr]
-
-
 class TrainSummary(HTTPModel):
     camera: StrictStr | None
     primary_optics: StrictStr | None
@@ -108,13 +83,6 @@ class TrainRecord(HTTPModel):
         return self
 
 
-class TrainUpdateResult(HTTPModel):
-    before: TrainRecord
-    after: TrainRecord
-    changed: list[StrictStr]
-    cleared: list[StrictStr]
-
-
 class ImpactTrain(HTTPModel):
     id: CanonicalID
     name: StrictStr
@@ -137,7 +105,6 @@ class ImpactReferences(HTTPModel):
     trains: list[ImpactTrain]
     assets: list[ImpactAsset]
     attributes: list[ImpactAttribute]
-    presets: list[Preset]
 
 
 class Impact[T: HTTPModel](HTTPModel):

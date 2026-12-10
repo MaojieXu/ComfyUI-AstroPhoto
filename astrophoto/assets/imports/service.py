@@ -22,7 +22,7 @@ from ...storage.operations import write_operation
 from ...storage.paths import checked_path, ensure_local_volume, overlaps, safe_join_workspace, system_roots
 from ...system import runlog
 from ..catalog import queries as catalog_queries, rules as catalog_rules, service as catalog_service, writes as catalog_writes
-from ..catalog.planning import preflight
+from ..catalog.planning import preflight, require_classified_capture
 from ..groups.writes import create_group
 from ..library.managed_paths import managed_relative_key
 from . import MAX_FILES, queries, writes
@@ -154,6 +154,7 @@ class AssetImportService:
                 raise StorageError("INVALID_SOURCES",
                                    diagnostic=FailureEvidence("validate_import_sources", "source_path_invalid"))
         attrs = catalog_rules.import_attributes(typed) if typed else payload.get("attributes", {})
+        require_classified_capture(attrs, typed)
         if payload.get("project") and not typed:
             raise StorageError("INVALID_REQUEST", "Project association requires a catalog resource")
         self.runtime.library.validate_import(attrs)

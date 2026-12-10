@@ -1,4 +1,4 @@
-"""Equipment, group, and preset deletion state machines."""
+"""Equipment and group deletion."""
 
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
@@ -11,29 +11,27 @@ from ...protocol.errors import confirmation_required, user_confirmation_required
 from ...protocol.naming import key
 
 
-async def deletion_impact(ctx: Context, client, *, kind, name, preset_id=None):
+async def deletion_impact(ctx: Context, client, *, kind, name):
     target = await status.target_binding(client)
     resource_kind = 'train' if kind == 'train' else 'equipment'
     item = await resolve(client, resource_kind, name, expected_instance=target[1])
     base = 'optical-trains' if kind == 'train' else 'equipment'
     path = f'{base}/{item["id"]}'
-    if kind == 'preset':
-        path += f'/presets/{preset_id}'
     impact = await client.request('GET', path + '/deletion-impact', kind + '_impact', expected_instance=target[1])
     token = impact.pop('token')
     code = await preview(ctx, 'equipment-deletion', target,
-                         {'kind': kind, 'name': key(name), 'path': path, 'preset_id': preset_id}, token=token)
+                         {'kind': kind, 'name': key(name), 'path': path}, token=token)
     return {**impact, 'confirmation': code}
 
 
-async def delete_confirmed(ctx: Context, client, *, kind, name, confirmation, confirmed, preset_id=None):
+async def delete_confirmed(ctx: Context, client, *, kind, name, confirmation, confirmed):
     if not confirmation:
         raise confirmation_required('inspect deletion impact first')
     if not confirmed:
         raise user_confirmation_required()
     target = await status.target_binding(client)
     record = await confirm(ctx, 'equipment-deletion', 'inspect deletion impact', confirmation, confirmed, target,
-                           {'kind': kind, 'name': key(name), 'preset_id': preset_id},
+                           {'kind': kind, 'name': key(name)},
                            expired_action='inspect impact and obtain approval')
     try:
         await client.request('DELETE', record['path'], kind, body={'token': record['token']},
@@ -48,4 +46,4 @@ async def delete_confirmed(ctx: Context, client, *, kind, name, confirmation, co
         except ToolError:
             observation = 'the original target could not be verified'
         raise ToolError(f'DELETION_UNCONFIRMED: {observation}; inspect the original target before retrying') from exc
-    return {'name': name, 'deleted': True, **({'preset_id': preset_id} if preset_id else {})}
+    return {'name': name, 'deleted': True}

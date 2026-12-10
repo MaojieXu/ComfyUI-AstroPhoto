@@ -89,8 +89,8 @@ def detach_equipment(session, equipment_id):
     touch_assets(session, touched)
 
 
-def remove_assets(session, record_ids, removed_collection_id=None):
-    if not record_ids and removed_collection_id is None:
+def remove_assets(session, record_ids):
+    if not record_ids:
         return
     # Keep each statement within SQLite's parameter limit.
     batches = [record_ids[index:index + 500] for index in range(0, len(record_ids), 500)]
@@ -103,8 +103,6 @@ def remove_assets(session, record_ids, removed_collection_id=None):
             continue
         removed = {field: None for field in ("source_asset_id", "calibration_source_asset_id")
                    if isinstance(value := attrs.attributes.get(field), str) and value in removed_ids}
-        if removed_collection_id and attrs.attributes.get("source_collection_id") == removed_collection_id:
-            removed["source_collection_id"] = None
         if removed:
             attrs.attributes = {**attrs.attributes, **removed}
             attrs.revision += 1

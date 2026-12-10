@@ -41,17 +41,11 @@ MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的�
 | `equipment_list` | 查询文本、设备类型、排序和分页，返回设备页 | 查询 `GET /equipment`。 |
 | `equipment_get` | `name`，返回设备摘要 | 依名称查询设备。 |
 | `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | `POST /equipment`。创建新条目，重名返回校验错误。 |
-| `equipment_update` | `name`、新名称或修改字段，返回更新摘要 | 名称解析后 `PATCH /equipment/{id}`。省略的字段保留，`notes:null` 清除备注。 |
-| `equipment_preset_list` | 相机名称 | 查询相机预设。 |
-| `equipment_preset_create` | 相机名称及拍摄参数 | 创建预设；已有匹配时返回 `created:false`。 |
-| `equipment_preset_deletion_impact` | 相机名称及预设 ID | 查询删除影响。 |
-| `equipment_preset_delete` | 相机名称及预设 ID | 查询影响并取得用户确认后删除；素材参数保留。 |
 | `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
 | `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |
 | `optical_train_list` | 查询、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
 | `optical_train_get` | `name`，返回组合摘要 | 查找指定名称的现有组合。 |
 | `optical_train_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用 `POST /optical-trains`，允许不完整组合。 |
-| `optical_train_update` | `name`、可选新名称、备注和成员，返回组合摘要 | 解析组合和成员后 `PATCH /optical-trains/{id}`。null 清空单选，空数组清空多选。 |
 | `optical_train_deletion_impact` | 名称 | 查询组合删除影响。 |
 | `optical_train_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除。名称继续被占用，保留历史设备信息。 |
 
@@ -102,17 +96,17 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | `library_get` | 唯一素材 `name`，返回详情，组附校准主帧 | 查询名称、类型详情和适用绑定。 |
 | `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | 解析组后 `GET /catalog/subframe_collection/{id}/files`。 |
 | `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `POST /catalog/source-folder`。只列授权文件名，使用短续读编号翻页。 |
-| `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,status` | 调用 `POST /library/catalog-import`，可指定主帧 Bias 校准状态。复制到受管存储并保留来源文件。非组只接收一个文件。 |
+| `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,status` | 调用 `POST /library/catalog-import`。复制到受管存储并保留来源文件。非组只接收一个文件。 |
 | `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{id}`，`id` 接受操作 UUID 或 `IMP-…` 短任务号。作业已归属某实例时回到该实例查询。 |
 | `library_add_subframes` | `collection_name,source_paths`，返回 `task,status,collection_name` | 解析组后 `POST /catalog/subframe_collection/{id}/files`。保留现有拍摄数据和成员顺序。 |
 | `library_update` | 名称和本次编辑的字段，返回更新摘要 | 解析素材、设备或来源组后 `PATCH /catalog/{resource}/{id}`。受管改名会同步磁盘目录。 |
 | `library_remove` | `name,confirmation?,confirmed?` | 删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |
 | `library_remove_subframe` | `collection_name,file_path?/file_name?,confirmation?,confirmed?` | 指定路径或组内精确唯一文件名；有歧义时需完整路径。删除受管副本并保留外部原件；有关联时须先获得用户明确同意。 |
-| `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及逐字段比较 | 查组并列出相关候选。 |
+| `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及拍摄参数 | 按已登记的设备身份查找可选主帧。 |
 | `library_bind_calibration` | 组名称和 1–100 个主帧名称 | 先预检比较与替换影响，用户确认后提交绑定。 |
 | `library_unbind_calibration` | 组名称和主帧名称 | 先预检并确认后解除绑定；主帧及文件保留。 |
 | `library_batch_calibration` | 1–100 个组名称、主帧名称及绑定或解除操作 | 先逐项预检，用户确认后提交，返回逐项结果。 |
-| `library_find_import_calibration` | 拟导入组的帧类型、设备和拍摄参数 | 在创建素材前查询校准候选，支持分页。 |
+| `library_find_import_calibration` | 拟导入组的帧类型和设备，设备使用相机名称或组合名称 | 在创建素材前按相机或组合查找候选，支持分页。 |
 | `library_deletion_impact` | `name,file_path?/file_name?` | 查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。新协议确认句柄为随机能力凭据，绑定目标、对象和期限，不代表调用者身份。Tool 结果不返回原始 `impact_revision`，调用方只提交短确认编号。 |
 
 导入受理后的 `queued` 表示已取得有效任务回执，不表示导入完成。短任务号由持久任务服务解析；任务号不存在返回 `OPERATION_NOT_FOUND`，别名记录损坏、与操作身份不符或对应操作缺失返回 `RECOVERY_REQUIRED`。本地来源索引没有记录时不报未知任务，改由宿主持久状态解析，并在状态请求中携带已核验的存储实例身份；记录属于其他实例时返回 `TASK_ORIGIN_UNAVAILABLE`。状态查询中的计数如已出现，必须是非负整数；逐项错误只返回条目序号和错误码，任务错误只返回错误码。完成状态的计数与错误条目须相互一致，畸形回执返回 `INVALID_RESPONSE`。素材摘要一旦出现，其身份、名称和类型须完整有效；尚未产生摘要时可以省略。

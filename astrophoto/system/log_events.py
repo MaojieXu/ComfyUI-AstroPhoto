@@ -173,7 +173,7 @@ REASONS = frozenset({
     "mcp_host_policy_rejected", "mcp_host_address_missing", "mcp_port_in_use", "mcp_dependency_missing",
     "mcp_code_missing", "mcp_start_failed", "mcp_listener_stopped",
     # node business stages
-    "source_file_not_found", "source_folder_missing", "source_collection_not_registered",
+    "source_file_not_found", "source_folder_missing",
     "source_path_not_folder", "source_path_invalid", "source_open_failed", "source_unreadable",
     "asset_not_found", "no_input_files", "selected_files_missing", "selection_empty",
     "selection_invalid", "selection_duplicate", "source_changed", "insufficient_disk_space",
@@ -245,8 +245,8 @@ def safe_equipment_value(key: str, value: object) -> bool:
             and _SECRET_LABEL.search(value) is None)
 BUSINESS_LOG_FIELDS = frozenset({
     "name", "notes", "parent_id", "frame_type", "calibration_state", "master_type", "role",
-    "bias_calibration_state", "camera_id", "equipment_train_id", "optical_train_id", "filter_id",
-    "source_collection_id", "source_asset_id", "exposure", "exposure_seconds", "iso", "gain",
+    "camera_id", "equipment_train_id", "optical_train_id", "filter_id",
+    "source_asset_id", "exposure", "exposure_seconds", "iso", "gain",
     "offset", "binning", "readout_mode", "temperature", "temperature_c", "usage", "filter",
     "focal_length", "focal_length_mm", "aperture_mm", "object_name", "equipment_snapshot",
     "filter_state", "filter_snapshot", "camera_snapshot", "binning_confirmed", "type",

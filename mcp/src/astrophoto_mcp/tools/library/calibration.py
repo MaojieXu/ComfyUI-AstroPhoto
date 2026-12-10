@@ -16,7 +16,7 @@ def register_library_calibration_tools(server: FastMCP, client):
     async def library_find_calibration(collection_name: Name, master_type: CalibrationType | None | MISSING = UNSET,
                                        query: str | MISSING = UNSET, sort_by: DatedSort | MISSING = UNSET, limit: Limit | MISSING = UNSET,
                                        continue_with: str | None = None, *, ctx: Context) -> dict:
-        """Find calibration masters and report recorded differences and unknown values without excluding them.
+        """Find calibration masters from the same recorded camera or equipment group.
 
         Args:
             collection_name: Unique subframe collection name.
@@ -37,7 +37,7 @@ def register_library_calibration_tools(server: FastMCP, client):
                                               selected_master_names: Annotated[list[Name], Field(max_length=100)] | MISSING = UNSET,
                                               limit: Limit | MISSING = UNSET, continue_with: str | None = None,
                                               *, ctx: Context) -> dict:
-        """Find calibration candidates for a collection before importing it, without creating an asset."""
+        """Find calibration candidates by frame purpose and recorded camera or equipment group before import."""
         return await calibration.find_import_calibration(client, ctx, frame_type=frame_type, equipment=equipment,
                                                          capture=capture, selected_master_names=selected_master_names,
                                                          limit=limit, continue_with=continue_with)

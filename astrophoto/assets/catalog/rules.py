@@ -68,6 +68,17 @@ def binding_types(frame_type):
             "dark": {"bias"}, "dark_flat": {"bias"}}.get(frame_type, set())
 
 
+def calibration_candidate(fields, master):
+    """Match a candidate using the devices recorded at capture time."""
+    if master.type not in binding_types(fields["frame_type"]):
+        return False
+    if master.type == "flat":
+        group = (fields["equipment_snapshot"] or {}).get("id")
+        return group is not None and group == (master.equipment_snapshot or {}).get("id")
+    camera = (fields.get("camera_snapshot") or {}).get("id") or (fields["equipment_snapshot"] or {}).get("camera_id")
+    return camera is not None and camera == (master.camera_snapshot or {}).get("id")
+
+
 def snapshot_members(snapshot):
     if snapshot is None:
         return None
@@ -94,7 +105,8 @@ def comparison(fields, master):
         raise StorageError("RECOVERY_REQUIRED", "Historical camera snapshot is invalid")
     else:
         master_camera = camera_snapshot["id"]
-    values = {"camera_id": (snapshot["camera_id"] if snapshot is not None else None, master_camera)}
+    camera = (fields.get("camera_snapshot") or {}).get("id") or (snapshot or {}).get("camera_id")
+    values = {"camera_id": (camera, master_camera)}
     for key in ("iso", "gain", "offset", "binning", "readout_mode"):
         values[key] = (fields[key], getattr(master, key))
     # ISO and gain describe different capture modes. Skip the unused parameter

@@ -4,41 +4,40 @@ import { useI18n } from 'vue-i18n';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
 import Button from '@comfyorg/design-system/button/Button';
-import { ApiError, getJson, isRecord, requestJson } from '../../api/client';
+import { ApiError, isRecord, requestJson } from '../../api/client';
 import { fetchEquipmentList, fetchOpticalTrains, fetchTrain, type Device, type Train } from '../equipment/api';
 import { useResource } from '../../shared/useResource';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { calibrationTypes } from './calibrationTypes';
+import { calibrationOption, type CalibrationMaster } from './calibrationOption';
 import CaptureFields from './CaptureFields.vue';
 import LibraryError from './LibraryError.vue';
-import CameraPresetSelect from './CameraPresetSelect.vue';
 import { listProjects } from './projects/api';
 import {
-    captureKeys, catalogFromForm, frameTypes, numericKeys, type ImportForm,
+    catalogFromForm, frameTypes, type ImportForm,
 } from './importForm';
 import './assets.css';
 
 const props = defineProps<{ form: ImportForm; disabled?: boolean; nameError?: boolean }>();
 const loadError = shallowRef<unknown>();
 const { t } = useI18n();
-const nameId = useId(), projectId = useId(), frameTypeId = useId(), masterTypeId = useId(), biasCalibrationId = useId();
-const sourceId = useId(), cameraId = useId(), stateId = useId(), trainSelectId = useId(), filterSelectId = useId(), masterSelectId = useId();
+const nameId = useId(), projectId = useId(), frameTypeId = useId(), masterTypeId = useId();
+const cameraId = useId(), stateId = useId(), trainSelectId = useId(), filterSelectId = useId(), masterSelectId = useId();
 
 const form = computed(() => props.form);
 const grouped = computed(() => form.value.kind === 'subframe_collection');
-const capture = computed(() => grouped.value || form.value.kind === 'master_frame' || form.value.kind === 'image_result');
+const capture = computed(() => grouped.value || form.value.kind === 'master_frame');
+const purpose = computed(() => grouped.value ? form.value.frameType : form.value.masterType);
+const requiresTrain = computed(() => ['light', 'flat'].includes(purpose.value));
+const requiresCamera = computed(() => capture.value && !requiresTrain.value && purpose.value !== 'unknown');
 
-type Master = { id: string; name: string; master_type: string; status: 'match' | 'difference' | 'unknown';
-  comparison: Record<string, { status: 'match' | 'difference' | 'unknown'; actual: unknown; expected: unknown }>; warnings?: string[] };
+type Master = CalibrationMaster;
 
 const candidateRequest = computed(() => {
   const body: Record<string, unknown> = { frame_type: form.value.frameType, equipment_train_id: form.value.trainId || null,
     filter_state: ['unknown', 'none'].includes(form.value.filter) ? form.value.filter : 'selected',
     filter_id: ['unknown', 'none'].includes(form.value.filter) ? null : form.value.filter, selected_master_ids: form.value.masterIds };
-  for (const key of captureKeys) {
-    const value = form.value.parameters[key];
-    if (value != null && String(value).trim() !== '') body[key] = numericKeys.includes(key) ? Number(value) : String(value).trim();
-  }
+  if (!form.value.trainId && form.value.cameraId) body.camera_id = form.value.cameraId;
   return body;
 });
 const { resource: masters, refresh: refreshMasters } = useResource(computed(() => {
@@ -51,9 +50,7 @@ const { resource: masters, refresh: refreshMasters } = useResource(computed(() =
       const value = await requestJson('/astrophoto/v1/catalog/calibration-candidates?' + new URLSearchParams({ limit: '100', ...(after ? { after } : {}) }), 'POST', body, signal);
       if (!isRecord(value) || !Array.isArray(value.items) || !(value.next === null || typeof value.next === 'string') ||
         !value.items.every(item => isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string' &&
-          typeof item.master_type === 'string' && ['match', 'difference', 'unknown'].includes(String(item.status)) &&
-          isRecord(item.comparison) && Object.values(item.comparison).every(field => isRecord(field) &&
-            ['match', 'difference', 'unknown'].includes(String(field.status)) && 'actual' in field && 'expected' in field))) throw new ApiError('schema');
+          typeof item.master_type === 'string')) throw new ApiError('schema');
       for (const item of value.items as Master[]) {
         if (ids.has(item.id)) throw new ApiError('schema');
         ids.add(item.id); rows.push(item);
@@ -67,12 +64,14 @@ const { resource: masters, refresh: refreshMasters } = useResource(computed(() =
 }));
 const lastCandidates = shallowRef<Master[]>([]);
 const calibrationPending = computed(() => form.value.masterIds.length > 0 && masters.value.state !== 'ready');
+const ownershipMissing = computed(() => capture.value && (purpose.value === 'unknown' ||
+  (requiresTrain.value ? !form.value.trainId : !form.value.cameraId)));
 const calibrationRows = computed(() => calibrationTypes(form.value.frameType).map(type => {
   const candidates = lastCandidates.value.filter(master => master.master_type === type);
   return {
     type,
     selected: candidates.find(master => form.value.masterIds.includes(master.id)),
-    options: [{ value: '', label: t('assetLibrary.selectCalibration') }, ...candidates.map(master => ({ value: master.id, label: master.name }))],
+    options: [{ value: '', label: t('assetLibrary.selectCalibration') }, ...candidates.map(master => calibrationOption(master, t))],
   };
 }));
 watch(masters, result => {
@@ -109,17 +108,6 @@ const { resource: cameras } = useResource(async signal => {
   } while (after);
   return rows;
 });
-const { resource: calibrationSources } = useResource(async signal => {
-  const rows: { id: string; name: string; frame_type: string }[] = [];
-  let after = '';
-  do {
-    const page = await getJson('/astrophoto/v1/catalog/subframe_collection?after=' + after, signal) as
-      { items: typeof rows; next: string | null };
-    rows.push(...page.items);
-    after = page.next ?? '';
-  } while (after);
-  return rows;
-});
 const train = shallowRef<Train>();
 watch(() => form.value.trainId, (id, previousId, cleanup) => {
   if (previousId !== undefined) form.value.filter = 'unknown';
@@ -131,26 +119,14 @@ watch(() => form.value.trainId, (id, previousId, cleanup) => {
     if (!controller.signal.aborted) train.value = row;
   }).catch(cause => { if (!controller.signal.aborted) loadError.value = cause; });
 }, { immediate: true, flush: 'sync' });
-watch(() => form.value.frameType, () => { form.value.masterIds = []; lastCandidates.value = []; });
-watch(() => form.value.masterType, () => { form.value.sourceCollection = ''; });
-watch(() => form.value.sourceCollection, (id, _old, cleanup) => {
-  if (!id) return;
-  const controller = new AbortController();
-  cleanup(() => controller.abort());
-  void getJson('/astrophoto/v1/catalog/subframe_collection/' + encodeURIComponent(id) + '?summary=1', controller.signal)
-    .then(raw => {
-      const row = raw as Record<string, unknown>;
-      for (const key of captureKeys) {
-        if (row[key] != null && (form.value.parameters[key] == null || form.value.parameters[key] === '' || key === 'binning' && form.value.parameters[key] === '1')) form.value.parameters[key] = row[key] as string | number;
-      }
-      if (!form.value.trainId && row.equipment_train_id && trains.value.state === 'ready' && trains.value.data.some(item => item.id === row.equipment_train_id)) {
-        form.value.trainId = String(row.equipment_train_id);
-        form.value.filter = row.filter_state === 'selected' ? String(row.filter_id) : String(row.filter_state || 'unknown');
-      }
-    }).catch(cause => { if (!controller.signal.aborted) loadError.value = cause; });
+watch(purpose, () => {
+  form.value.masterIds = [];
+  lastCandidates.value = [];
+  form.value.trainId = '';
+  form.value.cameraId = '';
 });
-
-defineExpose({ catalog: () => catalogFromForm(props.form), pending: calibrationPending, empty: computed(() => !props.form.name.trim()) });
+defineExpose({ catalog: () => catalogFromForm(props.form), pending: computed(() => calibrationPending.value || ownershipMissing.value),
+  empty: computed(() => !props.form.name.trim()) });
 </script>
 
 <template>
@@ -166,12 +142,6 @@ defineExpose({ catalog: () => catalogFromForm(props.form), pending: calibrationP
           <small v-if="nameError" id="ap-import-name-error" class="ap-asset-field-error">{{ t('errors.ASSET_NAME_CONFLICT') }}</small>
         </div>
       </div>
-      <LibraryError v-if="projects.state === 'error'" :error="projects.error" />
-      <label v-if="projects.state === 'ready'" :for="projectId">{{ t('assetLibrary.importProject') }}
-        <ComfySingleSelect :id="projectId" :label="t('assetLibrary.importProject')" :value="form.projectId" :disabled="disabled"
-          :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...projects.data.map(item => ({ value: item.id, label: item.name }))]"
-          @change="form.projectId = $event" />
-      </label>
       <label v-if="grouped" :for="frameTypeId">{{ t('assetLibrary.catalogFields.frame_type') }}
         <ComfySingleSelect :id="frameTypeId" :label="t('assetLibrary.catalogFields.frame_type')" :value="form.frameType" :disabled="disabled"
           :options="frameTypes.map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="form.frameType = $event" />
@@ -181,19 +151,7 @@ defineExpose({ catalog: () => catalogFromForm(props.form), pending: calibrationP
           :options="['unknown', 'light', 'dark', 'bias', 'dark_flat', 'flat'].map(value => ({ value, label: value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value) }))"
           @change="form.masterType = $event" />
       </label>
-      <label v-if="form.kind === 'master_frame' && ['dark', 'flat', 'dark_flat', 'bias'].includes(form.masterType)" :for="biasCalibrationId">
-        {{ t('assetLibrary.biasCalibrationState') }}
-        <ComfySingleSelect :id="biasCalibrationId" :label="t('assetLibrary.biasCalibrationState')" :value="form.biasCalibrationState" :disabled="disabled"
-          :options="['unknown', 'uncalibrated', 'calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))"
-          @change="form.biasCalibrationState = $event" />
-      </label>
-      <label v-if="form.kind === 'master_frame' && calibrationSources.state === 'ready'" :for="sourceId">
-        {{ t('assetLibrary.calibrationSource') }}
-        <ComfySingleSelect :id="sourceId" :label="t('assetLibrary.calibrationSource')" :value="form.sourceCollection" :disabled="disabled"
-          :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...calibrationSources.data.filter(item => form.masterType === 'unknown' || item.frame_type === form.masterType).map(row => ({ value: row.id, label: row.name }))]"
-          @change="form.sourceCollection = $event" />
-      </label>
-      <label v-if="(form.kind === 'master_frame' || form.kind === 'image_result') && !form.trainId && cameras.state === 'ready'" :for="cameraId">
+      <label v-if="grouped && requiresCamera && !form.trainId && cameras.state === 'ready'" :for="cameraId">
         {{ t('assetLibrary.catalogFields.camera_id') }}
         <ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="form.cameraId" :disabled="disabled"
           :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...cameras.data.map(row => ({ value: row.id, label: row.name }))]"
@@ -205,11 +163,20 @@ defineExpose({ catalog: () => catalogFromForm(props.form), pending: calibrationP
           @change="form.calibrationState = $event" />
       </label>
     </section>
-    <section class="ap-asset-section ap-asset-fields">
+    <section v-if="form.kind === 'master_frame' && requiresCamera" class="ap-asset-section ap-asset-fields">
+      <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
+      <label v-if="requiresCamera && !form.trainId && cameras.state === 'ready'" :for="cameraId">
+        {{ t('assetLibrary.catalogFields.camera_id') }}
+        <ComfySingleSelect :id="cameraId" :label="t('assetLibrary.catalogFields.camera_id')" :value="form.cameraId" :disabled="disabled"
+          :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...cameras.data.map(row => ({ value: row.id, label: row.name }))]"
+          @change="form.cameraId = $event" />
+      </label>
+    </section>
+    <section v-if="capture && requiresTrain" class="ap-asset-section ap-asset-fields">
       <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
       <label :for="trainSelectId">{{ t('assetLibrary.catalogFields.equipment_train_id') }}
         <ComfySingleSelect :id="trainSelectId" :label="t('assetLibrary.catalogFields.equipment_train_id')" :value="form.trainId" :disabled="disabled"
-          :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...(trains.state === 'ready' ? trains.data : []).map(item => ({ value: item.id, label: item.name }))]"
+          :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...(trains.state === 'ready' ? trains.data.filter(item => item.camera_id) : []).map(item => ({ value: item.id, label: item.name }))]"
           @change="form.trainId = $event" />
       </label>
       <dl v-if="train" class="ap-import-equipment">
@@ -224,10 +191,8 @@ defineExpose({ catalog: () => catalogFromForm(props.form), pending: calibrationP
           @change="form.filter = $event" />
       </label>
     </section>
-    <CaptureFields v-if="capture" v-model="form.parameters" @binning-confirmed="form.binningConfirmed = true">
-      <CameraPresetSelect :camera-id="form.trainId ? (train?.camera_id || null) : (form.cameraId || null)" :values="form.parameters"
-        @binning-confirmed="form.binningConfirmed = true" />
-    </CaptureFields>
+    <CaptureFields v-if="capture" v-model="form.parameters" @binning-confirmed="form.binningConfirmed = true" />
+    <small v-if="ownershipMissing" class="ap-catalog-meta">{{ t('assetLibrary.importOwnershipRequired') }}</small>
     <section v-if="grouped && calibrationRows.length" class="ap-asset-section ap-asset-fields">
       <h3>{{ t('assetLibrary.calibration') }}</h3>
       <template v-if="masters.state === 'error'">
@@ -245,19 +210,21 @@ defineExpose({ catalog: () => catalogFromForm(props.form), pending: calibrationP
             :disabled="disabled || masters.state !== 'ready' || row.options.length === 1"
             @change="selectMaster(row.type, $event)" />
           <small v-if="masters.state === 'ready' && row.options.length === 1" class="ap-catalog-meta">{{ t('assetLibrary.noMatchingMasters') }}</small>
-          <template v-if="row.selected && masters.state === 'ready'">
-            <span class="ap-catalog-meta">{{ t('assetLibrary.comparison.' + row.selected.status) }}</span>
-            <template v-for="(field, key) in row.selected.comparison" :key="key">
-              <small v-if="field.status !== 'match'" class="ap-catalog-meta">{{ t('assetLibrary.catalogFields.' + key, key) }}: {{ t('assetLibrary.comparison.' + field.status) }} ({{ field.actual ?? t('assetLibrary.values.unknown') }} / {{ field.expected ?? t('assetLibrary.values.unknown') }})</small>
-            </template>
-            <small v-for="warning in row.selected.warnings || []" :key="warning">{{ t('assetLibrary.calibrationWarnings.' + warning) }}</small>
-          </template>
         </div>
       </div>
     </section>
     <LibraryError v-if="loadError" :error="loadError" />
     <section class="ap-asset-section ap-asset-fields">
       <label>{{ t('assetLibrary.fields.notes') }}<Textarea v-model="form.notes" maxlength="4000" :rows="2" :disabled="disabled" /></label>
+    </section>
+    <section class="ap-asset-section ap-asset-fields">
+      <h3>{{ t('assetLibrary.importProjectSection') }}</h3>
+      <LibraryError v-if="projects.state === 'error'" :error="projects.error" />
+      <label v-if="projects.state === 'ready'" :for="projectId">{{ t('assetLibrary.importProject') }}
+        <ComfySingleSelect :id="projectId" :label="t('assetLibrary.importProject')" :value="form.projectId" :disabled="disabled"
+          :options="[{ value: '', label: t('assetLibrary.values.unspecified') }, ...projects.data.map(item => ({ value: item.id, label: item.name }))]"
+          @change="form.projectId = $event" />
+      </label>
     </section>
   </div>
 </template>

@@ -2,10 +2,7 @@
 
 from pathlib import Path
 
-from sqlalchemy import update
-
 from ...core.errors import StorageError
-from ...database.catalog_models import CalibrationMaster, ImageResult
 from ..catalog import writes as catalog_writes
 from ..projects import writes as project_writes
 from . import writes as library_writes
@@ -15,10 +12,7 @@ from .managed_queries import conflicting_directory_claim
 
 def remove_collection(session, collection, removed_files):
     project_writes.unlink_resources(session, ("subframe_collection",), (collection.id,))
-    for model in (CalibrationMaster, ImageResult):
-        session.execute(update(model).where(model.source_collection_id == collection.id)
-                        .values(source_collection_id=None))
-    library_writes.remove_assets(session, removed_files, removed_collection_id=collection.id)
+    library_writes.remove_assets(session, removed_files)
     catalog_writes.forget_dates(session, [collection.id])
     session.delete(collection)
 

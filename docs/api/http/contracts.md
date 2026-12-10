@@ -43,7 +43,7 @@
 
 ## 诊断
 
-**已实现。** 路由声明为 `instance_scope="runtime"` 的 typed action：不读取业务库、不执行 `check_instance`、不获取业务租约，因此业务库未开时仍可读取已打开的诊断库。查询与详情允许同源浏览器和通过私有别名校验的内置 MCP（`X-AstroPhoto-Agent: 1` 与匹配的 `X-AstroPhoto-Runtime-ID`，且没有浏览器来源头）；上报、通知与 ZIP 只允许本机同源浏览器。请求正文上限：搜索/详情/导出 8 KiB，上报与通知 4 KiB。诊断不可用时返回 `503 DIAGNOSTICS_UNAVAILABLE`，`error.details` 附 `stage` 和原因码。 [授权与分发](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
+**已实现。** 路由声明为 `instance_scope="runtime"` 的 typed action：不读取业务库、不执行 `check_instance`、不获取业务租约，因此业务库未开时仍可读取已打开的诊断库。查询与详情允许同源浏览器和通过私有别名校验的内置 MCP（`X-AstroPhoto-Agent: 1` 与匹配的 `X-AstroPhoto-Runtime-ID`，且没有浏览器来源头）；上报、通知与 ZIP 只允许本机同源浏览器。请求正文上限：搜索/详情/导出 8 KiB，上报与通知 4 KiB。诊断不可用时返回 `503 DIAGNOSTICS_UNAVAILABLE`，`error.details` 附 `stage` 和原因码。 [授权与分发](../../../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
 
 | 方法和路由 | 请求与结果 |
 | --- | --- |
@@ -63,17 +63,11 @@
 | --- | --- |
 | `GET /equipment` | 分页读取，默认列出活跃设备。 |
 | `GET /equipment/{id}` | 返回设备详情或 `EQUIPMENT_NOT_FOUND`。 |
-| `GET /equipment/{id}/presets` | 列出相机拍摄预设。 |
-| `POST /equipment/{id}/presets` | 创建或返回匹配预设，`created` 表示是否新增。 |
-| `GET /equipment/{id}/presets/{preset_id}/deletion-impact` | 查询删除预设的影响及确认令牌。 |
-| `DELETE /equipment/{id}/presets/{preset_id}` | 携带确认令牌删除预设，不改变素材参数。 |
 | `POST /equipment` | 创建设备并返回详情。同库重名返回字段校验错误。 |
-| `PATCH /equipment/{id}` | 至少提交一项可修改字段，未提交字段保留，显式 `notes: null` 清空备注。 |
 | `DELETE /equipment/{id}` | 提交影响令牌，解除现行关联并保留素材快照。重复删除返回不存在。 |
 | `GET /optical-trains` | 分页读取未删除的组合。 |
 | `GET /optical-trains/{id}` | 返回未删除的组合详情。已有素材通过快照读取历史信息。 |
 | `POST /optical-trains` | 返回新组合详情。允许不完整组合，校验成员类型及名称唯一性。 |
-| `PATCH /optical-trains/{id}` | 返回更新后的组合。已删除的组合返回 `TRAIN_NOT_FOUND`。 |
 | `DELETE /optical-trains/{id}` | 提交影响令牌，从新绑定选择中移除。继续占用名称，保留已有素材快照。 |
 
 有排序时使用返回的原始游标。字段校验错误的 `error.details.fields` 给出字段及原因。服务端以当前记录版本执行原子写入。[设备规则](../../modules/equipment.md) · [设备 HTTP 测试](../../../tests/integration/test_equipment_api.py)
@@ -84,7 +78,6 @@
 
 子帧组导入接收帧类型、校准状态和拍摄参数，其他素材类型每次导入一个文件。`kind=image_result` 默认登记图像结果，选用 `asset_type=master_frame` 时按 `master_type` 登记主帧用途。校准用途关联当前主帧记录。[分类素材实现](../../../astrophoto/assets/catalog/)
 
-主帧 `source_collection_id` 省略或为 `null` 表示无来源；提供非 null 值时必须是规范 UUID。编辑时 `null` 清除来源，空字符串及其他无效类型不会被当作清除。
 
 Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。服务端使用它登记操作及短任务号，随后才提交后台调度；同一 UUID 与相同输入对应同一作业。回包中断时可按 UUID 到原宿主查询。调度被拒时返回 `503 IMPORT_SCHEDULING_FAILED`，`error.details` 包含已登记的 `operation_id` 和 `task`；服务尽力把该错误写入任务状态，若状态写入也失败仍返回任务标识并记录日志。宿主下次启动时核对未结束的导入，核对成功的未调度任务转为 `cancelled / IMPORT_SESSION_ENDED`；核对失败报告 `RECOVERY_REQUIRED`。MCP 本地的任务来源登记失败时，可明确指定原宿主查询。
 
@@ -124,10 +117,8 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /catalog/calibration-bindings/named` | 按名称预检或确认绑定，返回比较结果。 |
 | `POST /catalog/calibration-bindings/batch` | 逐组预检或确认绑定或解除，返回逐项结果。 |
 | `POST /equipment/resolve` | 按名称查询设备。 |
-| `POST /equipment/by-name/update` | 按名称更新设备。 |
 | `GET /equipment/{id}/deletion-impact` | 查询设备删除影响和确认令牌。 |
 | `POST /optical-trains/resolve` | 按名称查询设备组合。 |
-| `POST /optical-trains/by-name/update` | 按名称更新组合。 |
 | `GET /optical-trains/{id}/deletion-impact` | 查询组合删除影响和确认令牌。 |
 | `POST /library/named/subframes` | 按组名称查询子帧。 |
 | `POST /library/named/append` | 按组名称追加子帧。 |
@@ -138,7 +129,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 `POST /library/resolve` 按名称解析素材及可选组内文件。`POST /catalog/calibration-bindings/batch` 对一组子帧组预检或提交单个主帧的绑定或解除；提交使用各组预检令牌，逐项报告结果。
 
-`POST /catalog/calibration-candidates` 使用拟导入组的参数查询候选，不创建素材。
+`POST /catalog/calibration-candidates` 使用拟导入组的用途和归属查询候选。可以用 `camera` 指定相机名称，或用 `equipment_group` 指定设备组合名称。亮场查找平场时按组合匹配，其余校准候选按相机匹配。
 
 目录资源、项目和节点写入支持可选 `revision`。提供时必须等于当前版本，否则返回 `REVISION_CONFLICT`。项目和节点删除提交影响令牌，并在事务中重新核对。
 

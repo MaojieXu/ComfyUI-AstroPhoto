@@ -67,8 +67,8 @@
 | --- | --- | --- |
 | 现有界面按视觉基线整改（字体、字号、间距、圆角） | 控件、页头、间距、圆角已统一；残留项由 `check:design` 基线跟踪 | [已完成的整改 Feature](../../.agents/features/completed/feature/2026-12-08_前端界面按宿主基线整改/log.md)、[现状差距](frontend-design.md#与宿主基线的现状差距) |
 | 真实宿主界面预览：主题、窄侧栏、中英文、键盘与可到达状态 | 未验收，由用户预览 | 按 [comfy-frontend](../../.agents/skills/comfy-frontend/SKILL.md) 与[用户可见前端改动流程](../../AGENTS.md#用户可见前端改动) |
-| 按编号查节点与任务、移除设置页导出和通用错误兜底 | 业务实现完成；真实界面预览未验收 | [统一诊断实施报告](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/report-01-implementation.md) |
-| 设备表单与非子帧多文件导入交互 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_素材导入与设备表单/log.md) |
+| 按编号查节点与任务、移除设置页导出和通用错误兜底 | 业务实现完成；真实界面预览未验收 | [统一诊断实施报告](../../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/report-01-implementation.md) |
+| 设备表单与非子帧多文件导入交互 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/completed/research/2026-12-09_前后端总体验收/sources/2026-12-06_素材导入与设备表单/log.md) |
 
 ## 代码与测试入口
 

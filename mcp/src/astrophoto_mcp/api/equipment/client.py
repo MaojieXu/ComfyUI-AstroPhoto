@@ -6,10 +6,9 @@ from pydantic import ValidationError
 from ...protocol.naming import key
 from ..errors import HostResponseError
 from ..http import PREFIX, PublicHTTP
-from .models import (EquipmentDetail, EquipmentRecord, EquipmentUpdateResult, Impact, Page, Preset,
-                     PresetResult, Records, TrainRecord, TrainUpdateResult)
+from .models import EquipmentDetail, EquipmentRecord, Impact, Page, Records, TrainRecord
 
-IMPACT_TARGETS = {"equipment_impact": EquipmentDetail, "train_impact": TrainRecord, "preset_impact": Preset}
+IMPACT_TARGETS = {"equipment_impact": EquipmentDetail, "train_impact": TrainRecord}
 
 
 class EquipmentAPI(PublicHTTP):
@@ -49,15 +48,7 @@ class EquipmentAPI(PublicHTTP):
                 raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected deletion response")
             return {"id": path.rsplit("/", 1)[-1], "deleted": True}
         result = self.json_object(response)
-        if kind == "presets":
-            model = Records[Preset]
-        elif kind == "preset_result":
-            model = PresetResult
-        elif kind == "equipment_update":
-            model = EquipmentUpdateResult
-        elif kind == "train_update":
-            model = TrainUpdateResult
-        elif kind in IMPACT_TARGETS:
+        if kind in IMPACT_TARGETS:
             model = Impact[IMPACT_TARGETS[kind]]
         else:
             item_type = (EquipmentRecord if collection else EquipmentDetail) if kind == "equipment" else TrainRecord
@@ -67,19 +58,8 @@ class EquipmentAPI(PublicHTTP):
             if kind in IMPACT_TARGETS:
                 parts = path.split("/")
                 target_id = parts[-2]
-                if validated.target.id != target_id or (kind == "preset_impact" and validated.target.camera_id != parts[1]):
+                if validated.target.id != target_id:
                     raise ValueError("impact target does not match request")
-            if kind in ("equipment_update", "train_update"):
-                if (validated.before.id != validated.after.id or key(validated.before.name) != key(body["name"])
-                        or len(validated.changed) != len(set(validated.changed))
-                        or len(validated.cleared) != len(set(validated.cleared))
-                        or not set(validated.cleared) <= set(validated.changed)):
-                    raise ValueError("invalid updated resource receipt")
-            if kind in ("presets", "preset_result"):
-                camera_id = path.split("/")[1]
-                presets = validated.items if kind == "presets" else [validated.preset]
-                if any(preset.camera_id != camera_id for preset in presets):
-                    raise ValueError("preset camera does not match request")
         except (ValidationError, ValueError):
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected equipment DTO") from None
         return result

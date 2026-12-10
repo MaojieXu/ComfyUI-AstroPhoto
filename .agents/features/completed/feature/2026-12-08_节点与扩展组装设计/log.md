@@ -14,7 +14,7 @@
 - R6（已确认）：空闲时，清除 CLI 配置并自动关闭 Siril。有 Siril 任务正在运行时，仅提示任务结束后重试，沿用现有提示方式。
 
 ## 方案与决策
-- 与[公共节点系统设计](../../../active/research/2026-12-07_公共节点系统设计/log.md)的 R4 衔接。该记录集中讨论 Node 自身的声明，本 Feature 细化跨层组装。既有 Siril 节点声明迁移见[节点接口单轨迁移](../../../paused/refactor/2026-12-06_节点接口单轨迁移/log.md)。
+- 与[公共节点系统设计](../../research/2026-12-07_公共节点系统设计/log.md)的 R4 衔接。该记录集中讨论 Node 自身的声明，本 Feature 细化跨层组装。既有 Siril 节点声明迁移见[节点接口单轨迁移](../../refactor/2026-12-06_节点接口单轨迁移/log.md)。
 - 当前源码中，根 `comfy_entrypoint()` 返回一个 `AstroPhotoExtension(SirilBundle())`，`get_node_list()` 聚合通用节点和一个可选处理 Bundle 的节点，前端入口独立传入 `[sirilBundle]`。现有边界见[项目架构](../../../../../docs/architecture.md)。
 - 显式声明、集中装配：Node → 按能力分组并排序的节点集合 → Siril Extension → 项目 Extensions 集合 → ComfyUI V3 加载入口。宿主注册负责让已有工作流识别节点，Extension 的启停负责使用许可与 AstroPhoto 节点目录的可见性。
 - 连接配置和运行生命周期有独立入口。CLI 路径在首次启用前即可验证并保存，扩展专属目录由首次启用触发初始化。目录使用稳定标识 `siril`。

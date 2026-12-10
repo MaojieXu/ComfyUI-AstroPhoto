@@ -1,13 +1,11 @@
-"""Equipment and camera preset tools."""
+"""Equipment tools."""
 
 from fastmcp import Context, FastMCP
 from pydantic import MISSING
 
-from ..api.contracts import CanonicalID
-from ..operations.equipment import deletion, presets, records
+from ..operations.equipment import deletion, records
 from ..protocol.annotations import DELETE_NON_IDEMPOTENT, READ, UNSET, WRITE
 from .schemas.equipment import Kind, Name, Notes, Ordering, ProductName, Query, TechnicalFields
-from .schemas.library import CaptureParameters
 from .schemas.shared import Limit
 
 
@@ -27,31 +25,9 @@ def register_equipment(server: FastMCP, client):
         return await records.get_equipment(client, name=name)
 
     @server.tool(annotations=READ)
-    async def equipment_preset_list(camera: Name) -> dict:
-        """List saved capture presets for the named camera."""
-        return await presets.list_presets(client, camera=camera)
-
-    @server.tool(annotations=READ)
     async def equipment_deletion_impact(name: Name, *, ctx: Context) -> dict:
         """Inspect device deletion effects; obtain explicit user approval before using its confirmation."""
         return await deletion.deletion_impact(ctx, client, kind='equipment', name=name)
-
-    @server.tool(annotations=READ)
-    async def equipment_preset_deletion_impact(camera: Name, preset_id: CanonicalID, *, ctx: Context) -> dict:
-        """Inspect preset deletion effects before requesting user approval."""
-        return await deletion.deletion_impact(ctx, client, kind='preset', name=camera, preset_id=preset_id)
-
-    @server.tool(annotations=WRITE)
-    async def equipment_preset_create(camera: Name, parameters: CaptureParameters) -> dict:
-        """Save capture parameters for a camera; created=false means the backend found a matching preset."""
-        return await presets.create_preset(client, camera=camera, parameters=parameters)
-
-    @server.tool(annotations=DELETE_NON_IDEMPOTENT)
-    async def equipment_preset_delete(camera: Name, preset_id: CanonicalID, confirmation: str | None = None,
-                                      confirmed: bool = False, *, ctx: Context) -> dict:
-        """Delete a preset after inspecting its impact and obtaining explicit user approval."""
-        return await deletion.delete_confirmed(ctx, client, kind='preset', name=camera, confirmation=confirmation,
-                                               confirmed=confirmed, preset_id=preset_id)
 
     @server.tool(annotations=WRITE)
     async def equipment_create(equipment_type: Kind, name: Name, product_name: ProductName, notes: Notes = None,
@@ -63,19 +39,6 @@ def register_equipment(server: FastMCP, client):
         return await records.create_equipment(client, equipment_type=equipment_type, name=name,
                                               product_name=product_name, notes=notes,
                                               technical_fields=technical_fields)
-
-    @server.tool(annotations=WRITE)
-    async def equipment_update(name: Name, new_name: Name | MISSING = UNSET, product_name: ProductName | MISSING = UNSET,
-                               notes: Notes | MISSING = UNSET, technical_fields: TechnicalFields | MISSING = UNSET) -> dict:
-        """Update an equipment instance by its exact current name.
-
-        new_name is its new instance name, not the product model. Omit fields to keep them;
-        pass null for notes only when the user explicitly asks to clear notes.
-        Returns changed and cleared visible fields.
-        """
-        return await records.update_equipment(client, name=name, new_name=new_name, product_name=product_name,
-                                              notes=notes, technical_fields=technical_fields)
-
 
     @server.tool(annotations=DELETE_NON_IDEMPOTENT)
     async def equipment_delete(name: Name, confirmation: str | None = None,

@@ -1,11 +1,9 @@
 """Equipment records: listing, reads, and edits."""
 
-from fastmcp.exceptions import ToolError
 
 from ...api import status
 from ...api.equipment.client import listing, resolve
 from ...api.equipment.views import device_view, page_view
-from ...protocol.annotations import UNSET
 from ...protocol.pagination import load_page, page_arguments, save_page
 
 
@@ -34,18 +32,3 @@ async def create_equipment(client, *, equipment_type, name, product_name, notes,
     return device_view(await client.request('POST', 'equipment', 'equipment', body={
         'equipment_type': equipment_type, 'name': name, 'product_name': product_name, 'notes': notes,
         **(technical_fields.model_dump(exclude_unset=True) if technical_fields else {})}))
-
-
-async def update_equipment(client, *, name, new_name, product_name, notes, technical_fields):
-    target = await status.target_binding(client)
-    changes = {key: value for key, value in [('name', new_name), ('product_name', product_name)]
-               if value is not UNSET}
-    if notes is not UNSET:
-        changes['notes'] = notes
-    if technical_fields is not UNSET:
-        changes.update(technical_fields.model_dump(exclude_unset=True))
-    if not changes:
-        raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
-    result = await client.request('POST', 'equipment/by-name/update', 'equipment_update',
-                                  body={'name': name, 'changes': changes}, expected_instance=target[1])
-    return {**device_view(result['after']), 'changed': result['changed'], 'cleared': result['cleared']}

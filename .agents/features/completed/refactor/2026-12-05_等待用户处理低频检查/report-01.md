@@ -1,7 +1,7 @@
 # 等待用户处理低频检查：交付报告 01
 
 - 日期：2026-12-07
-- 执行依据：[guide_prompt.md](guide_prompt.md)；已读 [log.md](log.md)、项目 AGENTS.md、`feature-lifespan` skill、`docs/architecture.md`、`docs/modules/storage.md`、`docs/modules/frontend.md` 及[存储界面状态与通知的用户预览验收](../../../paused/research/2026-12-05_存储界面状态与通知的用户预览验收/log.md)。
+- 执行依据：[guide_prompt.md](guide_prompt.md)；已读 [log.md](log.md)、项目 AGENTS.md、`feature-lifespan` skill、`docs/architecture.md`、`docs/modules/storage.md`、`docs/modules/frontend.md` 及[存储界面状态与通知的用户预览验收](../../research/2026-12-09_前后端总体验收/sources/2026-12-05_存储界面状态与通知的用户预览验收/log.md)。
 
 ## 范围与结论
 
@@ -71,6 +71,6 @@
 
 ## 后续建议
 
-1. 真实宿主预览与[存储界面状态与通知的用户预览验收](../../../paused/research/2026-12-05_存储界面状态与通知的用户预览验收/log.md)合并执行，重点观察等待态 10 秒节奏、切回页面立即查询、外部恢复后侧栏/设置页/素材页同步与旧通知撤销。
+1. 真实宿主预览与[存储界面状态与通知的用户预览验收](../../research/2026-12-09_前后端总体验收/sources/2026-12-05_存储界面状态与通知的用户预览验收/log.md)合并执行，重点观察等待态 10 秒节奏、切回页面立即查询、外部恢复后侧栏/设置页/素材页同步与旧通知撤销。
 2. 预览若暴露节奏问题，先核对 `visibilityState`、`pagehide`/`pageshow` 与后台 30 秒重试的相对时序，再决定是否调整 `WAITING_USER_MS`。
 3. 本 Feature 保持活动，待用户确认预览后再按 feature-lifespan 归档。

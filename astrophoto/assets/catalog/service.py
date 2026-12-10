@@ -9,12 +9,11 @@ from ...core.errors import FailureEvidence, StorageError
 from ...system.runlog import record_item_failure
 from ...database.catalog_models import CATALOG_MODELS, CalibrationBinding, CalibrationMaster, SubframeCollection
 from ...database.models import StorageIdentity
-from ...equipment.devices import presets
 from .. import change_log
 from ..library.managed_rename import catalog_edit
 from . import planning, queries, selections, writes
 from .rules import (
-    CAPTURE_PROPERTY_NAMES, MASTER_TYPES, OPTICAL_FIELDS, binding_types, data, result_type_from_attributes, revision,
+    CAPTURE_PROPERTY_NAMES, MASTER_TYPES, OPTICAL_FIELDS, binding_types, data, revision,
 )
 
 
@@ -29,7 +28,8 @@ def import_calibration_candidates(runtime, request, query):
         selected = request.pop("selected_master_ids", [])
         if names is not None:
             selected = [queries.master_by_name(session, name).id for name in names]
-        plan = planning.prepare(session, {**request, "kind": "subframe_collection", "name": "candidate"})
+        plan = planning.prepare(session, {**request, "kind": "subframe_collection", "name": "candidate"},
+                                candidate_query=True)
         return queries.calibration_candidates(session, plan["fields"], selected, query)
 
 
@@ -57,81 +57,34 @@ def update_collection_capture(session, group, patch):
     if "frame_type" in patch:
         frame_type = patch["frame_type"]
         if frame_type != group.frame_type:
-            incompatible = []
-            for image, attributes in queries.images_from_collection(session, group.id):
-                asset_type = result_type_from_attributes(attributes)
-                if ((asset_type == "master_frame" or "master_type" in attributes)
-                        and attributes["master_type"] not in ("unknown", frame_type)):
-                    incompatible.append(image)
-            writes.change_frame_type(session, group, frame_type, binding_types(frame_type), incompatible)
+            writes.change_frame_type(session, group, frame_type, binding_types(frame_type))
     writes.change_fields(group, changes)
     if "frame_type" in patch or "calibration_state" in patch:
         writes.sync_member_usage(session, group)
 
 
-def _source_id(session, source_id, purpose):
-    if source_id is not None:
-        source = queries.require(session, SubframeCollection, source_id)
-        if purpose != "unknown" and source.frame_type != purpose:
-            raise StorageError("INVALID_CALIBRATION_MASTER",
-                               diagnostic=FailureEvidence("validate_calibration_source", "state_conflict"))
-    return source_id
-
-
-def _master_fields(session, image, previous, purpose, patch):
-    source_fields = (*CAPTURE_PROPERTY_NAMES, "source_collection_id")
-    config = {"kind": "calibration_master", "name": image.name, "notes": image.notes, "master_type": purpose}
-    config.update({field: previous[field] if previous else getattr(image, field) for field in source_fields})
-    config.update({field: patch[field] for field in (*source_fields, "camera_id", "bias_calibration_state") if field in patch})
-    if previous and "bias_calibration_state" not in config:
-        config["bias_calibration_state"] = previous["bias_calibration_state"]
-    fields = planning.prepare(session, config)["fields"]
-    fields["binning_confirmed"] = (True if "binning" in patch else
-                                   previous["binning_confirmed"] if previous else image.binning_confirmed)
-    if set(patch).intersection(OPTICAL_FIELDS) or not patch.get("source_collection_id"):
-        fields.update({key: getattr(image, key) for key in (*OPTICAL_FIELDS, "equipment_snapshot", "filter_snapshot")})
-        if previous is None and "camera_id" not in patch:
-            if image.equipment_snapshot is None:
-                fields["camera_id"] = queries.current_camera_id(session, image.camera_id)
-                fields["camera_snapshot"] = image.camera_snapshot
-            else:
-                fields["camera_id"], fields["camera_snapshot"] = queries.inherited_camera_binding(session, image.equipment_snapshot)
-    if previous is not None and "camera_id" not in patch:
-        fields.update(camera_id=queries.current_camera_id(session, previous["camera_id"]), camera_snapshot=previous["camera_snapshot"])
+def _master_fields(image, previous, purpose):
+    recorded = previous if previous is not None else data(image)
+    fields = {key: recorded[key] for key in (
+        "name", "notes", *CAPTURE_PROPERTY_NAMES, "binning_confirmed",
+        *OPTICAL_FIELDS, "equipment_snapshot", "filter_snapshot", "camera_id", "camera_snapshot",
+    )}
+    fields["type"] = purpose
     return fields
 
 
-def _change_master_type(session, image, master, purpose, patch):
+def _change_master_type(session, image, master, purpose):
     if queries.image_result_type(session, image.id) != "master_frame":
         raise StorageError("INVALID_REQUEST")
-    _source_id(session, patch.get("source_collection_id", (master or image).source_collection_id), purpose)
     previous = data(master) if master is not None else None
     if master is not None and purpose != master.type:
         writes.remove_master_role(session, image, master)
         master = None
     if purpose in MASTER_TYPES and master is None:
-        fields = _master_fields(session, image, previous, purpose, patch)
+        fields = _master_fields(image, previous, purpose)
         master = writes.add_master_role(session, image, fields)
     writes.record_master_type(session, image.id, purpose)
     return master
-
-
-def _image_capture_changes(session, image, master, patch):
-    changes = _capture_changes(patch)
-    if master is not None:
-        purpose = master.type
-        if "camera_id" in patch:
-            changes["camera_id"], changes["camera_snapshot"] = queries.camera_binding(session, patch["camera_id"])
-    else:
-        metadata = queries.image_metadata(session, image.id)
-        purpose = metadata.get("master_type", "unknown") if metadata else "unknown"
-        if "camera_id" in patch:
-            changes["camera_id"], changes["camera_snapshot"] = queries.camera_binding(session, patch["camera_id"])
-    if "binning" in patch:
-        changes["binning_confirmed"] = True
-    if "source_collection_id" in patch:
-        changes["source_collection_id"] = _source_id(session, patch["source_collection_id"], purpose)
-    return changes
 
 
 def _optical_changes(session, row, patch, calibration_master):
@@ -153,26 +106,38 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
         revision(master or row, patch["revision"], "update_catalog_resource")
     before = data(master or image or row)
     patch = selections.resolve(session, patch)
+    if kind == "subframe_collection" or image is not None and queries.image_result_type(session, image.id) == "master_frame":
+        ownership = master or row
+        for field in ("camera_id", "equipment_train_id"):
+            if field in patch and patch[field] != getattr(ownership, field, None):
+                raise StorageError("INVALID_REQUEST", details={"field": field, "reason": "immutable"},
+                                   diagnostic=FailureEvidence("update_catalog_resource", "state_conflict"))
+            patch.pop(field, None)
+        purpose = patch.get("frame_type") if kind == "subframe_collection" else patch.get("master_type")
+        if purpose == "unknown" or (purpose in {"light", "flat"} and not ownership.equipment_snapshot):
+            raise StorageError("INVALID_REQUEST", details={"field": "frame_type" if kind == "subframe_collection"
+                                                           else "master_type", "reason": "invalid_ownership"},
+                               diagnostic=FailureEvidence("update_catalog_resource", "state_conflict"))
     writes.touch_dates(session, row.id)
     new_name = patch.get("name")
     if new_name is not None:
         writes.reserve_name(session, new_name, row.id)
     if image is not None and patch.get("master_type") is not None:
-        master = _change_master_type(session, image, master, patch["master_type"], patch)
+        master = _change_master_type(session, image, master, patch["master_type"])
     target = master or image or row
     target_kind = "calibration_master" if master is not None else "image_result" if image is not None else kind
     changes = {}
-    capture = {*CAPTURE_PROPERTY_NAMES, "source_collection_id", "camera_id"}
+    capture = {*CAPTURE_PROPERTY_NAMES, "camera_id"}
     if image is not None and capture.intersection(patch):
-        changes.update(_image_capture_changes(session, image, master, patch))
+        changes.update(_capture_changes(patch))
+        if "camera_id" in patch:
+            changes["camera_id"], changes["camera_snapshot"] = queries.camera_binding(session, patch["camera_id"])
+    if image is not None and "binning" in patch:
+        changes["binning_confirmed"] = True
     if kind == "subframe_collection":
         update_collection_capture(session, target, patch)
     if set(patch).intersection(OPTICAL_FIELDS):
         changes.update(_optical_changes(session, target, patch, master is not None))
-    if "bias_calibration_state" in patch:
-        if master is None:
-            raise StorageError("INVALID_REQUEST")
-        changes["bias_calibration_state"] = patch["bias_calibration_state"]
     if "notes" in patch:
         changes["notes"] = patch["notes"]
     if new_name is not None and new_name != target.name:
@@ -183,7 +148,6 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
         if target.camera_id != queries.current_camera_id(session, target.equipment_snapshot.get("camera_id")):
             raise StorageError("INVALID_LIBRARY_REFERENCE",
                                diagnostic=FailureEvidence("update_catalog_resource", "state_conflict"))
-    collect_capture_preset(session, target)
     if master is not None:
         writes.sync_master_image(image, master)
     change_log.stage(session, "asset.change", "update_catalog_resource", action="update", entity_type=target_kind,
@@ -300,18 +264,6 @@ def unbind(runtime, collection_id, master_id):
         return writes.unlink_master(session, collection_id, master_id)
 
 
-def collect_capture_preset(session, row):
-    if not hasattr(row, "binning_confirmed"):
-        return
-    camera_id = getattr(row, "camera_id", None)
-    if not hasattr(row, "camera_id"):
-        snapshot = row.equipment_snapshot
-        camera_id = snapshot.get("camera_id") if snapshot else None
-    camera_id = queries.current_camera_id(session, camera_id)
-    if camera_id is not None:
-        presets.collect(session, camera_id, data(row), automatic=True, binning_confirmed=row.binning_confirmed)
-
-
 def publish(session, asset_id, plan, collection_id=None, index=0):
     """Recheck live equipment at publication and attach the file in the import's transaction."""
     kind = plan["kind"]
@@ -319,28 +271,19 @@ def publish(session, asset_id, plan, collection_id=None, index=0):
     row = queries.find_resource(session, kind, key)
     if row is None:
         fields = plan["fields"]
-        if kind in {"calibration_master", "image_result"}:
-            fields = {**fields, "camera_id": queries.current_camera_id(session, fields.get("camera_id"))}
+        if camera_id := fields.get("camera_id"):
+            if queries.current_camera_id(session, camera_id) is None:
+                raise StorageError("INVALID_LIBRARY_REFERENCE",
+                                   diagnostic=FailureEvidence("publish_import_ownership", "lookup_missing"))
+        if train_id := fields.get("equipment_train_id"):
+            train = queries.require(session, queries.OpticalTrain, train_id)
+            if train.deleted_at_utc:
+                raise StorageError("INVALID_LIBRARY_REFERENCE",
+                                   diagnostic=FailureEvidence("publish_import_ownership", "lookup_missing"))
         if (filter_id := fields.get("filter_id")) and not queries.device_exists(session, filter_id):
             fields = {**fields, "filter_id": None, "filter_state": "unknown"}
         row = writes.create_resource(session, kind, key, fields)
-        collect_capture_preset(session, row)
     writes.attach_file(session, asset_id, kind, row, index)
-    return row
-
-
-def publish_unclassified_subframe(session, asset_id, group, index):
-    row = queries.find_resource(session, "subframe_collection", group.id)
-    if row is None:
-        base = group.data["name"].strip()[:120].rstrip()
-        name, suffix_number = base, 2
-        while queries.name_in_use(session, name):
-            suffix = f" ({suffix_number})"
-            name = base[:120 - len(suffix)].rstrip() + suffix
-            suffix_number += 1
-        fields = {"name": name, "frame_type": "unknown", "calibration_state": "unknown"}
-        row = writes.create_resource(session, "subframe_collection", group.id, fields)
-    writes.attach_file(session, asset_id, "subframe_collection", row, index)
     return row
 
 

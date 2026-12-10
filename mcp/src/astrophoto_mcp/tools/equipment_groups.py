@@ -40,20 +40,6 @@ def register_equipment_groups(server: FastMCP, client):
                                          primary_optics=primary_optics, accessory=accessory,
                                          filters=filters, other=other)
 
-    @server.tool(annotations=WRITE)
-    async def optical_train_update(name: Name, new_name: Name | MISSING = UNSET, notes: Notes | MISSING = UNSET,
-                                   camera: str | None | MISSING = UNSET, primary_optics: str | None | MISSING = UNSET,
-                                   accessory: str | None | MISSING = UNSET, filters: list[str] | MISSING = UNSET,
-                                   other: list[str] | MISSING = UNSET) -> dict:
-        """Update a group by exact current name. Omitted fields are unchanged; null clears
-        notes or a single member; [] clears a list. Never supply empty values unless requested.
-        Returns changed and cleared visible fields.
-        """
-        return await groups.update_group(client, name=name, new_name=new_name, notes=notes, camera=camera,
-                                         primary_optics=primary_optics, accessory=accessory, filters=filters,
-                                         other=other)
-
-
     @server.tool(annotations=DELETE_NON_IDEMPOTENT)
     async def optical_train_delete(name: Name, confirmation: str | None = None,
                                    confirmed: bool = False, *, ctx: Context) -> dict:

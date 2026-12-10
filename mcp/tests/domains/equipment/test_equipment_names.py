@@ -71,25 +71,9 @@ def test_equipment_resolution_uses_one_pinned_backend_request():
     class TrackingAPI(FakeAPI):
         async def request(self, method, path, kind, *, body=None, **kwargs):
             assert (method, path, kind, body, kwargs['expected_instance']) == (
-                'POST', 'equipment/resolve', 'equipment', {'name': 'Camera', 'include_archived': False}, 'instance-1')
+                'POST', 'equipment/resolve', 'equipment', {'name': 'Camera'}, 'instance-1')
             return self.item
     assert asyncio.run(resolve(TrackingAPI(), 'equipment', 'Camera', expected_instance='instance-1'))['name'] == 'Camera'
-
-
-def test_equipment_update_pins_backend_write():
-    class SwitchedAPI(FakeAPI):
-        async def request(self, method, path, kind, **kwargs):
-            assert path == 'equipment/by-name/update' and kwargs['expected_instance'] == 'instance-1'
-            raise ToolError('TARGET_INSTANCE_MISMATCH: changed')
-    async def exercise():
-        server = FastMCP('test')
-        api = SwitchedAPI()
-        register_equipment(server, api)
-        register_equipment_groups(server, api)
-        async with Client(server) as client:
-            result = await client.call_tool('equipment_update', {'name': 'Camera', 'new_name': 'New'}, raise_on_error=False)
-            assert result.is_error and 'TARGET_INSTANCE_MISMATCH' in result.content[0].text
-    asyncio.run(exercise())
 
 
 def test_train_creation_submits_member_names_to_the_pinned_host():
@@ -123,7 +107,7 @@ def test_equipment_resolution_rejects_wrong_name():
         asyncio.run(resolve(ChangedAPI(), 'equipment', 'Camera'))
 
 
-def test_schema_and_optional_update():
+def test_schema_offers_creation_without_edit_or_presets():
     async def exercise():
         api = FakeAPI()
         with warnings.catch_warnings():
@@ -139,42 +123,12 @@ def test_schema_and_optional_update():
                     'camera', 'primary_optics', 'optical_accessory', 'filter', 'other']
                 assert 'notes' not in schema['required']
                 list_schema = tools['equipment_list'].input_schema['properties']
-                assert list_schema['archive_filter']['enum'] == ['active', 'archived', 'all']
                 assert list_schema['sort_by']['enum'] == ['name_asc', 'name_desc', 'created_desc', 'updated_desc']
                 assert {tool for tool in tools if tool.startswith('optical_train_revision')} == set()
-                equipment_schema = tools['equipment_update'].input_schema
-                assert equipment_schema['required'] == ['name']
-                assert {'type': 'null'} in equipment_schema['properties']['notes']['anyOf']
-                assert 'null' not in str(equipment_schema['properties']['new_name'])
-                train_schema = tools['optical_train_update'].input_schema
-                assert train_schema['required'] == ['name']
-                assert {'type': 'null'} in train_schema['properties']['camera']['anyOf']
-                assert 'null' not in str(train_schema['properties']['filters'])
+                assert not any(name in tools for name in ('equipment_update', 'optical_train_update'))
+                assert not any(name.startswith('equipment_preset_') for name in tools)
                 result = await client.call_tool('equipment_get', {'name': ' CAMERA '})
                 assert json.loads(result.content[0].text)['name'] == 'Camera'
-                result = await client.call_tool('equipment_update', {'name': 'Camera', 'product_name': 'New'})
-                assert 'notes' not in api.last_body
-                assert result.data['changed'] == ['product_name'] and result.data['cleared'] == []
-                await client.call_tool('equipment_update', {'name': 'Camera', 'notes': 'new note'})
-                assert api.last_body['notes'] == 'new note'
-                result = await client.call_tool('equipment_update', {'name': 'Camera', 'notes': None})
-                assert api.last_body['notes'] is None
-                assert result.data['changed'] == ['notes'] and result.data['cleared'] == ['notes']
-                invalid = await client.call_tool('equipment_update', {'name': 'Camera', 'new_name': None}, raise_on_error=False)
-                assert invalid.is_error
-                api.train['filter_ids'] = ['33333333-3333-4333-8333-333333333333']
-                await client.call_tool('optical_train_update', {'name': 'Group', 'notes': 'changed'})
-                assert api.last_body['notes'] == 'changed' and 'camera_name' not in api.last_body
-                assert 'filter_names' not in api.last_body
-                await client.call_tool('optical_train_update', {'name': 'Group', 'notes': None})
-                assert api.last_body['notes'] is None
-                await client.call_tool('optical_train_update', {'name': 'Group', 'camera': None})
-                assert api.last_body['camera_name'] is None
-                assert 'notes' not in api.last_body
-                invalid = await client.call_tool('optical_train_update', {'name': 'Group', 'filters': None}, raise_on_error=False)
-                assert invalid.is_error
-                await client.call_tool('optical_train_update', {'name': 'Group', 'filters': []})
-                assert api.last_body['filter_names'] == []
                 await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
                 assert api.last_body['camera_name'] == 'Camera'
                 result = await client.call_tool('optical_train_create', {'name': 'Bad', 'filters': ['Camera']},
@@ -183,51 +137,9 @@ def test_schema_and_optional_update():
     asyncio.run(exercise())
 
 
-def test_technical_fields_and_presets_use_pinned_camera():
-    class PresetAPI(FakeAPI):
-        def __init__(self):
-            super().__init__()
-            self.calls = []
-        async def request(self, method, path, kind, *, body=None, **kwargs):
-            self.calls.append((method, path, kind, body, kwargs.get('expected_instance')))
-            if kind == 'presets':
-                return {'items': []}
-            if kind == 'preset_result':
-                return {'preset': {'id': '22222222-2222-4222-8222-222222222222'}, 'created': False}
-            if kind == 'preset':
-                return {'deleted': True}
-            return await super().request(method, path, kind, body=body, **kwargs)
-    async def exercise():
-        api = PresetAPI()
-        server = FastMCP('test')
-        register_equipment(server, api)
-        register_equipment_groups(server, api)
-        register_equipment(server, api)
-        register_equipment_groups(server, api)
-        async with Client(server) as client:
-            updated = await client.call_tool('equipment_update', {'name': 'Camera',
-                'technical_fields': {'pixel_size_um': 3.76, 'sensor_model': None}})
-            assert updated.data['pixel_size_um'] == 3.76
-            assert api.last_body == {'pixel_size_um': 3.76, 'sensor_model': None}
-            await client.call_tool('equipment_preset_list', {'camera': 'Camera'})
-            created = await client.call_tool('equipment_preset_create', {'camera': 'Camera',
-                'parameters': {'temperature_c': -10, 'gain': 100}})
-            assert created.data['created'] is False
-            deleted = await client.call_tool('equipment_preset_delete', {'camera': 'Camera',
-                'preset_id': '22222222-2222-4222-8222-222222222222'}, raise_on_error=False)
-            assert deleted.is_error and 'CONFIRMATION_REQUIRED' in deleted.content[0].text
-        preset_calls = [call for call in api.calls if call[2] in ('presets', 'preset_result', 'preset')]
-        assert [call[0] for call in preset_calls] == ['GET', 'POST']
-        assert all(call[4] == 'instance-1' for call in preset_calls)
-        assert preset_calls[1][3] == {'gain': 100.0, 'temperature_c': -10.0}
-    asyncio.run(exercise())
-
-
 @pytest.mark.parametrize(('kind', 'impact_tool', 'delete_tool', 'args'), [
     ('equipment', 'equipment_deletion_impact', 'equipment_delete', {'name': 'Camera'}),
     ('train', 'optical_train_deletion_impact', 'optical_train_delete', {'name': 'Group'}),
-    ('preset', 'equipment_preset_deletion_impact', 'equipment_preset_delete',
-     {'camera': 'Camera', 'preset_id': '22222222-2222-4222-8222-222222222222'}),
 ])
 def test_deletion_requires_impact_and_explicit_confirmation(kind, impact_tool, delete_tool, args):
     class ImpactAPI(FakeAPI):

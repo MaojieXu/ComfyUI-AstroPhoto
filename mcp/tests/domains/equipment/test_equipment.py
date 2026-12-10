@@ -105,7 +105,7 @@ def test_invalid_equipment_pagination_is_not_treated_as_complete(page):
 
 def test_equipment_deletion_rechecks_original_target_after_server_error(tmp_path):
     requests_seen = []
-    impact = {'target': EQUIPMENT, 'references': {'trains': [], 'assets': [], 'attributes': [], 'presets': []},
+    impact = {'target': EQUIPMENT, 'references': {'trains': [], 'assets': [], 'attributes': []},
               'token': 'a' * 64}
 
     def respond(request):
@@ -144,7 +144,7 @@ def test_read_tools_schema_permissions_and_adapter(monkeypatch, business_tools):
         assert request.headers["X-AstroPhoto-Agent"] == "1"
         assert "X-AstroPhoto-Local" not in request.headers and request.method == "GET"
         assert request.url.path == "/astrophoto/v1/equipment"
-        assert request.url.params["type"] == "camera" and request.url.params["archived"] == "all"
+        assert request.url.params["type"] == "camera"
         return httpx.Response(200, json={"items": [EQUIPMENT], "next": None, "total": 1})
 
     async def exercise():
@@ -153,7 +153,7 @@ def test_read_tools_schema_permissions_and_adapter(monkeypatch, business_tools):
             assert EXPECTED | {"equipment_create", "equipment_delete"} <= set(tools)
             assert tools["equipment_get"].input_schema["required"] == ["name"]
             assert tools["equipment_get"].annotations.read_only_hint
-            result = await client.call_tool("equipment_list", {"equipment_type": "camera", "archive_filter": "all"})
+            result = await client.call_tool("equipment_list", {"equipment_type": "camera"})
             assert not result.is_error
             assert json.loads(result.content[0].text)["items"][0]["name"] == "Camera"
 
@@ -218,12 +218,3 @@ def test_validation_reasons_filter_untrusted_fields(monkeypatch):
             assert unsafe_detail not in text
 
     asyncio.run(exercise())
-
-
-def test_preset_response_rejects_wrong_camera_identity():
-    preset = {'id': FILTER_ID, 'camera_id': FILTER_ID, 'exposure_seconds': 30.0, 'iso': None,
-              'gain': None, 'offset': None, 'binning': None, 'readout_mode': None,
-              'temperature_c': None, 'created_at_utc': '2026-01-01T00:00:00Z'}
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json={'items': [preset]})))
-    with pytest.raises(ToolError, match='INVALID_RESPONSE'):
-        asyncio.run(api.request('GET', f'equipment/{ID}/presets', 'presets'))

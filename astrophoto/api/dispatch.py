@@ -166,7 +166,8 @@ def observe(runtime, spec, dispatch):
                 raise
             finally:
                 elapsed = (monotonic() - receipt.started) * 1000
-                asset_query = spec.group in {"assets", "catalog", "library", "direct-import"} and (spec.method == "GET" or spec.quiet)
+                asset_query = spec.group in {"assets", "catalog", "library", "direct-import"} and (
+                    spec.method == "GET" or spec.quiet or receipt.configuration.get("action") == "calibration_compare")
                 quiet = quiet or asset_query
                 threshold_ms = SLOW_QUERY_MS if spec.method == "GET" or asset_query else 1_000
                 keep = not quiet or outcome != "succeeded" or elapsed >= threshold_ms
@@ -395,6 +396,14 @@ def handler(runtime, spec: RouteSpec):
                         ident = getattr(path, "node_id", None) or getattr(path, "file_id", None) or getattr(path, "id", None)
                         if isinstance(ident, str):
                             receipt.configuration["entity_id"] = ident
+                    if spec.method == "POST" and spec.path in {
+                        "/catalog/subframe_collection/{id}/bindings", "/catalog/calibration-bindings/named",
+                        "/catalog/calibration-bindings/batch",
+                    }:
+                        receipt.configuration["action"] = (
+                            "calibration_compare" if call.body.preview else
+                            "calibration_unbind" if getattr(call.body, "action", None) == "unbind" else
+                            "calibration_bind")
                 if spec.group == "equipment":
                     preset_id = getattr(call.path, "preset_id", None)
                     target_id = getattr(call.path, "id", None)

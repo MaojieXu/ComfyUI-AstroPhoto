@@ -952,7 +952,7 @@ def test_v1_reopens_with_schema_only_in_committed_wal(tmp_path, monkeypatch):
 def test_incompatible_schema_is_preserved(service):
     file = service.db.path
     with sqlite3.connect(file) as conn:
-        conn.execute("PRAGMA user_version=2")
+        conn.execute("PRAGMA user_version=1")
         conn.execute("INSERT INTO assets VALUES ('existing', 'existing.fits', 1, 0, '', '')")
     original = file.read_bytes()
     with pytest.raises(StorageError) as rejected:

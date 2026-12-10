@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import (
-    CATALOG_MODELS, CalibrationBinding, CalibrationMaster, CollectionDirectory, ImageResult,
+    CATALOG_MODELS, CalibrationBinding, CalibrationMaster, CollectionDirectory,
     Project, ProjectNode, Subframe, SubframeCollection,
 )
 from ...database.library_models import AssetAttributes
@@ -81,14 +81,8 @@ def affected_bindings(session, kind, ident, member_id):
             for cid, collection, mid, master in rows]
 
 
-def affected_sources(session, removed_collection_id, member_ids, related_ids):
+def affected_sources(session, member_ids, related_ids):
     sources = []
-    if removed_collection_id is not None:
-        for model in (CalibrationMaster, ImageResult):
-            rows = session.execute(select(model.id, model.name, model.revision)
-                                   .where(model.source_collection_id == removed_collection_id))
-            sources.extend(dict(id=key, name=name, kind=model.__tablename__, revision=revision)
-                           for key, name, revision in rows)
     rows = session.execute(
         select(AssetAttributes.asset_id, Asset.name, AssetAttributes.attributes, AssetAttributes.revision)
         .select_from(AssetAttributes).outerjoin(Asset, Asset.id == AssetAttributes.asset_id)
@@ -96,7 +90,7 @@ def affected_sources(session, removed_collection_id, member_ids, related_ids):
     for asset_id, name, attributes, revision in rows:
         if asset_id in member_ids:
             continue
-        for field in ("source_asset_id", "calibration_source_asset_id", "source_collection_id"):
+        for field in ("source_asset_id", "calibration_source_asset_id"):
             if isinstance(value := attributes.get(field), str) and value in related_ids:
                 sources.append(dict(id=asset_id, name=name, field=field, revision=revision))
     return sources

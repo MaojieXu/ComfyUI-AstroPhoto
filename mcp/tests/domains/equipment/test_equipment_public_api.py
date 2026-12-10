@@ -37,24 +37,10 @@ def test_equipment_tools_against_public_api(tmp_path, monkeypatch):
                         'product_name': 'Model', 'technical_fields': {'pixel_size_um': 3.76}})
                     item = (await client.call_tool('equipment_get', {'name': 'camera'})).data
                     assert item['pixel_size_um'] == 3.76
-                    updated = (await client.call_tool('equipment_update', {'name': 'Camera',
-                        'technical_fields': {'sensor_model': 'Sensor'}})).data
-                    assert updated['changed'] == ['sensor_model']
-                    preset = (await client.call_tool('equipment_preset_create', {'camera': 'Camera',
-                        'parameters': {'temperature_c': -10}})).data
-                    assert preset['created'] is True
-                    preset_id = preset['preset']['id']
-                    preview = (await client.call_tool('equipment_preset_deletion_impact',
-                        {'camera': 'Camera', 'preset_id': preset_id})).data
-                    await client.call_tool('equipment_preset_delete', {'camera': 'Camera', 'preset_id': preset_id,
-                        'confirmation': preview['confirmation'], 'confirmed': True})
-                    assert (await client.call_tool('equipment_preset_list', {'camera': 'Camera'})).data['items'] == []
                     await client.call_tool('optical_train_create', {'name': 'Group', 'camera': 'Camera'})
                     impact = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
                     assert impact['references']['trains'][0]['name'] == 'Group'
-                    group_update = (await client.call_tool('optical_train_update',
-                        {'name': 'Group', 'notes': 'changed'})).data
-                    assert group_update['changed'] == ['notes']
+                    await client.call_tool('optical_train_create', {'name': 'Second group', 'camera': 'Camera'})
                     stale = await client.call_tool('equipment_delete', {'name': 'Camera',
                         'confirmation': impact['confirmation'], 'confirmed': True}, raise_on_error=False)
                     assert stale.is_error and 'VERSION_CONFLICT' in stale.content[0].text

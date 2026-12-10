@@ -76,11 +76,10 @@ async def get_asset(client, name):
 
 
 async def update_asset(client, *, name, new_name, notes, equipment, frame_type, calibration_state,
-                       master_type, source_collection_name, capture, bias_calibration_state):
+                       master_type, capture):
     target = await status.target_binding(client.api)
     changes = {**patch(name=new_name, notes=notes, frame_type=frame_type, calibration_state=calibration_state,
-                       master_type=master_type, source_collection_name=source_collection_name,
-                       bias_calibration_state=bias_calibration_state),
+                       master_type=master_type),
                **capture_fields(capture), **equipment_fields(equipment)}
     if not changes:
         raise ToolError('INVALID_ARGUMENT: provide at least one field to update')

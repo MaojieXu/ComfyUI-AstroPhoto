@@ -43,7 +43,7 @@ Siril 命令参考官方 1.4.5 发布包；已公开节点及端口见[节点清
 
 数字前缀用于目录排序，不限制工作流的执行顺序。
 
-`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt` 七个命令保留为候选，当前不公开：归档记录中为「暂不公开」，没有对应节点。候选范围、现状证据与待决问题见 [Siril 候选能力](../../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md)。
+`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt` 七个命令保留为候选，当前不公开：归档记录中为「暂不公开」，没有对应节点。候选范围、现状证据与待决问题见 [Siril 候选能力](../../.agents/features/completed/research/2026-12-06_Siril候选能力/log.md)。
 
 ## 使用路径连接节点
 
@@ -125,7 +125,7 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 
 候选任务的预期领域失败以对应错误码记录；未预期的内部异常以 `PREVIEW_FAILED` 返回，服务端日志包含任务 ID 和异常堆栈，内部细节不放入任务结果。
 
-节点正式处理的失败使用稳定错误码和简短摘要。普通通知和错误消息只带安全证据；诊断导出默认包含已存储的原始输出尾部，界面提示可能包含路径和文件名。Siril 专项接入与验收待接口稳定。 [Siril 接入合同](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#siril-扩展接入合同)
+节点正式处理的失败使用稳定错误码和简短摘要。普通通知和错误消息只带安全证据；诊断导出默认包含已存储的原始输出尾部，界面提示可能包含路径和文件名。Siril 专项接入与验收待接口稳定。 [Siril 接入合同](../../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#siril-扩展接入合同)
 
 预览工具栏提供原图、1/2、1/4、1/8 和 1/16。未单独设置倍率的节点采用「设置 → 配置 → 预览设置」保存的默认值。文件类预览节点与其他 Siril 处理节点的单独倍率随工作流保存，AutoStretch 与反双曲正弦拉伸按会话记录。快速预览由节点内触发，正式处理由宿主队列以全分辨率执行。调整参数后自动刷新快速预览并显示最新结果。
 
@@ -160,8 +160,8 @@ Siril 命令会话的结果已发布但恢复标记清理失败时，结果路�
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
 | Siril 节点预览及单节点正式处理 | 后续承接待确定 | [预览倍率与快速预览](../../.agents/features/completed/feature/2026-12-06_预览倍率与快速预览/log.md) |
-| 七个候选命令（`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt`） | 候选、暂不公开 | [Siril 候选能力](../../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md) |
-| 49 个节点级场景（Asinh、卷积、小波、PCC、WCS 等） | 候选、待决定：实现与用例存在，但需求只有历史评审结论；其中 28 条仅替身 CLI 证据 | 对应 `2026-11-28_*` 活动 Feature，索引见 [report-06-siril.md](../../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_历史归档与项目文档重建调研/report-06-siril.md) |
+| 七个候选命令（`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt`） | 候选、暂不公开 | [Siril 候选能力](../../.agents/features/completed/research/2026-12-06_Siril候选能力/log.md) |
+| 49 个节点级场景（Asinh、卷积、小波、PCC、WCS 等） | 候选、待决定：实现与用例存在，但需求只有历史评审结论；其中 28 条仅替身 CLI 证据 | 对应 `2026-11-28_*` 活动 Feature，索引见 [report-06-siril.md](../../.agents/features/completed/research/2026-12-09_前后端总体验收/sources/2026-12-06_历史归档与项目文档重建调研/report-06-siril.md) |
 | 其他 Siril 节点的统一收录与追溯 | 后续独立工作，未建 Feature | 待确认范围 |
 | 真实 Siril CLI 与界面验收、性能与内存上限 | 部分执行：本机 1.4.5 CLI 已跑后端用例；界面、全部节点效果与性能未验收 | 自动化与替身覆盖见下方入口 |
 

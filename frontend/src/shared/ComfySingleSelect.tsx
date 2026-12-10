@@ -5,7 +5,7 @@ type Props = {
     id: string;
     label: string;
     value: string;
-    options: { value: string; label: string; disabled?: boolean }[];
+    options: { value: string; label: string; description?: string; disabled?: boolean }[];
     disabled?: boolean;
     invalid?: boolean;
     compact?: boolean;
@@ -31,6 +31,7 @@ export const ComfySingleSelect = defineComponent(
             options={props.options.map((option) => ({
                 value: encode(option.value),
                 name: option.label,
+                description: option.description,
                 disabled: option.disabled,
             }))}
             {...{

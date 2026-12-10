@@ -8,7 +8,6 @@ import CatalogDetails from '../../src/features/assets/CatalogDetails.vue';
 import CatalogCalibration from '../../src/features/assets/CatalogCalibration.vue';
 import CatalogEditor from '../../src/features/assets/CatalogEditor.vue';
 import CaptureFields from '../../src/features/assets/CaptureFields.vue';
-import { applyCapturePreset } from '../../src/features/equipment/presets';
 import CatalogOpticalBinding from '../../src/features/assets/CatalogOpticalBinding.vue';
 import CatalogProjects from '../../src/features/assets/CatalogProjects.vue';
 import { Sidebar } from '../../src/features/sidebar/Sidebar';
@@ -127,11 +126,6 @@ test('asset attribute inputs preserve numeric and empty values', async () => {
   expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ exposure: null });
 });
 
-test('applying a preset keeps values missing from the preset', () => {
-  const capture: Record<string, string | number> = { gain: 100, offset: 20 };
-  applyCapturePreset(capture, { id: 'preset', camera_id: 'camera', gain: 200, offset: null });
-  expect(capture).toEqual({ gain: 200, offset: 20 });
-});
 
 test('asset type filter offers only types found in the catalog', async () => {
   serve(path => {
@@ -488,9 +482,10 @@ test('the library opens a calibration master through its catalog resource', asyn
   expect(imageResult).not.toHaveBeenCalled();
 });
 
-test.each([false, true])('calibration candidates show differences and require confirmation (replacement: %s)', async replacement => {
+test.each([false, true])('calibration candidates show capture parameters before selection (replacement: %s)', async replacement => {
   const id = '88888888-8888-4888-8888-888888888888';
   const bind = vi.fn();
+  const compare = vi.fn();
   if (replacement) app.extensionManager.dialog.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   serve((path, request) => {
     if (path === prefix + '/catalog/subframe_collection/' + id) {
@@ -498,17 +493,22 @@ test.each([false, true])('calibration candidates show differences and require co
       return Response.json({ frame_type: 'light', master_ids: masterIds });
     }
     if (path.startsWith(prefix + '/catalog/calibration_master?')) return Response.json({ items: [
-      ...(replacement ? [{ id: 'existing', name: 'Existing Dark', master_type: 'dark' }] : []),
-      { id: 'match', name: 'Matching Dark', master_type: 'dark' },
-      { id: 'unknown', name: 'Unknown Dark', master_type: 'dark' },
-      { id: 'conflict', name: 'Wrong Dark', master_type: 'dark' },
+      { id: 'match', name: 'Dark 120', master_type: 'dark', exposure_seconds: 120 },
+      { id: 'unknown', name: 'Dark no exposure', master_type: 'dark' },
+      ...(!bind.mock.calls.length ? [{ id: 'conflict', name: 'Dark 300', master_type: 'dark', exposure_seconds: 300 }] : []),
     ], next: null });
+    if (path.endsWith('/bindings') && request.method !== 'POST') {
+      return Response.json({ items: [bind.mock.calls.length
+        ? { id: 'conflict', name: 'Dark 300', master_type: 'dark' }
+        : { id: 'existing', name: 'Existing Dark', master_type: 'dark' }] });
+    }
     if (path.endsWith('/bindings') && request.method === 'POST') {
       const body = JSON.parse(String(request.body));
       if (!body.preview) {
         bind(body);
         return Response.json({});
       }
+      compare(body);
       return Response.json({ confirmation_token: 'token', items: [
         { id: 'match', fields: { camera_id: { status: 'match', actual: 'A', expected: 'A' } } },
         { id: 'unknown', fields: { gain: { status: 'unknown', actual: null, expected: 100 } } },
@@ -525,10 +525,13 @@ test.each([false, true])('calibration candidates show differences and require co
   const dark = page.getByRole('combobox', { name: 'Dark', exact: true });
   if (replacement) await expect.element(dark).toHaveTextContent('Existing Dark');
   await dark.click();
-  await expect.element(page.getByRole('option', { name: 'Matching Dark' })).toBeVisible();
-  await expect.element(page.getByRole('option', { name: 'Unknown Dark' })).toBeVisible();
-  await page.getByRole('option', { name: 'Wrong Dark' }).click();
-  await expect.element(page.getByText(/Difference \(A \/ B\)/)).toBeVisible();
+  const candidate = page.getByRole('option', { name: /Dark 120/ });
+  await expect.element(candidate).toBeVisible();
+  expect(candidate.element().textContent).toContain('Exposure (s): 120');
+  expect(page.getByRole('option', { name: /Dark no exposure/ }).element().textContent).toContain('Exposure (s): Not entered');
+  await page.getByRole('option', { name: /Dark 300/ }).click();
+  await expect.element(page.getByText(/Difference \(A \/ B\)/)).not.toBeInTheDocument();
+  expect(compare).not.toHaveBeenCalled();
   expect(bind).not.toHaveBeenCalled();
   const confirm = button('Bind Calibration Masters');
   await confirm.click();
@@ -542,27 +545,27 @@ test.each([false, true])('calibration candidates show differences and require co
     await confirm.click();
   }
   await expect.poll(() => bind.mock.calls).toEqual([[{ master_ids: ['conflict'], preview: false, confirmation_token: 'token' }]]);
-  await expect.element(dark).toHaveTextContent('Wrong Dark');
+  await expect.element(dark).toHaveTextContent('Dark 300');
   await expect.element(button('Bind Calibration Masters')).not.toBeInTheDocument();
 });
 
-test.each(['missing cursor', 'repeated cursor', 'missing comparison', 'empty comparison', 'duplicate master', 'missing assigned'])('calibration rejects %s instead of showing partial candidates', async failure => {
+test.each(['missing cursor', 'repeated cursor', 'duplicate master', 'malformed bindings'])('calibration rejects %s instead of showing partial candidates', async failure => {
   const id = '88888888-8888-4888-8888-888888888888';
-  serve((path, request) => {
-    if (path === prefix + '/catalog/subframe_collection/' + id) return Response.json({ frame_type: 'light', master_ids: failure === 'missing assigned' ? ['missing'] : [] });
+  serve(path => {
+    if (path === prefix + '/catalog/subframe_collection/' + id) return Response.json({ frame_type: 'light', master_ids: failure === 'malformed bindings' ? ['existing'] : [] });
     if (path.startsWith(prefix + '/catalog/calibration_master?')) {
       const item = { id: 'candidate', name: 'Dark', master_type: 'dark' };
       const items = failure === 'duplicate master' ? [item, item] : [item];
       if (failure === 'missing cursor') return Response.json({ items });
       return Response.json({ items, next: failure === 'repeated cursor' ? 'again' : null });
     }
-    if (path.endsWith('/bindings') && request.method === 'POST') return Response.json({ items: failure === 'empty comparison' ? [{ id: 'candidate', fields: {} }] : [] });
+    if (path.endsWith('/bindings')) return Response.json({ items: [{ id: 'existing' }] });
     return undefined;
   });
   const element = document.createElement('div'); element.className = 'astrophoto-ui'; document.body.append(element);
   const wrapper = mount(CatalogCalibration, { attachTo: element, props: { id }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => { wrapper.unmount(); element.remove(); });
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain(failure === 'missing assigned' ? 'REVISION_CONFLICT' : 'schema');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([, issue]) => issue?.description)).toContain('schema');
   expect(wrapper.text()).not.toContain('Dark');
 });
 

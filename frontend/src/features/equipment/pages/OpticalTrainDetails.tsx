@@ -19,7 +19,7 @@ export const OpticalTrainDetails = defineComponent((props: {
   const train = useResource(load);
   const action = useMutation();
   return () => {
-    const { edit, openDevice, deleted } = props;
+    const { openDevice, deleted } = props;
     return <ResourceContent resource={train.resource.value} loadingLabel={t('states.loading')} retry={train.refresh} renderError={renderEquipmentError} renderContent={current => {
       return <>
         <header class="ap-equipment-detail-heading"><h2>{current.name}</h2>
@@ -27,7 +27,7 @@ export const OpticalTrainDetails = defineComponent((props: {
         <CurrentConfiguration train={current} openDevice={openDevice} />
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? train.refresh : undefined} />
         <DetailActions editLabel={t('equipment.editTrain')} pending={action.pending.value}
-          onEdit={() => edit(current)} onDelete={() => void action.run(async signal => {
+          onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/optical-trains/${encodeURIComponent(current.id)}`, signal);
             const entries = Object.values(impact.references).flat();

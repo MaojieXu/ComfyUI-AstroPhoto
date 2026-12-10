@@ -40,5 +40,6 @@ class CaptureParameters(CaptureFilters):
 
 class EquipmentBinding(Input):
     equipment_group: Name | None = None
+    camera: Name | MISSING = MISSING
     filter_state: FilterState | MISSING = MISSING
     filter_name: Name | None = None

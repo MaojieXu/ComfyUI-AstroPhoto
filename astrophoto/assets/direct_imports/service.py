@@ -173,6 +173,7 @@ class DirectImportService:
                 raise StorageError("INVALID_SOURCES",
                                    diagnostic=FailureEvidence("validate_import_settings", "validate_input"))
         attrs = rules.import_attributes(typed) if typed else manifest.attributes.model_dump(exclude_unset=True)
+        planning.require_classified_capture(attrs, typed)
         self.runtime.library.validate_import(attrs)
         if attrs.get("role") == "raw" and attrs.get("file_kind") != "video" and manifest.parallel:
             raise StorageError("INVALID_SOURCES", "A subframe group must use one workspace folder",

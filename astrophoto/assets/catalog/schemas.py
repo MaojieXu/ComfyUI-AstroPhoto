@@ -150,10 +150,7 @@ class ImagePatch(VideoPatch, CaptureFields):
     """Fields accepted for an image result or calibration master."""
 
     master_type: FrameType | None = None
-    bias_calibration_state: CalibrationState | MISSING = MISSING
     camera_id: CanonicalId | None = None
-    source_collection_id: CanonicalId | None = None
-    source_collection_name: Name | None | MISSING = MISSING
 
 
 PATCH_MODELS = {
@@ -196,6 +193,8 @@ Names = Annotated[list[Name], Field(min_length=1, max_length=1000), AfterValidat
 
 class CalibrationCandidates(OpticalSelection, CaptureFields):
     frame_type: FrameType = "unknown"
+    camera_id: CanonicalId | None = None
+    camera: Name | None = None
     selected_master_ids: MasterIds = Field(default_factory=list)
     selected_master_names: Names | None = None
 
@@ -375,6 +374,8 @@ class RecordedCapture(OutputModel):
 
 class CollectionRecord(CatalogEntry, RecordedCapture):
     asset_type: Literal["subframe_collection"]
+    camera_id: str | None = None
+    camera_snapshot: DeviceSnapshot | None = None
     frame_type: FrameType
     calibration_state: CalibrationState
     count: int
@@ -400,11 +401,8 @@ class ImageRecord(FileRecord, RecordedCapture):
 class MasterRecord(FileRecord, RecordedCapture):
     asset_type: Literal["master_frame"]
     master_type: FrameType
-    source_collection_id: str | None
-    source_collection_name: str | None = None
     camera_id: str | None = None
     camera_snapshot: DeviceSnapshot | None = None
-    bias_calibration_state: CalibrationState = "unknown"
     warnings: list[str] = Field(default_factory=list)
     comparison: dict[str, ComparisonField] | None = None
     status: Literal["match", "difference", "unknown"] | None = None

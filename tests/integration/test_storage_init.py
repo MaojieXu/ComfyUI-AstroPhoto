@@ -429,7 +429,7 @@ def test_open_reports_conflicting_default_location_record(root):
 
 
 @pytest.mark.parametrize(("revision", "wal"), [
-    (2, False), (3, False), (4, True),
+    (1, False), (3, False), (4, True),
 ])
 def test_development_database_is_rejected(tmp_path, revision, wal):
     import sqlite3

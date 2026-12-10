@@ -39,7 +39,7 @@
 - 真实宿主：本 Feature 未新增可见界面，未执行用户预览。已归档的 `2026-11-22_未知顶层内容的数据根被拒绝开库` 记录过用户在 8188 打开 `TARGET_NOT_EMPTY` 失败通知并逐行看到未知名称，只证明该场景；其他错误码、可恢复与不可恢复分支、关闭通知后侧栏的实际观察未在真实宿主复核。
 - 真实后端状态序列：`waiting_user`/`waiting_retry` 的产生、`config_invalid`、`reset_interrupted`、`database_recovery_available` 由静态阅读 `astrophoto/storage/lifecycle.py`、`reset.py` 与既有契约确认，未在真实宿主重放。
 - 窄侧栏下对话框可读性、键盘与焦点行为未验证。
-- 跨功能的真实宿主界面验收由活动 Feature [存储界面状态与通知的用户预览验收](../../../paused/research/2026-12-05_存储界面状态与通知的用户预览验收/log.md) 的 S1 承接，本条不重复承担。
+- 跨功能的真实宿主界面验收由活动 Feature [存储界面状态与通知的用户预览验收](../../research/2026-12-09_前后端总体验收/sources/2026-12-05_存储界面状态与通知的用户预览验收/log.md) 的 S1 承接，本条不重复承担。
 
 ## 风险与后续建议
 

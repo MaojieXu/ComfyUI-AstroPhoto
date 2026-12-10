@@ -40,6 +40,8 @@ class OpticalBinding:
 
 class SubframeCollection(NamedRecord, Timestamped, CaptureParameters, OpticalBinding, Base):
     __tablename__ = "subframe_collections"
+    camera_id: Mapped[str | None]
+    camera_snapshot: Mapped[dict | None] = mapped_column(JSON)
     frame_type: Mapped[str]
     calibration_state: Mapped[str]
     __table_args__ = (
@@ -72,21 +74,15 @@ class ImageResult(NamedRecord, Timestamped, OpticalBinding, CaptureParameters, B
     camera_id: Mapped[str | None]
     camera_snapshot: Mapped[dict | None] = mapped_column(JSON)
     id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), primary_key=True)
-    source_collection_id: Mapped[str | None] = mapped_column(ForeignKey("subframe_collections.id", ondelete="SET NULL"))
 
 
 class CalibrationMaster(NamedRecord, Timestamped, CaptureParameters, OpticalBinding, Base):
     __tablename__ = "calibration_masters"
     id: Mapped[str] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), primary_key=True)
     type: Mapped[str]
-    source_collection_id: Mapped[str | None] = mapped_column(
-        ForeignKey("subframe_collections.id", ondelete="SET NULL"),
-    )
     camera_id: Mapped[str | None]
     camera_snapshot: Mapped[dict | None] = mapped_column(JSON)
-    bias_calibration_state: Mapped[str] = mapped_column(default="unknown")
-    __table_args__ = (CheckConstraint("type IN ('dark','bias','dark_flat','flat')"),
-                      CheckConstraint("bias_calibration_state IN ('calibrated','uncalibrated','unknown')"))
+    __table_args__ = (CheckConstraint("type IN ('dark','bias','dark_flat','flat')"),)
 
 
 class CalibrationBinding(Base):

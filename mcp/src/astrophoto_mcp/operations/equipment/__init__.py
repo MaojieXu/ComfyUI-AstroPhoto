@@ -1,1 +1,1 @@
-"""Protocol orchestration for equipment, groups, and presets."""
+"""Protocol orchestration for equipment and groups."""

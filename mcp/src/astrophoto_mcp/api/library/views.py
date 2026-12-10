@@ -97,7 +97,6 @@ def view(row):
                        if item["equipment_type"] == "camera"), None) if equipment is not None else None
     result = compact(name=row["name"], reference=row["id"], notes=row.get("notes"),
                      frame_type=row.get("frame_type"), calibration_state=row.get("calibration_state"),
-                     bias_calibration_state=row.get("bias_calibration_state"),
                      subframe_count=row.get("count"), master_type=row.get("master_type"),
                      created_at_utc=row.get("created_at_utc"), updated_at_utc=row.get("updated_at_utc"),
                      equipment_group=equipment["name"] if equipment is not None else None,
@@ -107,8 +106,6 @@ def view(row):
     result["asset_type"] = kind
     if capture:
         result["capture"] = capture
-    if row.get("source_collection_id"):
-        result["source_collection"] = compact(name=row.get("source_collection_name"), reference=row["source_collection_id"])
     if snapshot := row.get("equipment_snapshot"):
         result["equipment_snapshot"] = {
             "name": snapshot["name"], "components": [
@@ -127,8 +124,6 @@ def public(row):
     result = view(row)
     result.pop('reference', None)
     result.pop('workspace', None)
-    if isinstance(result.get('source_collection'), dict):
-        result['source_collection'].pop('reference', None)
     return result
 
 

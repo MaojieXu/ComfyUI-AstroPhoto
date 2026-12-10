@@ -8,14 +8,12 @@
       "unknown": "未知",
       "apply": "应用筛选"
     },
-    "biasCalibrationState": "Bias 校准状态",
     "replaceCalibrationTitle": "替换校准主帧",
     "replaceCalibrationMessage": "当前已绑定「{name}」。确定用所选主帧替换？",
     "calibrationWarnings": {
-      "check_bias_exposure": "请确认 Bias 使用相机支持的最短曝光。",
-      "possible_duplicate_bias": "注意处理流程中可能重复扣除 Bias。",
-      "bias_calibration_unknown": "主帧的 Bias 校准状态未知，请检查处理流程。"
+      "check_bias_exposure": "请确认 Bias 使用相机支持的最短曝光。"
     },
+    "importProjectSection": "项目",
     "importProject": "添加到项目（可选）",
     "importProjectFailed": "素材已导入，但未能添加到项目。可在项目中重新添加。",
     "presets": {
@@ -46,7 +44,9 @@
     "basicInformation": "基本信息",
     "equipmentAndFilter": "设备与滤镜",
     "chooseFrameFirst": "请先确定帧类型，再绑定校准主帧。",
-    "noMatchingMasters": "没有可用的校准主帧，请检查设备和拍摄参数。",
+    "noMatchingMasters": "没有符合设备条件的校准主帧。",
+    "captureNotEntered": "未填写",
+    "importOwnershipRequired": "请选择素材用途和对应的相机或设备组合。",
     "selectCalibration": "选择主帧",
     "calibrationRefreshRequired": "请重试核验所选校准主帧，再继续导入。",
     "assetType": "素材类型",
@@ -58,10 +58,10 @@
       "image_result": "图像结果"
     },
     "importTypeDescriptions": {
-      "subframe_collection": "导入一个文件夹中的多张拍摄或校准子帧。",
-      "video": "导入一段拍摄视频，例如行星或月面视频。",
-      "master_frame": "导入一张由多张子帧叠加生成的图像，可用于后续校准或图像处理。",
-      "image_result": "导入一张经过处理或拼接的图像。"
+      "subframe_collection": "导入一组亮场、暗场、偏置场或平场子帧。",
+      "video": "导入行星、月面或太阳的拍摄视频。",
+      "master_frame": "导入主亮场、主暗场、主偏置场或主平场。",
+      "image_result": "导入已经拉伸、调色或拼接的图像。"
     },
     "captureParameters": "拍摄参数",
     "noFilter": "无",
@@ -72,9 +72,8 @@
     "bindingFailedHint": "请打开素材详情补绑校准帧。",
     "retryBinding": "重试绑定",
     "bindCalibration": "绑定校准主帧",
-    "calibrationSource": "来源子帧组",
     "masterPurpose": {
-      "light": "图像主帧"
+      "light": "亮场"
     },
     "facet": {
       "asset_type": "素材类型",
@@ -338,7 +337,6 @@
       "mtime_ns": "文件修改时间",
       "extension": "文件扩展名",
       "source_asset_id": "来源素材 ID",
-      "source_collection_id": "来源集合 ID",
       "node": "来源节点",
       "workflow": "来源工作流",
       "workspace_id": "存储位置",

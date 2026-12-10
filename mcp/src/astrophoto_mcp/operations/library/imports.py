@@ -14,13 +14,12 @@ TASK_PATTERN = re.compile(r'IMP-[A-F0-9]{8}')
 
 
 async def import_asset(client, origins, *, asset_type, name, source_paths, notes, equipment, frame_type,
-                       calibration_state, master_type, source_collection_name, capture, project_name,
-                       project_folder, bias_calibration_state):
+                       calibration_state, master_type, capture, project_name,
+                       project_folder):
     target = await status.target_binding(client.api)
     config = {'kind': resource(asset_type), 'name': name,
               **compact(notes=notes, frame_type=frame_type, calibration_state=calibration_state,
-                        master_type=master_type, source_collection_name=source_collection_name,
-                        bias_calibration_state=bias_calibration_state),
+                        master_type=master_type),
               **capture_fields(capture)}
     if asset_type in ('master_frame', 'image_result'):
         config['asset_type'] = asset_type

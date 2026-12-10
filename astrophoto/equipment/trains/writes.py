@@ -12,12 +12,6 @@ def create(session, values):
     return train
 
 
-def patch(session, train, changes):
-    before = columns(train)
-    revise_record(session, train, "DRAFT_VERSION_CONFLICT", "apply_train_change", **changes)
-    change_log.stage(session, "group", "update", before=before, after=columns(train))
-
-
 def remove(session, train):
     before = columns(train)
     revise_record(session, train, "REVISION_CONFLICT", "delete_train", deleted_at_utc=now())

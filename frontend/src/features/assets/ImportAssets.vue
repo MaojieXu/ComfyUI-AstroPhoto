@@ -227,7 +227,7 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
     </template>
 
     <DirectImportProgress v-if="directTicket" ref="directProgress" :ticket="directTicket" :files="directFiles"
-      :workspaces="policy?.workspaces || []" @changed="emit('changed')" @close="emit('close')" @restart="restartDirect" />
+      @changed="emit('changed')" @close="emit('close')" @restart="restartDirect" />
     <template v-else>
       <div v-if="!selected.length && recoverable.length" class="ap-assets-toolbar">
         <Button v-for="item in recoverable" :key="item.operation_id" type="button" variant="secondary" size="md" :disabled="busy" @click="resumeDirect(item.operation_id)">

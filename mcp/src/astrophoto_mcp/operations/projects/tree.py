@@ -77,8 +77,6 @@ def project_read_result(result, project_name, args, cursor, scope):
             raise ToolError('INVALID_RESPONSE: project reference does not match its asset')
         asset_view.pop('reference', None)
         asset_view.pop('workspace', None)
-        if isinstance(asset_view.get('source_collection'), dict):
-            asset_view['source_collection'].pop('reference', None)
         return {'project': visible_project, 'path': path,
                 'node': node_view(row, path.rsplit('/', 1)[0]), 'asset': asset_view}
     try:

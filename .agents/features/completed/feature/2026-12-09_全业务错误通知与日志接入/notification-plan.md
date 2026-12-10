@@ -35,7 +35,7 @@
 
 ## 技术核对
 
-当前前端主要从响应正文读取 `request_id`，宿主收到请求后生成该编号。实施时核对异常响应中 `X-Request-ID` 的可用范围。没有响应时，按实际收到的证据生成提示及复制内容。相关规则见[统一诊断运行契约](../../active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md)。
+当前前端主要从响应正文读取 `request_id`，宿主收到请求后生成该编号。实施时核对异常响应中 `X-Request-ID` 的可用范围。没有响应时，按实际收到的证据生成提示及复制内容。相关规则见[统一诊断运行契约](../../../abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md)。
 
 ## MCP 回查范围
 

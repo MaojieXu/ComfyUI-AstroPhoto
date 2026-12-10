@@ -168,8 +168,8 @@
 
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
-| 全部节点迁移到公共声明、不保留长期双轨 | 已确认目标、未实施；当前 2 个 Siril 节点用公共声明，64 个仍用 `NodeDefinition` | [节点接口单轨迁移](../../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md) |
-| 高斯模糊与图像反相节点保留 | 已确认保留（2026-12-07）；参数面与真实界面未验收，历史「暂缓」为历史评审 | [高斯模糊](../../.agents/features/paused/feature/2026-11-28_高斯模糊/log.md) · [图像反相](../../.agents/features/paused/feature/2026-11-28_图像反相/log.md) |
+| 全部节点迁移到公共声明、不保留长期双轨 | 已确认目标、未实施；当前 2 个 Siril 节点用公共声明，64 个仍用 `NodeDefinition` | [节点接口单轨迁移](../../.agents/features/completed/refactor/2026-12-06_节点接口单轨迁移/log.md) |
+| 高斯模糊与图像反相节点保留 | 已确认保留（2026-12-07）；参数面与真实界面未验收，历史「暂缓」为历史评审 | [高斯模糊](../../.agents/features/completed/feature/2026-11-28_高斯模糊/log.md) · [图像反相](../../.agents/features/completed/feature/2026-11-28_图像反相/log.md) |
 | 新增、移除或移动节点后的宿主验收 | 每次按变更执行，历史记录不代表当前版本 | 见[开发指南](../development.md#宿主验证) |
 
 ## 代码与测试入口

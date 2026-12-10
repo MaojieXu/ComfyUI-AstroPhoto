@@ -21,7 +21,7 @@ Resolve records using the names returned by search tools. Use the exact returned
 ## Equipment and optical trains
 
 - Use `equipment_list` and `equipment_get` to find devices, and `optical_train_list` and `optical_train_get` for groups.
-- Use `equipment_create` or `equipment_update` for device records. Use `optical_train_create` or `optical_train_update` with exact existing equipment names. Match members to their device types. For group updates, null clears a single member and an empty list clears a list of members.
+- Use `equipment_create` to register equipment and `optical_train_create` to assemble a group using exact equipment names.
 - Use `equipment_delete` or `optical_train_delete` for explicit deletion requests. Device deletion detaches live references while preserving historical snapshots. Deleted groups disappear from new binding choices; existing assets retain historical equipment information.
 
 ## Projects

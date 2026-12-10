@@ -209,7 +209,7 @@ pnpm -C frontend test:host --nodes-2
 
 - **新增用户可见错误。** 例如 Siril 在执行叠加时退出且返回码为 1，使用已登记的 `SIRIL_RUN_FAILED`，附实际命令阶段、退出码和运行编号。节点首屏可显示「Siril 叠加在命令执行阶段中止，退出码为 1」，在详情展示编号及安全证据。为错误码、中英文、节点短消息和实际调用方补测试，覆盖无匹配词条与意外异常路径。入口：[错误目录](../astrophoto/core/error_catalog.py)、[节点包装](../astrophoto/workflow/node_definition.py)、[错误文案](../frontend/src/i18n/errorText.ts)、[词条测试](../tests/packaging/test_error_catalog_translations.py)。
 - **新增长任务。** 持久任务拥有 `operation_id`、`phase`、`receipt.processed/total`、`created_ns`、`finished_ns`、`cancel_requested`，失败保留 `error.code`，部分完成用真实计数。后端只声明真实具备的能力，前端 `canCancelTask`/重试/继续入口按回执显示。入口：[任务面板](../frontend/src/features/tasks/TaskPanel.vue)、[任务状态](../frontend/src/features/tasks/taskState.ts)、[操作调度](../astrophoto/storage/operations.py)、[历史精简](../astrophoto/storage/history.py)。
-- **首版诊断接入示例。** Core「结果入库」节点用执行编号记录来源验证结果，创建任务时原子保留来源，收到任务号记录已受理。后台按实际回执报告失败阶段、失败码和任务号。节点与任务通知沿原渠道出现，点详情按编号读取安全证据。 [Core 五节点适配](../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#4-完整适配实例core-五个公用节点)
+- **首版诊断接入示例。** Core「结果入库」节点用执行编号记录来源验证结果，创建任务时原子保留来源，收到任务号记录已受理。后台按实际回执报告失败阶段、失败码和任务号。节点与任务通知沿原渠道出现，点详情按编号读取安全证据。 [Core 五节点适配](../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#4-完整适配实例core-五个公用节点)
 
 ### 门禁与人工审查
 
@@ -236,7 +236,7 @@ pnpm -C frontend check:proxy
 
 ## 节点接口
 
-公共声明入口为 `astrophoto/workflow/node_definition.py`，共享画布控件在 `frontend/src/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md)。
+公共声明入口为 `astrophoto/workflow/node_definition.py`，共享画布控件在 `frontend/src/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/completed/refactor/2026-12-06_节点接口单轨迁移/log.md)。
 
 `NodeDefinition` 将节点 ID、分组、中英文名称和说明、输入输出、参数、预览配置与 Python `backend` 放在一处。`Input`、`Output` 使用 V3 类型名或自定义类型，`LocalizedText` 提供英文与中文；声明生成 V3 Schema 和中文节点翻译。普通后端接收声明的输入和参数；单输出直接返回值，多输出按顺序返回元组。需要宿主上下文的节点可声明 `with_node_context=True`，由后端接收节点类，并可返回原生 `NodeOutput`。目前自动同步中文资源的脚本只消费 Siril 注册表，其他能力模块的声明尚未接入该流程。
 

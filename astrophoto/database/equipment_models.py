@@ -1,6 +1,6 @@
 """Equipment and optical train records in assets.db."""
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey
+from sqlalchemy import JSON, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .models import Base
@@ -39,20 +39,6 @@ class Equipment(Base):
         CheckConstraint("length(trim(product_name)) BETWEEN 1 AND 120"),
         CheckConstraint("row_version >= 1"),
     )
-
-
-class CameraPreset(Base):
-    __tablename__ = "camera_presets"
-    id: Mapped[str] = mapped_column(primary_key=True)
-    camera_id: Mapped[str] = mapped_column(ForeignKey("equipment.id", ondelete="CASCADE"), index=True)
-    exposure_seconds: Mapped[float | None]
-    iso: Mapped[float | None]
-    gain: Mapped[float | None]
-    offset: Mapped[float | None]
-    binning: Mapped[str | None]
-    readout_mode: Mapped[str | None]
-    temperature_c: Mapped[float | None]
-    created_at_utc: Mapped[str]
 
 
 class OpticalTrain(Base):

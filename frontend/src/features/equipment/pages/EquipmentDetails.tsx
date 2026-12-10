@@ -9,7 +9,6 @@ import { useMutation } from '../../../shared/useMutation';
 import { EquipmentError, renderEquipmentError } from '../components/equipmentFields';
 import { ResourceContent } from '../../../shared/ResourceContent';
 import { deviceSpecificationFields } from '../components/deviceSpecifications';
-import CameraPresets from '../CameraPresets.vue';
 
 export const EquipmentDetails = defineComponent((props: {
   id: string; edit: (device: Device) => void; openTrain: (id: string) => void;
@@ -23,7 +22,7 @@ export const EquipmentDetails = defineComponent((props: {
   const { resource, refresh } = useResource(load);
   const action = useMutation();
   return () => {
-    const { edit, openTrain, deleted } = props;
+    const { openTrain, deleted } = props;
     return <ResourceContent resource={resource.value} loadingLabel={t('states.loading')} retry={refresh} renderError={renderEquipmentError} renderContent={device => {
       const usage = device.usage_summary;
       const basics = (['product_name', 'notes'] as const).filter(key => Boolean(device[key]?.trim()));
@@ -51,10 +50,9 @@ export const EquipmentDetails = defineComponent((props: {
             <Button class="ap-equipment-related" variant="link" size="link" {...{ type: 'button', onClick: () => openTrain(item.train_id) }}>{item.name}</Button>
           </li>)}</ul> : <p>{t('equipment.noUsage')}</p>}
         </section>
-        {device.equipment_type === 'camera' && <CameraPresets cameraId={device.id} />}
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? refresh : undefined} />
         <DetailActions editLabel={t('equipment.editAction')} pending={action.pending.value}
-          onEdit={() => edit(device)} onDelete={() => void action.run(async signal => {
+          onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/equipment/${encodeURIComponent(device.id)}`, signal);
             const entries = Object.values(impact.references).flat();

@@ -8,14 +8,12 @@
       "unknown": "Unknown",
       "apply": "Apply filters"
     },
-    "biasCalibrationState": "Bias calibration state",
     "replaceCalibrationTitle": "Replace calibration master",
     "replaceCalibrationMessage": "The current master is ‘{name}’. Replace it with the selected master?",
     "calibrationWarnings": {
-      "check_bias_exposure": "Check that the Bias uses the shortest exposure supported by the camera.",
-      "possible_duplicate_bias": "Bias may be subtracted twice in the processing workflow.",
-      "bias_calibration_unknown": "The master's Bias calibration state is unknown; check the workflow."
+      "check_bias_exposure": "Check that the Bias uses the shortest exposure supported by the camera."
     },
+    "importProjectSection": "Project",
     "importProject": "Add to project (optional)",
     "importProjectFailed": "The assets were imported but could not be added to the project. Add them from the project later.",
     "presets": {
@@ -46,7 +44,9 @@
     "basicInformation": "Basic information",
     "equipmentAndFilter": "Equipment and filter",
     "chooseFrameFirst": "Choose a frame type before binding calibration masters.",
-    "noMatchingMasters": "No available calibration masters. Check the equipment and capture parameters.",
+    "noMatchingMasters": "No calibration masters match the equipment.",
+    "captureNotEntered": "Not entered",
+    "importOwnershipRequired": "Select the frame purpose and its camera or equipment group.",
     "selectCalibration": "Select master frame",
     "calibrationRefreshRequired": "Retry checking the selected master frames before importing.",
     "assetType": "Asset type",
@@ -58,10 +58,10 @@
       "image_result": "Image Result"
     },
     "importTypeDescriptions": {
-      "subframe_collection": "Import a folder containing multiple captured or calibration subframes.",
-      "video": "Import a captured video, such as a planetary or lunar video.",
-      "master_frame": "Import an image stacked from multiple subframes for calibration or image processing.",
-      "image_result": "Import a processed or stitched image."
+      "subframe_collection": "Import a set of light, dark, bias, or flat subframes.",
+      "video": "Import a planetary, lunar, or solar capture video.",
+      "master_frame": "Import a master light, dark, bias, or flat frame.",
+      "image_result": "Import an image that has been stretched, color-adjusted, or stitched."
     },
     "captureParameters": "Capture Parameters",
     "noFilter": "None",
@@ -72,9 +72,8 @@
     "bindingFailedHint": "Open the asset details to bind the calibration frame.",
     "retryBinding": "Retry Binding",
     "bindCalibration": "Bind Calibration Masters",
-    "calibrationSource": "Source subframe group",
     "masterPurpose": {
-      "light": "Image master"
+      "light": "Light"
     },
     "facet": {
       "asset_type": "Asset type",
@@ -338,7 +337,6 @@
       "mtime_ns": "File modification time",
       "extension": "File extension",
       "source_asset_id": "Source asset ID",
-      "source_collection_id": "Source collection ID",
       "node": "Source node",
       "workflow": "Source workflow",
       "workspace_id": "Storage location",

@@ -40,7 +40,7 @@ class CollectionSource(OutputModel):
 class FileSource(OutputModel):
     id: str
     name: str | None
-    field: Literal["source_asset_id", "calibration_source_asset_id", "source_collection_id"]
+    field: Literal["source_asset_id", "calibration_source_asset_id"]
     revision: int
 
 

@@ -3,8 +3,7 @@
 from ...api.contract import IdPath, RouteSpec
 from ..http_errors import INPUT_POLICY
 from ..schemas import DeleteConfirmation, DeletionImpact, NameLookup
-from .schemas import (CreateTrain, PatchTrain, TrainDetail, TrainPage, TrainQuery,
-                      TrainUpdateResult, UpdateTrainByName)
+from .schemas import CreateTrain, TrainDetail, TrainPage, TrainQuery
 
 
 def listing(service, call):
@@ -19,20 +18,12 @@ def create(service, call):
     return service.optical_trains.create_train(call.body)
 
 
-def edit(service, call):
-    return service.optical_trains.update_train(call.path.id, call.body)
-
-
 def remove(service, call):
     service.optical_trains.delete_train(call.path.id, call.body.token)
 
 
 def resolve_name(service, call):
     return service.optical_trains.resolve_name(call.body.name)
-
-
-def update_name(service, call):
-    return service.optical_trains.update_by_name(call.body.name, call.body.changes)
 
 
 def deletion_impact(service, call):
@@ -43,13 +34,10 @@ def routes():
     policy = {"group": "equipment", "auth": "equipment", **INPUT_POLICY}
     return [
         RouteSpec("POST", "/optical-trains/resolve", resolve_name, body_model=NameLookup, response_model=TrainDetail, **policy),
-        RouteSpec("POST", "/optical-trains/by-name/update", update_name, body_model=UpdateTrainByName, response_model=TrainUpdateResult, **policy),
         RouteSpec("GET", "/optical-trains/{id}/deletion-impact", deletion_impact, path_model=IdPath,
                   response_model=DeletionImpact, **policy),
         RouteSpec("GET", "/optical-trains", listing, query_model=TrainQuery, response_model=TrainPage, **policy),
         RouteSpec("POST", "/optical-trains", create, 201, body_model=CreateTrain, response_model=TrainDetail, **policy),
         RouteSpec("GET", "/optical-trains/{id}", detail, path_model=IdPath, response_model=TrainDetail, **policy),
         RouteSpec("DELETE", "/optical-trains/{id}", remove, 204, path_model=IdPath, body_model=DeleteConfirmation, **policy),
-        RouteSpec("PATCH", "/optical-trains/{id}", edit, path_model=IdPath, body_model=PatchTrain,
-                  response_model=TrainDetail, **policy),
     ]

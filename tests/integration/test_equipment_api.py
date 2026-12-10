@@ -21,7 +21,7 @@ async def remove_test_records(client):
         cursor = None
         records = []
         while True:
-            params = {"archived": "all", "limit": "100"}
+            params = {"limit": "100"}
             if cursor is not None:
                 params["after"] = cursor
             response = await client.get(collection, params=params, headers=BROWSER)
@@ -33,24 +33,16 @@ async def remove_test_records(client):
                 break
         for record in records:
             path = f"{collection}/{record['id']}"
-            if collection == TRAINS and record["status"] != "archived":
-                receipt = await client.patch(path, headers=BROWSER, json={
-                    "name": record["name"],
-                })
-                assert receipt.status == 200, await receipt.text()
-                record["row_version"] = (await receipt.json())["row_version"]
             impact = await client.get(f"{path}/deletion-impact", headers=BROWSER)
             assert impact.status == 200, await impact.text()
             receipt = await client.delete(path, headers=BROWSER, json={"token": (await impact.json())["token"]})
             if receipt.status != 204 or not receipt.headers.get("X-Request-ID"):
                 failures.append(f"DELETE {path}: {receipt.status} {await receipt.text()}")
             removed = await client.get(path, headers=BROWSER)
-            if collection == TRAINS:
-                assert removed.status == 200 and (await removed.json())["status"] == "deleted"
-            elif removed.status != 404:
+            if removed.status != 404:
                 failures.append(f"GET {path} after DELETE: {removed.status}")
-        remaining = await client.get(collection, params={"archived": "all"}, headers=BROWSER)
-        if remaining.status != 200 or collection == TRAINS and (await remaining.json())["items"]:
+        remaining = await client.get(collection, headers=BROWSER)
+        if remaining.status != 200 or (await remaining.json())["items"]:
             failures.append(f"{collection} still contains test records or cannot be read")
     assert not failures, "\n".join(failures)
 
@@ -73,8 +65,7 @@ async def equipment_client(tmp_path):
                 runtime.trusted_local = True
                 await remove_test_records(client)
     finally:
-        runtime.storage.operations.pool.shutdown(wait=True)
-        runtime.storage.db.engine.dispose()
+        runtime.lifecycle.close()
 
 
 def test_train_dangling_member_is_recovery_error_not_empty_summary(tmp_path):
@@ -158,13 +149,11 @@ def test_named_train_members_use_the_same_role_and_name_checks_as_ids(tmp_path):
             listing = await client.get(TRAINS, headers=BROWSER, params={"exact_name": " MAIN TRAIN "})
             assert listing.status == 200, await listing.text()
             assert [item["id"] for item in (await listing.json())["items"]] == [train["id"]]
-            ambiguous = await client.patch(f"{TRAINS}/{train['id']}", headers=agent, json={
-                "camera_name": "Café", "camera_id": camera_id,
+            ambiguous = await client.post(TRAINS, headers=agent, json={
+                "name": "Ambiguous", "camera_name": "Café", "camera_id": camera_id,
             })
             assert ambiguous.status == 422
             assert (await ambiguous.json())["error"]["details"]["fields"] == {"camera_name": "duplicate_selector"}
-            released = await client.patch(f"{TRAINS}/{train['id']}", headers=agent, json={"camera_name": None})
-            assert released.status == 200 and (await released.json())["camera_id"] is None
 
     asyncio.run(exercise())
 
@@ -201,12 +190,8 @@ def test_equipment_validation_preserves_field_reasons_and_query_errors(tmp_path)
                 "equipment_type": "camera", "name": "Camera", "product_name": "Product",
             })
             assert device.status == 201
-            path = f"{EQUIPMENT}/{(await device.json())['id']}"
             member_id = str(uuid4())
             for method, url, body, fields in (
-                ("PATCH", path, {"name": None}, {"name": "invalid_value"}),
-                ("PATCH", path, {}, {"body": "invalid_value"}),
-                ("PATCH", path, {"product_name": "  "}, {"product_name": "required"}),
                 ("POST", TRAINS, {"name": "Group", "filter_ids": [member_id, member_id]}, {"filter_ids": "duplicate"}),
                 ("POST", TRAINS, {"name": "Group", "other_ids": [None]}, {"other_ids": "invalid_value"}),
             ):
@@ -218,7 +203,7 @@ def test_equipment_validation_preserves_field_reasons_and_query_errors(tmp_path)
             for query in ("?limit=1&limit=2", "?unexpected=1"):
                 response = await client.get(EQUIPMENT + query, headers=BROWSER)
                 assert (response.status, (await response.json())["error"]["code"]) == (400, "INVALID_REQUEST")
-            for query, field in (("?limit=1.0", "limit"), ("?after=bad-id", "after"), ("?status=invalid", "status")):
+            for query, field in (("?limit=1.0", "limit"), ("?after=bad-id", "after")):
                 response = await client.get(TRAINS + query, headers=BROWSER)
                 error = (await response.json())["error"]
                 assert (response.status, error["details"]["fields"]) == (422, {field: "invalid_value"})
@@ -226,7 +211,7 @@ def test_equipment_validation_preserves_field_reasons_and_query_errors(tmp_path)
     asyncio.run(exercise())
 
 
-def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
+def test_equipment_create_read_delete_without_edit(tmp_path):
 
     async def exercise():
         async with equipment_client(tmp_path) as (client, runtime):
@@ -239,12 +224,9 @@ def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
             device = await created.json()
             path = f"{EQUIPMENT}/{device['id']}"
             assert (await client.get(path, headers=read)).status == 200
-            updated = await client.patch(path, headers=write, json={"name": "New"})
-            assert updated.status == 200, await updated.text()
-            rejected = await client.patch(path, headers=write, json={"name": "Retired", "expected_version": 1})
-            assert rejected.status == 422
-            assert (await rejected.json())["error"]["details"]["fields"] == {"expected_version": "unknown_field"}
-            assert (await (await client.get(path, headers=read)).json())["name"] == "New"
+            assert (await client.patch(path, headers=write, json={"name": "New"})).status == 405
+            assert (await client.get(f"{path}/presets", headers=read)).status == 404
+            assert (await (await client.get(path, headers=read)).json())["name"] == "Camera"
             assert (await client.delete(path, headers={**write, "Origin": "http://other.invalid"})).status == 403
             created_train = await client.post(TRAINS, headers=write, json={"name": "Group", "camera_id": device["id"]})
             assert created_train.status == 201, await created_train.text()
@@ -257,15 +239,12 @@ def test_equipment_crud_without_credentials_or_delete_approval(tmp_path):
             assert deleted.status == 204, await deleted.text()
             assert (await client.get(path, headers=read)).status == 404
             assert (await (await client.get(route, headers=read)).json())["camera_id"] is None
-            draft = await client.patch(route, headers=write, json={
-                "name": "Updated group",
-            })
-            assert draft.status == 200, await draft.text()
+            assert (await client.patch(route, headers=write, json={"name": "Updated group"})).status == 405
             impact = await client.get(f"{route}/deletion-impact", headers=write)
             assert impact.status == 200, await impact.text()
             removed = await client.delete(route, headers=write, json={"token": (await impact.json())["token"]})
             assert removed.status == 204, await removed.text()
-            assert (await (await client.get(route, headers=read)).json())["status"] == "deleted"
+            assert (await client.get(route, headers=read)).status == 404
             replacement = await client.post(TRAINS, headers=write, json={"name": "Updated group"})
             assert replacement.status == 201, await replacement.text()
 
@@ -322,10 +301,9 @@ def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monk
             url = f"http://127.0.0.1:{browser.server.port}"
             async with Client(create_server(url), mode="legacy", elicitation_handler=elicit) as agent:
                 added = await agent.call_tool("equipment_create", {
-                    "equipment_type": "camera", "name": "Camera", "product_name": "Test camera",
+                    "equipment_type": "camera", "name": "Camera", "product_name": "Test camera", "notes": "North",
                 })
                 assert added.data["name"] == "Camera"
-                await agent.call_tool("equipment_update", {"name": "Camera", "notes": "North"})
                 viewed = await agent.call_tool("equipment_get", {"name": "Camera"})
                 assert viewed.data["notes"] == "North"
                 preview = (await agent.call_tool("equipment_deletion_impact", {"name": "Camera"})).data
@@ -334,14 +312,13 @@ def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monk
                 })).data["deleted"]
 
                 await agent.call_tool("optical_train_create", {"name": "Group"})
-                await agent.call_tool("optical_train_update", {"name": "Group", "new_name": "Group updated"})
-                read = await agent.call_tool("optical_train_get", {"name": "Group updated"})
-                assert read.data["name"] == "Group updated"
-                preview = (await agent.call_tool("optical_train_deletion_impact", {"name": "Group updated"})).data
+                read = await agent.call_tool("optical_train_get", {"name": "Group"})
+                assert read.data["name"] == "Group"
+                preview = (await agent.call_tool("optical_train_deletion_impact", {"name": "Group"})).data
                 assert (await agent.call_tool("optical_train_delete", {
-                    "name": "Group updated", "confirmation": preview["confirmation"], "confirmed": True,
+                    "name": "Group", "confirmation": preview["confirmation"], "confirmed": True,
                 })).data["deleted"]
-                assert (await agent.call_tool("optical_train_list", {"query": "Group updated"})).data["items"] == []
+                assert (await agent.call_tool("optical_train_list", {"query": "Group"})).data["items"] == []
                 assert not confirmed
 
     asyncio.run(exercise())
@@ -389,15 +366,13 @@ def test_equipment_api_cleanup_runs_after_case_error(tmp_path):
                 train = await client.post(TRAINS, headers=BROWSER,
                                           json={"name": "Partial", "camera_id": camera["id"]})
                 assert train.status == 201, await train.text()
-                archived = await client.post(f"{EQUIPMENT}/{camera['id']}/archive", headers=BROWSER)
-                assert archived.status == 200, await archived.text()
                 raise RuntimeError("simulated case failure")
 
         # A fresh HTTP client pointed at the same root detects leftovers independently of teardown.
         async with equipment_client(tmp_path) as (client, runtime):
             runtime.trusted_local = True
             for collection in (TRAINS, EQUIPMENT):
-                response = await client.get(collection, params={"archived": "all"}, headers=BROWSER)
+                response = await client.get(collection, headers=BROWSER)
                 assert response.status == 200, await response.text()
                 assert (await response.json())["items"] == []
 

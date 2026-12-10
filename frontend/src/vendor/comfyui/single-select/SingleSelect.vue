@@ -80,9 +80,11 @@
             :disabled="opt.disabled"
             :class="selectItemVariants({ layout: 'single' })"
           >
-            <SelectItemText class="truncate">
-              {{ opt.name }}
-            </SelectItemText>
+            <div v-if="opt.description" class="ap-select-option-details">
+              <SelectItemText class="truncate">{{ opt.name }}</SelectItemText>
+              <small>{{ opt.description }}</small>
+            </div>
+            <SelectItemText v-else class="truncate">{{ opt.name }}</SelectItemText>
             <SelectItemIndicator
               class="flex shrink-0 items-center justify-center"
             >
@@ -169,3 +171,14 @@ const optionStyle = usePopoverSizing({
   maxWidth: popoverMaxWidth
 })
 </script>
+
+<style scoped>
+.ap-select-option-details {
+  min-width: 0;
+  display: grid;
+}
+.ap-select-option-details small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+</style>

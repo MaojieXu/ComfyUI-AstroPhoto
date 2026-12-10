@@ -118,6 +118,8 @@ def remove_file(runtime, kind, ident, member_id, body, *, selector=None):
         if member:
             catalog_queries.read_dates(session, target)
         deleted_id = member or target
+        log_type = ("subframe" if member else catalog_queries.image_result_type(session, target)
+                    if kind == "image_result" else kind)
         for key, candidate in files.prepare(session, impact):
             files.remove(key, candidate)
         if member:
@@ -128,7 +130,7 @@ def remove_file(runtime, kind, ident, member_id, body, *, selector=None):
     receipt = deletion_receipt(deleted_id, impact, files)
     runlog.record("asset.change", "finished", outcome="succeeded", stage="delete_managed_file",
                   source="host.storage", attrs={
-                      "action": "delete", "entity_type": "subframe" if member_id else kind, "entity_id": deleted_id,
+                      "action": "delete", "entity_type": log_type, "entity_id": deleted_id,
                       "total_count": 1, "deleted_count": 1, "remaining_count": 0,
                       "cleanup_pending": receipt["cleanup_pending"],
                   })
