@@ -11,9 +11,9 @@ import '../../src/styles/theme.css';
 const api = vi.hoisted(() => ({ fetchMcp: vi.fn(), retryMcp: vi.fn() }));
 vi.mock('../../src/api/mcp', () => api);
 
-test('shows registered agents and client configuration without status lights', async () => {
+test('shows client configuration without status lights', async () => {
   api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,
-    connections: [{ id: 'one', role: 'Codex', state: 'connected', operation: null }], registrations: ['Codex'], unassociated_registration: false });
+    connections: [{ id: 'one', state: 'connected', operation: null }] });
   const container = document.createElement('div'); document.body.append(container);
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
   try {
@@ -22,33 +22,14 @@ test('shows registered agents and client configuration without status lights', a
     await expect.poll(() => document.querySelector('.ap-mcp-detail')).not.toBeNull();
     expect(document.querySelector('.ap-mcp-detail pre')).toBeNull();
     expect(document.body.textContent).not.toContain('Reference configuration');
-    expect(document.body.textContent).toContain('Codex');
     expect(wrapper.find('.ap-mcp-dot').exists()).toBe(false);
     expect(document.body.textContent).not.toContain('MCP available');
   } finally { wrapper.unmount(); container.remove(); }
 });
 
-test('wraps a 120-character registration name without horizontal scrolling', async () => {
-  const role = 'W'.repeat(120);
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null,
-    connections: [], registrations: [role], unassociated_registration: false });
-  const container = document.createElement('div'); document.body.append(container);
-  const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
-  try {
-    await page.getByRole('button', { name: 'Connect AI', exact: true }).click();
-    await expect.element(page.getByRole('dialog').getByText(role, { exact: true })).toBeVisible();
-    const dialog = document.querySelector<HTMLElement>('.ap-mcp-detail')!;
-    const name = dialog.querySelector('.ap-mcp-role')!;
-    const range = document.createRange();
-    range.selectNodeContents(name);
-    expect(range.getClientRects().length).toBeGreaterThan(1);
-    expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);
-  } finally { wrapper.unmount(); container.remove(); }
-});
-
 test('localizes the port conflict notice and keeps the system error in diagnostics', async () => {
   const systemError = '[WinError 10048] 通常每个套接字地址只允许使用一次。';
-  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp', error: { code: 'PORT_IN_USE', message: systemError }, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp', error: { code: 'PORT_IN_USE', message: systemError }, connections: [] });
   api.retryMcp.mockResolvedValue(undefined);
   app.extensionManager.toast.error.mockReturnValueOnce(76).mockReturnValue(77);
   const container = document.createElement('div'); document.body.append(container);
@@ -77,28 +58,8 @@ test('localizes the port conflict notice and keeps the system error in diagnosti
   } finally { wrapper.unmount(); container.remove(); }
 });
 
-test('an open connection panel reflects registration changes without a page refresh', async () => {
-  const running = { status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] };
-  api.fetchMcp.mockResolvedValue({ ...running, registrations: [], unassociated_registration: false });
-  const container = document.createElement('div'); document.body.append(container);
-  const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
-  try {
-    await page.getByRole('button', { name: 'Connect AI', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await expect.element(dialog.getByText('No agent registered')).toBeVisible();
-    api.fetchMcp.mockResolvedValue({ ...running, registrations: ['Codex', 'Pi', null], unassociated_registration: true });
-    await expect.element(dialog.getByText('Codex', { exact: true }), { timeout: 5000 }).toBeVisible();
-    await expect.element(dialog.getByText('Pi', { exact: true })).toBeVisible();
-    await expect.element(dialog.getByText('Unknown agent', { exact: true })).toBeVisible();
-    await expect.element(dialog.getByText('An agent attempted to register, but its identity could not be associated.')).toBeVisible();
-    api.fetchMcp.mockRejectedValue(new Error('unavailable'));
-    await expect.element(dialog.getByText('Checking or status unknown'), { timeout: 5000 }).toBeVisible();
-    await expect.element(dialog.getByText('Codex', { exact: true })).not.toBeInTheDocument();
-  } finally { wrapper.unmount(); container.remove(); }
-});
-
 test('keyboard focus and Escape expose and dismiss details', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
   try {
@@ -112,7 +73,7 @@ test('keyboard focus and Escape expose and dismiss details', async () => {
 });
 
 test('pointer can open details and move into them', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
   try {
@@ -124,7 +85,7 @@ test('pointer can open details and move into them', async () => {
 
 
 test('client configuration can be selected inside the hover panel', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
@@ -143,7 +104,7 @@ test('client configuration can be selected inside the hover panel', async () => 
 });
 
 test('a hover-opened panel remains open while selecting a client and copying', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
@@ -168,7 +129,7 @@ test('a hover-opened panel remains open while selecting a client and copying', a
 });
 
 test('missing dependency reports the repair command in the issue notice', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp', error: { code: 'DEPENDENCY_MISSING', message: 'No module', repair_command: "& 'C:/Comfy Python/python.exe' -m pip install -r 'requirements.txt'" }, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp', error: { code: 'DEPENDENCY_MISSING', message: 'No module', repair_command: "& 'C:/Comfy Python/python.exe' -m pip install -r 'requirements.txt'" }, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
   try {
@@ -184,7 +145,7 @@ test('missing dependency reports the repair command in the issue notice', async 
 });
 
 test('copies the general prompt in the selected interface language', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const i18n = createFrontendI18n();
@@ -203,7 +164,7 @@ test('copies the general prompt in the selected interface language', async () =>
 });
 
 test('reports a clipboard failure without referring to a preview', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
@@ -216,7 +177,7 @@ test('reports a clipboard failure without referring to a preview', async () => {
 });
 
 test('hover previews MCP details while a click pins them until an outside click', async () => {
-  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [], registrations: [], unassociated_registration: false });
+  api.fetchMcp.mockResolvedValue({ status: 'running', url: 'http://127.0.0.1:8765/mcp', error: null, connections: [] });
   const container = document.createElement('div'); document.body.append(container);
   const outside = document.createElement('button'); outside.textContent = 'Outside'; outside.style.cssText = 'position:fixed;right:0;bottom:0'; document.body.append(outside);
   const wrapper = mount(McpIndicator, { attachTo: container, global: { plugins: [createFrontendI18n()] } });
@@ -243,7 +204,7 @@ test('hover previews MCP details while a click pins them until an outside click'
 test('localizes the host restriction failure and keeps the reason in diagnostics', async () => {
   const message = 'Use a local, single-user ComfyUI host without TLS or CORS.';
   api.fetchMcp.mockResolvedValue({ status: 'failed', url: 'http://127.0.0.1:8765/mcp',
-    error: { code: 'HOST_NOT_LOCAL', message }, connections: [], registrations: [], unassociated_registration: false });
+    error: { code: 'HOST_NOT_LOCAL', message }, connections: [] });
   const toast = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
   const dismiss = app.extensionManager.toast.dismiss as ReturnType<typeof vi.fn>;
   toast.mockReturnValue(72).mockReturnValueOnce(71);

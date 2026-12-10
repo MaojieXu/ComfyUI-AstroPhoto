@@ -287,19 +287,15 @@ def test_route_input_adapters_report_invalid_types_as_input_errors():
 
 
 def test_native_denial_records_the_real_code_and_request_id(tmp_path):
-    from time import monotonic, sleep
+    import json
 
     from astrophoto.api.dispatch import native_handler, note_native_failure
-    from astrophoto.system.log_store import DiagnosticSelector
+    from astrophoto.system.startup_log import StartupLog
     from astrophoto.system.runlog import RunLog
 
-    (tmp_path / "runtime/logs").mkdir(parents=True)
-    (tmp_path / "runtime/locks").mkdir(parents=True)
     log = RunLog()
-    log.attach(tmp_path)
-    deadline = monotonic() + 10
-    while monotonic() < deadline and not log.capabilities()["available"]:
-        sleep(0.02)
+    session = StartupLog(tmp_path / "logs", "test")
+    log.start(session)
     assert log.capabilities()["available"]
 
     async def deny(request):
@@ -319,12 +315,13 @@ def test_native_denial_records_the_real_code_and_request_id(tmp_path):
             assert response.status == 403
             assert body["error"]["code"] == "UNAUTHORIZED_STORAGE_OPERATION"
             assert response.headers["X-Request-ID"] == body["request_id"]
-            log.flush()
-            page = log.get(DiagnosticSelector("request_id", body["request_id"]))
-            recorded = [event for event in page.events if event["event_name"] == "http.request"]
-            assert recorded[-1]["error_code"] == "UNAUTHORIZED_STORAGE_OPERATION"
-            assert recorded[-1]["stage"] == "authorize"
-            assert recorded[-1]["outcome"] == "denied"
+            recorded = [json.loads(line) for line in session.snapshot()[1].splitlines()]
+            recorded = [event for event in recorded
+                        if event["attributes"].get("request_id") == body["request_id"]
+                        and event["event_name"] == "http.request"]
+            assert recorded[-1]["attributes"]["error_code"] == "UNAUTHORIZED_STORAGE_OPERATION"
+            assert recorded[-1]["attributes"]["stage"] == "authorize"
+            assert recorded[-1]["attributes"]["outcome"] == "denied"
 
     try:
         asyncio.run(exercise())
@@ -333,20 +330,16 @@ def test_native_denial_records_the_real_code_and_request_id(tmp_path):
 
 
 def test_canvas_native_failure_adds_evidence_without_changing_body_or_http_status(tmp_path):
-    from time import monotonic, sleep
+    import json
 
     from astrophoto.api.dispatch import native_handler
-    from astrophoto.system.log_store import DiagnosticSelector
+    from astrophoto.system.startup_log import StartupLog
     from astrophoto.system.runlog import RunLog
     from astrophoto.workflow.canvas.routes import canvas_routes
 
-    (tmp_path / "runtime/logs").mkdir(parents=True)
-    (tmp_path / "runtime/locks").mkdir(parents=True)
     log = RunLog()
-    log.attach(tmp_path)
-    deadline = monotonic() + 10
-    while monotonic() < deadline and not log.capabilities()["available"]:
-        sleep(0.02)
+    session = StartupLog(tmp_path / "logs", "test")
+    log.start(session)
     assert log.capabilities()["available"]
     runtime = SimpleNamespace(trusted_local=True, runlog=log, runtime_instance_id=str(UUID(int=7)), storage=None)
     spec = next(item for item in canvas_routes(runtime) if item.path == "/canvas/workflows")
@@ -360,11 +353,14 @@ def test_canvas_native_failure_adds_evidence_without_changing_body_or_http_statu
             assert await response.json() == {"error": {"code": "INVALID_CANVAS_REQUEST"}}
             assert response.headers["X-AstroPhoto-Failure-Stage"] == "validate_canvas_request"
             assert response.headers["X-AstroPhoto-Failure-Reason"] == "validate_input"
-            log.flush()
-            page = log.get(DiagnosticSelector("request_id", response.headers["X-Request-ID"]))
-            failure, = (event for event in page.events if event.get("failure_role") == "primary")
-            assert failure["attrs"]["http_status"] == 400
-            assert failure["event_id"] == response.headers["X-AstroPhoto-Event-ID"]
+            entries = [json.loads(line) for line in session.snapshot()[1].splitlines()]
+            failure, = (event for event in entries
+                        if event["attributes"].get("failure_role") == "primary"
+                        and event["attributes"].get("request_id") == response.headers["X-Request-ID"])
+            assert failure["attributes"]["http_status"] == 400
+            assert failure["attributes"]["error_code"] == "INVALID_CANVAS_REQUEST"
+            assert failure["attributes"]["stage"] == "validate_canvas_request"
+            assert failure["attributes"]["reason_code"] == "validate_input"
 
     try:
         asyncio.run(exercise())

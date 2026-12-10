@@ -6,7 +6,7 @@ from pydantic import MISSING
 from ..api.contracts import CanonicalID
 from ..operations.equipment import deletion, presets, records
 from ..protocol.annotations import DELETE_NON_IDEMPOTENT, READ, UNSET, WRITE
-from .schemas.equipment import Archive, Kind, Name, Notes, Ordering, ProductName, Query, TechnicalFields
+from .schemas.equipment import Kind, Name, Notes, Ordering, ProductName, Query, TechnicalFields
 from .schemas.library import CaptureParameters
 from .schemas.shared import Limit
 
@@ -14,17 +14,17 @@ from .schemas.shared import Limit
 def register_equipment(server: FastMCP, client):
     @server.tool(annotations=READ)
     async def equipment_list(query: Query | MISSING = UNSET, equipment_type: Kind | None | MISSING = UNSET,
-                             archive_filter: Archive | MISSING = UNSET, sort_by: Ordering | MISSING = UNSET,
+                             sort_by: Ordering | MISSING = UNSET,
                              continue_with: str | None = None, limit: Limit | MISSING = UNSET, *, ctx: Context) -> dict:
-        """Search equipment by name or product name. Filter by type and archive status, then sort and paginate."""
+        """Search equipment by name or product name. Filter by type, then sort and paginate."""
         return await records.list_equipment(client, ctx, query=query, equipment_type=equipment_type,
-                                            archive_filter=archive_filter, sort_by=sort_by,
+                                            sort_by=sort_by,
                                             continue_with=continue_with, limit=limit)
 
     @server.tool(annotations=READ)
-    async def equipment_get(name: Name, include_archived: bool = False) -> dict:
+    async def equipment_get(name: Name) -> dict:
         """Get one equipment item and equipment group references by its unique name."""
-        return await records.get_equipment(client, name=name, include_archived=include_archived)
+        return await records.get_equipment(client, name=name)
 
     @server.tool(annotations=READ)
     async def equipment_preset_list(camera: Name) -> dict:
@@ -76,10 +76,6 @@ def register_equipment(server: FastMCP, client):
         return await records.update_equipment(client, name=name, new_name=new_name, product_name=product_name,
                                               notes=notes, technical_fields=technical_fields)
 
-    @server.tool(annotations=WRITE)
-    async def equipment_set_archived(name: Name, archived: bool) -> dict:
-        """Archive or restore an equipment item by exact name; archived=true archives, false restores."""
-        return await records.set_archived(client, name=name, archived=archived)
 
     @server.tool(annotations=DELETE_NON_IDEMPOTENT)
     async def equipment_delete(name: Name, confirmation: str | None = None,

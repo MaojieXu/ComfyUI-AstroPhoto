@@ -14,6 +14,7 @@ from fastmcp.exceptions import ToolError
 
 from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.system.startup_log import StartupLog
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto_mcp.server import create_server
@@ -39,6 +40,10 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
 
         runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", root),
                             host_temp=tmp_path / "host-temp", on_ready=lambda _storage: None)
+        runtime.startup_log = StartupLog(tmp_path / "pending", "test")
+        runtime.lifecycle.startup_log = runtime.startup_log
+        runtime.runlog.start(runtime.startup_log)
+        assert runtime.runlog.record("backend.started", "finished", outcome="succeeded", source="host.lifecycle")
         runtime.trusted_local = True
         routes = web.RouteTableDef()
         register_routes(routes, runtime)
@@ -62,7 +67,8 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
                 async with Client(create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy") as agent:
                     assert (await agent.call_tool("library_list", {})).data["items"] == []
             assert (root / "database" / "assets.db").is_file()
-            assert (root / "runtime/logs/diagnostics.sqlite3").is_file()
+            assert runtime.startup_log.path.parent == root / "runtime/logs"
+            assert runtime.startup_log.path.is_file()
         finally:
             runtime.lifecycle.close()
             runtime.runlog.close()

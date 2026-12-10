@@ -157,7 +157,6 @@ class ImportErrorEntry(OutputModel):
     code: Annotated[str, Field(min_length=1)]
     stage: str | MISSING = MISSING
     reason_code: str | MISSING = MISSING
-    event_id: CanonicalId | MISSING = MISSING
 
 
 class PreviewResult(OutputModel):
@@ -184,7 +183,6 @@ class ErrorCode(OutputModel):
     code: Annotated[str, Field(min_length=1)]
     stage: str | MISSING = MISSING
     reason_code: str | MISSING = MISSING
-    event_id: CanonicalId | MISSING = MISSING
 
 
 class BindingError(ErrorCode):

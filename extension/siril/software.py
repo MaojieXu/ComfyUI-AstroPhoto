@@ -89,13 +89,15 @@ class SoftwareService:
         return {"path": str(path), "version": VERSION, "fingerprint": identity,
                 "verified_at": datetime.now(timezone.utc).isoformat()}
 
-    def save(self, value):
+    def save(self, value, *, on_binding=None):
         row = self.probe(value)
         with self.lifecycle.lock, self.runtime.workspaces.lock():
             if executable(row["path"])[1] != row["fingerprint"]:
                 raise errors.StorageError("SIRIL_REVALIDATION_REQUIRED")
             settings = storage_config.load_storage_settings(self.root)
             software = settings.setdefault("software", {})
+            if on_binding is not None:
+                on_binding("replace" if "siril" in software else "bind")
             software["siril"] = row
             resume = self.lifecycle.enabled(settings) and not self.lifecycle.active
             if resume:

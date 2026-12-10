@@ -56,7 +56,7 @@ const catalogDetails = ref<InstanceType<typeof CatalogDetails>>();
 const groupDetails = ref<InstanceType<typeof CatalogDetails>>();
 const importEditor = ref<InstanceType<typeof ImportAssets>>();
 function showNotice(message: string) {
-  notifyHost('warning', message);
+  notifyHost('warning', message, {});
 }
 
 const menu = ref('');
@@ -295,7 +295,7 @@ function assetType(asset: Asset) {
       <CatalogDetails v-else-if="form.kind === 'detail'" ref="catalogDetails" :asset="form.asset" @group="selectedImportGroup = $event; close()" @changed="detailChanged" @removed="reload(); close(); if ($event) showNotice(t('assetLibrary.deletionCleanupPending'))" />
       <AssetEditor v-else-if="form.kind === 'asset'" ref="assetEditor"
         :asset="form.asset"
-        @changed="reload" @notice="showNotice($event)" @close="close" />
+        @changed="reload" @notice="showNotice" @close="close" />
     </div>
 
     <SidebarTabs v-show="!form" :items="tabs" :active="tab" prefix="ap-asset"

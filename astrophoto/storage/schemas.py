@@ -24,7 +24,6 @@ class StorageFailure(OutputModel):
     code: str
     message: str
     details: dict | None = None
-    event_id: str | None = None
 
 
 class Notice(OutputModel):
@@ -36,11 +35,6 @@ class Notice(OutputModel):
 
 class DatabaseRecovery(InputModel):
     source_path: HostPath
-
-
-class StorageResetRequest(InputModel):
-    backup_directory: HostPath | None = None
-    backup_id: CanonicalId | None = None
 
 
 class NoticeAcknowledgement(InputModel):
@@ -66,8 +60,6 @@ class StorageReset(OutputModel):
 
 
 class StorageStatus(OutputModel):
-    notification_generation: CanonicalId | MISSING = MISSING
-    notification_alias: CanonicalId | None | MISSING = MISSING
     status: StoragePhase | Literal["degraded"]
     lifecycle_status: StoragePhase
     step: StorageStep | None
@@ -232,10 +224,23 @@ class VolumeStatus(OutputModel):
     id: str
 
 
+class LocationPolicyIntent(InputModel):
+    kind: Literal["reorder", "quota"]
+    location_id: CanonicalId | None = None
+
+
 class LocationPolicy(InputModel):
     expected_revision: ExpectedRevision
     order: list[CanonicalId]
     quotas: dict[CanonicalId, QuotaBytes]
+    intent: LocationPolicyIntent | None = None
+
+    @model_validator(mode="after")
+    def validate_intent(self):
+        if self.intent and ((self.intent.kind == "reorder" and self.intent.location_id is not None) or
+                            (self.intent.kind == "quota" and self.intent.location_id not in self.quotas)):
+            raise ValueError("Location policy intent does not match submitted values")
+        return self
 
 
 class Updated(OutputModel):

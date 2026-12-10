@@ -4,16 +4,21 @@ import { showDetails } from '../../host/dialog';
 import { displayError, isRecord } from '../../api/client';
 import { fetchOperations, isPartialReceipt, mutate, operationPath, type Receipt } from '../../api/storage';
 import { errorText, type Translate } from '../../i18n/errorText';
-import type { NotificationEvidence } from '../../api/notificationReporting';
+
+export type TaskPollError = {
+  code: string;
+  stage?: string;
+  reasonCode?: string;
+  requestId?: string;
+};
 
 export const taskReceipts = shallowRef<Receipt[]>([]);
-export const taskPollError = shallowRef('');
+export const taskPollError = shallowRef<TaskPollError | null>(null);
 export const taskLocalErrors = shallowRef<Record<string, string>>({});
 const seen = new Map<string, string>();
 let initialized = false;
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let suspended = false;
 let panelOpen = false;
 let translate: Translate | undefined;
 
@@ -32,28 +37,26 @@ export function observeTask(id: string) {
 }
 
 export function notifyTask(id: string, state: string, kind: 'success' | 'error' | 'warning', title: string, description?: string,
-  action?: { label: string; onClick: () => unknown },
-  evidence?: Omit<NotificationEvidence, 'area' | 'key'>) {
+  action?: { label: string; onClick: () => unknown; opensDetails?: true }) {
   const key = `${id}:${state}`;
   if (notifications.has(key)) return;
-  const presented: NotificationEvidence = { area: 'tasks', key: state, operationId: id, ...evidence };
   if (kind === 'success') {
     dismissNotification(openNotices.get(id));
     openNotices.delete(id);
-    notifyHost(kind, title, { description, duration: 4000 }, presented);
+    notifyHost(kind, title, { description, duration: 4000 });
   } else {
     dismissNotification(openNotices.get(id));
     openNotices.set(id, notifyHost(kind, title, {
-      description, action, duration: kind === 'warning' ? 8000 : Infinity,
-    }, presented));
+      description, action: action?.opensDetails ? undefined : action,
+      detailsAction: action?.opensDetails ? action : undefined, duration: kind === 'warning' ? 8000 : Infinity,
+    }));
   }
   notifications.add(key);
 }
 
 export function reportTaskError(id: string, code: string, title: string, description?: string) {
   taskLocalErrors.value = { ...taskLocalErrors.value, [id]: code };
-  notifyTask(id, `error:${code}`, 'error', title, description ?? (translate ? errorText(translate, code) : code),
-    undefined, { errorCode: code });
+  notifyTask(id, `error:${code}`, 'error', title, description ?? (translate ? errorText(translate, code) : code));
 }
 
 export function clearTaskError(id: string) {
@@ -94,7 +97,7 @@ export async function retryTask(job: Receipt, signal?: AbortSignal) {
     if (!signal?.aborted && translate) {
       const code = displayError(cause).code;
       notifyTask(job.operation_id, `retry:${code}`, 'error', translate('taskPanel.retryFailed'), errorText(translate, code),
-        { label: translate('actions.retry'), onClick: () => retryTask(job, signal) }, { errorCode: code });
+        { label: translate('actions.retry'), onClick: () => retryTask(job, signal) });
     }
   } finally {
     retrying.delete(job.operation_id);
@@ -110,7 +113,7 @@ function reportOutcome(job: Receipt) {
   const details = (title: string, lines: string[], operationId = job.operation_id) => {
     const t = translate!;
     const facts = [...lines, `${t('diagnostics.taskId')}: ${operationId}`];
-    return { label: t('taskPanel.details'), onClick: () => {
+    return { label: t('taskPanel.details'), opensDetails: true as const, onClick: () => {
       const latest = taskReceipts.value.find(row => row.operation_id === job.operation_id) ?? job;
       const copy = { label: t('diagnostics.copyEvidence'), copied: t('diagnostics.copyEvidenceDone'),
         failed: t('diagnostics.copyEvidenceFailed') };
@@ -118,12 +121,7 @@ function reportOutcome(job: Receipt) {
         close?.();
         const current = taskReceipts.value.find(row => row.operation_id === job.operation_id);
         if (current) void retryTask(current);
-      } } : undefined, undefined, { label: t('diagnostics.export'), run: () => {
-        close?.();
-        void import('../diagnostics/open').then(module => module.openDiagnostics({
-          selector: { kind: 'operation_id', id: operationId },
-        }));
-      } }, copy);
+      } } : undefined, undefined, undefined, copy);
     } };
   };
   if (job.phase === 'completed' && !job.error) clearTaskError(job.operation_id);
@@ -131,7 +129,7 @@ function reportOutcome(job: Receipt) {
     const code = job.error?.code || firstError?.code || 'unexpected';
     const title = translate('taskPanel.failedTitle', { name });
     notifyTask(job.operation_id, `error:${code}`, 'error', title, errorText(translate, code),
-      details(title, [errorText(translate, code), code, ...issueDetails]), { errorCode: code });
+      details(title, [errorText(translate, code), code, ...issueDetails]));
   } else if (hasBindingFailure(job)) {
     notifyTask(job.operation_id, 'partial:binding', 'warning', translate('assetLibrary.bindingFailed'), translate('assetLibrary.bindingFailedHint'),
       details(translate('assetLibrary.bindingFailed'), [translate('assetLibrary.bindingFailedHint')]));
@@ -170,9 +168,7 @@ export function refreshTaskNotifications() {
 
 export function startTaskTracking(t: Translate) {
   translate = t;
-  if (controller || suspended) return;
-  window.addEventListener('pagehide', suspendTaskTracking);
-  window.addEventListener('pageshow', resumeTaskTracking);
+  if (controller) return;
   controller = new AbortController();
   const signal = controller.signal;
 
@@ -201,9 +197,13 @@ export function startTaskTracking(t: Translate) {
         if (leftActive !== rightActive) return leftActive ? -1 : 1;
         return (right.created_ns ?? 0) - (left.created_ns ?? 0);
       });
-      taskPollError.value = '';
+      taskPollError.value = null;
     } catch (cause) {
-      if (!signal.aborted) taskPollError.value = displayError(cause).code;
+      if (!signal.aborted) {
+        const error = displayError(cause);
+        taskPollError.value = { code: error.code, stage: error.stage, reasonCode: error.reasonCode,
+          requestId: error.requestId };
+      }
     } finally {
       if (!signal.aborted) timer = setTimeout(() => void poll(), 1200);
     }
@@ -211,25 +211,16 @@ export function startTaskTracking(t: Translate) {
   void poll();
 }
 
-function suspendTaskTracking() {
-  suspended = true;
+export function suspendTaskTracking() {
   controller?.abort();
   controller = undefined;
   clearTimeout(timer);
   timer = undefined;
-}
-
-function resumeTaskTracking() {
-  if (!suspended) return;
-  suspended = false;
-  if (translate) startTaskTracking(translate);
+  taskPollError.value = null;
 }
 
 export function stopTaskTracking() {
   suspendTaskTracking();
-  suspended = false;
-  window.removeEventListener('pagehide', suspendTaskTracking);
-  window.removeEventListener('pageshow', resumeTaskTracking);
   translate = undefined;
   seen.clear();
   notifications.clear();
@@ -238,6 +229,6 @@ export function stopTaskTracking() {
   initialized = false;
   panelOpen = false;
   taskReceipts.value = [];
-  taskPollError.value = '';
+  taskPollError.value = null;
   taskLocalErrors.value = {};
 }

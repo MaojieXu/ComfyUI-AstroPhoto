@@ -59,9 +59,9 @@
 | Siril 候选能力 | 候选、待决定 | [log](../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md) |
 | 节点双语与命令面 | 候选、待决定 | [log](../.agents/features/paused/feature/2026-12-06_节点双语与命令面/log.md) |
 | 节点接口单轨迁移 | 已确认目标、未实施 | [log](../.agents/features/paused/refactor/2026-12-06_节点接口单轨迁移/log.md) |
-| 契约治理索引 | 索引；仍有偏差 | [log](../.agents/features/paused/research/2026-12-06_契约治理索引/log.md) |
-| 拍摄组合与设备预设 | 已确认目标、未实现 | [log](../.agents/features/paused/feature/2026-12-06_拍摄组合与设备预设/log.md) |
-| 素材导入与设备表单 | 已确认未实现 | [log](../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) |
+| 契约治理索引 | 索引；仍有偏差 | [log](../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_契约治理索引/log.md) |
+| 拍摄组合与设备预设 | 已确认目标、未实现 | [log](../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_拍摄组合与设备预设/log.md) |
+| 素材导入与设备表单 | 已确认未实现 | [log](../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_素材导入与设备表单/log.md) |
 | 全业务错误通知与日志接入 | 已归档，部分验收待承接 | [log](../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/log.md) |
 | 错误码与契约一致性 | 活动，由全业务错误通知与日志接入承接 | [log](../.agents/features/active/refactor/2026-12-06_错误码与契约一致性/log.md) |
 | 知识检索 | 候选、待决定 | [log](../.agents/features/paused/feature/2026-12-06_知识检索/log.md) |
@@ -96,7 +96,7 @@ AstroPhoto 是面向 ComfyUI 的本地优先天文摄影工作台，服务于深
 
 | 差异 | 当前依据 | 待确认事项 |
 | --- | --- | --- |
-| 素材属性接口允许主帧与图像结果互转，界面只提供用途下拉 | [素材模块](modules/assets.md#状态与未完成项) · [素材导入与设备表单](../.agents/features/paused/feature/2026-12-06_素材导入与设备表单/log.md) | 用户已确认入库后类型固定；接口改为拒绝互转需单独实施。 |
+| 素材属性接口允许主帧与图像结果互转，界面只提供用途下拉 | [素材模块](modules/assets.md#状态与未完成项) · [素材导入与设备表单](../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_素材导入与设备表单/log.md) | 用户已确认入库后类型固定；接口改为拒绝互转需单独实施。 |
 | 离线或浏览器不可用时经 MCP 直接提交已保存工作流 | 已放弃（2026-12-06 第二批决定 6） | 不需要独立于在线画布的提交入口；在线画布提交能力另行验收。 |
 | 自动校准推荐、知识检索、用户记忆、通用参数实验、PixInsight | 对应主题 Feature 与模块状态表 | 目标行为与依赖未确认，不写成已实现。 |
 | 任务级就绪预检与统一的中断后任务回查 | 现有状态、存储和 MCP 诊断入口 | 规划，尚未形成统一结果与阻断说明。 |

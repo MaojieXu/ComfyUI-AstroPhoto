@@ -8,6 +8,7 @@ import { fetchMcp, retryMcp, type McpStatus } from '../../api/mcp';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { useStatusPopover } from '../../shared/useStatusPopover';
 import { errorText } from '../../i18n/errorText';
+import { reportFrontendError } from '../../api/failureReporting';
 
 const clients = ['general', 'Codex', 'Pi', 'DeepSeek Harness', 'OpenCode', 'WorkBuddy'] as const;
 type Client = typeof clients[number];
@@ -84,8 +85,19 @@ export const McpIndicator = defineComponent({
     }
     async function copy() {
       if (!state.value?.url) return;
-      try { await navigator.clipboard.writeText(prompt()); copied.value = true; copyError.value = false; }
-      catch { copied.value = false; copyError.value = true; }
+      const clipboard = navigator.clipboard;
+      try {
+        if (!clipboard) throw new Error('Clipboard unavailable');
+        await clipboard.writeText(prompt());
+        copied.value = true;
+        copyError.value = false;
+      } catch {
+        reportFrontendError('clipboard_error', 'mcp', {
+          failureDetail: clipboard ? 'clipboard_rejected' : 'clipboard_unavailable',
+        });
+        copied.value = false;
+        copyError.value = true;
+      }
     }
     function prompt() {
       if (client.value === 'general') return t('mcp.generalPrompt', { url: state.value?.url ?? '' });
@@ -103,13 +115,6 @@ export const McpIndicator = defineComponent({
           <div onPointerenter={details.enter} onPointerleave={details.leave} onFocusin={details.focusIn} onFocusout={details.blur}>
           <strong>{t('mcp.connectAI')}</strong>
           <div>{t('mcp.connectDescription')}</div>
-          <div class="ap-mcp-section">
-            <span>{t('mcp.registeredAgents')}</span>
-            {!state.value || failed.value || state.value.status !== 'running' ? <span>{t('mcp.unknown')}</span>
-              : state.value.registrations.length ? state.value.registrations.map((role, index) => <span class="ap-mcp-role" key={index}>{role || t('mcp.unknownAgent')}</span>)
-                : !state.value.unassociated_registration && <span>{t('mcp.notRegistered')}</span>}
-            {state.value?.status === 'running' && !failed.value && state.value.unassociated_registration && <span>{t('mcp.registrationUnknown')}</span>}
-          </div>
           {state.value?.url && <div class="ap-mcp-section"><label for="ap-mcp-client">{t('mcp.configuration')}</label>
             <div onPointerdown={details.pin} onKeydown={(event: KeyboardEvent) => {
               if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) details.pin();

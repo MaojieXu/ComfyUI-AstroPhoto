@@ -5,22 +5,22 @@ from pydantic import MISSING
 
 from ..operations.equipment import deletion, groups
 from ..protocol.annotations import DELETE_NON_IDEMPOTENT, READ, UNSET, WRITE
-from .schemas.equipment import Archive, Name, Notes, Ordering, Query
+from .schemas.equipment import Name, Notes, Ordering, Query
 from .schemas.shared import Limit
 
 
 def register_equipment_groups(server: FastMCP, client):
     @server.tool(annotations=READ)
-    async def optical_train_list(query: Query | MISSING = UNSET, archive_filter: Archive | MISSING = UNSET, sort_by: Ordering | MISSING = UNSET,
+    async def optical_train_list(query: Query | MISSING = UNSET, sort_by: Ordering | MISSING = UNSET,
                                  continue_with: str | None = None, limit: Limit | MISSING = UNSET, *, ctx: Context) -> dict:
-        """Search equipment groups by group or member name, with archive filter, sorting and pagination."""
-        return await groups.list_groups(client, ctx, query=query, archive_filter=archive_filter, sort_by=sort_by,
+        """Search equipment groups by group or member name, with sorting and pagination."""
+        return await groups.list_groups(client, ctx, query=query, sort_by=sort_by,
                                         continue_with=continue_with, limit=limit)
 
     @server.tool(annotations=READ)
-    async def optical_train_get(name: Name, include_archived: bool = False) -> dict:
+    async def optical_train_get(name: Name) -> dict:
         """Get an equipment group and its members by unique name."""
-        return await groups.get_group(client, name=name, include_archived=include_archived)
+        return await groups.get_group(client, name=name)
 
     @server.tool(annotations=READ)
     async def optical_train_deletion_impact(name: Name, *, ctx: Context) -> dict:
@@ -53,10 +53,6 @@ def register_equipment_groups(server: FastMCP, client):
                                          primary_optics=primary_optics, accessory=accessory, filters=filters,
                                          other=other)
 
-    @server.tool(annotations=WRITE)
-    async def optical_train_set_archived(name: Name, archived: bool) -> dict:
-        """Archive or restore an equipment group by exact name; archived=true archives, false restores."""
-        return await groups.set_archived(client, name=name, archived=archived)
 
     @server.tool(annotations=DELETE_NON_IDEMPOTENT)
     async def optical_train_delete(name: Name, confirmation: str | None = None,

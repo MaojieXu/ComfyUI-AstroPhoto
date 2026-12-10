@@ -22,7 +22,7 @@ import { addProjectAssets, createProject, createProjectFolder, deleteProjectItem
   updateProjectNode, type Project as RecordInfo, type ProjectData, type ProjectNode as Node } from './projects/api';
 
 const { t } = useI18n();
-const emit = defineEmits<{ sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: []; notice: [message: string] }>();
+const emit = defineEmits<{ sourceDrag: [event: DragEvent, id: string, group: boolean]; sourceDragEnd: []; notice: [message: string, key: string] }>();
 type Selection = { projectId: string; nodeId: string | null };
 type TreeItem = { row: Node; path: string; depth: number };
 const query = ref('');
@@ -518,8 +518,8 @@ function dismissPointMenu() {
   <section ref="root" class="ap-projects" tabindex="0" :aria-label="t('assetLibrary.projects')" @keydown="onKey" @contextmenu="backgroundContextMenu" @click.self="selected = null">
     <template v-if="detail">
       <div class="ap-page-heading"><BackButton @back="detail = undefined" /><h2>{{ t('assetLibrary.projects') }}</h2></div>
-      <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" />
-      <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'))" />
+      <CatalogDetails v-if="detail.kind === 'subframe_collection'" :group-id="detail.resource_id" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'), 'deletion-cleanup-pending')" />
+      <CatalogDetails v-else :asset="detailAsset" @changed="projectId && loadProject(projectId)" @removed="detail = undefined; projectId && loadProject(projectId); if ($event) emit('notice', t('assetLibrary.deletionCleanupPending'), 'deletion-cleanup-pending')" />
       <LibraryError v-if="error" :error="error" />
     </template>
     <template v-else>

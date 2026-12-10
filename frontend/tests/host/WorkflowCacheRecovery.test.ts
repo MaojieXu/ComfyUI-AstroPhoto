@@ -17,6 +17,8 @@ test('a rejected cache snapshot wakes the preview when retry later succeeds', as
     startWorkflowCache(host);
     const cache = workflowCache(host)!;
     cache.setConnection(socket);
+    expect(sent).toHaveLength(0);
+    cache.setStorageReady(true);
     expect(sent).toHaveLength(1);
     const original = cache.generation.value;
     cache.acknowledge(socket, { revision: sent[0].cache_snapshot.revision, error: 'STORAGE_NOT_OPEN' });
@@ -27,6 +29,14 @@ test('a rejected cache snapshot wakes the preview when retry later succeeds', as
     await vi.advanceTimersByTimeAsync(0);
     expect(cache.generation.value).toBe(original + 1);
     expect(await cache.tabId()).toBeTruthy();
+
+    cache.setConnection();
+    cache.setConnection(socket);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(sent).toHaveLength(2);
+    cache.setStorageReady(true);
+    expect(sent).toHaveLength(3);
+    cache.acknowledge(socket, { revision: sent[2].cache_snapshot.revision, error: null });
   } finally {
     vi.useRealTimers();
   }

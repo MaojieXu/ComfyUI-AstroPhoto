@@ -134,7 +134,6 @@ def _private_rejection(runtime, spec, request):
     """Reject a private call in the standard envelope and record it at a bounded rate."""
     request_id = str(uuid4())
     log = getattr(runtime, "runlog", None)
-    event_id = None
     if not request.get(_PRIVATE_REJECTED):
         request[_PRIVATE_REJECTED] = True
         now = monotonic()
@@ -144,9 +143,9 @@ def _private_rejection(runtime, spec, request):
             correlation = Correlation(log.runtime_id, initiator="agent" if is_agent(request) else "user",
                                       request_id=request_id)
             with context(log, correlation):
-                event_id = record("http.request", "finished", outcome="denied", stage="authorize_private_route",
+                record("http.request", "finished", outcome="denied", stage="authorize_private_route",
                                   reason_code="runtime_binding_rejected", error_code="UNAUTHORIZED_STORAGE_OPERATION",
                                   failure_role="primary", source="host.api",
                                   attrs={"method": spec.method, "route": spec.path, "http_status": 403})
-    return storage_error_response(StorageError("UNAUTHORIZED_STORAGE_OPERATION"), request_id, event_id=event_id,
+    return storage_error_response(StorageError("UNAUTHORIZED_STORAGE_OPERATION"), request_id,
                                   evidence=FailureEvidence("authorize_private_route", "runtime_binding_rejected"))

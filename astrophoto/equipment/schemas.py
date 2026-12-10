@@ -9,7 +9,6 @@ from ..api.contract import CanonicalId, InputModel, OutputModel, QueryModel
 
 
 EquipmentKind = Literal["camera", "primary_optics", "optical_accessory", "filter", "other"]
-ArchiveFilter = Literal["true", "false", "all"]
 SortOrder = Literal["name_asc", "name_desc", "created_desc", "updated_desc"]
 _identifier = TypeAdapter(CanonicalId)
 
@@ -39,7 +38,6 @@ class ListQuery(QueryModel):
 
     q: Annotated[str, Field(max_length=120), AfterValidator(_trim_text)] = ""
     exact_name: Name | None = None
-    archived: ArchiveFilter = "false"
     sort: SortOrder | None = None
     after: str | None = None
     limit: int = Field(default=50, ge=1, le=100)
@@ -64,12 +62,6 @@ class ListQuery(QueryModel):
 
 class NameLookup(InputModel):
     name: Name
-    include_archived: bool = False
-
-
-class ArchiveByName(InputModel):
-    name: Name
-    archived: bool
 
 
 class DeleteConfirmation(InputModel):

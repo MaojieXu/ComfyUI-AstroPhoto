@@ -5,6 +5,7 @@ import logging
 import os
 import socket
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from ipaddress import ip_address
 from contextlib import nullcontext
@@ -33,10 +34,21 @@ def make_event_sink(log):
             name, phase, source=record.get("source"), outcome=record.get("outcome"),
             stage=record.get("stage"), reason_code=record.get("reason_code"),
             error_code=record.get("error_code"), failure_role=record.get("failure_role"),
-            cause_event_id=record.get("cause_event_id"), duration_ms=record.get("duration_ms"),
-            attrs=attrs, initiator="agent", user_visible=True, **ids)
+            duration_ms=record.get("duration_ms"),
+            attrs=attrs, initiator="system" if name == "mcp.server" else "agent",
+            user_visible=name != "mcp.server", **ids)
     return sink
-MCP_PORT = 8765
+def _mcp_port() -> int:
+    value = os.environ.get("ASTROPHOTO_MCP_PORT")
+    if not value:
+        return 8765
+    if not value.isdigit():
+        raise ValueError(f"ASTROPHOTO_MCP_PORT must be a port number, got {value!r}")
+    return int(value)
+
+
+# Default port; ASTROPHOTO_MCP_PORT lets parallel hosts serve different data roots on one machine.
+MCP_PORT = _mcp_port()
 MCP_URL = f"http://127.0.0.1:{MCP_PORT}/mcp"
 
 
@@ -75,11 +87,13 @@ class LocalOnly:
 
 
 class McpRuntime:
-    def __init__(self, host_url, host_instance_id, *, allowed=True, event_sink=None, route_prefix=None):
+    def __init__(self, host_url, host_instance_id, *, allowed=True, event_sink=None, route_prefix=None,
+                 on_started: Callable[[], bool] | None = None):
         self.host_url = host_url
         self.host_instance_id = host_instance_id
         self.allowed = allowed
         self.event_sink = event_sink
+        self._on_started = on_started
         self.route_prefix = route_prefix
         self.phase = "stopped"
         self.error = None
@@ -103,10 +117,8 @@ class McpRuntime:
 
     def _fail_listener(self, code, message, stage, reason):
         self.phase = "failed"
-        event_id = self._listener_event("finished", stage, outcome="failed", error=code, reason=reason)
         self.error = {"code": code, "message": message, "stage": stage, "reason_code": reason}
-        if event_id is not None:
-            self.error["event_id"] = event_id
+        return self._listener_event("finished", stage, outcome="failed", error=code, reason=reason)
 
     def _application_event(self, event):
         # The listener owns its lifecycle even if the application never starts.
@@ -117,8 +129,6 @@ class McpRuntime:
     def snapshot(self):
         return {"status": self.phase, "url": MCP_URL, "error": self.error,
                 "connections": self.connections.snapshot() if self.connections else [],
-                "registrations": self.connections.registrations() if self.connections else [],
-                "unassociated_registration": self.connections.unassociated_registration if self.connections else False,
                 "canvas_changes": self.connections.canvas_changes() if self.connections else []}
 
     async def start(self):
@@ -134,7 +144,6 @@ class McpRuntime:
                                     "resolve_host_address", "mcp_host_address_missing")
                 return self.snapshot()
             self.phase, self.error = "starting", None
-            self._listener_event("started", "start")
             sock = None
             stage = "load_listener_dependencies"
             try:
@@ -145,6 +154,7 @@ class McpRuntime:
                 from astrophoto_mcp.server import create_http_app
                 from astrophoto_mcp.runtime.connections import ConnectionRegistry
 
+                stage = "create_application"
                 self.connections = ConnectionRegistry()
                 app = create_http_app(self.host_url, self.host_instance_id, self.connections,
                                       route_prefix=self.route_prefix, event_sink=self._application_event)
@@ -171,14 +181,15 @@ class McpRuntime:
                         code = "CODE_MISSING"
                 reason = {"PORT_IN_USE": "mcp_port_in_use", "DEPENDENCY_MISSING": "mcp_dependency_missing",
                           "CODE_MISSING": "mcp_code_missing"}.get(code, "mcp_start_failed")
-                self._fail_listener(code, str(exc), stage, reason)
+                recorded = self._fail_listener(code, str(exc), stage, reason)
                 requirements = Path(__file__).resolve().parents[2] / "requirements.txt"
                 if code == "DEPENDENCY_MISSING" and os.name == "nt" and requirements.is_file() and sys.executable:
                     try:
                         self.error["repair_command"] = _powershell_repair_command(sys.executable, requirements)
                     except ValueError:
                         logger.warning("Cannot construct the MCP dependency repair command")
-                logger.exception("Could not start AstroPhoto MCP listener")
+                if not recorded:
+                    logger.exception("Could not start AstroPhoto MCP listener")
             return self.snapshot()
 
     async def _serve(self, server, sock):
@@ -195,6 +206,8 @@ class McpRuntime:
                 await asyncio.sleep(0.01)
             if server.started and self.phase == "starting":
                 self.phase = "running"
+                if self._on_started is not None:
+                    self._on_started()
             await task
             if self.phase != "stopping":
                 if server.started:
@@ -203,14 +216,11 @@ class McpRuntime:
                 else:
                     self._fail_listener("START_FAILED", "MCP application stopped before accepting connections.",
                                         "start_listener", "mcp_start_failed")
-            else:
-                self._listener_event("finished", "stop", outcome="succeeded")
         except asyncio.CancelledError:
-            self._listener_event("finished", "stop", outcome="cancelled")
             raise
         except Exception as exc:
-            self._fail_listener("START_FAILED", str(exc), "serve_listener", "mcp_start_failed")
-            logger.exception("AstroPhoto MCP listener failed")
+            if not self._fail_listener("START_FAILED", str(exc), "serve_listener", "mcp_start_failed"):
+                logger.exception("AstroPhoto MCP listener failed")
         finally:
             if not task.done():
                 task.cancel()

@@ -8,7 +8,7 @@ from astrophoto_mcp.runtime.connections import ConnectionRegistry
 from astrophoto_mcp.server import create_http_app
 
 
-def test_http_connections_isolate_roles_and_remove_confirmed_disconnect(monkeypatch):
+def test_http_connections_track_canvas_changes_and_remove_confirmed_disconnect(monkeypatch):
     from uuid import uuid4
     from astrophoto_mcp.api.canvas import CanvasClient
 
@@ -32,23 +32,17 @@ def test_http_connections_isolate_roles_and_remove_confirmed_disconnect(monkeypa
             await asyncio.sleep(.01)
         try:
             async with Client(f'http://127.0.0.1:{port}/mcp', mode='legacy') as a:
-                async with Client(f'http://127.0.0.1:{port}/mcp', mode='legacy') as b:
-                    assert (await a.call_tool('connect', {'role': 'A'})).data['associated']
-                    assert (await b.call_tool('connect', {'role': 'B'})).data['associated']
-                    assert {x['role'] for x in registry.snapshot()} == {'A', 'B'}
+                async with Client(f'http://127.0.0.1:{port}/mcp', mode='legacy'):
+                    assert len(registry.snapshot()) == 2
                     page, target = str(uuid4()), str(uuid4())
                     await a.call_tool('call_tool', {'name': 'canvas_apply', 'arguments': {
                         'session_id': page, 'target_id': target, 'expected_revision': str(uuid4()),
                         'command_id': str(uuid4()), 'commands': [{'action': 'add_node', 'node_type': 'Example'}],
                     }})
-                    assert registry.canvas_changes() == [{'session_id': page, 'target_id': target, 'role': 'A'}]
-                assert [x['role'] for x in registry.snapshot()] == ['A']
+                    assert registry.canvas_changes() == [{'session_id': page, 'target_id': target}]
+                assert len(registry.snapshot()) == 1
             assert registry.snapshot() == []
-            assert registry.registrations() == ['A', 'B']
             async with Client(f'http://127.0.0.1:{port}/mcp') as modern:
-                assert not (await modern.call_tool('connect', {'role': 'unassociated'})).data['associated']
-                assert registry.unassociated_registration
-                assert registry.registrations() == ['A', 'B']
                 assert (await modern.call_tool('list_tool_categories', {})).data['categories']
                 assert registry.snapshot() == []
         finally:
@@ -58,7 +52,7 @@ def test_http_connections_isolate_roles_and_remove_confirmed_disconnect(monkeypa
     asyncio.run(run())
 
 
-def test_modern_http_unknown_agent_pagination_and_confirmation(monkeypatch, tmp_path):
+def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
     import httpx
     import pytest
     from fastmcp.exceptions import ToolError
@@ -113,7 +107,6 @@ def test_modern_http_unknown_agent_pagination_and_confirmation(monkeypatch, tmp_
             await asyncio.sleep(.01)
         try:
             async with Client(f'http://127.0.0.1:{port}/mcp') as client:
-                assert not (await client.call_tool('connect', {'role': 'unknown'})).data['associated']
                 page = (await client.call_tool('equipment_list', {'limit': 1})).data
                 handle = page['continue_with']
                 assert len(handle) == 32

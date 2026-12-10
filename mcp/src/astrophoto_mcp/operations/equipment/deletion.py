@@ -14,7 +14,7 @@ from ...protocol.naming import key
 async def deletion_impact(ctx: Context, client, *, kind, name, preset_id=None):
     target = await status.target_binding(client)
     resource_kind = 'train' if kind == 'train' else 'equipment'
-    item = await resolve(client, resource_kind, name, archived=True, expected_instance=target[1])
+    item = await resolve(client, resource_kind, name, expected_instance=target[1])
     base = 'optical-trains' if kind == 'train' else 'equipment'
     path = f'{base}/{item["id"]}'
     if kind == 'preset':

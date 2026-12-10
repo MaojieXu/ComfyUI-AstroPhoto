@@ -23,6 +23,7 @@ from ...storage.import_planner import (
 from ...storage.manager import publish_object, remove_stage, source_stat
 from ...storage.paths import safe_join_workspace
 from ...storage.workspace_state import UNAVAILABLE_OR_MISSING
+from ...system import runlog
 from ..catalog import planning, rules
 from ..catalog import service as catalog_service
 from ..catalog import writes as catalog_writes
@@ -149,7 +150,7 @@ class DirectImportService:
             except StorageError as exc:
                 if exc.code not in RECOVERY_DEFERRED:
                     raise
-                self._failure(job_id, entry_id, exc.code)
+                self._failure(job_id, entry_id, exc.code, exc.diagnostic)
                 logger.warning("Could not reconcile direct import frame %s", entry_id, exc_info=True)
             except OSError:
                 logger.warning("Could not reconcile direct import frame %s", entry_id, exc_info=True)
@@ -505,13 +506,13 @@ class DirectImportService:
                 writes.record_copy(session, job_id, entry_id, copied, completed, binding_error, project_result)
             self.runtime.capacity.committed(reservation, expected[0])
 
-    def _failure(self, job_id, entry_id, code):
+    def _failure(self, job_id, entry_id, code, evidence):
         with self.db.session(transaction="write") as session:
-            writes.fail_entry(session, job_id, entry_id, code)
+            writes.fail_entry(session, job_id, entry_id, code, evidence)
 
-    def _try_record_failure(self, job_id, entry_id, code):
+    def _try_record_failure(self, job_id, entry_id, code, evidence=None):
         try:
-            self._failure(job_id, entry_id, code)
+            self._failure(job_id, entry_id, code, evidence)
         except Exception:
             logger.exception("Could not record direct import failure for %s", entry_id)
 
@@ -526,20 +527,36 @@ class DirectImportService:
             cancelled = Event()
             self._active[entry_id] = (job_id, cancelled)
         try:
-            return self._put(job_id, entry_id, length, read, preferred, cancelled)
+            job, data = self._file(job_id, entry_id)
+            retry = data["status"] == "failed"
+            try:
+                result = self._put(job_id, entry_id, length, read, preferred, cancelled, job, data)
+            except StorageError as exc:
+                if retry:
+                    evidence = exc.diagnostic or FailureEvidence("retry_direct_import_file", "file_copy_failed")
+                    runlog.record("operation.attempt", "finished", outcome="failed", stage=evidence.stage,
+                                  reason_code=evidence.reason_code, error_code=exc.code, failure_role="propagated",
+                                  operation_id=job_id, source="host.storage", attrs={
+                                      "operation_kind": "direct_import", "action": "retry", "item_index": data["index"] + 1})
+                raise
+            if retry:
+                runlog.record("operation.attempt", "finished", outcome="succeeded", stage="retry_direct_import_file",
+                              operation_id=job_id, source="host.storage",
+                              attrs={"operation_kind": "direct_import", "action": "retry", "item_index": data["index"] + 1})
+            return result
         finally:
             with self._guard:
                 del self._active[entry_id]
                 self._guard.notify_all()
 
-    def _put(self, job_id, entry_id, length, read, preferred, cancelled):
-        job, data = self._file(job_id, entry_id)
+    def _put(self, job_id, entry_id, length, read, preferred, cancelled, job, data):
         copied = data["status"] == "copied"
         if not copied and (job["phase"] != "importing" or job.get("cancel_requested")):
             raise StorageError("OPERATION_CANCELLED",
                                diagnostic=FailureEvidence("claim_import_upload", "state_conflict"))
         if length != data["size_bytes"]:
-            self._try_record_failure(job_id, entry_id, "SOURCE_CHANGED")
+            self._try_record_failure(job_id, entry_id, "SOURCE_CHANGED",
+                                     FailureEvidence("receive_import_file", "source_changed"))
             raise StorageError("SOURCE_CHANGED",
                                diagnostic=FailureEvidence("receive_import_file", "source_changed"))
         if copied:
@@ -582,20 +599,22 @@ class DirectImportService:
                     self._publish(job_id, entry_id, root, reservation, expected)
         except StorageError as exc:
             if exc.code == "WORKSPACE_NOT_FOUND":
-                self._try_record_failure(job_id, entry_id, "DIRECT_IMPORT_REPLAN_REQUIRED")
+                self._try_record_failure(job_id, entry_id, "DIRECT_IMPORT_REPLAN_REQUIRED",
+                                         FailureEvidence("receive_import_file", "lookup_missing"))
                 raise StorageError("DIRECT_IMPORT_REPLAN_REQUIRED",
                                    diagnostic=FailureEvidence("receive_import_file", "lookup_missing")) from exc
             if exc.code not in ("STORAGE_BUSY", "OPERATION_CANCELLED"):
-                self._try_record_failure(job_id, entry_id, exc.code)
+                self._try_record_failure(job_id, entry_id, exc.code, exc.diagnostic)
             raise
         except FileExistsError as exc:
             logger.exception("Unexpected file-exists error during direct import %s", entry_id)
             raise StorageError("INTERNAL_STORAGE_ERROR") from exc
         except OSError as exc:
             code = "INSUFFICIENT_DISK_SPACE" if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112 else "FILE_COPY_FAILED"
-            self._try_record_failure(job_id, entry_id, code)
             reason = "insufficient_disk_space" if code == "INSUFFICIENT_DISK_SPACE" else "file_copy_failed"
-            raise StorageError(code, diagnostic=FailureEvidence("receive_import_file", reason)) from exc
+            evidence = FailureEvidence("receive_import_file", reason)
+            self._try_record_failure(job_id, entry_id, code, evidence)
+            raise StorageError(code, diagnostic=evidence) from exc
         return {"id": entry_id, "status": "copied", "workspace_id": target}
 
     def cancel(self, job_id):
@@ -627,7 +646,12 @@ class DirectImportService:
                 logger.warning("Cannot reclaim direct import frame %s", entry_id, exc_info=True)
         with self.db.session(transaction="write") as session:
             writes.finish_cancel(session, job_id)
-        return self.status(job_id)
+        result = self.status(job_id)
+        runlog.record("operation.attempt", "finished", outcome="succeeded", stage="request_direct_import_cancel",
+                      operation_id=job_id, source="host.storage",
+                      attrs={"operation_kind": "direct_import", "action": "cancel",
+                             "operation_phase": result["phase"]})
+        return result
 
     def _clear_intent(self, job_id, entry_id):
         with self.db.session(transaction="write") as session:

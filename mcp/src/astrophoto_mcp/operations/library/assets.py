@@ -1,14 +1,11 @@
-"""Library asset queries, edits, and batch operations."""
-
-import re
+"""Library asset queries and edits."""
 
 from fastmcp.exceptions import ToolError
 
 from ...api import status
-from ...api.errors import canonical_id
 from ...api.library.views import comparison_view, public
 from ...protocol.annotations import UNSET
-from ...protocol.naming import key
+
 from ...protocol.pagination import load_page, page_arguments, save_page
 from ...protocol.payloads import capture_fields, compact, patch
 from .payloads import equipment_fields
@@ -95,51 +92,3 @@ async def update_asset(client, *, name, new_name, notes, equipment, frame_type, 
     updated['updated_fields'] = result['updated_fields']
     updated['cleared_fields'] = result['cleared_fields']
     return updated
-
-
-async def batch_request(api, route, items, target, **fields):
-    _, response = await api.library_request('POST', route, body={'items': items, **fields},
-                                            expected_instance=target[-1])
-    rows = response.get('items') if isinstance(response, dict) else None
-    if not isinstance(rows, list) or len(rows) != len(items):
-        raise ToolError('INVALID_RESPONSE: batch outcome may be unknown; inspect original assets')
-    for item, row in zip(items, rows, strict=True):
-        if not isinstance(row, dict) or row.get('status') not in ('succeeded', 'failed'):
-            raise ToolError('INVALID_RESPONSE: invalid batch result')
-        if item.get('name') is not None and (not isinstance(row.get('name'), str)
-                                            or key(row['name']) != key(item['name'])):
-            raise ToolError('INVALID_RESPONSE: batch result identifies a different asset')
-        if item.get('id') is not None and (row.get('id') != item['id'] or row.get('kind') != item['kind']
-                or (item.get('member_id') is not None and row.get('member_id') != item['member_id'])):
-            raise ToolError('INVALID_RESPONSE: batch result identifies a different asset')
-        if row['status'] == 'failed':
-            error = row.get('error')
-            if not isinstance(error, dict) or not isinstance(error.get('code'), str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}', error['code']):
-                raise ToolError('INVALID_RESPONSE: invalid batch error')
-            row['error'] = {'code': error['code']}
-        elif not isinstance(row.get('result'), dict):
-            raise ToolError('INVALID_RESPONSE: invalid batch result')
-    return rows
-
-
-async def batch_update(client, *, names, notes, equipment, frame_type, calibration_state, master_type,
-                       bias_calibration_state, capture):
-    if len({key(name) for name in names}) != len(names):
-        raise ToolError('INVALID_ARGUMENT: repeated asset name')
-    changes = {**patch(notes=notes, frame_type=frame_type, calibration_state=calibration_state,
-                       master_type=master_type, bias_calibration_state=bias_calibration_state),
-               **equipment_fields(equipment), **capture_fields(capture)}
-    if not changes:
-        raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
-    target = await deletion_binding(client.api)
-    rows = await batch_request(client.api, 'batch-edit', [{'name': name} for name in names], target, patch=changes)
-    return {'items': rows}
-
-
-async def apply_preset(client, *, names, preset_id):
-    if len({key(name) for name in names}) != len(names):
-        raise ToolError('INVALID_ARGUMENT: repeated asset name')
-    target = await deletion_binding(client.api)
-    rows = await batch_request(client.api, 'batch-apply-preset', [{'name': name} for name in names], target,
-                               preset_id=canonical_id(preset_id))
-    return {'items': rows}

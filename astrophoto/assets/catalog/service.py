@@ -10,6 +10,7 @@ from ...system.runlog import record_item_failure
 from ...database.catalog_models import CATALOG_MODELS, CalibrationBinding, CalibrationMaster, SubframeCollection
 from ...database.models import StorageIdentity
 from ...equipment.devices import presets
+from .. import change_log
 from ..library.managed_rename import catalog_edit
 from . import planning, queries, selections, writes
 from .rules import (
@@ -150,6 +151,7 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
     row, image, master = queries.edit_records(session, kind, resource_id)
     if "revision" in patch:
         revision(master or row, patch["revision"], "update_catalog_resource")
+    before = data(master or image or row)
     patch = selections.resolve(session, patch)
     writes.touch_dates(session, row.id)
     new_name = patch.get("name")
@@ -184,6 +186,8 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
     collect_capture_preset(session, target)
     if master is not None:
         writes.sync_master_image(image, master)
+    change_log.stage(session, "asset.change", "update_catalog_resource", action="update", entity_type=target_kind,
+                     entity_id=target.id, before=before, after=data(target))
     if kind == "image_result" or kind == "calibration_master" and "master_type" in patch:
         return queries.view(session, "image_result", image, detail=True)
     return queries.view(session, target_kind, target, detail=True)

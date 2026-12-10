@@ -11,7 +11,7 @@ export const EquipmentError = defineComponent((props: { error?: unknown; retry?:
   useIssueNotice(() => {
     if (!props.error) return;
     const current = displayError(props.error);
-    return { title: errorText(t, current), details: [current.code, current.requestId].filter((value): value is string => !!value), retry: props.retry, detailsFirst: true };
+    return { title: errorText(t, current), details: [current.code, current.requestId].filter((value): value is string => !!value), retry: props.retry, detailsFirst: true, logOnly: true };
   });
   return () => null;
 }, { props: ['error', 'retry', 'transient'] });

@@ -16,7 +16,6 @@ class ErrorCode(HTTPModel):
     code: Nonempty
     stage: Nonempty | MISSING = MISSING
     reason_code: Nonempty | MISSING = MISSING
-    event_id: CanonicalID | MISSING = MISSING
 
 
 class ImportErrorEntry(ErrorCode):

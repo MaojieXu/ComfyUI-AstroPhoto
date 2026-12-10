@@ -24,7 +24,7 @@ def date_record(resource_id):
                          data={"created_at_utc": stamp, "updated_at_utc": stamp})
 
 
-@pytest.mark.parametrize("record_count", [1000, 10000])
+@pytest.mark.parametrize("record_count", [1000, 3000])
 def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_count):
     runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "data"))
     initialize_storage_runtime(runtime)

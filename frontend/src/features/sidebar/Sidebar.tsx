@@ -14,6 +14,7 @@ import type { EquipmentSession } from '../equipment/pages/EquipmentPage';
 import type { ModuleId } from './moduleRegistry';
 import TaskPanel from '../tasks/TaskPanel.vue';
 import { McpIndicator } from './McpIndicator';
+import { postDiagnosticReport } from '../../api/failureReporting';
 const views = ['nodes', 'assets', 'settings'] as const;
 type View = (typeof views)[number];
 type Props = { equipmentSession: EquipmentSession; bundles: readonly FrontendBundle[] };
@@ -72,7 +73,7 @@ export const Sidebar = defineComponent(
         }
         return () => {
             const active = selected.value;
-            const storageReady = storageLifecycle.phase.value === 'ready';
+            const storageReady = storageLifecycle.ready.value;
             const refreshLabel = t('actions.refresh');
             return (
                 <>
@@ -94,10 +95,11 @@ export const Sidebar = defineComponent(
                             <McpIndicator />
                             <Button
                                 class="ap-refresh-button"
-                                {...{ type: 'button', title: refreshLabel, onClick: () => {
-                                    const ready = storageLifecycle.phase.value === 'ready';
-                                    void storageLifecycle.refresh(true);
-                                    if (!ready) return;
+                                {...{ type: 'button', title: refreshLabel, onClick: async () => {
+                                    postDiagnosticReport('/astrophoto/v1/diagnostics/sidebar-refresh', {});
+                                    const wasReady = storageLifecycle.ready.value;
+                                    await storageLifecycle.refresh(true);
+                                    if (disposed || !wasReady || !storageLifecycle.ready.value) return;
                                     refreshNodes.value?.();
                                     assetsPanel.value?.refresh();
                                     settingsRefresh.value += 1;
@@ -144,7 +146,7 @@ export const Sidebar = defineComponent(
                             )}
                         </section>
                     ))}
-                    <TaskPanel lifecycle={storageLifecycle} enabled={storageReady || storageLifecycle.phase.value === 'resetting'}
+                    <TaskPanel lifecycle={storageLifecycle}
                         onResume={async (id: string) => {
                             await select('assets', null, true);
                             await nextTick();

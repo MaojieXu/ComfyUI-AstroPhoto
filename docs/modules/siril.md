@@ -161,7 +161,7 @@ Siril 命令会话的结果已发布但恢复标记清理失败时，结果路�
 | --- | --- | --- |
 | Siril 节点预览及单节点正式处理 | 后续承接待确定 | [预览倍率与快速预览](../../.agents/features/completed/feature/2026-12-06_预览倍率与快速预览/log.md) |
 | 七个候选命令（`ffill`、`findstar`、`profile`、`catquery`、`pm`、`log`、`seqtilt`） | 候选、暂不公开 | [Siril 候选能力](../../.agents/features/paused/research/2026-12-06_Siril候选能力/log.md) |
-| 49 个节点级场景（Asinh、卷积、小波、PCC、WCS 等） | 候选、待决定：实现与用例存在，但需求只有历史评审结论；其中 28 条仅替身 CLI 证据 | 对应 `2026-11-28_*` 活动 Feature，索引见 [report-06-siril.md](../../.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-06-siril.md) |
+| 49 个节点级场景（Asinh、卷积、小波、PCC、WCS 等） | 候选、待决定：实现与用例存在，但需求只有历史评审结论；其中 28 条仅替身 CLI 证据 | 对应 `2026-11-28_*` 活动 Feature，索引见 [report-06-siril.md](../../.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_历史归档与项目文档重建调研/report-06-siril.md) |
 | 其他 Siril 节点的统一收录与追溯 | 后续独立工作，未建 Feature | 待确认范围 |
 | 真实 Siril CLI 与界面验收、性能与内存上限 | 部分执行：本机 1.4.5 CLI 已跑后端用例；界面、全部节点效果与性能未验收 | 自动化与替身覆盖见下方入口 |
 

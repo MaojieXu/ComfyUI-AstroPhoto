@@ -10,20 +10,12 @@
     "storageNotReady": "数据目录尚未就绪，请打开 AstroPhoto 面板完成初始化。",
     "connections": "Agent 连接",
     "noConnections": "暂无可确认的连接",
-    "unknownAgent": "未知 Agent",
     "connected": "已连接",
     "configuration": "客户端配置",
     "general": "通用",
-    "generalPrompt": "请为你当前使用的客户端配置 AstroPhoto MCP，以便协助我使用 ComfyUI 和 AstroPhoto。服务使用 Streamable HTTP，地址为 {url}。如果需要重启客户端或开启新会话才能加载配置，请告诉我如何操作，并在之后验证连接。",
+    "generalPrompt": "请为你当前使用的客户端配置 AstroPhoto MCP，以便协助我使用 ComfyUI 和 AstroPhoto。服务使用 Streamable HTTP，地址为 {url}。如果需要重启客户端或开启新会话才能加载配置，请告诉我如何操作，并在之后验证连接。连接后先调用 `usage_guide` 获取模块与工具说明。",
     "copy": "复制提示词",
-    "prompt": "请帮我配置 AstroPhoto MCP，以便协助我使用 ComfyUI 和 AstroPhoto。\n\n客户端：{client}\n传输方式：Streamable HTTP\n服务地址：{url}\n\n参考配置：\n{config}\n\n请核对当前客户端和版本支持的配置方式，将服务加入配置并保留已有设置。如果需要重启客户端或开启新会话才能加载 MCP，请告诉我如何操作并等待完成；之后验证 AstroPhoto MCP 连接和工具是否可用。",
-    "agentDetails": "Agent 登记详情",
-    "registered": "Agent 已登记",
-    "registeredAgents": "已登记的 Agent",
-    "notRegistered": "尚无 Agent 登记",
-    "registrationUnknown": "Agent 已尝试登记，但无法确认身份关联。",
-    "lastAgent": "最近操作当前画布",
-    "noAgentAction": "暂无记录",
+    "prompt": "请帮我配置 AstroPhoto MCP，以便协助我使用 ComfyUI 和 AstroPhoto。\n\n客户端：{client}\n传输方式：Streamable HTTP\n服务地址：{url}\n\n参考配置：\n{config}\n\n请核对当前客户端和版本支持的配置方式，将服务加入配置并保留已有设置。如果需要重启客户端或开启新会话才能加载 MCP，请告诉我如何操作并等待完成；之后验证 AstroPhoto MCP 连接和工具是否可用，并先调用 `usage_guide` 获取模块与工具说明。",
     "copied": "已复制",
     "storageOpening": "数据目录正在初始化。",
     "storageNeedsAttention": "数据目录需要处理，请查看面板中的状态和提示。",
@@ -35,12 +27,12 @@
     "uninstallHint": "卸载 AstroPhoto 后，请在客户端中删除这项 MCP 配置。"
   },
   "errors": {
-    "PORT_IN_USE": "固定端口已被占用。关闭占用它的程序后点击重试。",
+    "PORT_IN_USE": "固定端口已被占用。关闭占用它的程序后重启 ComfyUI。",
     "DEPENDENCY_MISSING": "缺少 MCP 所需的依赖。请在诊断详情中查看修复命令。",
     "CODE_MISSING": "MCP 代码包不完整。重新安装 AstroPhoto 可恢复。",
     "START_FAILED": "MCP 服务无法启动。请在诊断详情中查看原因。",
     "HOST_NOT_LOCAL": "MCP 需要本机单用户、未启用 TLS 或 CORS 的 ComfyUI 宿主。",
     "HOST_URL_UNAVAILABLE": "ComfyUI 未向 AstroPhoto 提供监听地址或端口。",
-    "SERVER_STOPPED": "MCP 监听器意外停止。点击重试可重新启动。"
+    "SERVER_STOPPED": "MCP 监听器意外停止。请重启 ComfyUI。"
   }
 }

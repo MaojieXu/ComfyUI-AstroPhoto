@@ -222,7 +222,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
           }
         } catch (error) {
           result = error instanceof ApiError
-            ? { state: 'rejected', error: error.code, event_id: error.eventId, request_id: error.requestId,
+            ? { state: 'rejected', error: error.code, request_id: error.requestId,
                 stage: error.stage, reason_code: error.reasonCode }
             : { state: 'rejected', error: errorCode(error) };
         }

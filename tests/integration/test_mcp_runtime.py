@@ -241,7 +241,7 @@ def test_dependency_repair_command_quotes_powershell_paths():
 
 
 def test_private_rejection_records_one_primary_event_per_route(tmp_path):
-    import time
+    import json
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
 
@@ -249,17 +249,12 @@ def test_private_rejection_records_one_primary_event_per_route(tmp_path):
     from astrophoto.api.routes import register_routes
     from astrophoto.core.config import AppConfig
     from astrophoto.host.bootstrap import bootstrap
-    from astrophoto.system.log_events import now_ms
-    from astrophoto.system.log_store import DiagnosticSelector, SearchFilters
+    from astrophoto.system.startup_log import StartupLog
 
     async def exercise():
-        (tmp_path / "runtime/logs").mkdir(parents=True)
-        (tmp_path / "runtime/locks").mkdir(parents=True)
         runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "1", tmp_path))
-        runtime.runlog.attach(tmp_path)
-        deadline = time.monotonic() + 10
-        while not runtime.runlog.capabilities()["available"] and time.monotonic() < deadline:
-            time.sleep(0.02)
+        session = StartupLog(tmp_path / "logs", "test")
+        runtime.runlog.start(session)
         runtime.mcp = object()
         runtime.trusted_local = True
         route_module._private_rejections.clear()
@@ -273,18 +268,18 @@ def test_private_rejection_records_one_primary_event_per_route(tmp_path):
                 first = await client.get(path)
                 assert first.status == 403
                 payload = await first.json()
-                event_id = payload["error"]["event_id"]
-                assert event_id and payload["error"]["stage"] == "authorize_private_route"
+                assert (payload["error"]["stage"], payload["error"]["reason_code"]) == (
+                    "authorize_private_route", "runtime_binding_rejected")
                 assert first.headers["X-Request-ID"] == payload["request_id"]
-                runtime.runlog.flush()
-                page = runtime.runlog.get(DiagnosticSelector("request_id", payload["request_id"]))
-                assert [(event["event_id"], event["event_name"]) for event in page.events] == [
-                    (event_id, "http.request")]
+                entries = [json.loads(line) for line in session.snapshot()[1].splitlines()]
+                assert [(event["event_name"], event["attributes"].get("stage")) for event in entries
+                        if event["attributes"].get("request_id") == payload["request_id"]] == [
+                    ("http.request", "authorize_private_route")]
                 second = await client.get(path)
                 assert second.status == 403
-                runtime.runlog.flush()
-                recent = runtime.runlog.search(SearchFilters(now_ms() - 300_000, now_ms() + 1_000))
-                assert [item["event_id"] for item in recent.items] == [event_id]
+                entries = [json.loads(line) for line in session.snapshot()[1].splitlines()]
+                assert [entry["attributes"].get("request_id") for entry in entries
+                        if entry["attributes"].get("failure_role") == "primary"] == [payload["request_id"]]
         finally:
             runtime.lifecycle.close()
             runtime.runlog.close()

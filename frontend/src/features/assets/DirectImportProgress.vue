@@ -130,7 +130,7 @@ function recover(event: Event) {
     if (matches.length === 1) { sources.set(matches[0].index, file); matched++; }
   }
   recoveryIndex.value = undefined;
-  if (matched !== picked.length) notifyHost('warning', t('assetLibrary.unmatchedFiles'));
+  if (matched !== picked.length) notifyHost('warning', t('assetLibrary.unmatchedFiles'), {});
 }
 function pickRecovery(index?: number) {
   recoveryIndex.value = index;

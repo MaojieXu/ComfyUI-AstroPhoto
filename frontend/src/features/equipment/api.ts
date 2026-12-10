@@ -15,7 +15,7 @@ export type DeviceSpecifications = {
 };
 export type DeviceInput = { name: string; product_name: string; notes: string | null } & DeviceSpecifications;
 export type Device = DeviceInput & {
-  id: string; equipment_type: Kind; row_version: number; archived_at_utc: string | null;
+  id: string; equipment_type: Kind; row_version: number;
   usage_summary?: { train_id: string; name: string }[];
 };
 export type DeviceDetail = Device & { usage_summary: NonNullable<Device['usage_summary']> };
@@ -24,7 +24,7 @@ export type Draft = {
   accessory_id: string | null; filter_ids: string[]; other_ids: string[];
 };
 export type Train = Draft & {
-  id: string; row_version: number; status: 'draft' | 'published' | 'archived' | 'deleted';
+  id: string; row_version: number;
   summary: { camera: string | null; primary_optics: string | null; accessories: string[]; filters: string[]; others: string[] };
   components?: Device[];
 };
@@ -39,7 +39,7 @@ const strings = (value: unknown) => Array.isArray(value) && value.every(entry =>
 const kindValue = (value: unknown): value is Kind => kinds.includes(value as Kind);
 function assertDevice(value: unknown): Device {
   if (!isRecord(value) || !id(value.id) || !kindValue(value.equipment_type) || typeof value.name !== 'string' ||
-    !version(value.row_version) || !nullable(value.archived_at_utc) || !nullable(value.notes) ||
+    !version(value.row_version) || !nullable(value.notes) ||
     typeof value.product_name !== 'string') throw new ApiError('schema');
   if (value.usage_summary !== undefined && (!Array.isArray(value.usage_summary) || !value.usage_summary.every(
     usage => isRecord(usage) && id(usage.train_id) && typeof usage.name === 'string')))
@@ -48,7 +48,7 @@ function assertDevice(value: unknown): Device {
 }
 function train(value: unknown): Train {
   if (!isRecord(value) || !id(value.id) || typeof value.name !== 'string' || !nullable(value.notes) ||
-    !version(value.row_version) || !['draft', 'published', 'archived', 'deleted'].includes(String(value.status)) ||
+    !version(value.row_version) ||
     !['camera_id', 'primary_optics_id', 'accessory_id'].every(key => value[key] === null || id(value[key])) ||
     !ids(value.filter_ids) || !ids(value.other_ids) || !isRecord(value.summary) || !nullable(value.summary.camera) ||
     !nullable(value.summary.primary_optics) || !strings(value.summary.accessories) || !strings(value.summary.filters) ||
@@ -60,7 +60,7 @@ function train(value: unknown): Train {
   return value as unknown as Train;
 }
 
-type Options = Partial<Record<'q' | 'type' | 'status' | 'archived' | 'after' | 'limit', string>>;
+type Options = Partial<Record<'q' | 'type' | 'after' | 'limit', string>>;
 function query(options: Options) { return new URLSearchParams(Object.entries(options).filter(([, value]) => value)).toString(); }
 function page<T>(value: unknown, parse: (entry: unknown) => T): Page<T> {
   if (!isRecord(value) || !Array.isArray(value.items) || !(value.next === null || id(value.next))) throw new ApiError('schema');
@@ -98,10 +98,6 @@ export async function saveEquipment(kind: Kind, input: DeviceInput, device: Devi
   return requestParsedJson(device ? devicePath(device.id) : `${base}/equipment`, device ? 'PATCH' : 'POST',
     assertDevice, { body: device ? patch : { ...input, equipment_type: kind }, signal });
 }
-export async function setEquipmentArchived(device: Device, signal: AbortSignal) {
-  return requestParsedJson(devicePath(device.id) + (device.archived_at_utc ? '/restore' : '/archive'),
-    'POST', assertDevice, { body: {}, signal });
-}
 export type DeletionImpact = { token: string; references: Record<string, { name?: string }[]> };
 export async function equipmentDeletionImpact(path: string, signal?: AbortSignal): Promise<DeletionImpact> {
   return requestParsedJson(path + '/deletion-impact', 'GET', value => {
@@ -130,15 +126,11 @@ export async function saveTrainDraft(key: string, draft: Draft, original: Draft,
   if (Object.keys(patch).length === 0) return;
   return requestParsedJson(trainPath(key), 'PATCH', train, { body: patch, signal });
 }
-export async function setTrainArchived(current: Train, signal: AbortSignal) {
-  return requestParsedJson(trainPath(current.id) + (current.status === 'archived' ? '/restore' : '/archive'), 'POST',
-    train, { body: {}, signal });
-}
 export async function fetchSelectable(signal: AbortSignal) {
   const result: Device[] = [];
   let after = '';
   do {
-    const page = await fetchEquipmentList({ archived: 'all', after, limit: '100' }, signal);
+    const page = await fetchEquipmentList({ after, limit: '100' }, signal);
     result.push(...page.items);
     if (page.next && page.next <= after) throw new ApiError('schema');
     after = page.next ?? '';

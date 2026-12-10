@@ -218,39 +218,6 @@ def test_host_client_distinguishes_invalid_json_from_transport_defect():
     asyncio.run(run())
 
 
-def test_apply_preset_forwards_identity_and_partial_errors(monkeypatch):
-    from astrophoto_mcp.tools.library import register_library
-    class Server:
-        def __init__(self):
-            self.tools = {}
-        def tool(self, **kwargs):
-            def register(fn):
-                self.tools[fn.__name__] = fn
-                return fn
-            return register
-    class API:
-        base_url = 'http://localhost:8188'
-        async def _send(self, *args, **kwargs):
-            return 200, {'storage_instance_id': 'instance'}
-        async def status_payload(self):
-            return {'storage_instance_id': 'instance'}
-        async def library_request(self, method, route, *, body=None, params=None, expected_instance=None, import_receipt=False):
-            assert route == 'batch-apply-preset'
-            assert expected_instance == 'instance'
-            assert body['preset_id'] == CATALOG_ID
-            assert body['items'] == [{'name': 'one'}, {'name': 'two'}]
-            return 200, {'items': [{'name': 'one', 'status': 'succeeded', 'result': {'gain': 1}},
-                                   {'name': 'two', 'status': 'failed', 'error': {'code': 'CAMERA_MISMATCH'}}]}
-    class Backend:
-        api = API()
-    server = Server()
-    register_library(server, Backend())
-    async def exercise():
-        result = await server.tools['library_apply_preset'](['one', 'two'], CATALOG_ID)
-        assert result['items'][1]['error']['code'] == 'CAMERA_MISMATCH'
-    asyncio.run(exercise())
-
-
 def test_library_list_forwards_combined_project_and_unknown_filters(monkeypatch):
     from astrophoto_mcp.tools.library import register_library
     from astrophoto_mcp.tools.schemas.library import CaptureParameters

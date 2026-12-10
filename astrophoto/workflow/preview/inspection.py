@@ -88,14 +88,12 @@ class NodeTuning:
             evidence = exc.diagnostic if isinstance(exc, StorageError) else None
             evidence = evidence or FailureEvidence("inspect_preview_input",
                                                    "source_changed" if code == "SOURCE_CHANGED" else "read_failed")
-            event_id = runlog.record(
+            runlog.record(
                 "preview.job", "observed", outcome="failed", error_code=code,
                 stage=evidence.stage, reason_code=evidence.reason_code, failure_role="primary",
                 source="host.preview", node_id=str(reply["node_id"]), attrs={"preview_state": "unavailable"})
             result = {**reply, "input_state": "unavailable", "input_error": code,
                       "stage": evidence.stage, "reason_code": evidence.reason_code}
-            if event_id is not None:
-                result["event_id"] = event_id
             return result
 
         target = (session, reply["target_id"], reply["node_id"])

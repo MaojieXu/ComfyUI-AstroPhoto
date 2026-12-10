@@ -17,9 +17,10 @@ from typing import TYPE_CHECKING, Literal
 from filelock import Timeout
 
 from ..core.errors import FailureEvidence, StorageError
-from ..system.runlog import record, record_background
+from ..system.runlog import current_correlation, record, record_background
 from .config import load_storage_settings
 from .initializer import DATABASE_FILE
+from .root_rebuild import acquire_root_lock, complete_rebuild, prepare_rebuild, rebuild_record_path
 
 if TYPE_CHECKING:
     from ..app import AstroPhotoRuntime
@@ -42,6 +43,11 @@ _PUBLIC_MESSAGES = {
     "Registered Data Root has an incomplete manifest",
     "Storage exists without its manifest",
     "Storage settings are missing",
+    "The Data Root is in use by another host",
+    "Could not rename the Data Root to its backup",
+    "The Data Root rebuild journal is invalid",
+    "The Data Root or its backup changed during rebuild",
+    "The Data Root to back up is missing",
 }
 
 
@@ -50,12 +56,12 @@ def open_storage_resources(
 ) -> AstroPhotoRuntime:
     from ..app import AstroPhotoRuntime
     from .data_root import DataRoots
-    from .reset import committed_reset, load_reset
+    from .reset import committed_reset, load_reset, reset_storage
 
     def initialize(path):
         journal = load_reset(path)
         if journal is not None and journal["format_version"] == 2 and committed_reset(path, journal) is None:
-            raise StorageError("RECOVERY_REQUIRED", "Resume the interrupted rebuild before opening the database")
+            reset_storage(path)
         return AstroPhotoRuntime.initialize(path, environ, processing_bundle=processing_bundle,
                                             recover_cache=coordinate, host_temp=host_temp,
                                             validate_default=coordinate, progress=progress)
@@ -87,7 +93,8 @@ def _public_failure(exc: BaseException, *, stage: str = "open_storage") -> Stora
     evidence = FailureEvidence(stage, "handler_exception")
     if isinstance(exc, StorageError):
         code = exc.code
-        evidence = exc.diagnostic or FailureEvidence(stage, "state_conflict")
+        reason = "store_lock_held" if isinstance(exc.__cause__, Timeout) else "state_conflict"
+        evidence = exc.diagnostic or FailureEvidence(stage, reason)
         if code == "DEV_SCHEMA_RESET_REQUIRED":
             message = "This asset database is incompatible with V1. Restore a supported asset database and try again."
         elif code == "RECOVERY_REQUIRED" and str(exc).startswith("Active Data Root is unavailable: "):
@@ -112,15 +119,15 @@ def _public_failure(exc: BaseException, *, stage: str = "open_storage") -> Stora
         elif exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
             code = "STORAGE_PATH_UNWRITABLE"
             evidence = FailureEvidence(stage, "storage_path_permission_denied")
+    correlation = current_correlation()
+    if correlation is not None and correlation.request_id is not None:
+        details["request_id"] = correlation.request_id
     return StorageError(code, message, details=details, diagnostic=evidence)
 
 
 def _failure_envelope(error: StorageError) -> dict:
     details = (error.details or {}).copy()
-    event_id = details.pop("event_id", None)
     envelope = {"code": error.code, "message": str(error), "details": details or None}
-    if event_id is not None:
-        envelope["event_id"] = event_id
     if error.diagnostic is not None:
         envelope.update(stage=error.diagnostic.stage, reason_code=error.diagnostic.reason_code)
     return envelope
@@ -134,14 +141,10 @@ class StorageLifecycle:
     def __init__(self, root: Path, open_resources: Callable[[], AstroPhotoRuntime], *,
                  on_ready: Callable[[AstroPhotoRuntime], None] | None = None, source: str = "default",
                  config_error: StorageError | None = None, coordinate: bool = False,
-                 on_reset: Callable[[], None] | None = None,
-                 on_reset_committed: Callable[[], None] | None = None,
-                 notification_identity: Callable[[], dict[str, str | None]] | None = None):
+                 on_reset: Callable[[], None] | None = None):
         self._root, self._source = root, source
         self._open_resources, self._on_ready = open_resources, on_ready
         self._on_reset = on_reset
-        self._on_reset_committed = on_reset_committed
-        self._notification_identity = notification_identity
         self._config_error = config_error
         self._coordinate = coordinate
         self._lock, self._close_lock = Condition(), Lock()
@@ -196,19 +199,19 @@ class StorageLifecycle:
         from .notices import list_notices
         from .reset import load_reset, reset_backup_status
 
+        if result["status"] == "resetting":
+            return {**result, "notices": [], "notice_error": None}
+
         try:
             root = Path(result["data_root"]["path"]) if result["status"] == "ready" else self._active_root()
             result["data_root"]["path"] = str(root)
             result["notices"] = list_notices(root)
             result["notice_error"] = None
         except Exception as exc:
-            logger.exception("AstroPhoto notice read failed")
             failure = _public_failure(exc, stage="read_notices")
-            event_id = record_background("storage.open", "notices", "host.lifecycle", failure,
-                                         attrs={"step": "read_notices"})
+            record_background("storage.open", "notices", "host.lifecycle", failure)
             result["notices"] = []
-            result["notice_error"] = {"code": failure.code, "message": str(failure),
-                                      "details": {**(failure.details or {}), "event_id": event_id}}
+            result["notice_error"] = _failure_envelope(failure)
         else:
             record_background("storage.open", "notices", "host.lifecycle", None)
         receipt = result.get("reset")
@@ -241,8 +244,6 @@ class StorageLifecycle:
     def view(self) -> tuple[dict, AstroPhotoRuntime | None]:
         with self._lock:
             result, storage = self._status_locked(), self._storage if self._phase == "ready" else None
-        if self._notification_identity is not None:
-            result.update(self._notification_identity())
         return self._with_notices(result), storage
 
     def _start_locked(self, source: str | None = None, *, automatic: bool = False) -> None:
@@ -269,8 +270,8 @@ class StorageLifecycle:
             result = self._status_locked()
         return self._with_notices(result)
 
-    def reset(self, backup_directory: str | None = None, backup_id: str | None = None) -> dict:
-        """Back up the settings and database in the background, then rebuild and reopen them."""
+    def reset(self) -> dict:
+        """Back up the entire Data Root, then initialize a fresh library."""
         from .reset import require_idle
 
         if self._config_error is not None:
@@ -288,7 +289,7 @@ class StorageLifecycle:
             # while it is being moved, then let in-flight requests finish.
             self._phase, self._step, self._error = "resetting", None, None
             self._reset = {"step": "preparing", "backup_path": None, "moved": [], "error": None}
-            self._lock.wait_for(lambda: self._requests == 0)
+            self._lock.wait_for(lambda: self._requests == 0 and self._notice_writes == 0)
         try:
             if storage is not None:
                 require_idle(storage)
@@ -311,7 +312,7 @@ class StorageLifecycle:
                     self._phase, self._step, self._error, self._reset = previous
                     self._lock.notify_all()
             raise
-        Thread(target=copy_context().run, args=(self._finish_reset, attempt, backup_directory, backup_id), daemon=True,
+        Thread(target=copy_context().run, args=(self._finish_reset, attempt), daemon=True,
                name="astrophoto-storage-reset").start()
         result = self._status_locked()
         return self._with_notices(result)
@@ -332,136 +333,67 @@ class StorageLifecycle:
                     if not self._requests:
                         self._lock.notify_all()
 
-    def _report_reset(self, step, moved=None, **metrics) -> None:
+    def _report_reset(self, step, **metrics) -> None:
         with self._lock:
             if self._reset is None:
                 return
             self._reset["step"] = step
             self._reset.update(metrics)
-            if moved is not None and moved not in self._reset["moved"]:
-                self._reset["moved"].append(moved)
-            missing_backup = self._reset["backup_path"] is None
-        if missing_backup:
-            self._sync_reset_journal()
 
-    def _sync_reset_journal(self) -> None:
-        """Keep the backup path and moved files visible even when the reset stops."""
-        from .reset import load_reset, reset_backup_status
-
-        try:
-            journal = load_reset(self._active_root())
-        except (StorageError, OSError):
-            return
-        if journal is None:
-            return
-        with self._lock:
-            if self._reset is not None:
-                self._reset["backup_path"] = journal["backup"]
-                self._reset["moved"] = list(journal["moved"])
-                self._reset.update(reset_backup_status(journal))
-
-    def _finish_reset(self, attempt: Future, backup_directory: str | None, backup_id: str | None) -> None:
-        from .reset import reset_storage
-
-        storage = self._storage
-        failure = None
-        open_failure = None
+    def _finish_reset(self, attempt: Future) -> None:
+        storage = self._storage or self._cleanup
         reopened = None
-        closed = storage is None
+        failure = None
+        lease = None
         started = monotonic()
         record("storage.reset", "started", source="host.lifecycle", attrs={"step": "preparing"})
         try:
-            try:
-                if storage is not None:
-                    with self._lock:
-                        self._storage = None
-                        self._cleanup = storage
-                    storage.close()
-                    closed = True
-                    with self._lock:
-                        self._cleanup = None
+            if storage is not None:
                 with self._lock:
-                    if self._phase == "closing":
-                        raise StorageError("STORAGE_UNAVAILABLE")
-                if self._on_reset is not None:
-                    # Drain and close the writer before reset takes the diagnostic file lock.
-                    self._on_reset()
-                with self._lock_active_root() as root:
-                    result = reset_storage(root, backup_directory=backup_directory, backup_id=backup_id,
-                                           progress=self._report_reset)
-                if self._on_reset_committed is not None:
-                    self._on_reset_committed()
+                    self._storage = None
+                    self._cleanup = storage
+                storage.close(retain_coordination=True)
+                lease, storage.coordination_lock = storage.coordination_lock, None
                 with self._lock:
-                    if self._reset is not None:
-                        self._reset.update({"step": "reopening", "backup_path": result["backup_path"],
-                                            "moved": result["moved"],
-                                            "workspace_path": result["workspace"]["path"],
-                                            "workspace_created": result["workspace"].get("new", False)})
-                reopened = self._open_reset_result(completed=True)
-                with self._lock:
-                    if self._reset is not None:
-                        self._reset.update(pending=False, backup_available=True, backup_reselect=False)
-            except BaseException as exc:
-                logger.exception("AstroPhoto storage reset failed")
-                failure = _public_failure(exc, stage=f"reset_{self._reset['step']}" if self._reset else "reset_storage")
-                self._sync_reset_journal()
-                # The reset rolled back or stopped after moving files. Reopen the
-                # untouched data when that is still possible.
-                if closed:
-                    try:
-                        reopened = self._open_reset_result(completed=False)
-                    except BaseException as reopen_exc:
-                        logger.exception("AstroPhoto storage could not reopen after a failed reset")
-                        open_failure = _public_failure(reopen_exc, stage="reopen_after_reset")
-                        self._add_recovery_hints(open_failure)
-                        reopened = None
+                    self._cleanup = None
+            if lease is None:
+                lease = acquire_root_lock(self._root)
+            self._report_reset("backing_up")
+            backup = prepare_rebuild(self._root, start=True, park_log=self._on_reset)
+            self._report_reset("rebuilding", backup_path=str(backup), pending=True)
+            reopened = self._open_resources()
+            if self._on_ready is not None:
+                self._on_ready(reopened)
+            from .notices import publish_notices
+            publish_notices(reopened.root)
+            complete_rebuild(self._root)
+            reopened.coordination_lock, lease = lease, None
+            self._report_reset("completed", pending=False)
+        except BaseException as exc:
+            failure = _public_failure(exc, stage=f"reset_{self._reset['step']}")
+            if reopened is not None:
+                _cleanup_failed_open(reopened, exc)
+                reopened = None
+            self._cleanup = getattr(exc, "_astrophoto_unclosed_runtime", self._cleanup)
+            if self._cleanup is not None and lease is not None:
+                self._cleanup.coordination_lock, lease = lease, None
         finally:
             try:
-                self._apply_reset_outcome(reopened, failure, open_failure)
-            except BaseException:
-                logger.exception("Could not record the outcome of an AstroPhoto reset")
-            finally:
+                self._apply_reset_outcome(reopened, failure)
                 evidence = failure.diagnostic if failure else None
-                event_id = record(
-                    "storage.reset", "finished", outcome="failed" if failure else "succeeded",
-                    error_code=failure.code if failure else None,
-                    stage=evidence.stage if evidence else None,
-                    reason_code=evidence.reason_code if evidence else None,
-                    failure_role="primary" if failure else None,
-                    source="host.lifecycle",
-                    duration_ms=(monotonic() - started) * 1000,
-                    attrs={"step": "completed" if failure is None else "failed"})
+                record("storage.reset", "finished", outcome="failed" if failure else "succeeded",
+                       source="host.lifecycle", duration_ms=(monotonic() - started) * 1000,
+                       error_code=failure.code if failure else None,
+                       stage=evidence.stage if evidence else None,
+                       reason_code=evidence.reason_code if evidence else None,
+                       failure_role="primary" if failure else None,
+                       attrs={"step": "failed" if failure else "completed"})
+            finally:
+                if lease is not None:
+                    lease.release()
                 with self._lock:
-                    if failure is not None and self._reset is not None:
-                        failure.details = {**(failure.details or {}), "event_id": event_id}
-                        self._reset["error"] = _failure_envelope(failure)
                     self._attempt = None
                     attempt.set_result(None)
-
-    def _open_reset_result(self, *, completed: bool):
-        """Reopen the reset Data Root and publish its notices.
-
-        A failed reset only drops the journal when the rebuild itself proves
-        complete, so an unfinished reset can always be retried from its journal.
-        """
-        from .notices import publish_notices
-        from .reset import committed_reset, complete_pending_reset
-
-        storage = self._open_resources()
-        try:
-            if self._on_ready is not None:
-                self._on_ready(storage)
-            publish_notices(storage.root)
-            if completed or committed_reset(storage.root) is not None:
-                complete_pending_reset(storage.root)
-        except BaseException:
-            try:
-                storage.close()
-            except Exception:
-                logger.exception("Could not close storage after a failed reset reopen")
-                storage.retain_for_cleanup()
-            raise
-        return storage
 
     def _apply_reset_outcome(self, reopened, failure, open_failure=None) -> None:
         close_reopened = False
@@ -616,18 +548,29 @@ class StorageLifecycle:
                 self._start_locked(self._retry_source, automatic=True)
 
     def _finish_open(self, attempt: Future, source: str | None, automatic: bool) -> None:
+        started = monotonic()
         storage = None
         failure = None
         unclosed = self._cleanup
-        started = monotonic()
-        if not automatic:
-            record("storage.open", "started", source="host.lifecycle", attrs={"step": "opening"})
+        lease = None
+        resuming = False
         try:
             if unclosed is not None:
                 unclosed.close()
                 unclosed = None
             if self._config_error is not None:
                 raise self._config_error
+            lease = acquire_root_lock(self._root)
+            resuming = rebuild_record_path(self._root).exists()
+            if resuming:
+                with self._lock:
+                    if self._phase != "closing":
+                        self._phase, self._step = "resetting", None
+                    self._reset = {"step": "backing_up", "backup_path": None, "moved": [], "error": None,
+                                   "pending": True}
+                backup = prepare_rebuild(self._root, park_log=self._on_reset)
+                self._report_reset("rebuilding", backup_path=str(backup))
+                source = None
             if source is not None:
                 from .recovery import recover_database
                 from .reset import load_reset
@@ -646,24 +589,46 @@ class StorageLifecycle:
                 if self._phase != "closing":
                     from .notices import publish_notices
                     publish_notices(storage.root)
+                    if resuming:
+                        complete_rebuild(self._root)
+                        self._reset.update(step="completed", pending=False)
+                        record("storage.reset", "finished", outcome="succeeded", source="host.lifecycle",
+                               attrs={"step": "completed"}, duration_ms=(monotonic() - started) * 1000)
                     self._storage = storage
                     self._phase, self._step, self._error = "ready", None, None
                     self._retry_source = None
+                storage.coordination_lock, lease = lease, None
         except BaseException as exc:
             if storage is not None:
                 _cleanup_failed_open(storage, exc)
             unclosed = getattr(exc, "_astrophoto_unclosed_runtime", unclosed)
-            logger.exception("AstroPhoto storage open failed")
-            failure = self._interrupted_reset_failure(_public_failure(exc, stage=self._step or "open_storage"))
+            if unclosed is not None and lease is not None:
+                unclosed.coordination_lock, lease = lease, None
+            stage = f"reset_{self._reset['step']}" if resuming else self._step or "open_storage"
+            failure = self._interrupted_reset_failure(_public_failure(exc, stage=stage))
+            if resuming:
+                self._reset.update(step="failed", error=_failure_envelope(failure))
             self._add_recovery_hints(failure)
+            if automatic:
+                # Retries repeat the cause the reader already has; the background record keeps
+                # one row per cause and the next ready open closes it with the retry count.
+                record_background("storage.open", "data_root", "host.lifecycle", failure)
+            else:
+                evidence = failure.diagnostic or FailureEvidence(self._step or "open_storage", "state_conflict")
+                cause = exc.__cause__ or exc
+                error_number = getattr(cause, "winerror", None) or getattr(cause, "errno", None)
+                if not record("storage.failed", "finished", source="host.lifecycle", outcome="failed",
+                       stage=evidence.stage, error_code=failure.code, reason_code=evidence.reason_code,
+                       failure_role="primary", duration_ms=(monotonic() - started) * 1000, attrs={
+                           "exception_type": type(cause).__name__[:64],
+                           "os_error_number": error_number if type(error_number) is int and error_number >= 0 else None,
+                           "missing_evidence": "specific_storage_cause"
+                           if evidence.reason_code in {"handler_exception", "state_conflict"} else None,
+                       }):
+                    logger.exception("AstroPhoto storage open failed")
         finally:
-            event_id = record_background("storage.open", "data_root", "host.lifecycle", failure,
-                                         attrs={"step": self._step or "open"})
-            if failure is None and not automatic:
-                record("storage.open", "finished", outcome="succeeded", duration_ms=(monotonic() - started) * 1000,
-                       source="host.lifecycle", attrs={"step": "ready"})
-            if failure is not None and event_id is not None:
-                failure.details = {**(failure.details or {}), "event_id": event_id}
+            if lease is not None:
+                lease.release()
             with self._lock:
                 self._cleanup = unclosed
                 self._storage = storage if failure is None else None
@@ -676,6 +641,9 @@ class StorageLifecycle:
                     else:
                         self._phase, self._step, self._error = "ready", None, None
                         self._retry_source = None
+                        record("storage.ready", "finished", source="host.lifecycle", outcome="succeeded",
+                               duration_ms=(monotonic() - started) * 1000)
+                        record_background("storage.open", "data_root", "host.lifecycle", None)
                 self._attempt = None
                 self._recovery_source = None
                 attempt.set_result(None)

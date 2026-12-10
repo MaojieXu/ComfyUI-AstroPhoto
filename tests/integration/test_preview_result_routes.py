@@ -1,7 +1,7 @@
 """Node removal through the real host router revokes both result scopes."""
 
 import asyncio
-from time import monotonic, sleep
+import json
 from uuid import uuid4
 
 import pytest
@@ -12,7 +12,7 @@ from astrophoto.api.routes import register_routes
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
-from astrophoto.system.log_store import DiagnosticSelector
+from astrophoto.system.startup_log import StartupLog
 from extension.siril.bundle import SirilBundle
 
 BASE = "/astrophoto/v1"
@@ -58,7 +58,8 @@ def test_preview_route_errors_name_the_stage_and_reason(tmp_path):
     register_routes(routes, runtime)
     app.add_routes(routes)
     runtime.trusted_local = True
-    runtime.runlog.attach(runtime.storage.root)
+    session_log = StartupLog(tmp_path / "logs", str(uuid4()))
+    runtime.runlog.start(session_log)
     recorded = []
 
     async def exercise():
@@ -82,18 +83,17 @@ def test_preview_route_errors_name_the_stage_and_reason(tmp_path):
             recorded.append(body["request_id"])
 
     try:
-        deadline = monotonic() + 10
-        while monotonic() < deadline and not runtime.runlog.capabilities()["available"]:
-            sleep(0.02)
         assert runtime.runlog.capabilities()["available"]
         asyncio.run(exercise())
-        runtime.runlog.flush()
+        entries = [json.loads(line) for line in session_log.snapshot()[1].splitlines()]
         failures = {}
         for request_id in recorded:
-            events = runtime.runlog.get(DiagnosticSelector("request_id", request_id)).events
-            finished = [event for event in events
-                        if event["event_name"] == "http.request" and event["phase"] == "finished"]
-            failures[request_id] = (finished[-1]["stage"], finished[-1]["reason_code"], finished[-1]["outcome"])
+            finished = [event for event in entries
+                        if event["attributes"].get("request_id") == request_id
+                        and event["event_name"] == "http.request"
+                        and event["attributes"].get("phase") == "finished"]
+            attributes = finished[-1]["attributes"]
+            failures[request_id] = (attributes["stage"], attributes["reason_code"], attributes["outcome"])
     finally:
         runtime.runlog.close()
         runtime.lifecycle.close()

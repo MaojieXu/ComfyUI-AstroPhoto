@@ -9,6 +9,7 @@ from ...storage.workspace_state import FILE_UNAVAILABLE, UNAVAILABLE, coded
 from ..groups.queries import group_summaries
 from ..library_rules import identifier
 from ..pagination import page
+from .. import change_log
 from . import queries, result_intake, writes
 
 
@@ -161,6 +162,8 @@ class PhotographyLibrary:
                         merged.setdefault("master_type", "unknown")
             self._check_asset_links(session, merged, previous=previous)
             writes.set_attributes(session, asset_id, details, merged, reclassified_image=reclassified)
+            change_log.stage(session, "asset.change", "update_asset", action="update", entity_type="asset",
+                             entity_id=asset_id, before=previous, after=merged)
             return self._asset_data(session, record)
 
     def record_output(self, output_id, workspace_id, relative_key, source_id, provenance):
@@ -208,6 +211,8 @@ class PhotographyLibrary:
             workspace_id = output.workspace_id
         with self.runtime.workspaces.lease(workspace_id), self.db.session(transaction="write") as session:
             if existing := queries.existing_asset(session, output_id):
+                change_log.stage(session, "asset.change", "collect_output", action="matched_existing",
+                                 entity_type="asset", entity_id=existing.id)
                 return self._asset_data(session, existing)
             output = queries.formal_output(session, output_id)
             if output is None:
@@ -230,6 +235,8 @@ class PhotographyLibrary:
                 if isinstance(value := output.provenance.get(field), str):
                     attrs.setdefault(key, value)
             writes.register_image_result(session, record, self._intake_attributes(session, attrs))
+            change_log.stage(session, "asset.change", "collect_output", action="create", entity_type="asset",
+                             entity_id=record.id)
             return self._asset_data(session, record)
 
     def collect_node_result(self, path, *, result_id, expected_fingerprint, checkpoint, provenance=None):

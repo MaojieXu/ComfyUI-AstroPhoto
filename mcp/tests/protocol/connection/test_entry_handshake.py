@@ -10,7 +10,7 @@ from astrophoto_mcp.runtime.connections import ConnectionRegistry
 from astrophoto_mcp.server import create_http_app
 
 
-def test_client_receives_instructions_before_registering_and_discovering_tools(monkeypatch):
+def test_client_receives_instructions_and_usage_guide_before_discovering_tools(monkeypatch):
     monkeypatch.delenv("COMFYUI_URL", raising=False)
 
     async def run():
@@ -37,14 +37,15 @@ def test_client_receives_instructions_before_registering_and_discovering_tools(m
                         assert initialized is not None
                         instructions = initialized.instructions
                         assert instructions
-                        assert "Before your first AstroPhoto tool call, call connect once" in instructions
-                        for name in ("role", "list_tool_categories", "list_category_tools", "call_tool"):
+                        assert "usage_guide" in instructions
+                        for name in ("list_tool_categories", "list_category_tools", "call_tool"):
                             assert name in instructions
-                        assert registry.registrations() == []
 
-                        registration = await client.call_tool("connect", {"role": "MCP Entry Test"})
-                        assert registration.data == {"associated": True, "role": "MCP Entry Test"}
-                        assert registry.registrations() == ["MCP Entry Test"]
+                        guide = (await client.call_tool("usage_guide", {})).data
+                        assert "equipment: Individual equipment records" in guide
+                        assert "canvas: Installed node definitions" in guide
+                        assert "list_category_tools: pass a category" in guide
+                        assert "Rules" in guide
 
                         categories = await client.call_tool("list_tool_categories", {})
                         assert "canvas" in {entry["name"] for entry in categories.data["categories"]}

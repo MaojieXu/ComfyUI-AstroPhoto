@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -13,6 +14,7 @@ from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.models import AssetLocation
 from astrophoto.storage.manager import resolve_managed
+from astrophoto.system.startup_log import StartupLog
 
 BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
 AGENT = {"X-AstroPhoto-Agent": "1"}
@@ -987,8 +989,11 @@ def test_import_does_not_replace_missing_preview_data(tmp_path, missing):
 
 
 @asynccontextmanager
-async def library_client(tmp_path):
+async def library_client(tmp_path, *, session_log=False):
     runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "data"))
+    if session_log:
+        runtime.startup_log = StartupLog(tmp_path / "pending", runtime.runtime_instance_id)
+        runtime.runlog.start(runtime.startup_log)
     initialize_storage_runtime(runtime)
     assert runtime.storage is not None, runtime.storage_error
     runtime.trusted_local = True
@@ -1001,6 +1006,8 @@ async def library_client(tmp_path):
             yield client, runtime.storage
     finally:
         runtime.storage.close()
+        if session_log:
+            runtime.runlog.close()
 
 
 async def request(client, method, path, expected, payload=None, headers=None):
@@ -1292,48 +1299,6 @@ def test_path_import_project_failure_preserves_source_and_managed_files(tmp_path
     asyncio.run(exercise())
 
 
-def test_batch_library_routes_return_per_item_results(tmp_path):
-    async def exercise():
-        source = tmp_path / "frame.fit"
-        source.write_bytes(b"data")
-        async with library_client(tmp_path) as (client, storage):
-            start = await request(client, "POST", "/library/catalog-import", 202, {
-                "sources": [str(source)], "catalog": {"kind": "subframe_collection", "name": "Frames"},
-            }, AGENT)
-            receipt = await wait_import(client, start["operation_id"])
-            resolved = await request(client, "POST", "/library/resolve", 200,
-                                     {"name": "Frames", "file_name": "frame.fit"})
-            assert resolved["member"]["id"]
-            assert resolved["calibration_masters"]["items"] == []
-            named_page = await request(client, "POST", "/library/named/subframes", 200, {"name": "Frames"})
-            assert named_page["collection_id"] == receipt["catalog_id"]
-            named_impact = await request(client, "POST", "/library/named/deletion-impact", 200,
-                                         {"name": "Frames", "file_name": "frame.fit"})
-            assert named_impact["member_id"] == resolved["member"]["id"]
-            named_update = await request(client, "POST", "/library/named/update", 200,
-                                         {"name": "Frames", "patch": {"notes": "known"}})
-            assert named_update["resource"]["notes"] == "known"
-            filtered = await request(client, "GET", "/catalog/assets?asset_type=subframe_collection&unknown=gain", 200)
-            assert [item["name"] for item in filtered["items"]] == ["Frames"]
-            invalid = await request(client, "GET", "/catalog/assets?camera_id=not-a-uuid", 422)
-            assert invalid["error"]["code"] == "INVALID_REQUEST"
-            edited = await request(client, "POST", "/library/batch-edit", 200, {
-                "items": [{"name": "Frames"}, {"name": "Missing"}], "patch": {"gain": 42},
-            })
-            assert [item["status"] for item in edited["items"]] == ["succeeded", "failed"]
-            assert (await request(client, "GET", "/catalog/assets?unknown=gain", 200))["items"] == []
-            impacts = await request(client, "POST", "/library/batch-deletion-impact", 200,
-                                    {"items": [{"name": "Frames"}]})
-            token = impacts["items"][0]["result"]["impact_revision"]
-            deleted = await request(client, "POST", "/library/batch-delete", 200, {
-                "items": [{"name": "Frames", "impact_revision": token}],
-            })
-            assert deleted["items"][0]["status"] == "succeeded"
-            assert deleted["items"][0]["id"] == receipt["catalog_id"]
-            assert source.read_bytes() == b"data"
-    asyncio.run(exercise())
-
-
 def test_retired_library_routes_and_import_fields_cannot_write(tmp_path):
     async def exercise():
         source = tmp_path / "source.fit"
@@ -1342,6 +1307,10 @@ def test_retired_library_routes_and_import_fields_cannot_write(tmp_path):
         async with library_client(tmp_path) as (client, storage):
             routes = [
                 ("POST", "/library/import-requests"),
+                ("POST", "/library/batch-edit"),
+                ("POST", "/library/batch-apply-preset"),
+                ("POST", "/library/batch-deletion-impact"),
+                ("POST", "/library/batch-delete"),
                 ("GET", "/library/approvals"),
                 ("GET", f"/library/approvals/{ident}"),
                 ("POST", f"/library/approvals/{ident}"),
@@ -1870,7 +1839,7 @@ def test_edit_and_remove_collection_preserves_files_and_project_protection(tmp_p
         files = [source / 'one.fit', source / 'two.fit']
         for file in files:
             file.write_bytes(b'original')
-        async with library_client(tmp_path) as (client, _storage):
+        async with library_client(tmp_path, session_log=True) as (client, _storage):
             receipt = await import_items(client, sources=[str(source)], catalog={
                 'kind': 'subframe_collection', 'name': 'Frames', 'frame_type': 'light',
             })
@@ -1893,12 +1862,30 @@ def test_edit_and_remove_collection_preserves_files_and_project_protection(tmp_p
             await request(client, 'GET', path, 404)
             assert (await request(client, 'GET', f"/catalog/projects/{project['id']}", 200))['items'] == []
             assert all(file.read_bytes() == b'original' for file in files)
+            snapshot = await client.get(BASE + "/diagnostics/session-log", headers=BROWSER)
+            assert snapshot.status == 200
+            raw_log = await snapshot.text()
+            entries = [json.loads(line) for line in raw_log.splitlines()]
+            assert str(source) not in raw_log and 'one.fit' not in raw_log
+            changes = [entry["attributes"] for entry in entries if entry["event_name"] == "asset.change"]
+            update = next(change for change in changes if change["action"] == "update")
+            assert (update["before"]["name"], update["after"]["name"]) == ("Frames", "Edited")
+            deletion = next(change for change in changes if change["action"] == "delete_collection")
+            assert (deletion["total_count"], deletion["deleted_count"], deletion["remaining_count"]) == (2, 2, 0)
+            assert deletion["entity_id"] == group["id"] and deletion["outcome"] == "succeeded"
+            assert any(entry["event_name"] == "project.change" and entry["attributes"]["action"] == "add_reference"
+                       for entry in entries)
+            assert any(entry["event_name"] == "operation.transition" and entry["attributes"].get("copied_count") == 2
+                       for entry in entries)
+            assert not any(entry["event_name"] == "http.request" and entry["attributes"].get("method") == "GET"
+                           and entry["attributes"].get("http_status") == 200
+                           and entry["attributes"].get("route", "").startswith("/catalog") for entry in entries)
     asyncio.run(exercise())
 
 
 def test_typed_copy_import_uses_one_image_result_record(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_client(tmp_path, session_log=True) as (client, storage):
             train = await request(client, "POST", "/optical-trains", 201, {"name": "Copy train"})
             current = await request(client, "GET", "/storage", 200)
             current = await request(client, "GET", "/storage", 200)
@@ -1911,6 +1898,8 @@ def test_typed_copy_import_uses_one_image_result_record(tmp_path):
             start = {"preview_id": preview["preview_id"], "idempotency_key": str(uuid4())}
             job = await request(client, "POST", endpoint, 201, start)
             entry, = job["entries"]
+            failed = await client.put(BASE + endpoint + f"/{job['id']}/files/{entry['id']}", data=b"bad", headers=BROWSER)
+            assert failed.status == 409, await failed.text()
             for _ in range(2):
                 res = await client.put(BASE + endpoint + f"/{job['id']}/files/{entry['id']}", data=b"fits", headers=BROWSER)
                 assert res.status == 200, await res.text()
@@ -1922,6 +1911,66 @@ def test_typed_copy_import_uses_one_image_result_record(tmp_path):
             assert [row['id'] for row in listed['items']] == [entry['id']]
             path = storage.assets.resolve_asset(entry["id"])
             assert path.as_posix().endswith(result["relative_path"]) and path.read_bytes() == b"fits"
+            snapshot = await client.get(BASE + "/diagnostics/session-log", headers=BROWSER)
+            raw_log = await snapshot.text()
+            entries = [json.loads(line) for line in raw_log.splitlines()]
+            events = {row["event_name"]: row["attributes"] for row in entries
+                      if row["attributes"].get("operation_id") == job["id"]}
+            assert events["operation.queued"]["total_count"] == 1
+            assert events["operation.item"]["item_index"] == 1
+            assert events["operation.item"]["reason_code"] == "source_changed"
+            assert events["operation.attempt"]["action"] == "retry"
+            assert events["operation.transition"]["copied_count"] == 1
+            assert "stack.fit" not in raw_log
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["partial", "unconfirmed"])
+def test_collection_deletion_log_reports_committed_and_unconfirmed_outcomes(tmp_path, monkeypatch, mode):
+    from astrophoto.assets.library import managed_delete, managed_writes
+    from astrophoto.core.errors import FailureEvidence, StorageError
+
+    async def exercise():
+        sources = tmp_path / "frames"
+        sources.mkdir()
+        for name in ("one.fit", "two.fit"):
+            (sources / name).write_bytes(b"original")
+        async with library_client(tmp_path, session_log=True) as (client, _storage):
+            receipt = await import_items(client, sources=[str(sources)], catalog={
+                "kind": "subframe_collection", "name": "Delete test", "frame_type": "light",
+            })
+            path = "/catalog/subframe_collection/" + receipt["collection_id"]
+            if mode == "partial":
+                remove_file = managed_delete.ManagedDeletion.remove
+
+                def fail_after_first(files, key, candidate):
+                    if files.completed:
+                        raise StorageError("MANAGED_FILE_DELETE_FAILED",
+                                           diagnostic=FailureEvidence("delete_managed_file", "write_failed"))
+                    return remove_file(files, key, candidate)
+
+                monkeypatch.setattr(managed_delete.ManagedDeletion, "remove", fail_after_first)
+            else:
+                def fail_commit(*_args):
+                    raise StorageError("INTERNAL_STORAGE_ERROR")
+
+                monkeypatch.setattr(managed_writes, "remove_collection", fail_commit)
+            response = await client.delete(BASE + path, json={}, headers=BROWSER)
+            assert response.status >= 400, await response.text()
+            snapshot = await client.get(BASE + "/diagnostics/session-log", headers=BROWSER)
+            entries = [json.loads(line) for line in (await snapshot.text()).splitlines()]
+            change, = (entry["attributes"] for entry in entries if entry["event_name"] == "asset.change")
+            assert change["outcome"] == mode and change["entity_id"] == receipt["collection_id"]
+            assert change["reason_code"] == "write_failed"
+            if mode == "partial":
+                assert (change["deleted_count"], change["remaining_count"]) == (1, 1)
+                remaining = await request(client, "GET", path, 200)
+                assert [item["id"] for item in remaining["subframes"]] == [change["failed_asset_id"]]
+            else:
+                assert change["removed_file_count"] == 2 and change["stage"] == "commit_deletion"
+                assert "deleted_count" not in change
+            assert all(source.read_bytes() == b"original" for source in sources.iterdir())
+
     asyncio.run(exercise())
 
 
@@ -1958,7 +2007,7 @@ def test_copy_binding_failure_preserves_published_collection(tmp_path):
             task = next(item for item in operations["operations"] if item["operation_id"] == job["id"])
             assert task["phase"] == "completed" and task["receipt"]["copied"] == 1
             assert task["receipt"]["binding_error"] == {
-                key: status["binding_error"][key] for key in ("code", "stage", "reason_code", "event_id")
+                key: status["binding_error"][key] for key in ("code", "stage", "reason_code")
             }
             group_path = "/catalog/subframe_collection/" + job["group_id"]
             result = await request(client, "GET", group_path, 200)

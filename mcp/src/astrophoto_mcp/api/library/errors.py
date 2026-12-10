@@ -3,7 +3,7 @@
 import re
 from uuid import UUID
 
-from ..errors import HostResponseError, ImportSchedulingError, error_details, error_evidence, error_ids, safe_fields
+from ..errors import HostResponseError, ImportSchedulingError, error_details, error_evidence, error_request_id, safe_fields
 
 
 def catalog_error(response):
@@ -34,12 +34,11 @@ def catalog_error(response):
         fields["existing_path"] = repr(details["existing_path"])
 
     suffix = "".join(f" {key}={value}" for key, value in sorted(fields.items()))
-    suffix += error_evidence(response)
-    request_id, event_id = error_ids(response)
+    evidence = error_evidence(response)
+    suffix += "".join(f" {key}={value}" for key, value in evidence.items())
+    request_id = error_request_id(response)
     if request_id:
         suffix += f" request_id={request_id}"
-    if event_id:
-        suffix += f" event_id={event_id}"
     message = f"{code}: AstroPhoto HTTP {status}{suffix}"
     if (code == "IMPORT_SCHEDULING_FAILED" and "task" in fields and "operation_id" in fields
             and fields["task"] == "IMP-" + fields["operation_id"].replace("-", "")[:8].upper()):
@@ -47,7 +46,7 @@ def catalog_error(response):
     if fields.get("catalog_state") == "unconfirmed":
         message += "; files may already be deleted; query the original host before retrying"
     return HostResponseError(message, status, code=code, fields=fields,
-                             request_id=request_id, event_id=event_id)
+                             request_id=request_id, evidence=evidence)
 
 
 def _valid_id(value):

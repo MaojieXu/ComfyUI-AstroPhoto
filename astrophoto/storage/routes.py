@@ -43,7 +43,7 @@ def recover_database(lifecycle, call):
 
 
 def reset_storage(lifecycle, call):
-    return lifecycle.reset(call.body.backup_directory, call.body.backup_id)
+    return lifecycle.reset()
 
 
 def acknowledge_notices(lifecycle, call):
@@ -121,17 +121,17 @@ def storage_routes():
         RouteSpec("GET", "/storage/lifecycle", lifecycle_status, response_model=schemas.StorageStatus,
                   requires_storage=False, unauthorized_response=unauthorized_snapshot, quiet=True, **storage),
         RouteSpec("POST", "/storage/open", open_storage, body_model=Empty, response_model=schemas.StorageStatus,
-                  requires_storage=False, caller="browser", group="storage", auth="storage_open",
+                  requires_storage=False, caller="browser", group="storage", auth="storage_open", quiet=True,
                   status_from_result=lambda result: 200 if result["status"] == "ready" else 202),
         RouteSpec("POST", "/storage/recovery/database", recover_database, 202,
                   body_model=schemas.DatabaseRecovery, response_model=schemas.StorageStatus,
                   requires_storage=False, caller="browser", group="storage", auth="storage_open"),
-        RouteSpec("POST", "/storage/reset", reset_storage, 202, body_model=schemas.StorageResetRequest,
+        RouteSpec("POST", "/storage/reset", reset_storage, 202, body_model=Empty,
                   response_model=schemas.StorageStatus, requires_storage=False, caller="browser",
                   group="storage", auth="storage_open"),
         RouteSpec("POST", "/storage/notices/acknowledge", acknowledge_notices,
                   body_model=schemas.NoticeAcknowledgement, response_model=schemas.NoticeAcknowledged,
-                  requires_storage=False, caller="browser", group="storage", auth="storage_open"),
+                  requires_storage=False, caller="browser", group="storage", auth="storage_open", quiet=True),
         RouteSpec("GET", "/storage/operations", list_operations, response_model=schemas.OperationList, quiet=True, **storage),
         RouteSpec("POST", "/storage/init", init_storage, body_model=Empty, body_required=True,
                   response_model=schemas.StorageLayoutReceipt, **storage),

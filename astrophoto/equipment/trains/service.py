@@ -11,10 +11,10 @@ class OpticalTrainService:
     def __init__(self, db):
         self.db = db
 
-    def list_trains(self, *, q="", archived="false", after=None, limit=50, status=None, sort=None, exact_name=None):
+    def list_trains(self, *, q="", after=None, limit=50, sort=None, exact_name=None):
         with self.db.session(transaction="read") as session:
-            return queries.list_trains(session, q=q, archived=archived, after=after, limit=limit,
-                                       status=status, sort=sort, exact_name=exact_name)
+            return queries.list_trains(session, q=q, after=after, limit=limit,
+                                       sort=sort, exact_name=exact_name)
 
     def get_train(self, train_id):
         with self.db.session(transaction="read") as session:
@@ -33,16 +33,10 @@ class OpticalTrainService:
     def update_train(self, train_id, body: PatchTrain):
         with self.db.session(transaction="write") as session:
             train = queries.require(session, train_id)
-            if train.deleted_at_utc:
-                raise StorageError("TRAIN_NOT_FOUND",
-                                   diagnostic=FailureEvidence("apply_train_change", "state_conflict"))
-            if train.archived_at_utc:
-                raise StorageError("TRAIN_ARCHIVED",
-                                   diagnostic=FailureEvidence("apply_train_change", "state_conflict"))
             train_members(session, train)
             changes = selections.resolve(session, body.model_dump(exclude_unset=True))
             previous = {role: getattr(train, role) for role in ROLES}
-            validate_train_components(session, {**previous, **changes}, previous)
+            validate_train_components(session, {**previous, **changes})
             if "name" in changes and queries.name_taken(session, body.name, excluding=train.id):
                 invalid("name", "duplicate", diagnostic=FailureEvidence("update_train", "duplicate_resource"))
             writes.patch(session, train, changes)
@@ -51,21 +45,9 @@ class OpticalTrainService:
     def delete_train(self, train_id, token):
         with self.db.session(transaction="write") as session:
             train = queries.require(session, train_id)
-            if train.deleted_at_utc:
-                raise StorageError("TRAIN_NOT_FOUND",
-                                   diagnostic=FailureEvidence("delete_train", "state_conflict"))
             from .. import impact
             impact.verify(impact.train(session, train), token)
             writes.remove(session, train)
-
-    def set_archived(self, train_id, archived):
-        with self.db.session(transaction="write") as session:
-            train = queries.require(session, train_id)
-            if train.deleted_at_utc:
-                raise StorageError("TRAIN_NOT_FOUND",
-                                   diagnostic=FailureEvidence("apply_train_change", "state_conflict"))
-            writes.set_archived(session, train, archived)
-            return queries.describe(session, train, detail=True)
 
     def deletion_impact(self, train_id):
         with self.db.session(transaction="read") as session:
@@ -73,24 +55,24 @@ class OpticalTrainService:
             return impact.train(session, queries.require(session, train_id))
 
     @staticmethod
-    def _by_name(session, name, include_archived):
+    def _by_name(session, name):
         train = queries.by_name(session, name)
-        if train is None or (train.archived_at_utc and not include_archived):
+        if train is None:
             raise StorageError("TRAIN_NOT_FOUND",
                                diagnostic=FailureEvidence("resolve_train_name", "lookup_missing"))
         return train
 
-    def resolve_name(self, name, include_archived=False):
+    def resolve_name(self, name):
         with self.db.session(transaction="read") as session:
-            return queries.describe(session, self._by_name(session, name, include_archived), detail=True)
+            return queries.describe(session, self._by_name(session, name), detail=True)
 
     def update_by_name(self, name, body):
         with self.db.session(transaction="write") as session:
-            train = self._by_name(session, name, False)
+            train = self._by_name(session, name)
             before = queries.describe(session, train, detail=True)
             changes = selections.resolve(session, body.model_dump(exclude_unset=True))
             previous = {role: getattr(train, role) for role in ROLES}
-            validate_train_components(session, {**previous, **changes}, previous)
+            validate_train_components(session, {**previous, **changes})
             if "name" in changes and queries.name_taken(session, body.name, excluding=train.id):
                 invalid("name", "duplicate", diagnostic=FailureEvidence("update_train", "duplicate_resource"))
             writes.patch(session, train, changes)
@@ -103,9 +85,3 @@ class OpticalTrainService:
                         "filters": summary["filters"], "other": summary["others"]}
             old, new = visible(before), visible(after)
             return update_result(before, after, [(key, old[key], new[key]) for key in old])
-
-    def archive_by_name(self, name, archived):
-        with self.db.session(transaction="write") as session:
-            train = self._by_name(session, name, True)
-            writes.set_archived(session, train, archived)
-            return queries.describe(session, train, detail=True)

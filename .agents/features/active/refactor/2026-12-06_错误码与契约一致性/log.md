@@ -3,7 +3,7 @@
 ## 当前状态
 
 - 当前状态为活动。2026-12-09 按用户确认恢复，由[全业务错误通知与日志接入](../../../completed/feature/2026-12-09_全业务错误通知与日志接入/log.md)承接。下文保留暂缓前的调查和验收记录。
-- 状态：活动；需求已记录，**未实施**。来源为第四阶段标准化域的调查结论（[report-04-standardization.md](../../../paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-standardization.md)）。
+- 状态：活动；需求已记录，**未实施**。来源为第四阶段标准化域的调查结论（[report-04-standardization.md](../../research/2026-12-09_前后端总体验收/sources/2026-12-06_历史归档与项目文档重建调研/report-04-standardization.md)）。
 - 目标：让错误码登记、错误对象契约与日志取值枚举三者与文档主张一致，先补实现缺口，再决定是否加门禁。
 - 范围：`astrophoto/core/error_catalog.py`、`extension/siril/cli.py` 的码登记、`tests/backend/test_error_catalog.py` 的覆盖范围、日志 `outcome` 取值与 [诊断契约](../../../../../docs/modules/diagnostics.md) 的枚举。不含前端交互、不含预览倍率（属预览功能）。
 - 当前进度：仅完成调查与需求登记；没有代码、测试或文档改动。
@@ -57,7 +57,7 @@
 
 ## 影响文件
 - 2026-12-06｜新增｜`.agents/features/paused/refactor/2026-12-06_错误码与契约一致性/log.md`｜建立活动 Feature，登记 R1–R5 与验收场景；未改代码、测试或文档。
-- 2026-12-06｜新增（关联）｜`.agents/features/paused/research/2026-12-06_历史归档与项目文档重建调研/report-04-standardization.md`｜本 Feature 的需求来源：标准化域 3 处契约偏差核对与文档一致性结论。
+- 2026-12-06｜新增（关联）｜`.agents/features/active/research/2026-12-09_前后端总体验收/sources/2026-12-06_历史归档与项目文档重建调研/report-04-standardization.md`｜本 Feature 的需求来源：标准化域 3 处契约偏差核对与文档一致性结论。
 
 - 2026-12-06｜新增｜`.agents/features/paused/refactor/2026-12-06_错误码与契约一致性/evidence/node-error-fields.md`｜迁入标准化目录 UI.md 第 2 节的节点错误字段表、解析规则与诊断时间窗；该规格的展示面证据登记在此，避免随旧目录删除而丢失。
 

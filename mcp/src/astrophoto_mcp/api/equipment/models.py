@@ -87,7 +87,6 @@ class TrainSummary(HTTPModel):
 class TrainRecord(HTTPModel):
     id: CanonicalID
     name: StrictStr
-    status: Literal["draft", "published", "archived", "deleted"]
     row_version: Version
     camera_id: CanonicalID | None
     primary_optics_id: CanonicalID | None

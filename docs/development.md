@@ -99,10 +99,10 @@ pnpm -C frontend check:proxy
 uv run pytest tests/nodes tests/backend
 uv run pytest tests/integration -m "not host"
 uv run pytest tests/packaging
-uv run pytest -c mcp/pyproject.toml mcp/tests
+uv run pytest mcp/tests
 ```
 
-节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 `NodeOutput`，使用覆盖宿主 API 的窄 test double（`tests/conftest.py`）。Core 测试验证路径/配置和导入无写入副作用。MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP。根 pytest 默认收集 nodes/backend/integration/packaging，真实 host 测试默认 skip，不扫描 `reference/` 或 MCP 的测试。
+节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 `NodeOutput`，使用覆盖宿主 API 的窄 test double（`tests/conftest.py`）。Core 测试验证路径/配置和导入无写入副作用。MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP，与其他测试共用根 pytest 配置和同一个开发环境。根 pytest 默认收集 nodes/backend/integration/packaging，真实 host 测试默认 skip，不扫描 `reference/` 或 MCP 的测试。
 
 契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
 
@@ -218,7 +218,7 @@ uv run ruff check astrophoto extension mcp/src mcp/tests scripts tests __init__.
 uv run pytest tests/nodes tests/backend
 uv run pytest tests/integration -m "not host"
 uv run pytest tests/packaging
-uv run pytest -c mcp/pyproject.toml mcp/tests
+uv run pytest mcp/tests
 pnpm -C frontend typecheck
 pnpm -C frontend lint
 pnpm -C frontend test

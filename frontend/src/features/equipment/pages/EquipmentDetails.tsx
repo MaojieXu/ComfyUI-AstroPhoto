@@ -1,7 +1,7 @@
 import { computed, defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
-import { deleteEquipment, equipmentDeletionImpact, fetchEquipment, setEquipmentArchived, type Device } from '../api';
+import { deleteEquipment, equipmentDeletionImpact, fetchEquipment, type Device } from '../api';
 import { useResource } from '../../../shared/useResource';
 import { DetailActions } from '../components/DetailActions';
 import { confirmAction } from '../../../host/dialog';
@@ -13,7 +13,7 @@ import CameraPresets from '../CameraPresets.vue';
 
 export const EquipmentDetails = defineComponent((props: {
   id: string; edit: (device: Device) => void; openTrain: (id: string) => void;
-  changed: (message: string) => void; deleted: () => void;
+  deleted: () => void;
 }) => {
   const { t } = useI18n();
   const load = computed(() => {
@@ -23,14 +23,13 @@ export const EquipmentDetails = defineComponent((props: {
   const { resource, refresh } = useResource(load);
   const action = useMutation();
   return () => {
-    const { edit, openTrain, changed, deleted } = props;
+    const { edit, openTrain, deleted } = props;
     return <ResourceContent resource={resource.value} loadingLabel={t('states.loading')} retry={refresh} renderError={renderEquipmentError} renderContent={device => {
       const usage = device.usage_summary;
       const basics = (['product_name', 'notes'] as const).filter(key => Boolean(device[key]?.trim()));
       const specs = deviceSpecificationFields[device.equipment_type].filter(key => device[key] != null);
       return <>
         <header class="ap-equipment-detail-heading"><h2>{device.name}</h2>
-          {device.archived_at_utc && <small>{t('equipment.values.archived')}</small>}
         </header>
         <section class="ap-equipment-detail-section">
           <h3>{t('equipment.basics')}</h3>
@@ -54,12 +53,8 @@ export const EquipmentDetails = defineComponent((props: {
         </section>
         {device.equipment_type === 'camera' && <CameraPresets cameraId={device.id} />}
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? refresh : undefined} />
-        <DetailActions editLabel={t('equipment.editAction')} archived={Boolean(device.archived_at_utc)} pending={action.pending.value}
-          onEdit={() => edit(device)} onArchive={() => void action.run(async signal => {
-            if (signal.aborted) return;
-            const result = await setEquipmentArchived(device, signal);
-            if (!signal.aborted) { changed(result.archived_at_utc ? 'archivedReceipt' : 'restoredReceipt'); refresh(); }
-          })} onDelete={() => void action.run(async signal => {
+        <DetailActions editLabel={t('equipment.editAction')} pending={action.pending.value}
+          onEdit={() => edit(device)} onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/equipment/${encodeURIComponent(device.id)}`, signal);
             const entries = Object.values(impact.references).flat();
@@ -72,4 +67,4 @@ export const EquipmentDetails = defineComponent((props: {
       </>;
     }} />;
   };
-}, { props: ['id', 'edit', 'openTrain', 'changed', 'deleted'] });
+}, { props: ['id', 'edit', 'openTrain', 'deleted'] });

@@ -1,6 +1,6 @@
 """Equipment and optical train records in assets.db."""
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index
+from sqlalchemy import JSON, CheckConstraint, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .models import Base
@@ -29,16 +29,15 @@ class Equipment(Base):
     center_wavelength_nm: Mapped[float | None]
     bandwidth_nm: Mapped[float | None]
     filter_size: Mapped[str | None]
-    archived_at_utc: Mapped[str | None]
     row_version: Mapped[int] = mapped_column(default=1)
     created_at_utc: Mapped[str]
     updated_at_utc: Mapped[str]
+    deleted_at_utc: Mapped[str | None]
     __table_args__ = (
         CheckConstraint("equipment_type IN ('camera','primary_optics','optical_accessory','filter','other')"),
         CheckConstraint("length(trim(name)) BETWEEN 1 AND 120"),
         CheckConstraint("length(trim(product_name)) BETWEEN 1 AND 120"),
         CheckConstraint("row_version >= 1"),
-        Index("ix_equipment_type_archive", "equipment_type", "archived_at_utc"),
     )
 
 
@@ -66,7 +65,6 @@ class OpticalTrain(Base):
     accessory_id: Mapped[str | None]
     filter_ids: Mapped[list] = mapped_column(JSON)
     other_ids: Mapped[list] = mapped_column(JSON)
-    archived_at_utc: Mapped[str | None]
     row_version: Mapped[int] = mapped_column(CheckConstraint("row_version >= 1"), default=1)
     created_at_utc: Mapped[str]
     updated_at_utc: Mapped[str]

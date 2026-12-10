@@ -40,7 +40,7 @@ export const NodesPage = defineComponent(
         const showNodeFeedback = (error: unknown | null) => {
             if (error === null) {
                 canvasIssue.value = null;
-                notifyHost('success', t('nodes.created'), {}, { area: 'nodes', key: 'create-node' });
+                notifyHost('success', t('nodes.created'), {});
                 return;
             }
             if (error instanceof ApiError) {
@@ -58,7 +58,7 @@ export const NodesPage = defineComponent(
             };
             const known = Object.hasOwn(reasons, code);
             canvasIssue.value = new ApiError(known ? code : 'unexpected', undefined, undefined, undefined, undefined,
-                undefined, 'create_canvas_node', known ? reasons[code] : 'handler_exception');
+                'create_canvas_node', known ? reasons[code] : 'handler_exception');
         };
         const drag = attachCanvasDrop(allows, showNodeFeedback);
         onScopeDispose(() => { disposed = true; drag.dispose(); });
@@ -117,7 +117,7 @@ export const NodesPage = defineComponent(
             } catch (error) {
                 const code = error instanceof ApiError &&
                     (error.code === 'bookmarkUnsupported' || error.code === 'bookmarkUnverified') ? error.code : 'bookmark';
-                notifyHost('error', errorText(t, code), {}, { area: 'nodes', key: code, errorCode: code });
+                notifyHost('error', errorText(t, code), {});
             } finally {
                 bookmarkPending.value = false;
                 await nextTick();

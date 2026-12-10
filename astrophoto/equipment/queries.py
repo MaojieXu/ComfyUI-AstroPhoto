@@ -11,12 +11,6 @@ def columns(row):
     return {col.name: getattr(row, col.name) for col in row.__table__.columns}
 
 
-def archived_condition(model, archived):
-    if archived == "all":
-        return True
-    return model.archived_at_utc.is_not(None) if archived == "true" else model.archived_at_utc.is_(None)
-
-
 def search_text(session, term):
     # SQLite's built-in lower() only folds ASCII.
     session.connection().connection.driver_connection.create_function("ap_casefold", 1, str.casefold)

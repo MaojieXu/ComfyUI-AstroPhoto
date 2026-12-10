@@ -13,6 +13,7 @@ from ..core.config import AppConfig, load_config
 from ..core.errors import StorageError
 from ..storage.lifecycle import StorageLifecycle, open_storage_resources
 from ..system.runlog import RunLog
+from ..system.startup_log import StartupLog
 
 if TYPE_CHECKING:
     from .bundles import ProcessingBundle
@@ -34,6 +35,7 @@ class Runtime:
     previews: dict[str, NodeDefinition] = field(default_factory=dict)
     workflow_root: Path | None = None
     runlog: RunLog = field(default_factory=RunLog)
+    startup_log: StartupLog | None = None
 
     @property
     def storage(self) -> AstroPhotoRuntime | None:
@@ -45,12 +47,10 @@ class Runtime:
         return error.code if error is not None else None
 
 
-def _lifecycle(config, processing_bundle, *, coordinate, runlog, host_temp=None, on_ready=None):
+def _lifecycle(config, processing_bundle, *, coordinate, host_temp=None, on_ready=None, on_reset=None):
     lifecycle = StorageLifecycle(config.data_home, lambda: open_storage_resources(
         config.data_home, os.environ.copy(), processing_bundle=processing_bundle, host_temp=host_temp,
-        coordinate=coordinate, progress=lifecycle.set_step), on_ready=on_ready, coordinate=coordinate,
-        on_reset=runlog.detach, on_reset_committed=runlog.reset_notification_generation,
-        notification_identity=runlog.notification_identity)
+        coordinate=coordinate, progress=lifecycle.set_step), on_ready=on_ready, coordinate=coordinate, on_reset=on_reset)
     return lifecycle
 
 
@@ -68,18 +68,24 @@ def bootstrap(
         # fixture runtime that passes no callback keeps its own data root alone.
         if on_ready is not None:
             on_ready(storage)
-            runlog.attach(storage.root)
+            if runtime.startup_log is not None:
+                runtime.startup_log.move_to(storage.root / "runtime" / "logs")
+
+    def park_session_log():
+        if runtime.startup_log is not None:
+            runtime.startup_log.park()
 
     lifecycle = _lifecycle(config, processing_bundle, coordinate=coordinate, host_temp=host_temp,
-                           on_ready=storage_ready, runlog=runlog)
-    return Runtime(config, node_registered, lifecycle, processing_bundle=processing_bundle, runlog=runlog)
+                           on_ready=storage_ready, on_reset=park_session_log)
+    runtime = Runtime(config, node_registered, lifecycle, processing_bundle=processing_bundle, runlog=runlog)
+    return runtime
 
 
 def initialize_storage_runtime(runtime: Runtime, *, coordinate=False, host_temp=None) -> None:
     """Open an isolated test runtime configured independently of ComfyUI."""
     if runtime.lifecycle.phase == "not_open":
         runtime.lifecycle = _lifecycle(runtime.config, runtime.processing_bundle, coordinate=coordinate,
-                                       host_temp=host_temp, runlog=runtime.runlog)
+                                       host_temp=host_temp)
     try:
         runtime.lifecycle.open()
         runtime.lifecycle.wait()

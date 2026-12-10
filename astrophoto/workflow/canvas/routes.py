@@ -110,21 +110,23 @@ async def socket(request, *, runtime, broker, tuning):
                 logger.exception("Node inspection %s failed", command_id)
                 result = {"state": "rejected", "error": "INTERNAL_STORAGE_ERROR"}
                 evidence = FailureEvidence("inspect_canvas_node", "handler_exception")
-        if result["state"] in {"rejected", "partial", "unconfirmed"} and not valid_id(result.get("event_id")):
+        if result["state"] in {"rejected", "partial", "unconfirmed"}:
             code = result.get("error")
             if isinstance(code, dict):
                 code = code.get("code")
             if not isinstance(code, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code):
                 code = "INVALID_RESPONSE"
             observed = evidence or FailureEvidence("apply_canvas_command", "canvas_receipt_rejected")
-            event_id = record("canvas.command", "observed", outcome=result["state"], error_code=code,
-                              stage=observed.stage, reason_code=observed.reason_code, failure_role="primary",
-                              source="host.api", attrs={"command_id": command_id})
+            request_id = result.get("request_id")
+            correlated = evidence is None and valid_id(request_id)
+            record("canvas.command", "observed", outcome=result["state"], error_code=code,
+                   stage=observed.stage, reason_code=observed.reason_code,
+                   failure_role="propagated" if correlated else "primary",
+                   request_id=request_id if correlated else None, source="host.api",
+                   attrs={"command_id": command_id})
             if evidence is not None:
                 result.setdefault("stage", evidence.stage)
                 result.setdefault("reason_code", evidence.reason_code)
-                if event_id is not None:
-                    result["event_id"] = event_id
         broker.finish(session, command_id, result)
 
     async def disconnected(session):
@@ -154,17 +156,16 @@ async def reconcile_cache(runtime, page, session: str, value, size: int) -> None
     try:
         await asyncio.to_thread(cache_sync.sync, runtime, session, snapshot)
     except StorageError as exc:
+        reason = "storage_not_open" if exc.code == "STORAGE_NOT_OPEN" else "state_conflict"
         error = StorageError(exc.code,
-                             diagnostic=exc.diagnostic or FailureEvidence("sync_canvas_cache", "state_conflict"))
+                             diagnostic=exc.diagnostic or FailureEvidence("sync_canvas_cache", reason))
     except OSError:
         logger.exception("Could not synchronize cache for canvas session %s", session)
         error = StorageError("INTERNAL_STORAGE_ERROR", diagnostic=FailureEvidence("sync_canvas_cache", "write_failed"))
-    event_id = record_background("canvas.cache_sync", session, "host.storage", error)
+    record_background("canvas.cache_sync", session, "host.storage", error)
     result = {"revision": snapshot.revision, "error": error.code if error else None}
     if error is not None and error.diagnostic is not None:
         result.update(stage=error.diagnostic.stage, reason_code=error.diagnostic.reason_code)
-        if event_id:
-            result["event_id"] = event_id
     await page.send_json({"cache_result": result})
 
 
@@ -252,7 +253,8 @@ def canvas_routes(runtime):
     bound = partial(agent, runtime=runtime, broker=broker, tuning=tuning)
     policy = {"group": "canvas", "auth": "canvas", "typed": False, "native": True, "requires_storage": False}
     return [
-        RouteSpec("GET", "/canvas/socket", partial(socket, runtime=runtime, broker=broker, tuning=tuning), 101, **policy),
+        RouteSpec("GET", "/canvas/socket", partial(socket, runtime=runtime, broker=broker, tuning=tuning), 101,
+                  quiet=True, **policy),
         RouteSpec("GET", "/canvas/sessions", partial(bound, action="sessions"), **policy),
         RouteSpec("POST", "/canvas/commands", partial(bound, action="command"), **policy),
         RouteSpec("GET", "/canvas/commands/{id}", partial(bound, action="receipt"), **policy),

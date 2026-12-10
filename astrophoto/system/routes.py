@@ -3,11 +3,11 @@
 import logging
 from functools import partial
 
-from ..api.contract import RouteSpec
+from ..api.contract import Empty, RouteSpec
+from ..core.errors import FailureEvidence, StorageError
 from . import diagnostics
 from .schemas import (
-    ExportRequest, FrontendErrorReport, FrontendReportResponse, GetRequest, GetResponse,
-    NotificationReport, NotificationReportResponse, SearchRequest, SearchResponse, SystemStatus,
+    FrontendErrorReport, FrontendReportResponse, NotificationReport, NotificationReportResponse, SystemStatus,
 )
 from .status import status_payload
 
@@ -20,33 +20,41 @@ def status_handler(runtime, _lifecycle, _call):
     return status_payload(runtime)
 
 
-def search_handler(runtime, _lifecycle, call):
-    return diagnostics.search(runtime, call.body)
+def session_log_handler(runtime, _lifecycle, _call):
+    """Return a snapshot of the current host session JSONL."""
+    from aiohttp import web
 
-
-def get_handler(runtime, _lifecycle, call):
-    return diagnostics.get(runtime, call.body)
+    if runtime.startup_log is None:
+        raise StorageError("DIAGNOSTICS_UNAVAILABLE", "The session log is not initialized",
+                           diagnostic=FailureEvidence("read_session_log", "store_not_attached"))
+    filename, content = runtime.startup_log.snapshot()
+    return web.Response(body=content, headers={
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Cache-Control": "no-store",
+    })
 
 
 def report_handler(runtime, _lifecycle, call):
     return diagnostics.report(runtime, call.body, call.peer or "loopback")
 
 
+def frontend_started_handler(runtime, _lifecycle, _call):
+    """Record one successful browser initialization in the host startup log."""
+    if not runtime.runlog.record("frontend.started", "finished", outcome="succeeded", source="frontend"):
+        raise StorageError("DIAGNOSTICS_UNAVAILABLE", "Could not append the browser startup event",
+                           diagnostic=FailureEvidence("record_frontend_startup", "store_io_failed"))
+
+
+def sidebar_refresh_handler(runtime, _lifecycle, _call):
+    """Record a browser request to refresh the sidebar."""
+    if not runtime.runlog.record("sidebar.refresh", "observed", outcome="accepted", source="frontend", initiator="user"):
+        raise StorageError("DIAGNOSTICS_UNAVAILABLE", "Could not append the sidebar refresh event",
+                           diagnostic=FailureEvidence("record_sidebar_refresh", "store_io_failed"))
+
+
 def notification_handler(runtime, _lifecycle, call):
     return diagnostics.report_notification(runtime, call.body, call.peer or "loopback")
-
-
-def export_handler(runtime, _lifecycle, call):
-    body, filename = diagnostics.build(runtime, call.body)
-    from aiohttp import web
-    from aiohttp.payload import IOBasePayload
-
-    return web.Response(body=IOBasePayload(body), headers={
-        "Content-Type": "application/zip",
-        "Content-Disposition": f'attachment; filename="{filename}"',
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-    })
 
 
 def _diagnostic(path, action, auth, body_model, response_model, *, status=200, limit=8192, quiet=True):
@@ -60,14 +68,15 @@ def routes(runtime):
     return [
         RouteSpec("GET", "/status", partial(status_handler, runtime), group="status", auth="public",
                   response_model=SystemStatus, requires_storage=False),
-        _diagnostic("/diagnostics/search", search_handler, "diagnostics_read",
-                    SearchRequest, SearchResponse),
-        _diagnostic("/diagnostics/get", get_handler, "diagnostics_read",
-                    GetRequest, GetResponse),
+        RouteSpec("GET", "/diagnostics/session-log", session_log_handler,
+                  group=DIAGNOSTICS_GROUP, auth="diagnostics_write", typed=True, requires_storage=False,
+                  instance_scope="runtime", quiet=True),
         _diagnostic("/diagnostics/frontend-errors", report_handler, "diagnostics_write",
                     FrontendErrorReport, FrontendReportResponse, status=202, limit=4096),
+        _diagnostic("/diagnostics/frontend-started", frontend_started_handler, "diagnostics_write",
+                    Empty, None, status=204, limit=256),
+        _diagnostic("/diagnostics/sidebar-refresh", sidebar_refresh_handler, "diagnostics_write",
+                    Empty, None, status=204, limit=256),
         _diagnostic("/diagnostics/notifications", notification_handler, "diagnostics_write",
                     NotificationReport, NotificationReportResponse, status=202, limit=4096),
-        _diagnostic("/diagnostics/export", export_handler, "diagnostics_write",
-                    ExportRequest, None),
     ]

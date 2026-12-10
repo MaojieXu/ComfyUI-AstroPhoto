@@ -57,12 +57,12 @@ async def put_file(service, call, request):
 def routes():
     options = {"group": "direct-import", "auth": "direct"}
     return [
-        RouteSpec("POST", BASE + "/preview", preview, **options, body_model=PreviewRequest,
+        RouteSpec("POST", BASE + "/preview", preview, quiet=True, **options, body_model=PreviewRequest,
                   response_model=PreviewResponse, json_limit=16 * 1024**2),
-        RouteSpec("POST", BASE, start, 201, **options, body_model=StartRequest, response_model=JobResponse),
+        RouteSpec("POST", BASE, start, 201, business_result_logged=True, **options, body_model=StartRequest, response_model=JobResponse),
         RouteSpec("GET", BASE + "/{id}", status, **options, path_model=IdPath, response_model=JobResponse),
-        RouteSpec("DELETE", BASE + "/{id}", cancel, **options, path_model=IdPath, body_model=Empty,
+        RouteSpec("DELETE", BASE + "/{id}", cancel, business_result_logged=True, **options, path_model=IdPath, body_model=Empty,
                   response_model=JobResponse),
-        RouteSpec("PUT", BASE + "/{id}/files/{entry_id}", put_file, **options, path_model=UploadPath,
+        RouteSpec("PUT", BASE + "/{id}/files/{entry_id}", put_file, business_result_logged=True, **options, path_model=UploadPath,
                   query_model=UploadQuery, raw=True, response_model=FileReceipt),
     ]

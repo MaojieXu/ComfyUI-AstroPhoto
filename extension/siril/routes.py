@@ -1,8 +1,9 @@
 """Siril capability HTTP routes with shared request authorization."""
 
 from functools import partial
+from time import monotonic
 
-from ._dependencies import contract
+from ._dependencies import contract, errors, runlog
 from .commands import catalogue
 from .preview_routes import preview_routes
 from .schemas import CommandCatalogue, SoftwareDiscovery, SoftwareEnabled, SoftwarePath, SoftwareStatus
@@ -13,19 +14,79 @@ def status(bundle, _service, _call):
 
 
 def discover(bundle, _service, _call):
-    return bundle.software.discover()
+    started = monotonic()
+    try:
+        result = bundle.software.discover()
+    except Exception as exc:
+        _failure("search", "search_software", started, exc)
+        raise
+    candidates = result["candidates"]
+    counts = {}
+    for candidate in candidates:
+        if candidate["state"] != "ready":
+            code = candidate["state"]
+            counts[code] = counts.get(code, 0) + 1
+    attrs = {"action": "search", "candidate_count": len(candidates),
+             "available_count": sum(candidate["state"] == "ready" for candidate in candidates)}
+    if counts:
+        attrs["error_counts"] = counts
+    runlog.record("siril.software", "finished", outcome="succeeded", stage="search_software",
+                  duration_ms=(monotonic() - started) * 1000, source="host.siril", attrs=attrs)
+    return result
 
 
 def save(bundle, _service, call):
-    return bundle.software.save(call.body.path)
+    started = monotonic()
+    action = "bind_or_replace"
+
+    def classified(value):
+        nonlocal action
+        action = value
+
+    try:
+        result = bundle.software.save(call.body.path, on_binding=classified)
+    except Exception as exc:
+        _failure(action, "bind_software", started, exc)
+        raise
+    _success(action, "bind_software", started)
+    return result
 
 
 def clear(bundle, _service, _call):
-    return bundle.software.clear()
+    return _change("clear", bundle.software.clear)
 
 
 def set_enabled(bundle, _service, call):
-    return bundle.software.set_enabled(call.body.enabled)
+    action = "enable" if call.body.enabled else "disable"
+    return _change(action, lambda: bundle.software.set_enabled(call.body.enabled))
+
+
+def _success(action, stage, started):
+    runlog.record("siril.software", "finished", outcome="succeeded", stage=stage,
+                  duration_ms=(monotonic() - started) * 1000, source="host.siril", attrs={"action": action})
+
+
+def _failure(action, stage, started, exc):
+    evidence = exc.diagnostic if isinstance(exc, errors.StorageError) else None
+    attrs = {"action": action}
+    if not isinstance(exc, errors.StorageError):
+        attrs.update(exception_type=type(exc).__name__, missing_evidence="specific_software_cause")
+    runlog.record("siril.software", "finished", outcome="failed", stage=evidence.stage if evidence else stage,
+                  reason_code=evidence.reason_code if evidence else "handler_exception",
+                  error_code=exc.code if isinstance(exc, errors.StorageError) else "INTERNAL_STORAGE_ERROR",
+                  failure_role="primary", duration_ms=(monotonic() - started) * 1000,
+                  source="host.siril", attrs=attrs)
+
+
+def _change(action, operation):
+    started = monotonic()
+    try:
+        result = operation()
+    except Exception as exc:
+        _failure(action, "configure_software", started, exc)
+        raise
+    _success(action, "configure_software", started)
+    return result
 
 
 def commands(_service, _call):

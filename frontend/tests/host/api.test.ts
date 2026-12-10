@@ -36,7 +36,7 @@ test('caught business request failures report actual response evidence and exclu
   await expect(writeDirectFile('job', { id: 'entry', index: 0, name: 'a.fit', size_bytes: 1,
     workspace_id: 'disk', lane: 'disk', status: 'pending', error: null },
   new File(['1'], 'a.fit'), 'disk', new AbortController().signal)).rejects.toMatchObject({ code: 'network' });
-  await expect(getJson('/astrophoto/v1/diagnostics/get')).rejects.toMatchObject({ code: 'network' });
+  await expect(getJson('/astrophoto/v1/diagnostics/session-log')).rejects.toMatchObject({ code: 'network' });
   const reports = app.api.fetchApi.mock.calls.filter(([path]) => path === reportPath)
     .map(([, options]) => JSON.parse(options.body));
   expect(reports).toEqual([

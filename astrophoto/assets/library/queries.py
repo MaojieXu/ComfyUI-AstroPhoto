@@ -11,6 +11,7 @@ from ...database.catalog_models import (
 from ...database.equipment_models import Equipment, OpticalTrain
 from ...database.library_models import AssetAttributes, AssetImportFrame, FormalOutput, LibraryRecord
 from ...database.models import Asset, AssetLocation, StorageLocation
+from ...equipment.devices.queries import NOT_DELETED
 
 
 def existing_asset(session, asset_id):
@@ -201,7 +202,8 @@ def equipment_types(session, attrs):
         ids.add(camera)
     if not ids:
         return {}
-    return dict(session.execute(select(Equipment.id, Equipment.equipment_type).where(Equipment.id.in_(ids))).all())
+    return dict(session.execute(
+        select(Equipment.id, Equipment.equipment_type).where(Equipment.id.in_(ids), NOT_DELETED)).all())
 
 
 def optical_train(session, train_id):

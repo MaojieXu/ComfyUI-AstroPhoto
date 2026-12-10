@@ -8,32 +8,25 @@
 
 | 工具 | 行为 |
 | --- | --- |
-| `connect(role?)` | 为可可靠关联的连接设置可选名称，返回 `associated,role`；名称不用于认证，未调用不阻止普通操作。 |
+| `usage_guide` | 返回模块清单（类别及其职责）、发现路径和操作规则；模块只列当前实际注册的类别。 |
 | `list_tool_categories` | 返回当前注册的工具分类。 |
 | `list_category_tools(category)` | 返回分类下的工具、说明和输入 Schema。 |
 | `call_tool(name,arguments)` | 按该业务工具的正常规则执行；未知名称或无效参数返回工具错误。 |
 
-服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。依赖素材库绑定的工具在实例身份无法确认时返回 `INSTANCE_UNAVAILABLE`，并按宿主不可达、状态未知、扩展未注册或已知未就绪阶段分别说明，不统一提示打开面板。已关联会话的 role 与活跃操作互相隔离，仅确认 DELETE 成功后移除连接；不可靠断开显示未知。对无法关联的协议请求 `connect` 返回 `associated=false`；普通业务调用可继续；对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../modules/mcp.md)。
+服务绑定启动它的宿主，不提供跨实例发现或 `connection_select`。依赖素材库绑定的工具在实例身份无法确认时返回 `INSTANCE_UNAVAILABLE`，并按宿主不可达、状态未知、扩展未注册或已知未就绪阶段分别说明，不统一提示打开面板。连接记录只描述可可靠识别的协议会话及其活跃操作，仅确认 DELETE 成功后移除连接；不可靠断开不记录归属。对于已协商的新协议，续页和删除确认使用随机能力句柄并绑定目标、对象及有效期，持有句柄不代表可识别连接。真实客户端兼容和面板展示待验证，详见[MCP 集成](../../modules/mcp.md)。
 
 [披露测试](../../../mcp/tests/protocol/discovery/test_disclosure.py)
 
 ## 诊断工具
 
-**已实现。** 从 `list_tool_categories` 找到 `diagnostics`，用 `list_category_tools` 读取定义，再经 `call_tool` 或 MCP 同名工具调用。两个工具标 `readOnlyHint`，只走内置于当前宿主的 MCP 实例：请求使用私有别名、`X-AstroPhoto-Agent: 1` 和匹配的 `X-AstroPhoto-Runtime-ID`，跳过实例头与 `/status` 探测。独立装配的 `create_server` 不注册这两个工具，也没有事件写入端。业务库未开时仍可查询已打开的诊断库。
-
-| 工具 | 输入与结果 |
-| --- | --- |
-| `diagnostics_search` | 无编号时按时间、来源、错误码搜索主故障，参数与搜索路由一致；`scope="notifications"` 改为列出实际呈现的业务通知。结果含 `event_id`、已知关联编号、证据提示、可选续页游标与 `next_step` 提示。 |
-| `diagnostics_get` | 用具体编号取事件详情。例如按 `prompt_id` 附 `node_id`，或按 `operation_id` 取任务。保留查询状态、可用回执、证据提示及 `request_id`，需要续页时使用返回游标。 |
-
-诊断库不可读用 `DIAGNOSTICS_UNAVAILABLE`；无法确认宿主身份时返回 `INSTANCE_UNAVAILABLE`。已校验的 403/422 保留原业务错误。工具错误沿用 `CODE: English` 格式，并附宿主回传的 `request_id` 与 `event_id`（如有）。 [输入、结果与授权](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
+诊断搜索与详情 MCP 工具已移除。用户可从错误详情查看和下载当前宿主会话 JSONL。
 
 ## 设备与设备组合
 
-设备摘要含名称、设备类型、产品名、备注、归档状态和时间。组合摘要含名称、备注、状态及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效、已归档对象不能编辑和目标实例变化。
+设备摘要含名称、设备类型、产品名、备注和时间。组合摘要含名称、备注及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效和目标实例变化。
 名称解析时，详情 ID 和设备类型必须与列表命中项一致；名称在读取期间变化返回 `VERSION_CONFLICT`，不继续操作其他对象。
 设备名称解析自动遍历分页时拒绝重复游标，包括跨多个页面的循环，返回 `INVALID_RESPONSE`。
-设备或组合按名称读取、更新、归档和删除，以及组合成员解析与创建使用同一宿主实例；实例变化时停止后续请求。
+设备或组合按名称读取、更新和删除，以及组合成员解析与创建使用同一宿主实例；实例变化时停止后续请求。
 
 设备分页响应的总数为不小于当前条目数的非负整数；设备及素材目录分页的下一页游标只能为非空字符串或 null。服务端返回畸形分页字段时，MCP 返回 `INVALID_RESPONSE`，不将其当作完整列表。
 
@@ -45,24 +38,22 @@ MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的�
 
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
-| `equipment_list` | 查询文本、设备类型、归档条件、排序和分页，返回设备页 | 查询 `GET /equipment`。 |
-| `equipment_get` | `name,include_archived?`，返回设备摘要 | 依名称查询设备，必要时包含归档记录。 |
+| `equipment_list` | 查询文本、设备类型、排序和分页，返回设备页 | 查询 `GET /equipment`。 |
+| `equipment_get` | `name`，返回设备摘要 | 依名称查询设备。 |
 | `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | `POST /equipment`。创建新条目，重名返回校验错误。 |
 | `equipment_update` | `name`、新名称或修改字段，返回更新摘要 | 名称解析后 `PATCH /equipment/{id}`。省略的字段保留，`notes:null` 清除备注。 |
-| `equipment_set_archived` | `name,archived`，返回设备摘要 | 解析后调用设备 `/archive` 或 `/restore`。 |
 | `equipment_preset_list` | 相机名称 | 查询相机预设。 |
 | `equipment_preset_create` | 相机名称及拍摄参数 | 创建预设；已有匹配时返回 `created:false`。 |
 | `equipment_preset_deletion_impact` | 相机名称及预设 ID | 查询删除影响。 |
 | `equipment_preset_delete` | 相机名称及预设 ID | 查询影响并取得用户确认后删除；素材参数保留。 |
 | `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
 | `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |
-| `optical_train_list` | 查询、归档条件、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
-| `optical_train_get` | `name,include_archived?`，返回组合摘要 | 查找指定名称的现行或归档组合。 |
+| `optical_train_list` | 查询、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
+| `optical_train_get` | `name`，返回组合摘要 | 查找指定名称的现有组合。 |
 | `optical_train_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用 `POST /optical-trains`，允许不完整组合。 |
 | `optical_train_update` | `name`、可选新名称、备注和成员，返回组合摘要 | 解析组合和成员后 `PATCH /optical-trains/{id}`。null 清空单选，空数组清空多选。 |
-| `optical_train_set_archived` | `name,archived`，返回组合摘要 | 解析后调用组合 `/archive` 或 `/restore`。 |
 | `optical_train_deletion_impact` | 名称 | 查询组合删除影响。 |
-| `optical_train_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；释放名称，保留历史设备信息。 |
+| `optical_train_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除。名称继续被占用，保留历史设备信息。 |
 
 [名称与成员测试](../../../mcp/tests/domains/equipment/test_equipment_names.py) · [HTTP 联调](../../../tests/integration/test_equipment_api.py)
 
@@ -121,10 +112,6 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | `library_bind_calibration` | 组名称和 1–100 个主帧名称 | 先预检比较与替换影响，用户确认后提交绑定。 |
 | `library_unbind_calibration` | 组名称和主帧名称 | 先预检并确认后解除绑定；主帧及文件保留。 |
 | `library_batch_calibration` | 1–100 个组名称、主帧名称及绑定或解除操作 | 先逐项预检，用户确认后提交，返回逐项结果。 |
-| `library_batch_update` | 1–100 个素材名称和更新字段 | 逐项更新并报告成功或失败。 |
-| `library_batch_remove` | 1–100 个素材名称 | 先查询逐项删除影响，用户确认后提交并返回逐项结果。 |
-| `library_batch_remove_subframes` | 组名称和 1–100 个文件名或路径 | 先预检，用户确认后逐项删除并报告结果。 |
-| `library_apply_preset` | 1–100 个素材名称和预设 ID | 对相机匹配的素材应用预设中的已知值，逐项报告结果。 |
 | `library_find_import_calibration` | 拟导入组的帧类型、设备和拍摄参数 | 在创建素材前查询校准候选，支持分页。 |
 | `library_deletion_impact` | `name,file_path?/file_name?` | 查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。新协议确认句柄为随机能力凭据，绑定目标、对象和期限，不代表调用者身份。Tool 结果不返回原始 `impact_revision`，调用方只提交短确认编号。 |
 

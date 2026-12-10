@@ -34,26 +34,6 @@
 {"name":"Demo Train"}
 ```
 
-### library-batch-update
-```json
-{"names":["Demo Light"],"notes":"Test"}
-```
-
-### library-apply-preset
-```json
-{"names":["Demo Light"],"preset_id":"12345678-1234-1234-1234-123456789abc"}
-```
-
-### library-batch-remove-subframes
-```json
-{"collection_name":"Demo Light","files":["frame.fit"]}
-```
-
-### library-batch-remove
-```json
-{"names":["Demo Light"]}
-```
-
 ### library-find-import-calibration
 ```json
 {"frame_type":"light"}
@@ -96,12 +76,12 @@
 {"name":"equipment_list","arguments":{}}
 ```
 
-### connect
+### usage-guide
 
-可选地为当前 Agent 连接设置显示名称；无法可靠关联时返回未关联。
+读取模块清单、发现路径和操作规则。
 
 ```json
-{"role":"Demo Agent"}
+{}
 ```
 
 ## 设备和设备组合
@@ -119,7 +99,7 @@
 预先登记临时相机。核对返回的名称和设备类型。
 
 ```json
-{"name":"Demo Camera","include_archived":true}
+{"name":"Demo Camera"}
 ```
 
 ### equipment-create
@@ -136,14 +116,6 @@
 
 ```json
 {"name":"Demo Camera","notes":"isolated fixture"}
-```
-
-### equipment-set-archived
-
-预先创建临时相机。用 `equipment_get` 加 `include_archived:true` 核对归档状态。
-
-```json
-{"name":"Demo Camera","archived":true}
 ```
 
 ### equipment-delete
@@ -167,7 +139,7 @@
 预先创建临时组合。检查组合名和成员摘要。
 
 ```json
-{"name":"Demo Train","include_archived":true}
+{"name":"Demo Train"}
 ```
 
 ### optical-train-create
@@ -184,14 +156,6 @@
 
 ```json
 {"name":"Demo Train","camera":null}
-```
-
-### optical-train-set-archived
-
-预先创建临时组合。用 `optical_train_get` 加 `include_archived:true` 核对归档状态。
-
-```json
-{"name":"Demo Train","archived":true}
 ```
 
 ### optical-train-delete

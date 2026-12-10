@@ -1,8 +1,8 @@
 """Equipment routes on the native host HTTP server."""
 
-from ...api.contract import Empty, IdPath, RouteSpec
+from ...api.contract import IdPath, RouteSpec
 from ..http_errors import INPUT_POLICY
-from ..schemas import ArchiveByName, DeleteConfirmation, DeletionImpact, NameLookup
+from ..schemas import DeleteConfirmation, DeletionImpact, NameLookup
 from .schemas import (CaptureFields, CreateDevice, DeviceDetail, DevicePage, DeviceQuery, PatchDevice,
                       PresetList, PresetPath, PresetResult, UpdateDeviceByName, DeviceUpdateResult)
 
@@ -27,14 +27,6 @@ def remove(service, call):
     service.equipment.delete_equipment(call.path.id, call.body.token)
 
 
-def archive(service, call):
-    return service.equipment.set_archived(call.path.id, True)
-
-
-def restore(service, call):
-    return service.equipment.set_archived(call.path.id, False)
-
-
 def list_presets(service, call):
     return service.equipment.list_presets(call.path.id)
 
@@ -52,15 +44,11 @@ def preset_impact(service, call):
 
 
 def resolve_name(service, call):
-    return service.equipment.resolve_name(call.body.name, call.body.include_archived)
+    return service.equipment.resolve_name(call.body.name)
 
 
 def update_name(service, call):
     return service.equipment.update_by_name(call.body.name, call.body.changes)
-
-
-def archive_name(service, call):
-    return service.equipment.archive_by_name(call.body.name, call.body.archived)
 
 
 def deletion_impact(service, call):
@@ -72,7 +60,6 @@ def routes():
     return [
         RouteSpec("POST", "/equipment/resolve", resolve_name, body_model=NameLookup, response_model=DeviceDetail, **policy),
         RouteSpec("POST", "/equipment/by-name/update", update_name, body_model=UpdateDeviceByName, response_model=DeviceUpdateResult, **policy),
-        RouteSpec("POST", "/equipment/by-name/archive", archive_name, body_model=ArchiveByName, response_model=DeviceDetail, **policy),
         RouteSpec("GET", "/equipment/{id}/deletion-impact", deletion_impact, path_model=IdPath,
                   response_model=DeletionImpact, **policy),
         RouteSpec("GET", "/equipment/{id}/presets", list_presets, path_model=IdPath, response_model=PresetList, **policy),
@@ -88,8 +75,4 @@ def routes():
         RouteSpec("PATCH", "/equipment/{id}", edit, path_model=IdPath, body_model=PatchDevice,
                   response_model=DeviceDetail, **policy),
         RouteSpec("DELETE", "/equipment/{id}", remove, 204, path_model=IdPath, body_model=DeleteConfirmation, **policy),
-        RouteSpec("POST", "/equipment/{id}/archive", archive, path_model=IdPath, body_model=Empty,
-                  response_model=DeviceDetail, **policy),
-        RouteSpec("POST", "/equipment/{id}/restore", restore, path_model=IdPath, body_model=Empty,
-                  response_model=DeviceDetail, **policy),
     ]

@@ -18,14 +18,14 @@ import DialogOverlay from '@comfyorg/design-system/dialog/DialogOverlay';
 import DialogPortal from '@comfyorg/design-system/dialog/DialogPortal';
 import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
 import { PopoverRoot, PopoverTrigger, TooltipProvider } from 'reka-ui';
-import { ApiError } from '../../api/client';
+import { ApiError, displayError } from '../../api/client';
 import { nativePicker } from './nativePicker';
 import { browseDirectory, mutate, removalPreview, type Storage, type Workspace } from '../../api/storage';
 import type { Resource } from '../../shared/useResource';
 import StorageError from './StorageError.vue';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
-import { defaultPreviewFactor, getPreviewSettings, isDisplayFactor, previewFactors, previewFactorLabels,
-  setDefaultPreviewFactor } from '@/node_components/preview/settings';
+import { canvasPreview, canvasPreviewBounds, defaultPreviewFactor, getPreviewSettings, isDisplayFactor, previewFactors, previewFactorLabels,
+  setCanvasPreview, setDefaultPreviewFactor } from '@/node_components/preview/settings';
 import { formatBytes } from './format';
 import { useStorageAction } from './useStorageAction';
 import './storage.css';
@@ -56,7 +56,10 @@ watch(() => !!storage.value, (ready, _, cleanup) => {
   if (!ready) return;
   const controller = new AbortController();
   cleanup(() => controller.abort());
-  void getPreviewSettings(controller.signal).catch(() => undefined);
+  void getPreviewSettings(controller.signal).catch(error => {
+    if (!controller.signal.aborted) console.warn('AstroPhoto preview settings are unavailable; the canvas keeps its defaults',
+      displayError(error).code);
+  });
 }, { immediate: true });
 
 function savePreviewFactor(value: string) {
@@ -66,6 +69,17 @@ function savePreviewFactor(value: string) {
     await setDefaultPreviewFactor(factor, signal);
     if (!signal.aborted) props.refresh();
   });
+}
+const previewDraft = ref({ width: '480', max_height: '320' });
+watch(canvasPreview, value => { previewDraft.value = { width: String(value.width), max_height: String(value.max_height) }; }, { immediate: true });
+function savePreviewDimension(axis: 'width' | 'max_height') {
+  const value = Number(previewDraft.value[axis]);
+  if (disabled.value || !Number.isInteger(value) || value < canvasPreviewBounds.value.min || value > canvasPreviewBounds.value.max) {
+    previewDraft.value[axis] = String(canvasPreview.value[axis]);
+    return;
+  }
+  if (value === canvasPreview.value[axis]) return;
+  void run(async signal => { await setCanvasPreview(axis, value, signal); if (!signal.aborted) props.refresh(); });
 }
 const cacheLimit = ref('');
 const cacheLimitTouched = ref(false);
@@ -200,7 +214,7 @@ function saveLocationLimit(row: Workspace) {
   }
   locationLimitError.value = '';
   if (quota === (row.quota_bytes ?? null)) return;
-  void updatePolicy(storage.value?.workspaces ?? [], { ...currentQuotas(), [row.id]: quota });
+  void updatePolicy(storage.value?.workspaces ?? [], { ...currentQuotas(), [row.id]: quota }, { kind: 'quota', location_id: row.id });
 }
 
 function setLocationOpen(open: boolean, workspace: Workspace) {
@@ -240,12 +254,12 @@ function confirmRemoval() {
   });
 }
 
-async function updatePolicy(order: Workspace[], quotas: Record<string, number | null>) {
+async function updatePolicy(order: Workspace[], quotas: Record<string, number | null>, intent: { kind: 'reorder' } | { kind: 'quota'; location_id: string }) {
   const current = storage.value;
   if (!current || disabled.value) return;
   await run(async signal => {
     await mutate('/storage/location-policy', {
-      expected_revision: current.settings_revision, order: order.map(row => row.id), quotas,
+      expected_revision: current.settings_revision, order: order.map(row => row.id), quotas, intent,
     }, signal, 'PUT');
     if (!signal.aborted) props.refresh();
   });
@@ -260,7 +274,7 @@ function move(index: number, direction: number) {
   const target = index + direction;
   if (target < 0 || target >= rows.length) return;
   [rows[index], rows[target]] = [rows[target], rows[index]];
-  void updatePolicy(rows, currentQuotas());
+  void updatePolicy(rows, currentQuotas(), { kind: 'reorder' });
 }
 
 function startDrag(event: DragEvent, workspace: Workspace) {
@@ -295,22 +309,22 @@ function drop(event: DragEvent, target: Workspace) {
   if (from < 0 || to < 0 || from === to) return;
   const [item] = rows.splice(from, 1);
   rows.splice(to, 0, item);
-  void updatePolicy(rows, currentQuotas());
+  void updatePolicy(rows, currentQuotas(), { kind: 'reorder' });
 }
 
 </script>
 
 <template>
   <template v-if="resource.state === 'error'">
-    <StorageError :code="resource.error.code" :retry="refresh" />
+    <StorageError :code="resource.error.code" :retry="refresh" log-only />
     <Button type="button" variant="secondary" size="md" @click="refresh()">{{ t('actions.refresh') }}</Button>
   </template>
   <p v-else-if="!storage" role="status">{{ t('states.loading') }}</p>
   <div v-else class="ap-storage">
     <p v-if="storage.pending_deletion_cleanup" role="status">{{ t('storage.pendingDeletionCleanup', { count: storage.pending_deletion_cleanup }) }}</p>
     <p v-if="locationLimitError" role="alert">{{ t(locationLimitError) }}</p>
-    <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" />
-    <StorageError v-if="error && !removalOpen" :code="error" :notify="typeof details?.operation_id !== 'string'" />
+    <StorageError v-if="!storage.capabilities.write" code="UNAUTHORIZED_STORAGE_OPERATION" log-only />
+    <StorageError v-if="error && !removalOpen" :code="error" :notify="typeof details?.operation_id !== 'string'" log-only />
     <Button v-if="error === 'REVISION_CONFLICT'" type="button" variant="secondary" size="md" @click="refresh()">
       {{ t('actions.refresh') }}
     </Button>
@@ -350,7 +364,7 @@ function drop(event: DragEvent, target: Workspace) {
               <Button type="button" class="ap-directory-crumb" variant="textonly" size="sm" :disabled="pending" @click="browseDirectories(crumb.path)">{{ crumb.name }}</Button>
             </template>
           </nav>
-          <StorageError v-if="error" :code="error" />
+          <StorageError v-if="error" :code="error" log-only />
           <Button v-if="directoryPath !== null" type="button" variant="textonly" size="md"
             :disabled="pending" @click="browseDirectories(directoryParent)">{{ t('storage.directoryUp') }}</Button>
           <p v-if="pending" role="status">{{ t('states.loading') }}</p>
@@ -510,9 +524,31 @@ function drop(event: DragEvent, target: Workspace) {
       <div class="ap-cache-row">
         <div class="ap-cache-label">
           <label :for="`${addId}-preview-factor`">{{ t('storage.defaultPreviewResolution') }}</label>
+          <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
+            <Button type="button" variant="muted-textonly" size="icon-sm" icon="icon-[lucide--info]"
+              :aria-label="t('storage.previewResolutionHelpTitle')" :tooltip="t('storage.previewResolutionHelp')" />
+          </TooltipProvider>
         </div>
         <ComfySingleSelect :id="`${addId}-preview-factor`" :label="t('storage.defaultPreviewResolution')"
           :value="String(defaultPreviewFactor)" :options="previewOptions" :disabled="disabled" @change="savePreviewFactor" />
+      </div>
+      <div v-for="axis in (['width', 'max_height'] as const)" :key="axis" class="ap-cache-row">
+        <div class="ap-cache-label">
+          <label :for="`${addId}-preview-${axis}`">{{ t(axis === 'width' ? 'storage.previewMaxWidth' : 'storage.previewMaxHeight') }}</label>
+          <TooltipProvider :delay-duration="0" :disable-hoverable-content="true">
+            <Button type="button" variant="muted-textonly" size="icon-sm" icon="icon-[lucide--info]"
+              :aria-label="t('storage.previewSizeHelpTitle')" :tooltip="t('storage.previewSizeHelp')" />
+          </TooltipProvider>
+        </div>
+        <NumberField :id="`${addId}-preview-${axis}`" class="ap-cache-number" :model-value="Number(previewDraft[axis])"
+          :min="canvasPreviewBounds.min" :max="canvasPreviewBounds.max" :step="1" :disabled="disabled" :allow-invalid="true" :focus-on-change="false"
+          @update:model-value="value => { previewDraft[axis] = String(value); }">
+          <NumberFieldDecrement :aria-label="t('storage.decrement')" @click="savePreviewDimension(axis)" />
+          <NumberFieldInput :aria-label="t(axis === 'width' ? 'storage.previewMaxWidth' : 'storage.previewMaxHeight')"
+            @input="previewDraft[axis] = ($event.target as HTMLInputElement).value"
+            @blur="savePreviewDimension(axis)" @keydown.enter.prevent="savePreviewDimension(axis)" />
+          <NumberFieldIncrement :aria-label="t('storage.increment')" @click="savePreviewDimension(axis)" />
+        </NumberField>
       </div>
     </section>
   </div>

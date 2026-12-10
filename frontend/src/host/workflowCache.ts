@@ -1,7 +1,7 @@
 import type { LGraph, LGraphNode, Subgraph } from '@comfyorg/comfyui-frontend-types';
 import { ApiError, isRecord } from '../api/client';
 import type { ComfyApp } from './comfy';
-import { ref } from 'vue';
+import { readonly, ref } from 'vue';
 
 type Workflow = ComfyApp['extensionManager']['workflow']['openWorkflows'][number];
 export type CacheNode = { tab_id: string; node_id: string };
@@ -31,6 +31,8 @@ function createCachePage(host: ComfyApp) {
   let pending: Promise<void> | undefined;
   let retryPreview = false;
   let connection: WebSocket | undefined;
+  const connected = ref(false);
+  const storageReady = ref(false);
   let receipt: { revision: number; resolve: () => void; reject: (error: ApiError) => void } | undefined;
   const generation = ref(0);
 
@@ -112,6 +114,7 @@ function createCachePage(host: ComfyApp) {
 
   function setConnection(next?: WebSocket) {
     if (next === connection) return;
+    if (!next) setStorageReady(false);
     receipt?.reject(new ApiError('network'));
     receipt = undefined;
     connection = next;
@@ -121,6 +124,7 @@ function createCachePage(host: ComfyApp) {
     sent = -1;
     retryAt = 0;
     retryPreview = false;
+    connected.value = next !== undefined;
     if (next) { generation.value++; poll(); }
   }
 
@@ -131,6 +135,18 @@ function createCachePage(host: ComfyApp) {
     poll();
   }
 
+  function setStorageReady(ready: boolean) {
+    if (storageReady.value === ready) return;
+    storageReady.value = ready;
+    if (!ready) {
+      receipt?.reject(new ApiError('STORAGE_NOT_OPEN'));
+      receipt = undefined;
+      sent = -1;
+      return;
+    }
+    resync();
+  }
+
   function acknowledge(socket: WebSocket, result: Record<string, unknown>) {
     if (socket !== connection || !receipt ||
         (result.revision !== undefined && result.revision !== receipt.revision)) return;
@@ -138,8 +154,8 @@ function createCachePage(host: ComfyApp) {
     receipt = undefined;
     if (typeof result.error === 'string') {
       retryPreview = true;
-      reject(new ApiError(result.error, undefined, undefined, undefined, undefined,
-        typeof result.event_id === 'string' ? result.event_id : undefined,
+      reject(new ApiError(result.error, undefined, undefined,
+        typeof result.request_id === 'string' ? result.request_id : undefined, undefined,
         typeof result.stage === 'string' ? result.stage : undefined,
         typeof result.reason_code === 'string' ? result.reason_code : undefined));
     } else {
@@ -150,18 +166,18 @@ function createCachePage(host: ComfyApp) {
 
   async function sync() {
     const socket = connection;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!storageReady.value || !socket || socket.readyState !== WebSocket.OPEN) return;
     scan();
     if (!pending && sent !== revision) {
       pending = (async () => {
-        while (connection === socket && socket.readyState === WebSocket.OPEN && sent !== revision) {
+        while (storageReady.value && connection === socket && socket.readyState === WebSocket.OPEN && sent !== revision) {
           const snapshot = revision;
           const open = Object.fromEntries([...tabs.values()].map(tab => [tab.id, tab.nodes]));
           await new Promise<void>((resolve, reject) => {
             socket.send(JSON.stringify({ cache_snapshot: { revision: snapshot, tabs: open } }));
             receipt = { revision: snapshot, resolve, reject };
           });
-          if (connection === socket) sent = snapshot;
+          if (storageReady.value && connection === socket) sent = snapshot;
         }
       })().finally(() => { pending = undefined; });
     }
@@ -169,7 +185,7 @@ function createCachePage(host: ComfyApp) {
   }
 
   function poll() {
-    if (!connection) return;
+    if (!storageReady.value || !connection) return;
     scan();
     if (!pending && Date.now() >= retryAt && sent !== revision) {
       void sync().catch(error => {
@@ -187,13 +203,14 @@ function createCachePage(host: ComfyApp) {
   async function tabId() {
     const workflow = workflowStore.activeWorkflow;
     const socket = connection;
-    if (!workflow || !socket) return;
+    if (!storageReady.value || !workflow || !socket) return;
     await sync();
-    if (connection === socket && socket.readyState === WebSocket.OPEN &&
+    if (storageReady.value && connection === socket && socket.readyState === WebSocket.OPEN &&
         sent === revision && workflow === workflowStore.activeWorkflow) return tabs.get(workflow.instanceId)?.id;
   }
 
-  return { tabId, setConnection, acknowledge, resync, generation, changed: () => { changed(); poll(); } };
+  return { tabId, setConnection, setStorageReady, storageReady: readonly(storageReady), connected: readonly(connected),
+    acknowledge, resync, generation, changed: () => { changed(); poll(); } };
 }
 
 export function executionNodeId(host: ComfyApp, node: LGraphNode) {

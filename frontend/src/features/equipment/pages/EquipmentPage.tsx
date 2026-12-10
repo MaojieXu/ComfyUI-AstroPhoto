@@ -95,7 +95,7 @@ export const EquipmentPage = defineComponent((props: {
 
   function changed(message: string) {
     receipt.value = message;
-    if (message === 'deletedReceipt') notifyHost('success', t('equipment.' + message));
+    if (message === 'deletedReceipt') notifyHost('success', t('equipment.' + message), {});
     epoch.value += 1;
   }
 
@@ -228,11 +228,11 @@ export const EquipmentPage = defineComponent((props: {
                 <EquipmentError error={reload.error.value} />
               </>}
               {current.name === 'equipment-detail' && <EquipmentDetails key={current.id} id={current.id} edit={device => editDevice(device.equipment_type, device)}
-                openTrain={openTrain} changed={changed} deleted={() => { show({ name: 'equipment-list' }); changed('deletedReceipt'); }} />}
+                openTrain={openTrain} deleted={() => { show({ name: 'equipment-list' }); changed('deletedReceipt'); }} />}
               {current.name === 'train-form' && <OpticalTrainEditor edit={train.value} change={value => { train.value = value; }}
                 addDevice={kind => editDevice(kind, null, true)} cancel={() => void back()}
                 saved={id => { train.value = freshTrain(); openTrain(id); changed('trainReceipt'); }} />}
-              {current.name === 'train-detail' && <OpticalTrainDetails key={current.id} id={current.id} edit={startTrain} changed={changed}
+              {current.name === 'train-detail' && <OpticalTrainDetails key={current.id} id={current.id} edit={startTrain}
                 openDevice={id => show({ name: 'equipment-detail', id })} deleted={() => { show({ name: 'train-list' }); changed('deletedReceipt'); }} />}
             </div>}
         </div>;

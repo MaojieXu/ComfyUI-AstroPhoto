@@ -8,9 +8,10 @@ from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import (
     CATALOG_MODELS, AssetName, CalibrationBinding, CalibrationMaster, ImageResult, ProjectNode, Subframe, SubframeCollection,
 )
-from ...database.equipment_models import Equipment, OpticalTrain
+from ...database.equipment_models import OpticalTrain
 from ...database.library_models import AssetAttributes, LibraryRecord
 from ...database.models import Asset, AssetLocation, StorageLocation
+from ...equipment.devices import queries as device_queries
 from ...equipment.snapshots import train_members
 from ..library.queries import location as asset_location
 from ..library_rules import identifier
@@ -66,7 +67,15 @@ def find_resource(session, kind, key):
 
 
 def device_exists(session, key):
-    return session.get(Equipment, key) is not None
+    return device_queries.get(session, key) is not None
+
+
+def _require_device(session, key):
+    device = device_queries.get(session, identifier(key))
+    if device is None:
+        raise StorageError("LIBRARY_RECORD_NOT_FOUND",
+                           diagnostic=FailureEvidence("resolve_record", "lookup_missing"))
+    return device
 
 
 def optical(session, fields):
@@ -76,26 +85,26 @@ def optical(session, fields):
         raise StorageError("INVALID_LIBRARY_REFERENCE",
                            diagnostic=FailureEvidence("resolve_optical_binding", "state_conflict"))
     train = require(session, OpticalTrain, train_id) if train_id is not None else None
-    if train and (train.deleted_at_utc or train.archived_at_utc):
+    if train and train.deleted_at_utc:
         raise StorageError("INVALID_LIBRARY_REFERENCE",
                            diagnostic=FailureEvidence("resolve_optical_binding", "state_conflict"))
     members = train_members(session, train) if train else None
     if filter_id is not None and (not train or filter_id not in train.filter_ids):
         raise StorageError("INVALID_LIBRARY_REFERENCE",
                            diagnostic=FailureEvidence("resolve_optical_binding", "lookup_missing"))
-    selected = require(session, Equipment, filter_id) if filter_id is not None else None
-    if selected and (selected.equipment_type != "filter" or selected.archived_at_utc):
+    selected = _require_device(session, filter_id) if filter_id is not None else None
+    if selected and selected.equipment_type != "filter":
         raise StorageError("INVALID_LIBRARY_REFERENCE",
                            diagnostic=FailureEvidence("resolve_optical_binding", "state_conflict"))
     snapshot = data(train) if train else None
     if train:
-        snapshot["components"] = [data(row) for row in members]
+        snapshot["components"] = [device_queries.public_record(row) for row in members]
     return {"equipment_train_id": train_id, "equipment_snapshot": snapshot, "filter_state": state,
-            "filter_id": filter_id, "filter_snapshot": data(selected) if selected else None}
+            "filter_id": filter_id, "filter_snapshot": device_queries.public_record(selected) if selected else None}
 
 
 def current_camera_id(session, camera_id):
-    camera = session.get(Equipment, camera_id) if camera_id else None
+    camera = device_queries.get(session, camera_id) if camera_id else None
     return camera.id if camera and camera.equipment_type == "camera" else None
 
 
@@ -114,7 +123,7 @@ def inherited_camera_binding(session, snapshot):
     if camera_id is not None and historical is None:
         raise StorageError("RECOVERY_REQUIRED", "Historical camera snapshot is missing",
                            diagnostic=FailureEvidence("read_historical_optics", "read_failed"))
-    camera = session.get(Equipment, camera_id) if camera_id else None
+    camera = device_queries.get(session, camera_id) if camera_id else None
     if (historical and historical["equipment_type"] != "camera") or (camera and camera.equipment_type != "camera"):
         raise StorageError("RECOVERY_REQUIRED", "Historical camera reference has an incorrect type",
                            diagnostic=FailureEvidence("read_historical_optics", "read_failed"))
@@ -124,11 +133,11 @@ def inherited_camera_binding(session, snapshot):
 def camera_binding(session, camera_id):
     if camera_id is None:
         return None, None
-    camera = require(session, Equipment, camera_id)
-    if camera.equipment_type != "camera" or camera.archived_at_utc:
+    camera = _require_device(session, camera_id)
+    if camera.equipment_type != "camera":
         raise StorageError("INVALID_LIBRARY_REFERENCE",
                            diagnostic=FailureEvidence("resolve_camera_binding", "state_conflict"))
-    return camera.id, data(camera)
+    return camera.id, device_queries.public_record(camera)
 
 
 def comparisons(session, plan):

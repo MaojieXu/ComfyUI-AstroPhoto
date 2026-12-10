@@ -37,14 +37,11 @@ def train_members(session, train):
     return members
 
 
-def validate_train_components(session, draft, previous=None):
+def validate_train_components(session, draft):
     for field, kind in ROLES.items():
-        retained = set(component_ids(previous, field)) if previous else set()
         for equipment_id in component_ids(draft, field):
             entity = devices.get(session, equipment_id)
             if entity is None:
                 invalid(field, "missing_equipment")
             if entity.equipment_type != kind:
                 invalid(field, "type_mismatch", "EQUIPMENT_TYPE_MISMATCH")
-            if entity.archived_at_utc and equipment_id not in retained:
-                invalid(field, "archived_equipment")

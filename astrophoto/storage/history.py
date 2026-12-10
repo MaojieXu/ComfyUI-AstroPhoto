@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from time import time_ns
 
 from sqlalchemy import delete, func, select
@@ -13,7 +12,6 @@ from ..database.models import StorageOperation
 from ..system import runlog
 from .locations import TERMINAL
 
-logger = logging.getLogger(__name__)
 DAY_NS = 24 * 60 * 60 * 1_000_000_000
 SUCCESS_DETAILS_NS = 30 * DAY_NS
 FAILED_DETAILS_NS = 90 * DAY_NS
@@ -140,12 +138,7 @@ def compact_tasks(runtime, *, now=None, dry_run=False):
                                  diagnostic=(exc.diagnostic if isinstance(exc, StorageError) else None)
                                  or FailureEvidence("compact_task_history", "write_failed"))
             runlog.record_background("history.compact", "task_history", "host.storage", error)
-        if not isinstance(exc, StorageError):
-            logger.exception("Could not compact AstroPhoto task history")
         raise
     if not dry_run:
         runlog.record_background("history.compact", "task_history", "host.storage", None)
-    if not dry_run and counts["compacted"]:
-        runlog.record("history.compact", "finished", outcome="succeeded", source="host.storage",
-                      stage="history", attrs={"compacted_count": int(counts["compacted"])})
     return counts

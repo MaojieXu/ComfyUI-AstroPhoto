@@ -12,15 +12,15 @@ import AssetAttributes from './AssetAttributes.vue';
 import LibraryError from './LibraryError.vue';
 
 const props = defineProps<{ asset: Asset }>();
-const emit = defineEmits<{ changed: []; close: []; notice: [message: string] }>();
+const emit = defineEmits<{ changed: []; close: []; notice: [message: string, key: string] }>();
 const { t } = useI18n();
 const current = shallowRef(props.asset);
 const attributes = ref<Attributes>({ ...props.asset?.attributes });
 const changed = computed(() => JSON.stringify(attributes.value) !== JSON.stringify(current.value?.attributes ?? {}));
 const { pending, run, error } = useMutation();
-const saved = (message?: string) => {
+const saved = (message?: string, key?: string) => {
   emit('changed');
-  if (message) emit('notice', message);
+  if (message && key) emit('notice', message, key);
   emit('close');
 };
 
@@ -32,7 +32,7 @@ function save() {
     if (result.warnings?.length) {
       emit('changed');
       emit('notice', t('assetLibrary.collectionWarning', { fields: [...new Set(result.warnings.flatMap(row => row.conflicts))]
-        .map(field => t('assetLibrary.fields.' + field, field)).join(', ') }));
+        .map(field => t('assetLibrary.fields.' + field, field)).join(', ') }), 'collection-warning');
       emit('close');
     } else saved();
   });
@@ -43,7 +43,8 @@ function remove() {
     if (!current.value) return;
     const url = '/astrophoto/v1/library/assets/' + encodeURIComponent(current.value.id);
     const result = await deleteAsset(url, t, undefined, signal);
-    if (result && !signal.aborted) saved(result.cleanupPending ? t('assetLibrary.deletionCleanupPending') : undefined);
+    if (result && !signal.aborted) saved(result.cleanupPending ? t('assetLibrary.deletionCleanupPending') : undefined,
+      result.cleanupPending ? 'deletion-cleanup-pending' : undefined);
   });
 }
 

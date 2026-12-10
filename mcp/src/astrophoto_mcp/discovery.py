@@ -10,16 +10,36 @@ from fastmcp.tools import ToolResult
 
 Category = Literal['equipment', 'equipment_groups', 'library', 'projects', 'canvas', 'workflow', 'node', 'diagnostics']
 DESCRIPTIONS = {
-    'equipment': 'Individual equipment records.',
-    'equipment_groups': 'Equipment groups and their members.',
-    'library': 'Assets, imports, subframes and calibration bindings.',
+    'equipment': 'Individual equipment records: cameras, optics, filters and accessories.',
+    'equipment_groups': 'Equipment groups, their members and optical trains.',
+    'library': 'Assets, imports, subframes, source folders and calibration bindings.',
     'projects': 'Projects, logical folders and asset references.',
-    'canvas': 'Installed node definitions and editing an open ComfyUI workflow.',
-    'workflow': 'Native workflow files, submissions, task status and outputs.',
-    'node': 'Look at one node input and compare individual parameter previews.',
+    'canvas': 'Installed node definitions and edits to an open graph.',
+    'workflow': 'Native workflow files, submissions, task status and job outputs.',
+    'node': 'One node input at a time, one parameter preview compared per call.',
     'diagnostics': 'Recent failures and one diagnostic chain by its exact id.',
 }
-ENTRY_POINTS = {'list_tool_categories', 'list_category_tools', 'call_tool', 'connect'}
+ENTRY_POINTS = {'usage_guide', 'list_tool_categories', 'list_category_tools', 'call_tool'}
+GUIDE_RULES = '''Discovery
+list_tool_categories: module names with a one-line description
+list_category_tools: pass a category to get its tool names, descriptions and input schemas
+call_tool: run a discovered tool by name with its arguments
+
+Typical order: equipment and equipment_groups, then library, then projects, then canvas,
+then workflow. Skip the modules the task does not need.
+
+Rules
+- List results page with continue_with; codes are private, expire, and are bound to their operation and storage.
+- Library imports need absolute paths on the ComfyUI host.
+- Deletions remove managed copies and keep external originals; inspect impact and obtain explicit user approval before confirming.
+- Canvas edits never submit a workflow to the queue.
+- For import, calibration and deletion detail, read the astrophoto-management skill.'''
+
+
+def usage_text(categories) -> str:
+    """Render the module map for the categories the running server actually exposes."""
+    modules = '\n'.join(f'{name}: {DESCRIPTIONS[name]}' for name in DESCRIPTIONS if name in categories)
+    return f'AstroPhoto MCP modules (category: what it covers)\n{modules}\n\n{GUIDE_RULES}'
 
 
 def category_for(name: str) -> str | None:
@@ -53,6 +73,12 @@ def register_discovery(server, transform: CategoryDisclosure):
         available = {category_for(tool.name) for tool in tools}
         return {'categories': [{'name': name, 'description': description} for name, description in DESCRIPTIONS.items()
                                if name in available]}
+
+    @server.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
+    async def usage_guide(ctx: Context) -> str:
+        """Describe the AstroPhoto modules, discovery path and operating rules."""
+        tools = await transform.get_tool_catalog(ctx)
+        return usage_text({category_for(tool.name) for tool in tools})
 
     @server.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
     async def list_category_tools(category: Category, ctx: Context) -> dict:

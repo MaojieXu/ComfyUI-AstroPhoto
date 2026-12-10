@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from stat import S_ISREG
 
+from filelock import Timeout
+
 from ..core.config import CONFIG_JSON_SIZE_LIMIT, read_json, write_json_atomically
 from ..core.errors import FailureEvidence, StorageError
 from .initializer import acquire_bootstrap_lock
@@ -86,8 +88,12 @@ def _publish_pending_notices(root: Path) -> None:
 
 def publish_notices(root: Path) -> None:
     """Publish durable events only after the caller has completed opening."""
-    with acquire_bootstrap_lock(root):
-        _publish_pending_notices(root)
+    try:
+        with acquire_bootstrap_lock(root):
+            _publish_pending_notices(root)
+    except Timeout as exc:
+        raise StorageError("STORAGE_BUSY", "Storage notices could not be published",
+                           diagnostic=FailureEvidence("publish_storage_notices", "store_lock_held")) from exc
 
 
 def list_notices(root: Path) -> list[dict]:

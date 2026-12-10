@@ -6,7 +6,7 @@
 
 MCP 是 Extension 的内置组件：源码随单包交付，共用宿主 Python 和 Extension 版本，FastMCP、HTTPX、Uvicorn 等运行依赖与其他 Extension 依赖一起声明安装。没有独立 MCP 包、独立 CLI 或由客户端启动的 MCP 进程，Agent 客户端只配置本机 HTTP 地址。打包与版本见[Extension 发行](../development.md)。
 
-Extension `on_load` 在宿主进程内启动 HTTP 监听，地址固定为 `http://127.0.0.1:8765/mcp`，不自动切换端口。监听器独占固定端口，重复启动复用现有监听，因此一次只有一个宿主实例提供 MCP。服务绑定启动它的宿主，不提供跨实例发现或切换。宿主应用清理时关闭监听器，之后不再接受请求。
+Extension `on_load` 在宿主进程内启动 HTTP 监听，默认地址为 `http://127.0.0.1:8765/mcp`；设置 `ASTROPHOTO_MCP_PORT` 可让同机并行宿主各自监听不同端口。监听器独占所选端口，重复启动复用现有监听，因此同一端口一次只有一个宿主实例提供 MCP。服务绑定启动它的宿主，不提供跨实例发现或切换。宿主应用清理时关闭监听器，之后不再接受请求。
 
 启动失败只记录状态，不阻止其他 Extension 功能加载；错误码区分 `HOST_NOT_LOCAL`（宿主不是受支持的本机直连配置）、`DEPENDENCY_MISSING`、`CODE_MISSING`、`PORT_IN_USE`、`START_FAILED` 和 `SERVER_STOPPED`。`GET /astrophoto/v1/mcp` 报告状态，`POST /astrophoto/v1/mcp/retry` 重试。侧栏“连接 AI”提供客户端配置复制和已登记名称；故障通过宿主通知提供详情与重试。真实宿主界面仍待用户验收，客户端配置兼容性仍待实测。
 
@@ -18,23 +18,23 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 工具面
 
-本机直连部署注册 75 个工具：71 个业务工具，加上 `connect`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。[MCP 工具参考](../api/README.md) 的分类页由 `docs/api/inventory.json` 生成，只列 71 个业务工具；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
+本机直连部署注册 75 个工具：71 个业务工具，加上 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。[MCP 工具参考](../api/README.md) 的分类页由 `docs/api/inventory.json` 生成，只列 71 个业务工具；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
 
-统一诊断 Feature 启用后，已绑定的内置服务会多两个只读工具。按相同基线合计应为 77，当前数量以实际生成清单为准。 [诊断工具](../api/mcp/contracts.md#诊断工具)
+诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
 
 服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 不导入 `astrophoto` 或 `extension`，素材、设备、项目、画布和工作流能力都经公开 HTTP API 取得，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)，该边界由 `tests/packaging/test_mcp_boundary.py` 检查。
 
 ## 连接与会话
 
-支持 Streamable HTTP 的客户端连接上述地址；各客户端的具体配置语法需按实际版本验证。服务说明要求 Agent 首次使用时调用 `connect(role)`，角色名由 Agent 自报、仅供辨认，不作为认证；不调用该工具不妨碍普通业务调用。成功关联后，侧栏显示 Agent 已登记，记录保留到 MCP 服务重启，不代表持续在线。服务只关联可可靠识别的协议会话，不按地址猜测身份；登记尝试无法关联时显示未知。
+支持 Streamable HTTP 的客户端连接上述地址；各客户端的具体配置语法需按实际版本验证。服务说明要求 Agent 首次业务调用前调用 `usage_guide` 获取模块清单、发现路径和操作规则；不调用不影响普通业务调用。模块清单只列当前实际注册的类别，与 `list_tool_categories` 同源。服务不提供身份登记，只记录可可靠识别的协议会话及其活跃操作，不按地址猜测归属。
 
-成功改变画布的 `canvas_apply` 会记录当前页面和目标的最近操作者；无法关联时记录未知 Agent。记录只供当前页面和画布目标使用，页面刷新或切换目标后不复用；同一页面会话只保留最近目标，画布页面 WebSocket 断开时清除该页面记录。侧栏不展示最近操作者。连接 AI 面板按界面语言生成包含所选客户端参考配置和重启指引的提示词；登记指引由 MCP 服务说明提供。
+成功改变画布的 `canvas_apply` 会记录当前页面目标的最近变更；记录只供当前页面和画布目标使用，页面刷新或切换目标后不复用；同一页面会话只保留最近目标，画布页面 WebSocket 断开时清除该页面记录。侧栏不展示画布变更归属。连接 AI 面板按界面语言生成包含所选客户端参考配置和重启指引的提示词，并要求 Agent 先调用 `usage_guide`。
 
-当前实现对 2026-07-28 及更新的协议请求不关联会话，`connect` 返回 `associated=false`；续页和删除确认使用随机能力句柄，并绑定目标、操作对象及有效期；持有句柄即可使用，不能据此识别或归属连接。实际客户端的会话协议和断开行为须分别验证。
+当前实现对 2026-07-28 及更新的协议请求不关联会话；续页和删除确认使用随机能力句柄，并绑定目标、操作对象及有效期；持有句柄即可使用，不能据此识别或归属连接。实际客户端的会话协议和断开行为须分别验证。
 
 ## 诊断与验证边界
 
-统一诊断首版已实施。内置服务由宿主注入事件回调，共用其诊断 SQLite。工具回执的 `state`、`status` 与逐项状态决定事件终态，部分完成、失败、拒绝和取消不再记成成功。`diagnostics_search` 的 `scope` 可在主故障（`failures`）与实际呈现的通知（`notifications`）之间切换；通知事件携带运行编号，按 `operation_id` 或 `prompt_id` 的详情会同时返回附属通知。独立装配 `create_server(..., event_sink=None)` 时无诊断写入端。诊断读取经已绑定宿主的 HTTP 契约，关联使用实际工具、请求和任务编号。 [统一诊断 Feature](../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md)
+内置服务由宿主注入事件回调。工具回执的状态与逐项状态用于记录结果。当前会话 JSONL 通过错误详情查看和下载。
 
 若 MCP 不可用，检查 Extension、宿主直连配置、依赖及固定端口，再使用现有重试接口。面板的面向用户故障指引尚未验收。
 

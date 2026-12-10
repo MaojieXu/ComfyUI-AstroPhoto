@@ -3,12 +3,13 @@ import { useI18n } from 'vue-i18n';
 import { useIssueNotice } from '@/shared/IssueNotice';
 import { ApiError, getJson, isRecord } from '@/api/client';
 import { nativePicker } from '@/features/storage/nativePicker';
-import type { ComfyApp } from '@/host/comfy';
+import { app, type ComfyApp } from '@/host/comfy';
 import { mountWidget } from '@/host/mountWidget';
 import { trackDomWidget } from '@/host/domWidgetMounts';
 import { mountSelectionWidget } from './selectionWidget';
 import { importSettingsWidget } from './importSettings';
 import { subscribeLibraryChanges } from '@/host/libraryChanges';
+import { workflowCache } from '@/host/workflowCache';
 import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import '@/styles/fits-source.css';
@@ -27,11 +28,11 @@ const SourcePicker = defineComponent((props: SourceProps) => {
   const stopChanges = subscribeLibraryChanges(() => { retry.value++; });
   onScopeDispose(stopChanges);
   watch(() => props.source, () => { path.value = ''; });
-  watch([() => props.source, retry], ([source], _, cleanup) => {
+  watch([() => props.source, retry, () => workflowCache(app)?.storageReady.value], ([source, , ready], _, cleanup) => {
     status.value = '';
     missing.value = false;
     selectedError.value = false;
-    if (!isId(source)) return;
+    if (!ready || !isId(source)) return;
     const controller = new AbortController();
     cleanup(() => controller.abort());
     const endpoint = props.folder

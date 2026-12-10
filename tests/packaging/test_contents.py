@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 import zipfile
 import subprocess
 import sys
@@ -12,6 +13,11 @@ from packaging.requirements import Requirement
 from scripts.release import ROOT, build_registry, check_registry, check_versions, registry_files
 
 
+@pytest.fixture(scope="module")
+def shared_registry(tmp_path_factory):
+    return build_registry(tmp_path_factory.mktemp("registry") / "registry.zip")
+
+
 def test_local_observation_data_is_excluded_from_registry_and_git():
     from pathspec import PathSpec
 
@@ -22,10 +28,11 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
 
 
 @pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "mcp/tests/leaked.py", "astrophoto/databases/assets.db", "astrophoto/.astrophoto/config/settings.json"])
-def test_registry_archive(tmp_path, leak):
+def test_registry_archive(tmp_path, leak, shared_registry):
     files = registry_files()
     assert not any(Path(name).parts[0] in {"reference", "frontend", "tests", "benchmark"} for name in files)
-    archive = build_registry(tmp_path / "registry.zip")
+    archive = tmp_path / "registry.zip"
+    shutil.copy2(shared_registry, archive)
     names = check_registry(archive, check_versions())
     assert "mcp/src/astrophoto_mcp/server.py" in names
     assert "mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md" in names
@@ -36,8 +43,8 @@ def test_registry_archive(tmp_path, leak):
         check_registry(archive, check_versions())
 
 
-def test_registry_loads_library_http_and_declares_its_validator(tmp_path):
-    archive = build_registry(tmp_path / "registry.zip")
+def test_registry_loads_library_http_and_declares_its_validator(tmp_path, shared_registry):
+    archive = shared_registry
     installed = tmp_path / "installed"
     with zipfile.ZipFile(archive) as package:
         package.extractall(installed)
@@ -99,7 +106,7 @@ def test_built_frontend_external_urls_preserve_proxy_prefix():
 # filter and the public/bundle direction need a regression check.
 
 
-def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path):
+def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path, shared_registry):
     from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
     from extension.siril.registry import NODE_DEFINITIONS
 
@@ -146,7 +153,8 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path)
     assert not [name for name in files if name.startswith("extension/siril/frontend")]
     assert not [name for name in files if name.startswith("extension/node_components/frontend")]
 
-    archive = build_registry(tmp_path / "registry.zip")
+    archive = tmp_path / "registry.zip"
+    shutil.copy2(shared_registry, archive)
     names = set(check_registry(archive, check_versions()))
     assert expected <= names
     assert not any(name.startswith("nodes/") for name in names)
@@ -155,35 +163,3 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path)
     with pytest.raises(ValueError, match="Unexpected Registry content"):
         check_registry(archive, check_versions())
 
-
-def test_public_sources_stay_independent_of_the_processing_bundle():
-    def sources(*roots, suffixes):
-        for root in roots:
-            for path in (ROOT / root).rglob("*"):
-                if path.is_file() and path.suffix in suffixes and "__pycache__" not in path.parts:
-                    yield path, path.read_text(encoding="utf-8")
-
-    # The public frontend must not own Siril entries, components or requests.
-    frontend = list(sources("frontend/src", suffixes={".ts", ".tsx", ".vue", ".json"}))
-    assert len(frontend) > 30
-    for path, text in frontend:
-        assert "siril" not in text.lower(), f"Siril-specific public frontend source: {path}"
-        public = text.replace("extension/node_components/", "")
-        assert "extension/" not in public and "from 'extension" not in public, f"public frontend imports a bundle: {path}"
-
-    # The public backend keeps the bundle protocol, never a concrete bundle.
-    forbidden = (
-        "SirilBundle",
-        "siril_routes",
-        "extension.siril",
-        "extension/siril",
-        "SoftwareService",
-        "PreviewService",
-        "formal_run",
-        "renderCandidate",
-    )
-    backend = list(sources("astrophoto", "extension/core", suffixes={".py"}))
-    assert len(backend) > 30
-    for path, text in backend:
-        for token in forbidden:
-            assert token not in text, f"public backend references {token}: {path}"

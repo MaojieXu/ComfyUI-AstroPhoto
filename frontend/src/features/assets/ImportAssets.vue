@@ -223,7 +223,7 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
     </div>
     <p v-else-if="!policy" role="status">{{ t('states.loading') }}</p>
     <template v-else>
-      <IssueNotice v-if="!canImport" kind="warning" :title="t('assetLibrary.storageUnavailable')" />
+      <IssueNotice v-if="!canImport" kind="warning" :title="t('assetLibrary.storageUnavailable')" evidence-key="assets-storage-unavailable" />
     </template>
 
     <DirectImportProgress v-if="directTicket" ref="directProgress" :ticket="directTicket" :files="directFiles"

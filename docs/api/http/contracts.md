@@ -16,7 +16,7 @@
 | `GET /mcp` | 无 | 可信本机调用返回 MCP 服务状态、地址、错误、已知连接、已关联的 Agent 登记和未能关联的登记标记，以及按页面和目标区分的最近画布操作者；登记不代表持续在线。 |
 | `POST /mcp/retry` | 空对象 | 可信同源前端重新尝试启动 MCP；正在启动或运行时复用现有服务。 |
 | `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库。前端按状态低频查询，页面隐藏时暂停，重新显示或用户操作时立即刷新。 |
-| `POST /storage/reset` | `backup_directory?`、`backup_id?` | 可信本机浏览器发起数据重建。新操作默认使用数据根同级的 `AstroPhoto Backups`，也可指定现有本地备份父目录。可提供 UUID 以确认本次备份子目录名。202 表示受理；通过生命周期查询 `reset` 回执。复制阶段报告 `copied_bytes` 和 `total_bytes`，备份校验通过后自动重建。中断时可提交空对象继续原操作。当前格式的恢复记录会核对请求中的位置或 UUID，原备份不可访问且原文件仍完整时可改选位置。旧格式只接受空对象续办。 |
+| `POST /storage/reset` | 空对象 | 可信本机浏览器发起重建。后端将完整数据根改名为同级的 `.astrophoto.backup-N`，再在原位置初始化空库。202 表示受理；通过生命周期查询 `reset` 回执和实际备份路径。宿主下次开库时自动继续已经确认的重建。 |
 | `GET /storage` | 无 | 返回数据目录生命周期状态、步骤、最近错误、下次重试时间及未确认通知；通知读取异常单独报告 `notice_error`。开库后另返回存储能力、工作区和近期任务。远程或不受信调用得到受限状态。 |
 | `POST /storage/open` | 空对象 | 可信本机前端发起或复用后台开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage` 查询。 |
 | `POST /storage/recovery/database` | `source_path` | 可信本机前端提交宿主数据库路径；受理返回 202，后台验证并复制，源文件保留。状态通过 `GET /storage` 查询。 |
@@ -24,7 +24,7 @@
 | `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空；`cancel_requested` 表示已请求取消但尚未确认，`cancellable` 表示当前任务是否支持取消，`uncertain` 表示结果可能已提交但无法确认，`created_ns` 为任务创建时间，`receipt.finished_ns` 为终态完成时间。列表返回全部进行中及已结束任务摘要，供任务面板保留到用户清除显示；摘要不因面板清除而删除。 |
 | `POST /storage/init` | 空对象 | 返回 `status`、`data_root`、`created` 和 `checks`。成功时 `checks` 下的 `config`、`database`、`storage` 和 `runtime` 均为 `ready`。只核验活动实例并在确认归属后补齐空子目录。旧开发库返回 `DEV_SCHEMA_RESET_REQUIRED`。 |
 | `PATCH /storage/settings` | `expected_revision`，至少一项 `workspace.default_workspace_id` 或 `cache.max_size_gb` | 返回更新后的设置和 `revision`。配置过期为 `REVISION_CONFLICT`。 |
-| `PUT /storage/location-policy` | `expected_revision`，`order` 为全部位置 ID 各一次，`quotas` 为位置 ID 到字节数或 null 的映射 | `updated:true`。改变自动分配顺序与每位置限额，提交后回读状态。旧配置版本返回冲突。 |
+| `PUT /storage/location-policy` | `expected_revision`，`order` 为全部位置 ID 各一次，`quotas` 为位置 ID 到字节数或 null 的映射；可选 `intent` 指明 `reorder` 或 `quota`（后者须提供包含在 `quotas` 的 `location_id`） | `updated:true`。改变自动分配顺序与每位置限额，提交后回读状态。意图仅用于记录提交操作，不改变策略语义；旧配置版本返回冲突。 |
 | `POST /storage/locations` | `path`、`name`、`request_id?` | 返回工作区记录。需要可写空目录，会写入身份标记。非空或路径重合返回 `TARGET_NOT_EMPTY` 或 `STORAGE_PATH_CONFLICT`。 |
 | `GET /storage/directories` | `path?`、`files=1?` | 返回 `path`、`parent`、`directories`；提供路径时返回 `files`，`files=1` 时包含普通文件，否则为空数组。条目有 `name,path`。省略路径列宿主根入口，`files` 可缺省。无效路径为 `INVALID_STORAGE_PATH`。 |
 | `POST /storage/directories` | `parent`、`name` | 浏览器在本机已有目录下创建一个空文件夹并返回 `path`；名称只能是一层目录，已存在时拒绝覆盖。 |
@@ -47,18 +47,17 @@
 
 | 方法和路由 | 请求与结果 |
 | --- | --- |
-| `POST /diagnostics/search` | 可传 `since, until, scope, source, error_code, limit, cursor`；`scope` 为 `failures`（默认，主故障）或 `notifications`（实际呈现的业务通知）；缺省窗口为最近 30 分钟，最长 14 天，`limit` 为 1–50。按 `(occurred_at_ms, seq)` 倒序返回保留期内的记录：`items, next_cursor?, evidence_notes, request_id`。成功请求静默，不产生新的诊断事件。 |
-| `POST /diagnostics/get` | 接收类型化 `{kind, id, node_id?, occurred_at?, cursor?}`。`kind` 为 `event_id, trace_id, prompt_id, operation_id, request_id, mcp_call_id, preview_id, siril_run_id, siril_result_id`。返回 `status`（`found, partial, no_match, unverifiable`）、事件（含 `ids` 与 `attrs`）、可选 `summary`、业务任务回执 `operation`、`evidence_notes`、`next_cursor?`、`request_id`。 |
-| `POST /diagnostics/frontend-errors` | 接收 `{event_id, kind, area, request_id?, occurred_at?, http_status?}`。202 返回 `{status: accepted|duplicate, event_id, request_id}`；同一编号但来源或内容不同返回 409 `IDEMPOTENCY_CONFLICT`；限频返回 429 `DIAGNOSTICS_REPORT_RATE_LIMITED`；诊断写入不可用返回 503。`http_status` 只允许 200–299，仅用于成功响应解码故障。 |
-| `POST /diagnostics/notifications` | 接收 `{event_id, generation, kind, area, operation_id?, request_id?, prompt_id?, node_id?, error_code?, stage?, reason_code?, occurred_at?}`。浏览器从 `GET /status` 或 `GET /storage/lifecycle` 获取 `notification_generation`，补报携带原代次、编号与呈现时间。原代次已替换时返回 409 `TARGET_INSTANCE_MISMATCH`。同一通知编号重试返回 `duplicate` 并只保留一条记录；同编号的关联或证据字段不一致时返回 409 `IDEMPOTENCY_CONFLICT`。限频返回 429 `DIAGNOSTICS_REPORT_RATE_LIMITED`。时间超出保留期或超前于当前时间时按服务端接收时间记录。 |
-| `POST /diagnostics/export` | 接收必填 `selector`，使用其可选 `occurred_at` 确定错误时间，否则根据匹配故障事件推断；无法确定时以导出时间为准并在清单记录缺口。返回完整关联运行与任务以及错误前 10 分钟至导出时、错误后最多 5 分钟的时间上下文。ZIP 包含 `manifest.json`、`events.json`、`tasks.json` 和已保存的外部工具原始附件；事件标记 `related` 或 `time_context`。无匹配为 404，诊断不可读或导出期间保留水位变化为 503。 |
+| `GET /diagnostics/session-log` | 同源浏览器读取当前宿主会话的完整 JSONL 快照，返回文件名与原始内容。未能读取时返回 `DIAGNOSTICS_UNAVAILABLE`。 |
+| `POST /diagnostics/frontend-errors` | 接收 `{kind, area, request_id?, http_status?, failure_detail?, timeout_ms?, operation?}`。可选细节区分超时、无效 JSON、响应结构不符、剪贴板不可用和剪贴板写入被拒。`operation` 只接收固定的导入前路由名。成功返回 202，限频返回 429，日志写入失败返回 503。 |
+| `POST /diagnostics/sidebar-refresh` | 记录用户发起侧栏刷新，返回 202。 |
+| `POST /diagnostics/frontend-started` | 本机同源浏览器在每次 AstroPhoto 前端初始化成功后提交空对象 `{}`，正文上限 256 字节。宿主向本次启动 JSONL 写入 `frontend.started`；成功返回 204，未能写入返回 503 `DIAGNOSTICS_UNAVAILABLE`。 |
+| `POST /diagnostics/notifications` | 接收 `{kind, area, operation_id?, request_id?, prompt_id?, node_id?, error_code?, stage?, reason_code?}`。节点错误详情可在宿主缺少结构化失败证据时上报一次。成功返回 202，限频返回 429，日志写入失败返回 503。 |
 | `GET /status` | `capabilities.diagnostics` 报告 `available, reason`，业务库就绪状态独立。 |
 
-分页游标为服务端 HMAC 签名的进程内密钥，绑定 `runtime_id`、`log_store_id`、连接代次和首屏序号上界，有效期 15 分钟；宿主重启或诊断库更换后旧游标返回 422 `INVALID_REQUEST`。具体字段、缺失证据和导出条目见[诊断模块](../../modules/diagnostics.md)。 [Feature 接口设计](../../../.agents/features/active/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#2-http前端与-mcp-接口) · [错误码登记](../../modules/diagnostics.md#首版诊断错误码)
 
 ## 设备与设备组合
 
-设备详情的 `usage_summary` 列出引用设备的组合 ID 和名称，空列表表示没有引用。组合的单选成员用显式空值清除，多选成员用空数组清除。设备与组合的归档和恢复接受空请求体或空对象；删除先查询影响，再提交确认令牌。[设备与组合字段模型](../README.md#按需生成)
+设备详情的 `usage_summary` 列出引用设备的组合 ID 和名称，空列表表示没有引用。组合的单选成员用显式空值清除，多选成员用空数组清除。删除先查询影响，再提交确认令牌。已删除设备和组合继续占用名称，新增和改名均执行此校验。[设备与组合字段模型](../README.md#按需生成)
 
 | 操作 | 结果、失败与副作用 |
 | --- | --- |
@@ -71,15 +70,11 @@
 | `POST /equipment` | 创建设备并返回详情。同库重名返回字段校验错误。 |
 | `PATCH /equipment/{id}` | 至少提交一项可修改字段，未提交字段保留，显式 `notes: null` 清空备注。 |
 | `DELETE /equipment/{id}` | 提交影响令牌，解除现行关联并保留素材快照。重复删除返回不存在。 |
-| `POST /equipment/{id}/archive` | 返回已归档的设备详情，名称与已有快照保留。 |
-| `POST /equipment/{id}/restore` | 返回恢复后的设备详情。 |
-| `GET /optical-trains` | 分页读取，可按归档与配置状态筛选。 |
-| `GET /optical-trains/{id}` | 返回组合详情，已删除组合可按 ID 读取历史记录。 |
+| `GET /optical-trains` | 分页读取未删除的组合。 |
+| `GET /optical-trains/{id}` | 返回未删除的组合详情。已有素材通过快照读取历史信息。 |
 | `POST /optical-trains` | 返回新组合详情。允许不完整组合，校验成员类型及名称唯一性。 |
-| `PATCH /optical-trains/{id}` | 返回更新后的组合。已归档或已删除记录分别返回 `TRAIN_ARCHIVED` 或 `TRAIN_NOT_FOUND`。 |
-| `DELETE /optical-trains/{id}` | 提交影响令牌，释放名称并从新绑定选择中移除，已有素材快照保留。 |
-| `POST /optical-trains/{id}/archive` | 返回归档后详情。 |
-| `POST /optical-trains/{id}/restore` | 返回恢复后详情，已删除对象返回 `TRAIN_NOT_FOUND`。 |
+| `PATCH /optical-trains/{id}` | 返回更新后的组合。已删除的组合返回 `TRAIN_NOT_FOUND`。 |
+| `DELETE /optical-trains/{id}` | 提交影响令牌，从新绑定选择中移除。继续占用名称，保留已有素材快照。 |
 
 有排序时使用返回的原始游标。字段校验错误的 `error.details.fields` 给出字段及原因。服务端以当前记录版本执行原子写入。[设备规则](../../modules/equipment.md) · [设备 HTTP 测试](../../../tests/integration/test_equipment_api.py)
 
@@ -130,11 +125,9 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /catalog/calibration-bindings/batch` | 逐组预检或确认绑定或解除，返回逐项结果。 |
 | `POST /equipment/resolve` | 按名称查询设备。 |
 | `POST /equipment/by-name/update` | 按名称更新设备。 |
-| `POST /equipment/by-name/archive` | 按名称归档或恢复设备。 |
 | `GET /equipment/{id}/deletion-impact` | 查询设备删除影响和确认令牌。 |
 | `POST /optical-trains/resolve` | 按名称查询设备组合。 |
 | `POST /optical-trains/by-name/update` | 按名称更新组合。 |
-| `POST /optical-trains/by-name/archive` | 按名称归档或恢复组合。 |
 | `GET /optical-trains/{id}/deletion-impact` | 查询组合删除影响和确认令牌。 |
 | `POST /library/named/subframes` | 按组名称查询子帧。 |
 | `POST /library/named/append` | 按组名称追加子帧。 |
@@ -142,14 +135,10 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /library/named/deletion-impact` | 按名称查询素材或子帧删除影响。 |
 | `POST /library/named/delete` | 按名称确认删除素材或子帧。 |
 | `POST /library/resolve` | 按名称解析素材及可选组内文件。 |
-| `POST /library/batch-apply-preset` | 对目标应用预设，逐项报告。 |
-| `POST /library/batch-edit` | 对目标编辑选定字段，逐项报告。 |
-| `POST /library/batch-deletion-impact` | 逐项查询删除影响。 |
-| `POST /library/batch-delete` | 提交各项影响版本，逐项删除并报告。 |
 
-`POST /library/resolve` 按名称解析素材及可选组内文件。`POST /library/batch-edit`、`/library/batch-deletion-impact` 和 `/library/batch-delete` 接收 1–100 个目标，逐项返回结果或业务错误；删除须携带各项影响版本。`POST /catalog/calibration-bindings/batch` 对一组子帧组预检或提交单个主帧的绑定或解除；提交使用各组预检令牌，逐项报告结果。
+`POST /library/resolve` 按名称解析素材及可选组内文件。`POST /catalog/calibration-bindings/batch` 对一组子帧组预检或提交单个主帧的绑定或解除；提交使用各组预检令牌，逐项报告结果。
 
-`POST /library/batch-apply-preset` 对目标应用指定相机预设中已知的拍摄参数，逐项报告结果。`POST /catalog/calibration-candidates` 使用拟导入组的参数查询候选，不创建素材。
+`POST /catalog/calibration-candidates` 使用拟导入组的参数查询候选，不创建素材。
 
 目录资源、项目和节点写入支持可选 `revision`。提供时必须等于当前版本，否则返回 `REVISION_CONFLICT`。项目和节点删除提交影响令牌，并在事务中重新核对。
 

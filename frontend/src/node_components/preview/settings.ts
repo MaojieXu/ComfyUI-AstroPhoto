@@ -14,6 +14,8 @@ type PreviewSettings = {
 export const previewFactors = [1, 2, 4, 8, 16] as const;
 export type DisplayFactor = typeof previewFactors[number];
 export const defaultPreviewFactor = ref<DisplayFactor>(2);
+export const canvasPreview = ref<CanvasPreview>({ width: 480, max_height: 320 });
+export const canvasPreviewBounds = ref({ min: 64, max: 4096 });
 export const previewFactorLabels: Record<number, string> = { 1: 'environment.fullResolution', 2: 'environment.halfResolution', 4: 'environment.quarterResolution', 8: 'environment.eighthResolution', 16: 'environment.sixteenthResolution' };
 export function isDisplayFactor(value: unknown): value is DisplayFactor {
   return previewFactors.some(factor => factor === value);
@@ -43,10 +45,20 @@ function applySettings(value: unknown): PreviewSettings {
   };
   if (current && current.revision > settings.revision) return current;
   current = settings;
+  canvasPreview.value = settings.canvas;
+  canvasPreviewBounds.value = { min: settings.canvas_min, max: settings.canvas_max };
   defaultPreviewFactor.value = settings.default_factor;
   document.documentElement.style.setProperty('--astrophoto-canvas-preview-width', settings.canvas.width + 'px');
   document.documentElement.style.setProperty('--astrophoto-canvas-preview-max-height', settings.canvas.max_height + 'px');
   return settings;
+}
+
+export async function setCanvasPreview(axis: keyof CanvasPreview, value: number, signal: AbortSignal) {
+  const settings = await getPreviewSettings(signal);
+  return applySettings(await requestJson(route, 'PUT', {
+    expected_revision: settings.revision, canvas: { ...settings.canvas, [axis]: value },
+    default_factor: settings.default_factor,
+  }, signal));
 }
 
 export async function getPreviewSettings(signal?: AbortSignal) {

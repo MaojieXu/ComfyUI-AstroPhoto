@@ -173,7 +173,6 @@
 .ap-mcp-detail ul { padding-left: 18px; }
 .ap-mcp-detail pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ap-mcp-section { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.ap-mcp-role { min-width: 0; overflow-wrap: anywhere; }
 .astrophoto-ui .ap-sidebar-heading > strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .astrophoto-ui .ap-sidebar-header { position: relative; z-index: 4; min-height: 64px; gap: 8px; font: 16px/24px Inter, Arial, sans-serif; }
 .astrophoto-ui .ap-sidebar-heading > strong { font-weight: 700; }

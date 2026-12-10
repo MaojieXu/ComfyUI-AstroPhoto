@@ -82,6 +82,7 @@ class StorageRuntime:
         self.root = root
         self.instance_lock = None
         self.root_lock = None
+        self.coordination_lock = None
         self.closing = Event()
         self._close_lock = Lock()
         self._closed = False
@@ -349,7 +350,7 @@ class StorageRuntime:
     def cache_path(self):
         return self.cache.active_path(load_storage_settings(self.root))
 
-    def close(self, *, startup_failure=False):
+    def close(self, *, startup_failure=False, retain_coordination=False):
         with self._close_lock:
             if self._closed:
                 return
@@ -382,6 +383,9 @@ class StorageRuntime:
                 self.root_lock.release()
             if self.instance_lock is not None:
                 self.instance_lock.release()
+            if self.coordination_lock is not None and not retain_coordination:
+                self.coordination_lock.release()
+                self.coordination_lock = None
             self._closed = True
             if self._cleanup_registered:
                 atexit.unregister(self._cleanup_at_exit)

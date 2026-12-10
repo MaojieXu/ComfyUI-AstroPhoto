@@ -1,8 +1,5 @@
 import { ApiError, isRecord, requestJson, requestParsedJson } from './client';
-import { beginNotificationObservation, observeNotificationGeneration } from './notificationReporting';
 export interface AstroStatus {
-  notification_generation?: string | null;
-  notification_alias?: string | null;
   extension: { id: string; version: string };
   api_version: 'v1'; status: 'ok' | 'degraded';
   runtime: { node_registered: boolean; routes_registered: boolean };
@@ -31,31 +28,24 @@ export function parseStatus(value: unknown): AstroStatus {
     throw new ApiError('schema');
   return value as unknown as AstroStatus;
 }
-export async function fetchStatus(signal?: AbortSignal) {
-  const observation = beginNotificationObservation();
-  const status = await requestParsedJson('/astrophoto/v1/status', 'GET', parseStatus, { signal });
-  observeNotificationGeneration(status.notification_generation, status.notification_alias, observation);
-  return status;
+export function fetchStatus(signal?: AbortSignal) {
+  return requestParsedJson('/astrophoto/v1/status', 'GET', parseStatus, { signal });
 }
 
-type StorageFailure = { code: string; message: string; details?: Record<string, unknown>; event_id?: string | null };
+type StorageFailure = { code: string; message: string; details?: Record<string, unknown>;
+  stage?: string; reason_code?: string };
 export type StorageLifecycle = {
-  notification_generation?: string | null;
-  notification_alias?: string | null;
   status: string; lifecycle_status: string; step: string | null;
   data_root: { path: string }; error: StorageFailure | null;
-  notice_error?: { code: string; message: string; event_id?: string | null } | null;
+  notice_error?: StorageFailure | null;
   next_retry_at: string | null; notices: { id: string; type: string; created_at: string; details: Record<string, unknown> }[];
   reset?: { step: string; backup_path: string | null; moved: string[]; error?: StorageFailure | null;
     copied_bytes?: number | null; total_bytes?: number | null;
     workspace_path?: string | null; workspace_created?: boolean; pending?: boolean;
     backup_available?: boolean; backup_reselect?: boolean } | null;
 };
-export async function fetchStorageLifecycle(signal?: AbortSignal): Promise<StorageLifecycle> {
-  const observation = beginNotificationObservation();
-  const lifecycle = await requestParsedJson('/astrophoto/v1/storage/lifecycle', 'GET', parseLifecycle, { signal });
-  observeNotificationGeneration(lifecycle.notification_generation, lifecycle.notification_alias, observation);
-  return lifecycle;
+export function fetchStorageLifecycle(signal?: AbortSignal): Promise<StorageLifecycle> {
+  return requestParsedJson('/astrophoto/v1/storage/lifecycle', 'GET', parseLifecycle, { signal });
 }
 
 function parseLifecycle(value: unknown): StorageLifecycle {
@@ -75,9 +65,9 @@ export async function openPanelStorage(signal?: AbortSignal): Promise<void> {
 export async function recoverDatabase(sourcePath: string, signal?: AbortSignal): Promise<void> {
   await requestJson('/astrophoto/v1/storage/recovery/database', 'POST', { source_path: sourcePath }, signal);
 }
-export async function resetStorage(backupDirectory?: string, backupId?: string): Promise<void> {
+export async function resetStorage(): Promise<void> {
   await requestJson('/astrophoto/v1/storage/reset', 'POST',
-    { backup_directory: backupDirectory, backup_id: backupId }, undefined, null);
+    {}, undefined, null);
 }
 export async function acknowledgeNotices(ids: string[], signal?: AbortSignal): Promise<void> {
   await requestJson('/astrophoto/v1/storage/notices/acknowledge', 'POST', { notice_ids: ids }, signal);

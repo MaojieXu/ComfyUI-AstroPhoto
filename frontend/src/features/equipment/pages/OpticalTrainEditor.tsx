@@ -2,7 +2,6 @@ import { defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { createTrain, fetchSelectable, fetchTrain, saveTrainDraft, type Device, type Draft, type Kind } from '../api';
-import { ApiError } from '../../../api/client';
 import { useResource } from '../../../shared/useResource';
 import { ComfySingleSelect } from '../../../shared/ComfySingleSelect';
 import { ComfyMultiSelect } from '../../../shared/ComfyMultiSelect';
@@ -31,7 +30,7 @@ export const OpticalTrainEditor = defineComponent((props: {
     const pending = action.pending.value;
     const error = action.error.value;
     const selected = [data.camera_id, data.primary_optics_id, data.accessory_id, ...data.filter_ids, ...data.other_ids];
-    const invalid = selected.filter(id => id && !devices.some(device => device.id === id && !device.archived_at_utc));
+    const invalid = selected.filter(id => id && !devices.some(device => device.id === id));
     async function save(signal: AbortSignal) {
       const id = edit.id;
       if (id) {
@@ -43,7 +42,7 @@ export const OpticalTrainEditor = defineComponent((props: {
       }
     }
 
-    const available = (kind: Kind) => devices.filter(device => device.equipment_type === kind && !device.archived_at_utc);
+    const available = (kind: Kind) => devices.filter(device => device.equipment_type === kind);
     const name = (id: string) => devices.find(device => device.id === id)?.name ?? id;
     const flag = (id: string) => invalid.includes(id) ? ' · ' + t('equipment.invalidDevice') : '';
     const quickAdd = (kind: Kind) => {
@@ -114,9 +113,7 @@ export const OpticalTrainEditor = defineComponent((props: {
       </>} />
       {choices.resource.value.state === 'ready' && invalid.length > 0 && <small>{t('equipment.invalidDevice')}</small>}
       <EquipmentError error={error} retry={error?.status === 409 && edit.id ? () => void action.run(async signal => {
-        const current = await fetchTrain(edit.id!, signal);
-        if (current.status === 'archived') throw new ApiError('TRAIN_ARCHIVED');
-        if (current.status === 'deleted') throw new ApiError('TRAIN_NOT_FOUND');
+        await fetchTrain(edit.id!, signal);
         if (!signal.aborted && await confirmAction(t('equipment.reload'), t('equipment.rebaseTrainConfirm')) && !signal.aborted) {
           change({ ...edit });
         }

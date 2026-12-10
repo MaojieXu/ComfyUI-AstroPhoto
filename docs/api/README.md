@@ -15,11 +15,11 @@
 
 | 口径 | 数量 | 说明 |
 | --- | --- | --- |
-| 宿主注册的 HTTP 路由 | 143 | 包含 Siril 的 15 条。未挂载 Bundle 时为 128 条。 |
-| 其中 AstroPhoto 公共路由 | 128 | 11 组：storage 21、catalog 28、equipment 26、library 21、canvas 7、assets 6、direct-import 5、workflow_preview 7、workflow 3、mcp 2、status 2 |
-| MCP 注册工具 | 75 | 71 个分类工具加 4 个入口工具 |
-| MCP 分类工具 | 71 | 7 个分类，`inventory.json` 与分类页只收这一类 |
-| MCP 入口工具 | 4 | `connect`、`list_tool_categories`、`list_category_tools`、`call_tool`，见 [MCP 契约](mcp/contracts.md) |
+| 宿主注册的 HTTP 路由 | 135 | 包含 Siril 的 15 条。 |
+| 其中 AstroPhoto 公共路由 | 120 | assets 6、canvas 7、catalog 28、diagnostics 5、direct-import 5、equipment 20、library 17、mcp 2、status 1、storage 21、workflow 3、workflow_preview 5 |
+| MCP 注册工具 | 69 | 65 个分类工具加 4 个入口工具 |
+| MCP 分类工具 | 65 | 7 个分类，`inventory.json` 与分类页只收这一类 |
+| MCP 入口工具 | 4 | `usage_guide`、`list_tool_categories`、`list_category_tools`、`call_tool`，见 [MCP 契约](mcp/contracts.md) |
 
 `http` 分组按功能列出方法、路径、成功状态和处理器；素材与设备条目的 `schemas` 用 JSON Pointer 指向同一文件的 `http_schemas`。模型按验证或序列化用途及模块限定名索引，嵌套定义共用 `$defs`。
 
@@ -45,7 +45,7 @@ uv run pytest tests/packaging/test_api_inventory.py -q
 
 通用处理器限量读取 JSON 正文，默认上限 65536 字节；宿主路径导入及预检上限 512 KiB，浏览器直传预检上限 16 MiB，上传流发送原始字节。JSON 结果含 `request_id`，204 返回 `X-Request-ID`。错误响应为 `{"error": {...}, "request_id": ...}`：`error.code` 是稳定错误码，`error.message` 是短英文诊断（取自 `str(exc)`，未提供时等于错误码），`error.details` 只在领域给出结构化细节时出现。
 
-宿主记录失败时，错误信封另附可选的 `error.event_id`（诊断写入链路已接收）、`error.stage` 与 `error.reason_code`，用同一编号串联宿主、MCP 和浏览器。诊断库不可用时仍返回阶段和原因，关联编号按实际取得情况或缺项说明。原生错误响应同样带 `X-Request-ID`。 [首版诊断](http/contracts.md#诊断)
+错误信封可附 `error.stage` 与 `error.reason_code`。使用 `request_id` 在会话日志中查找同一次请求，原生错误响应通过 `X-Request-ID` 提供请求编号。 [诊断契约](http/contracts.md#诊断)
 
 输入解析和领域服务以明确的业务错误报告可预期的拒绝。通用处理器不根据 `ValueError`、`TypeError` 或 `KeyError` 推断请求有误：未预期异常返回 `500 INTERNAL_STORAGE_ERROR`，服务端日志记录请求 ID 和诊断，响应不含内部细节。SQLite 返回 busy 或 locked 时报告 `STORAGE_BUSY`，其他数据库错误报告 `DATABASE_INVALID`。已退役路径返回 404。共用业务错误包括 403 信任边界、404 不存在、409 冲突、422 字段/业务校验、423 存储占用、503 未就绪和 507 容量不足。
 

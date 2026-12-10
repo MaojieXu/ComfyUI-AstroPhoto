@@ -4,24 +4,24 @@ import type { FrontendBundle } from './bundles/types';
 import { registerSidebar } from './host/sidebar';
 import { registerNodeErrors } from './features/nodes/errors/register';
 import { restoreDomWidgetMounts } from './host/domWidgetMounts';
-import { getPreviewSettings } from '@/node_components/preview/settings';
 import { loadStylesheet } from './styles/load';
 import { invalidateCanvasDrop } from './host/dragDrop';
 import { startCanvasBridge } from './host/canvasBridge';
 import { startWorkflowCache, workflowCache } from './host/workflowCache';
 import { configureResultScope } from './host/nodeResultScope';
-import { initializeNotificationReporting } from './api/notificationReporting';
+import { requestJson } from './api/client';
 
 export function initializeFrontend(host: ComfyApp, bundles: readonly FrontendBundle[]) {
   loadStylesheet(new URL(/* @vite-ignore */ './assets/main.css', import.meta.url));
   host.registerExtension({
     name: 'AstroPhoto.Sidebar',
     setup() {
-      void initializeNotificationReporting();
       startWorkflowCache(host);
       registerSidebar(host, bundles);
       startCanvasBridge(host, bundles);
-      void getPreviewSettings().catch(() => { /* Keep layout defaults until settings are available. */ });
+      void requestJson('/astrophoto/v1/diagnostics/frontend-started', 'POST', {}).catch(error => {
+        console.warn('AstroPhoto initialized, but its startup event could not be recorded', error);
+      });
     },
     nodeCreated(node) { configureResultScope(node); },
     beforeConfigureGraph() { invalidateCanvasDrop(); },

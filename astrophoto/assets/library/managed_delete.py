@@ -11,6 +11,7 @@ from ...core.errors import FailureEvidence, StorageError
 from ...database.catalog_models import SubframeCollection
 from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path, safe_join_workspace
+from ...system import runlog
 from ...storage.workspace_state import FILE_UNAVAILABLE, UNAVAILABLE_OR_MISSING, coded
 from ..catalog import queries as catalog_queries
 from ..catalog import rules as catalog_rules
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def named_target(session, selector):
-    from .batch import resolve_in_session
+    from .resolution import resolve_in_session
 
     found = resolve_in_session(session, selector.name, file_name=selector.file_name, file_path=selector.file_path)
     kind, ident = found["kind"], found["resource"]["id"]
@@ -54,7 +55,7 @@ def deletion_receipt(ident, impact, files):
 
 def remove_collection(runtime, ident, body, *, selector=None):
     failure = None
-    with deletion_session(runtime) as (session, files):
+    with deletion_session(runtime, collection_id=ident) as (session, files):
         if selector is not None and named_target(session, selector) != ("subframe_collection", ident, None):
             raise StorageError("REVISION_CONFLICT",
                                diagnostic=FailureEvidence("resolve_deletion_target", "revision_mismatch"))
@@ -78,12 +79,28 @@ def remove_collection(runtime, ident, body, *, selector=None):
             library_writes.remove_assets(session, completed)
             catalog_writes.touch_collection(session, row)
     if failure is not None:
+        evidence = failure.diagnostic or FailureEvidence("delete_managed_file", "write_failed")
+        runlog.record("asset.change", "finished", outcome="partial" if completed else "failed",
+                      error_code=failure.code, stage=evidence.stage, reason_code=evidence.reason_code,
+                      failure_role="primary", source="host.storage", attrs={
+                          "action": "delete_collection", "entity_type": "subframe_collection", "entity_id": ident,
+                          "total_count": len(impact["asset_ids"]), "deleted_count": len(completed),
+                          "remaining_count": len(impact["asset_ids"]) - len(completed),
+                          "failed_asset_id": key, "cleanup_pending": files.cleanup_pending,
+                      })
         raise StorageError(failure.code, str(failure), details={
             **(failure.details or {}), "removed_asset_ids": completed,
             "remaining_asset_ids": impact["asset_ids"][len(completed):],
             "cleanup_pending": files.cleanup_pending,
         }, diagnostic=failure.diagnostic or FailureEvidence("delete_managed_file", "write_failed"))
-    return deletion_receipt(row.id, impact, files)
+    receipt = deletion_receipt(row.id, impact, files)
+    runlog.record("asset.change", "finished", outcome="succeeded", stage="delete_collection",
+                  source="host.storage", attrs={
+                      "action": "delete_collection", "entity_type": "subframe_collection", "entity_id": ident,
+                      "total_count": len(receipt["removed_asset_ids"]), "deleted_count": len(receipt["removed_asset_ids"]),
+                      "remaining_count": 0, "cleanup_pending": receipt["cleanup_pending"],
+                  })
+    return receipt
 
 
 def remove_file(runtime, kind, ident, member_id, body, *, selector=None):
@@ -108,11 +125,18 @@ def remove_file(runtime, kind, ident, member_id, body, *, selector=None):
             catalog_writes.touch_collection(session, record)
         library_queries.asset(session, deleted_id)
         library_writes.remove_assets(session, [deleted_id])
-    return deletion_receipt(deleted_id, impact, files)
+    receipt = deletion_receipt(deleted_id, impact, files)
+    runlog.record("asset.change", "finished", outcome="succeeded", stage="delete_managed_file",
+                  source="host.storage", attrs={
+                      "action": "delete", "entity_type": "subframe" if member_id else kind, "entity_id": deleted_id,
+                      "total_count": 1, "deleted_count": 1, "remaining_count": 0,
+                      "cleanup_pending": receipt["cleanup_pending"],
+                  })
+    return receipt
 
 
 @contextmanager
-def deletion_session(runtime):
+def deletion_session(runtime, *, collection_id=None):
     with ExitStack() as leases:
         files = ManagedDeletion(runtime, leases)
         try:
@@ -121,12 +145,16 @@ def deletion_session(runtime):
         except StorageError as exc:
             if not files.removed:
                 raise
+            if collection_id is not None:
+                _record_unconfirmed_collection(collection_id, files, exc.code)
             raise StorageError(exc.code, str(exc), details={
                 **(exc.details or {}), "deleted_files": list(files.removed), "catalog_state": "unconfirmed",
             }, diagnostic=exc.diagnostic or FailureEvidence("commit_deletion", "write_failed")) from exc
         except SQLAlchemyError as exc:
             if not files.removed:
                 raise
+            if collection_id is not None:
+                _record_unconfirmed_collection(collection_id, files, "RECOVERY_REQUIRED")
             logger.exception("Catalog transaction failed after removing managed files")
             raise StorageError("RECOVERY_REQUIRED", "Files were deleted before catalog changes could be confirmed", details={
                 "deleted_files": list(files.removed), "catalog_state": "unconfirmed",
@@ -134,11 +162,22 @@ def deletion_session(runtime):
         except Exception as exc:
             if not files.removed:
                 raise
+            if collection_id is not None:
+                _record_unconfirmed_collection(collection_id, files, "INTERNAL_STORAGE_ERROR")
             logger.exception("Catalog deletion failed after removing managed files")
             raise StorageError("INTERNAL_STORAGE_ERROR", details={
                 "deleted_files": list(files.removed), "catalog_state": "unconfirmed",
             }, diagnostic=FailureEvidence("commit_deletion", "write_failed")) from exc
         files.finish()
+
+
+def _record_unconfirmed_collection(collection_id, files, code):
+    runlog.record("asset.change", "finished", outcome="unconfirmed", stage="commit_deletion",
+                  error_code=code, reason_code="write_failed", failure_role="primary",
+                  source="host.storage", attrs={
+                      "action": "delete_collection", "entity_type": "subframe_collection", "entity_id": collection_id,
+                      "removed_file_count": len(files.removed),
+                  })
 
 
 class ManagedDeletion:

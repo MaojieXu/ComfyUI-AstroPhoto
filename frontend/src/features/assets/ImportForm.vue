@@ -94,7 +94,7 @@ const { resource: trains } = useResource(async signal => {
   let after: string | null = null;
   do {
     const page = await fetchOpticalTrains({ after: after ?? undefined }, signal);
-    rows.push(...page.items.filter(item => item.status !== 'archived' && item.status !== 'deleted'));
+    rows.push(...page.items);
     after = page.next;
   } while (after);
   return rows;
@@ -104,7 +104,7 @@ const { resource: cameras } = useResource(async signal => {
   let after: string | null = null;
   do {
     const page = await fetchEquipmentList({ type: 'camera', after: after ?? undefined }, signal);
-    rows.push(...page.items.filter(item => !item.archived_at_utc));
+    rows.push(...page.items);
     after = page.next;
   } while (after);
   return rows;

@@ -1,6 +1,6 @@
 """Optical train inputs, member projections and list responses."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import AfterValidator, Field, MISSING
 from pydantic_core import PydanticCustomError
@@ -23,7 +23,7 @@ MemberNames = Annotated[list[Name], Field(max_length=50)]
 
 
 class TrainQuery(ListQuery):
-    status: Literal["draft", "published", "archived"] | None = None
+    pass
 
 
 class MemberNamesInput(InputModel):
@@ -71,12 +71,9 @@ class TrainRecord(OutputModel):
     accessory_id: CanonicalId | None
     filter_ids: list[CanonicalId]
     other_ids: list[CanonicalId]
-    archived_at_utc: str | None
     row_version: int
     created_at_utc: str
     updated_at_utc: str
-    deleted_at_utc: str | None
-    status: Literal["draft", "published", "archived", "deleted"]
     summary: TrainSummary
 
 

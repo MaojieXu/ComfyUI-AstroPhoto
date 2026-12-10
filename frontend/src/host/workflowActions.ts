@@ -110,7 +110,7 @@ export async function workflowAction(host: ComfyApp, request: Record<string, unk
     if (!response || response.status >= 500) {
       const error = response && await httpError(response);
       return { state: 'unconfirmed' as const, error: 'WORKFLOW_RESULT_UNCONFIRMED', path,
-        intended_file_revision: file_revision, request_id: error?.requestId, event_id: error?.eventId,
+        intended_file_revision: file_revision, request_id: error?.requestId,
         stage: error?.stage, reason_code: error?.reasonCode };
     }
     if (!response.ok) {

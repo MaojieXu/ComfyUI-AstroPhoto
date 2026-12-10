@@ -6,9 +6,11 @@ import json
 from pydantic import MISSING
 
 from ...core.errors import FailureEvidence, StorageError
+from ...system import runlog
 from ..catalog.queries import view as catalog_view
 from ...database.catalog_models import AssetName, CATALOG_MODELS
 from ...core.clock import utc_now
+from .. import change_log
 from ..catalog.rules import data, name_key, revision
 from ..pagination import filtered_page, page
 from . import queries, tree, writes
@@ -98,9 +100,13 @@ def save_project(runtime, body: CreateProject | UpdateProject, project_id=None):
         if existing is not None and existing is not row:
             raise StorageError("REVISION_CONFLICT", details={"name": name},
                                diagnostic=FailureEvidence("save_project", "duplicate_resource"))
+        before = data(row) if row is not None else None
         notes = body.notes if row is None or "notes" in body.model_fields_set else row.notes
         row = writes.save_project(session, row, name, normalized, notes, utc_now())
-        return data(row, ("name_key",))
+        result = data(row, ("name_key",))
+        change_log.stage(session, "project.change", "save_project", action="update" if project_id else "create",
+                         entity_type="project", entity_id=row.id, project_id=row.id, before=before, after=result)
+        return result
 
 
 def _store_node(session, rows, project_id, *, row, parent_id, kind, resource_id, name):
@@ -142,9 +148,22 @@ def save_node(runtime, project_id, body: CreateNode | UpdateNode, node_id=None):
         else:
             parent_id = body.parent_id if node is None or "parent_id" in body.model_fields_set else node.parent_id
         name = body.name if body.name is not MISSING else tree.node_name(node.name if node else resource.name)
+        before = data(node) if node is not None else None
         saved = _store_node(session, rows, project_id, row=node, parent_id=parent_id,
                             kind=kind, resource_id=resource_id, name=name)
-        return queries.describe(session, saved)
+        result = queries.describe(session, saved)
+        if node_id is None and kind != "folder":
+            change_log.queue(session, "project.change", "add_project_references", outcome="succeeded", attrs={
+                "action": "add_reference", "entity_type": "reference", "entity_id": saved.id,
+                "project_id": project_id, "parent_id": parent_id, "resource_id": resource_id,
+                "total_count": 1, "succeeded_count": 1, "failed_count": 0,
+            })
+        else:
+            change_log.stage(session, "project.change", "save_project_node",
+                             action="update" if node_id else "create",
+                             entity_type="folder" if kind == "folder" else "reference",
+                             entity_id=saved.id, project_id=project_id, before=before, after=data(saved))
+        return result
 
 
 def add_folders(runtime, project_id, body: CreateFolders):
@@ -165,13 +184,23 @@ def add_folders(runtime, project_id, body: CreateFolders):
                     row = writes.save_node(session, None, project_id, parent, "folder", None, name, key[1])
                     index[key] = row
                     created.append(queries.describe(session, row))
+                    change_log.stage(session, "project.change", "add_project_folders", action="create",
+                                     entity_type="folder", entity_id=row.id, project_id=project_id,
+                                     after={"name": row.name, "parent_id": parent})
                 parent = row.id
         return {"items": created}
 
 
 def add_references(runtime, project_id, body: AddReferences):
     with runtime.db.session(transaction="write") as session:
-        return add_references_in_session(session, project_id, body)
+        result = add_references_in_session(session, project_id, body)
+        items = result["items"]
+        change_log.queue(session, "project.change", "add_project_references", outcome="succeeded", attrs={
+            "action": "add_reference", "entity_type": "reference", "project_id": project_id,
+            "parent_id": items[0]["parent_id"] if items else None,
+            "total_count": len(items), "succeeded_count": len(items), "failed_count": 0,
+        })
+        return result
 
 
 def add_references_in_session(session, project_id, body: AddReferences):
@@ -181,27 +210,38 @@ def add_references_in_session(session, project_id, body: AddReferences):
     parent = tree.by_path(rows, body.parent_path)
     parent_id = parent.id if parent else None
     added = []
-    for ref in body.assets:
-        resource_id = ref.resource_id
-        kind = ref.kind
-        if ref.resource_name is not None:
-            entry = session.get(AssetName, name_key(ref.resource_name))
-            if entry is None:
-                raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name},
-                                   diagnostic=FailureEvidence("bind_project_assets", "lookup_missing"))
-            resource_id = entry.resource_id
-            if kind is None:
-                kind = next((key for key in ("subframe_collection", "video", "image_result")
-                             if session.get(CATALOG_MODELS[key], resource_id) is not None), None)
-                if kind is None:
+    for index, ref in enumerate(body.assets, 1):
+        try:
+            resource_id = ref.resource_id
+            kind = ref.kind
+            if ref.resource_name is not None:
+                entry = session.get(AssetName, name_key(ref.resource_name))
+                if entry is None:
                     raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name},
                                        diagnostic=FailureEvidence("bind_project_assets", "lookup_missing"))
-        target = queries.resource(session, kind, resource_id)
-        name = ref.name if ref.name is not MISSING else tree.node_name(target.name)
-        row = _store_node(session, rows, project_id, row=None, parent_id=parent_id,
-                          kind=kind, resource_id=resource_id, name=name)
-        rows.append(row)
-        added.append(queries.describe(session, row))
+                resource_id = entry.resource_id
+                if kind is None:
+                    kind = next((key for key in ("subframe_collection", "video", "image_result")
+                                 if session.get(CATALOG_MODELS[key], resource_id) is not None), None)
+                    if kind is None:
+                        raise StorageError("LIBRARY_RECORD_NOT_FOUND", details={"name": ref.resource_name},
+                                           diagnostic=FailureEvidence("bind_project_assets", "lookup_missing"))
+            target = queries.resource(session, kind, resource_id)
+            name = ref.name if ref.name is not MISSING else tree.node_name(target.name)
+            row = _store_node(session, rows, project_id, row=None, parent_id=parent_id,
+                              kind=kind, resource_id=resource_id, name=name)
+            rows.append(row)
+            added.append(queries.describe(session, row))
+        except StorageError as exc:
+            evidence = exc.diagnostic or FailureEvidence("add_project_references", "project_association_rejected")
+            runlog.record("project.change", "finished", outcome="failed", stage=evidence.stage,
+                          error_code=exc.code, reason_code=evidence.reason_code, failure_role="primary",
+                          source="host.storage", attrs={
+                              "action": "add_reference", "entity_type": "reference", "project_id": project_id,
+                              "parent_id": parent_id, "resource_id": resource_id, "item_index": index,
+                              "total_count": len(body.assets), "succeeded_count": 0, "failed_count": 1,
+                          })
+            raise
     return {"items": added}
 
 
@@ -220,5 +260,16 @@ def remove(runtime, project_id, node_id=None, expected_impact=None):
         if expected_impact is not None and expected_impact != counts["impact_token"]:
             raise StorageError("REVISION_CONFLICT",
                                diagnostic=FailureEvidence("delete_tree_node", "revision_mismatch"))
+        if node_id is not None and row.kind != "folder":
+            change_log.queue(session, "project.change", "remove_project_references", outcome="succeeded", attrs={
+                "action": "remove_reference", "entity_type": "reference", "entity_id": row.id,
+                "project_id": project_id, "parent_id": row.parent_id, "resource_id": row.resource_id,
+                "total_count": 1, "succeeded_count": 1, "failed_count": 0,
+            })
+        else:
+            change_log.stage(session, "project.change", "delete_project_target", action="delete",
+                             entity_type="project" if node_id is None else "folder",
+                             entity_id=row.id, project_id=project_id,
+                             before={"name": row.name}, total_count=counts["affected_references"])
         writes.remove(session, row, descendants)
         return {"id": row.id, "deleted": True, **counts}

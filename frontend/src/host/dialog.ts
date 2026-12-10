@@ -1,7 +1,9 @@
 import { app } from './comfy';
 import { notifyHost } from './notify';
-import { reportComponentErrors } from '../api/failureReporting';
-import { createApp, defineComponent, h, type VNodeChild } from 'vue';
+import { reportComponentErrors, reportFrontendError } from '../api/failureReporting';
+import { displayError } from '../api/client';
+import { downloadSessionLog } from '../api/diagnostics';
+import { createApp, defineComponent, h, ref, type VNodeChild } from 'vue';
 import { buttonVariants } from '@comfyorg/design-system/button.variants';
 
 type DetailAction = { label: string; run: () => void };
@@ -9,11 +11,15 @@ type DetailCopy = { label: string; copied: string; failed: string };
 
 /** Copy one dialog's business facts and ids; the clipboard is an independent path. */
 async function copyDetails(title: string, lines: string[], labels: DetailCopy) {
+  const clipboard = navigator.clipboard;
   try {
-    if (!navigator.clipboard) throw new Error('Clipboard unavailable');
-    await navigator.clipboard.writeText([title, ...lines].join('\n'));
+    if (!clipboard) throw new Error('Clipboard unavailable');
+    await clipboard.writeText([title, ...lines].join('\n'));
     notifyHost('success', labels.copied, { duration: 4000 });
   } catch {
+    reportFrontendError('clipboard_error', 'diagnostics', {
+      failureDetail: clipboard ? 'clipboard_rejected' : 'clipboard_unavailable',
+    });
     notifyHost('error', labels.failed, { duration: Infinity });
   }
 }
@@ -43,19 +49,39 @@ export function showDetails(title: string, lines: string[], action?: DetailActio
                             additional?: DetailAction, copy?: DetailCopy) {
   const actions = [action, alternate, additional].filter((entry): entry is DetailAction => entry !== undefined);
   if (copy) actions.push({ label: copy.label, run: () => { void copyDetails(title, lines, copy); } });
-  const dialog = app.extensionManager.dialog.showExtensionDialog({
-    key: 'extension-astrophoto.diagnostics.' + crypto.randomUUID(),
-    title,
-    component: defineComponent(() => () => h('div', [
+  const downloading = ref(false);
+  const logError = ref('');
+  const configuredLocale = app.extensionManager.setting.get('Comfy.Locale');
+  const chinese = (typeof configuredLocale === 'string' ? configuredLocale : navigator.language).startsWith('zh');
+  const downloadLabel = chinese ? '下载日志' : 'Download log';
+  const downloadFailed = chinese ? '下载本次运行日志失败' : 'Could not download the current session log';
+  async function downloadLog() {
+    if (downloading.value) return;
+    downloading.value = true;
+    logError.value = '';
+    try {
+      await downloadSessionLog();
+    } catch (error) {
+      const failure = displayError(error);
+      logError.value = `${downloadFailed} (${failure.reasonCode ?? failure.code})`;
+    } finally {
+      downloading.value = false;
+    }
+  }
+  return showReactiveDialog(title, () => h('div', [
       h('ul', { style: { overflowWrap: 'anywhere' } }, lines.map((line, index) => h('li', { key: index }, line))),
+      logError.value && h('p', { role: 'alert' }, logError.value),
       // ComfyUI renders this component with its own Vue runtime. Use HTML
       // controls here so the actions do not depend on extension Vue slots.
-      actions.length > 0 && h('div', { class: 'mt-4 flex flex-wrap gap-2' }, actions.map(entry =>
+      h('div', { class: 'mt-4 flex flex-wrap gap-2' }, [
         h('button', { type: 'button', class: buttonVariants({ variant: 'secondary', size: 'md' }),
-          onClick: entry.run, key: entry.label }, entry.label))),
-    ])),
-  });
-  return dialog?.closeDialog;
+          disabled: downloading.value, onClick: downloadLog }, downloadLabel),
+        ...actions.map(entry => h('button', {
+          type: 'button', class: buttonVariants({ variant: 'secondary', size: 'md' }),
+          onClick: entry.run, key: entry.label,
+        }, entry.label)),
+      ]),
+    ]), () => {});
 }
 
 /** Host confirmation dialog; focus returns to the trigger after the dialog closes. */

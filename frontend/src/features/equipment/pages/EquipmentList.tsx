@@ -37,7 +37,7 @@ export const EquipmentList = defineComponent((props: {
   const load = computed<ListRequest>(() => {
     const { mode, filter, q } = requestParameters.value;
     return (signal, after = '') => {
-      const options = { q, after, archived: filter === 'archived' ? 'true' : 'false' };
+      const options = { q, after };
       return mode === 'devices'
         ? fetchEquipmentList({ ...options, type: kinds.includes(filter as Kind) ? filter : undefined }, signal)
         : fetchOpticalTrains(options, signal);
@@ -47,7 +47,7 @@ export const EquipmentList = defineComponent((props: {
 
   return () => {
     const { search, setSearch, mode, open, add } = props;
-    const filters = ['', ...kinds, 'archived'];
+    const filters = ['', ...kinds];
     const result = resource.value;
     return <>
       <div class="ap-search-toolbar ap-equipment-search">
@@ -56,16 +56,12 @@ export const EquipmentList = defineComponent((props: {
             value={search.q} onValueChange={q => setSearch({ ...search, q })} onSearch={handleSearch} />
           {mode === 'devices' ? <SearchOptions icon="filter" label={t('equipment.filterList')} options={filters.map(filter => ({
             id: filter || 'active',
-            label: filter === 'published' ? t('equipment.configured') : t(filter ? 'equipment.values.' + filter : 'equipment.active'),
+            label: t(filter ? 'equipment.values.' + filter : 'equipment.active'),
             checked: search.filter === filter, select: () => setSearch({ ...search, filter }),
-          }))} /> : <SearchOptions icon="more" label={t('equipment.trainListOptions')} closeOnSelect options={[
-            { id: 'archive-toggle', label: t(search.filter === 'archived' ? 'equipment.showActiveTrains' : 'equipment.showArchivedTrains'), checked: false,
-              select: () => setSearch({ ...search, filter: search.filter === 'archived' ? '' : 'archived' }) },
-          ]} />}
+          }))} /> : null}
         </div>
         <Button class="ap-equipment-add" variant="primary" size="md" {...{ type: 'button', onClick: add }}>{t('equipment.' + (mode === 'devices' ? 'addDevice' : 'addTrain'))}</Button>
       </div>
-      {mode === 'trains' && search.filter === 'archived' && <small>{t('equipment.archivedTrains')}</small>}
       <ResourceContent resource={result} loadingLabel={t('states.loading')} retry={() => { more.value = undefined; refresh(); }} renderError={renderEquipmentError} renderContent={data => {
         const request = load.value;
         const extra = more.value?.request === request ? more.value : undefined;
@@ -97,8 +93,7 @@ const DeviceSummary = defineComponent((props: { device: Device }) => {
   const { t } = useI18n();
   return () => {
     const { device } = props;
-    return <small>{[t('equipment.values.' + device.equipment_type), device.product_name,
-      device.archived_at_utc && t('equipment.values.archived')].filter(Boolean).join(' · ')}</small>;
+    return <small>{[t('equipment.values.' + device.equipment_type), device.product_name].filter(Boolean).join(' · ')}</small>;
   };
 }, { props: ['device'] });
 
@@ -108,7 +103,6 @@ const TrainSummary = defineComponent((props: { train: Train }) => {
     const { train } = props;
     const { camera, primary_optics, accessories, filters, others } = train.summary;
     return <>
-      {train.status === 'draft' && <small>{[!train.camera_id && t('equipment.missingCamera'), !train.primary_optics_id && t('equipment.missingOptics')].filter(Boolean).join(' · ')}</small>}
       <small>{[camera, primary_optics, ...accessories].filter(Boolean).join(' + ')}</small>
       {filters.length > 0 && <small>{t('equipment.fields.filter_ids')} · {filters.join(', ')}</small>}
       {others.length > 0 && <small>{t('equipment.fields.other_ids')} · {others.join(', ')}</small>}

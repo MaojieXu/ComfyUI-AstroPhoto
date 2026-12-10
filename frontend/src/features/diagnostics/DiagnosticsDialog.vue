@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import { ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import Dialog from '@comfyorg/design-system/dialog/Dialog';
@@ -10,8 +10,7 @@ import DialogOverlay from '@comfyorg/design-system/dialog/DialogOverlay';
 import DialogPortal from '@comfyorg/design-system/dialog/DialogPortal';
 import DialogTitle from '@comfyorg/design-system/dialog/DialogTitle';
 import {
-  fetchDiagnostics, getDiagnostics, saveArchive,
-  type DiagnosticDetail, type DiagnosticSelector,
+  downloadSessionLog, type DiagnosticSelector,
 } from '../../api/diagnostics';
 import { displayError } from '../../api/client';
 import { errorText } from '../../i18n/errorText';
@@ -23,61 +22,26 @@ const props = withDefaults(defineProps<{
   title?: string;
 }>(), { selector: null, title: '' });
 const emit = defineEmits<{ 'update:open': [value: boolean] }>();
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const id = useId();
-const detail = ref<DiagnosticDetail | null>(null);
 const busy = ref(false);
 const problem = ref<ReturnType<typeof displayError> | null>(null);
-const queryProblem = ref<string>('');
 const downloaded = ref(false);
-let controller: AbortController | null = null;
-
-const selectorText = computed(() => props.selector ? `${props.selector.kind}: ${props.selector.id}` : '');
-const statusText = computed(() => {
-  const status = detail.value?.status;
-  return status ? t(`diagnostics.status.${status}`) : '';
-});
-const eventLines = computed(() => (detail.value?.events ?? []).slice(0, 8).map(event => ({
-  id: event.event_id,
-  when: new Date(event.occurred_at_ms).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US'),
-  text: [event.event_name, event.stage, event.error_code, event.reason_code].filter(Boolean).join(' · '),
-})));
-const noteText = computed(() => (detail.value?.evidence_notes ?? []).map(note => note.code));
 
 function reset() {
   problem.value = null;
-  queryProblem.value = '';
   downloaded.value = false;
   busy.value = false;
-  detail.value = null;
-  controller?.abort();
-  controller = null;
 }
 function close() { emit('update:open', false); }
 
-async function load() {
-  if (!props.selector) return;
-  controller?.abort();
-  controller = new AbortController();
-  queryProblem.value = '';
-  try {
-    detail.value = await getDiagnostics(props.selector, controller.signal);
-  } catch (cause) {
-    if (controller.signal.aborted) return;
-    const failure = displayError(cause);
-    queryProblem.value = errorText(t, failure);
-  }
-}
-
 async function run() {
-  if (busy.value || !props.selector) return;
+  if (busy.value) return;
   busy.value = true;
   problem.value = null;
   downloaded.value = false;
   try {
-    const body: Record<string, unknown> = { selector: props.selector };
-    const archive = await fetchDiagnostics(body);
-    saveArchive(archive);
+    await downloadSessionLog();
     downloaded.value = true;
   } catch (cause) {
     problem.value = displayError(cause);
@@ -86,8 +50,7 @@ async function run() {
   }
 }
 
-watch(() => props.open, value => { if (value) { reset(); void load(); } }, { immediate: true });
-onBeforeUnmount(() => controller?.abort());
+watch(() => props.open, value => { if (value) reset(); });
 </script>
 
 <template>
@@ -103,22 +66,12 @@ onBeforeUnmount(() => controller?.abort());
           </DialogHeader>
           <div class="ap-diagnostics-body">
             <DialogDescription :id="id + '-description'">{{ t('diagnostics.description') }}</DialogDescription>
-            <p v-if="selectorText" class="ap-diagnostics-summary"><code>{{ selectorText }}</code></p>
-            <p v-if="queryProblem" class="ap-task-error" role="alert">{{ t('diagnostics.queryFailed') }} {{ queryProblem }}</p>
-            <p v-else-if="statusText" class="ap-diagnostics-summary" role="status">{{ statusText }}</p>
-            <p v-if="noteText.length" class="ap-diagnostics-warning">{{ t('diagnostics.evidence') }}: {{ noteText.join(', ') }}</p>
-            <ul v-if="eventLines.length" class="ap-diagnostics-events">
-              <li v-for="line in eventLines" :key="line.id">
-                <span class="ap-diagnostics-time">{{ line.when }}</span>
-                <span>{{ line.text }}</span>
-              </li>
-            </ul>
-            <p class="ap-diagnostics-warning">{{ t('diagnostics.rawWarning') }}</p>
+            <p v-if="selector?.kind === 'operation_id'">{{ t('diagnostics.taskId') }}: <code>{{ selector.id }}</code></p>
             <p v-if="problem" class="ap-task-error" role="alert">{{ errorText(t, problem) }}</p>
             <p v-if="downloaded" class="ap-diagnostics-ok" role="status">{{ t('diagnostics.downloaded') }}</p>
             <div class="ap-diagnostics-actions">
               <Button type="button" variant="textonly" size="md" @click="close">{{ t('diagnostics.cancel') }}</Button>
-              <Button type="button" variant="primary" size="md" :disabled="busy || !selector" @click="run">
+              <Button type="button" variant="primary" size="md" :disabled="busy" @click="run">
                 {{ t('diagnostics.export') }}
               </Button>
             </div>

@@ -76,7 +76,6 @@ def status_payload(runtime) -> dict:
         "runtime": {"node_registered": registered, "routes_registered": runtime.routes_registered},
         "data_home": snapshot["data_root"]["path"],
         "storage_instance_id": snapshot["storage_instance_id"],
-        **(runtime.runlog.notification_identity() if getattr(runtime, "runlog", None) is not None else {}),
         "storage": snapshot,
         "capabilities": active,
         "compatibility": compatibility_payload(runtime),

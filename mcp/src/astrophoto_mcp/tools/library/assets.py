@@ -81,24 +81,3 @@ def register_library_asset_tools(server: FastMCP, client):
                                          frame_type=frame_type, calibration_state=calibration_state,
                                          master_type=master_type, source_collection_name=source_collection_name,
                                          capture=capture, bias_calibration_state=bias_calibration_state)
-
-    @server.tool(annotations=WRITE)
-    async def library_batch_update(names: Annotated[list[Name], Field(min_length=1, max_length=100)],
-                                   notes: Notes | None | MISSING = UNSET,
-                                   equipment: EquipmentBinding | None | MISSING = UNSET,
-                                   frame_type: FrameType | MISSING = UNSET,
-                                   calibration_state: CalibrationState | MISSING = UNSET,
-                                   master_type: FrameType | MISSING = UNSET,
-                                   bias_calibration_state: CalibrationState | MISSING = UNSET,
-                                   capture: CaptureParameters | None = None) -> dict:
-        """Update supplied fields on each named asset, retaining all other values and reporting individual failures."""
-        return await assets.batch_update(client, names=names, notes=notes, equipment=equipment,
-                                         frame_type=frame_type, calibration_state=calibration_state,
-                                         master_type=master_type, bias_calibration_state=bias_calibration_state,
-                                         capture=capture)
-
-    @server.tool(annotations=WRITE)
-    async def library_apply_preset(names: Annotated[list[Name], Field(min_length=1, max_length=100)],
-                                   preset_id: str) -> dict:
-        """Apply a camera preset's known values to each compatible asset and report individual failures."""
-        return await assets.apply_preset(client, names=names, preset_id=preset_id)

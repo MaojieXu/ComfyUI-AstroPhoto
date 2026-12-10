@@ -23,10 +23,10 @@ export const SirilSummary = defineComponent(
     (props: SummaryProps) => {
         const { t } = useI18n();
         const { resource } = useResource(getSiril, true);
-        useIssueNotice(() => resource.value.state === 'error' ? { title: errorText(t, resource.value.error.code) } : undefined);
+        useIssueNotice(() => resource.value.state === 'error' ? { title: errorText(t, resource.value.error.code), logOnly: true } : undefined);
         const status = shallowRef<SoftwareStatus>();
         const error = ref<string>();
-        useIssueNotice(() => error.value ? { title: errorText(t, error.value) } : undefined);
+        useIssueNotice(() => error.value ? { title: errorText(t, error.value), logOnly: true } : undefined);
         let running: AbortController | undefined;
         const busy = ref(false);
         onUnmounted(() => running?.abort());
@@ -109,7 +109,7 @@ export const SirilSummary = defineComponent(
 export const SirilSettings = defineComponent(() => {
     const { t, locale } = useI18n();
     const { resource, refresh } = useResource(getSiril, true);
-    useIssueNotice(() => resource.value.state === 'error' ? { title: errorText(t, resource.value.error.code) } : undefined);
+    useIssueNotice(() => resource.value.state === 'error' ? { title: errorText(t, resource.value.error.code), logOnly: true } : undefined);
     const saved = shallowRef<SoftwareStatus>();
     const editing = ref(false);
     const manual = ref(false);
@@ -122,7 +122,7 @@ export const SirilSettings = defineComponent(() => {
     let running: AbortController | undefined;
     onUnmounted(() => running?.abort());
     const stateText = (state: string) => state === 'ready' ? t('siril.states.ready') : errorText(t, state);
-    useIssueNotice(() => error.value ? { title: stateText(error.value.code), details: error.value.detected ? [t('siril.version') + ' ' + error.value.detected] : undefined } : undefined);
+    useIssueNotice(() => error.value ? { title: stateText(error.value.code), details: error.value.detected ? [t('siril.version') + ' ' + error.value.detected] : undefined, logOnly: true } : undefined);
     useIssueNotice(() => pickerMessage.value ? { kind: 'warning', title: pickerMessage.value } : undefined);
     async function perform(kind: 'detect' | 'save' | 'picker' | 'clear', action: (signal: AbortSignal) => Promise<void>) {
         if (busy.value) return;

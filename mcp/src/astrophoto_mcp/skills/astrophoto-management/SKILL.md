@@ -1,6 +1,6 @@
 ---
 name: astrophoto-management
-description: Manage the local AstroPhoto library, equipment and optical trains, and project folders and asset references. Use for importing, finding, organizing, updating, archiving, or removing AstroPhoto records and for managing calibration links.
+description: Manage the local AstroPhoto library, equipment and optical trains, and project folders and asset references. Use for importing, finding, organizing, updating, or removing AstroPhoto records and for managing calibration links.
 ---
 
 # AstroPhoto management
@@ -20,9 +20,9 @@ Resolve records using the names returned by search tools. Use the exact returned
 
 ## Equipment and optical trains
 
-- Use `equipment_list` and `equipment_get` to find devices, and `optical_train_list` and `optical_train_get` for groups. Check the archived list when resolving a request to restore a record.
+- Use `equipment_list` and `equipment_get` to find devices, and `optical_train_list` and `optical_train_get` for groups.
 - Use `equipment_create` or `equipment_update` for device records. Use `optical_train_create` or `optical_train_update` with exact existing equipment names. Match members to their device types. For group updates, null clears a single member and an empty list clears a list of members.
-- Use `equipment_set_archived` or `optical_train_set_archived` for archive or restore requests. Use `equipment_delete` or `optical_train_delete` for explicit deletion requests. Device deletion detaches live references while preserving historical snapshots. Deleted groups disappear from new binding choices; existing assets retain historical equipment information.
+- Use `equipment_delete` or `optical_train_delete` for explicit deletion requests. Device deletion detaches live references while preserving historical snapshots. Deleted groups disappear from new binding choices; existing assets retain historical equipment information.
 
 ## Projects
 

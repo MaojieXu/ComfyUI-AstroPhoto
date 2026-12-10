@@ -75,7 +75,7 @@ test('retries a transient write failure with the original generation, time and e
   } finally { vi.useRealTimers(); }
 });
 
-test('a reset drops stale notifications and refreshes the generation for new ones', async () => {
+test('a reset replays pending notifications with the refreshed generation', async () => {
   vi.useFakeTimers();
   try {
     app.api.fetchApi.mockReset();
@@ -95,11 +95,11 @@ test('a reset drops stale notifications and refreshes the generation for new one
     observeNotificationGeneration(generation);
     available = true;
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(bodies()).toHaveLength(2);
-    expect(bodies()[0]).toEqual(bodies()[1]);
-    reportPresentedNotification('error', { key: 'after-reset', area: 'storage' });
-    await vi.waitFor(() => expect(bodies()).toHaveLength(3));
-    expect(bodies()[2].generation).toBe(generation);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const accepted = bodies().filter(body => body.generation === generation);
+    expect(accepted).toHaveLength(2);
+    expect(accepted.every(body => body.area === 'storage')).toBe(true);
   } finally { vi.useRealTimers(); }
 });
 

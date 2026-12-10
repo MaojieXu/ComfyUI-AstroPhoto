@@ -1,19 +1,18 @@
 """Registered diagnostic events, correlation ids and allow-listed fields.
 
-This module is the single place that decides which event names, sources,
-phases, outcomes, reason codes and attributes can be persisted. The SQLite
-schema protects the same shapes again at the storage boundary.
+This module defines the accepted event names, sources, phases, outcomes,
+reason codes and attributes.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from time import time_ns
 from typing import Any
-from uuid import UUID, uuid4
 
 from ..core.error_catalog import spec_for
 
@@ -31,17 +30,31 @@ FAILURE_OUTCOMES = frozenset({"failed", "denied", "rejected", "unconfirmed"})
 ROLES = frozenset({"primary", "propagated"})
 INITIATORS = frozenset({"user", "agent", "system", "unknown"})
 LEVELS = frozenset({"INFO", "WARNING", "ERROR"})
+SLOW_QUERY_MS = 2_000
+SLOW_HOST_STARTUP_MS = 10_000
 ATTACHMENT_KINDS = frozenset({"siril_output_tail"})
 
 # Every event name the first release can persist, with the sources allowed to emit it.
 EVENTS: dict[str, frozenset[str]] = {
+    "backend.started": frozenset({"host.lifecycle"}),
+    "backend.failed": frozenset({"host.lifecycle"}),
+    "frontend.started": frozenset({"frontend"}),
+    "sidebar.refresh": frozenset({"frontend"}),
+    "mcp.started": frozenset({"mcp.server"}),
+    "storage.ready": frozenset({"host.lifecycle"}),
+    "storage.failed": frozenset({"host.lifecycle"}),
     "host.startup": frozenset({"host.lifecycle"}),
     "host.shutdown": frozenset({"host.lifecycle"}),
     "storage.open": frozenset({"host.lifecycle"}),
     "storage.reset": frozenset({"host.lifecycle"}),
-    "background.recovered": frozenset({"host.lifecycle", "host.storage"}),
+    "asset.change": frozenset({"host.storage"}),
+    "project.change": frozenset({"host.storage"}),
+    "equipment.change": frozenset({"host.storage"}),
+    "background.recovered": frozenset({"host.lifecycle", "host.storage", "host.api"}),
     "http.request": frozenset({"host.api"}),
+    "http.poll": frozenset({"host.api"}),
     "canvas.command": frozenset({"host.api"}),
+    "canvas.connection": frozenset({"host.api"}),
     "canvas.cache_sync": frozenset({"host.storage"}),
     "node.execute": frozenset({"host.node"}),
     "operation.queued": frozenset({"host.storage"}),
@@ -52,11 +65,11 @@ EVENTS: dict[str, frozenset[str]] = {
     "preview.job": frozenset({"host.preview"}),
     "preview.cancel": frozenset({"host.preview"}),
     "siril.run": frozenset({"host.siril"}),
+    "siril.software": frozenset({"host.siril"}),
     "siril.publish": frozenset({"host.siril"}),
     "logging.records_lost": frozenset({"diagnostics"}),
     "mcp.server": frozenset({"mcp.server"}),
     "mcp.http": frozenset({"mcp.http"}),
-    "operation.receipt": frozenset({"mcp.http"}),
     "mcp.tool": frozenset({"mcp.tool"}),
     "frontend.error": frozenset({"frontend"}),
     "notification.presented": frozenset({"frontend"}),
@@ -64,38 +77,74 @@ EVENTS: dict[str, frozenset[str]] = {
 
 # Attribute name to the JSON type persisted for it. ``counts`` is a bounded map of error codes.
 ATTR_TYPES: dict[str, dict[str, str]] = {
+    "backend.started": {"comfyui_version": "str", "frontend_version": "str"},
+    "backend.failed": {},
+    "frontend.started": {},
+    "sidebar.refresh": {},
+    "mcp.started": {"port": "int"},
+    "storage.ready": {},
+    "storage.failed": {"exception_type": "str", "os_error_number": "int", "missing_evidence": "str"},
     "host.startup": {"step": "str"},
     "host.shutdown": {"step": "str"},
     "storage.open": {"step": "str", "occurrences": "int", "first_observed_ms": "int", "last_observed_ms": "int"},
-    "background.recovered": {"failure_event_id": "str", "occurrences": "int"},
+    "background.recovered": {"operation": "str", "route": "str", "step": "str", "http_status": "int",
+                             "first_request_id": "str",
+                             "previous_error_code": "str",
+                             "previous_reason_code": "str", "occurrences": "int",
+                             "first_observed_ms": "int", "last_observed_ms": "int"},
     "storage.reset": {"step": "str", "moved": "int"},
-    "http.request": {"method": "str", "route": "str", "http_status": "int", "threshold_ms": "int"},
+    "asset.change": {"action": "str", "entity_type": "str", "entity_id": "str",
+                     "before": "business_values", "after": "business_values", "redacted_fields": "business_fields",
+                     "total_count": "int", "deleted_count": "int", "remaining_count": "int", "removed_file_count": "int",
+                     "failed_asset_id": "str", "cleanup_pending": "bool"},
+    "project.change": {"action": "str", "entity_type": "str", "entity_id": "str",
+                       "project_id": "str", "resource_id": "str", "parent_id": "str",
+                       "before": "business_values", "after": "business_values", "redacted_fields": "business_fields",
+                       "total_count": "int", "succeeded_count": "int", "failed_count": "int", "item_index": "int"},
+    "equipment.change": {"action": "str", "entity_type": "str", "entity_id": "str",
+                         "equipment_type": "str", "camera_id": "str",
+                         "before": "equipment_fields", "after": "equipment_fields", "redacted_fields": "fields"},
+    "http.request": {"method": "str", "route": "str", "http_status": "int", "threshold_ms": "int",
+                     "action": "str", "location_id": "str", "submitted_cache_limit_gib": "number",
+                     "submitted_quota_bytes": "int", "quota_removed": "bool", "submitted_order": "ids",
+                     "order_count": "int", "order_truncated": "bool", "change_name": "bool",
+                     "change_enabled": "bool", "change_default": "bool",
+                     "submitted_factor": "int", "submitted_width_px": "int", "submitted_height_px": "int",
+                     "validation_location": "str", "validation_field": "str", "validation_type": "str",
+                     "entity_id": "str", "camera_id": "str"},
+    "http.poll": {"route": "str", "http_status": "int", "occurrences": "int",
+                  "first_observed_ms": "int", "last_observed_ms": "int"},
     "canvas.command": {"command_id": "str"},
+    "canvas.connection": {"session_id": "str", "close_code": "int", "exception_type": "str",
+                          "missing_evidence": "str"},
     "canvas.cache_sync": {"occurrences": "int", "first_observed_ms": "int", "last_observed_ms": "int"},
     "node.execute": {
         "source_kind": "str", "input_count": "int", "selected_count": "int", "missing_count": "int",
         "copied_count": "int", "output_file_available": "bool", "catalog_kind": "str",
         "submission_state": "str", "exception_type": "str",
     },
-    "operation.queued": {"operation_kind": "str"},
-    "operation.transition": {"operation_kind": "str", "operation_phase": "str", "copied_count": "int",
+    "operation.queued": {"operation_kind": "str", "total_count": "int", "previous_operation_id": "str"},
+    "operation.transition": {"total_count": "int", "operation_kind": "str", "operation_phase": "str", "copied_count": "int",
                              "failed_count": "int", "pending_count": "int", "error_counts": "counts"},
-    "operation.attempt": {"operation_kind": "str", "operation_phase": "str", "attempt": "int"},
+    "operation.attempt": {"item_index": "int", "action": "str", "new_operation_id": "str", "operation_kind": "str", "operation_phase": "str", "attempt": "int"},
     "operation.item": {"item_index": "int"},
-    "history.compact": {"compacted_count": "int", "occurrences": "int",
+    "history.compact": {"occurrences": "int",
                         "first_observed_ms": "int", "last_observed_ms": "int"},
     "preview.job": {"preview_state": "str"},
     "preview.cancel": {"preview_state": "str"},
     "siril.run": {"command": "str", "exit_code": "int", "timeout_ms": "int"},
+    "siril.software": {"action": "str", "candidate_count": "int", "available_count": "int",
+                       "error_counts": "counts", "exception_type": "str", "missing_evidence": "str"},
     "siril.publish": {"command": "str"},
     "logging.records_lost": {"queue_full": "int", "write_failure": "int", "shutdown": "int",
                              "invalid_event": "int"},
     "mcp.server": {"step": "str"},
     "mcp.http": {"method": "str", "route": "str", "http_status": "int", "threshold_ms": "int"},
-    "operation.receipt": {"operation_kind": "str"},
     "mcp.tool": {"tool_name": "str", "http_status": "int", "threshold_ms": "int",
                   "exception_type": "str"},
-    "frontend.error": {"kind": "str", "area": "str", "http_status": "int"},
+    "frontend.error": {"kind": "str", "area": "str", "http_status": "int",
+                       "failure_detail": "str", "timeout_ms": "int", "missing_evidence": "str",
+                       "operation": "str"},
     "notification.presented": {"kind": "str", "area": "str", "notification_key": "str"},
 }
 
@@ -113,10 +162,12 @@ REASONS = frozenset({
     "report_queue_full", "store_changed", "legacy_diagnostics_root", "store_not_attached",
     # http, mcp and node boundaries
     "runtime_binding_rejected", "authorize_private_route", "handler_exception", "response_contract_invalid",
-    "backend_exception", "execute_backend", "validate_input", "authorize", "host_transport_failed",
+    "backend_exception", "execute_backend", "validate_input", "retired_diagnostics_field",
+    "authorize", "host_transport_failed",
     "operation_receipt_missing", "tool_handler_exception", "tool_not_registered", "resolve_tool",
-    "decode_response", "send_request", "execute_tool", "dispatch_handler", "failure_event_id_unavailable",
+    "decode_response", "send_request", "execute_tool", "dispatch_handler", "host_http_rejected",
     "canvas_message_too_large", "canvas_connection_limit", "canvas_comparison_rejected",
+    "canvas_handshake_failed", "canvas_socket_error",
     "canvas_dispatch_rejected", "host_job_interface_unavailable",
     "canvas_receipt_rejected",
     "mcp_host_policy_rejected", "mcp_host_address_missing", "mcp_port_in_use", "mcp_dependency_missing",
@@ -149,7 +200,7 @@ REASONS = frozenset({
     "siril_nonzero_exit", "siril_timeout", "siril_conversion_items_failed", "siril_output_invalid",
     "preview_has_active_readers",
     # frontend
-    "component_exception", "response_not_received",
+    "component_exception", "response_not_received", "clipboard_write_failed",
 })
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -158,9 +209,48 @@ _HEX16 = re.compile(r"[0-9a-f]{16}")
 _EVENT_NAME = re.compile(r"[a-z][a-z0-9_.]{0,95}")
 _STAGE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
-_TEXT = re.compile(r"[^\x00-\x1f\x7f]{1,128}")
+_TEXT = re.compile(r"[^\x00-\x1f\x7f\ud800-\udfff]{1,128}")
 
 MAX_ATTRS_BYTES = 2048
+EQUIPMENT_LOG_FIELDS = {
+    "device": frozenset({
+        "name", "product_name", "notes", "sensor_model", "pixel_size_um", "sensor_width_mm", "sensor_height_mm",
+        "resolution_width_px", "resolution_height_px", "sensor_color", "aperture_mm", "focal_length_mm",
+        "accessory_type", "magnification", "back_focus_mm", "filter_type", "center_wavelength_nm",
+        "bandwidth_nm", "filter_size",
+    }),
+    "group": frozenset({"name", "notes", "camera_id", "primary_optics_id", "accessory_id", "filter_ids", "other_ids"}),
+    "preset": frozenset({"exposure_seconds", "iso", "gain", "offset", "binning", "readout_mode", "temperature_c"}),
+}
+_EQUIPMENT_TEXT = re.compile(r"[\w .()+#×-]{1,120}")
+_SECRET_LABEL = re.compile(r"\b(?:password|passwd|credential|secret|token|api[ _-]?key|bearer)\b", re.I)
+
+
+def safe_equipment_value(key: str, value: object) -> bool:
+    """Accept bounded diagnostic values and exclude free-form notes and unsafe text."""
+    if value is None:
+        return True
+    if key == "notes":
+        return False
+    if key.endswith("_ids"):
+        return isinstance(value, list) and len(value) <= 50 and all(
+            isinstance(item, str) and _UUID.fullmatch(item) for item in value)
+    if key.endswith("_id"):
+        return isinstance(value, str) and _UUID.fullmatch(value) is not None
+    if type(value) is int:
+        return value.bit_length() <= 1024
+    if type(value) is float:
+        return math.isfinite(value)
+    return (isinstance(value, str) and _EQUIPMENT_TEXT.fullmatch(value) is not None
+            and _SECRET_LABEL.search(value) is None)
+BUSINESS_LOG_FIELDS = frozenset({
+    "name", "notes", "parent_id", "frame_type", "calibration_state", "master_type", "role",
+    "bias_calibration_state", "camera_id", "equipment_train_id", "optical_train_id", "filter_id",
+    "source_collection_id", "source_asset_id", "exposure", "exposure_seconds", "iso", "gain",
+    "offset", "binning", "readout_mode", "temperature", "temperature_c", "usage", "filter",
+    "focal_length", "focal_length_mm", "aperture_mm", "object_name", "equipment_snapshot",
+    "filter_state", "filter_snapshot", "camera_snapshot", "binning_confirmed", "type",
+})
 MAX_ATTACHMENT_BYTES = 131072
 
 
@@ -210,7 +300,6 @@ class EventFields:
     error_code: str | None = None
     reason_code: str | None = None
     failure_role: str | None = None
-    cause_event_id: str | None = None
     node_type: str | None = None
     source: str = "host"
     attrs: Mapping[str, Any] = field(default_factory=dict)
@@ -221,7 +310,6 @@ class EventFields:
 class LogEvent:
     """One immutable diagnostic event ready for the write queue."""
 
-    event_id: str
     occurred_at_ms: int
     runtime_id: str
     source: str
@@ -236,7 +324,6 @@ class LogEvent:
     error_code: str | None = None
     reason_code: str | None = None
     failure_role: str | None = None
-    cause_event_id: str | None = None
     node_type: str | None = None
     trace_id: str | None = None
     span_id: str | None = None
@@ -255,18 +342,6 @@ class LogEvent:
     @property
     def attrs(self) -> dict[str, Any]:
         return json.loads(self.attrs_json)
-
-    def encode_size(self) -> int:
-        """Approximate queued bytes: the JSON payload plus fixed object overhead."""
-        size = len(self.attrs_json) + 384
-        if self.attachment is not None:
-            size += len(self.attachment.text.encode("utf-8")) + 64
-        return size
-
-
-def new_event_id() -> str:
-    return str(uuid4())
-
 
 def now_ms() -> int:
     return time_ns() // 1_000_000
@@ -300,12 +375,38 @@ def _attrs(event_name: str, attrs: Mapping[str, Any]) -> str:
         if kind == "int":
             if type(value) is not int or value < 0:
                 raise LogEventError(f"{event_name}.{key} must be a non-negative integer")
+        elif kind == "number":
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise LogEventError(f"{event_name}.{key} must be a finite non-negative number")
+        elif kind == "ids":
+            if not isinstance(value, list) or len(value) > 32 or any(
+                    not isinstance(item, str) or _UUID.fullmatch(item) is None for item in value):
+                raise LogEventError(f"{event_name}.{key} must be a bounded list of location IDs")
         elif kind == "bool":
             if type(value) is not bool:
                 raise LogEventError(f"{event_name}.{key} must be a boolean")
         elif kind == "str":
             if not isinstance(value, str) or not 1 <= len(value) <= 64:
                 raise LogEventError(f"{event_name}.{key} must be a short string")
+        elif kind == "business_values":
+            if not isinstance(value, Mapping) or any(
+                field not in BUSINESS_LOG_FIELDS or not (
+                    safe_equipment_value(field, item) or type(item) is bool and field == "binning_confirmed")
+                for field, item in value.items()
+            ):
+                raise LogEventError(f"{event_name}.{key} contains unsafe business values")
+        elif kind == "business_fields":
+            if not isinstance(value, list) or any(field not in BUSINESS_LOG_FIELDS for field in value):
+                raise LogEventError(f"{event_name}.{key} contains unknown business fields")
+        elif kind in {"equipment_fields", "fields"}:
+            fields = EQUIPMENT_LOG_FIELDS.get(attrs.get("entity_type"), frozenset())
+            valid = (isinstance(value, Mapping) and all(
+                field in fields and safe_equipment_value(field, item) for field, item in value.items()
+            )) if kind == "equipment_fields" else (
+                isinstance(value, list) and len(value) <= len(fields) and all(
+                    isinstance(field, str) and field in fields for field in value))
+            if not valid:
+                raise LogEventError(f"{event_name}.{key} contains invalid equipment fields")
         else:
             if (not isinstance(value, Mapping) or not value or len(value) > 8
                     or any(_CODE.fullmatch(code) is None or type(count) is not int or count < 0
@@ -314,22 +415,31 @@ def _attrs(event_name: str, attrs: Mapping[str, Any]) -> str:
             clean[key] = dict(sorted(value.items()))
             continue
         clean[key] = value
-    encoded = json.dumps(clean, separators=(",", ":"), sort_keys=True)
-    if len(encoded.encode("utf-8")) > MAX_ATTRS_BYTES:
+    encoded = json.dumps(clean, separators=(",", ":"), sort_keys=True, ensure_ascii=event_name != "equipment.change")
+    limit = 16_384 if event_name in {"equipment.change", "asset.change", "project.change"} else MAX_ATTRS_BYTES
+    if len(encoded.encode("utf-8")) > limit:
         raise LogEventError(f"{event_name} attributes exceed the event budget")
     return encoded
 
 
-def _level(event_name: str, phase: str, outcome: str | None, error_code: str | None,
-           duration_ms: int | None) -> str:
+def _level(event_name: str, phase: str, fields: EventFields) -> str:
+    outcome, error_code, duration_ms = fields.outcome, fields.error_code, fields.duration_ms
     if event_name == "mcp.server" and outcome == "failed":
         return "ERROR"
+    if event_name in {"http.poll", "canvas.cache_sync"} and error_code == "STORAGE_NOT_OPEN":
+        return "WARNING"
     if error_code:
         level = spec_for(error_code).level
     elif event_name == "logging.records_lost":
         return "WARNING"
-    elif phase == "finished" and outcome == "succeeded" and duration_ms is not None and duration_ms >= 1000:
-        return "WARNING"
+    elif phase == "finished" and outcome == "succeeded" and duration_ms is not None:
+        if event_name == "host.startup":
+            threshold_ms = SLOW_HOST_STARTUP_MS
+        elif event_name == "http.request" and fields.attrs.get("method") == "GET":
+            threshold_ms = SLOW_QUERY_MS
+        else:
+            threshold_ms = 1_000
+        return "WARNING" if duration_ms >= threshold_ms else "INFO"
     else:
         return "INFO"
     return level if level in LEVELS else "INFO"
@@ -352,8 +462,7 @@ def _attachment(fields: EventFields) -> Attachment | None:
     return attachment
 
 
-def build_event(name: str, correlation: Correlation, fields: EventFields,
-                event_id: UUID | str | None = None, *, phase: str = "finished",
+def build_event(name: str, correlation: Correlation, fields: EventFields, *, phase: str = "finished",
                 occurred_at_ms: int | None = None) -> LogEvent:
     """Validate one event against the registry and return its immutable form."""
     allowed_sources = EVENTS.get(name)
@@ -380,9 +489,6 @@ def build_event(name: str, correlation: Correlation, fields: EventFields,
     reason_code = fields.reason_code
     if reason_code is not None and reason_code not in REASONS:
         raise LogEventError(f"reason {reason_code} is not registered")
-    cause = fields.cause_event_id
-    if cause is not None and (role != "propagated" or _UUID.fullmatch(str(cause)) is None):
-        raise LogEventError("a cause event belongs to a propagated failure")
     if (phase in {"finished", "observed"}) != (outcome is not None):
         raise LogEventError("finished and observed events must carry an outcome")
     if outcome in FAILURE_OUTCOMES or (outcome == "partial" and name != "logging.records_lost"):
@@ -396,9 +502,7 @@ def build_event(name: str, correlation: Correlation, fields: EventFields,
     if (role is not None or outcome == "reported") and not (stage and error_code and reason_code):
         raise LogEventError("a failure requires stage, error code and reason code")
     if outcome == "reported" and phase != "observed":
-        raise LogEventError("an unnumbered upstream failure is only observed")
-    if (role == "propagated") != (cause is not None):
-        raise LogEventError("only a propagated failure references its cause")
+        raise LogEventError("an upstream failure is only observed")
     if fields.duration_ms is not None and (
             type(fields.duration_ms) is not int or fields.duration_ms < 0 or phase != "finished"):
         raise LogEventError("duration belongs to a finished phase")
@@ -413,16 +517,12 @@ def build_event(name: str, correlation: Correlation, fields: EventFields,
     attachment = _attachment(fields)
     node_type = _text(fields.node_type, "node type")
     duration = fields.duration_ms
-    event_uuid = new_event_id() if event_id is None else str(event_id)
-    if _UUID.fullmatch(event_uuid) is None:
-        raise LogEventError("event id is not a canonical UUID")
     return LogEvent(
-        event_id=event_uuid,
         occurred_at_ms=now_ms() if occurred_at_ms is None else occurred_at_ms,
         runtime_id=_identifier(correlation.runtime_id, _UUID, "runtime id") or "",
         source=fields.source,
         event_name=name,
-        level=_level(name, phase, outcome, error_code, duration),
+        level=_level(name, phase, fields),
         phase=phase,
         initiator=correlation.initiator,
         user_visible=bool(correlation.user_visible),
@@ -432,7 +532,6 @@ def build_event(name: str, correlation: Correlation, fields: EventFields,
         error_code=error_code,
         reason_code=reason_code,
         failure_role=role,
-        cause_event_id=str(cause) if cause is not None else None,
         node_type=node_type,
         trace_id=_identifier(correlation.trace_id, _HEX32, "trace id"),
         span_id=_identifier(correlation.span_id, _HEX16, "span id"),

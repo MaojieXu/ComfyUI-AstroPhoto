@@ -50,7 +50,8 @@ export const SettingsPage = defineComponent(
                         statusResource.data.capabilities.software?.available
                         ? 'available'
                         : 'unavailable';
-                return statusResource.state === 'ready' && statusResource.data.capabilities.equipment?.available
+                            return props.storageLifecycle.ready.value && statusResource.state === 'ready'
+                                && statusResource.data.capabilities.equipment?.available
                     ? 'available'
                     : 'unavailable';
             };
@@ -58,7 +59,7 @@ export const SettingsPage = defineComponent(
                 <>
                     <div hidden={selected !== null} class="ap-scroll">
                         {selected === null && statusResource.state === 'error' &&
-                            <Feedback error={statusResource.error} retry={refreshStatus} detailsFirst />}
+                            <Feedback error={statusResource.error} retry={refreshStatus} detailsFirst logOnly />}
                         {modules.map((id) => (
                             <button class="ap-module ap-row ap-row-stack" key={id} onClick={() => selectModule(id)}>
                                 <strong>{t(`modules.${id}.title`)}</strong>
@@ -68,7 +69,8 @@ export const SettingsPage = defineComponent(
                         ))}
                     </div>
                     {selected === 'equipment' &&
-                        (statusResource.state === 'ready' && statusResource.data.capabilities.equipment?.available ? (
+                        (props.storageLifecycle.ready.value && statusResource.state === 'ready'
+                            && statusResource.data.capabilities.equipment?.available ? (
                             <EquipmentPage
                                 guard={equipmentGuard}
                                 session={equipmentSession}
@@ -80,7 +82,7 @@ export const SettingsPage = defineComponent(
                                 <BackButton onBack={() => selectModule(null)} />
                                 <h2>{t('modules.equipment.title')}</h2>
                                 {statusResource.state === 'error' ? (
-                                    <Feedback error={statusResource.error} retry={refreshStatus} />
+                                    <Feedback error={statusResource.error} retry={refreshStatus} logOnly />
                                 ) : (
                                     <p role="status">
                                         {t(
@@ -122,7 +124,7 @@ export const SettingsPage = defineComponent(
                             {activeModule === 'storage' && (
                                 <>
                                     <StorageLifecyclePanel controller={props.storageLifecycle} showReset={false} />
-                                    {props.storageLifecycle.phase.value === 'ready' &&
+                                    {props.storageLifecycle.ready.value &&
                                         <StoragePage resource={storageResource} refresh={refreshStorage} />}
                                 </>
                             )}

@@ -74,12 +74,12 @@ const error = shallowRef<unknown>();
 const nameConflict = computed(() => error.value instanceof ApiError && error.value.code === 'ASSET_NAME_CONFLICT');
 const { resource: trains } = useResource(async signal => {
   const rows: Train[] = []; let after: string | null = null;
-  do { const page = await fetchOpticalTrains({ after: after ?? undefined }, signal); rows.push(...page.items.filter(row => row.status !== 'archived' && row.status !== 'deleted')); after = page.next; } while (after);
+  do { const page = await fetchOpticalTrains({ after: after ?? undefined }, signal); rows.push(...page.items); after = page.next; } while (after);
   return rows;
 });
 const { resource: cameras } = useResource(async signal => {
   const rows = []; let after: string | undefined;
-  do { const page = await fetchEquipmentList({ type: 'camera', after }, signal); rows.push(...page.items.filter(row => !row.archived_at_utc)); after = page.next || undefined; } while (after);
+  do { const page = await fetchEquipmentList({ type: 'camera', after }, signal); rows.push(...page.items); after = page.next || undefined; } while (after);
   return rows;
 });
 const { resource: sources } = useResource(async signal => {

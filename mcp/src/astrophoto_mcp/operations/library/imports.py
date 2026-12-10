@@ -46,20 +46,20 @@ async def import_status(client, origins, *, task):
     output = {'task': task, 'status': result['status'], 'phase': result['phase'],
               **{k: receipt[k] for k in ('total', 'processed', 'copied', 'skipped', 'failed') if k in receipt}}
     if 'errors' in receipt:
-        output['errors'] = [{key: item[key] for key in ('entry', 'code', 'event_id', 'stage', 'reason_code') if key in item}
+        output['errors'] = [{key: item[key] for key in ('entry', 'code', 'stage', 'reason_code') if key in item}
                             for item in receipt['errors']]
     output['imported'] = receipt.get('copied', 0)
     if binding_error is not None:
-        output['binding_error'] = {key: binding_error[key] for key in ('code', 'stage', 'reason_code', 'event_id')
+        output['binding_error'] = {key: binding_error[key] for key in ('code', 'stage', 'reason_code')
                                    if key in binding_error}
     if receipt.get('project_reference'):
         output['project_reference'] = receipt['project_reference']
     if receipt.get('project_error'):
         output['project_error'] = {key: receipt['project_error'][key]
-                                   for key in ('code', 'stage', 'reason_code', 'event_id')
+                                   for key in ('code', 'stage', 'reason_code')
                                    if key in receipt['project_error']}
     if result.get('error'):
-        output['error'] = {key: result['error'][key] for key in ('code', 'stage', 'reason_code', 'event_id')
+        output['error'] = {key: result['error'][key] for key in ('code', 'stage', 'reason_code')
                            if key in result['error']}
     if receipt.get('catalog_name'):
         output['asset'] = {'name': receipt['catalog_name'], 'asset_type': receipt['asset_type']}

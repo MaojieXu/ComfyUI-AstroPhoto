@@ -2,7 +2,7 @@ import { app } from '../host/comfy';
 import { reportFrontendError } from './failureReporting';
 export class ApiError extends Error {
   constructor(public code: string, public status?: number, public fields?: Record<string, unknown>, public requestId?: string,
-    public details?: Record<string, unknown>, public eventId?: string, public stage?: string,
+    public details?: Record<string, unknown>, public stage?: string,
     public reasonCode?: string) { super(code); }
 }
 export function displayError(error: unknown): ApiError {
@@ -23,7 +23,6 @@ export async function httpError(response: Response): Promise<ApiError> {
   const requestId = text(isRecord(result) ? result.request_id : undefined) ?? text(response.headers?.get('X-Request-ID'));
   return new ApiError(typeof error === 'string' ? error : 'http', response.status,
     isRecord(details?.fields) ? details.fields : undefined, requestId, details ?? undefined,
-    text(record?.event_id ?? header('X-AstroPhoto-Event-ID')),
     text(record?.stage ?? header('X-AstroPhoto-Failure-Stage')),
     text(record?.reason_code ?? header('X-AstroPhoto-Failure-Reason')));
 }
@@ -55,12 +54,16 @@ async function send<T>(path: string, init: RequestInit, timeoutMs: number | null
   } catch (error) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     if (report && !response && (timeout || error instanceof ApiError && error.code === 'network')) {
-      reportFrontendError('network_error', 'app');
+      reportFrontendError('network_error', 'app',
+        timeout && timeoutMs !== null ? { path, failureDetail: 'timeout', timeoutMs } : { path });
     }
     if (timeout) throw new ApiError('timeout');
     if (response?.ok && error instanceof ApiError && ['json', 'schema'].includes(error.code)) {
       const requestId = response.headers.get('X-Request-ID') ?? undefined;
-      if (report) reportFrontendError('response_decode_error', 'app', { requestId, httpStatus: response.status });
+      if (report) reportFrontendError('response_decode_error', 'app', {
+        path, requestId, httpStatus: response.status,
+        failureDetail: error.code === 'json' ? 'invalid_json' : 'invalid_schema',
+      });
       throw new ApiError(error.code, response.status, error.fields, requestId, error.details);
     }
     throw error;
@@ -88,9 +91,16 @@ export async function requestJson(path: string, method: string, body?: Record<st
 
 /** Validate a successful response while its status and request ID are available. */
 export async function requestParsedJson<T>(path: string, method: string, parse: (data: unknown) => T,
-  options: { body?: Record<string, unknown>; signal?: AbortSignal; timeoutMs?: number | null; cache?: RequestCache } = {}): Promise<T> {
-  const { body, signal, timeoutMs = 10000, cache } = options;
-  return send(path, jsonRequest(path, method, body, signal, cache), timeoutMs,
+  options: { body?: Record<string, unknown>; signal?: AbortSignal; timeoutMs?: number | null; cache?: RequestCache;
+    background?: 'tasks' } = {}): Promise<T> {
+  const { body, signal, timeoutMs = 10000, cache, background } = options;
+  const init = jsonRequest(path, method, body, signal, cache);
+  if (background) {
+    const headers = new Headers(init.headers);
+    headers.set('X-AstroPhoto-Background', background);
+    init.headers = headers;
+  }
+  return send(path, init, timeoutMs,
     async response => parse(await responseJson(response)));
 }
 

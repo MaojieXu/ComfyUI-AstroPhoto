@@ -42,42 +42,16 @@ def test_private_route_is_redacted_in_httpx_logs(caplog):
     assert "private-token" not in caplog.text
 
 
-def test_diagnostics_tools_are_only_available_with_a_host_binding():
+def test_diagnostics_tools_are_not_registered():
     async def exercise():
         async with Client(create_server("http://127.0.0.1:8188")) as standalone:
             names = {tool.name for tool in await standalone.list_tools()}
             assert "diagnostics_search" not in names
         async with Client(create_server("http://127.0.0.1:8188", host_instance_id="host")) as bound:
-            catalog = await bound.call_tool("list_tool_categories", {})
-            categories = {item["name"] for item in catalog.data["categories"]}
-            assert "diagnostics" in categories
-            listed = await bound.call_tool("list_category_tools", {"category": "diagnostics"})
-            names = {tool["name"] for tool in listed.data["tools"]}
-            assert names == {"diagnostics_search", "diagnostics_get"}
+            names = {tool.name for tool in await bound.list_tools()}
+            assert "diagnostics_search" not in names
+            assert "diagnostics_get" not in names
 
     asyncio.run(exercise())
 
 
-def test_diagnostics_tools_validate_the_host_projection():
-    seen = []
-
-    def respond(request):
-        seen.append(request)
-        assert request.headers["X-AstroPhoto-Agent"] == "1"
-        assert request.headers["X-AstroPhoto-Runtime-ID"] == "host"
-        assert "X-AstroPhoto-Instance-ID" not in request.headers
-        return httpx.Response(200, headers={"X-AstroPhoto-Runtime-ID": "host"}, json={
-            "items": [], "evidence_notes": [], "next_cursor": None,
-            "request_id": "12345678-1234-1234-1234-123456789abc"})
-
-    async def exercise():
-        server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond),
-                               host_instance_id="host", route_prefix="/astrophoto-instance/private/")
-        async with Client(server) as client:
-            result = await client.call_tool("diagnostics_search", {"source": "host.node"})
-            assert result.data["items"] == []
-            assert result.data["evidence_notes"] == []
-
-    asyncio.run(exercise())
-    assert len(seen) == 1
-    assert seen[0].url.path.endswith("/astrophoto/v1/diagnostics/search")

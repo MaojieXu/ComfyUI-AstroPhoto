@@ -27,7 +27,7 @@ const { resource: trains, refresh: refreshTrains } = useResource(async signal =>
   let after: string | null = null;
   do {
     const page = await fetchOpticalTrains({ after: after ?? undefined }, signal);
-    rows.push(...page.items.filter(row => row.status !== 'archived' && row.status !== 'deleted'));
+    rows.push(...page.items);
     after = page.next;
   } while (after);
   return rows;

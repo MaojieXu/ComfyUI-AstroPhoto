@@ -33,13 +33,13 @@ def safe_fields(details):
 
 
 class HostResponseError(ToolError):
-    def __init__(self, message, status, *, code=None, fields=None, request_id=None, event_id=None):
+    def __init__(self, message, status, *, code=None, fields=None, request_id=None, evidence=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.fields = fields or {}
         self.request_id = request_id
-        self.event_id = event_id
+        self.evidence = evidence or {}
 
 
 class HostTransportError(ToolError):
@@ -98,24 +98,20 @@ def error_evidence(response):
     error = error if isinstance(error, dict) else {}
     values = {"stage": error.get("stage") or headers.get("X-AstroPhoto-Failure-Stage"),
               "reason_code": error.get("reason_code") or headers.get("X-AstroPhoto-Failure-Reason")}
-    parts = [f"{key}={value}" for key, value in values.items() if isinstance(value, str) and _EVIDENCE.fullmatch(value)]
-    return "".join(f" {part}" for part in parts)
+    return {key: value for key, value in values.items() if isinstance(value, str) and _EVIDENCE.fullmatch(value)}
 
 
-def error_ids(response):
-    """Return the request and evidence ids the host published for this failure."""
+def error_request_id(response):
+    """Return the request ID the host published for this failure."""
     request_id = response.headers.get("X-Request-ID")
     try:
         payload = response.json()
     except (ValueError, RecursionError):
         payload = None
-    error = payload.get("error") if isinstance(payload, dict) else None
     body_request = payload.get("request_id") if isinstance(payload, dict) else None
-    event_id = (error.get("event_id") if isinstance(error, dict) else None) or response.headers.get("X-AstroPhoto-Event-ID")
     pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    return (next((value for value in (request_id, body_request) if isinstance(value, str) and
-                  re.fullmatch(pattern, value)), None),
-            event_id if isinstance(event_id, str) and re.fullmatch(pattern, event_id) else None)
+    return next((value for value in (request_id, body_request) if isinstance(value, str) and
+                 re.fullmatch(pattern, value)), None)
 
 
 def http_error(response):
@@ -123,12 +119,11 @@ def http_error(response):
     fields = safe_fields(details)
     if code == "REVISION_CONFLICT" and isinstance(details.get("existing_path"), str):
         fields["existing_path"] = repr(details["existing_path"])
-    request_id, event_id = error_ids(response)
+    request_id = error_request_id(response)
+    evidence = error_evidence(response)
     suffix = "".join(f" {key}={value}" for key, value in sorted(fields.items()))
-    suffix += error_evidence(response)
+    suffix += "".join(f" {key}={value}" for key, value in evidence.items())
     if request_id:
         suffix += f" request_id={request_id}"
-    if event_id:
-        suffix += f" event_id={event_id}"
     return HostResponseError(f"{code}: AstroPhoto HTTP {response.status_code}{suffix}", response.status_code,
-                             code=code, fields=fields, request_id=request_id, event_id=event_id)
+                             code=code, fields=fields, request_id=request_id, evidence=evidence)

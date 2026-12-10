@@ -24,10 +24,6 @@ export const NodeErrorDialog = defineComponent((props: Props) => {
   const exportFailure = ref('');
   const exportComplete = ref(false);
   const exportLogs = async () => {
-    if (!props.error.promptId) {
-      exportFailure.value = t('nodeErrors.noRunId');
-      return;
-    }
     exporting.value = true;
     exportFailure.value = '';
     exportComplete.value = false;

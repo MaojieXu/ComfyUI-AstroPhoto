@@ -245,7 +245,6 @@ class BatchBindingItem(OutputModel):
     error: str | None = None
     stage: str | None = None
     reason_code: str | None = None
-    event_id: CanonicalId | None = None
     confirmation_token: str | None = None
 
 
@@ -311,7 +310,6 @@ class DeviceSnapshot(OutputModel):
     name: str
     product_name: str
     notes: str | None = None
-    archived_at_utc: str | None = None
     sensor_model: str | None = None
     pixel_size_um: float | None = None
     sensor_width_mm: float | None = None
@@ -343,7 +341,6 @@ class OpticalSnapshot(OutputModel):
     filter_ids: list[str] = Field(default_factory=list)
     other_ids: list[str] = Field(default_factory=list)
     notes: str | None = None
-    archived_at_utc: str | None = None
     deleted_at_utc: str | None = None
     row_version: int
     created_at_utc: str

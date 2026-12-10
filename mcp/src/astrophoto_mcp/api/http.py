@@ -13,7 +13,7 @@ from ..config import HTTP_TIMEOUT
 from ..protocol.pagination import page_with_cursor, prepare_query
 from ..runtime.runlog import record_request, trace_headers
 from .contracts import OpaquePage
-from .errors import HostTransportError, http_error
+from .errors import HostTransportError, error_details, error_evidence, error_request_id, http_error
 
 PREFIX = "astrophoto/v1/"
 INSTANCE_HEADER = "X-AstroPhoto-Instance-ID"
@@ -84,17 +84,18 @@ class PublicHTTP:
         if "Cookie" in request.headers:
             del request.headers["Cookie"]
         started = monotonic()
-        record_request("started", method)
         try:
             response = await client.send(request)
         except httpx.TimeoutException:
-            record_request("finished", method, started=started, error="TIMEOUT")
+            record_request(method, started=started, error="TIMEOUT")
             raise
         except httpx.HTTPError:
-            record_request("finished", method, started=started, error="NETWORK_ERROR")
+            record_request(method, started=started, error="NETWORK_ERROR")
             raise
-        record_request("finished", method, started=started, status=response.status_code,
-                       request_id=response.headers.get("X-Request-ID"))
+        record_request(method, started=started, status=response.status_code,
+                       request_id=error_request_id(response) if response.is_error else response.headers.get("X-Request-ID"),
+                       host_error=error_details(response)[0] if response.is_error else None,
+                       evidence=error_evidence(response) if response.is_error else None)
         return response
 
     def route(self, path):
@@ -159,25 +160,6 @@ class PublicHTTP:
         if not isinstance(payload, dict):
             raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected host response")
         return payload
-
-    async def request_runtime_object(self, method, route, *, body=None, timeout=2.0):
-        """Call a read-only diagnostic route bound to the built-in host runtime."""
-        identity = self.session.host_instance_id
-        if identity is None:
-            raise ToolError("INSTANCE_UNAVAILABLE: diagnostics require the built-in AstroPhoto host")
-        headers = {RUNTIME_HEADER: identity, "X-AstroPhoto-Agent": "1"}
-        try:
-            async with self.session.session() as client:
-                response = await self.send(client, method, self.base_url, self.route(PREFIX + route),
-                                           body=body, headers=headers, timeout=timeout)
-        except httpx.TimeoutException:
-            raise HostTransportError("TIMEOUT: the AstroPhoto host did not answer the diagnostic request") from None
-        except httpx.HTTPError:
-            raise HostTransportError("NETWORK_ERROR: the AstroPhoto host could not be reached") from None
-        self.verify_runtime(response)
-        if response.status_code >= 400:
-            raise self._http_error(response)
-        return self.json_object(response)
 
     async def request_object(self, method, route, *, params=None, body=None, expected_instance=None):
         response = await self._response(method, PREFIX + route, params=params, body=body,

@@ -16,7 +16,6 @@ TOOLS = {
     "library_list", "library_get", "library_list_subframes", "library_inspect_folder", "library_import",
     "library_import_status", "library_add_subframes", "library_update", "library_remove", "library_remove_subframe",
     "library_find_calibration", "library_find_import_calibration", "library_bind_calibration", "library_unbind_calibration", "library_batch_calibration", "library_deletion_impact",
-    "library_batch_update", "library_batch_remove", "library_batch_remove_subframes", "library_apply_preset",
     "project_list", "project_get", "project_create", "project_update", "project_delete", "project_create_folders",
     "project_add_assets", "project_update_node", "project_remove_node", "project_impact",
 }

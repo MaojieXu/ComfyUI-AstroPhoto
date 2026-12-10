@@ -15,27 +15,10 @@ class ConnectionRegistry:
     def __init__(self):
         self._lock = RLock()
         self._sessions = {}
-        self._registrations = []
-        self.unassociated_registration = False
         self._canvas_changes = {}
         self._recorded_commands = set()
         self._command_sessions = {}
         self._command_order = deque()
-
-    def register(self, role):
-        if not role:
-            return
-        with self._lock:
-            if role not in self._registrations:
-                self._registrations.append(role)
-
-    def registration_unassociated(self):
-        with self._lock:
-            self.unassociated_registration = True
-
-    def registrations(self):
-        with self._lock:
-            return list(self._registrations)
 
     def record_canvas_change(self, session, target, command, sid):
         with self._lock:
@@ -49,23 +32,21 @@ class ConnectionRegistry:
                 oldest = self._command_order.popleft()
                 self._command_sessions.pop(oldest, None)
                 self._recorded_commands.discard(oldest)
-            role = self._sessions.get(sid, {}).get('role') if sid else None
             # Keep only the most recent target for each canvas session.
             for key in tuple(self._canvas_changes):
                 if key[0] == session:
                     del self._canvas_changes[key]
-            self._canvas_changes[(session, target)] = role
+            self._canvas_changes[(session, target)] = None
             while len(self._canvas_changes) > MAX_CANVAS_SESSIONS:
                 self._canvas_changes.pop(next(iter(self._canvas_changes)))
 
     def canvas_changes(self):
         with self._lock:
-            return [{'session_id': session, 'target_id': target, 'role': role}
-                    for (session, target), role in self._canvas_changes.items()]
+            return [{'session_id': session, 'target_id': target} for session, target in self._canvas_changes]
 
     def opened(self, session_id):
         with self._lock:
-            self._sessions.setdefault(session_id, {'id': str(uuid4()), 'role': None, 'state': 'unknown', 'operation': None, '_active': 0})
+            self._sessions.setdefault(session_id, {'id': str(uuid4()), 'state': 'unknown', 'operation': None, '_active': 0})
 
     def closed(self, session_id):
         with self._lock:
@@ -83,14 +64,6 @@ class ConnectionRegistry:
             for key in tuple(self._canvas_changes):
                 if key[0] == session_id:
                     del self._canvas_changes[key]
-
-    def set_role(self, session_id, role):
-        with self._lock:
-            item = self._sessions.get(session_id)
-            if item is None:
-                return False
-            item['role'] = role
-            return True
 
     def begin(self, session_id, operation):
         with self._lock:

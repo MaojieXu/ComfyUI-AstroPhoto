@@ -116,9 +116,8 @@ def test_task_transition_uses_the_worker_evidence_as_the_primary_event(monkeypat
     events = []
 
     def record(name, phase, **fields):
-        event_id = f"00000000-0000-0000-0000-{len(events):012d}"
-        events.append((name, {"phase": phase, **fields}, event_id))
-        return event_id
+        events.append((name, {"phase": phase, **fields}))
+        return True
 
     monkeypatch.setattr(module.runlog, "record", record)
     monkeypatch.setattr(module, "write_operation", lambda *_args, **_kwargs: None)
@@ -126,13 +125,14 @@ def test_task_transition_uses_the_worker_evidence_as_the_primary_event(monkeypat
     ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(None))
 
     evidence = FailureEvidence("stage_import_copy", "file_copy_failed")
-    event_id = ops.advance("operation", phase="failed", error="FILE_COPY_FAILED", evidence=evidence)
-    assert event_id == "00000000-0000-0000-0000-000000000000"
+    assert ops.advance("operation", phase="failed", error="FILE_COPY_FAILED", evidence=evidence) is None
     assert (events[0][0], events[0][1]["phase"]) == ("operation.transition", "finished")
+    assert events[0][1]["outcome"] == "failed"
     assert events[0][1]["stage"] == "stage_import_copy"
     assert events[0][1]["reason_code"] == "file_copy_failed"
     assert events[0][1]["error_code"] == "FILE_COPY_FAILED"
     assert events[0][1]["failure_role"] == "primary"
+    assert events[0][1]["operation_id"] == "operation"
 
 
 def test_worker_failure_relays_the_terminal_event_instead_of_a_second_primary(monkeypatch):
@@ -143,9 +143,8 @@ def test_worker_failure_relays_the_terminal_event_instead_of_a_second_primary(mo
     events = []
 
     def record(name, phase, **fields):
-        event_id = f"00000000-0000-0000-0000-{len(events):012d}"
-        events.append((name, {"phase": phase, **fields}, event_id))
-        return event_id
+        events.append((name, {"phase": phase, **fields}))
+        return True
 
     monkeypatch.setattr(module.runlog, "record", record)
     monkeypatch.setattr(module, "write_operation", lambda *_args, **_kwargs: None)
@@ -160,11 +159,11 @@ def test_worker_failure_relays_the_terminal_event_instead_of_a_second_primary(mo
     ops.runtime = SimpleNamespace(imports=SimpleNamespace(run=fail))
     ops._run_worker(row)
 
-    kinds = [(name, fields.get("failure_role")) for name, fields, _ in events]
+    kinds = [(name, fields.get("failure_role")) for name, fields in events]
     assert kinds == [("operation.attempt", None), ("operation.transition", "primary"),
                      ("operation.attempt", "propagated")]
-    transition_id = events[1][2]
-    assert events[2][1]["cause_event_id"] == transition_id
-    assert events[2][1]["stage"] == "stage_import_copy"
-    assert events[2][1]["reason_code"] == "file_copy_failed"
-    assert events[2][1]["error_code"] == "FILE_COPY_FAILED"
+    transition, relay = events[1][1], events[2][1]
+    assert transition["operation_id"] == relay["operation_id"] == "operation"
+    assert relay["stage"] == "stage_import_copy"
+    assert relay["reason_code"] == "file_copy_failed"
+    assert relay["error_code"] == "FILE_COPY_FAILED"

@@ -13,7 +13,7 @@ import { formatBytes } from '../storage/format';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import {
   canCancelTask, canRetryTask, hasBindingFailure, notifyTask, refreshTaskNotifications, retryTask, setTaskPanelOpen,
-  startTaskTracking, taskLocalErrors, taskPollError, taskReceipts,
+  startTaskTracking, suspendTaskTracking, taskLocalErrors, taskPollError, taskReceipts,
 } from './taskState';
 import type { StorageLifecycleController } from '../storage/useStorageLifecycle';
 import './tasks.css';
@@ -30,7 +30,28 @@ const props = withDefaults(defineProps<{ lifecycle?: StorageLifecycleController;
 const emit = defineEmits<{ resume: [id: string]; settings: [] }>();
 const { t, locale } = useI18n();
 watch(locale, refreshTaskNotifications);
-useIssueNotice(() => taskPollError.value ? { title: t('taskPanel.updateFailed'), details: [taskPollError.value] } : undefined);
+useIssueNotice(pollIssue);
+
+// A poll failure caused by an unopened store repeats the storage error the lifecycle
+// already presents. Keep it inline in the panel instead of stacking a second notice.
+function pollIssue() {
+  const error = taskPollError.value;
+  if (!error) return undefined;
+  const state = props.lifecycle?.lifecycle.value;
+  const derived = Boolean(state?.error) && ['waiting_user', 'waiting_retry'].includes(state?.lifecycle_status ?? '')
+    && (error.code === 'STORAGE_NOT_OPEN' || error.code === 'STORAGE_UNAVAILABLE');
+  if (derived) return undefined;
+  const reason = errorText(t, error);
+  const storageFacts = error.code === 'STORAGE_NOT_OPEN' || error.code === 'STORAGE_UNAVAILABLE';
+  const lines = [reason, storageFacts ? t('taskPanel.diagnosticsUnavailable') : '', error.code,
+    error.stage ? `${t('diagnostics.stage')}: ${error.stage}` : '',
+    error.reasonCode ? `${t('diagnostics.reasonCode')}: ${error.reasonCode}` : '',
+    error.requestId ? `${t('diagnostics.requestId')}: ${error.requestId}` : '',
+  ].filter(Boolean);
+  return { title: t('taskPanel.updateFailed'), description: t('taskPanel.updateFailedHint', { reason }),
+    details: lines, code: error.code, area: 'tasks' as const,
+    requestId: error.requestId, stage: error.stage, reasonCode: error.reasonCode };
+}
 const terminalPhases = new Set(['completed', 'failed', 'cancelled']);
 const pending = ref('');
 const dismissed = ref(readDismissed());
@@ -204,12 +225,14 @@ function openSettings() {
 }
 onMounted(() => {
   setTaskPanelOpen(true);
-  watch(() => props.enabled, enabled => {
+  watch(() => props.enabled && (props.lifecycle?.ready.value ?? true), enabled => {
     if (enabled) startTaskTracking((key, values, fallback) => t(key, values || {}, fallback ?? ''));
-  }, { immediate: true });
+    else suspendTaskTracking();
+  }, { immediate: true, flush: 'sync' });
 });
 onScopeDispose(() => {
   lifetime.abort();
+  suspendTaskTracking();
   setTaskPanelOpen(false);
 });
 </script>

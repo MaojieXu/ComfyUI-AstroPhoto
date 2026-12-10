@@ -712,38 +712,12 @@
     ],
     "diagnostics": [
       {
-        "auth": "diagnostics_read",
-        "handler": "search_handler",
-        "json_limit": 8192,
-        "method": "POST",
-        "path": "/diagnostics/search",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.SearchRequest"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.SearchResponse"
-          }
-        },
-        "source": "astrophoto/system/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "diagnostics_read",
-        "handler": "get_handler",
-        "json_limit": 8192,
-        "method": "POST",
-        "path": "/diagnostics/get",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.GetRequest"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.GetResponse"
-          }
-        },
+        "auth": "diagnostics_write",
+        "handler": "session_log_handler",
+        "method": "GET",
+        "path": "/diagnostics/session-log",
+        "request_body": "none",
+        "schemas": {},
         "source": "astrophoto/system/routes.py",
         "status": 200
       },
@@ -767,6 +741,36 @@
       },
       {
         "auth": "diagnostics_write",
+        "handler": "frontend_started_handler",
+        "json_limit": 256,
+        "method": "POST",
+        "path": "/diagnostics/frontend-started",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 204
+      },
+      {
+        "auth": "diagnostics_write",
+        "handler": "sidebar_refresh_handler",
+        "json_limit": 256,
+        "method": "POST",
+        "path": "/diagnostics/sidebar-refresh",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
+          }
+        },
+        "source": "astrophoto/system/routes.py",
+        "status": 204
+      },
+      {
+        "auth": "diagnostics_write",
         "handler": "notification_handler",
         "json_limit": 4096,
         "method": "POST",
@@ -782,21 +786,6 @@
         },
         "source": "astrophoto/system/routes.py",
         "status": 202
-      },
-      {
-        "auth": "diagnostics_write",
-        "handler": "export_handler",
-        "json_limit": 8192,
-        "method": "POST",
-        "path": "/diagnostics/export",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.system.schemas.ExportRequest"
-          }
-        },
-        "source": "astrophoto/system/routes.py",
-        "status": 200
       }
     ],
     "direct-import": [
@@ -927,24 +916,6 @@
           },
           "response": {
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceUpdateResult"
-          }
-        },
-        "source": "astrophoto/equipment/devices/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "equipment",
-        "handler": "archive_name",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/equipment/by-name/archive",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.equipment.schemas.ArchiveByName"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
           }
         },
         "source": "astrophoto/equipment/devices/routes.py",
@@ -1133,48 +1104,6 @@
       },
       {
         "auth": "equipment",
-        "handler": "archive",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/equipment/{id}/archive",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
-          },
-          "path": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
-          }
-        },
-        "source": "astrophoto/equipment/devices/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "equipment",
-        "handler": "restore",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/equipment/{id}/restore",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
-          },
-          "path": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
-          }
-        },
-        "source": "astrophoto/equipment/devices/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "equipment",
         "handler": "resolve_name",
         "json_limit": 65536,
         "method": "POST",
@@ -1204,24 +1133,6 @@
           },
           "response": {
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainUpdateResult"
-          }
-        },
-        "source": "astrophoto/equipment/trains/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "equipment",
-        "handler": "archive_name",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/optical-trains/by-name/archive",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.equipment.schemas.ArchiveByName"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
           }
         },
         "source": "astrophoto/equipment/trains/routes.py",
@@ -1324,48 +1235,6 @@
         "schemas": {
           "body": {
             "$ref": "#/http_schemas/models/validation.astrophoto.equipment.trains.schemas.PatchTrain"
-          },
-          "path": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
-          }
-        },
-        "source": "astrophoto/equipment/trains/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "equipment",
-        "handler": "archive",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/optical-trains/{id}/archive",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
-          },
-          "path": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
-          }
-        },
-        "source": "astrophoto/equipment/trains/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "equipment",
-        "handler": "restore",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/optical-trains/{id}/restore",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
           },
           "path": {
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
@@ -1554,82 +1423,10 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.batch.ResolveRequest"
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.resolution.ResolveRequest"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.batch.ResolveResult"
-          }
-        },
-        "source": "astrophoto/assets/library/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "library",
-        "handler": "apply_preset",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/library/batch-apply-preset",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.batch.ApplyPreset"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.batch.BatchResult"
-          }
-        },
-        "source": "astrophoto/assets/library/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "library",
-        "handler": "batch_edit",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/library/batch-edit",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.batch.EditRequest"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.batch.BatchResult"
-          }
-        },
-        "source": "astrophoto/assets/library/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "library",
-        "handler": "batch_impacts",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/library/batch-deletion-impact",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.batch.ImpactRequest"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.batch.BatchResult"
-          }
-        },
-        "source": "astrophoto/assets/library/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "library",
-        "handler": "batch_delete",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/library/batch-delete",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.assets.library.batch.DeleteBatch"
-          },
-          "response": {
-            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.batch.BatchResult"
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.resolution.ResolveResult"
           }
         },
         "source": "astrophoto/assets/library/routes.py",
@@ -2036,7 +1833,7 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.storage.schemas.StorageResetRequest"
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
           },
           "response": {
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
@@ -2631,55 +2428,6 @@
           "sources"
         ],
         "title": "AppendInput",
-        "type": "object"
-      },
-      "ApplyPreset": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/Target"
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Items",
-            "type": "array"
-          },
-          "preset_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Preset Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "preset_id",
-          "items"
-        ],
-        "title": "ApplyPreset",
-        "type": "object"
-      },
-      "ArchiveByName": {
-        "additionalProperties": false,
-        "properties": {
-          "archived": {
-            "title": "Archived",
-            "type": "boolean"
-          },
-          "name": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "archived"
-        ],
-        "title": "ArchiveByName",
         "type": "object"
       },
       "AssetListQuery": {
@@ -4249,22 +3997,6 @@
             "default": null,
             "title": "Error"
           },
-          "event_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Event Id"
-          },
           "reason_code": {
             "anyOf": [
               {
@@ -4308,23 +4040,6 @@
           "items"
         ],
         "title": "BatchBindingResult",
-        "type": "object"
-      },
-      "BatchResult": {
-        "additionalProperties": true,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/ItemResult"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "BatchResult",
         "type": "object"
       },
       "BindMasters": {
@@ -7609,25 +7324,6 @@
         "title": "DefaultWorkspace",
         "type": "object"
       },
-      "DeleteBatch": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/DeleteTarget"
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "DeleteBatch",
-        "type": "object"
-      },
       "DeleteConfirmation": {
         "additionalProperties": false,
         "properties": {
@@ -7725,127 +7421,6 @@
           "name"
         ],
         "title": "DeleteInput",
-        "type": "object"
-      },
-      "DeleteTarget": {
-        "additionalProperties": false,
-        "properties": {
-          "asset_type": {
-            "anyOf": [
-              {
-                "enum": [
-                  "image_result",
-                  "master_frame",
-                  "subframe_collection",
-                  "video"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Asset Type"
-          },
-          "file_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "File Name"
-          },
-          "file_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "File Path"
-          },
-          "id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "impact_revision": {
-            "minLength": 1,
-            "title": "Impact Revision",
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "enum": [
-                  "calibration_master",
-                  "image_result",
-                  "subframe_collection",
-                  "video"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Kind"
-          },
-          "member_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Member Id"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Name"
-          }
-        },
-        "required": [
-          "impact_revision"
-        ],
-        "title": "DeleteTarget",
         "type": "object"
       },
       "DeletionReceipt": {
@@ -8179,17 +7754,6 @@
             ],
             "title": "Aperture Mm"
           },
-          "archived_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archived At Utc"
-          },
           "back_focus_mm": {
             "anyOf": [
               {
@@ -8424,7 +7988,6 @@
           "center_wavelength_nm",
           "bandwidth_nm",
           "filter_size",
-          "archived_at_utc",
           "row_version",
           "created_at_utc",
           "updated_at_utc",
@@ -8481,16 +8044,6 @@
             ],
             "default": null,
             "title": "After"
-          },
-          "archived": {
-            "default": "false",
-            "enum": [
-              "all",
-              "false",
-              "true"
-            ],
-            "title": "Archived",
-            "type": "string"
           },
           "exact_name": {
             "anyOf": [
@@ -8584,17 +8137,6 @@
               }
             ],
             "title": "Aperture Mm"
-          },
-          "archived_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archived At Utc"
           },
           "back_focus_mm": {
             "anyOf": [
@@ -8823,7 +8365,6 @@
           "center_wavelength_nm",
           "bandwidth_nm",
           "filter_size",
-          "archived_at_utc",
           "row_version",
           "created_at_utc",
           "updated_at_utc"
@@ -8857,18 +8398,6 @@
             ],
             "default": null,
             "title": "Aperture Mm"
-          },
-          "archived_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Archived At Utc"
           },
           "back_focus_mm": {
             "anyOf": [
@@ -9124,176 +8653,6 @@
         "title": "DeviceUpdateResult",
         "type": "object"
       },
-      "DiagnosticEvent": {
-        "additionalProperties": true,
-        "properties": {
-          "attachment": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Attachment"
-          },
-          "attrs": {
-            "additionalProperties": true,
-            "title": "Attrs",
-            "type": "object"
-          },
-          "cause_event_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Cause Event Id"
-          },
-          "duration_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Duration Ms"
-          },
-          "error_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Error Code"
-          },
-          "event_id": {
-            "title": "Event Id",
-            "type": "string"
-          },
-          "event_name": {
-            "title": "Event Name",
-            "type": "string"
-          },
-          "failure_role": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Failure Role"
-          },
-          "ids": {
-            "additionalProperties": true,
-            "title": "Ids",
-            "type": "object"
-          },
-          "ingested_at_ms": {
-            "title": "Ingested At Ms",
-            "type": "integer"
-          },
-          "level": {
-            "enum": [
-              "ERROR",
-              "INFO",
-              "WARNING"
-            ],
-            "title": "Level",
-            "type": "string"
-          },
-          "node_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Node Type"
-          },
-          "occurred_at_ms": {
-            "title": "Occurred At Ms",
-            "type": "integer"
-          },
-          "outcome": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Outcome"
-          },
-          "phase": {
-            "title": "Phase",
-            "type": "string"
-          },
-          "reason_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Reason Code"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "stage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Stage"
-          }
-        },
-        "required": [
-          "event_id",
-          "occurred_at_ms",
-          "ingested_at_ms",
-          "source",
-          "event_name",
-          "level",
-          "phase",
-          "ids",
-          "attrs"
-        ],
-        "title": "DiagnosticEvent",
-        "type": "object"
-      },
       "DirectoryEntry": {
         "additionalProperties": true,
         "properties": {
@@ -9388,34 +8747,6 @@
         "title": "EditFile",
         "type": "object"
       },
-      "EditRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/Target"
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Items",
-            "type": "array"
-          },
-          "patch": {
-            "additionalProperties": {
-              "$ref": "#/http_schemas/$defs/JsonValue"
-            },
-            "minProperties": 1,
-            "title": "Patch",
-            "type": "object"
-          }
-        },
-        "required": [
-          "items",
-          "patch"
-        ],
-        "title": "EditRequest",
-        "type": "object"
-      },
       "Empty": {
         "additionalProperties": false,
         "description": "An explicit empty JSON object.",
@@ -9431,14 +8762,6 @@
             "title": "Code",
             "type": "string"
           },
-          "event_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Event Id",
-            "type": "string"
-          },
           "reason_code": {
             "title": "Reason Code",
             "type": "string"
@@ -9452,135 +8775,6 @@
           "code"
         ],
         "title": "ErrorCode",
-        "type": "object"
-      },
-      "EvidenceNote": {
-        "additionalProperties": true,
-        "properties": {
-          "code": {
-            "enum": [
-              "missing_link",
-              "receipt_unavailable",
-              "records_dropped",
-              "retention_window"
-            ],
-            "title": "Code",
-            "type": "string"
-          },
-          "event_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Event Id"
-          },
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "id_kind": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id Kind"
-          }
-        },
-        "required": [
-          "code"
-        ],
-        "title": "EvidenceNote",
-        "type": "object"
-      },
-      "ExportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "selector": {
-            "$ref": "#/http_schemas/$defs/ExportSelector"
-          }
-        },
-        "required": [
-          "selector"
-        ],
-        "title": "ExportRequest",
-        "type": "object"
-      },
-      "ExportSelector": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "pattern": "^[0-9a-zA-Z][0-9a-zA-Z-]{0,127}$",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "event_id",
-              "mcp_call_id",
-              "operation_id",
-              "preview_id",
-              "prompt_id",
-              "request_id",
-              "siril_result_id",
-              "siril_run_id",
-              "trace_id"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "node_id": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Node Id"
-          },
-          "occurred_at": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Occurred At"
-          }
-        },
-        "required": [
-          "kind",
-          "id"
-        ],
-        "title": "ExportSelector",
         "type": "object"
       },
       "ExtensionIdentity": {
@@ -10027,13 +9221,24 @@
             "title": "Area",
             "type": "string"
           },
-          "event_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Event Id",
-            "type": "string"
+          "failure_detail": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clipboard_rejected",
+                  "clipboard_unavailable",
+                  "invalid_json",
+                  "invalid_schema",
+                  "timeout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Failure Detail"
           },
           "http_status": {
             "anyOf": [
@@ -10051,6 +9256,7 @@
           },
           "kind": {
             "enum": [
+              "clipboard_error",
               "component_error",
               "network_error",
               "response_decode_error"
@@ -10058,10 +9264,22 @@
             "title": "Kind",
             "type": "string"
           },
-          "occurred_at": {
+          "operation": {
             "anyOf": [
               {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
+                "enum": [
+                  "/catalog/projects",
+                  "/equipment",
+                  "/library/assets",
+                  "/library/import-groups",
+                  "/mcp",
+                  "/previews/settings",
+                  "/status",
+                  "/storage",
+                  "/storage/lifecycle",
+                  "/storage/open",
+                  "/storage/operations"
+                ],
                 "type": "string"
               },
               {
@@ -10069,7 +9287,7 @@
               }
             ],
             "default": null,
-            "title": "Occurred At"
+            "title": "Operation"
           },
           "request_id": {
             "anyOf": [
@@ -10086,10 +9304,23 @@
             ],
             "default": null,
             "title": "Request Id"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "maximum": 120000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Ms"
           }
         },
         "required": [
-          "event_id",
           "kind",
           "area"
         ],
@@ -10099,10 +9330,6 @@
       "FrontendReportResponse": {
         "additionalProperties": true,
         "properties": {
-          "event_id": {
-            "title": "Event Id",
-            "type": "string"
-          },
           "request_id": {
             "anyOf": [
               {
@@ -10116,179 +9343,15 @@
             "title": "Request Id"
           },
           "status": {
-            "enum": [
-              "accepted",
-              "duplicate"
-            ],
+            "const": "accepted",
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
-          "status",
-          "event_id"
+          "status"
         ],
         "title": "FrontendReportResponse",
-        "type": "object"
-      },
-      "GetRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "cursor": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 16,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Cursor"
-          },
-          "id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "pattern": "^[0-9a-zA-Z][0-9a-zA-Z-]{0,127}$",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "event_id",
-              "mcp_call_id",
-              "operation_id",
-              "preview_id",
-              "prompt_id",
-              "request_id",
-              "siril_result_id",
-              "siril_run_id",
-              "trace_id"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "node_id": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Node Id"
-          },
-          "occurred_at": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Occurred At"
-          }
-        },
-        "required": [
-          "kind",
-          "id"
-        ],
-        "title": "GetRequest",
-        "type": "object"
-      },
-      "GetResponse": {
-        "additionalProperties": true,
-        "properties": {
-          "events": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/DiagnosticEvent"
-            },
-            "title": "Events",
-            "type": "array"
-          },
-          "evidence_notes": {
-            "default": [],
-            "items": {
-              "$ref": "#/http_schemas/$defs/EvidenceNote"
-            },
-            "title": "Evidence Notes",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Next Cursor"
-          },
-          "operation": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/OperationProjection"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Request Id"
-          },
-          "selector": {
-            "$ref": "#/http_schemas/$defs/GetRequest"
-          },
-          "status": {
-            "enum": [
-              "found",
-              "no_match",
-              "partial",
-              "unverifiable"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/SearchItem"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          }
-        },
-        "required": [
-          "status",
-          "selector",
-          "events"
-        ],
-        "title": "GetResponse",
         "type": "object"
       },
       "GroupQuery": {
@@ -11189,25 +10252,6 @@
         "title": "Impact",
         "type": "object"
       },
-      "ImpactRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/Target"
-            },
-            "maxItems": 100,
-            "minItems": 1,
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "ImpactRequest",
-        "type": "object"
-      },
       "ImportErrorEntry": {
         "additionalProperties": true,
         "properties": {
@@ -11220,14 +10264,6 @@
             "exclusiveMinimum": 0,
             "title": "Entry",
             "type": "integer"
-          },
-          "event_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Event Id",
-            "type": "string"
           },
           "reason_code": {
             "title": "Reason Code",
@@ -11701,167 +10737,6 @@
         "title": "InspectorBinding",
         "type": "object"
       },
-      "ItemError": {
-        "additionalProperties": true,
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "details": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "$ref": "#/http_schemas/$defs/JsonValue"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Details"
-          },
-          "event_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Event Id"
-          },
-          "reason_code": {
-            "title": "Reason Code",
-            "type": "string"
-          },
-          "stage": {
-            "title": "Stage",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "stage",
-          "reason_code"
-        ],
-        "title": "ItemError",
-        "type": "object"
-      },
-      "ItemResult": {
-        "additionalProperties": true,
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/ItemError"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "enum": [
-                  "calibration_master",
-                  "image_result",
-                  "subframe_collection",
-                  "video"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Kind"
-          },
-          "member_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Member Id"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Name"
-          },
-          "result": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "$ref": "#/http_schemas/$defs/JsonValue"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Result"
-          },
-          "status": {
-            "enum": [
-              "failed",
-              "succeeded"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "ItemResult",
-        "type": "object"
-      },
       "JobEntry": {
         "additionalProperties": true,
         "properties": {
@@ -12070,6 +10945,17 @@
             "title": "Expected Revision",
             "type": "integer"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/LocationPolicyIntent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "order": {
             "items": {
               "format": "uuid",
@@ -12111,6 +10997,40 @@
           "quotas"
         ],
         "title": "LocationPolicy",
+        "type": "object"
+      },
+      "LocationPolicyIntent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "quota",
+              "reorder"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "location_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Location Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "LocationPolicyIntent",
         "type": "object"
       },
       "LocationReceipt": {
@@ -12741,11 +11661,6 @@
       "NameLookup": {
         "additionalProperties": false,
         "properties": {
-          "include_archived": {
-            "default": false,
-            "title": "Include Archived",
-            "type": "boolean"
-          },
           "name": {
             "maxLength": 120,
             "minLength": 1,
@@ -13423,22 +12338,6 @@
             "default": null,
             "title": "Error Code"
           },
-          "event_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Event Id",
-            "type": "string"
-          },
-          "generation": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Generation",
-            "type": "string"
-          },
           "kind": {
             "enum": [
               "error",
@@ -13452,8 +12351,7 @@
           "node_id": {
             "anyOf": [
               {
-                "maxLength": 128,
-                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]{1,128}$",
                 "type": "string"
               },
               {
@@ -13462,19 +12360,6 @@
             ],
             "default": null,
             "title": "Node Id"
-          },
-          "occurred_at": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Occurred At"
           },
           "operation_id": {
             "anyOf": [
@@ -13495,8 +12380,7 @@
           "prompt_id": {
             "anyOf": [
               {
-                "maxLength": 128,
-                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]{1,128}$",
                 "type": "string"
               },
               {
@@ -13509,7 +12393,7 @@
           "reason_code": {
             "anyOf": [
               {
-                "pattern": "^[a-z][a-z0-9_.]{1,63}$",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
                 "type": "string"
               },
               {
@@ -13538,7 +12422,7 @@
           "stage": {
             "anyOf": [
               {
-                "pattern": "^[a-z][a-z0-9_.]{1,63}$",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$",
                 "type": "string"
               },
               {
@@ -13550,8 +12434,6 @@
           }
         },
         "required": [
-          "event_id",
-          "generation",
           "kind",
           "area"
         ],
@@ -13561,10 +12443,6 @@
       "NotificationReportResponse": {
         "additionalProperties": true,
         "properties": {
-          "event_id": {
-            "title": "Event Id",
-            "type": "string"
-          },
           "request_id": {
             "anyOf": [
               {
@@ -13578,17 +12456,13 @@
             "title": "Request Id"
           },
           "status": {
-            "enum": [
-              "accepted",
-              "duplicate"
-            ],
+            "const": "accepted",
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
-          "status",
-          "event_id"
+          "status"
         ],
         "title": "NotificationReportResponse",
         "type": "object"
@@ -13626,72 +12500,6 @@
           "operations"
         ],
         "title": "OperationList",
-        "type": "object"
-      },
-      "OperationProjection": {
-        "additionalProperties": true,
-        "properties": {
-          "counts": {
-            "additionalProperties": true,
-            "default": {},
-            "title": "Counts",
-            "type": "object"
-          },
-          "created_at_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Created At Ms"
-          },
-          "error_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Error Code"
-          },
-          "finished_at_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Finished At Ms"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "operation_id": {
-            "title": "Operation Id",
-            "type": "string"
-          },
-          "phase": {
-            "title": "Phase",
-            "type": "string"
-          }
-        },
-        "required": [
-          "operation_id",
-          "kind",
-          "phase"
-        ],
-        "title": "OperationProjection",
         "type": "object"
       },
       "OperationStatus": {
@@ -13748,18 +12556,6 @@
             ],
             "default": null,
             "title": "Accessory Id"
-          },
-          "archived_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Archived At Utc"
           },
           "camera_id": {
             "anyOf": [
@@ -15750,264 +14546,6 @@
         "title": "ResultOwner",
         "type": "object"
       },
-      "SearchItem": {
-        "additionalProperties": true,
-        "properties": {
-          "error_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Error Code"
-          },
-          "event_id": {
-            "title": "Event Id",
-            "type": "string"
-          },
-          "event_name": {
-            "title": "Event Name",
-            "type": "string"
-          },
-          "ids": {
-            "additionalProperties": true,
-            "title": "Ids",
-            "type": "object"
-          },
-          "level": {
-            "enum": [
-              "ERROR",
-              "INFO",
-              "WARNING"
-            ],
-            "title": "Level",
-            "type": "string"
-          },
-          "occurred_at_ms": {
-            "title": "Occurred At Ms",
-            "type": "integer"
-          },
-          "outcome": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Outcome"
-          },
-          "reason_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Reason Code"
-          },
-          "source": {
-            "enum": [
-              "diagnostics",
-              "frontend",
-              "host",
-              "host.api",
-              "host.lifecycle",
-              "host.node",
-              "host.preview",
-              "host.siril",
-              "host.storage",
-              "mcp.http",
-              "mcp.server",
-              "mcp.tool"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "stage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Stage"
-          }
-        },
-        "required": [
-          "event_id",
-          "occurred_at_ms",
-          "source",
-          "event_name",
-          "level",
-          "ids"
-        ],
-        "title": "SearchItem",
-        "type": "object"
-      },
-      "SearchRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "cursor": {
-            "anyOf": [
-              {
-                "maxLength": 512,
-                "minLength": 16,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Cursor"
-          },
-          "error_code": {
-            "anyOf": [
-              {
-                "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Error Code"
-          },
-          "limit": {
-            "default": 20,
-            "maximum": 50,
-            "minimum": 1,
-            "title": "Limit",
-            "type": "integer"
-          },
-          "scope": {
-            "default": "failures",
-            "enum": [
-              "failures",
-              "notifications"
-            ],
-            "title": "Scope",
-            "type": "string"
-          },
-          "since": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Since"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "enum": [
-                  "diagnostics",
-                  "frontend",
-                  "host",
-                  "host.api",
-                  "host.lifecycle",
-                  "host.node",
-                  "host.preview",
-                  "host.siril",
-                  "host.storage",
-                  "mcp.http",
-                  "mcp.server",
-                  "mcp.tool"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Source"
-          },
-          "until": {
-            "anyOf": [
-              {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(?:Z|[+-]\\d{2}:\\d{2})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Until"
-          }
-        },
-        "title": "SearchRequest",
-        "type": "object"
-      },
-      "SearchResponse": {
-        "additionalProperties": true,
-        "properties": {
-          "evidence_notes": {
-            "default": [],
-            "items": {
-              "$ref": "#/http_schemas/$defs/EvidenceNote"
-            },
-            "title": "Evidence Notes",
-            "type": "array"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/SearchItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Next Cursor"
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Request Id"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "SearchResponse",
-        "type": "object"
-      },
       "Selection": {
         "additionalProperties": false,
         "properties": {
@@ -16339,18 +14877,6 @@
             "default": null,
             "title": "Details"
           },
-          "event_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Event Id"
-          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -16510,41 +15036,6 @@
         "title": "StorageReset",
         "type": "object"
       },
-      "StorageResetRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "backup_directory": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Backup Directory"
-          },
-          "backup_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Backup Id"
-          }
-        },
-        "title": "StorageResetRequest",
-        "type": "object"
-      },
       "StorageSettings": {
         "additionalProperties": true,
         "properties": {
@@ -16620,29 +15111,6 @@
             },
             "title": "Notices",
             "type": "array"
-          },
-          "notification_alias": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notification Alias"
-          },
-          "notification_generation": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Notification Generation",
-            "type": "string"
           },
           "reason": {
             "anyOf": [
@@ -17990,38 +16458,6 @@
           "extension": {
             "$ref": "#/http_schemas/$defs/ExtensionIdentity"
           },
-          "notification_alias": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Notification Alias"
-          },
-          "notification_generation": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Notification Generation"
-          },
           "runtime": {
             "$ref": "#/http_schemas/$defs/Registration"
           },
@@ -18064,119 +16500,6 @@
           "compatibility"
         ],
         "title": "SystemStatus",
-        "type": "object"
-      },
-      "Target": {
-        "additionalProperties": false,
-        "properties": {
-          "asset_type": {
-            "anyOf": [
-              {
-                "enum": [
-                  "image_result",
-                  "master_frame",
-                  "subframe_collection",
-                  "video"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Asset Type"
-          },
-          "file_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "File Name"
-          },
-          "file_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "File Path"
-          },
-          "id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "enum": [
-                  "calibration_master",
-                  "image_result",
-                  "subframe_collection",
-                  "video"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Kind"
-          },
-          "member_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Member Id"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Name"
-          }
-        },
-        "title": "Target",
         "type": "object"
       },
       "TaskPath": {
@@ -18223,17 +16546,6 @@
             ],
             "title": "Accessory Id"
           },
-          "archived_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archived At Utc"
-          },
           "camera_id": {
             "anyOf": [
               {
@@ -18259,17 +16571,6 @@
           "created_at_utc": {
             "title": "Created At Utc",
             "type": "string"
-          },
-          "deleted_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deleted At Utc"
           },
           "filter_ids": {
             "items": {
@@ -18335,16 +16636,6 @@
             "title": "Row Version",
             "type": "integer"
           },
-          "status": {
-            "enum": [
-              "archived",
-              "deleted",
-              "draft",
-              "published"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
           "summary": {
             "$ref": "#/http_schemas/$defs/TrainSummary"
           },
@@ -18362,12 +16653,9 @@
           "accessory_id",
           "filter_ids",
           "other_ids",
-          "archived_at_utc",
           "row_version",
           "created_at_utc",
           "updated_at_utc",
-          "deleted_at_utc",
-          "status",
           "summary",
           "components"
         ],
@@ -18423,16 +16711,6 @@
             "default": null,
             "title": "After"
           },
-          "archived": {
-            "default": "false",
-            "enum": [
-              "all",
-              "false",
-              "true"
-            ],
-            "title": "Archived",
-            "type": "string"
-          },
           "exact_name": {
             "anyOf": [
               {
@@ -18477,23 +16755,6 @@
             ],
             "default": null,
             "title": "Sort"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "enum": [
-                  "archived",
-                  "draft",
-                  "published"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
           }
         },
         "title": "TrainQuery",
@@ -18517,17 +16778,6 @@
             ],
             "title": "Accessory Id"
           },
-          "archived_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archived At Utc"
-          },
           "camera_id": {
             "anyOf": [
               {
@@ -18546,17 +16796,6 @@
           "created_at_utc": {
             "title": "Created At Utc",
             "type": "string"
-          },
-          "deleted_at_utc": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deleted At Utc"
           },
           "filter_ids": {
             "items": {
@@ -18622,16 +16861,6 @@
             "title": "Row Version",
             "type": "integer"
           },
-          "status": {
-            "enum": [
-              "archived",
-              "deleted",
-              "draft",
-              "published"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
           "summary": {
             "$ref": "#/http_schemas/$defs/TrainSummary"
           },
@@ -18649,12 +16878,9 @@
           "accessory_id",
           "filter_ids",
           "other_ids",
-          "archived_at_utc",
           "row_version",
           "created_at_utc",
           "updated_at_utc",
-          "deleted_at_utc",
-          "status",
           "summary"
         ],
         "title": "TrainRecord",
@@ -19649,14 +17875,6 @@
             "default": null,
             "title": "Details"
           },
-          "event_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Event Id",
-            "type": "string"
-          },
           "master_ids": {
             "items": {
               "format": "uuid",
@@ -19690,14 +17908,6 @@
           "code": {
             "minLength": 1,
             "title": "Code",
-            "type": "string"
-          },
-          "event_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Event Id",
             "type": "string"
           },
           "master_ids": {
@@ -20015,12 +18225,6 @@
       "serialization.astrophoto.assets.imports.schemas.PreviewResult": {
         "$ref": "#/http_schemas/$defs/PreviewResult"
       },
-      "serialization.astrophoto.assets.library.batch.BatchResult": {
-        "$ref": "#/http_schemas/$defs/BatchResult"
-      },
-      "serialization.astrophoto.assets.library.batch.ResolveResult": {
-        "$ref": "#/http_schemas/$defs/ResolveResult"
-      },
       "serialization.astrophoto.assets.library.fits_routes.FitsPage": {
         "$ref": "#/http_schemas/$defs/FitsPage"
       },
@@ -20035,6 +18239,9 @@
       },
       "serialization.astrophoto.assets.library.named.UpdateResult": {
         "$ref": "#/http_schemas/$defs/UpdateResult"
+      },
+      "serialization.astrophoto.assets.library.resolution.ResolveResult": {
+        "$ref": "#/http_schemas/$defs/ResolveResult"
       },
       "serialization.astrophoto.assets.library.schemas.AssetPage": {
         "$ref": "#/http_schemas/$defs/AssetPage"
@@ -20205,14 +18412,8 @@
       "serialization.astrophoto.system.schemas.FrontendReportResponse": {
         "$ref": "#/http_schemas/$defs/FrontendReportResponse"
       },
-      "serialization.astrophoto.system.schemas.GetResponse": {
-        "$ref": "#/http_schemas/$defs/GetResponse"
-      },
       "serialization.astrophoto.system.schemas.NotificationReportResponse": {
         "$ref": "#/http_schemas/$defs/NotificationReportResponse"
-      },
-      "serialization.astrophoto.system.schemas.SearchResponse": {
-        "$ref": "#/http_schemas/$defs/SearchResponse"
       },
       "serialization.astrophoto.system.schemas.SystemStatus": {
         "$ref": "#/http_schemas/$defs/SystemStatus"
@@ -20320,21 +18521,6 @@
       "validation.astrophoto.assets.imports.schemas.TaskPath": {
         "$ref": "#/http_schemas/$defs/TaskPath"
       },
-      "validation.astrophoto.assets.library.batch.ApplyPreset": {
-        "$ref": "#/http_schemas/$defs/ApplyPreset"
-      },
-      "validation.astrophoto.assets.library.batch.DeleteBatch": {
-        "$ref": "#/http_schemas/$defs/DeleteBatch"
-      },
-      "validation.astrophoto.assets.library.batch.EditRequest": {
-        "$ref": "#/http_schemas/$defs/EditRequest"
-      },
-      "validation.astrophoto.assets.library.batch.ImpactRequest": {
-        "$ref": "#/http_schemas/$defs/ImpactRequest"
-      },
-      "validation.astrophoto.assets.library.batch.ResolveRequest": {
-        "$ref": "#/http_schemas/$defs/ResolveRequest"
-      },
       "validation.astrophoto.assets.library.fits_routes.FitsQuery": {
         "$ref": "#/http_schemas/$defs/FitsQuery"
       },
@@ -20355,6 +18541,9 @@
       },
       "validation.astrophoto.assets.library.named.UpdateInput": {
         "$ref": "#/http_schemas/$defs/UpdateInput"
+      },
+      "validation.astrophoto.assets.library.resolution.ResolveRequest": {
+        "$ref": "#/http_schemas/$defs/ResolveRequest"
       },
       "validation.astrophoto.assets.library.schemas.AssetListQuery": {
         "$ref": "#/http_schemas/$defs/AssetListQuery"
@@ -20439,9 +18628,6 @@
       "validation.astrophoto.equipment.devices.schemas.UpdateDeviceByName": {
         "$ref": "#/http_schemas/$defs/UpdateDeviceByName"
       },
-      "validation.astrophoto.equipment.schemas.ArchiveByName": {
-        "$ref": "#/http_schemas/$defs/ArchiveByName"
-      },
       "validation.astrophoto.equipment.schemas.DeleteConfirmation": {
         "$ref": "#/http_schemas/$defs/DeleteConfirmation"
       },
@@ -20493,29 +18679,17 @@
       "validation.astrophoto.storage.schemas.SettingsUpdate": {
         "$ref": "#/http_schemas/$defs/SettingsUpdate"
       },
-      "validation.astrophoto.storage.schemas.StorageResetRequest": {
-        "$ref": "#/http_schemas/$defs/StorageResetRequest"
-      },
       "validation.astrophoto.storage.schemas.UpdateLocation": {
         "$ref": "#/http_schemas/$defs/UpdateLocation"
       },
       "validation.astrophoto.storage.schemas.VolumeUpdate": {
         "$ref": "#/http_schemas/$defs/VolumeUpdate"
       },
-      "validation.astrophoto.system.schemas.ExportRequest": {
-        "$ref": "#/http_schemas/$defs/ExportRequest"
-      },
       "validation.astrophoto.system.schemas.FrontendErrorReport": {
         "$ref": "#/http_schemas/$defs/FrontendErrorReport"
       },
-      "validation.astrophoto.system.schemas.GetRequest": {
-        "$ref": "#/http_schemas/$defs/GetRequest"
-      },
       "validation.astrophoto.system.schemas.NotificationReport": {
         "$ref": "#/http_schemas/$defs/NotificationReport"
-      },
-      "validation.astrophoto.system.schemas.SearchRequest": {
-        "$ref": "#/http_schemas/$defs/SearchRequest"
       },
       "validation.astrophoto.workflow.preview.routes.FitsPreviewInput": {
         "$ref": "#/http_schemas/$defs/FitsPreviewInput"
@@ -21251,19 +19425,10 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Search equipment by name or product name. Filter by type and archive status, then sort and paginate.",
+          "description": "Search equipment by name or product name. Filter by type, then sort and paginate.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "archive_filter": {
-                "description": "active: not archived; archived: archived only; all: both.",
-                "enum": [
-                  "active",
-                  "archived",
-                  "all"
-                ],
-                "type": "string"
-              },
               "continue_with": {
                 "anyOf": [
                   {
@@ -21340,10 +19505,6 @@
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "include_archived": {
-                "default": false,
-                "type": "boolean"
-              },
               "name": {
                 "description": "Unique equipment or equipment group name.",
                 "maxLength": 120,
@@ -22174,45 +20335,6 @@
             }
           },
           "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Archive or restore an equipment item by exact name; archived=true archives, false restores.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "archived": {
-                "type": "boolean"
-              },
-              "name": {
-                "description": "Unique equipment or equipment group name.",
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "archived"
-            ],
-            "type": "object"
-          },
-          "name": "equipment_set_archived",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 80,
-          "title": "Equipment Set Archived"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
             "destructiveHint": true,
             "idempotentHint": false,
             "openWorldHint": false
@@ -22254,7 +20376,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
-          "source_line": 85,
+          "source_line": 81,
           "title": "Equipment Delete"
         }
       ],
@@ -22269,19 +20391,10 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Search equipment groups by group or member name, with archive filter, sorting and pagination.",
+          "description": "Search equipment groups by group or member name, with sorting and pagination.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "archive_filter": {
-                "description": "active: not archived; archived: archived only; all: both.",
-                "enum": [
-                  "active",
-                  "archived",
-                  "all"
-                ],
-                "type": "string"
-              },
               "continue_with": {
                 "anyOf": [
                   {
@@ -22340,10 +20453,6 @@
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "include_archived": {
-                "default": false,
-                "type": "boolean"
-              },
               "name": {
                 "description": "Unique equipment or equipment group name.",
                 "maxLength": 120,
@@ -22597,45 +20706,6 @@
             }
           },
           "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Archive or restore an equipment group by exact name; archived=true archives, false restores.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "archived": {
-                "type": "boolean"
-              },
-              "name": {
-                "description": "Unique equipment or equipment group name.",
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "archived"
-            ],
-            "type": "object"
-          },
-          "name": "optical_train_set_archived",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 57,
-          "title": "Optical Train Set Archived"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
             "destructiveHint": true,
             "idempotentHint": false,
             "openWorldHint": false
@@ -22677,7 +20747,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 62,
+          "source_line": 58,
           "title": "Optical Train Delete"
         }
       ],
@@ -23288,287 +21358,6 @@
             }
           },
           "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Update supplied fields on each named asset, retaining all other values and reporting individual failures.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "bias_calibration_state": {
-                "enum": [
-                  "calibrated",
-                  "uncalibrated",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "calibration_state": {
-                "enum": [
-                  "calibrated",
-                  "uncalibrated",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "capture": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "binning": {
-                        "anyOf": [
-                          {
-                            "maxLength": 256,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "exposure_seconds": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "gain": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "iso": {
-                        "anyOf": [
-                          {
-                            "minimum": 0,
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "offset": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "readout_mode": {
-                        "anyOf": [
-                          {
-                            "maxLength": 256,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "temperature_c": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null,
-                        "description": "Recorded temperature in degrees Celsius."
-                      }
-                    },
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "equipment": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "equipment_group": {
-                        "anyOf": [
-                          {
-                            "description": "Display name, in the original language.",
-                            "maxLength": 120,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "filter_name": {
-                        "anyOf": [
-                          {
-                            "description": "Display name, in the original language.",
-                            "maxLength": 120,
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      },
-                      "filter_state": {
-                        "enum": [
-                          "selected",
-                          "none",
-                          "unknown"
-                        ],
-                        "type": "string"
-                      }
-                    },
-                    "type": "object"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "frame_type": {
-                "enum": [
-                  "light",
-                  "dark",
-                  "flat",
-                  "bias",
-                  "dark_flat",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "master_type": {
-                "enum": [
-                  "light",
-                  "dark",
-                  "flat",
-                  "bias",
-                  "dark_flat",
-                  "unknown"
-                ],
-                "type": "string"
-              },
-              "names": {
-                "items": {
-                  "description": "Display name, in the original language.",
-                  "maxLength": 120,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "minItems": 1,
-                "type": "array"
-              },
-              "notes": {
-                "anyOf": [
-                  {
-                    "maxLength": 4000,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "names"
-            ],
-            "type": "object"
-          },
-          "name": "library_batch_update",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
-          "source_line": 86,
-          "title": "Library Batch Update"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "destructiveHint": false,
-            "openWorldHint": false
-          },
-          "description": "Apply a camera preset's known values to each compatible asset and report individual failures.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "names": {
-                "items": {
-                  "description": "Display name, in the original language.",
-                  "maxLength": 120,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "minItems": 1,
-                "type": "array"
-              },
-              "preset_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "names",
-              "preset_id"
-            ],
-            "type": "object"
-          },
-          "name": "library_apply_preset",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/library/assets.py",
-          "source_line": 101,
-          "title": "Library Apply Preset"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
             "openWorldHint": false,
             "readOnlyHint": true
           },
@@ -24086,130 +21875,6 @@
             }
           },
           "annotations": {
-            "destructiveHint": true,
-            "openWorldHint": false
-          },
-          "description": "Preview, then confirm deletion of selected registered subframes, reporting each result.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "collection_name": {
-                "description": "Display name, in the original language.",
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              "confirmation": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "confirmed": {
-                "default": false,
-                "type": "boolean"
-              },
-              "files": {
-                "items": {
-                  "description": "Path on the ComfyUI host.",
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "minItems": 1,
-                "type": "array"
-              },
-              "selector": {
-                "default": "file_name",
-                "enum": [
-                  "file_name",
-                  "file_path"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "collection_name",
-              "files"
-            ],
-            "type": "object"
-          },
-          "name": "library_batch_remove_subframes",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
-          "source_line": 16,
-          "title": "Library Batch Remove Subframes"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "destructiveHint": true,
-            "openWorldHint": false
-          },
-          "description": "Preview individual deletion effects; submit the confirmation only after explicit user approval.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "confirmation": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "confirmed": {
-                "default": false,
-                "type": "boolean"
-              },
-              "names": {
-                "items": {
-                  "description": "Display name, in the original language.",
-                  "maxLength": 120,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 100,
-                "minItems": 1,
-                "type": "array"
-              }
-            },
-            "required": [
-              "names"
-            ],
-            "type": "object"
-          },
-          "name": "library_batch_remove",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
-          "source_line": 25,
-          "title": "Library Batch Remove"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
             "openWorldHint": false,
             "readOnlyHint": true
           },
@@ -24261,7 +21926,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
-          "source_line": 31,
+          "source_line": 12,
           "title": "Library Deletion Impact"
         },
         {
@@ -24274,7 +21939,7 @@
             "destructiveHint": true,
             "openWorldHint": false
           },
-          "description": "Delete an asset, preserving its external originals, after inspecting relevant effects.",
+          "description": "Delete an asset or an entire subframe collection and its members after inspecting effects. External originals are preserved.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -24311,7 +21976,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
-          "source_line": 40,
+          "source_line": 21,
           "title": "Library Remove"
         },
         {
@@ -24387,7 +22052,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/library/deletion.py",
-          "source_line": 45,
+          "source_line": 26,
           "title": "Library Remove Subframe"
         },
         {

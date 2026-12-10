@@ -90,7 +90,6 @@ class DeviceRecord(OutputModel):
     center_wavelength_nm: float | None
     bandwidth_nm: float | None
     filter_size: str | None
-    archived_at_utc: str | None
     row_version: int
     created_at_utc: str
     updated_at_utc: str

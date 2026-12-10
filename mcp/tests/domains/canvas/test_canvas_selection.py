@@ -50,7 +50,7 @@ def test_selection_rejects_invalid_session_lists_and_receipts():
             select([first], {first: receipt})
 
 
-def test_recent_canvas_agent_records_only_confirmed_changes():
+def test_recent_canvas_changes_record_only_confirmed_commands():
     from fastmcp import Client, FastMCP
     from astrophoto_mcp.runtime.connections import ConnectionRegistry
     from astrophoto_mcp.tools.canvas import register_canvas_tools
@@ -77,7 +77,7 @@ def test_recent_canvas_agent_records_only_confirmed_changes():
                 await client.call_tool("canvas_apply", {**args, "command_id": str(uuid4())})
                 if index < 2:
                     assert registry.canvas_changes() == []
-            assert registry.canvas_changes() == [{"session_id": session, "target_id": target, "role": None}]
+            assert registry.canvas_changes() == [{"session_id": session, "target_id": target}]
     asyncio.run(run())
 
 
@@ -87,10 +87,9 @@ def test_canvas_changes_keep_only_the_latest_target_and_clean_up_on_close():
     registry = ConnectionRegistry()
     session, first, second = (str(uuid4()) for _ in range(3))
     registry.opened('mcp-session')
-    registry.set_role('mcp-session', 'Codex')
     registry.record_canvas_change(session, first, str(uuid4()), 'mcp-session')
     registry.record_canvas_change(session, second, str(uuid4()), 'mcp-session')
-    assert registry.canvas_changes() == [{'session_id': session, 'target_id': second, 'role': 'Codex'}]
+    assert registry.canvas_changes() == [{'session_id': session, 'target_id': second}]
     registry.forget_canvas(session)
     assert registry.canvas_changes() == []
 
@@ -102,14 +101,5 @@ def test_canvas_disconnect_does_not_clear_an_unrelated_mcp_session():
     page, target = str(uuid4()), str(uuid4())
     registry.record_canvas_change(page, target, str(uuid4()), None)
     registry.closed('mcp-session')
-    assert registry.canvas_changes() == [{'session_id': page, 'target_id': target, 'role': None}]
+    assert registry.canvas_changes() == [{'session_id': page, 'target_id': target}]
 
-
-def test_registration_requires_a_recognizable_role():
-    from astrophoto_mcp.runtime.connections import ConnectionRegistry
-
-    registry = ConnectionRegistry()
-    registry.register(None)
-    registry.register('')
-    registry.register('Codex')
-    assert registry.registrations() == ['Codex']

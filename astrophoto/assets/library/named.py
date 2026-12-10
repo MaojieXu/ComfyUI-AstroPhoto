@@ -9,7 +9,7 @@ from ..catalog import schemas as catalog_schemas
 from ..catalog import service as catalog_service
 from ..imports.schemas import CatalogImportSources
 from ..pagination import PageLimit
-from . import batch, managed_delete
+from . import managed_delete, resolution
 from .managed_rename import catalog_edit
 
 
@@ -74,7 +74,7 @@ def append(runtime, request):
 
 def update(runtime, request):
     with catalog_edit(runtime, "name" in request.patch) as (session, rename):
-        found = batch.resolve_in_session(session, request.name)
+        found = resolution.resolve_in_session(session, request.name)
         kind, ident = found["kind"], found["resource"]["id"]
         if request.expected_id is not None and request.expected_id != ident:
             raise StorageError("REVISION_CONFLICT")

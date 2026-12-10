@@ -140,7 +140,7 @@ test('first poll failure is visible and clears when the empty list loads', async
   try {
     await expect.poll(() => panel.text()).toContain('Unable to load tasks');
     await panel.get('.ap-task-toggle').trigger('click');
-    await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Unable to update task status. Retrying.');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain(enSidebar.taskPanel.updateFailed);
     expect(panel.findAll('.ap-task-item')).toHaveLength(0);
     available = true;
     await expect.poll(() => panel.text(), { timeout: 5000 }).toContain('No tasks');
@@ -167,7 +167,7 @@ test('poll failure retains previous tasks and marks them as potentially stale', 
     available = false;
     await expect.poll(() => panel.text(), { timeout: 5000 }).toContain('Status may be out of date');
     await panel.get('.ap-task-toggle').trigger('click');
-    await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain('Unable to update task status. Retrying.');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.map(([title]) => title)).toContain(enSidebar.taskPanel.updateFailed);
     expect(panel.findAll('.ap-task-item')).toHaveLength(1);
     available = true;
     await expect.poll(() => panel.text(), { timeout: 5000 }).not.toContain('Status may be out of date');
@@ -422,6 +422,58 @@ test('a client-side task failure keeps one notification in the new language', as
     expect(dismiss).toHaveBeenCalledWith(95);
     expect(error).toHaveBeenCalledTimes(2);
     expect(error.mock.calls[1][1].description).toBe(zhSidebar.taskPanel.failedHint);
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    taskReceipts.value = [];
+    sessionStorage.clear();
+  }
+});
+
+test('a poll failure caused by an unopened store stays inline without a second notice', async () => {
+  sessionStorage.clear();
+  const error = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success: vi.fn(), error, warning: vi.fn() } });
+  app.api.fetchApi.mockImplementation(async () => Response.json({
+    error: { code: 'STORAGE_NOT_OPEN', stage: 'dispatch_handler', reason_code: 'handler_exception' },
+    request_id: crypto.randomUUID(),
+  }, { status: 503 }));
+  const { controller } = lifecycleController({
+    status: 'waiting_user', lifecycle_status: 'waiting_user', step: 'preparing_database',
+    data_root: { path: 'C:/data' }, error: { code: 'RECOVERY_REQUIRED', message: 'RECOVERY_REQUIRED' },
+    next_retry_at: null, notices: [],
+  });
+  const panel = mount(TaskPanel, { props: { lifecycle: controller as never },
+    global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => panel.get('.ap-task-summary').text(), { timeout: 5000 })
+      .toBe(enSidebar.taskPanel.loadFailed);
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    panel.unmount();
+    stopTaskTracking();
+    taskReceipts.value = [];
+    sessionStorage.clear();
+  }
+});
+
+test('a standalone poll failure names the action and keeps the failure facts', async () => {
+  sessionStorage.clear();
+  const error = vi.fn();
+  Object.assign(app.extensionManager, { toast: { success: vi.fn(), error, warning: vi.fn() } });
+  const requestId = crypto.randomUUID();
+  app.api.fetchApi.mockImplementation(async () => Response.json({
+    error: { code: 'STORAGE_NOT_OPEN', stage: 'dispatch_handler', reason_code: 'handler_exception' },
+    request_id: requestId,
+  }, { status: 503 }));
+  const panel = mount(TaskPanel, { global: { plugins: [createFrontendI18n()] } });
+  try {
+    await expect.poll(() => error.mock.calls.length, { timeout: 5000 }).toBe(1);
+    const [title, options] = error.mock.calls[0];
+    expect(title).toBe(enSidebar.taskPanel.updateFailed);
+    expect(options.description).toBe(enSidebar.taskPanel.updateFailedHint
+      .replace('{reason}', enSidebar.errors.STORAGE_NOT_OPEN));
+    expect(options.action.label).toBe(enSidebar.storageLifecycle.diagnostics);
   } finally {
     panel.unmount();
     stopTaskTracking();

@@ -156,7 +156,7 @@ function parseReceipt(data: unknown, job: Operation): Receipt {
 }
 
 export function fetchOperations(signal: AbortSignal): Promise<Receipt[]> {
-  return requestParsedJson(prefix + '/storage/operations', 'GET', parseOperations, { signal });
+  return requestParsedJson(prefix + '/storage/operations', 'GET', parseOperations, { signal, background: 'tasks' });
 }
 
 function parseOperations(data: unknown): Receipt[] {

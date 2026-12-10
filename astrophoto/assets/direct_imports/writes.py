@@ -3,7 +3,8 @@
 from sqlalchemy import delete
 from time import time_ns
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
+from .. import change_log
 from ...database.library_models import LibraryRecord
 from . import queries
 
@@ -28,6 +29,8 @@ def start_job(session, preview, key, created_ns):
         "project": plan.get("project"),
         "lanes": {target["workspace_id"]: target["lane"] for target in plan["workspaces"]},
     }
+    change_log.queue(session, "operation.queued", "start_direct_import", outcome="accepted",
+                     operation_id=preview.id, attrs={"operation_kind": "direct_import", "total_count": len(entries)})
     for index, item in enumerate(entries):
         session.add(LibraryRecord(id=item["id"], kind=queries.ENTRY, data={
             **item, "job_id": preview.id, "index": index, "status": "pending", "error": None,
@@ -71,14 +74,27 @@ def record_copy(session, job_id, entry_id, copied, completed, binding_error, pro
                 "binding_error": binding_error, **(project_result or {})}
     if completed:
         job.data = {**job.data, "finished_ns": time_ns()}
+        issue = binding_error or job.data.get("project_error")
+        change_log.queue(session, "operation.transition", "finish_direct_import",
+                         outcome="partial" if issue else "succeeded",
+                         error_code=issue["code"] if issue else None,
+                         reason_code="receipt_items_failed" if issue else None,
+                         failure_role="propagated" if issue else None,
+                         operation_id=job_id, attrs={"operation_kind": "direct_import", "operation_phase": "completed",
+                         "total_count": job.data["total"], "copied_count": copied, "failed_count": 0,
+                         "pending_count": 0})
     row.data = {**{key: value for key, value in row.data.items() if key not in INTENT_FIELDS},
                 "status": "copied", "error": None}
 
 
-def fail_entry(session, job_id, entry_id, code):
+def fail_entry(session, job_id, entry_id, code, evidence=None):
     row = queries.entry(session, job_id, entry_id)
     if row.data["status"] != "copied":
         row.data = {**row.data, "status": "failed", "error": code}
+        evidence = evidence or FailureEvidence("receive_import_file", "file_copy_failed")
+        change_log.queue(session, "operation.item", evidence.stage, outcome="failed", error_code=code,
+                         reason_code=evidence.reason_code, failure_role="primary", operation_id=job_id,
+                         attrs={"item_index": row.data["index"] + 1})
 
 
 def request_cancel(session, job_id):
@@ -91,3 +107,11 @@ def finish_cancel(session, job_id):
     job = queries.record(session, job_id, queries.JOB)
     if job.data["phase"] == "importing":
         job.data = {**job.data, "phase": "cancelled", "finished_ns": time_ns()}
+        failed = sum(item["status"] == "failed" for item in queries.receipt_entries(session, job_id))
+        total, copied = job.data["total"], job.data["copied"]
+        change_log.queue(session, "operation.transition", "cancel_direct_import", outcome="cancelled",
+                         reason_code="operation_cancelled", operation_id=job_id, attrs={
+                             "operation_kind": "direct_import", "operation_phase": "cancelled",
+                             "total_count": total, "copied_count": copied, "failed_count": failed,
+                             "pending_count": total - copied - failed,
+                         })

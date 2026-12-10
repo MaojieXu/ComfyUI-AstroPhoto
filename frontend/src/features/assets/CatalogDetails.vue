@@ -101,7 +101,7 @@ async function remove(record: RecordData) {
   try {
     const result = await deleteAsset(url, t, record.revision);
     if (result) {
-      if (!result.cleanupPending) notifyHost('success', t('assetLibrary.itemDeleted'));
+      if (!result.cleanupPending) notifyHost('success', t('assetLibrary.itemDeleted'), {});
       emit('removed', result.cleanupPending);
     }
   } catch (cause) { error.value = cause; } finally { busy.value = false; }

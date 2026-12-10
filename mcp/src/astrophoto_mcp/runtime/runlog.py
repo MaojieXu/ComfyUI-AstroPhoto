@@ -1,12 +1,14 @@
 """Emit MCP diagnostic events through the host-provided event sink.
 
 The MCP package owns no log file. Every event is handed to the extension in
-the same process; a failing sink is counted and never interrupts a tool call.
+the same process; a failing sink is counted, reported to the host log and
+never interrupts a tool call.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from contextlib import asynccontextmanager
@@ -15,12 +17,16 @@ from threading import Lock
 from typing import Any, Callable
 from uuid import uuid4
 
+from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.middleware import Middleware
 
-CODE = re.compile(r"[A-Z][A-Z0-9_]{0,79}")
-SAFE_ID = re.compile(r"[0-9a-fA-F-]{32,36}")
+from ..api.errors import HostResponseError, HostTransportError, ImportOutcomeUnknown
+
+CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+SAFE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _active_call = ContextVar("astrophoto_mcp_call", default=None)
 _dispatch_target = ContextVar("astrophoto_mcp_dispatch_target", default=None)
+logger = logging.getLogger(__name__)
 
 McpEventSink = Callable[[dict[str, Any]], None]
 
@@ -54,7 +60,7 @@ class RunLog:
 
     @staticmethod
     def event(source, event_name, phase, *, outcome=None, stage=None, reason_code=None, error_code=None,
-              failure_role=None, cause_event_id=None, duration_ms=None, attrs=None, ids=None):
+              failure_role=None, duration_ms=None, attrs=None, ids=None):
         return {
             "source": source,
             "event_name": event_name,
@@ -64,7 +70,6 @@ class RunLog:
             "reason_code": reason_code,
             "error_code": error_code,
             "failure_role": failure_role,
-            "cause_event_id": cause_event_id,
             "duration_ms": None if duration_ms is None else int(round(duration_ms)),
             "attrs": {key: value for key, value in (attrs or {}).items() if value is not None},
             "ids": {key: value for key, value in (ids or {}).items() if value is not None},
@@ -79,9 +84,12 @@ class RunLog:
             return
         try:
             sink(record)
-        except Exception:
+        except Exception as exc:
             with self.lock:
                 self.losses += 1
+                losses = self.losses
+            logger.warning("AstroPhoto MCP could not record %s (%s); %d diagnostic event(s) lost",
+                           record.get("event_name"), type(exc).__name__, losses)
 
     @asynccontextmanager
     async def lifespan(self):
@@ -102,44 +110,46 @@ def _call_ids():
     call = _active_call.get()
     if call is None:
         return None, {}
-    _, ids = call
-    return call[0], {"trace_id": ids["trace_id"], "mcp_call_id": ids["call_id"]}
+    return call
 
 
-def record_request(phase, method, *, started=None, status=None, request_id=None, error=None):
+def record_request(method, *, started, status=None, request_id=None, error=None,
+                   host_error=None, evidence=None):
     log, ids = _call_ids()
-    if log is None:
+    if log is None or (not error and (status is None or status < 400 or request_id and evidence)):
         return
     attrs = {"method": method, "http_status": status}
     fields = {"ids": {**ids, "request_id": valid_id(request_id)}}
-    if started is not None:
-        fields["duration_ms"] = (time.monotonic() - started) * 1000
-        if error:
-            fields.update(outcome="failed", stage="send_request",
-                          reason_code="host_transport_failed",
-                          error_code="MCP_HOST_TRANSPORT_FAILED", failure_role="primary")
-        elif status is not None and status >= 400:
-            fields.update(outcome="rejected", stage="validate_receipt",
-                          reason_code="response_contract_invalid",
-                          error_code="INVALID_RESPONSE", failure_role="primary")
-        else:
-            fields["outcome"] = "succeeded"
-    log.record("mcp.http", "mcp.http", phase, attrs=attrs, **fields)
+    fields["duration_ms"] = (time.monotonic() - started) * 1000
+    if error:
+        fields.update(outcome="failed", stage="send_request", reason_code="host_transport_failed",
+                      error_code="MCP_HOST_TRANSPORT_FAILED", failure_role="primary")
+    else:
+        fields.update(_host_failure(status, host_error, evidence, request_id))
+    log.record("mcp.http", "mcp.http", "finished", attrs=attrs, **fields)
 
 
-def record_operation(operation_id, outcome="accepted"):
-    log, ids = _call_ids()
+def _host_failure(status, code, evidence, request_id):
+    result = "failed" if status >= 500 else "denied" if status in (401, 403) else "rejected"
+    return {
+        "outcome": result,
+        "stage": (evidence or {}).get("stage", "receive_response"),
+        "reason_code": (evidence or {}).get("reason_code", "host_http_rejected"),
+        "error_code": code if isinstance(code, str) and CODE.fullmatch(code) else "HTTP_ERROR",
+        "failure_role": "propagated" if request_id else "primary",
+    }
+
+
+def record_operation(operation_id):
+    """Associate the tool call with a validated task receipt without logging the receipt again."""
+    _, ids = _call_ids()
     operation = valid_id(operation_id)
-    if log is not None and operation is not None:
-        log.record("mcp.http", "operation.receipt", "observed", outcome=outcome,
-                   ids={**ids, "operation_id": operation})
+    if operation is not None:
+        ids["operation_id"] = operation
 
 
 def _receipt_outcome(data):
     """Map a public tool receipt to the business outcome it reports."""
-    if data.get("connection_state") == "no_candidates":
-        return "failed", {"stage": "resolve_host", "reason_code": "host_transport_failed",
-                           "error_code": "MCP_HOST_TRANSPORT_FAILED", "failure_role": "primary"}
     states = [data.get("state"), data.get("status")]
     for item in data.get("items") or ():
         if isinstance(item, dict):
@@ -151,6 +161,9 @@ def _receipt_outcome(data):
         return None, {}
     if outcome == "cancelled":
         return outcome, {}
+    if outcome == "unconfirmed":
+        return outcome, {"stage": "validate_receipt", "reason_code": "operation_receipt_missing",
+                         "error_code": "OPERATION_UNCONFIRMED", "failure_role": "primary"}
     reason = "receipt_items_failed" if outcome == "partial" else "tool_handler_exception"
     return outcome, {"stage": "execute_tool", "reason_code": reason,
                      "error_code": "MCP_TOOL_EXECUTION_FAILED", "failure_role": "primary"}
@@ -160,6 +173,14 @@ class ToolRunLog(Middleware):
     def __init__(self, log: RunLog):
         self.log = log
 
+    def _reject(self, tool_name, started, *, stage, reason, code, exc):
+        """Record a call the dispatcher refused before the tool ran."""
+        ids = {"trace_id": uuid4().hex, "mcp_call_id": str(uuid4())}
+        self.log.record("mcp.tool", "mcp.tool", "finished", outcome="rejected", stage=stage,
+                        reason_code=reason, error_code=code, failure_role="primary",
+                        duration_ms=(time.monotonic() - started) * 1000, ids=ids,
+                        attrs={"tool_name": tool_name, "exception_type": type(exc).__name__})
+
     async def on_call_tool(self, context, call_next):
         name = context.message.name
         if name == "call_tool":
@@ -168,27 +189,25 @@ class ToolRunLog(Middleware):
             started = time.monotonic()
             try:
                 return await call_next(context)
-            except Exception:
+            except ValidationError as exc:
                 if not dispatched:
-                    ids = {"trace_id": uuid4().hex, "call_id": str(uuid4())}
-                    self.log.record("mcp.tool", "mcp.tool", "started",
-                                    ids=ids, attrs={"tool_name": "call_tool"})
-                    self.log.record("mcp.tool", "mcp.tool", "finished", outcome="rejected",
-                                    stage="resolve_tool", reason_code="tool_not_registered",
-                                    error_code="MCP_TOOL_NOT_REGISTERED", failure_role="primary",
-                                    duration_ms=(time.monotonic() - started) * 1000,
-                                    ids=ids, attrs={"tool_name": "call_tool"})
+                    self._reject("call_tool", started, stage="validate_request", reason="validate_input",
+                                 code="INVALID_REQUEST", exc=exc)
+                raise
+            except Exception as exc:
+                if not dispatched:
+                    self._reject("call_tool", started, stage="resolve_tool", reason="tool_not_registered",
+                                 code="MCP_TOOL_NOT_REGISTERED", exc=exc)
                 raise
             finally:
                 _dispatch_target.reset(token)
         dispatched = _dispatch_target.get()
         if dispatched is not None:
             dispatched.append(name)
-        ids = {"trace_id": uuid4().hex, "call_id": str(uuid4())}
+        ids = {"trace_id": uuid4().hex, "mcp_call_id": str(uuid4())}
         token = _active_call.set((self.log, ids))
         started = time.monotonic()
         registered = name if re.fullmatch(r"[a-z][a-z_]{0,79}", name) else "unknown_tool"
-        self.log.record("mcp.tool", "mcp.tool", "started", ids=ids, attrs={"tool_name": registered})
         fields = {"outcome": "succeeded"}
         try:
             result = await call_next(context)
@@ -204,15 +223,57 @@ class ToolRunLog(Middleware):
         except asyncio.CancelledError:
             fields["outcome"] = "cancelled"
             raise
+        except NotFoundError as exc:
+            fields.update(outcome="rejected", stage="resolve_tool", reason_code="tool_not_registered",
+                          error_code="MCP_TOOL_NOT_REGISTERED", failure_role="primary",
+                          attrs={"exception_type": type(exc).__name__})
+            raise
+        except ValidationError as exc:
+            fields.update(outcome="rejected", stage="validate_request", reason_code="validate_input",
+                          error_code="INVALID_REQUEST", failure_role="primary",
+                          attrs={"exception_type": type(exc).__name__})
+            raise
+        except HostResponseError as exc:
+            fields.update(_host_failure(exc.status, exc.code, exc.evidence, exc.request_id),
+                          ids={"request_id": exc.request_id}, attrs={"http_status": exc.status})
+            raise
+        except HostTransportError as exc:
+            code = error_code(exc)
+            if code in _TRANSPORT_FAILURES:
+                fields.update(outcome="failed", stage="send_request", reason_code="host_transport_failed",
+                              error_code="MCP_HOST_TRANSPORT_FAILED", failure_role="propagated",
+                              attrs={"exception_type": type(exc).__name__})
+            else:
+                fields.update(outcome="failed", stage="verify_runtime", reason_code="operation_receipt_missing",
+                              error_code=code, failure_role="primary",
+                              attrs={"exception_type": type(exc).__name__})
+            raise
+        except ToolError as exc:
+            code = error_code(exc)
+            if isinstance(exc, ImportOutcomeUnknown) or code.endswith("_UNCONFIRMED") or code == "IMPORT_RECEIPT_INVALID":
+                fields.update(outcome="unconfirmed", stage="validate_receipt",
+                              reason_code="operation_receipt_missing", error_code=code,
+                              failure_role="primary",
+                              ids={"operation_id": valid_id(getattr(exc, "operation_id", None))},
+                              attrs={"exception_type": type(exc).__name__})
+            else:
+                invalid_response = code == "INVALID_RESPONSE"
+                fields.update(outcome="failed", stage="decode_response" if invalid_response else "execute_tool",
+                              reason_code="response_contract_invalid" if invalid_response else "tool_handler_exception",
+                              error_code=code if invalid_response else "MCP_TOOL_EXECUTION_FAILED", failure_role="primary",
+                              attrs={"exception_type": type(exc).__name__})
+            raise
         except Exception as exc:
             fields.update(outcome="failed", stage="execute_tool", reason_code="tool_handler_exception",
                           error_code="MCP_TOOL_EXECUTION_FAILED", failure_role="primary",
                           attrs={"exception_type": type(exc).__name__})
             raise
         finally:
-            self.log.record("mcp.tool", "mcp.tool", "finished",
-                            duration_ms=(time.monotonic() - started) * 1000,
-                            ids={**ids, **fields.pop("ids", {})},
-                            attrs={"tool_name": registered, **fields.pop("attrs", {})},
-                            **fields)
             _active_call.reset(token)
+            if (fields.get("failure_role") != "propagated"
+                    and not (ids.get("operation_id") and fields["outcome"] == "succeeded")):
+                self.log.record("mcp.tool", "mcp.tool", "finished",
+                                duration_ms=(time.monotonic() - started) * 1000,
+                                ids={**ids, **fields.pop("ids", {})},
+                                attrs={"tool_name": registered, **fields.pop("attrs", {})},
+                                **fields)

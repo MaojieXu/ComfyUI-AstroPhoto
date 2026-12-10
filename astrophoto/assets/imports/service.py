@@ -382,7 +382,7 @@ class AssetImportService:
         receipt = operation.receipt
         processed = receipt.get("processed", 0)
         failed = set(receipt.get("_failed_entries", ()))
-        return [item for index, item in enumerate(items, 1)
+        return [{**item, "_log_index": item.get("_log_index", index)} for index, item in enumerate(items, 1)
                 if (index in failed or index > processed) and "stat" in item]
 
     def retry_remaining(self, operation_id):
@@ -405,6 +405,9 @@ class AssetImportService:
                 plan = {**original.plan, "files": files}
                 operation = self.ops.create("import", key, payload, plan)
         self.ops.submit(operation.id)
+        runlog.record("operation.attempt", "finished", outcome="accepted", stage="request_import_retry",
+                      operation_id=operation_id, source="host.storage",
+                      attrs={"operation_kind": "import", "action": "retry_remaining", "new_operation_id": operation.id})
         return operation.id
 
     def run(self, operation):
@@ -508,7 +511,7 @@ class AssetImportService:
                 break
             if "error" in item:
                 error = StorageError(item["error"], diagnostic=FailureEvidence("plan_import_item", "batch_item_rejected"))
-                receipt = self._record(operation_id, receipt, "failed", error)
+                receipt = self._record(operation_id, receipt, "failed", error, log_index=item.get("_log_index"))
             else:
                 if current.phase != "publishing":
                     self.runtime.capacity.recheck(reservation, root, item["stat"][0], item["stat"][0])
@@ -586,7 +589,7 @@ class AssetImportService:
         receipt = {key: value for key, value in operation.receipt.items() if key not in {"_staged", "cleanup_pending"}}
         self.ops.advance(operation.id, phase="cancelled", error="IMPORT_SESSION_ENDED", receipt=receipt)
 
-    def _record(self, operation_id, receipt, outcome, error: StorageError | None = None, *, session=None):
+    def _record(self, operation_id, receipt, outcome, error: StorageError | None = None, *, session=None, log_index=None):
         next_receipt = {**receipt, "processed": receipt["processed"] + 1, outcome: receipt[outcome] + 1}
         if error is not None and error.code in RETRYABLE_FAILURES:
             next_receipt["_failed_entries"] = [*receipt.get("_failed_entries", ()), next_receipt["processed"]]
@@ -594,7 +597,7 @@ class AssetImportService:
             entry = next_receipt["processed"]
             evidence = runlog.record_item_failure(error, "stage_import_copy",
                                                   COPY_FAILURE_REASONS.get(error.code, "file_copy_failed"),
-                                                  index=entry, operation_id=operation_id)
+                                                  index=log_index or entry, operation_id=operation_id)
             if len(receipt["errors"]) < 100:
                 next_receipt["errors"] = [*receipt["errors"], {"entry": entry, **evidence}]
         if session is None:
@@ -640,7 +643,7 @@ class AssetImportService:
                 if exc.code not in {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE",
                                     "SOURCE_CHANGED", "FILE_COPY_FAILED", "COPY_VERIFY_FAILED"}:
                     raise
-                return self._record(operation_id, receipt, "failed", exc)
+                return self._record(operation_id, receipt, "failed", exc, log_index=item.get("_log_index"))
             try:
                 with self.db.session() as session:
                     owned = queries.group_owns_directory(session, workspace, plan.get("group_id"), relative)
@@ -650,7 +653,8 @@ class AssetImportService:
                 if exc.code != "OBJECT_CONFLICT":
                     raise
                 return self._record(operation_id, receipt, "failed", StorageError(
-                    exc.code, diagnostic=exc.diagnostic or FailureEvidence("check_import_destination", "state_conflict")))
+                    exc.code, diagnostic=exc.diagnostic or FailureEvidence("check_import_destination", "state_conflict")),
+                    log_index=item.get("_log_index"))
             receipt = {**receipt, "_staged": fingerprint(source_stat(temporary))}
             self.ops.advance(operation_id, phase="publishing", receipt=receipt, error=None)
         expected = receipt["_staged"]
@@ -676,7 +680,7 @@ class AssetImportService:
                 clean_receipt = {key: value for key, value in receipt.items() if key != "_staged"}
                 return self._record(operation_id, clean_receipt, "failed", StorageError(
                     exc.code, diagnostic=exc.diagnostic or FailureEvidence("commit_import", "state_conflict")),
-                    session=session)
+                    session=session, log_index=item.get("_log_index"))
             if typed:
                 catalog_writes.reserve_name(session, typed["fields"]["name"], resource_id)
             if staged:

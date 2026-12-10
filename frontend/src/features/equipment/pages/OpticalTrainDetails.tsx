@@ -1,6 +1,6 @@
 import { computed, defineComponent } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { deleteTrain, equipmentDeletionImpact, fetchTrain, setTrainArchived, type Train } from '../api';
+import { deleteTrain, equipmentDeletionImpact, fetchTrain, type Train } from '../api';
 import { useResource } from '../../../shared/useResource';
 import { DetailActions } from '../components/DetailActions';
 import { confirmAction } from '../../../host/dialog';
@@ -9,7 +9,7 @@ import { EquipmentError, renderEquipmentError } from '../components/equipmentFie
 import { ResourceContent } from '../../../shared/ResourceContent';
 
 export const OpticalTrainDetails = defineComponent((props: {
-  id: string; edit: (train: Train) => void; changed: (message: string) => void; openDevice: (id: string) => void; deleted: () => void;
+  id: string; edit: (train: Train) => void; openDevice: (id: string) => void; deleted: () => void;
 }) => {
   const { t } = useI18n();
   const load = computed(() => {
@@ -19,22 +19,15 @@ export const OpticalTrainDetails = defineComponent((props: {
   const train = useResource(load);
   const action = useMutation();
   return () => {
-    const { edit, changed, openDevice, deleted } = props;
+    const { edit, openDevice, deleted } = props;
     return <ResourceContent resource={train.resource.value} loadingLabel={t('states.loading')} retry={train.refresh} renderError={renderEquipmentError} renderContent={current => {
-      const archived = current.status === 'archived';
-      const isDeleted = current.status === 'deleted';
       return <>
         <header class="ap-equipment-detail-heading"><h2>{current.name}</h2>
-          {current.status !== 'published' && <small>{t('equipment.values.' + current.status)}</small>}
         </header>
         <CurrentConfiguration train={current} openDevice={openDevice} />
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? train.refresh : undefined} />
-        {!isDeleted && <DetailActions editLabel={t('equipment.editTrain')} archived={archived} pending={action.pending.value}
-          onEdit={archived ? undefined : () => edit(current)} onArchive={() => void action.run(async signal => {
-            if (signal.aborted) return;
-            const result = await setTrainArchived(current, signal);
-            if (!signal.aborted) { changed(result.status === 'archived' ? 'archivedReceipt' : 'restoredReceipt'); train.refresh(); }
-          })} onDelete={() => void action.run(async signal => {
+        <DetailActions editLabel={t('equipment.editTrain')} pending={action.pending.value}
+          onEdit={() => edit(current)} onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/optical-trains/${encodeURIComponent(current.id)}`, signal);
             const entries = Object.values(impact.references).flat();
@@ -43,11 +36,11 @@ export const OpticalTrainDetails = defineComponent((props: {
               [t('equipment.deletionImpact', { count: entries.length }), ...names], 'delete')) return;
             await deleteTrain(current, signal, impact.token);
             if (!signal.aborted) deleted();
-          })} />}
+          })} />
       </>;
     }} />;
   };
-}, { props: ['id', 'edit', 'changed', 'openDevice', 'deleted'] });
+}, { props: ['id', 'edit', 'openDevice', 'deleted'] });
 
 const CurrentConfiguration = defineComponent((props: { train: Train; openDevice: (id: string) => void }) => {
   const { t } = useI18n();

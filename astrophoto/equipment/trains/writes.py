@@ -1,27 +1,31 @@
 """Optical train mutations using the transaction supplied by the use case."""
 
 from ...database.equipment_models import OpticalTrain
+from .. import change_log
+from ..queries import columns
 from ..writes import insert_record, now, revise_record
 
 
 def create(session, values):
-    return insert_record(session, OpticalTrain, values)
+    train = insert_record(session, OpticalTrain, values)
+    change_log.stage(session, "group", "create", after=columns(train))
+    return train
 
 
 def patch(session, train, changes):
+    before = columns(train)
     revise_record(session, train, "DRAFT_VERSION_CONFLICT", "apply_train_change", **changes)
-
-
-def set_archived(session, train, archived):
-    archived_at = (train.archived_at_utc or now()) if archived else None
-    revise_record(session, train, "REVISION_CONFLICT", "apply_train_change", archived_at_utc=archived_at)
+    change_log.stage(session, "group", "update", before=before, after=columns(train))
 
 
 def remove(session, train):
+    before = columns(train)
     revise_record(session, train, "REVISION_CONFLICT", "delete_train", deleted_at_utc=now())
+    change_log.stage(session, "group", "delete", before=before)
 
 
 def detach_device(session, train, equipment_id):
+    before = columns(train)
     changes = {}
     for field in ("camera_id", "primary_optics_id", "accessory_id"):
         if getattr(train, field) == equipment_id:
@@ -31,3 +35,4 @@ def detach_device(session, train, equipment_id):
         if equipment_id in members:
             changes[field] = [member for member in members if member != equipment_id]
     revise_record(session, train, "REVISION_CONFLICT", "detach_train_reference", **changes)
+    change_log.stage(session, "group", "update", before=before, after=columns(train))

@@ -10,20 +10,12 @@
     "storageNotReady": "The data directory is not ready. Open the AstroPhoto panel to initialize it.",
     "connections": "Agent connections",
     "noConnections": "No confirmed connections",
-    "unknownAgent": "Unknown agent",
     "connected": "Connected",
     "configuration": "Client configuration",
     "general": "General",
-    "generalPrompt": "Please configure AstroPhoto MCP for your current client so you can help me use ComfyUI and AstroPhoto. The service uses Streamable HTTP at {url}. If you need to restart the client or open a new session to load the configuration, tell me how to do so, then verify the connection.",
+    "generalPrompt": "Please configure AstroPhoto MCP for your current client so you can help me use ComfyUI and AstroPhoto. The service uses Streamable HTTP at {url}. If you need to restart the client or open a new session to load the configuration, tell me how to do so, then verify the connection. After connecting, call `usage_guide` to get the module map and tool guidance.",
     "copy": "Copy prompt",
-    "prompt": "Please configure AstroPhoto MCP so you can help me use ComfyUI and AstroPhoto.\n\nClient: {client}\nTransport: Streamable HTTP\nServer URL: {url}\n\nReference configuration:\n{config}\n\nCheck the configuration method supported by this client and version, add the server, and preserve existing settings. If the client must restart or open a new session to load MCP, tell me what to do and wait until that is complete; then verify the AstroPhoto MCP connection and tools.",
-    "agentDetails": "Agent registration details",
-    "registered": "Agent registered",
-    "registeredAgents": "Registered agents",
-    "notRegistered": "No agent registered",
-    "registrationUnknown": "An agent attempted to register, but its identity could not be associated.",
-    "lastAgent": "Last agent to edit the current canvas",
-    "noAgentAction": "No recorded action",
+    "prompt": "Please configure AstroPhoto MCP so you can help me use ComfyUI and AstroPhoto.\n\nClient: {client}\nTransport: Streamable HTTP\nServer URL: {url}\n\nReference configuration:\n{config}\n\nCheck the configuration method supported by this client and version, add the server, and preserve existing settings. If the client must restart or open a new session to load MCP, tell me what to do and wait until that is complete; then verify the AstroPhoto MCP connection and tools, and call `usage_guide` first for the module map and tool guidance.",
     "copied": "Copied",
     "storageOpening": "The data directory is initializing.",
     "storageNeedsAttention": "The data directory needs attention. Check the status and instructions in the panel.",
@@ -35,12 +27,12 @@
     "uninstallHint": "After uninstalling AstroPhoto, remove this MCP configuration from the client."
   },
   "errors": {
-    "PORT_IN_USE": "The fixed port is in use. Close the program using it and retry.",
+    "PORT_IN_USE": "The fixed port is in use. Close the program using it and restart ComfyUI.",
     "DEPENDENCY_MISSING": "A required MCP dependency is missing. See diagnostics for the repair command.",
     "CODE_MISSING": "The bundled MCP package is incomplete. Reinstall AstroPhoto to restore it.",
     "START_FAILED": "The MCP service could not start. See diagnostics for the reason.",
     "HOST_NOT_LOCAL": "The MCP service needs a local, single-user ComfyUI host without TLS or CORS.",
     "HOST_URL_UNAVAILABLE": "ComfyUI did not provide its listen address or port to AstroPhoto.",
-    "SERVER_STOPPED": "The MCP listener stopped unexpectedly. Retry to start it again."
+    "SERVER_STOPPED": "The MCP listener stopped unexpectedly. Restart ComfyUI."
   }
 }

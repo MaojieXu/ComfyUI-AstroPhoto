@@ -31,8 +31,6 @@ class EquipmentAPI(PublicHTTP):
                 code = "INVALID_CURSOR"
             elif code in ("EQUIPMENT_VERSION_CONFLICT", "DRAFT_VERSION_CONFLICT", "REVISION_CONFLICT"):
                 code = "VERSION_CONFLICT"
-            elif "archived_equipment" in fields.values():
-                code = "EQUIPMENT_ARCHIVED"
             elif kind == "train" and "missing_equipment" in fields.values():
                 code = "NAME_NOT_FOUND"
             elif kind == "train" and "duplicate" in fields.values():
@@ -40,13 +38,12 @@ class EquipmentAPI(PublicHTTP):
             elif code == "EQUIPMENT_VALIDATION_FAILED":
                 code = "INVALID_ARGUMENT"
             suffix = "".join(f" {name}={value}" for name, value in sorted(fields.items()))
+            suffix += "".join(f" {name}={value}" for name, value in exc.evidence.items())
             if exc.request_id:
                 suffix += f" request_id={exc.request_id}"
-            if exc.event_id:
-                suffix += f" event_id={exc.event_id}"
             raise HostResponseError(f"{code}: AstroPhoto HTTP {exc.status}{suffix}", exc.status,
                                    code=code, fields=fields,
-                                   request_id=exc.request_id, event_id=exc.event_id) from None
+                                   request_id=exc.request_id, evidence=exc.evidence) from None
         if method == "DELETE":
             if response.status_code != 204:
                 raise ToolError("INVALID_RESPONSE: AstroPhoto returned an unexpected deletion response")
@@ -88,9 +85,8 @@ class EquipmentAPI(PublicHTTP):
         return result
 
 
-async def listing(api, kind, query='', archive='active', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None, *, exact_name=None):
-    params = {'q': query, 'archived': {'active': 'false', 'archived': 'true', 'all': 'all'}[archive],
-              'sort': sort, 'limit': str(limit)}
+async def listing(api, kind, query='', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None, *, exact_name=None):
+    params = {'q': query, 'sort': sort, 'limit': str(limit)}
     if equipment_type is not None:
         params['type'] = equipment_type
     if cursor is not None:
@@ -102,9 +98,9 @@ async def listing(api, kind, query='', archive='active', sort='name_asc', cursor
                          **({'expected_instance': expected_instance} if expected_instance else {}))
 
 
-async def resolve(api, kind, name, *, archived=False, expected_instance=None):
+async def resolve(api, kind, name, *, expected_instance=None):
     path = "equipment/resolve" if kind == "equipment" else "optical-trains/resolve"
-    item = await api.request("POST", path, kind, body={"name": name, "include_archived": archived},
+    item = await api.request("POST", path, kind, body={"name": name},
                              expected_instance=expected_instance)
     if key(item["name"]) != key(name):
         raise ToolError("INVALID_RESPONSE: equipment resolve returned a different name")

@@ -60,7 +60,7 @@ testpaths = [
     "tests/integration",
 ]
 markers = ["host: requires a real running ComfyUI host; opt in with COMFYUI_TEST_URL"]
-addopts = "--import-mode=importlib --confcutdir=tests"
+addopts = "--import-mode=importlib --confcutdir=tests -p mcp"
 pythonpath = [".", "mcp/src"]
 norecursedirs = ["reference", "frontend", "mcp", ".venv", "dist"]
 

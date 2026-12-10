@@ -1,14 +1,17 @@
 import asyncio
+import json
 from contextlib import nullcontext
 from types import SimpleNamespace
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+from astrophoto.api import dispatch
 from astrophoto.api.contract import OutputModel, RouteSpec
 from astrophoto.api.dispatch import handler
 from astrophoto.core.errors import StorageError
 from astrophoto.system import runlog
+from astrophoto.system.startup_log import StartupLog
 
 class Ok(OutputModel):
     ok: bool
@@ -24,15 +27,10 @@ def _client(runtime, *specs):
     return TestClient(TestServer(app))
 
 
-def test_quiet_success_is_not_recorded_but_failure_is(tmp_path):
-    (tmp_path / "runtime/logs").mkdir(parents=True)
-    (tmp_path / "runtime/locks").mkdir(parents=True)
+def test_quiet_success_is_not_recorded_but_failure_is(tmp_path, monkeypatch):
     writer = runlog.RunLog()
-    writer.attach(tmp_path)
-    from time import monotonic, sleep
-    deadline = monotonic() + 10
-    while not writer.capabilities()["available"] and monotonic() < deadline:
-        sleep(0.02)
+    session = StartupLog(tmp_path / "logs", "test")
+    writer.start(session)
     runtime = SimpleNamespace(trusted_local=True, storage=object(), runlog=writer,
                               lifecycle=SimpleNamespace(storage_request=lambda: nullcontext(object())))
 
@@ -46,16 +44,23 @@ def test_quiet_success_is_not_recorded_but_failure_is(tmp_path):
         quiet = RouteSpec("GET", "/quiet", ok, group="test", auth="storage", quiet=True, response_model=Ok)
         quiet_fail = RouteSpec("GET", "/quiet-fail", fail, group="test", auth="storage", quiet=True)
         async with _client(runtime, quiet, quiet_fail) as client:
-            assert (await client.get("/quiet", headers=BROWSER)).status == 200
+            with monkeypatch.context() as clock:
+                ticks = iter((0.0, 1.5, 3.0, 5.0))
+                clock.setattr(dispatch, "monotonic", lambda: next(ticks))
+                assert (await client.get("/quiet", headers=BROWSER)).status == 200
+                assert (await client.get("/quiet", headers=BROWSER)).status == 200
             assert (await client.get("/quiet-fail", headers=BROWSER)).status == 422
 
     try:
         asyncio.run(exercise())
-        writer.flush()
-        events = writer.range_events(0, 2 ** 62, 10)
+        events = [json.loads(line) for line in session.snapshot()[1].splitlines()]
     finally:
         writer.close()
-    assert len(events) == 1
-    assert events[0]["event_name"] == "http.request"
-    assert events[0]["outcome"] == "rejected"
-    assert events[0]["attrs"] == {"method": "GET", "route": "/quiet-fail", "http_status": 422}
+    slow, rejected = events
+    assert slow["severity_text"] == "WARN"
+    assert slow["attributes"]["threshold_ms"] == slow["attributes"]["duration_ms"] == 2000
+    assert rejected["event_name"] == "http.request"
+    attributes = rejected["attributes"]
+    assert attributes["outcome"] == "rejected"
+    assert (attributes["method"], attributes["route"], attributes["http_status"]) == (
+        "GET", "/quiet-fail", 422)

@@ -11,7 +11,9 @@ from .errors import StorageError
 
 
 def data_home() -> Path:
-    return Path.home() / ".astrophoto"  # Fixed user root; no exists(), mkdir(), scans or database creation.
+    override = os.environ.get("ASTROPHOTO_DATA_HOME")
+    # The override lets parallel hosts keep separate roots; neither branch creates, scans or opens the database.
+    return Path(override).expanduser() if override else Path.home() / ".astrophoto"
 
 
 def retry_windows_file_operation(operation, *, winerrors=(5, 32, 33)):
