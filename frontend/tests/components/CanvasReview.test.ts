@@ -4,7 +4,7 @@ import { runCanvas } from '../../src/host/canvasRun';
 import type { ComfyApp } from '../../src/host/comfy';
 
 test('an ordered batch can disconnect an input and then edit its widget', () => {
-  const litegraph = { registered_node_types: {}, isValidConnection: () => true };
+  const litegraph = { registered_node_types: { EmptyImage: {} }, isValidConnection: () => true };
   Object.assign(window, { LiteGraph: litegraph });
   let connected = true;
   const widget = { name: 'width', type: 'number', value: 64, options: {} };
@@ -20,6 +20,11 @@ test('an ordered batch can disconnect an input and then edit its widget', () => 
   node.graph = graph;
   const canvas = { graph, emitBeforeChange: vi.fn(), emitAfterChange: vi.fn(), setDirty: vi.fn() };
   const host = { canvas, configuringGraph: false } as unknown as ComfyApp;
+  expect(() => applyEdits(host, graph as never, [
+    { action: 'disconnect', node_id: 1, slot: 0 },
+    { action: 'add_node', node_type: 'EmptyImage' },
+  ])).toThrow('NODE_SOURCE_RESTRICTED');
+  expect(connected).toBe(true);
   const result = applyEdits(host, graph as never, [
     { action: 'disconnect', node_id: 1, slot: 0 },
     { action: 'set_parameters', node_id: 1, values: { width: 96 } },

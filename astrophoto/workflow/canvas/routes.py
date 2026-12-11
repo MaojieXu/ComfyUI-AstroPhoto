@@ -35,7 +35,10 @@ def fail(request: web.Request, error: str | StorageError, status: int, stage: st
     code = error.code if isinstance(error, StorageError) else error
     evidence = error.diagnostic if isinstance(error, StorageError) else None
     note_native_response_failure(request, StorageError(code, diagnostic=evidence or FailureEvidence(stage, reason)))
-    return web.json_response({"error": {"code": code}}, status=status)
+    result = {"code": code}
+    if code == "CANVAS_REFRESH_REQUIRED":
+        result["message"] = "Refresh the selected ComfyUI page before searching, describing, or adding nodes."
+    return web.json_response({"error": result}, status=status)
 
 
 async def create_workflow(request, *, runtime):

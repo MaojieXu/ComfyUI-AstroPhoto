@@ -123,7 +123,7 @@ function history(host: ComfyApp, graph: LGraph, change: () => void, node?: LGrap
   }
 }
 
-export function applyEdits(host: ComfyApp, graph: LGraph, input: unknown) {
+export function applyEdits(host: ComfyApp, graph: LGraph, input: unknown, nodeAccess?: (id: string) => void) {
   if (!Array.isArray(input) || !input.length || input.length > 32) return invalid();
   const edits = input.map(parse);
   const factory = canvasFactory();
@@ -156,6 +156,8 @@ export function applyEdits(host: ComfyApp, graph: LGraph, input: unknown) {
     switch (edit.action) {
       case 'add_node':
         if (!Object.hasOwn(factory.registered_node_types, edit.node_type)) throw new Error('NODE_NOT_REGISTERED');
+        if (!nodeAccess) throw new Error('NODE_SOURCE_RESTRICTED');
+        nodeAccess(edit.node_type);
         if (edit.ref) {
           if (planned.has(edit.ref)) return invalid();
           planned.add(edit.ref);

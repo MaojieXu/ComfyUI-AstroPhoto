@@ -38,6 +38,13 @@ class CanvasBroker:
             page = self.bridge.pages.get(session)
             if page is None or page.closed:
                 raise CanvasError("CANVAS_UNAVAILABLE", 404)
+            action = payload["action"]
+            edits = payload.get("commands")
+            adds_node = action == "apply" and isinstance(edits, list) and any(
+                isinstance(edit, dict) and edit.get("action") == "add_node" for edit in edits
+            )
+            if (action in {"node_search", "node_describe"} or adds_node) and session not in self.bridge.scoped_node_pages:
+                raise CanvasError("CANVAS_REFRESH_REQUIRED", 409)
             if len(self.commands) >= MAX_COMMANDS:
                 oldest = next((key for key, item in self.commands.items() if item.result.done()), None)
                 if oldest is None:

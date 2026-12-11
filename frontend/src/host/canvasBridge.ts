@@ -7,18 +7,36 @@ import type { FrontendBundle } from '../bundles/types';
 import { runCanvas } from './canvasRun';
 import { workflowAction } from './workflowActions';
 import { workflowCache } from './workflowCache';
+import { extensionModuleName } from './extensionIdentity';
+import { searchExtensionNodes } from './nodeSearch';
+import { checkNodeAvailability, isNodeAvailable } from '../bundles/nodeAvailability';
+
+function nodeSource() {
+  const source = extensionModuleName();
+  if (!source) throw new Error('NODE_SOURCE_UNAVAILABLE');
+  return source;
+}
 
 export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[]) {
   if (typeof host.api.apiURL !== 'function') return;
   const cache = workflowCache(host);
   const url = new URL(host.api.apiURL('/astrophoto/v1/canvas/socket'), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('scoped_nodes', '2');
   let socket: WebSocket | undefined;
   let session = '';
   let reconnect: number | undefined;
   let surface: HTMLCanvasElement | undefined;
   let previous: { graph: unknown; workflow: unknown; target: string; fingerprint?: string; revision?: string } | undefined;
   const invalidate = () => { previous = undefined; };
+
+  async function readNodeAvailability(request: Record<string, unknown>, ids?: readonly string[]) {
+    const remaining = Number(request.expires_at) - Date.now();
+    if (remaining <= 0) throw new Error('CANVAS_COMMAND_EXPIRED');
+    const checks = await Promise.all(checkNodeAvailability(bundles, AbortSignal.timeout(remaining), ids));
+    const available = Object.fromEntries(checks.map(({ id, value }) => [id, value]));
+    return (id: string) => isNodeAvailable(bundles, available, id);
+  }
 
   function current() {
     const canvas = host.canvasOrUndefined;
@@ -64,22 +82,19 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     if (request.action === 'node_search' || request.action === 'node_describe') {
       const definitions = await host.api.getNodeDefs();
       const registered = canvasFactory()?.registered_node_types;
-      const source = (item: { python_module?: string }) => item.python_module || 'unknown';
+      const source = nodeSource();
+      const isRegistered = (id: string) => Boolean(registered && Object.hasOwn(registered, id));
       if (request.action === 'node_describe') {
         const id = request.node_type;
         if (typeof id !== 'string' || !Object.hasOwn(definitions, id)) throw new Error('NODE_NOT_REGISTERED');
-        return { state: 'completed', node_type: id, addable: Boolean(registered && Object.hasOwn(registered, id)),
-          source: source(definitions[id]), preview_capability: bundles.some(bundle => bundle.supportsNodePreview?.(id)),
+        if (definitions[id].python_module !== source) throw new Error('NODE_SOURCE_RESTRICTED');
+        if (!(await readNodeAvailability(request, [id]))(id)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
+        return { state: 'completed', node_type: id, addable: isRegistered(id),
+          source, preview_capability: bundles.some(bundle => bundle.supportsNodePreview?.(id)),
           definition: definitions[id] };
       }
-      const query = typeof request.query === 'string' ? request.query.trim().toLocaleLowerCase() : '';
-      const items = Object.entries(definitions).flatMap(([id, item]) =>
-        (request.source === undefined || source(item) === request.source) &&
-        [id, item.display_name, item.category, ...(item.search_aliases ?? [])].some(text => text?.toLocaleLowerCase().includes(query))
-          ? [{ node_type: id, title: item.display_name, category: item.category,
-            source: source(item),
-            addable: Boolean(registered && Object.hasOwn(registered, id)) }] : []);
-      return { state: 'completed', count: items.length, items: items.slice(0, 50) };
+      const isAvailable = await readNodeAvailability(request);
+      return { state: 'completed', ...searchExtensionNodes(definitions, source, isRegistered, isAvailable, request) };
     }
     const target = current();
     if (!target) throw new Error('CANVAS_UNAVAILABLE');
@@ -161,11 +176,31 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       if (!target.editable) throw new Error('CANVAS_READ_ONLY');
       if (request.target_id !== target.identity.target || !currentRevision || currentRevision !== request.expected_revision)
         return { state: 'rejected', error: 'GRAPH_CONFLICT', ...meta, revision: currentRevision };
+      let nodeAccess: ((id: string) => void) | undefined;
+      const connection = socket;
+      const addedTypes = Array.isArray(request.commands) ? request.commands.flatMap(edit =>
+        isRecord(edit) && edit.action === 'add_node' && typeof edit.node_type === 'string' ? [edit.node_type] : []) : [];
+      if (addedTypes.length) {
+        const source = nodeSource();
+        const definitions = await host.api.getNodeDefs();
+        const owns = (id: string) => Object.hasOwn(definitions, id) && definitions[id].python_module === source;
+        const isAvailable = await readNodeAvailability(request, addedTypes.filter(owns));
+        nodeAccess = id => {
+          if (!owns(id)) throw new Error('NODE_SOURCE_RESTRICTED');
+          if (!isAvailable(id)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
+        };
+        if (connection !== socket || connection?.readyState !== WebSocket.OPEN)
+          throw new Error('CANVAS_UNAVAILABLE');
+        if (typeof request.expires_at !== 'number' || Date.now() > request.expires_at)
+          throw new Error('CANVAS_COMMAND_EXPIRED');
+        ensureCurrent();
+        if (!current()?.editable) throw new Error('CANVAS_READ_ONLY');
+      }
       const input = document.activeElement?.closest('input,textarea,select,[contenteditable="true"]');
       if (host.canvas.isDragging || (input && (host.canvasContainer?.contains(input) ||
         input.closest('.ap-inspector, .graphdialog'))))
         throw new Error('CANVAS_EDIT_IN_PROGRESS');
-      const receipt = applyEdits(host, target.graph, request.commands);
+      const receipt = applyEdits(host, target.graph, request.commands, nodeAccess);
       const parameterNodes = new Set(receipt.results.filter(result => result.action === 'set_parameters'
         && isRecord(result.values) && Object.keys(result.values).length > 0).map(result => result.node_id));
       for (const node of target.graph.nodes) {

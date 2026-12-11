@@ -10,6 +10,7 @@ from ..system.runlog import record
 class CanvasBridge:
     def __init__(self):
         self.pages = {}
+        self.scoped_node_pages: set[str] = set()
 
     async def connect(self, request, read_reply, disconnect, *, max_message):
         page = web.WebSocketResponse(heartbeat=15, max_msg_size=max_message)
@@ -17,6 +18,8 @@ class CanvasBridge:
         self.pages[session] = page
         try:
             await page.prepare(request)
+            if request.query.get("scoped_nodes") == "2":
+                self.scoped_node_pages.add(session)
             await page.send_json({"session_id": session})
             async for message in page:
                 if message.type == WSMsgType.ERROR:
@@ -43,5 +46,6 @@ class CanvasBridge:
             raise
         finally:
             self.pages.pop(session, None)
+            self.scoped_node_pages.discard(session)
             await disconnect(session)
         return page

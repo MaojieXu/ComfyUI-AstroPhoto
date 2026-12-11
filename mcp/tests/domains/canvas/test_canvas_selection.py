@@ -50,6 +50,19 @@ def test_selection_rejects_invalid_session_lists_and_receipts():
             select([first], {first: receipt})
 
 
+def test_node_search_rejects_unpaginated_or_inconsistent_browser_receipts():
+    session = str(uuid4())
+    item = {"node_type": "Example", "title": "Example", "category": "Common",
+            "source": "custom_nodes.AstroPhoto", "addable": True}
+    receipt = {"state": "completed", "session_id": session, "items": [item], "count": 1}
+    for fields in ({}, {"count": 2, "next_cursor": None}, {"count": 11, "items": [item] * 11, "next_cursor": None},
+                   {"next_cursor": "unexpected"}):
+        with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+            asyncio.run(API([session], {session: {**receipt, **fields}}).search_nodes(session, "", 10, None))
+    result = asyncio.run(API([session], {session: {**receipt, "next_cursor": None}}).search_nodes(session, "", 10, None))
+    assert result["items"] == [item]
+
+
 def test_recent_canvas_changes_record_only_confirmed_commands():
     from fastmcp import Client, FastMCP
     from astrophoto_mcp.runtime.connections import ConnectionRegistry

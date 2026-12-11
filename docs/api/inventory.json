@@ -17793,18 +17793,16 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Find installed node types. This is separate from searching node instances.",
+          "description": "Find AstroPhoto node types by name, ID, category, or alias. Narrow the query for fewer matches.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "query": {
-                "maxLength": 200,
-                "type": "string"
-              },
-              "session_id": {
+              "cursor": {
                 "anyOf": [
                   {
-                    "format": "uuid",
+                    "description": "Use next_cursor with the same query and limit.",
+                    "maxLength": 8192,
+                    "minLength": 1,
                     "type": "string"
                   },
                   {
@@ -17813,10 +17811,20 @@
                 ],
                 "default": null
               },
-              "source": {
+              "limit": {
+                "default": 10,
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "query": {
+                "maxLength": 200,
+                "type": "string"
+              },
+              "session_id": {
                 "anyOf": [
                   {
-                    "maxLength": 200,
+                    "format": "uuid",
                     "type": "string"
                   },
                   {
@@ -17850,7 +17858,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Read the host definition for an installed node type.",
+          "description": "Read the host definition for an AstroPhoto node type.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -17882,7 +17890,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 101,
+          "source_line": 105,
           "title": "Node Describe"
         },
         {
@@ -18225,7 +18233,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 106,
+          "source_line": 110,
           "title": "Canvas Apply"
         },
         {
@@ -18258,7 +18266,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 121,
+          "source_line": 125,
           "title": "Canvas Command Status"
         },
         {
@@ -18296,7 +18304,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 126,
+          "source_line": 130,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -18340,7 +18348,7 @@
             "type": "object"
           },
           "source": "mcp/src/astrophoto_mcp/tools/canvas.py",
-          "source_line": 131,
+          "source_line": 135,
           "title": "Canvas Open Subgraph"
         }
       ],

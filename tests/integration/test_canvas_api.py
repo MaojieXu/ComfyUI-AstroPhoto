@@ -168,6 +168,47 @@ def test_canvas_transport_oserror_keeps_unconfirmed_receipt_without_resending():
     asyncio.run(run())
 
 
+def test_scoped_node_commands_require_current_browser_capability():
+    async def run():
+        app = web.Application()
+        for spec in canvas_routes(SimpleNamespace(trusted_local=True, storage=None)):
+            app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
+        base = "/astrophoto/v1/canvas"
+        async with TestClient(TestServer(app)) as client:
+            origin = {"Origin": str(client.make_url("/").origin())}
+            agent = {"X-AstroPhoto-Agent": "1"}
+            async with (client.ws_connect(base + "/socket?scoped_nodes=1", headers=origin) as old_page,
+                        client.ws_connect(base + "/socket?scoped_nodes=2", headers=origin) as current_page):
+                old = (await old_page.receive_json())["session_id"]
+                current = (await current_page.receive_json())["session_id"]
+
+                async def post(session, payload):
+                    return await client.post(base + "/commands", headers=agent, json={
+                        "session_id": session, "command_id": str(uuid4()), "payload": payload,
+                    })
+
+                for payload in (
+                    {"action": "node_search", "query": ""},
+                    {"action": "node_describe", "node_type": "EmptyImage"},
+                    {"action": "apply", "commands": [{"action": "add_node", "node_type": "EmptyImage"}]},
+                ):
+                    result = await post(old, payload)
+                    assert result.status == 409
+                    assert (await result.json())["error"]["code"] == "CANVAS_REFRESH_REQUIRED"
+                for page, session, payload in (
+                    (current_page, current, {"action": "node_search", "query": ""}),
+                    (old_page, old, {"action": "apply", "commands": [{"action": "remove_node", "node_id": 1}]}),
+                ):
+                    pending = asyncio.create_task(post(session, payload))
+                    command = await page.receive_json(timeout=2)
+                    assert command["action"] == payload["action"]
+                    assert command.get("commands") == payload.get("commands")
+                    await page.send_json({"command_id": command["command_id"], "state": "completed"})
+                    assert (await (await pending).json())["state"] == "completed"
+
+    asyncio.run(run())
+
+
 def test_node_inspect_internal_failure_returns_rejected_receipt_without_disconnect(monkeypatch, caplog):
     from astrophoto.workflow.preview.inspection import NodeTuning
 

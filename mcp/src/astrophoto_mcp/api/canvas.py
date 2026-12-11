@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastmcp.exceptions import ToolError
-from pydantic import BaseModel, StrictStr, ValidationError
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, ValidationError
 
 from .http import PublicHTTP
 
@@ -26,6 +26,20 @@ class CommandReceipt(BaseModel):
     error: StrictStr | None = None
 
 
+class NodeSearchItem(BaseModel):
+    node_type: StrictStr
+    title: StrictStr
+    category: StrictStr
+    source: StrictStr
+    addable: StrictBool
+
+
+class NodeSearchPage(BaseModel):
+    count: StrictInt
+    items: list[NodeSearchItem]
+    next_cursor: StrictStr | None
+
+
 class CanvasClient(PublicHTTP):
     async def request(self, method, path, *, body=None):
         return await self.request_object(method, "canvas/" + path, body=body)
@@ -37,6 +51,28 @@ class CanvasClient(PublicHTTP):
             "session_id": session, "command_id": command, "payload": payload,
         })
         self.validate_receipt(result, command, session)
+        return result
+
+    async def search_nodes(self, session_id, query, limit, cursor):
+        payload = {"action": "node_search", "query": query, "limit": limit}
+        if cursor is not None:
+            payload["cursor"] = cursor
+        result = await self.dispatch(await self.select(session_id), payload)
+        if result["state"] == "completed":
+            try:
+                page = NodeSearchPage.model_validate(result)
+                if not len(page.items) <= min(limit, page.count):
+                    raise ValueError("invalid result size")
+                if page.next_cursor is not None and (
+                    not 1 <= len(page.next_cursor) <= 8192 or len(page.items) != limit or page.count <= limit
+                ):
+                    raise ValueError("invalid continuation")
+                if cursor is None and (page.count > len(page.items)) != (page.next_cursor is not None):
+                    raise ValueError("missing or unexpected continuation")
+            except ValueError:
+                raise ToolError("INVALID_RESPONSE: invalid node search page; refresh ComfyUI and retry") from None
+        elif result["state"] == "partial":
+            raise ToolError("INVALID_RESPONSE: unexpected partial node search result")
         return result
 
     async def command_status(self, command_id):

@@ -1,4 +1,5 @@
 import { ApiError, getJson, isRecord } from '../../api/client';
+import { extensionModuleName } from '../../host/extensionIdentity';
 export interface NodeCard {
   id: string; title: string; description: string; category: string; aliases: string[];
   inputLabels?: Record<string, string>;
@@ -57,9 +58,7 @@ export function nodeCatalog(value: unknown, moduleName: string): NodeCatalog {
 }
 
 export async function fetchNodes(signal?: AbortSignal) {
-  // V3 object_info identifies a custom-node pack by its installed directory.
-  const pack = new URL(import.meta.url).pathname.match(/\/extensions\/([^/]+)\/main\.js$/)?.[1];
-  if (!pack) throw new ApiError('schema');
-  const moduleName = `custom_nodes.${decodeURIComponent(pack)}`;
+  const moduleName = extensionModuleName();
+  if (!moduleName) throw new ApiError('schema');
   return nodeCatalog(await getJson('/object_info', signal, 'no-store'), moduleName);
 }

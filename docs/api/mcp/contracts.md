@@ -157,8 +157,8 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | `canvas_list_sessions` | 列出在线页面、当前工作流和图范围。 |
 | `canvas_get` | 返回目标、版本、节点、参数和连线。 |
 | `canvas_find_nodes` | 按名称、类型或 ID 查找当前图的实例。 |
-| `node_search` | 搜索宿主注册的节点类型。 |
-| `node_describe` | 获取指定节点类型的宿主定义。 |
+| `node_search` | 搜索 AstroPhoto 节点类型，每页最多 10 项。 |
+| `node_describe` | 获取指定 AstroPhoto 节点类型的宿主定义。 |
 | `canvas_apply` | 在指定页面和图版本应用有序编辑，返回每步结果。 |
 | `canvas_command_status` | 按命令 ID 查询回执。 |
 | `canvas_list_subgraphs` | 列出主图与子图实例的路径和名称。 |
@@ -166,7 +166,11 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 未指定页面时，MCP 仅在恰好一个页面明确可用且其他页面明确不可用时自动选择。仍有页面未确认或检查失败时，不将其当作不可用：已有其他可用页面返回 `CANVAS_TARGET_AMBIGUOUS`，没有可用页面返回 `CANVAS_TARGET_UNCONFIRMED`；调用方可先列出页面并明确指定。会话标识及检查回执不符合协议时返回 `INVALID_RESPONSE`。
 
-`node_search` 支持按宿主 `python_module` 精确筛选来源。`node_describe` 返回来源及预览能力。`canvas_apply` 提交画布命令。调参使用 `set_parameters` 写入节点控件。
+`node_search` 按 ID、名称、分类或别名搜索 AstroPhoto 节点。空查询列出全部匹配，`limit` 默认为 10，范围为 1–10。`count` 是匹配总数，`items` 是当页结果，按节点类型 ID 排序。使用 `next_cursor` 作为下一次调用的 `cursor`，沿用相同的查询、页大小和页面。末页返回 `next_cursor: null`，无效游标返回 `INVALID_CURSOR`。节点清单变化后，从第一页重新查询可获得完整结果。
+
+搜索、读取节点定义和新增节点遵循天文面板的节点可用性规则。Siril 已启用且就绪时，其节点才可搜索、查看详情和新增，其他状态下查看详情或新增返回 `NODE_SOFTWARE_UNAVAILABLE`。已有工作流里的节点仍按画布规则读取和编辑。
+
+`node_describe` 返回来源、预览能力和节点定义。`canvas_apply` 的新增动作只允许 AstroPhoto 节点，整批通过来源预检后才开始修改画布。已有混合工作流仍可读取、修改节点参数和连线。非 AstroPhoto 或来源不明的节点在查询详情或新增时返回 `NODE_SOURCE_RESTRICTED`。扩展身份无法确定时返回 `NODE_SOURCE_UNAVAILABLE`。收到 `CANVAS_REFRESH_REQUIRED` 时，刷新选定的 ComfyUI 页面再试。
 
 ## 工作流与执行
 

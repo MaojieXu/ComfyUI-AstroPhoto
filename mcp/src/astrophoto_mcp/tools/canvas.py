@@ -92,14 +92,18 @@ def register_canvas_tools(server, api, connections=None):
         return await api.dispatch(await api.select(session_id), payload)
 
     @server.tool(annotations=READ)
-    async def node_search(query: Query, session_id: UUID | None = None, source: Query | None = None) -> dict:
-        """Find installed node types. This is separate from searching node instances."""
-        return await api.dispatch(await api.select(session_id), {"action": "node_search", "query": query,
-            **({"source": source} if source is not None else {})})
+    async def node_search(
+        query: Query, session_id: UUID | None = None,
+        limit: Annotated[int, Field(strict=True, ge=1, le=10)] = 10,
+        cursor: Annotated[str, Field(min_length=1, max_length=8192,
+                                     description="Use next_cursor with the same query and limit.")] | None = None,
+    ) -> dict:
+        """Find AstroPhoto node types by name, ID, category, or alias. Narrow the query for fewer matches."""
+        return await api.search_nodes(session_id, query, limit, cursor)
 
     @server.tool(annotations=READ)
     async def node_describe(node_type: Query, session_id: UUID | None = None) -> dict:
-        """Read the host definition for an installed node type."""
+        """Read the host definition for an AstroPhoto node type."""
         return await api.dispatch(await api.select(session_id), {"action": "node_describe", "node_type": node_type})
 
     @server.tool(annotations={"destructiveHint": True, "openWorldHint": False, "idempotentHint": True})

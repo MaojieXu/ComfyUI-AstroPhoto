@@ -1,0 +1,63 @@
+import { expect, test } from 'vitest';
+import { extensionModuleName } from '../../src/host/extensionIdentity';
+import { searchExtensionNodes } from '../../src/host/nodeSearch';
+import { checkNodeAvailability, isNodeAvailable } from '../../src/bundles/nodeAvailability';
+import type { FrontendBundle } from '../../src/bundles/types';
+
+const source = 'custom_nodes.AstroPhoto';
+const definitions = {
+  ...Object.fromEntries(Array.from({ length: 11 }, (_, index) => {
+    const id = `AstroPhotoSiril${String(index).padStart(2, '0')}`;
+    return [id, { python_module: source, display_name: id, category: 'Siril', search_aliases: ['stretch'] }];
+  })),
+  AstroPhotoCore: { python_module: source, display_name: 'Import', category: 'Common' },
+  other: { python_module: 'other', display_name: 'Siril Copy', category: 'Siril' },
+  unknown: { display_name: 'Siril Unknown', category: 'Siril' },
+} as unknown as Parameters<typeof searchExtensionNodes>[0];
+
+test('paginate an eleven-node alias match without including other extensions', () => {
+  const find = (request: Record<string, unknown>) =>
+    searchExtensionNodes(definitions, source, () => true, () => true, request);
+  const first = find({ query: 'Stretch' });
+  expect(first.count).toBe(11);
+  expect(first.items).toHaveLength(10);
+  expect(first.items[0].node_type).toBe('AstroPhotoSiril00');
+  const last = find({ query: 'stretch', cursor: first.next_cursor });
+  expect(last.items.map(item => item.node_type)).toEqual(['AstroPhotoSiril10']);
+  expect(last.next_cursor).toBeNull();
+  expect(find({ query: 'missing' })).toEqual({ count: 0, items: [], next_cursor: null });
+  expect(() => find({ query: 'Siril', cursor: first.next_cursor })).toThrow('INVALID_CURSOR');
+  expect(() => find({ query: 'Stretch', limit: 9, cursor: first.next_cursor })).toThrow('INVALID_CURSOR');
+  expect(() => find({ query: 'Stretch', cursor: '{' })).toThrow('INVALID_CURSOR');
+  expect(() => find({ query: '', limit: 11 })).toThrow('INVALID_CANVAS_COMMAND');
+  expect(() => find({ query: '', source: 'other' })).toThrow('INVALID_CANVAS_COMMAND');
+});
+
+test('an exact ten-node page ends without a cursor', () => {
+  const page = searchExtensionNodes(definitions, source, () => true, id => id !== 'AstroPhotoSiril10', { query: 'stretch' });
+  expect(page.count).toBe(10);
+  expect(page.items).toHaveLength(10);
+  expect(page.next_cursor).toBeNull();
+});
+
+test('search follows the current bundle availability and preserves core nodes', async () => {
+  let enabled = false;
+  const bundles = [{ id: 'siril', nodeAvailability: {
+    owns: (id: string) => id.startsWith('AstroPhotoSiril'),
+    available: async () => enabled,
+  } }] as FrontendBundle[];
+  async function search() {
+    const checks = await Promise.all(checkNodeAvailability(bundles, new AbortController().signal));
+    const available = Object.fromEntries(checks.map(({ id, value }) => [id, value]));
+    return searchExtensionNodes(definitions, source, () => true,
+      id => isNodeAvailable(bundles, available, id), { query: '' });
+  }
+  expect((await search()).items.map(item => item.node_type)).toEqual(['AstroPhotoCore']);
+  enabled = true;
+  expect((await search()).count).toBe(12);
+});
+
+test('derive identity from the extension URL, including renamed installations', () => {
+  expect(extensionModuleName('http://localhost/extensions/Astro%20Photo/main.js')).toBe('custom_nodes.Astro Photo');
+  expect(extensionModuleName('http://localhost/main.js')).toBeUndefined();
+});

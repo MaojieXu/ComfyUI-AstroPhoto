@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n';
 import { fetchNodes } from './api';
 import { displayError, type ApiError } from '../../api/client';
 import type { FrontendBundle } from '../../bundles/types';
+import { checkNodeAvailability, isNodeAvailable } from '../../bundles/nodeAvailability';
 import { useResource } from '../../shared/useResource';
 import { Feedback } from '../../shared/Feedback';
 import { NodesPage } from './NodesPage';
@@ -24,11 +25,7 @@ export const NodeCatalogView = defineComponent((props: Props) => {
     pending?.abort();
     const controller = new AbortController();
     pending = controller;
-    const checks = props.bundles.filter(bundle => bundle.nodeAvailability);
-    void Promise.allSettled(checks.map(async bundle => ({
-      id: bundle.id,
-      value: await bundle.nodeAvailability!.available(controller.signal),
-    }))).then(results => {
+    void Promise.allSettled(checkNodeAvailability(props.bundles, controller.signal)).then(results => {
       if (controller.signal.aborted) return;
       const next = { ...available.value };
       let error: unknown;
@@ -49,7 +46,7 @@ export const NodeCatalogView = defineComponent((props: Props) => {
     const catalog = resource.value;
     if (catalog.state !== 'ready') return catalog;
     return { ...catalog, data: { ...catalog.data, nodes: catalog.data.nodes.filter(node =>
-      props.bundles.every(bundle => !bundle.nodeAvailability?.owns(node.id) || available.value[bundle.id] === true),
+      isNodeAvailable(props.bundles, available.value, node.id),
     ) } };
   });
 
