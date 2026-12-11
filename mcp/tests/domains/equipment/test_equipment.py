@@ -15,7 +15,7 @@ ID = "11111111-1111-4111-8111-111111111111"
 FILTER_ID = "22222222-2222-4222-8222-222222222222"
 EQUIPMENT = {"id": ID, "equipment_type": "camera", "name": "Camera", "product_name": "Canon",
              "notes": None, "row_version": 1, "usage_summary": []}
-EXPECTED = {"equipment_list", "equipment_get", "optical_train_list", "optical_train_get",
+EXPECTED = {"equipment_list", "equipment_get", "equipment_group_list", "equipment_group_get",
             }
 
 

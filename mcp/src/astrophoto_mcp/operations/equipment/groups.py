@@ -15,10 +15,10 @@ async def list_groups(client, ctx, *, query, sort_by, continue_with, limit):
         {'query': '', 'sort_by': 'name_asc', 'limit': 50})
     cursor = None
     if continue_with:
-        args, cursor = await load_page(ctx, continue_with, 'optical_train_list', target, {})
+        args, cursor = await load_page(ctx, continue_with, 'equipment_group_list', target, {})
     result = page_view(await listing(client, 'train', args['query'], args['sort_by'],
                                      cursor, args['limit'], expected_instance=target[1]), 'train')
-    return await save_page(ctx, 'optical_train_list', target, {}, args, result)
+    return await save_page(ctx, 'equipment_group_list', target, {}, args, result)
 
 
 async def get_group(client, *, name):

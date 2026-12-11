@@ -23,6 +23,8 @@
 
 ## 设备与设备组合
 
+通过 `list_category_tools` 查询 `equipment` 分类，获取设备与设备组合的全部十个工具。
+
 设备摘要含名称、设备类型、产品名、备注和时间。组合摘要含名称、备注及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效和目标实例变化。
 名称解析时，详情 ID 和设备类型必须与列表命中项一致；名称在读取期间变化返回 `VERSION_CONFLICT`，不继续操作其他对象。
 设备名称解析自动遍历分页时拒绝重复游标，包括跨多个页面的循环，返回 `INVALID_RESPONSE`。
@@ -43,11 +45,11 @@ MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的�
 | `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | `POST /equipment`。创建新条目，重名返回校验错误。 |
 | `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
 | `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |
-| `optical_train_list` | 查询、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
-| `optical_train_get` | `name`，返回组合摘要 | 查找指定名称的现有组合。 |
-| `optical_train_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用 `POST /optical-trains`，允许不完整组合。 |
-| `optical_train_deletion_impact` | 名称 | 查询组合删除影响。 |
-| `optical_train_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除。名称继续被占用，保留历史设备信息。 |
+| `equipment_group_list` | 查询、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
+| `equipment_group_get` | `name`，返回组合摘要 | 查找指定名称的现有组合。 |
+| `equipment_group_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用 `POST /optical-trains`，允许不完整组合。 |
+| `equipment_group_deletion_impact` | 名称 | 查询组合删除影响。 |
+| `equipment_group_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除。名称继续被占用，保留历史设备信息。 |
 
 [名称与成员测试](../../../mcp/tests/domains/equipment/test_equipment_names.py) · [HTTP 联调](../../../tests/integration/test_equipment_api.py)
 

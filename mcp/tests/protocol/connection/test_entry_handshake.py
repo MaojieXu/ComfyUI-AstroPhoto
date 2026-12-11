@@ -42,7 +42,7 @@ def test_client_receives_instructions_and_usage_guide_before_discovering_tools(m
                             assert name in instructions
 
                         guide = (await client.call_tool("usage_guide", {})).data
-                        assert "equipment: Individual equipment records" in guide
+                        assert "equipment: Equipment records and groups" in guide
                         assert "canvas: Installed node definitions" in guide
                         assert "list_category_tools: pass a category" in guide
                         assert "Rules" in guide

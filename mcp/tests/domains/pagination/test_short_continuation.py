@@ -51,10 +51,10 @@ def test_all_eight_tool_schemas_use_short_continuation():
     async def run():
         async with Client(create_server('http://127.0.0.1:8188'), mode='legacy') as client:
             found = {}
-            for category in ('equipment', 'equipment_groups', 'library', 'projects'):
+            for category in ('equipment', 'library', 'projects'):
                 response = await client.call_tool('list_category_tools', {'category': category})
                 found.update({t['name']: t['inputSchema'] for t in response.data['tools']})
-            for name in ('equipment_list', 'optical_train_list', 'library_list',
+            for name in ('equipment_list', 'equipment_group_list', 'library_list',
                          'library_list_subframes', 'library_inspect_folder', 'library_find_calibration',
                          'project_list', 'project_get'):
                 assert 'continue_with' in found[name]['properties'], name
@@ -64,7 +64,7 @@ def test_all_eight_tool_schemas_use_short_continuation():
 
 @pytest.mark.parametrize('tool,first,repeat', [
     ('equipment_list', {'limit': 1}, {}),
-    ('optical_train_list', {'limit': 1}, {}),
+    ('equipment_group_list', {'limit': 1}, {}),
     ('library_list', {'limit': 1}, {}),
     ('library_list_subframes', {'collection_name': 'Lights', 'limit': 1}, {'collection_name': 'Lights'}),
     ('library_inspect_folder', {'folder_path': '/data', 'limit': 1}, {'folder_path': '/data'}),

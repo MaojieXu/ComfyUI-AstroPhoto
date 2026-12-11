@@ -9,7 +9,7 @@
 {"name":"Demo Camera"}
 ```
 
-### optical-train-deletion-impact
+### equipment-group-deletion-impact
 ```json
 {"name":"Demo Train"}
 ```
@@ -98,7 +98,7 @@
 {"name":"Demo Camera"}
 ```
 
-### optical-train-list
+### equipment-group-list
 
 预先创建临时组合。查看 `items`、`has_more` 和 `continue_with`。
 
@@ -106,7 +106,7 @@
 {"limit":5}
 ```
 
-### optical-train-get
+### equipment-group-get
 
 预先创建临时组合。检查组合名和成员摘要。
 
@@ -114,15 +114,15 @@
 {"name":"Demo Train"}
 ```
 
-### optical-train-create
+### equipment-group-create
 
-预先创建未归档的临时相机。用 `optical_train_get` 核对成员。
+预先创建未归档的临时相机。用 `equipment_group_get` 核对成员。
 
 ```json
 {"name":"Demo Train","camera":"Demo Camera"}
 ```
 
-### optical-train-delete
+### equipment-group-delete
 
 只使用专门创建的临时组合。检查 `deleted`，再按名称确认组合已消失。
 

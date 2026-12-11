@@ -152,7 +152,7 @@ def test_rendered_reference_is_stable_and_stays_out_of_docs(tmp_path, monkeypatc
     for relative in generated:
         assert (outputs[0] / relative).read_bytes() == (outputs[1] / relative).read_bytes(), relative
     assert not (ROOT / 'docs/api/http/routes.md').exists()
-    for name in ('canvas', 'connection', 'equipment', 'equipment_groups', 'library', 'node', 'projects', 'workflow'):
+    for name in ('canvas', 'connection', 'equipment', 'library', 'node', 'projects', 'workflow'):
         assert not (ROOT / 'docs/api/mcp' / f'{name}.md').exists(), name
     for page in outputs[0].rglob('*.md'):
         for target in re.findall(r'\]\(([^)#]+)(?:#[^)]*)?\)', page.read_text(encoding='utf-8')):

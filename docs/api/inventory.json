@@ -18803,9 +18803,7 @@
           "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
           "source_line": 44,
           "title": "Equipment Delete"
-        }
-      ],
-      "equipment_groups": [
+        },
         {
           "_meta": {
             "fastmcp": {
@@ -18855,14 +18853,14 @@
             },
             "type": "object"
           },
-          "name": "optical_train_list",
+          "name": "equipment_group_list",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 14,
-          "title": "Optical Train List"
+          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
+          "source_line": 51,
+          "title": "Equipment Group List"
         },
         {
           "_meta": {
@@ -18890,14 +18888,14 @@
             ],
             "type": "object"
           },
-          "name": "optical_train_get",
+          "name": "equipment_group_get",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 21,
-          "title": "Optical Train Get"
+          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
+          "source_line": 58,
+          "title": "Equipment Group Get"
         },
         {
           "_meta": {
@@ -18925,14 +18923,14 @@
             ],
             "type": "object"
           },
-          "name": "optical_train_deletion_impact",
+          "name": "equipment_group_deletion_impact",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 26,
-          "title": "Optical Train Deletion Impact"
+          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
+          "source_line": 63,
+          "title": "Equipment Group Deletion Impact"
         },
         {
           "_meta": {
@@ -19020,14 +19018,14 @@
             ],
             "type": "object"
           },
-          "name": "optical_train_create",
+          "name": "equipment_group_create",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 31,
-          "title": "Optical Train Create"
+          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
+          "source_line": 68,
+          "title": "Equipment Group Create"
         },
         {
           "_meta": {
@@ -19071,14 +19069,14 @@
             ],
             "type": "object"
           },
-          "name": "optical_train_delete",
+          "name": "equipment_group_delete",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
-          "source": "mcp/src/astrophoto_mcp/tools/equipment_groups.py",
-          "source_line": 44,
-          "title": "Optical Train Delete"
+          "source": "mcp/src/astrophoto_mcp/tools/equipment.py",
+          "source_line": 81,
+          "title": "Equipment Group Delete"
         }
       ],
       "library": [

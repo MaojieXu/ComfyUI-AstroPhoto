@@ -21,7 +21,6 @@ from .runtime.runlog import McpEventSink, RunLog, ToolRunLog
 from .runtime.task_origins import TaskOrigins
 from .tools.canvas import register_canvas_tools
 from .tools.equipment import register_equipment
-from .tools.equipment_groups import register_equipment_groups
 from .tools.library import register_library
 from .tools.node_tuning import register_node_tools
 from .tools.projects import register_projects
@@ -65,7 +64,6 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     if direct_url(url):
         equipment = EquipmentAPI(url, transport, session=http)
         register_equipment(server, equipment)
-        register_equipment_groups(server, equipment)
         register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins)
         register_projects(server, ProjectAPI(url, transport, session=http))
         canvas = CanvasClient(url, transport, session=http)

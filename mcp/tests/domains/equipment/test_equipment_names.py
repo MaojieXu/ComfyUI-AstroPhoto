@@ -9,7 +9,6 @@ from pydantic.json_schema import PydanticJsonSchemaWarning
 
 from astrophoto_mcp.api.equipment.client import resolve
 from astrophoto_mcp.tools.equipment import register_equipment
-from astrophoto_mcp.tools.equipment_groups import register_equipment_groups
 
 
 @pytest.fixture(autouse=True)
@@ -91,9 +90,8 @@ def test_train_creation_submits_member_names_to_the_pinned_host():
         api = TrackingAPI()
         server = FastMCP('test')
         register_equipment(server, api)
-        register_equipment_groups(server, api)
         async with Client(server) as client:
-            await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
+            await client.call_tool('equipment_group_create', {'name': 'New', 'camera': 'Camera'})
         assert api.seen == [('optical-trains', 'instance-1')]
         assert api.last_body['camera_name'] == 'Camera' and 'camera_id' not in api.last_body
     asyncio.run(exercise())
@@ -114,7 +112,6 @@ def test_schema_offers_creation_without_edit_or_presets():
             warnings.simplefilter('error', PydanticJsonSchemaWarning)
             server = FastMCP('test')
             register_equipment(server, api)
-            register_equipment_groups(server, api)
         async with Client(server) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
                 schema = tools['equipment_create'].input_schema
@@ -124,14 +121,14 @@ def test_schema_offers_creation_without_edit_or_presets():
                 assert 'notes' not in schema['required']
                 list_schema = tools['equipment_list'].input_schema['properties']
                 assert list_schema['sort_by']['enum'] == ['name_asc', 'name_desc', 'created_desc', 'updated_desc']
-                assert {tool for tool in tools if tool.startswith('optical_train_revision')} == set()
-                assert not any(name in tools for name in ('equipment_update', 'optical_train_update'))
+                assert {tool for tool in tools if tool.startswith('equipment_group_revision')} == set()
+                assert not any(name in tools for name in ('equipment_update', 'equipment_group_update'))
                 assert not any(name.startswith('equipment_preset_') for name in tools)
                 result = await client.call_tool('equipment_get', {'name': ' CAMERA '})
                 assert json.loads(result.content[0].text)['name'] == 'Camera'
-                await client.call_tool('optical_train_create', {'name': 'New', 'camera': 'Camera'})
+                await client.call_tool('equipment_group_create', {'name': 'New', 'camera': 'Camera'})
                 assert api.last_body['camera_name'] == 'Camera'
-                result = await client.call_tool('optical_train_create', {'name': 'Bad', 'filters': ['Camera']},
+                result = await client.call_tool('equipment_group_create', {'name': 'Bad', 'filters': ['Camera']},
                                                 raise_on_error=False)
                 assert result.is_error and 'EQUIPMENT_TYPE_MISMATCH' in result.content[0].text
     asyncio.run(exercise())
@@ -139,7 +136,7 @@ def test_schema_offers_creation_without_edit_or_presets():
 
 @pytest.mark.parametrize(('kind', 'impact_tool', 'delete_tool', 'args'), [
     ('equipment', 'equipment_deletion_impact', 'equipment_delete', {'name': 'Camera'}),
-    ('train', 'optical_train_deletion_impact', 'optical_train_delete', {'name': 'Group'}),
+    ('train', 'equipment_group_deletion_impact', 'equipment_group_delete', {'name': 'Group'}),
 ])
 def test_deletion_requires_impact_and_explicit_confirmation(kind, impact_tool, delete_tool, args):
     class ImpactAPI(FakeAPI):
@@ -158,9 +155,6 @@ def test_deletion_requires_impact_and_explicit_confirmation(kind, impact_tool, d
         api = ImpactAPI()
         server = FastMCP('test')
         register_equipment(server, api)
-        register_equipment_groups(server, api)
-        register_equipment(server, api)
-        register_equipment_groups(server, api)
         async with Client(server) as client:
             preview = (await client.call_tool(impact_tool, args)).data
             code = preview['confirmation']
@@ -194,9 +188,6 @@ def test_unconfirmed_delete_checks_original_identity_before_reporting():
         api = UncertainAPI()
         server = FastMCP('test')
         register_equipment(server, api)
-        register_equipment_groups(server, api)
-        register_equipment(server, api)
-        register_equipment_groups(server, api)
         async with Client(server) as client:
             preview = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
             result = await client.call_tool('equipment_delete', {'name': 'Camera',

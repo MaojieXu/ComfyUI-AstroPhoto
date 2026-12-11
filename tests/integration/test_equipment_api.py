@@ -311,14 +311,14 @@ def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monk
                     "name": "Camera", "confirmation": preview["confirmation"], "confirmed": True,
                 })).data["deleted"]
 
-                await agent.call_tool("optical_train_create", {"name": "Group"})
-                read = await agent.call_tool("optical_train_get", {"name": "Group"})
+                await agent.call_tool("equipment_group_create", {"name": "Group"})
+                read = await agent.call_tool("equipment_group_get", {"name": "Group"})
                 assert read.data["name"] == "Group"
-                preview = (await agent.call_tool("optical_train_deletion_impact", {"name": "Group"})).data
-                assert (await agent.call_tool("optical_train_delete", {
+                preview = (await agent.call_tool("equipment_group_deletion_impact", {"name": "Group"})).data
+                assert (await agent.call_tool("equipment_group_delete", {
                     "name": "Group", "confirmation": preview["confirmation"], "confirmed": True,
                 })).data["deleted"]
-                assert (await agent.call_tool("optical_train_list", {"query": "Group"})).data["items"] == []
+                assert (await agent.call_tool("equipment_group_list", {"query": "Group"})).data["items"] == []
                 assert not confirmed
 
     asyncio.run(exercise())

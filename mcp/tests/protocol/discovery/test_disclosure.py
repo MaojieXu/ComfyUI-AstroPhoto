@@ -24,6 +24,7 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             assert all(t.name in ENTRY_POINTS or category_for(t.name) for t in underlying)
             result = await client.call_tool('list_tool_categories', {})
             categories = {item['name'] for item in result.data['categories']}
+            assert 'equipment_groups' not in categories
             # Diagnostics tools need the built-in host binding.
             assert categories == (set(DESCRIPTIONS) - {'diagnostics'}
                                   if address != 'http://example.test' else set())
@@ -44,6 +45,14 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             assert (await client.call_tool('call_tool', {'name': 'version'}, raise_on_error=False)).is_error
             assert (await client.call_tool('call_tool', {'name': 'list_tool_categories'}, raise_on_error=False)).is_error
             assert (await client.call_tool('call_tool', {'name': 'missing'}, raise_on_error=False)).is_error
+            retired = await client.call_tool('call_tool', {'name': 'optical_train_get'}, raise_on_error=False)
+            assert retired.is_error and 'UNKNOWN_TOOL: optical_train_get' in retired.content[0].text
+            equipment = await client.call_tool('list_category_tools', {'category': 'equipment'})
+            assert {tool['name'] for tool in equipment.data['tools']} == (set() if address == 'http://example.test' else {
+                'equipment_list', 'equipment_get', 'equipment_create', 'equipment_deletion_impact', 'equipment_delete',
+                'equipment_group_list', 'equipment_group_get', 'equipment_group_create',
+                'equipment_group_deletion_impact', 'equipment_group_delete',
+            })
             canvas = await client.call_tool('list_category_tools', {'category': 'canvas'})
             assert {tool['name'] for tool in canvas.data['tools']} == (set() if address == 'http://example.test' else {
                 'canvas_list_sessions', 'canvas_get', 'canvas_find_nodes', 'canvas_apply',

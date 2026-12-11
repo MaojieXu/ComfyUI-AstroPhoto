@@ -40,7 +40,7 @@ try {
     page.on('response', response => responses.set(new URL(response.url()).pathname, response.status()));
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}${prefix}/`);
-    const extensions = ['AstroPhoto.DeclaredPreviews', 'AstroPhoto.Sidebar', 'AstroPhoto.Siril', 'AstroPhoto.NodeErrors',
+    const extensions = ['AstroPhoto.Sidebar', 'AstroPhoto.Siril', 'AstroPhoto.NodeErrors',
       'AstroPhoto.ScientificNodes', 'AstroPhoto.NodeComponents'];
     await page.waitForFunction(count => window.testApp?.extensions.length >= count, extensions.length);
     assert.deepEqual(await page.evaluate(() => window.testApp.extensions), extensions);

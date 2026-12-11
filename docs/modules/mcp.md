@@ -18,7 +18,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 工具面
 
-本机直连部署注册 75 个工具：71 个业务工具，加上 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。[MCP 工具参考](../api/README.md) 的分类页由 `docs/api/inventory.json` 生成，只列 71 个业务工具；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
+本机直连部署的工具数量见[接口参考](../api/README.md#数量口径)。初始工具列表只提供 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。设备与设备组合统一在 `equipment` 分类发现。分类页由 `docs/api/inventory.json` 生成；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
 
 诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
 

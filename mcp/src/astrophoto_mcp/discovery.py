@@ -8,10 +8,9 @@ from fastmcp.server.transforms.catalog import CatalogTransform
 from fastmcp.server.transforms.search import serialize_tools_for_output_json
 from fastmcp.tools import ToolResult
 
-Category = Literal['equipment', 'equipment_groups', 'library', 'projects', 'canvas', 'workflow', 'node', 'diagnostics']
+Category = Literal['equipment', 'library', 'projects', 'canvas', 'workflow', 'node', 'diagnostics']
 DESCRIPTIONS = {
-    'equipment': 'Individual equipment records: cameras, optics, filters and accessories.',
-    'equipment_groups': 'Equipment groups, their members and optical trains.',
+    'equipment': 'Equipment records and groups: cameras, optics, filters, accessories and their combinations.',
     'library': 'Assets, imports, subframes, source folders and calibration bindings.',
     'projects': 'Projects, logical folders and asset references.',
     'canvas': 'Installed node definitions and edits to an open graph.',
@@ -25,7 +24,7 @@ list_tool_categories: module names with a one-line description
 list_category_tools: pass a category to get its tool names, descriptions and input schemas
 call_tool: run a discovered tool by name with its arguments
 
-Typical order: equipment and equipment_groups, then library, then projects, then canvas,
+Typical order: equipment, then library, then projects, then canvas,
 then workflow. Skip the modules the task does not need.
 
 Rules
@@ -43,7 +42,7 @@ def usage_text(categories) -> str:
 
 
 def category_for(name: str) -> str | None:
-    for prefix, category in (('equipment_', 'equipment'), ('optical_train_', 'equipment_groups'),
+    for prefix, category in (('equipment_', 'equipment'),
                              ('library_', 'library'), ('project_', 'projects')):
         if name.startswith(prefix):
             return category

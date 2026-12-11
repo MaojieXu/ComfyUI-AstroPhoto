@@ -9,7 +9,6 @@ from astrophoto.core.config import AppConfig
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto_mcp.api.equipment.client import EquipmentAPI
 from astrophoto_mcp.tools.equipment import register_equipment
-from astrophoto_mcp.tools.equipment_groups import register_equipment_groups
 
 
 def test_equipment_tools_against_public_api(tmp_path, monkeypatch):
@@ -31,24 +30,23 @@ def test_equipment_tools_against_public_api(tmp_path, monkeypatch):
                 api = EquipmentAPI(url)
                 server = FastMCP('test')
                 register_equipment(server, api)
-                register_equipment_groups(server, api)
                 async with Client(server) as client:
                     await client.call_tool('equipment_create', {'equipment_type': 'camera', 'name': 'Camera',
                         'product_name': 'Model', 'technical_fields': {'pixel_size_um': 3.76}})
                     item = (await client.call_tool('equipment_get', {'name': 'camera'})).data
                     assert item['pixel_size_um'] == 3.76
-                    await client.call_tool('optical_train_create', {'name': 'Group', 'camera': 'Camera'})
+                    await client.call_tool('equipment_group_create', {'name': 'Group', 'camera': 'Camera'})
                     impact = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
                     assert impact['references']['trains'][0]['name'] == 'Group'
-                    await client.call_tool('optical_train_create', {'name': 'Second group', 'camera': 'Camera'})
+                    await client.call_tool('equipment_group_create', {'name': 'Second group', 'camera': 'Camera'})
                     stale = await client.call_tool('equipment_delete', {'name': 'Camera',
                         'confirmation': impact['confirmation'], 'confirmed': True}, raise_on_error=False)
                     assert stale.is_error and 'VERSION_CONFLICT' in stale.content[0].text
                     impact = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
                     await client.call_tool('equipment_delete', {'name': 'Camera',
                         'confirmation': impact['confirmation'], 'confirmed': True})
-                    group_impact = (await client.call_tool('optical_train_deletion_impact', {'name': 'Group'})).data
-                    await client.call_tool('optical_train_delete', {'name': 'Group',
+                    group_impact = (await client.call_tool('equipment_group_deletion_impact', {'name': 'Group'})).data
+                    await client.call_tool('equipment_group_delete', {'name': 'Group',
                         'confirmation': group_impact['confirmation'], 'confirmed': True})
         finally:
             runtime.storage.operations.pool.shutdown(wait=True)
