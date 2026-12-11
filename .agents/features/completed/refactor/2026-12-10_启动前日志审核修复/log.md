@@ -2,11 +2,21 @@
 
 ## 当前状态
 
-- 状态为活动。范围是宿主启动到用户首次导入之前，审核 `astrophoto/`、`frontend/src/`、`mcp/src/` 的会话日志。
+- 已按本轮收口归档为 completed，历史待办留在下方。范围是宿主启动到用户首次导入之前，审核 `astrophoto/`、`frontend/src/`、`mcp/src/` 的会话日志。
 - 结构沿用六字段 JSONL 与 `astrophoto/system/log_events.py` 注册表，不新增日志格式、依赖和网络请求。
 - 真实宿主验证（清空 `.artifact/dev-home`、重启 8188、逐行复核）尚未执行，见「未完成项」。
 
-## 合格判据
+## 当前需求
+
+- 让宿主启动到首次导入之前的日志可定位、可串联、可复核。
+
+## 方案与决策
+
+- 沿用六字段 JSONL，配置与业务数据保持现有边界。正常开库只记录结果，异常记录实际阶段与原因。
+
+## 验收场景
+
+### 日志合格判据
 
 1. `event_name` + `source` + `attributes.stage` 唯一指向功能和生产代码位置。
 2. `attributes.phase`/`outcome` 表达实际状态，不允许只有 started 没有终态。
@@ -35,7 +45,9 @@
 | 该报错未报 | 未注册工具、参数校验失败、传输失败被记成处理器异常 | 分别表达为 rejected / failed，带 `resolve_tool`、`validate_request`、`send_request` |
 | 该报错未报 | 通知呈现失败、列表失败、静默 catch | 9 处用户可见通知补上报；静默 catch 改为带错误码的 `warn` |
 
-## 基础设施改动
+## 影响文件
+
+### 基础设施改动
 
 | 文件 | 改动 |
 | --- | --- |
@@ -47,7 +59,7 @@
 | `astrophoto/api/dispatch.py` | 删除未使用的 `_DENIED_OUTCOMES`、`_REJECTED_OUTCOMES` |
 | `tests/backend/test_storage_reset.py` | 删除已随 SQLite 诊断移除的 `diagnostics.lock` 用例 |
 
-## 领域修复
+### 领域修复
 
 ### 宿主启动与 MCP 监听（`host/extension.py`、`host/mcp_runtime.py`）
 
@@ -110,7 +122,9 @@
 | `OSError` 的 `EACCES/EPERM/EROFS` reason 与生命周期层不一致 | 预存在问题，避免扩大改动 | 后续统一 |
 | 浏览器端「重连后自动 reload 早于开库完成」 | 属自动刷新，首次失败与恢复已由 `http.poll`/`background.recovered` 表达 | 真实宿主验证时观察是否产生重复通知 |
 
-## 接手验证（2026-12-10）
+## 关键变化
+
+### 接手验证（2026-12-10）
 
 已核对 8188 使用指定 dev-home，保留旧日志到 `.artifact/startup-log-audit/`，清空后启动 PID 42628。真实开库前会话为 `astrophoto-20261210T074208Z-91bcc950-4a56-4b01-b6e0-c92970cf8fe5.jsonl`，另存了 pending 快照。当前等待用户操作界面，保留现场。
 

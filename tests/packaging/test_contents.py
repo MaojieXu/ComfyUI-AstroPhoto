@@ -88,7 +88,8 @@ table = RouteTableDef()
 routes.register_routes(table, SimpleNamespace(processing_bundle=None, mcp=None))
 registered = {(item.method, item.path) for item in table}
 assert ('POST', '/astrophoto/v1/library/direct-imports') in registered
-assert ('PATCH', '/astrophoto/v1/equipment/{id}') in registered
+assert {('POST', '/astrophoto/v1/equipment'), ('DELETE', '/astrophoto/v1/equipment/{id}')} <= registered
+assert ('PATCH', '/astrophoto/v1/equipment/{id}') not in registered
 """
     subprocess.run([sys.executable, "-I", "-c", smoke, str(installed)], cwd=tmp_path, check=True)
 
