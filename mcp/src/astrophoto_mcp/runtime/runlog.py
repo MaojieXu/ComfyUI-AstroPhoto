@@ -8,6 +8,7 @@ never interrupts a tool call.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -25,7 +26,6 @@ from ..api.errors import HostResponseError, HostTransportError, ImportOutcomeUnk
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 SAFE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _active_call = ContextVar("astrophoto_mcp_call", default=None)
-_dispatch_target = ContextVar("astrophoto_mcp_dispatch_target", default=None)
 logger = logging.getLogger(__name__)
 
 McpEventSink = Callable[[dict[str, Any]], None]
@@ -173,37 +173,10 @@ class ToolRunLog(Middleware):
     def __init__(self, log: RunLog):
         self.log = log
 
-    def _reject(self, tool_name, started, *, stage, reason, code, exc):
-        """Record a call the dispatcher refused before the tool ran."""
-        ids = {"trace_id": uuid4().hex, "mcp_call_id": str(uuid4())}
-        self.log.record("mcp.tool", "mcp.tool", "finished", outcome="rejected", stage=stage,
-                        reason_code=reason, error_code=code, failure_role="primary",
-                        duration_ms=(time.monotonic() - started) * 1000, ids=ids,
-                        attrs={"tool_name": tool_name, "exception_type": type(exc).__name__})
-
     async def on_call_tool(self, context, call_next):
         name = context.message.name
-        if name == "call_tool":
-            dispatched = []
-            token = _dispatch_target.set(dispatched)
-            started = time.monotonic()
-            try:
-                return await call_next(context)
-            except ValidationError as exc:
-                if not dispatched:
-                    self._reject("call_tool", started, stage="validate_request", reason="validate_input",
-                                 code="INVALID_REQUEST", exc=exc)
-                raise
-            except Exception as exc:
-                if not dispatched:
-                    self._reject("call_tool", started, stage="resolve_tool", reason="tool_not_registered",
-                                 code="MCP_TOOL_NOT_REGISTERED", exc=exc)
-                raise
-            finally:
-                _dispatch_target.reset(token)
-        dispatched = _dispatch_target.get()
-        if dispatched is not None:
-            dispatched.append(name)
+        if name in {"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"}:
+            return await self._record_entry_call(context, call_next)
         ids = {"trace_id": uuid4().hex, "mcp_call_id": str(uuid4())}
         token = _active_call.set((self.log, ids))
         started = time.monotonic()
@@ -277,3 +250,51 @@ class ToolRunLog(Middleware):
                                 ids={**ids, **fields.pop("ids", {})},
                                 attrs={"tool_name": registered, **fields.pop("attrs", {})},
                                 **fields)
+
+    async def _record_entry_call(self, context, call_next):
+        """Record one public discovery call and its final outcome."""
+        name = context.message.name
+        ids = {"trace_id": uuid4().hex, "mcp_call_id": str(uuid4())}
+        started = time.monotonic()
+        try:
+            arguments = json.dumps(context.message.arguments or {}, ensure_ascii=True, separators=(",", ":"))
+            attrs = {"tool_name": name, "arguments_json": arguments, "arguments_truncated": False}
+            while len(json.dumps(attrs, ensure_ascii=True, separators=(",", ":")).encode("utf-8")) > 2048:
+                attrs["arguments_json"] = attrs["arguments_json"][:len(attrs["arguments_json"]) // 2]
+                attrs["arguments_truncated"] = True
+            self.log.record("mcp.tool", "mcp.tool", "started", ids=ids, attrs=attrs)
+        except (TypeError, ValueError, UnicodeError):
+            logger.warning("AstroPhoto MCP could not serialize tool arguments for %s", name)
+        fields = {"outcome": "succeeded"}
+        try:
+            result = await call_next(context)
+            if getattr(result, "is_error", False):
+                fields.update(outcome="failed", stage="execute_tool", reason_code="tool_handler_exception",
+                              error_code="MCP_TOOL_EXECUTION_FAILED", failure_role="primary")
+            else:
+                data = getattr(result, "structured_content", None)
+                if isinstance(data, dict):
+                    outcome, evidence = _receipt_outcome(data)
+                    if outcome is not None:
+                        fields.update(outcome=outcome, **evidence)
+            return result
+        except asyncio.CancelledError:
+            fields["outcome"] = "cancelled"
+            raise
+        except (ValidationError, NotFoundError) as exc:
+            fields.update(outcome="rejected", stage="validate_request" if isinstance(exc, ValidationError) else "resolve_tool",
+                          reason_code="validate_input" if isinstance(exc, ValidationError) else "tool_not_registered",
+                          error_code="INVALID_REQUEST" if isinstance(exc, ValidationError) else "MCP_TOOL_NOT_REGISTERED",
+                          failure_role="primary")
+            raise
+        except Exception as exc:
+            if name == "call_tool" and isinstance(exc, ToolError) and error_code(exc) == "UNKNOWN_TOOL":
+                fields.update(outcome="rejected", stage="resolve_tool", reason_code="tool_not_registered",
+                              error_code="MCP_TOOL_NOT_REGISTERED", failure_role="primary")
+            else:
+                fields.update(outcome="failed", stage="execute_tool", reason_code="tool_handler_exception",
+                              error_code="MCP_TOOL_EXECUTION_FAILED", failure_role="primary")
+            raise
+        finally:
+            self.log.record("mcp.tool", "mcp.tool", "finished", ids=ids, attrs={"tool_name": name},
+                            duration_ms=(time.monotonic() - started) * 1000, **fields)

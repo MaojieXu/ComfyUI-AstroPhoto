@@ -60,7 +60,8 @@ class AstroPhotoExtension(ComfyExtension):
                             host_temp=folder_paths.get_temp_directory(),
                             on_ready=lambda storage: bind_library_events(storage.db, host))
         startup_log = StartupLog(Path(folder_paths.get_system_user_directory("astrophoto")) / "logs" / "pending",
-                                 runtime.runtime_instance_id)
+                                 runtime.runtime_instance_id,
+                                 existing_directory=runtime.config.data_home / "runtime" / "logs")
         runtime.startup_log = startup_log
         runtime.runlog.start(startup_log)
         node_types = await self.get_node_list()

@@ -19,10 +19,11 @@ logger = logging.getLogger(__name__)
 class StartupLog:
     """Own the startup log path and serialize appends from the host and HTTP workers."""
 
-    def __init__(self, directory: Path, runtime_id: str) -> None:
+    def __init__(self, directory: Path, runtime_id: str, *, existing_directory: Path | None = None) -> None:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         self.path = directory / f"astrophoto-{stamp}-{runtime_id}.jsonl"
         self.pending_directory = directory
+        self._existing_directory = existing_directory
         self._lock = Lock()
 
     def park(self) -> None:
@@ -75,15 +76,42 @@ class StartupLog:
     def append_event(self, event: dict) -> bool:
         """Append a validated diagnostic event under the session file lock."""
         with self._lock:
-            return self._append(event)
+            try:
+                line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                if self._existing_directory is not None:
+                    target = self._existing_directory / self.path.name
+                    self._existing_directory = None
+                    if self._write_first_line(target, line):
+                        self.path = target
+                        return True
+                if self.path.parent == self.pending_directory:
+                    self.pending_directory.mkdir(parents=True, exist_ok=True)
+                with self.path.open("ab") as stream:
+                    stream.write(line)
+                return True
+            except (OSError, UnicodeError) as exc:
+                logger.warning("AstroPhoto could not append %s to the session log (%s, errno=%s)",
+                               event.get("event_name"), type(exc).__name__, getattr(exc, "errno", None))
+                return False
 
-    def _append(self, entry: dict) -> bool:
+    @staticmethod
+    def _write_first_line(target: Path, line: bytes) -> bool:
+        """Select the existing directory only after the first line is written."""
+        created = False
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8", newline="\n") as stream:
-                stream.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+            with checked_path(target).open("xb") as stream:
+                created = True
+                stream.write(line)
             return True
-        except (OSError, UnicodeError) as exc:
-            logger.warning("AstroPhoto could not append %s to the session log (%s, errno=%s)",
-                           entry.get("event_name"), type(exc).__name__, getattr(exc, "errno", None))
+        except (OSError, StorageError) as exc:
+            if created:
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError as cleanup:
+                    logger.warning("AstroPhoto could not remove the incomplete session log (%s, errno=%s)",
+                                   type(cleanup).__name__, cleanup.errno)
+            if not isinstance(exc, FileNotFoundError) or created:
+                logger.warning("AstroPhoto could not write the first session log entry in runtime/logs; using pending "
+                               "(%s, code=%s, errno=%s)", type(exc).__name__,
+                               getattr(exc, "code", None), getattr(exc, "errno", None))
             return False

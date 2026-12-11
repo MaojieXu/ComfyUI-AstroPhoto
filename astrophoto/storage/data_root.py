@@ -13,7 +13,7 @@ from ..core.config import read_json, sync_directory, write_json_atomically
 from ..core.errors import StorageError
 from .config import load_storage_settings
 from .initializer import (
-    TRANSFER_MARKER, check_data_root, ensure_top_level_directories, is_initial_mcp_logs, load_manifest, new_manifest,
+    TRANSFER_MARKER, check_data_root, ensure_top_level_directories, is_initial_logs, load_manifest, new_manifest,
     storage_directory_exists,
 )
 from .paths import canonicalize_root, checked_path, overlaps
@@ -171,7 +171,7 @@ class DataRoots:
             allowed = {self.lock_path} if name == "config" else set()
             if name == "config" and provisioning:
                 allowed.add(self.catalog)
-            if name == "runtime" and is_initial_mcp_logs(directory / "logs"):
+            if name == "runtime" and is_initial_logs(directory / "logs"):
                 allowed.add(directory / "logs")
             if any(child not in allowed for child in directory.iterdir()):
                 self._require_manifest(self.anchor)

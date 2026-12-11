@@ -1,6 +1,7 @@
 """Tool and transport events reach the host sink with a shared trace."""
 
 import asyncio
+import json
 from uuid import uuid4
 
 import httpx
@@ -34,8 +35,16 @@ def test_tool_and_transport_events_reach_the_host_sink():
 
     asyncio.run(exercise())
     tools = [row for row in seen if row["event_name"] == "mcp.tool"]
-    assert all(row["phase"] == "finished" for row in tools)
-    success, = [row for row in tools if row["outcome"] == "succeeded"]
+    public_calls = [row for row in tools if row["attrs"]["tool_name"] == "call_tool"]
+    assert [(row["phase"], row["outcome"]) for row in public_calls] == [
+        ("started", None), ("finished", "succeeded"), ("started", None), ("finished", "failed")]
+    for begin, end in (public_calls[:2], public_calls[2:]):
+        assert begin["ids"]["mcp_call_id"] == end["ids"]["mcp_call_id"]
+        assert json.loads(begin["attrs"]["arguments_json"]) == {
+            "name": "project_create", "arguments": {"name": "private name"}}
+        assert begin["attrs"]["arguments_truncated"] is False
+        assert "arguments_json" not in end["attrs"]
+    success, = [row for row in tools if row["attrs"]["tool_name"] == "project_create" and row["outcome"] == "succeeded"]
     assert success["phase"] == "finished" and success["outcome"] == "succeeded"
     assert success["attrs"]["tool_name"] == "project_create"
     assert success["ids"]["trace_id"] == request_traces[0]
@@ -44,8 +53,8 @@ def test_tool_and_transport_events_reach_the_host_sink():
     assert transport["phase"] == "finished"
     assert transport["error_code"] == "MCP_HOST_TRANSPORT_FAILED"
     assert transport["reason_code"] == "host_transport_failed"
-    assert "private name" not in str(seen)
     assert "private networking details" not in str(seen)
+
 
 def test_a_standalone_server_writes_no_files(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_MCP_LOG_DATA_ROOT", str(tmp_path / "unopened"))
@@ -69,6 +78,8 @@ def test_unknown_tool_is_a_rejected_tool_event():
             assert result.is_error
 
     asyncio.run(exercise())
-    rejected = [row for row in seen if row["event_name"] == "mcp.tool" and row["phase"] == "finished"]
-    assert rejected[0]["outcome"] == "rejected"
-    assert rejected[0]["error_code"] == "MCP_TOOL_NOT_REGISTERED"
+    begin, rejected = [row for row in seen if row["event_name"] == "mcp.tool"]
+    assert (begin["phase"], rejected["phase"]) == ("started", "finished")
+    assert begin["ids"]["mcp_call_id"] == rejected["ids"]["mcp_call_id"]
+    assert rejected["outcome"] == "rejected"
+    assert rejected["error_code"] == "MCP_TOOL_NOT_REGISTERED"

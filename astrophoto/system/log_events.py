@@ -141,7 +141,7 @@ ATTR_TYPES: dict[str, dict[str, str]] = {
     "mcp.server": {"step": "str"},
     "mcp.http": {"method": "str", "route": "str", "http_status": "int", "threshold_ms": "int"},
     "mcp.tool": {"tool_name": "str", "http_status": "int", "threshold_ms": "int",
-                  "exception_type": "str"},
+                  "exception_type": "str", "arguments_json": "raw_json", "arguments_truncated": "bool"},
     "frontend.error": {"kind": "str", "area": "str", "http_status": "int",
                        "failure_detail": "str", "timeout_ms": "int", "missing_evidence": "str",
                        "operation": "str"},
@@ -388,6 +388,9 @@ def _attrs(event_name: str, attrs: Mapping[str, Any]) -> str:
         elif kind == "str":
             if not isinstance(value, str) or not 1 <= len(value) <= 64:
                 raise LogEventError(f"{event_name}.{key} must be a short string")
+        elif kind == "raw_json":
+            if not isinstance(value, str):
+                raise LogEventError(f"{event_name}.{key} must be a string")
         elif kind == "business_values":
             if not isinstance(value, Mapping) or any(
                 field not in BUSINESS_LOG_FIELDS or not (

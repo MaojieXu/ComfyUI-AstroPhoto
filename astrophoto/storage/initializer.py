@@ -22,6 +22,7 @@ DEFAULT_CACHE = Path("runtime/cache")
 DEFAULT_CACHE_LIMIT_GIB = 200
 INITIAL_MARKERS = {WORKSPACE_MARKER, CACHE_MARKER}
 _MCP_LOG_ARTIFACT = re.compile(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{32}-\d{6}\.jsonl(?:\.active(?:\.lock)?)?")
+_SESSION_LOG = re.compile(r"astrophoto-\d{8}T\d{6}Z-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl")
 
 
 def require_initialized_database(root: Path) -> Path:
@@ -76,8 +77,8 @@ def storage_directory_exists(path: Path) -> bool:
     return True
 
 
-def is_initial_mcp_logs(directory: Path) -> bool:
-    """Recognize MCP's log-only footprint without reading or changing its contents."""
+def is_initial_logs(directory: Path) -> bool:
+    """Recognize log-only contents that can exist before the database is created."""
     if not storage_directory_exists(directory):
         return True
 
@@ -91,6 +92,8 @@ def is_initial_mcp_logs(directory: Path) -> bool:
 
     for entry in directory.iterdir():
         if entry.name == ".retention.lock" and regular_artifact(entry):
+            continue
+        if _SESSION_LOG.fullmatch(entry.name) is not None and regular_artifact(entry):
             continue
         if entry.name == "mcp" and (not storage_directory_exists(entry) or all(
             _MCP_LOG_ARTIFACT.fullmatch(path.name) is not None and regular_artifact(path) for path in entry.iterdir()
@@ -122,7 +125,7 @@ def load_or_create_manifest(root: Path) -> dict:
     path = checked_path(root / "config/manifest.json")
     if not path.exists():
         if (any((root / name).is_dir() and any((root / name).iterdir()) for name in ("database", "config", "storage"))
-                or any(child.name != "locks" and (child.name != "logs" or not is_initial_mcp_logs(child))
+                or any(child.name != "locks" and (child.name != "logs" or not is_initial_logs(child))
                        for child in (root / "runtime").iterdir())):
             raise StorageError("RECOVERY_REQUIRED", "Storage exists without its manifest")
         ensure_data_root(root)

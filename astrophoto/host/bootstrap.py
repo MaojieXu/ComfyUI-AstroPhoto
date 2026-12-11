@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
     from .bundles import ProcessingBundle
     from ..app import AstroPhotoRuntime
     from ..workflow.node_definition import NodeDefinition
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -69,7 +72,13 @@ def bootstrap(
         if on_ready is not None:
             on_ready(storage)
             if runtime.startup_log is not None:
-                runtime.startup_log.move_to(storage.root / "runtime" / "logs")
+                try:
+                    runtime.startup_log.move_to(storage.root / "runtime" / "logs")
+                except StorageError as exc:
+                    cause = exc.__cause__
+                    logger.warning("AstroPhoto could not relocate the session log on storage open "
+                                   "(stage=move_startup_log, reason=write_failed, runtime_id=%s, cause=%s, errno=%s)",
+                                   runtime.runtime_instance_id, type(cause).__name__, getattr(cause, "errno", None))
 
     def park_session_log():
         if runtime.startup_log is not None:
