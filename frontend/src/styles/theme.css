@@ -68,7 +68,7 @@
 .astrophoto-ui .ap-tree-folder[aria-expanded=false] .ap-tree-chevron { transform: rotate(-90deg); }
 .astrophoto-ui .ap-tree-item-leaf { min-width: 0; }
 .astrophoto-ui .ap-tree-leaf { display: flex; align-items: center; position: relative; flex: 1; min-width: 0; }
-.astrophoto-ui .ap-node-drag { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 32px; cursor: grab; }
+.astrophoto-ui .ap-node-drag { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; cursor: grab; }
 .astrophoto-ui .ap-node-drag > span, .astrophoto-ui .ap-tree-folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .astrophoto-ui .ap-node-drag > svg { flex: none; }
 .astrophoto-ui .ap-tree-bookmark {

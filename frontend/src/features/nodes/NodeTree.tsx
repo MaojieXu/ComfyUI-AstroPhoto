@@ -74,7 +74,7 @@ const NodeRow = defineComponent((props: TreeProps & { entry: Leaf }) => {
                 if (!dragging) event.preventDefault();
                 anchor.value = null;
             }} onDragend={() => { dragging = false; }}>
-                <i class="icon-[lucide--grip-vertical] size-4" aria-hidden="true" />
+                <i class="icon-[comfy--node] size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span>{entry.label}</span>
             </span>
             <Button class="ap-tree-bookmark" variant="muted-textonly" size="icon-sm"

@@ -15,7 +15,7 @@ var n = Object.defineProperty, r = (e, t, n) => () => {
 	});
 	return t || n(r, Symbol.toStringTag, { value: "Module" }), r;
 };
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vue+shared@3.5.42/node_modules/@vue/shared/dist/shared.esm-bundler.js
+// node_modules/.pnpm/@vue+shared@3.5.42/node_modules/@vue/shared/dist/shared.esm-bundler.js
 // @__NO_SIDE_EFFECTS__
 function a(e) {
 	let t = /* @__PURE__ */ Object.create(null);
@@ -118,7 +118,7 @@ var m, h, g, _, v, y, b, x, S, C, w, T, E, D, O, k, A, j, ee, te, ne, re, ie, ae
 		return isNaN(t) ? e : t;
 	}, ye = () => ve ||= typeof globalThis < "u" ? globalThis : typeof self < "u" ? self : typeof window < "u" ? window : typeof global < "u" ? global : {}, be = /;(?![^(]*\))/g, xe = /:([^]+)/, Se = /\/\*[^]*?\*\//g, Ce = "itemscope,allowfullscreen,formnovalidate,ismap,nomodule,novalidate,readonly", we = /* @__PURE__ */ a(Ce), Te = (e) => !!(e && e.__v_isRef === !0), M = (e) => k(e) ? e : e == null ? "" : w(e) || j(e) && (e.toString === te || !O(e.toString)) ? Te(e) ? M(e.value) : JSON.stringify(e, Ee, 2) : String(e), Ee = (e, t) => Te(t) ? Ee(e, t.value) : T(t) ? { [`Map(${t.size})`]: [...t.entries()].reduce((e, [t, n], r) => (e[De(t, r) + " =>"] = n, e), {}) } : E(t) ? { [`Set(${t.size})`]: [...t.values()].map((e) => De(e)) } : A(t) ? De(t) : j(t) && !w(t) && !ie(t) ? String(t) : t, De = (e, t = "") => A(e) ? `Symbol(${e.description ?? t})` : e;
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vue+reactivity@3.5.42/node_modules/@vue/reactivity/dist/reactivity.esm-bundler.js
+// node_modules/.pnpm/@vue+reactivity@3.5.42/node_modules/@vue/reactivity/dist/reactivity.esm-bundler.js
 function ke(e) {
 	return new Nt(e);
 }
@@ -972,7 +972,7 @@ var Mt, Nt, Pt, Ft, It, Lt, Rt, zt, Bt, Vt, Ht, Ut, Wt, Gt, Kt, qt, Jt, Yt, Xt, 
 		}
 	}, Tn = {}, En = /* @__PURE__ */ new WeakMap(), Dn = void 0;
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vue+runtime-core@3.5.42/node_modules/@vue/runtime-core/dist/runtime-core.esm-bundler.js
+// node_modules/.pnpm/@vue+runtime-core@3.5.42/node_modules/@vue/runtime-core/dist/runtime-core.esm-bundler.js
 function kn(e, t, n, r) {
 	try {
 		return r ? e(...r) : e();
@@ -2862,7 +2862,7 @@ var Wi, Gi, Ki, qi, Ji, Yi, Xi, Zi, Qi, $i, ea, ta, na, ra, ia, aa, oa, sa, ca, 
 		return Ge(e, "get", ""), e[t];
 	} }, Y = (e, t) => /* @__PURE__ */ Ot(e, t, _o), xo = "3.5.42";
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vue+runtime-dom@3.5.42/node_modules/@vue/runtime-dom/dist/runtime-dom.esm-bundler.js
+// node_modules/.pnpm/@vue+runtime-dom@3.5.42/node_modules/@vue/runtime-dom/dist/runtime-dom.esm-bundler.js
 function Co(e, t, n) {
 	let r = e[Qo];
 	r && (t = (t ? [t, ...r] : [...r]).join(" ")), t == null ? e.removeAttribute("class") : n ? e.setAttribute("class", t) : e.className = t;
@@ -3223,7 +3223,7 @@ var Ps, Fs, Is, Ls = r((() => {
 		"/mcp"
 	]);
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.mjs
+// node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.mjs
 function Rs(e) {
 	var t, n, r = "";
 	if (typeof e == "string" || typeof e == "number") r += e;
@@ -3240,7 +3240,7 @@ function zs() {
 	return r;
 }
 var Bs = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/tailwind-merge@2.6.1/node_modules/tailwind-merge/dist/bundle-mjs.mjs
+// node_modules/.pnpm/tailwind-merge@2.6.1/node_modules/tailwind-merge/dist/bundle-mjs.mjs
 function Vs() {
 	let e = 0, t, n, r = "";
 	for (; e < arguments.length;) (t = arguments[e++]) && (n = oc(t)) && (r && (r += " "), r += n);
@@ -4463,7 +4463,7 @@ var Us, Ws, Gs, Ks, qs, Js, Ys, Xs, Zs, Qs, $s, ec, tc, nc, rc, ic, ac, oc, sc, 
 		}
 	}, Vc = (e, ...t) => typeof e == "function" ? Hs(Ic, e, ...t) : Hs(() => Lc(Ic(), e), ...t);
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/src-CnJ6AzLP.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/src-CnJ6AzLP.js
 function Uc(...e) {
 	return Wc(zs(e));
 }
@@ -4475,7 +4475,7 @@ var Wc, Gc = r((() => {
 })), Kc, qc = r((() => {
 	Kc = Symbol("tooltipOpenOnClick");
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/ohash@2.0.12/node_modules/ohash/dist/_chunks/is-equal.mjs
+// node_modules/.pnpm/ohash@2.0.12/node_modules/ohash/dist/_chunks/is-equal.mjs
 function Jc(e) {
 	return typeof e == "string" ? `'${e}'` : new $c().serialize(e);
 }
@@ -4605,7 +4605,7 @@ var Zc, Qc, $c, el = r((() => {
 })), tl = r((() => {
 	el();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/arrays.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/arrays.js
 function nl(e, t) {
 	if (e.length !== t.length) return !1;
 	for (let n = 0; n < e.length; n++) if (e[n] !== t[n]) return !1;
@@ -4622,7 +4622,7 @@ var il = r((() => {
 })), al, ol = r((() => {
 	al = typeof document < "u";
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/clamp.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/clamp.js
 function sl(e, t = -Infinity, n = Infinity) {
 	return Math.min(n, Math.max(t, e));
 }
@@ -4640,7 +4640,7 @@ function ll(e, t, n, r) {
 	return Number.isNaN(t) ? !Number.isNaN(n) && a > n && (a = Math.floor(cl(n / r, r)) * r) : a < t ? a = t : !Number.isNaN(n) && a > n && (a = t + Math.floor(cl((n - t) / r, r)) * r), a = cl(a, r), a;
 }
 var ul = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/createContext.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/createContext.js
 function dl(e, t) {
 	let n = typeof e == "string" && !t ? `${e}Context` : t, r = Symbol(n);
 	return [(t) => {
@@ -4652,7 +4652,7 @@ function dl(e, t) {
 var fl = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/getActiveElement.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/getActiveElement.js
 function pl() {
 	let e = document.activeElement;
 	if (e == null) return null;
@@ -4660,7 +4660,7 @@ function pl() {
 	return e;
 }
 var ml = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/handleAndDispatchCustomEvent.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/handleAndDispatchCustomEvent.js
 function hl(e, t, n) {
 	let r = n.originalEvent.target, i = new CustomEvent(e, {
 		bubbles: !1,
@@ -4670,19 +4670,19 @@ function hl(e, t, n) {
 	t && r.addEventListener(e, t, { once: !0 }), r.dispatchEvent(i);
 }
 var gl = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/nullish.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/nullish.js
 function _l(e) {
 	return e == null;
 }
 var vl = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/isValueEqualOrExist.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/isValueEqualOrExist.js
 function yl(e, t) {
 	return _l(e) ? !1 : Array.isArray(e) ? e.some((e) => Xc(e, t)) : Xc(e, t);
 }
 var bl = r((() => {
 	vl(), tl();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vueuse+shared@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/shared/dist/index.js
+// node_modules/.pnpm/@vueuse+shared@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/shared/dist/index.js
 function xl(e, t) {
 	return Ae() ? (je(e, t), !0) : !1;
 }
@@ -4886,7 +4886,7 @@ var Hl, Ul, Wl, Gl, Kl, ql, Jl, Yl, Xl, Zl, Ql, $l, eu = r((() => {
 		return n && Hl.has(n) && t in Hl.get(n) ? Hl.get(n)[t] : Gn(...e);
 	}, Wl = typeof window < "u" && typeof document < "u", typeof WorkerGlobalScope < "u" && globalThis instanceof WorkerGlobalScope, Gl = (e) => e !== void 0, Kl = (e) => e != null, ql = Object.prototype.toString, Jl = (e) => ql.call(e) === "[object Object]", Yl = () => {}, Xl = /* #__PURE__ */ wl(), Zl = (e) => e(), Ql = /-(\w)/g, $l = kl((e) => e.replace(Ql, (e, t) => t ? t.toUpperCase() : ""));
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vueuse+core@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/core/dist/index.js
+// node_modules/.pnpm/@vueuse+core@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/core/dist/index.js
 function tu(e = {}) {
 	let { inheritAttrs: t = !0, name: n = "ReusableTemplate" } = e, r = /* @__PURE__ */ P(), i = /* @__PURE__ */ R({
 		name: `${n}.define`,
@@ -5085,14 +5085,14 @@ function gu(e, t, n, r = {}) {
 var _u, vu, yu = r((() => {
 	eu(), X(), eu(), _u = Wl ? window : void 0, Wl && window.document, Wl && window.navigator, Wl && window.location, vu = Symbol("vueuse-ssr-width");
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/renderSlotFragments.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/renderSlotFragments.js
 function bu(e) {
 	return e ? e.flatMap((e) => e.type === q ? bu(e.children) : [e]) : [];
 }
 var xu = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useArrowNavigation.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useArrowNavigation.js
 function Su(e, t, n, r = {}) {
 	if (!t || r.enableIgnoredElement && wu.includes(t.nodeName)) return null;
 	let { arrowKeyOptions: i = "both", attributeName: a = "[data-reka-collection-item]", itemsArray: o = [], loop: s = !0, dir: c = "ltr", preventScroll: l = !0, focus: u = !1 } = r, [d, f, p, m, h, g] = [
@@ -5171,7 +5171,7 @@ var wu, Tu = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/bodyPointerEvents.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/bodyPointerEvents.js
 function Au(e, t) {
 	let n = Mu.get(e);
 	n || (n = {
@@ -5186,7 +5186,7 @@ function ju(e, t) {
 var Mu, Nu = r((() => {
 	Mu = /* @__PURE__ */ new WeakMap();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/defu@6.1.7/node_modules/defu/dist/defu.mjs
+// node_modules/.pnpm/defu@6.1.7/node_modules/defu/dist/defu.mjs
 function Pu(e) {
 	if (typeof e != "object" || !e) return !1;
 	let t = Object.getPrototypeOf(e);
@@ -5208,7 +5208,7 @@ function Iu(e) {
 var Lu, Ru = r((() => {
 	Lu = Iu();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useBodyScrollLock.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useBodyScrollLock.js
 function zu(e) {
 	let t = Math.random().toString(36).substring(2, 7), n = Uu();
 	n.value.set(t, e ?? !1);
@@ -5266,7 +5266,7 @@ var Hu, Uu, Wu = r((() => {
 		}), e;
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useComposing.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useComposing.js
 function Gu() {
 	return typeof navigator < "u" && Ju.test(navigator.userAgent);
 }
@@ -5294,7 +5294,7 @@ function Ku(e) {
 var qu, Ju, Yu = r((() => {
 	X(), qu = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u, Ju = /android/i;
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useDirection.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useDirection.js
 function Xu(e) {
 	let t = Eu({ dir: /* @__PURE__ */ N("ltr") });
 	return Y(() => e?.value || t.dir?.value || "ltr");
@@ -5302,7 +5302,7 @@ function Xu(e) {
 var Zu = r((() => {
 	ku(), X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useEmitAsProps.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useEmitAsProps.js
 function Qu(e) {
 	let t = fo(), n = t?.type.emits, r = {};
 	return n?.length || console.warn(`No emitted event found. Please check component: ${t?.type.__name}`), n?.forEach((t) => {
@@ -5312,7 +5312,7 @@ function Qu(e) {
 var $u = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFilter.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFilter.js
 function ed(e) {
 	let t = Y(() => F(e)), n = Y(() => new Intl.Collator("en", {
 		usage: "search",
@@ -5335,7 +5335,7 @@ function ed(e) {
 var td = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFocusGuards.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFocusGuards.js
 function nd() {
 	qn((e) => {
 		if (!Wl) return;
@@ -5352,14 +5352,14 @@ function rd() {
 var id, ad = r((() => {
 	X(), eu(), id = 0;
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFormControl.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFormControl.js
 function od(e) {
 	return Y(() => !St(e) || !!ru(e)?.closest("form"));
 }
 var sd = r((() => {
 	X(), yu();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardExpose.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardExpose.js
 function cd() {
 	let e = fo(), t = /* @__PURE__ */ N(), n = Y(() => r());
 	ba(() => {
@@ -5408,7 +5408,7 @@ function cd() {
 var ld = r((() => {
 	X(), yu();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardProps.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardProps.js
 function ud(e) {
 	let t = fo(), n = Object.keys(t?.type.props ?? {}).reduce((e, n) => {
 		let r = (t?.type.props[n]).default;
@@ -5427,7 +5427,7 @@ function ud(e) {
 var dd = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardPropsEmits.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardPropsEmits.js
 function fd(e, t) {
 	let n = ud(e), r = t ? Qu(t) : {};
 	return Y(() => ({
@@ -5438,7 +5438,7 @@ function fd(e, t) {
 var pd = r((() => {
 	$u(), dd(), X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardScopeId.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardScopeId.js
 function md() {
 	let e = fo()?.vnode?.scopeId;
 	return e ? { [e]: "" } : {};
@@ -5446,7 +5446,7 @@ function md() {
 var hd = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useGraceArea.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useGraceArea.js
 function gd(e, t) {
 	let n = Il(!1, 300);
 	xl(() => {
@@ -5643,7 +5643,7 @@ var Cd = r((() => {
 		};
 	};
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useHideOthers.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useHideOthers.js
 function Pd(e) {
 	let t;
 	L(() => ru(e), (e) => {
@@ -5659,7 +5659,7 @@ function Pd(e) {
 var Fd = r((() => {
 	X(), yu(), Nd();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useId.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useId.js
 function Id(e, t = "reka") {
 	if (e) return e;
 	let n, r = Eu({ useId: void 0 });
@@ -5668,7 +5668,7 @@ function Id(e, t = "reka") {
 var Ld = r((() => {
 	ku(), X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useKbd.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useKbd.js
 function Rd() {
 	return {
 		ALT: "Alt",
@@ -5708,7 +5708,7 @@ function Rd() {
 	};
 }
 var zd = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useLocale.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useLocale.js
 function Bd(e) {
 	let t = Eu({ locale: /* @__PURE__ */ N("en") });
 	return Y(() => e?.value || t.locale?.value || "en");
@@ -5716,7 +5716,7 @@ function Bd(e) {
 var Vd = r((() => {
 	ku(), X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSelectionBehavior.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSelectionBehavior.js
 function Hd(e, t) {
 	let n = /* @__PURE__ */ N(), r = (r, i) => {
 		if (t.multiple && Array.isArray(e.value)) {
@@ -5754,7 +5754,7 @@ function Hd(e, t) {
 var Ud = r((() => {
 	il(), X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSize.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSize.js
 function Wd(e) {
 	let t = /* @__PURE__ */ N(), n = Y(() => t.value?.width ?? 0), r = Y(() => t.value?.height ?? 0), i;
 	return va(() => {
@@ -5784,7 +5784,7 @@ function Wd(e) {
 var Gd = r((() => {
 	X(), yu();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useStateMachine.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useStateMachine.js
 function Kd(e, t) {
 	let n = /* @__PURE__ */ N(e);
 	function r(e) {
@@ -5800,7 +5800,7 @@ function Kd(e, t) {
 var qd = r((() => {
 	X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useTypeahead.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useTypeahead.js
 function Jd(e) {
 	let t = Il("", 1e3);
 	return {
@@ -5832,7 +5832,7 @@ function Xd(e, t, n) {
 var Zd = r((() => {
 	ml(), eu();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Presence/usePresence.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Presence/usePresence.js
 function Qd(e, t) {
 	let n = /* @__PURE__ */ N({}), r = /* @__PURE__ */ N("none"), i = /* @__PURE__ */ N(e), a = e.value ? "mounted" : "unmounted", o, s = t.value?.ownerDocument.defaultView ?? _u, { state: c, dispatch: l } = Kd(a, {
 		mounted: {
@@ -5963,7 +5963,7 @@ var ef = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Primitive/usePrimitiveElement.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Primitive/usePrimitiveElement.js
 function lf() {
 	let e = /* @__PURE__ */ N();
 	return {
@@ -6213,7 +6213,7 @@ var uf = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/DismissableLayer/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/DismissableLayer/utils.js
 function Cf(e) {
 	if (typeof e != "object" || !e) return !1;
 	let t = e.ownerDocument?.defaultView;
@@ -6367,7 +6367,7 @@ var Df, Of, kf = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/stack.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/stack.js
 function Pf() {
 	let e = If();
 	return {
@@ -6387,7 +6387,7 @@ function Ff(e, t) {
 var If, Lf = r((() => {
 	X(), yu(), If = Cl(() => /* @__PURE__ */ N([]));
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/utils.js
 function Rf(e, t) {
 	let n = t;
 	for (; n;) {
@@ -6564,7 +6564,7 @@ var Kf, qf, Jf, Yf = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Menu/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Menu/utils.js
 function Qf(e) {
 	return e ? "open" : "closed";
 }
@@ -7073,7 +7073,7 @@ var op, sp, cp, lp, up, dp, fp, pp = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Collection/Collection.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Collection/Collection.js
 function Mp(e = {}) {
 	let { key: t = "", isProvider: n = !1 } = e, r = `${t}CollectionProvider`, i;
 	n ? (i = {
@@ -7298,7 +7298,7 @@ var Np, Pp = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Listbox/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Listbox/utils.js
 function Vp(e, t, n) {
 	return e === void 0 ? !1 : Array.isArray(e) ? e.some((e) => Hp(e, t, n)) : Hp(e, t, n);
 }
@@ -7308,7 +7308,7 @@ function Hp(e, t, n) {
 var Up = r((() => {
 	tl();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/RovingFocus/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/RovingFocus/utils.js
 function Wp(e, t) {
 	return t === "rtl" ? e === "ArrowLeft" ? "ArrowRight" : e === "ArrowRight" ? "ArrowLeft" : e : e;
 }
@@ -7997,7 +7997,7 @@ var Jp, Yp, Xp, Zp = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Popper/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Popper/utils.js
 function Tm(e) {
 	return e !== null;
 }
@@ -8027,7 +8027,7 @@ function Dm(e) {
 	return [t, n];
 }
 var Om = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.mjs
+// node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.mjs
 function km(e, t, n) {
 	return Jm(e, qm(t, n));
 }
@@ -8131,7 +8131,7 @@ var Km, qm, Jm, Ym, Xm, Zm, Qm, $m, eh, th, nh, rh = r((() => {
 		top: "bottom"
 	}, $m = ["left", "right"], eh = ["right", "left"], th = ["top", "bottom"], nh = ["bottom", "top"];
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@floating-ui+core@1.8.0/node_modules/@floating-ui/core/dist/floating-ui.core.mjs
+// node_modules/.pnpm/@floating-ui+core@1.8.0/node_modules/@floating-ui/core/dist/floating-ui.core.mjs
 function ih(e, t, n) {
 	let { reference: r, floating: i } = e, a = Fm(t), o = Im(t), s = Pm(o), c = jm(t), l = a === "y", u = r.x + r.width / 2 - i.width / 2, d = r.y + r.height / 2 - i.height / 2, f = r[s] / 2 - i[s] / 2, p;
 	switch (c) {
@@ -8465,7 +8465,7 @@ var lh, uh, dh, fh, ph, mh, hh, gh, _h, vh, yh = r((() => {
 		};
 	};
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.dom.mjs
+// node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.dom.mjs
 function bh() {
 	return typeof window < "u";
 }
@@ -8563,7 +8563,7 @@ function Bh(e) {
 var Vh, Hh, Uh, Wh, Gh = r((() => {
 	Vh = /transform|translate|scale|rotate|perspective|filter/, Hh = /paint|layout|strict|content/, Uh = (e) => !!e && e !== "none";
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@floating-ui+dom@1.8.0/node_modules/@floating-ui/dom/dist/floating-ui.dom.mjs
+// node_modules/.pnpm/@floating-ui+dom@1.8.0/node_modules/@floating-ui/dom/dist/floating-ui.dom.mjs
 function Kh(e) {
 	let t = Fh(e), n = parseFloat(t.width) || 0, r = parseFloat(t.height) || 0, i = Eh(e), a = i ? e.offsetWidth : n, o = i ? e.offsetHeight : r, s = Ym(n) !== a || Ym(r) !== o;
 	return s && (n = a, r = o), {
@@ -8878,7 +8878,7 @@ var _g, vg, yg, bg, xg, Sg, Cg, wg, Tg, Eg, Dg, Og, kg = r((() => {
 		});
 	};
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@floating-ui+vue@2.0.1_vue@3.5.42_typescript@6.0.3_/node_modules/@floating-ui/vue/dist/floating-ui.vue.mjs
+// node_modules/.pnpm/@floating-ui+vue@2.0.1_vue@3.5.42_typescript@6.0.3_/node_modules/@floating-ui/vue/dist/floating-ui.vue.mjs
 function Ag(e) {
 	return typeof e == "object" && !!e && "$el" in e;
 }
@@ -9301,7 +9301,7 @@ var Ig = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Combobox/useComboboxContentPositioning.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Combobox/useComboboxContentPositioning.js
 function Kg(e) {
 	let t = /* @__PURE__ */ N("inline"), n = /* @__PURE__ */ N(!1), r = /* @__PURE__ */ N(), i = Y(() => t.value === "popper" && !n.value), a;
 	tm({
@@ -10247,7 +10247,7 @@ var qg = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useNonce.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useNonce.js
 function x_(e) {
 	let t = Eu({ nonce: /* @__PURE__ */ N() });
 	return Y(() => e?.value || t.nonce?.value);
@@ -10512,7 +10512,7 @@ var S_ = r((() => {
 })), P_, F_, I_ = r((() => {
 	fl(), X(), [P_, F_] = /*#__PURE__*/ dl("FieldRoot");
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Checkbox/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Checkbox/utils.js
 function L_(e) {
 	return e === "indeterminate";
 }
@@ -10737,7 +10737,7 @@ var z_ = r((() => {})), B_, V_, H_, U_ = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Slider/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Slider/utils.js
 function K_(e = [], t, n) {
 	let r = [...e];
 	return r[n] = t, r.sort((e, t) => e - t);
@@ -11350,7 +11350,7 @@ var nv, rv, iv, av, ov, sv = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useIsUsingKeyboard.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useIsUsingKeyboard.js
 function Ov() {
 	let e = /* @__PURE__ */ N(!1);
 	return va(() => {
@@ -13987,7 +13987,7 @@ var kv, Av = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberFormatter.mjs
+// node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberFormatter.mjs
 function gb(e, t = {}) {
 	let { numberingSystem: n } = t;
 	n && e.includes("-nu-") && (e.includes("-u-") || (e += "-u-"), e += `-nu-${n}`);
@@ -14058,7 +14058,7 @@ var vb, yb, bb, xb = r((() => {
 		}
 	};
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberParser.mjs
+// node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberParser.mjs
 function Sb(e, t, n) {
 	let r = Cb(e, t);
 	if (!e.includes("-nu-") && !r.isValidPartialNumber(n)) {
@@ -14192,7 +14192,7 @@ var Db, Ob, kb, Ab, jb, Mb, Nb, Pb = r((() => {
 })), Fb = r((() => {
 	xb(), Pb();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/NumberField/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/NumberField/utils.js
 function Ib(e) {
 	let { disabled: t } = e, n = /* @__PURE__ */ N(), r = Sl(), i = /* @__PURE__ */ N(!1), a = Y(() => ru(e.target)), o, s = "", c = 0, l = 0, u = !1, d = () => {
 		n.value !== void 0 && (window.clearTimeout(n.value), n.value = void 0);
@@ -14644,7 +14644,7 @@ var Bb, Vb, Hb, Ub = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Select/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Select/utils.js
 function ex(e, t, n) {
 	return e === void 0 ? !1 : Array.isArray(e) ? e.some((e) => tx(e, t, n)) : tx(e, t, n);
 }
@@ -15932,12 +15932,12 @@ var rx, ix, ax = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/assert.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/assert.js
 function Gx(e, t = "Assertion failed!") {
 	if (!e) throw console.error(t), Error(t);
 }
 var Kx = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/dom.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/dom.js
 function qx(e, t = document) {
 	return al ? t instanceof HTMLElement && t?.dataset?.panelGroupId === e ? t : t.querySelector(`[data-panel-group][data-panel-group-id="${e}"]`) || null : null;
 }
@@ -15957,7 +15957,7 @@ function Zx(e, t, n, r = document) {
 var Qx = r((() => {
 	ol();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/events.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/events.js
 function $x(e) {
 	return e.type === "keydown";
 }
@@ -15989,7 +15989,7 @@ function rS(e, t) {
 	return n ? r : i;
 }
 var iS = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/calculate.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/calculate.js
 function aS(e, t, n, r, i) {
 	let a = n === "horizontal", o = Jx(t, i);
 	Gx(o);
@@ -16059,7 +16059,7 @@ function cS({ panelDataArray: e }) {
 var lS = r((() => {
 	Kx(), Qx(), iS();
 })), uS = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/compare.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/compare.js
 function dS(e, t, n = 10) {
 	e = Number.parseFloat(e.toFixed(n)), t = Number.parseFloat(t.toFixed(n));
 	let r = e - t;
@@ -16071,7 +16071,7 @@ function fS(e, t, n) {
 var pS = r((() => {
 	uS();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/callPanelCallbacks.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/callPanelCallbacks.js
 function mS(e, t, n, r) {
 	t.forEach((t, i) => {
 		let a = e[i];
@@ -16089,7 +16089,7 @@ function mS(e, t, n, r) {
 var hS = r((() => {
 	Kx(), pS();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/debounce.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/debounce.js
 function gS(e, t = 10) {
 	let n = null;
 	return (...r) => {
@@ -16099,7 +16099,7 @@ function gS(e, t = 10) {
 	};
 }
 var _S = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/resizePanel.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/resizePanel.js
 function vS({ panelConstraints: e, panelIndex: t, size: n }) {
 	let r = e[t];
 	Gx(r != null);
@@ -16115,7 +16115,7 @@ function vS({ panelConstraints: e, panelIndex: t, size: n }) {
 var yS = r((() => {
 	Kx(), uS(), pS();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/layout.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/layout.js
 function bS(e, t) {
 	if (e.length !== t.length) return !1;
 	for (let n = 0; n < e.length; n++) if (e[n] !== t[n]) return !1;
@@ -16216,7 +16216,7 @@ function xS({ delta: e, layout: t, panelConstraints: n, pivotIndices: r, trigger
 var SS = r((() => {
 	Kx(), pS(), yS();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/pivot.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/pivot.js
 function CS(e, t, n) {
 	let r = Yx(e, t, n);
 	return r == null ? [-1, -1] : [r, r + 1];
@@ -16224,12 +16224,12 @@ function CS(e, t, n) {
 var wS = r((() => {
 	Qx();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/rects.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/rects.js
 function TS(e, t, n) {
 	return n ? e.x < t.x + t.width && e.x + e.width > t.x && e.y < t.y + t.height && e.y + e.height > t.y : e.x <= t.x + t.width && e.x + e.width >= t.x && e.y <= t.y + t.height && e.y + e.height >= t.y;
 }
 var ES = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/stackingOrder.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/stackingOrder.js
 function DS(e, t) {
 	if (e === t) throw Error("Cannot compare node with itself");
 	let n = {
@@ -16285,7 +16285,7 @@ function NS(e) {
 var PS, FS = r((() => {
 	Kx(), PS = /\b(?:position|zIndex|opacity|transform|webkitTransform|mixBlendMode|filter|webkitFilter|isolation)\b/;
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/registry.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/registry.js
 function IS() {
 	if (typeof matchMedia == "function") return matchMedia("(pointer:coarse)").matches ? "coarse" : "fine";
 }
@@ -16394,7 +16394,7 @@ function qS(e, t) {
 var JS, YS, XS, ZS, QS, $S, eC = r((() => {
 	iS(), ES(), FS(), sC(), JS = IS() === "coarse", YS = [], XS = !1, ZS = /* @__PURE__ */ new Map(), QS = /* @__PURE__ */ new Map(), $S = /* @__PURE__ */ new Set();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/style.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/style.js
 function tC(e, t) {
 	if (t) {
 		let e = !!(t & 1), n = !!(t & 2), r = !!(t & 4), i = !!(t & 8);
@@ -16429,7 +16429,7 @@ function iC({ defaultSize: e, dragState: t, layout: n, panelData: r, panelIndex:
 var aC, oC, sC = r((() => {
 	eC(), aC = null, oC = null;
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/units.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/units.js
 function cC({ sizeUnit: e, groupSizeInPixels: t, value: n }) {
 	if (n == null || e === "%") return n;
 	if (t != null && t !== 0) return n / t * 100;
@@ -16489,7 +16489,7 @@ function dC({ layout: e, panelDataArray: t, prevGroupSize: n, nextGroupSize: r }
 	return o;
 }
 var fC = r((() => {}));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/validation.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/validation.js
 function pC({ layout: e, panelConstraints: t }) {
 	let n = [...e];
 	if (n.length === 0 && t.length === 0) return n;
@@ -16530,7 +16530,7 @@ function pC({ layout: e, panelConstraints: t }) {
 var mC = r((() => {
 	Kx(), pS(), yS();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterPanelGroupBehavior.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterPanelGroupBehavior.js
 function hC({ eagerValuesRef: e, groupId: t, layout: n, panelDataArray: r, panelGroupElement: i, setLayout: a, getPanelDataWithPercentConstraints: o }) {
 	qn((e) => {
 		let r = i.value;
@@ -16606,7 +16606,7 @@ function hC({ eagerValuesRef: e, groupId: t, layout: n, panelDataArray: r, panel
 var gC = r((() => {
 	Kx(), Qx(), lS(), pS(), SS(), wS(), X();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/storage.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/storage.js
 function _C(e) {
 	try {
 		if (typeof localStorage < "u") e.getItem = (e) => localStorage.getItem(e), e.setItem = (e, t) => {
@@ -17146,7 +17146,7 @@ var CC = r((() => {})), wC, TC, EC, DC, OC, kC = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterBehavior.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterBehavior.js
 function MC({ disabled: e, handleId: t, resizeHandler: n, panelGroupElement: r }) {
 	qn((i) => {
 		let a = r.value;
@@ -18023,7 +18023,7 @@ var NC = r((() => {
 		}
 	});
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Tree/utils.js
+// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Tree/utils.js
 function uw(e) {
 	return e.reduce((e, t) => (e.push(t), t.children && e.push(...uw(t.children)), e), []);
 }
@@ -18787,7 +18787,7 @@ var Gw = Pw({
 		}, [z(e.$slots, "default")], 42, Kw));
 	}
 });
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@intlify+shared@11.4.23/node_modules/@intlify/shared/dist/shared.mjs
+// node_modules/.pnpm/@intlify+shared@11.4.23/node_modules/@intlify/shared/dist/shared.mjs
 function Jw(e, t) {
 	return jT.call(e, t);
 }
@@ -19016,7 +19016,7 @@ var vT, yT, bT, xT, ST, CT, wT, TT, ET, DT, OT, kT, AT, jT, MT, NT, PT, FT, IT, 
 		s: n
 	}), xT = (e) => JSON.stringify(e).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029").replace(/\u0027/g, "\\u0027"), ST = (e) => typeof e == "number" && isFinite(e), CT = (e) => zT(e) === "[object Date]", wT = (e) => zT(e) === "[object RegExp]", TT = (e) => BT(e) && Object.keys(e).length === 0, ET = Object.assign, DT = Object.create, OT = (e = null) => DT(e), AT = () => kT ||= typeof globalThis < "u" ? globalThis : typeof self < "u" ? self : typeof window < "u" ? window : typeof global < "u" ? global : OT(), jT = Object.prototype.hasOwnProperty, MT = Array.isArray, NT = (e) => typeof e == "function", PT = (e) => typeof e == "string", FT = (e) => typeof e == "boolean", IT = (e) => typeof e == "object" && !!e, LT = (e) => IT(e) && NT(e.then) && NT(e.catch), RT = Object.prototype.toString, zT = (e) => RT.call(e), BT = (e) => zT(e) === "[object Object]", VT = (e) => e == null ? "" : MT(e) || BT(e) && e.toString === RT ? JSON.stringify(e, null, 2) : String(e), HT = /^javascript:/i, UT = /^(?:href|xlink:href|src|action|formaction)$/i, WT = /&#(?:x([0-9a-f]+)|(\d+));?/gi, GT = /&(?:Tab|NewLine);/g, KT = /&colon;?/gi, qT = /[\u0000-\u0020\u007f-\u009f]/g, JT = /^on\w/i, YT = /^srcdoc$/i, XT = /^(?:base|animate|set|script|plaintext)$/i, ZT = /^(?:iframe|noembed|noframes|noscript|style|textarea|title|xmp)$/i, QT = /<(\/?)([a-z][^\t\n\f\r />]*)/iy, $T = /([\t\n\f\r /]*)(?:(>)|([^\t\n\f\r />][^\t\n\f\r />=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:(["'])([\s\S]*?)(\4|$)|([^\t\n\f\r >]*)))?)/y, eE = /<!--(?:>|->|[\s\S]*?--!?>)/y, tE = 0, nE = 1, rE = 2, iE = /^(?:area|base|basefont|bgsound|br|col|embed|frame|hr|image|img|input|keygen|link|meta|param|source|track|wbr|html|head|body|frameset)$/, aE = /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)$/, oE = /^(?:address|article|aside|blockquote|center|details|dialog|dir|div|dl|fieldset|figcaption|figure|footer|header|hgroup|main|menu|nav|ol|p|search|section|summary|ul|h[1-6]|pre|listing|form|li|dd|dt|plaintext|table|hr|xmp)$/, sE = /^(?:applet|caption|html|table|td|th|marquee|object|template|button)$/, cE = /^(?:foreignobject|desc|title)$/, lE = /^(?:foreignobject|desc|mi|mo|mn|ms|mtext|annotation-xml)$/, uE = /^(?:mi|mo|mn|ms|mtext)$/, dE = /^(?:text\/html|application\/xhtml\+xml)$/i, fE = (e) => !IT(e) || MT(e);
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@intlify+message-compiler@11.4.23/node_modules/@intlify/message-compiler/dist/message-compiler.mjs
+// node_modules/.pnpm/@intlify+message-compiler@11.4.23/node_modules/@intlify/message-compiler/dist/message-compiler.mjs
 function mE(e, t, n) {
 	return {
 		line: e,
@@ -19759,7 +19759,7 @@ var RE, zE, BE, VE, HE, UE, WE, GE, KE, qE, JE, YE, XE, ZE, QE = r((() => {
 		};
 	};
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@intlify+core-base@11.4.23/node_modules/@intlify/core-base/dist/core-base.mjs
+// node_modules/.pnpm/@intlify+core-base@11.4.23/node_modules/@intlify/core-base/dist/core-base.mjs
 function $E() {
 	typeof __INTLIFY_PROD_DEVTOOLS__ != "boolean" && (AT().__INTLIFY_PROD_DEVTOOLS__ = !1), typeof __INTLIFY_DROP_MESSAGE_COMPILER__ != "boolean" && (AT().__INTLIFY_DROP_MESSAGE_COMPILER__ = !1);
 }
@@ -20442,7 +20442,7 @@ var mO, hO, gO, _O, vO, yO, bO, xO, SO, CO, wO, TO, EO, DO, OO, kO, AO, jO, MO, 
 		"trailingZeroDisplay"
 	], XO = (e) => e, ZO = (e) => "", QO = "text", $O = (e) => e.length === 0 ? "" : Zw(e), ek = VT, tk = () => "", nk = (e) => NT(e), rk = (e) => PT(e) || eD(e) || nk(e), $E();
 }));
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/vue-i18n@11.4.23_vue@3.5.42_typescript@6.0.3_/node_modules/vue-i18n/dist/vue-i18n.mjs
+// node_modules/.pnpm/vue-i18n@11.4.23_vue@3.5.42_typescript@6.0.3_/node_modules/vue-i18n/dist/vue-i18n.mjs
 function ak() {
 	typeof __VUE_I18N_FULL_INSTALL__ != "boolean" && (AT().__VUE_I18N_FULL_INSTALL__ = !0), typeof __VUE_I18N_LEGACY_API__ != "boolean" && (AT().__VUE_I18N_LEGACY_API__ = !0), typeof __INTLIFY_DROP_MESSAGE_COMPILER__ != "boolean" && (AT().__INTLIFY_DROP_MESSAGE_COMPILER__ = !1), typeof __INTLIFY_PROD_DEVTOOLS__ != "boolean" && (AT().__INTLIFY_PROD_DEVTOOLS__ = !1);
 }
@@ -21920,7 +21920,7 @@ var XA = /* @__PURE__ */ R((e) => {
 	"detailsFirst",
 	"logOnly"
 ] });
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/searchInput.variants-NOge_52E.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/searchInput.variants-NOge_52E.js
 Iw();
 var ZA = Pw({
 	base: "relative flex w-full cursor-text items-center rounded-lg bg-secondary text-foreground focus-within:ring-1 focus-within:ring-ring",
@@ -22595,7 +22595,7 @@ var Cj = /* @__PURE__ */ R({
 		}, 16, ["class"]));
 	}
 });
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/MenuSubmenu-QHWMyfKF.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/MenuSubmenu-QHWMyfKF.js
 X();
 var wj = /* @__PURE__ */ R({
 	__name: "MenuSubmenu",
@@ -23221,7 +23221,7 @@ var Jj = /* @__PURE__ */ R((e) => {
 					n = !1;
 				}
 			}, [J("i", {
-				class: "icon-[lucide--grip-vertical] size-4",
+				class: "icon-[comfy--node] size-4 shrink-0 text-muted-foreground",
 				"aria-hidden": "true"
 			}, null), J("span", null, [r.label])]),
 			J(Z, K({
@@ -24258,7 +24258,7 @@ var JN = Vc({ extend: { classGroups: {
 function YN(...e) {
 	return JN(zs(e));
 }
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/fuse.js@7.0.0/node_modules/fuse.js/dist/fuse.mjs
+// node_modules/.pnpm/fuse.js@7.0.0/node_modules/fuse.js/dist/fuse.mjs
 function XN(e) {
 	return Array.isArray ? Array.isArray(e) : oP(e) === "[object Array]";
 }
@@ -25131,7 +25131,7 @@ var dF = class {
 		return r;
 	}
 };
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@vueuse+integrations@14.4.0_e296e648d81c519b0c065d5abb502518/node_modules/@vueuse/integrations/dist/useFuse.js
+// node_modules/.pnpm/@vueuse+integrations@14.4.0_e296e648d81c519b0c065d5abb502518/node_modules/@vueuse/integrations/dist/useFuse.js
 dF.version = "7.0.0", dF.createIndex = EP, dF.parseIndex = DP, dF.config = SP, dF.parseQuery = oF, QP(XP), X();
 function fF(e, t, n) {
 	let r = () => new dF(St(t) ?? [], St(n)?.fuseOptions), i = /* @__PURE__ */ P(r());
@@ -25539,7 +25539,7 @@ var TF = "unspecified", EF = (e) => e === "" ? TF : "value:" + e, DF = /* @__PUR
 	"compact",
 	"onChange"
 ] });
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/useAttrsClass.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/useAttrsClass.js
 X();
 function OF() {
 	let e = Er();
@@ -25551,7 +25551,7 @@ function OF() {
 		})
 	};
 }
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/usePopoverSizing.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/usePopoverSizing.js
 X();
 function kF(e) {
 	return Y(() => {
@@ -25559,7 +25559,7 @@ function kF(e) {
 		return t && (r.minWidth = t), n && (r.maxWidth = n), r;
 	});
 }
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/select.variants-BPn5Z7N1.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/select.variants-BPn5Z7N1.js
 Iw();
 var AF = Pw({
 	base: "relative inline-flex cursor-pointer items-center rounded-lg border-[2.5px] border-solid bg-secondary text-foreground transition-all duration-200 ease-in-out outline-none select-none hover:bg-accent disabled:cursor-default disabled:opacity-30 disabled:hover:bg-secondary",
@@ -25589,7 +25589,7 @@ var AF = Pw({
 function IF(e) {
 	e.key === "Escape" && (e.stopPropagation(), e.stopImmediatePropagation());
 }
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/select/useSelectSearch.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/select/useSelectSearch.js
 X();
 function LF(e, t) {
 	let { results: n } = fF(e, t, {
@@ -27614,7 +27614,7 @@ var mR = ["aria-label"], hR = { key: 0 }, gR = {
 			])
 		], 8, mR));
 	}
-}), [["__scopeId", "data-v-74d2cea8"]]);
+}), [["__scopeId", "data-v-e895ce64"]]);
 X(), dA(), Hw(), KA(), jA(), SA();
 var yR = { class: "ap-assets-dialog-content ap-asset-settings" }, bR = {
 	key: 1,
@@ -28589,7 +28589,7 @@ var dz = {
 		]))], 64));
 	}
 });
-// ../../../../../Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/menu/menuAnchor.js
+// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/menu/menuAnchor.js
 function Fz(e) {
 	if (e instanceof MouseEvent && (e.type !== "click" || e.detail !== 0)) return {
 		x: e.clientX,
@@ -28732,7 +28732,7 @@ var Lz = { class: "ap-project-subframes" }, Rz = [
 			_: 1
 		})])) : G("", !0) : (B(), V("li", Uz, M(F(i)("assetLibrary.projectEmptySubframes")), 1))]));
 	}
-}), [["__scopeId", "data-v-7d30117e"]]);
+}), [["__scopeId", "data-v-4896d4ce"]]);
 Gc(), X(), bw(), yu();
 var Kz = /* @__PURE__ */ R({
 	__name: "Checkbox",
@@ -29171,7 +29171,7 @@ var iB = { class: "ap-project-picker" }, aB = { class: "ap-project-picker-head" 
 			}, 8, ["disabled"])])
 		]));
 	}
-}), [["__scopeId", "data-v-4e19028d"]]);
+}), [["__scopeId", "data-v-460406c3"]]);
 X(), dA(), Hw(), SA(), KA();
 var gB = ["aria-label"], _B = { class: "ap-page-heading" }, vB = { class: "ap-search-field ap-project-tree-search" }, yB = {
 	key: 1,
@@ -30016,7 +30016,7 @@ var gB = ["aria-label"], _B = { class: "ap-page-heading" }, vB = { class: "ap-se
 			}, null, 8, ["error"])) : G("", !0)
 		], 64))], 40, gB));
 	}
-}), [["__scopeId", "data-v-8b360cbd"]]);
+}), [["__scopeId", "data-v-05894bf9"]]);
 // src/features/assets/advancedQuery.ts
 SA();
 async function NB(e, t) {
@@ -32193,7 +32193,7 @@ var VH = {
 			_: 1
 		}, 8, ["disabled"])])) : G("", !0)], 64));
 	}
-}), [["__scopeId", "data-v-db8edd77"]]);
+}), [["__scopeId", "data-v-6da01396"]]);
 X(), dA();
 var qH = /* @__PURE__ */ R((e) => {
 	let { t } = Nk(), n = /* @__PURE__ */ N();
