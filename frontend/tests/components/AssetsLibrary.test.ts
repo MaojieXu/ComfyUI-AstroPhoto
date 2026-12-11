@@ -968,7 +968,9 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   const reselect = element.querySelector<HTMLInputElement>('.ap-operation input[type=file]')!;
   pick(reselect, files[1]);
   await button('Retry remaining files (1)').click();
-  await expect.element(button('All Assets')).toBeVisible();
+  await expect.element(tab('All Assets')).toHaveAttribute('aria-selected', 'true');
+  await expect.element(button('Import Assets')).toBeVisible();
+  await expect.element(button('All Assets')).not.toBeInTheDocument();
   expect(puts).toEqual(['M31.fit', 'Moon.fit', 'Moon.fit']);
   await vi.waitFor(() => expect(sessionStorage.getItem('astrophoto.directImport.v1')).toBeNull());
 });
@@ -1024,7 +1026,9 @@ test('subframe copy preflights the whole manifest and uploads it to the single w
   input.dispatchEvent(new Event('change', { bubbles: true }));
   await selectCaptureCamera('Frame Type');
   await button('Import').click();
-  await expect.element(button('All Assets')).toBeVisible();
+  await expect.element(tab('All Assets')).toHaveAttribute('aria-selected', 'true');
+  await expect.element(button('Import Assets')).toBeVisible();
+  await expect.element(button('All Assets')).not.toBeInTheDocument();
   expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ settings_revision: 5,
     files: files.map(file => ({ name: file.name, size_bytes: file.size, last_modified_ms: file.lastModified })),
     catalog: expect.objectContaining({ kind: 'subframe_collection', name: 'M31' }) }));

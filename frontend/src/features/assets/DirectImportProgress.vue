@@ -13,7 +13,7 @@ import { matchesFile, saveTicket, transferDirectFiles } from './directTransfer';
 import { clearTaskError, notifyTask, observeTask, reportTaskError } from '../tasks/taskState';
 
 const props = defineProps<{ ticket: ImportTicket; files: File[] }>();
-const emit = defineEmits<{ changed: []; close: []; restart: [] }>();
+const emit = defineEmits<{ changed: []; close: []; completed: []; restart: [] }>();
 const { t } = useI18n();
 const job = ref<DirectJob>();
 let notifiedProjectError = '';
@@ -84,12 +84,16 @@ async function synchronize(upload: boolean) {
         error.value = failed;
         reportTaskError(current.id, code, t('taskPanel.failedTitle', { name: t('taskPanel.import') }), t('taskPanel.failedHint'));
       }
-      emit('changed');
     }
-    if (terminal.value) {
-      saveTicket();
-      if (job.value?.phase === 'completed' && upload) notifyTask(current.id, 'completed', 'success', t('assetLibrary.directProgress', { copied: copied.value, total: current.entries.length }));
+    if (terminal.value) saveTicket();
+    if (job.value?.phase === 'completed') {
+      if (upload) notifyTask(current.id, 'completed', 'success', t('assetLibrary.directProgress', { copied: copied.value, total: current.entries.length }));
+      if (!job.value.binding_error) {
+        emit('completed');
+        return;
+      }
     }
+    if (upload) emit('changed');
   } catch (cause) {
     if (!signal.aborted) error.value = cause;
   } finally {

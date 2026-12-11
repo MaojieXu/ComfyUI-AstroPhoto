@@ -203,6 +203,12 @@ async function close() {
   if (restoreFocus && trigger?.isConnected) trigger.focus();
   trigger = null;
 }
+function finishImport() {
+  tab.value = 'allAssets';
+  selectedImportGroup.value = '';
+  reload();
+  void close();
+}
 async function requestClose() {
   if (assetEditor.value) await assetEditor.value.discardDraft();
   else if (importEditor.value) await importEditor.value.discardDraft();
@@ -291,7 +297,7 @@ function assetType(asset: Asset) {
         <h2 id="ap-assets-editor-title" ref="heading" tabindex="-1" :class="{ 'ap-catalog-hidden-title': form.kind === 'detail' && !form.asset.import_group_id }">{{ editorTitle }}</h2>
       </div>
       <ImportAssets v-if="form.kind === 'import'" ref="importEditor" :active="active" :resume-task-id="form.resumeTaskId"
-        @changed="reload()" @close="close" />
+        @changed="reload()" @close="close" @completed="finishImport" />
       <CatalogDetails v-else-if="form.kind === 'detail'" ref="catalogDetails" :asset="form.asset" @group="selectedImportGroup = $event; close()" @changed="detailChanged" @removed="reload(); close(); if ($event) showNotice(t('assetLibrary.deletionCleanupPending'))" />
       <AssetEditor v-else-if="form.kind === 'asset'" ref="assetEditor"
         :asset="form.asset"

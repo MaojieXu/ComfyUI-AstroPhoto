@@ -19,7 +19,7 @@ import { savedTicket, saveTicket } from './directTransfer';
 import { taskReceipts } from '../tasks/taskState';
 
 const props = defineProps<{ active: boolean; resumeTaskId?: string }>();
-const emit = defineEmits<{ changed: []; close: [] }>();
+const emit = defineEmits<{ changed: []; close: []; completed: [] }>();
 const { t } = useI18n();
 const { resource: storage, refresh } = useResource(fetchStorage);
 const form = ref<ImportFormState>(emptyForm());
@@ -227,7 +227,7 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
     </template>
 
     <DirectImportProgress v-if="directTicket" ref="directProgress" :ticket="directTicket" :files="directFiles"
-      @changed="emit('changed')" @close="emit('close')" @restart="restartDirect" />
+      @changed="emit('changed')" @close="emit('close')" @completed="emit('completed')" @restart="restartDirect" />
     <template v-else>
       <div v-if="!selected.length && recoverable.length" class="ap-assets-toolbar">
         <Button v-for="item in recoverable" :key="item.operation_id" type="button" variant="secondary" size="md" :disabled="busy" @click="resumeDirect(item.operation_id)">
