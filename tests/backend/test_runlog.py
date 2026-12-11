@@ -127,17 +127,6 @@ def test_write_failure_returns_false_and_reports_unavailable(session, monkeypatc
     assert writer.capabilities() == {"available": False, "reason": "store_io_failed"}
 
 
-def test_log_migration_records_the_step_and_moved_count(session):
-    writer, log = session
-    assert writer.record("storage.log_migration", "finished", outcome="succeeded", source="host.lifecycle",
-                         stage="move_startup_log", attrs={"step": "moved", "records": 3}) is True
-    entry, = events(log)
-    assert entry["event_name"] == "storage.log_migration"
-    assert entry["attributes"]["step"] == "moved"
-    assert entry["attributes"]["records"] == 3
-    assert entry["body"] == "Session log (moved): succeeded"
-
-
 def test_lost_records_are_reported_once_writing_resumes(session, monkeypatch):
     writer, log = session
     append_event = log.append_event

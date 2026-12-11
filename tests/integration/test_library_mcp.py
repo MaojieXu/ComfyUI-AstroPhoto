@@ -77,15 +77,16 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
 
 
 def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import import_items, library_client
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_client
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
     source.write_bytes(b"original")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights",
+                "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
             })
             from astrophoto_mcp.api.library.client import LibraryAPI
 
@@ -134,28 +135,29 @@ def test_asset_update_pins_lookup_and_write_to_original_instance(tmp_path, monke
 
 
 def test_asset_import_submits_names_to_original_instance(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import import_items, library_client, request
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
     source.write_bytes(b"original")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights",
+                "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
             })
             seen = []
             async def reject_submit(self, sources, config, *, project=None, expected_instance=None, origins=None):
                 assert sources == [str(source)]
                 assert config == {"kind": "image_result", "asset_type": "master_frame", "name": "Master",
-                                  "source_collection_name": "Lights", "filter_state": "unknown"}
+                                  "master_type": "dark", "camera": "Capture test camera", "filter_state": "unknown"}
                 seen.append(expected_instance)
                 raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
             monkeypatch.setattr(LibraryClient, "submit", reject_submit)
             async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
                 result = await agent.call_tool("library_import", {
                     "asset_type": "master_frame", "name": "Master", "source_paths": [str(source)],
-                    "source_collection_name": "Lights", "equipment": {"filter_state": "unknown"},
+                    "master_type": "dark", "equipment": {"camera": "Capture test camera", "filter_state": "unknown"},
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
             assert seen == [storage.workspaces.instance_id]
@@ -219,7 +221,7 @@ def test_project_create_reports_unconfirmed_when_response_fails_after_commit(tmp
 
 @pytest.mark.parametrize("tool", ["library_bind_calibration", "library_unbind_calibration"])
 def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, tool):
-    from tests.integration.test_photography_library import import_items, library_client, request
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
@@ -228,11 +230,12 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
     master_source.write_bytes(b"master")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, train_id = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights", "frame_type": "light",
+                "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "equipment_train_id": train_id,
             })
             await import_items(client, sources=[str(master_source)], catalog={
-                "kind": "calibration_master", "name": "Dark", "master_type": "dark",
+                "kind": "calibration_master", "name": "Dark", "master_type": "dark", "camera_id": camera_id,
             })
             call = LibraryClient.call
             seen = []
@@ -325,7 +328,10 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert {'library_get', 'library_add_subframes', 'library_find_calibration', 'library_bind_calibration'} <= names
             assert 'calibration_bind' not in names
             assert set(next(tool for tool in tools if tool['name'] == 'library_get')['inputSchema']['properties']) == {'name'}
+            from tests.integration.test_photography_library import capture_equipment
+            await capture_equipment(browser)
             started = await call('library_import', asset_type='subframe_collection', name='Lights',
+                                 equipment={'equipment_group': 'Capture test group'},
                                  source_paths=collection_sources(lights_folder, first_light), frame_type='light', capture={'gain': 100})
             await finish(started)
             second_light.write_bytes(b'fixture')
@@ -352,9 +358,9 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert restored['skipped'] == 0
             assert (await call('library_get', name='Lights'))['subframe_count'] == 3
             await finish(await call('library_import', asset_type='master_frame', name='Dark',
-                                    source_paths=[str(dark_frame)], master_type='dark', capture={'gain': 200}))
+                                    source_paths=[str(dark_frame)], master_type='dark', equipment={'camera': 'Capture test camera'}, capture={'gain': 200}))
             await finish(await call('library_import', asset_type='master_frame', name='Dark2',
-                                    source_paths=[str(other_dark)], master_type='dark', capture={'gain': 100}))
+                                    source_paths=[str(other_dark)], master_type='dark', equipment={'camera': 'Capture test camera'}, capture={'gain': 100}))
             candidates = await call('library_find_calibration', collection_name='Lights')
             assert next(item for item in candidates['items'] if item['name'] == 'Dark')['status'] == 'difference'
             preview = await call('library_bind_calibration', collection_name='Lights', master_names=['Dark'])
@@ -367,23 +373,20 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             unbound = await call('library_unbind_calibration', collection_name='Lights', master_name='Dark',
                                  confirmation=preview['confirmation'], confirmed=True)
             assert unbound['status'] == 'submitted'
-            await call('library_update', name='Dark', master_type='light', source_collection_name='Lights')
-            assert (await call('library_get', name='Dark'))['source_collection']['name'] == 'Lights'
             updated_group = await call('library_update', name='Lights', frame_type='light', capture={'offset': 0})
             assert updated_group['capture']['offset'] == 0
             await call('library_update', name='Lights', frame_type='dark')
             assert (await call('library_get', name='Lights'))['frame_type'] == 'dark'
-            assert (await call('library_get', name='Dark')).get('source_collection') is None
             await call('library_update', name='Dark', notes='Corrected')
             assert (await call('library_get', name='Dark'))['notes'] == 'Corrected'
             await call('library_update', name='Dark', capture={'gain': 0})
             dark = await call('library_get', name='Dark')
             assert dark['notes'] == 'Corrected' and dark['capture']['gain'] == 0
-            cleared = await call('library_update', name='Dark', notes=None, source_collection_name=None, capture={'gain': None})
-            assert set(cleared['updated_fields']) == {'notes', 'source_collection_name', 'gain'}
-            assert set(cleared['cleared_fields']) == {'notes', 'source_collection_name', 'gain'}
+            cleared = await call('library_update', name='Dark', notes=None, capture={'gain': None})
+            assert set(cleared['updated_fields']) == {'notes', 'gain'}
+            assert set(cleared['cleared_fields']) == {'notes', 'gain'}
             dark = await call('library_get', name='Dark')
-            assert dark.get('notes') is None and dark.get('source_collection') is None and dark['capture']['gain'] is None
+            assert dark.get('notes') is None and dark['capture']['gain'] is None
             assert [item['name'] for item in (await call('library_list', sort_by='name_asc'))['items']] == ['Dark', 'Dark2', 'Lights']
             assert [item['name'] for item in (await call('library_list', sort_by='created_desc'))['items']] == ['Dark2', 'Dark', 'Lights']
             await call('project_create', name='M31', notes='original')
@@ -442,16 +445,13 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert (await call('project_list'))['items'] == []
             assert first_light.exists() and (await call('library_get', name='Dark'))['name'] == 'Dark'
             await finish(await call('library_import', asset_type='subframe_collection', name='Dark source',
-                                    source_paths=collection_sources(dark_folder, dark_frame), frame_type='dark', capture={'binning': '2'}))
-            await finish(await call('library_import', asset_type='master_frame', name='Inherited',
-                                   source_paths=[str(dark_frame)], master_type='dark', source_collection_name='Dark source'))
-            assert (await call('library_get', name='Inherited'))['capture']['binning'] == '2'
+                                    source_paths=collection_sources(dark_folder, dark_frame), frame_type='dark', equipment={'camera': 'Capture test camera'}, capture={'binning': '2'}))
             await finish(await call('library_import', asset_type='master_frame', name='Explicit unknown',
-                                   source_paths=[str(dark_frame)], master_type='dark', source_collection_name='Dark source',
+                                   source_paths=[str(dark_frame)], master_type='dark', equipment={'camera': 'Capture test camera'},
                                    capture={'binning': None}))
             assert (await call('library_get', name='Explicit unknown'))['capture']['binning'] is None
             await finish(await call('library_import', asset_type='master_frame', name='Explicit value',
-                                   source_paths=[str(dark_frame)], master_type='dark', source_collection_name='Dark source',
+                                   source_paths=[str(dark_frame)], master_type='dark', equipment={'camera': 'Capture test camera'},
                                    capture={'binning': '3'}))
             assert (await call('library_get', name='Explicit value'))['capture']['binning'] == '3'
             frame, = (await call('library_list_subframes', collection_name='Dark source'))['items']
@@ -493,11 +493,9 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
                 await call('library_update', name='Final', notes='Must roll back', equipment={'filter_name': 'L filter'})
             final = await call('library_get', name='Final')
             assert final.get('notes') is None and final['filter_state'] == 'none'
-            response = await browser.patch('/astrophoto/v1/optical-trains/' + concurrent_train, headers=headers,
-                                           json={'filter_ids': [filter_id]})
-            assert response.status == 200
-            final = await call('library_update', name='Final', equipment={'filter_name': 'L filter'})
-            assert final['equipment_group'] == 'Concurrent train' and final['filter_name'] == 'L filter'
+            final = await call('library_update', name='Final',
+                               equipment={'equipment_group': 'Test train', 'filter_name': 'L filter'})
+            assert final['equipment_group'] == 'Test train' and final['filter_name'] == 'L filter'
             final = await call('library_update', name='Final', equipment=None)
             assert final.get('equipment_group') is None and final['filter_state'] == 'unknown'
             return started['task']

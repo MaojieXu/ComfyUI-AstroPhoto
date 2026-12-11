@@ -24,7 +24,7 @@ test('extract reason and copy work without diagnostics', async () => {
   });
   try {
     expect(view.text()).toContain('有 1 个已选文件已不在输入目录');
-    await view.findAll('button').find(button => button.text() === '导出日志')!.trigger('click');
+    await view.findAll('button').find(button => button.text() === '下载日志')!.trigger('click');
     await vi.waitFor(() => expect(view.text()).toContain('生成或下载日志失败'));
     await view.findAll('button').find(button => button.text() === '复制排查信息')!.trigger('click');
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('有 1 个已选文件已不在输入目录'));
@@ -273,7 +273,7 @@ test('source failure offers copy and direct export', async () => {
   });
   try {
     expect(view.text()).toContain('复制排查信息');
-    const button = view.findAll('button').find(item => item.text() === '导出日志');
+    const button = view.findAll('button').find(item => item.text() === '下载日志');
     expect(button).toBeDefined();
     await button!.trigger('click');
     await vi.waitFor(() => expect(exportLogs).toHaveBeenCalledOnce());

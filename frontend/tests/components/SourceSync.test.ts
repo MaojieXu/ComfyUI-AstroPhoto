@@ -1,9 +1,16 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { registerFileWidgets as registerFitsSource } from '../../src/node_components/fileWidgets';
 import { mountCollectLabels } from '../../src/node_components/nodeActions';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
+import { startWorkflowCache, workflowCache } from '../../src/host/workflowCache';
+
+beforeEach(() => {
+  startWorkflowCache(app);
+  workflowCache(app)!.setStorageReady(true);
+});
+afterEach(() => workflowCache(app)!.setStorageReady(false));
 
 test('collect ports use localized labels without changing host Autogrow input keys', () => {
   const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
@@ -161,7 +168,7 @@ test('a missing file clears its old displayed path while a network error is not 
   await vi.waitFor(() => expect(app.extensionManager.toast.error).toHaveBeenCalledWith('素材加载失败，请重试。', expect.anything()));
   expect(element!.textContent).not.toContain('素材已移除，请重新选择。');
   expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/image.fit');
-  state = 'removed'; app.api.dispatchEvent(new Event('reconnected'));
+  state = 'removed'; app.api.dispatchEvent(new Event('astrophoto.library_changed'));
   await vi.waitFor(() => expect(app.extensionManager.toast.warning).toHaveBeenCalledWith('素材已移除，请重新选择。', expect.anything()));
   expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('');
   expect(options!.getValue()).toBe(id);

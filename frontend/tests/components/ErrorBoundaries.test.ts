@@ -28,7 +28,11 @@ test('the same poll error stays deduplicated until recovery and retry uses the l
     await view.setProps({ error: new ApiError('network') });
     expect(toast.mock.calls.length).toBe(attempts);
     notice.action.onClick();
+    const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
+    const details = mount(dialog.component);
+    await details.findAll('button').find(button => button.text() === 'Retry')!.trigger('click');
     expect(retry).toHaveBeenCalledOnce();
+    details.unmount();
     await view.setProps({ error: null });
     expect(app.extensionManager.toast.dismiss).toHaveBeenLastCalledWith(42);
     await view.setProps({ error: new ApiError('network') });
@@ -143,14 +147,14 @@ test('partial deletion shows both remaining work and incomplete cleanup', () => 
 
 test('HTTP errors keep the diagnostic evidence the host published', async () => {
   const requestId = '12345678-1234-1234-1234-123456789abc';
-  const eventId = '87654321-4321-4321-4321-cba987654321';
+
   const response = new Response(JSON.stringify({
     error: { code: 'INVALID_STORAGE_PATH', message: 'The path is invalid',
-      event_id: eventId, stage: 'write_file', reason_code: 'source_path_invalid' },
+      stage: 'write_file', reason_code: 'source_path_invalid' },
     request_id: requestId,
   }), { status: 422, headers: { 'Content-Type': 'application/json' } });
   const error = await httpError(response);
-  expect(error).toMatchObject({ code: 'INVALID_STORAGE_PATH', status: 422, requestId, eventId,
+  expect(error).toMatchObject({ code: 'INVALID_STORAGE_PATH', status: 422, requestId,
     stage: 'write_file', reasonCode: 'source_path_invalid' });
 
   const header = await httpError(new Response('{}', { status: 503, headers: { 'X-Request-ID': requestId } }));

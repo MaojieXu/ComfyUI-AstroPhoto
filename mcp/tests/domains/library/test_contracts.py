@@ -41,14 +41,14 @@ def test_catalog_tool_discovery(monkeypatch, mode, business_tools):
                 assert schema["properties"]["asset_type"]["enum"] == [
                     "subframe_collection", "video", "master_frame", "image_result"]
                 assert "master_type" in schema["properties"]
-                assert "source_collection_name" in schema["properties"]
+                assert "source_collection_name" not in schema["properties"]
                 assert schema["properties"]["source_paths"].get("description")
                 assert tools["library_find_calibration"].input_schema["properties"]["master_type"]
                 assert list(tools["library_get"].input_schema["properties"]) == ["name"]
                 update = tools["library_update"].input_schema
                 assert update["required"] == ["name"]
                 assert {"type": "null"} in update["properties"]["notes"]["anyOf"]
-                assert {"type": "null"} in update["properties"]["source_collection_name"]["anyOf"]
+                assert "source_collection_name" not in update["properties"]
                 assert {"type": "null"} in update["properties"]["equipment"]["anyOf"]
                 assert "null" not in str(update["properties"]["frame_type"])
                 project = tools["project_update"].input_schema
@@ -81,8 +81,7 @@ def test_update_schemas_preserve_optional_and_nullable_fields(business_tools):
         with anyio.fail_after(30):
             async with Client(create_server('http://127.0.0.1:8188')) as client:
                 tools = {tool.name: tool for tool in await business_tools(client)}
-                for name, primary in [('library_update', 'name'), ('project_update', 'project_name'),
-                                      ('equipment_update', 'name'), ('optical_train_update', 'name')]:
+                for name, primary in [('library_update', 'name'), ('project_update', 'project_name')]:
                     schema = tools[name].input_schema
                     assert schema['required'] == [primary]
                     assert {'type': 'null'} in schema['properties']['notes']['anyOf']

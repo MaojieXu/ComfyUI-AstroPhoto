@@ -54,7 +54,7 @@ def test_binding_confirmation_failures_record_the_observed_stage(tmp_path):
             touch_dates(session, group, created=True)
             session.add(Asset(id=master, name=master, size_bytes=1, mtime_ns=1))
             session.flush()
-            session.add(CalibrationMaster(id=master, name=master, type="dark", bias_calibration_state="unknown",
+            session.add(CalibrationMaster(id=master, name=master, type="dark",
                                           created_at_utc="now", updated_at_utc="now"))
         with runtime.db.session(transaction="write") as session:
             with pytest.raises(StorageError) as missing:
@@ -80,7 +80,7 @@ def test_replacement_batch_partial_failure_and_unbind(tmp_path):
             for key, kind in ((old, "dark"), (new, "dark"), (bias, "bias")):
                 session.add(Asset(id=key, name=key, size_bytes=1, mtime_ns=1))
                 session.flush()
-                session.add(CalibrationMaster(id=key, name=key, type=kind, bias_calibration_state="calibrated",
+                session.add(CalibrationMaster(id=key, name=key, type=kind,
                                               created_at_utc="now", updated_at_utc="now"))
         with runtime.db.session(transaction="write") as session:
             token = assign_masters(session, group, [old], preview=True)["confirmation_token"]
@@ -94,7 +94,7 @@ def test_replacement_batch_partial_failure_and_unbind(tmp_path):
         with runtime.db.session(transaction="read") as session:
             assert list(session.scalars(select(CalibrationBinding.master_id))) == [new]
         result = batch_bindings(runtime, [group], bias, "bind", preview=True)
-        assert "possible_duplicate_bias" in result["items"][0]["comparison"]["warnings"]
+        assert "check_bias_exposure" in result["items"][0]["comparison"]["warnings"]
         unlink_preview = batch_bindings(runtime, [group], new, "unbind", preview=True)["items"][0]
         assert batch_bindings(runtime, [group], new, "unbind", preview=False,
                               confirmation_tokens={group: unlink_preview["confirmation_token"]})["items"][0]["bound"]
@@ -116,7 +116,7 @@ def test_confirmation_detects_intervening_binding_and_batch_partial_failure(tmp_
             for key in (old, new):
                 session.add(Asset(id=key, name=key, size_bytes=1, mtime_ns=1))
                 session.flush()
-                session.add(CalibrationMaster(id=key, name=key, type="dark", bias_calibration_state="unknown",
+                session.add(CalibrationMaster(id=key, name=key, type="dark",
                                               created_at_utc="now", updated_at_utc="now"))
         preview = batch_bindings(runtime, [first, second], new, "bind", preview=True)
         tokens = {item["collection_id"]: item["confirmation_token"] for item in preview["items"]}

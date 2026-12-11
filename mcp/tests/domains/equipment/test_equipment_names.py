@@ -23,12 +23,12 @@ class FakeAPI:
     def __init__(self):
         self.item = {'id': '11111111-1111-4111-8111-111111111111', 'name': 'Camera',
                      'equipment_type': 'camera', 'product_name': 'Canon', 'notes': 'old',
-                     'archived_at_utc': None, 'row_version': 1}
+                     'row_version': 1}
         self.last_body = None
         self.train = {'id': '22222222-2222-4222-8222-222222222222', 'name': 'Group', 'notes': 'note',
                       'camera_id': self.item['id'], 'primary_optics_id': None, 'accessory_id': None,
-                      'filter_ids': [], 'other_ids': [], 'archived_at_utc': None, 'row_version': 1,
-                      'status': 'draft', 'summary': {'camera': 'Camera', 'primary_optics': None,
+                      'filter_ids': [], 'other_ids': [], 'row_version': 1,
+                      'summary': {'camera': 'Camera', 'primary_optics': None,
                                                     'accessories': [], 'filters': [], 'others': []}}
 
     async def get(self, path, kind, **kwargs):

@@ -5,6 +5,8 @@ import pytest
 from astrophoto.app import AstroPhotoRuntime
 from astrophoto.core.errors import StorageError
 from astrophoto.host.node_import import import_source
+from astrophoto.equipment.devices.schemas import CreateDevice
+from astrophoto.equipment.trains.schemas import CreateTrain
 
 
 def _runtime(tmp_path, monkeypatch):
@@ -40,7 +42,11 @@ def test_folder_import_queues_a_subframe_collection(tmp_path, monkeypatch):
     (folder / "light-001.fit").write_bytes(b"image bytes")
     runtime = _runtime(tmp_path, monkeypatch)
     try:
-        settings = '{"catalog": {"kind": "subframe_collection", "name": "M42 lights", "frame_type": "light"}}'
+        camera = runtime.equipment.create_equipment(CreateDevice(
+            equipment_type="camera", name="Camera", product_name="Fixture",
+        ))
+        runtime.optical_trains.create_train(CreateTrain(name="Imaging group", camera_id=camera["id"]))
+        settings = '{"catalog": {"kind": "subframe_collection", "name": "M42 lights", "frame_type": "light", "equipment_group": "Imaging group"}}'
         operation_id = import_source(runtime, str(folder), settings)
         request = runtime.operations.get(operation_id, "import").request
         assert request["sources"] == [str(folder)]

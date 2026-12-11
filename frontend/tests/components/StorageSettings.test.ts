@@ -222,7 +222,7 @@ test('changing the cache limit saves only the quota and current settings revisio
   await field.element().blur();
   await expect.poll(() => requests.length).toBe(2);
   expect(requests[1]).toEqual({ expected_revision: 2, cache: { max_size_gb: 9 } });
-  await page.getByRole('group').last().getByRole('button', { name: 'Increase limit' }).click();
+  await page.getByRole('group').filter({ has: field }).getByRole('button', { name: 'Increase limit' }).click();
   await expect.poll(() => requests.length).toBe(3);
   expect(requests[2]).toEqual({ expected_revision: 3, cache: { max_size_gb: 10 } });
 });
@@ -443,7 +443,7 @@ test('location limit saves from the row and the menu only offers removal', async
   await limit.fill('2');
   await limit.element().blur();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes).toEqual([{ expected_revision: 1, order: ['workspace'], quotas: { workspace: 2 * 1073741824 } }]);
+  expect(writes).toEqual([{ expected_revision: 1, order: ['workspace'], intent: { kind: 'quota', location_id: 'workspace' }, quotas: { workspace: 2 * 1073741824 } }]);
   await expect.element(row.getByText('Local', { exact: true })).toBeVisible();
 });
 
@@ -525,7 +525,7 @@ test('location slider commits a limit without changing other locations', async (
   await userEvent.keyboard('{End}');
   await expect.poll(() => writes.length).toBe(1);
   expect(writes).toEqual([{ expected_revision: 1, order: ['workspace', 'second'],
-    quotas: { workspace: 66 * gib, second: 9 * gib } }]);
+    intent: { kind: 'quota', location_id: 'workspace' }, quotas: { workspace: 66 * gib, second: 9 * gib } }]);
   await expect.element(row.getByRole('spinbutton', { name: 'Capacity limit' })).toHaveValue('66');
   view.unmount();
 });

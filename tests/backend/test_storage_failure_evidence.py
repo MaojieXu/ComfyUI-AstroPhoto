@@ -122,7 +122,10 @@ def test_task_transition_uses_the_worker_evidence_as_the_primary_event(monkeypat
     monkeypatch.setattr(module.runlog, "record", record)
     monkeypatch.setattr(module, "write_operation", lambda *_args, **_kwargs: None)
     ops = module.Operations.__new__(module.Operations)
-    ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(None))
+    row = SimpleNamespace(kind="import", plan={}, receipt={})
+    ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(
+        SimpleNamespace(get=lambda _model, _key: row),
+    ))
 
     evidence = FailureEvidence("stage_import_copy", "file_copy_failed")
     assert ops.advance("operation", phase="failed", error="FILE_COPY_FAILED", evidence=evidence) is None
@@ -135,7 +138,7 @@ def test_task_transition_uses_the_worker_evidence_as_the_primary_event(monkeypat
     assert events[0][1]["operation_id"] == "operation"
 
 
-def test_worker_failure_relays_the_terminal_event_instead_of_a_second_primary(monkeypatch):
+def test_worker_failure_logs_one_terminal_event_with_original_evidence(monkeypatch):
     from contextlib import nullcontext
     from astrophoto.core.errors import FailureEvidence, StorageError
     from astrophoto.storage import operations as module
@@ -149,9 +152,11 @@ def test_worker_failure_relays_the_terminal_event_instead_of_a_second_primary(mo
     monkeypatch.setattr(module.runlog, "record", record)
     monkeypatch.setattr(module, "write_operation", lambda *_args, **_kwargs: None)
     ops = module.Operations.__new__(module.Operations)
-    ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(None))
     row = SimpleNamespace(id="operation", kind="import", phase="importing", plan={}, receipt={})
-    ops.get = lambda _id: SimpleNamespace(kind="import", phase="failed", error="FILE_COPY_FAILED", receipt={})
+    ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(
+        SimpleNamespace(get=lambda _model, _key: row),
+    ))
+    ops.get = lambda _id: row
 
     def fail(_row):
         raise StorageError("FILE_COPY_FAILED", diagnostic=FailureEvidence("stage_import_copy", "file_copy_failed"))
@@ -159,11 +164,9 @@ def test_worker_failure_relays_the_terminal_event_instead_of_a_second_primary(mo
     ops.runtime = SimpleNamespace(imports=SimpleNamespace(run=fail))
     ops._run_worker(row)
 
-    kinds = [(name, fields.get("failure_role")) for name, fields in events]
-    assert kinds == [("operation.attempt", None), ("operation.transition", "primary"),
-                     ("operation.attempt", "propagated")]
-    transition, relay = events[1][1], events[2][1]
-    assert transition["operation_id"] == relay["operation_id"] == "operation"
-    assert relay["stage"] == "stage_import_copy"
-    assert relay["reason_code"] == "file_copy_failed"
-    assert relay["error_code"] == "FILE_COPY_FAILED"
+    (name, transition), = events
+    assert (name, transition["phase"], transition["failure_role"]) == ("operation.transition", "finished", "primary")
+    assert transition["operation_id"] == "operation"
+    assert transition["stage"] == "stage_import_copy"
+    assert transition["reason_code"] == "file_copy_failed"
+    assert transition["error_code"] == "FILE_COPY_FAILED"

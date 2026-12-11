@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import event, select
 
 from astrophoto.core.errors import StorageError
-from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
+from astrophoto.equipment.devices.schemas import CreateDevice
 from astrophoto.equipment.trains.schemas import CreateTrain
 from astrophoto.app import AstroPhotoRuntime
 
@@ -70,19 +70,18 @@ def test_agent_import_status_distinguishes_missing_plan_data(plan, payload, expe
     assert error.value.code == expected
 
 
-def test_ordinary_master_missing_and_null_purpose_currently_share_import_semantics():
+def test_ordinary_master_requires_an_explicit_purpose():
     from pydantic import TypeAdapter
     from astrophoto.assets.catalog.planning import prepare
-    from astrophoto.assets.catalog.rules import import_attributes
     from astrophoto.assets.imports.schemas import ImportCatalog
 
     schema = TypeAdapter(ImportCatalog)
     config = {"kind": "image_result", "asset_type": "master_frame", "name": "Master"}
-    omitted = prepare(None, schema.validate_python(config).model_dump(exclude_unset=True))
-    explicit_null = prepare(None, schema.validate_python({**config, "master_type": None}).model_dump(exclude_unset=True))
-    assert omitted == explicit_null
-    assert import_attributes(omitted) == {"role": "master_frame"}
-
+    for body in (config, {**config, "master_type": None}):
+        with pytest.raises(StorageError) as error:
+            prepare(None, schema.validate_python(body).model_dump(exclude_unset=True))
+        assert error.value.code == "INVALID_REQUEST"
+        assert error.value.details == {"field": "master_type", "reason": "required"}
 
 def test_missing_historical_camera_is_not_replaced_with_current_device():
     from types import SimpleNamespace
@@ -126,14 +125,16 @@ def test_calibration_comparison_rejects_missing_camera_snapshot():
     assert error.value.code == 'RECOVERY_REQUIRED'
 
 
-@pytest.mark.parametrize('source', ['', False, 0, [], {}])
-def test_ordinary_master_does_not_treat_invalid_source_as_missing(source):
+def test_master_import_rejects_retired_source_field():
     from pydantic import TypeAdapter, ValidationError
     from astrophoto.assets.imports.schemas import ImportCatalog
 
-    config = {'kind': 'image_result', 'asset_type': 'master_frame', 'name': 'Master', 'source_collection_id': source}
-    with pytest.raises(ValidationError):
+    config = {'kind': 'image_result', 'asset_type': 'master_frame', 'name': 'Master', 'master_type': 'light',
+              'source_collection_id': str(uuid4())}
+    with pytest.raises(ValidationError) as error:
         TypeAdapter(ImportCatalog).validate_python(config)
+    assert any(item['type'] == 'extra_forbidden' and item['loc'][-1] == 'source_collection_id'
+               for item in error.value.errors())
 
 
 @pytest.mark.parametrize("kind,data", [
@@ -239,18 +240,6 @@ def test_deleting_equipment_unlinks_group_and_preserves_other_members(tmp_path):
         result = runtime.optical_trains.get_train(group["id"])
         assert result["camera_id"] is None
         assert result["primary_optics_id"] == optics["id"]
-    finally:
-        runtime.operations.pool.shutdown(wait=True)
-
-
-def test_successive_equipment_updates_preserve_other_fields(tmp_path):
-    runtime = AstroPhotoRuntime.initialize(tmp_path / "data", {})
-    try:
-        device = runtime.equipment.create_equipment(CreateDevice(equipment_type="camera", name="Original", product_name="P"))
-        runtime.equipment.update_equipment(device["id"], PatchDevice(name="Renamed"))
-        result = runtime.equipment.update_equipment(device["id"], PatchDevice(notes="Updated"))
-        assert result["name"] == "Renamed"
-        assert result["notes"] == "Updated"
     finally:
         runtime.operations.pool.shutdown(wait=True)
 

@@ -61,9 +61,10 @@ export function useStorageLifecycle() {
   let visible = document.visibilityState !== 'hidden';
   let suspended = false;
   let hostConnected = true;
+  let currentStorageFailureLines: string[] = [];
   const cache = workflowCache(app);
 
-  function notifyFailure(title: string, reason: string, lines: string[], signature: string, recovery = false) {
+  function notifyFailure(title: string, reason: string | undefined, lines: string[] | (() => string[]), signature: string, recovery = false) {
     if (signature === notifiedFailure) return;
     if (failureToast !== undefined) dismissNotification(failureToast);
     const label = 'storageLifecycle.diagnostics';
@@ -78,7 +79,8 @@ export function useStorageLifecycle() {
       const currentError = lifecycle.value?.error;
       const entries = currentError?.code === 'TARGET_NOT_EMPTY' ? currentError.details?.entries : undefined;
       const names = Array.isArray(entries) ? entries.filter((entry): entry is string => typeof entry === 'string') : [];
-      const detailLines = names.length ? [...lines, t('storageLifecycle.unknownEntries'), ...names] : [...lines];
+      const facts = typeof lines === 'function' ? lines() : lines;
+      const detailLines = names.length ? [...facts, t('storageLifecycle.unknownEntries'), ...names] : [...facts];
       const close = showDetails(title, detailLines, recovery ? {
         label: t(pending?.pending ? 'storageLifecycle.resumeReset' : 'storageLifecycle.cleanup'), run: () => {
           close?.();
@@ -155,10 +157,11 @@ export function useStorageLifecycle() {
           ? 'storageLifecycle.backupReselectHint' : 'storageLifecycle.backupReconnectHint'),
         reset?.moved.length && t('storageLifecycle.backupFiles') + ': ' + reset.moved.join(', '),
       ].filter((line): line is string => typeof line === 'string' && Boolean(line));
+      currentStorageFailureLines = lines;
       // The signature follows the shown title, reason and recovery actions; attempt messages and
       // diagnostic ids change on every retry and must not create a second notification. It stays
       // language independent so a rebuilt toast keeps reporting the same notification.
-      notifyFailure(title, reason, lines, JSON.stringify([resetFailed, error?.code, error?.details?.reason,
+      notifyFailure(title, resetFailed ? reason : undefined, () => currentStorageFailureLines, JSON.stringify([resetFailed, error?.code, error?.details?.reason,
         error?.details?.path, reset?.backup_path, reset?.backup_available, reset?.backup_reselect,
         state.lifecycle_status]), resetFailed || state.lifecycle_status === 'waiting_user');
     } else if (state.lifecycle_status === 'ready') {

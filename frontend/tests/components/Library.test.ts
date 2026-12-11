@@ -1,11 +1,10 @@
 import { mount } from '@vue/test-utils';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { fetchEquipment, saveEquipment, saveTrainDraft, type Device, type Draft, type Train } from '../../src/features/equipment/api';
+import { fetchEquipment, type Device, type Draft, type Train } from '../../src/features/equipment/api';
 import { DetailAccordion } from '../../src/shared/DetailAccordion';
 import { RecordRows } from '../../src/shared/RecordRows';
 import type { EquipmentSession } from '../../src/features/equipment/pages/EquipmentPage';
-import { emptyDraft } from '../../src/features/equipment/pages/OpticalTrainEditor';
 import { EquipmentForm, emptyDevice } from '../../src/features/equipment/pages/EquipmentForm';
 import { Sidebar } from '../../src/features/sidebar/Sidebar';
 import { createFrontendI18n } from '../../src/i18n';
@@ -20,11 +19,11 @@ const cameraId = '11111111-1111-4111-8111-111111111111';
 const trainId = '22222222-2222-4222-8222-222222222222';
 const opticsId = '33333333-3333-4333-8333-333333333333';
 const camera: Device = {
-  id: cameraId, equipment_type: 'camera', name: 'Observatory camera', archived_at_utc: null,
+  id: cameraId, equipment_type: 'camera', name: 'Observatory camera',
   product_name: 'Camera product', notes: null, row_version: 1, usage_summary: [],
 };
 const train: Train = {
-  id: trainId, name: 'Wide field', notes: null, row_version: 3, status: 'draft', components: [],
+  id: trainId, name: 'Wide field', notes: null, row_version: 3, components: [],
   camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
   summary: { camera: null, primary_optics: null, accessories: [], filters: [], others: [] },
 };
@@ -63,32 +62,6 @@ test('equipment detail does not treat missing usage as empty', async () => {
   await expect(fetchEquipment(cameraId, new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
 });
 
-test('equipment edits preserve concurrent changes and send explicit clears', async () => {
-  let currentDevice = { ...camera, notes: 'Updated by another client' };
-  let currentTrain = { ...train, notes: 'Updated by another client' };
-  const patches: object[] = [];
-  serve((route, request) => {
-    if (request.method !== 'PATCH') return;
-    const patch = JSON.parse(String(request.body));
-    const changes = patch;
-    patches.push(changes);
-    if (route.endsWith(cameraId)) return json(currentDevice = { ...currentDevice, ...changes });
-    if (route.endsWith(trainId)) return json(currentTrain = { ...currentTrain, ...changes });
-  });
-  const signal = new AbortController().signal;
-  const deviceInput = { name: camera.name, product_name: camera.product_name, notes: camera.notes };
-  await saveEquipment('camera', deviceInput, camera, signal);
-  await saveTrainDraft(trainId, emptyDraft, { ...emptyDraft }, signal);
-  expect(patches).toEqual([]);
-  await saveEquipment('camera', { ...deviceInput, name: 'Renamed' }, camera, signal);
-  await saveTrainDraft(trainId, { ...emptyDraft, name: 'Renamed' }, emptyDraft, signal);
-  expect(patches).toEqual([{ name: 'Renamed' }, { name: 'Renamed' }]);
-  expect(currentDevice.notes).toBe('Updated by another client');
-  expect(currentTrain.notes).toBe('Updated by another client');
-  await saveEquipment('camera', { ...deviceInput, name: 'Renamed', notes: null }, currentDevice, signal);
-  expect(patches[2]).toEqual({ notes: null });
-});
-
 function mountSidebar(equipmentSession: EquipmentSession = {}, width = 480) {
   const element = document.createElement('div');
   element.className = 'astrophoto-ui';
@@ -102,7 +75,7 @@ function mountSidebar(equipmentSession: EquipmentSession = {}, width = 480) {
 const tab = (name: string) => page.getByRole('tab', { name, exact: true });
 const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
 const heading = (name: string) => page.getByRole('heading', { name, exact: true });
-const nameField = () => page.getByRole('textbox', { name: /^Name/ });
+const nameField = () => page.getByRole('textbox', { name: /^(Equipment name|Name)/ });
 const exactText = (value: string) => page.getByText(value, { exact: true });
 
 async function enterEquipment() {
@@ -114,7 +87,7 @@ async function enterEquipment() {
 async function addCamera() {
   await button('Add equipment').click();
   await button(/^Camera Imaging/).click();
-  await page.getByRole('textbox', { name: /^Product name/ }).fill(camera.product_name);
+  await page.getByRole('textbox', { name: /^Product model/ }).fill(camera.product_name);
   await nameField().fill(camera.name);
 }
 
@@ -123,12 +96,11 @@ beforeEach(() => {
   app.extensionManager.dialog.confirm.mockReset().mockResolvedValue(true);
 });
 
-test('04-A/B: equipment loads lazily and a field rejection preserves input before save and archive', async ({ onTestFinished }) => {
+test('04-A/B: equipment loads lazily and a field rejection preserves input before successful creation', async ({ onTestFinished }) => {
   const warn = vi.spyOn(console, 'warn');
   onTestFinished(() => warn.mockRestore());
   const submissions: Record<string, unknown>[] = [];
   const save = Promise.withResolvers<Response>();
-  let current = camera;
   serve((path, options) => {
     if (path === `${base}/equipment` && options.method === 'POST') {
       submissions.push(JSON.parse(String(options.body)));
@@ -136,12 +108,7 @@ test('04-A/B: equipment loads lazily and a field rejection preserves input befor
         details: { fields: { name: 'invalid_value' } } }, request_id: 'validation-id' }, 422);
       return save.promise;
     }
-    if (path === `${base}/equipment/${cameraId}/archive`) {
-      expect(JSON.parse(String(options.body))).toEqual({});
-      current = { ...camera, archived_at_utc: '2026-11-21T12:00:00Z', row_version: 2 };
-      return json(current);
-    }
-    if (path === `${base}/equipment/${cameraId}`) return json(current);
+    if (path === `${base}/equipment/${cameraId}`) return json(camera);
   });
   mountSidebar();
   await expect.element(tab('Assets')).toHaveAttribute('aria-selected', 'true');
@@ -149,7 +116,7 @@ test('04-A/B: equipment loads lazily and a field rejection preserves input befor
   await enterEquipment();
   await expect.element(page.getByText(/No equipment yet/)).toBeVisible();
   await addCamera();
-  await expect.element(page.getByRole('textbox', { name: /^Product name/ })).toBeVisible();
+  await expect.element(page.getByRole('textbox', { name: /^Product model/ })).toBeVisible();
   await button('Save').click();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([, notice]) => Boolean(notice.action))).toBe(true);
   expect(app.extensionManager.toast.error).toHaveBeenCalledWith('Check the highlighted equipment or equipment group fields.', expect.anything());
@@ -164,11 +131,8 @@ test('04-A/B: equipment loads lazily and a field rejection preserves input befor
   save.resolve(json(camera, 201));
   await expect.element(heading(camera.name)).toBeVisible();
   await expect.element(heading('Basic information')).toBeVisible();
-  await expect.element(page.getByText('Product name', { exact: true })).toBeVisible();
+  await expect.element(page.getByText('Product model', { exact: true })).toBeVisible();
   expect(submissions).toEqual([expect.objectContaining({ name: camera.name, equipment_type: 'camera' }), expect.objectContaining({ name: camera.name, equipment_type: 'camera' })]);
-  await button('Archive').click();
-  await expect.element(button('Restore')).toBeVisible();
-  expect(current.archived_at_utc).not.toBeNull();
 });
 
 test('04-B: navigation cancellation retains the form, host remount restores it, and confirmed navigation discards it', async () => {
@@ -186,7 +150,7 @@ test('04-B: navigation cancellation retains the form, host remount restores it, 
   const reopened = mountSidebar(session);
   await expect.element(page.getByText(/Unsaved edits recovered/)).toBeVisible();
   reopened.i18n.global.locale.value = 'zh';
-  await expect.element(page.getByRole('textbox', { name: /^名称/ })).toHaveValue(camera.name);
+  await expect.element(page.getByRole('textbox', { name: /^设备名称/ })).toHaveValue(camera.name);
   reopened.i18n.global.locale.value = 'en';
   await tab('Settings').click();
   await expect.element(button(/^Equipment/)).toBeVisible();
@@ -199,7 +163,6 @@ test.each([true, false])('04-C: equipment deletion confirms its impact (referenc
   const deletions: unknown[] = [];
   app.extensionManager.dialog.confirm.mockResolvedValueOnce(true);
   serve((path, options) => {
-    if (path === `${base}/equipment/${cameraId}/presets`) return list();
     if (path === `${base}/equipment/${cameraId}/deletion-impact`) return json({ token: 'token', references: { trains: device.usage_summary, assets: [], attributes: [], presets: [] } });
     if (path.startsWith(`${base}/equipment?`)) return list(deletions.length ? [] : [device]);
     if (path === `${base}/equipment/${cameraId}`) {
@@ -235,11 +198,10 @@ test('04-B/C: train deletion confirms its impact', async () => {
   await tab('Equipment Groups').click();
   await button(/^Wide field/).click();
   await expect.element(heading('Current configuration')).toBeVisible();
-  await expect.element(page.getByText('Available filters', { exact: true })).toBeVisible();
   const remove = button('Delete permanently');
   await expect.element(remove).toBeVisible();
   const actions = remove.element().parentElement!;
-  expect(Array.from(actions.querySelectorAll('button'), entry => entry.textContent)).toEqual(['Edit equipment group', 'Archive', 'Delete permanently']);
+  expect(Array.from(actions.querySelectorAll('button'), entry => entry.textContent)).toEqual(['Delete permanently']);
   await remove.click();
   await expect.element(button('Create equipment group')).toBeVisible();
   await expect.element(button(/^Wide field/)).not.toBeInTheDocument();
@@ -265,7 +227,7 @@ test('04-A: device and train filters remain independent and the tabs support man
 
   const filter = button('Filter records');
   const choices = page.getByRole('menu', { name: 'Filter records' });
-  const deviceSearch = page.getByLabelText('Search device or product name');
+  const deviceSearch = page.getByLabelText('Search by equipment name or product model');
   await filter.click();
   await choices.getByText('Camera', { exact: true }).click();
   await expect.poll(() => requested('equipment', { type: 'camera' })).toBe(true);
@@ -276,13 +238,9 @@ test('04-A: device and train filters remain independent and the tabs support man
 
   await trains.click();
   await expect.element(page.getByRole('heading', { name: /Equipment Groups/i })).not.toBeInTheDocument();
-  await button('Equipment group options').click();
-  await page.getByText('View archived', { exact: true }).click();
-  await expect.poll(() => requested('optical-trains', { archived: 'true' })).toBe(true);
-  await expect.element(page.getByText('Archived equipment groups', { exact: false })).toBeVisible();
-  await button('Equipment group options').click();
-  await page.getByText('Back to active groups', { exact: true }).click();
-  await expect.poll(() => requested('optical-trains', { archived: 'false' })).toBe(true);
+  const trainSearch = page.getByLabelText('Search group or equipment');
+  await trainSearch.fill('wide field');
+  await expect.poll(() => requested('optical-trains', { q: 'wide field' })).toBe(true);
   await devices.click();
   await expect.element(deviceSearch).toHaveValue('camera model');
   await button('Clear search and filters').click();
@@ -295,12 +253,11 @@ test('04-A/C: real Reka options support keyboard selection and Escape in a narro
   const filter: Device = { ...camera, equipment_type: 'filter', name: 'Urban filter', id: '55555555-5555-4555-8555-555555555555' };
   const other: Device = { ...camera, equipment_type: 'other', name: 'Guide scope', id: '66666666-6666-4666-8666-666666666666' };
   const accessory: Device = { ...camera, equipment_type: 'optical_accessory', name: 'Reducer', id: '77777777-7777-4777-8777-777777777777' };
-  const archivedCamera: Device = { ...camera, id: '44444444-4444-4444-8444-444444444444', name: 'Archived camera', archived_at_utc: '2026-11-21T10:00:00Z' };
   let savedTrain = train;
   let quickAdded = false;
   let savedDraft: Draft | undefined;
   serve((path, options) => {
-    if (path.startsWith(`${base}/equipment?`)) return list(quickAdded ? [camera, archivedCamera, optics, filter, other, accessory] : [camera, archivedCamera, filter, other, accessory]);
+    if (path.startsWith(`${base}/equipment?`)) return list(quickAdded ? [camera, optics, filter, other, accessory] : [camera, filter, other, accessory]);
     if (path === `${base}/equipment` && options.method === 'POST') {
       expect(JSON.parse(String(options.body))).toMatchObject({ name: optics.name, equipment_type: 'primary_optics' });
       quickAdded = true;
@@ -330,7 +287,6 @@ test('04-A/C: real Reka options support keyboard selection and Escape in a narro
   // Reka focuses the current option after the portalled list has been positioned.
   await expect.element(emptyOption).toHaveFocus();
   expect(options.element().closest('.astrophoto-ui')).toBeNull();
-  await expect.element(page.getByRole('option', { name: 'Archived camera' })).not.toBeInTheDocument();
   await userEvent.keyboard('{Escape}');
   await expect.element(picker).toHaveFocus();
   await userEvent.keyboard('{ArrowDown}');
@@ -341,7 +297,7 @@ test('04-A/C: real Reka options support keyboard selection and Escape in a narro
   await expect.element(picker).toHaveTextContent(camera.name);
 
   await button('Add Telescope / lens').click();
-  await page.getByRole('textbox', { name: /^Product name/ }).fill(optics.product_name);
+  await page.getByRole('textbox', { name: /^Product model/ }).fill(optics.product_name);
   await nameField().fill(optics.name);
   await button('Save').click();
   await expect.element(nameField()).toHaveValue(train.name);
@@ -365,51 +321,6 @@ test('04-A/C: real Reka options support keyboard selection and Escape in a narro
   await expect.element(heading(train.name)).toBeVisible();
   expect(savedDraft).toMatchObject({ name: train.name, camera_id: cameraId, primary_optics_id: opticsId,
     accessory_id: accessory.id, filter_ids: [filter.id], other_ids: [other.id] });
-});
-
-test('04-A/B: editing a stale optical draft retains changes and rebases onto the current server revision', async () => {
-  const patches: Partial<Draft>[] = [];
-  let saved = { ...emptyDraft, name: train.name, notes: 'original' };
-  let version = 1;
-  serve((path, options) => {
-    const current = () => ({ ...train, ...saved, row_version: version });
-    if (path.startsWith(`${base}/optical-trains?`)) return list([current()]);
-    if (path === `${base}/optical-trains/${trainId}` && options.method === 'PATCH') {
-      const request = JSON.parse(String(options.body)) as Partial<Draft>;
-      patches.push(request);
-      if (version === 1) {
-        version = 2;
-        saved = { ...saved, notes: 'other session' };
-        return json({ error: { code: 'DRAFT_VERSION_CONFLICT' }, request_id: 'stale-edit' }, 409);
-      }
-      version += 1;
-      saved = { ...saved, ...request };
-      return json(current());
-    }
-    if (path === `${base}/optical-trains/${trainId}`) return json(current());
-  });
-  mountSidebar();
-  await enterEquipment();
-  await tab('Equipment Groups').click();
-  await button(/^Wide field/).click();
-  await button('Edit equipment group').click();
-  const notes = page.getByRole('textbox', { name: 'Notes', exact: true });
-  await notes.fill('local edits');
-  await button('Save').click();
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action).toBeTruthy();
-  expect(saved.notes).toBe('other session');
-  await expect.element(notes).toHaveValue('local edits');
-  app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
-  const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
-  const details = mount(dialog.component);
-  expect(details.text()).toContain('stale-edit');
-  await details.get('button').trigger('click');
-  details.unmount();
-  await expect.element(button('Save')).toBeEnabled();
-  await expect.element(notes).toHaveValue('local edits');
-  await button('Save').click();
-  expect(patches).toEqual([{ notes: "local edits" }, { notes: "local edits" }]);
-  expect(saved.notes).toBe('local edits');
 });
 
 test('04-A: generic record rows and detail folding also work with a non-device record', async () => {
@@ -468,7 +379,7 @@ test.each(['camera', 'primary_optics', 'optical_accessory', 'filter', 'other'] a
       kind, original: null, input: { ...emptyDevice }, change: vi.fn(), saved: vi.fn(),
       back: vi.fn(), reload: vi.fn(),
     }, global: { plugins: [createFrontendI18n()] } });
-    await expect.element(page.getByRole('textbox', { name: /^Product name/ })).toBeVisible();
+    await expect.element(page.getByRole('textbox', { name: /^Product model/ })).toBeVisible();
     await expect.element(nameField()).toBeVisible();
     await expect.element(page.getByLabelText('Notes', { exact: true })).toBeVisible();
     wrapper.unmount();

@@ -63,7 +63,7 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
 
     storage = ['one']
     deleted = []
-    async def listing(api, kind, query='', archive='active', sort='name_asc', cursor=None,
+    async def listing(api, kind, query='', sort='name_asc', cursor=None,
                       limit=50, equipment_type=None, expected_instance=None):
         row = {'name': 'first' if cursor is None else 'second', 'equipment_type': 'camera',
                'product_name': 'camera'}

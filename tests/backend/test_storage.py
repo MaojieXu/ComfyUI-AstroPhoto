@@ -17,6 +17,7 @@ from astrophoto.core.config import write_json_atomically
 from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import AssetLocation
+from astrophoto.equipment.devices.schemas import CreateDevice
 from astrophoto.storage.initializer import WORKSPACE_MARKER
 from astrophoto.app import AstroPhotoRuntime
 
@@ -24,8 +25,16 @@ from astrophoto.app import AstroPhotoRuntime
 @pytest.fixture
 def service(tmp_path):
     storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
+    storage.equipment.create_equipment(CreateDevice(
+        equipment_type="camera", name="Storage test camera", product_name="Fixture",
+    ))
     yield storage
     storage.operations.pool.shutdown(wait=True)
+
+
+def subframes(name="Storage test frames"):
+    return {"kind": "subframe_collection", "name": name, "frame_type": "dark",
+            "camera": "Storage test camera"}
 
 
 def file_at(path, data=b"FITS bytes\x00\xff"):
@@ -57,10 +66,10 @@ def default_id(service):
 def test_remove_location_deletes_owned_records_and_only_online_files(service, tmp_path, offline):
     archive = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     source = file_at(tmp_path / "original.fit", b"original")
-    job = service.imports.import_assets(ImportSubmission(
+    job = submit_subframes(service,
         sources=[str(source)], workspace_id=archive["id"],
-        attributes={"role": "raw"}, idempotency_key="remove-test",
-    ))
+        catalog=subframes(), idempotency_key="remove-test",
+    )
     assert receipt(service, job)["receipt"]["copied"] == 1
     asset, = service.assets.list()["assets"]
     managed = service.assets.resolve_asset(asset["id"])
@@ -146,10 +155,10 @@ def test_remove_workspace_detaches_calibration_without_removing_shared_group(ser
 def test_workspace_deletion_can_finish_after_partial_file_failure(service, tmp_path, monkeypatch):
     archive = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     sources = [file_at(tmp_path / "capture" / name) for name in ("one.fit", "two.fit")]
-    job = service.imports.import_assets(ImportSubmission(
+    job = submit_subframes(service,
         sources=[str(path) for path in sources], workspace_id=archive["id"],
-        attributes={"role": "raw"}, idempotency_key="interrupted-removal",
-    ))
+        catalog=subframes(), idempotency_key="interrupted-removal",
+    )
     assert receipt(service, job)["receipt"]["copied"] == 2
     impact = service.workspace_removal_impact(archive["id"], archive["revision"])
     managed = [service.assets.resolve_asset(key) for key in impact["asset_ids"]]
@@ -177,10 +186,10 @@ def test_workspace_deletion_rolls_back_database_after_writer_failure(service, tm
 
     archive = service.workspaces.register(str(tmp_path / "archive"), "Archive")
     source = file_at(tmp_path / "capture" / "rollback.fit")
-    job = service.imports.import_assets(ImportSubmission(
-        sources=[str(source)], workspace_id=archive["id"], attributes={"role": "raw"},
+    job = submit_subframes(service,
+        sources=[str(source)], workspace_id=archive["id"], catalog=subframes(),
         idempotency_key="workspace-db-rollback",
-    ))
+    )
     assert receipt(service, job)["receipt"]["copied"] == 1
     impact = service.workspace_removal_impact(archive["id"], archive["revision"])
     asset_id = impact["asset_ids"][0]
@@ -211,7 +220,7 @@ def test_subframe_import_accepts_multiple_sources_in_one_workspace(service, tmp_
     two = second / "two.fit"
     one.write_bytes(b"one")
     two.write_bytes(b"two")
-    payload = {"sources": [str(first)], "attributes": {"role": "raw"}}
+    payload = {"sources": [str(first)], "catalog": subframes(), "settings_revision": load_storage_settings(service.root)["revision"]}
     assert service.imports.preview(ImportPreview(**payload))["file_count"] == 1
     assert service.imports.preview(ImportPreview.model_validate({**payload, "sources": [str(one), str(two)]}))["file_count"] == 2
 
@@ -223,7 +232,8 @@ def test_subframe_import_accepts_multiple_sources_in_one_workspace(service, tmp_
     )
     with pytest.raises(StorageError, match="NO_AVAILABLE_WORKSPACE"):
         service.imports.preview(ImportPreview(
-            sources=[str(one), str(two)], attributes=payload["attributes"],
+            sources=[str(one), str(two)], catalog=payload["catalog"],
+            settings_revision=load_storage_settings(service.root)["revision"],
         ))
 
 
@@ -305,6 +315,21 @@ def test_import_preview_freezes_automatic_location(service, tmp_path):
     result = receipt(service, operation)
     assert result["phase"] == "completed"
     assert result["workspace_id"] == second
+
+
+def submit_subframes(service, *, idempotency_key, **selection):
+    workspace = selection.pop("workspace_id", None)
+    if workspace:
+        snapshot = service.snapshot("test")
+        order = [workspace, *(row["id"] for row in snapshot["workspaces"] if row["id"] != workspace)]
+        service.capacity.update_location_policy(revision=snapshot["settings_revision"], order=order, quotas={})
+    selection["settings_revision"] = load_storage_settings(service.root)["revision"]
+    preview = service.imports.preview(ImportPreview(**selection))
+    if workspace:
+        assert preview["workspace_id"] == workspace
+    return service.imports.import_assets(ImportSubmission(
+        **selection, preview_id=preview["preview_id"], idempotency_key=idempotency_key,
+    ))
 
 
 def start_import(service, source, key="test", **options):
@@ -642,10 +667,10 @@ def remove_registered_asset(service, asset_id):
 def test_copy_group_members_and_delete_individually(service, tmp_path):
     first = file_at(tmp_path / "capture/a/light.fit", b"first")
     second = file_at(tmp_path / "capture/b/light2.fit", b"second")
-    job = service.imports.import_assets(ImportSubmission(
-        sources=[str(first), str(second)], attributes={"role": "raw"},
+    job = submit_subframes(service,
+        sources=[str(first), str(second)], catalog=subframes(),
         idempotency_key="group",
-    ))
+    )
     assert receipt(service, job)["receipt"]["copied"] == 2
     ids = [row["id"] for row in service.assets.list()["assets"]]
     before = [service.assets.resolve_asset(asset_id) for asset_id in ids]
@@ -669,7 +694,7 @@ def test_copied_subframes_are_grouped_and_visible(service, tmp_path):
     file_at(source / "b.fit")
     payload = {
         "sources": [str(source)], "settings_revision": service.snapshot("test")["settings_revision"],
-        "catalog": {"kind": "subframe_collection", "name": "Capture"},
+        "catalog": subframes("Capture"),
     }
     checked = service.imports.preview(ImportPreview(**payload))
     operation = service.imports.import_assets(ImportSubmission(
@@ -698,9 +723,9 @@ def test_group_retry_after_publication_preserves_original_indices_and_sibling(se
 
     event.listen(service.db.sessions.class_, "after_flush", rollback_second)
     try:
-        operation = service.imports.import_assets(ImportSubmission(
-            sources=[str(a), str(b)], attributes={"role": "raw"}, idempotency_key="restart-group",
-        ))
+        operation = submit_subframes(service,
+            sources=[str(a), str(b)], catalog=subframes(), idempotency_key="restart-group",
+        )
         assert receipt(service, operation)["phase"] == "publishing"
     finally:
         event.remove(service.db.sessions.class_, "after_flush", rollback_second)
@@ -721,7 +746,7 @@ def test_named_group_key_protects_unowned_files(service, tmp_path):
 
     capture = tmp_path / "capture"
     picked = file_at(capture / "full-capture-name.fit")
-    job = start_import(service, capture, attributes={"role": "raw"})
+    job = submit_subframes(service, sources=[str(capture)], catalog=subframes(), idempotency_key="named-group")
     assert receipt(service, job)["receipt"]["copied"] == 1
     asset, = service.assets.list()["assets"]
     assert asset["name"] == picked.name

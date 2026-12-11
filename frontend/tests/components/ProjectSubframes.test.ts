@@ -3,10 +3,14 @@ import { expect, test } from 'vitest';
 import ProjectSubframes from '../../src/features/assets/ProjectSubframes.vue';
 import { createFrontendI18n } from '../../src/i18n';
 import { app } from '../host';
+import { startWorkflowCache, workflowCache } from '../../src/host/workflowCache';
 
 const frame = (id: string) => ({ id, file_name: `${id}.fit`, file_path: `C:/frames/${id}.fit`, size_bytes: 4 });
 
 test('a library change discards pending subframe pages and reloads the list', async () => {
+  startWorkflowCache(app);
+  const cache = workflowCache(app)!;
+  cache.setStorageReady(true);
   let first = { items: [frame('one')], total: 1, next: 'cursor-1' };
   let releaseStale: (() => void) | undefined;
   app.api.fetchApi.mockImplementation(async (path: string) => {
@@ -30,5 +34,6 @@ test('a library change discards pending subframe pages and reloads the list', as
     expect(wrapper.emitted('count')?.at(-1)).toEqual([1]);
   } finally {
     wrapper.unmount();
+    cache.setStorageReady(false);
   }
 });

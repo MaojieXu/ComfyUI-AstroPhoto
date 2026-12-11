@@ -56,7 +56,7 @@ def test_batch_calibration_previews_confirms_and_reports_partial_failure(monkeyp
             self.calls.append(body['preview'])
             comparison = {'id': OTHER_CATALOG_ID, 'name': 'Dark', 'fields': {'gain': {
                 'status': 'difference' if self.changed else 'match', 'actual': 1, 'expected': 1}},
-                'previous_master_name': 'Old', 'warnings': ['bias_calibration_unknown']}
+                'previous_master_name': 'Old', 'warnings': []}
             return {'items': [{'collection_id': CATALOG_ID, 'collection_name': body['collection_names'][0], 'comparison': comparison,
                                'confirmation_token': 'token' if body['preview'] else None},
                               {'collection_id': None, 'collection_name': body['collection_names'][1], 'error': 'INVALID_CALIBRATION_MASTER'}]}
@@ -160,18 +160,18 @@ def test_import_calibration_candidates_forward_draft_without_writes(monkeypatch)
             assert route == 'calibration-candidates'
             assert body == {'frame_type': 'light', 'gain': 12}
             assert expected_instance == 'instance'
-            return {'items': [{'status': 'unknown', 'warnings': ['bias_calibration_unknown'],
+            return {'items': [{'status': 'unknown', 'master_type': 'bias', 'warnings': ['check_bias_exposure'],
                                'comparison': {'gain': {'status': 'unknown', 'actual': 12, 'expected': None}}}],
                     'total': 1, 'next_cursor': None}
     async def target(_api):
         return ['url', 'instance']
     monkeypatch.setattr('astrophoto_mcp.api.status.target_binding', target)
-    monkeypatch.setattr(library_calibration, 'public', lambda _item: {'name': 'Dark'})
+    monkeypatch.setattr(library_calibration, 'public', lambda _item: {'name': 'Bias'})
     server = Server()
     register_library(server, Backend())
     async def exercise():
         result = await server.tools['library_find_import_calibration'](
             frame_type='light', capture=CaptureParameters(gain=12), ctx=object())
-        assert result['items'][0]['warnings'] == ['bias_calibration_unknown']
+        assert result['items'][0]['warnings'] == ['check_bias_exposure']
         assert result['items'][0]['comparison']['gain']['status'] == 'unknown'
     asyncio.run(exercise())

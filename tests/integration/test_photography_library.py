@@ -493,12 +493,13 @@ def test_changing_collection_type_detaches_incompatible_calibration(tmp_path):
     dark.write_bytes(b'dark')
     async def exercise():
         async with library_client(tmp_path) as (client, _):
+            camera_id, train_id = await capture_equipment(client)
             await import_items(client, sources=[str(dark)], catalog={
-                'kind': 'calibration_master', 'master_type': 'dark', 'name': 'Dark',
+                'kind': 'calibration_master', 'master_type': 'dark', "camera_id": camera_id, 'name': 'Dark',
             })
             master, = (await request(client, 'GET', '/catalog/calibration_master', 200))['items']
             receipt = await import_items(client, sources=[str(frame.parent)], catalog={
-                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light',
+                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light', "equipment_train_id": train_id,
                 'master_ids': [master['id']],
             })
             path = '/catalog/subframe_collection/' + receipt['collection_id']
@@ -521,12 +522,13 @@ def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_pat
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, train_id = await capture_equipment(client)
             await import_items(client, sources=[str(dark)], catalog={
-                "kind": "calibration_master", "master_type": "dark", "name": "Dark",
+                "kind": "calibration_master", "master_type": "dark", "camera_id": camera_id, "name": "Dark",
             })
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
             receipt = await import_items(client, sources=[str(frame.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "master_ids": [master["id"]],
+                "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "equipment_train_id": train_id, "master_ids": [master["id"]],
             })
             group_id = receipt["collection_id"]
             detail = await request(client, "GET", "/catalog/subframe_collection/" + group_id, 200)
@@ -566,8 +568,9 @@ def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source)], catalog={
-                "kind": "calibration_master", "master_type": "dark", "name": "Legacy dark",
+                "kind": "calibration_master", "master_type": "dark", "camera_id": camera_id, "name": "Legacy dark",
             })
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
             master_id = master["id"]
@@ -611,8 +614,9 @@ def test_catalog_unregistration_uses_displayed_master_revision(tmp_path):
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source)], catalog={
-                "kind": "calibration_master", "master_type": "dark", "name": "Dark",
+                "kind": "calibration_master", "master_type": "dark", "camera_id": camera_id, "name": "Dark",
             })
             listed, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             path = "/catalog/image_result/" + listed["id"]
@@ -659,10 +663,7 @@ def test_direct_calibration_camera_unlinked_on_equipment_deletion(tmp_path):
     asyncio.run(exercise())
 
 
-def test_mcp_master_explicit_unknown_camera_does_not_inherit_train_camera(tmp_path):
-    from fastmcp import Client
-    from astrophoto_mcp.server import create_server
-
+def test_master_explicit_unknown_camera_is_rejected_before_import(tmp_path):
     source = tmp_path / "master.fit"
     source.write_bytes(b"original")
 
@@ -679,27 +680,25 @@ def test_mcp_master_explicit_unknown_camera_does_not_inherit_train_camera(tmp_pa
                 "name": "Unknown camera", "equipment_train_id": train["id"], "camera_id": None},
             })
             assert invalid["error"]["code"] == "INVALID_LIBRARY_REFERENCE"
-            await import_items(client, sources=[str(source)], catalog={
-                "kind": "calibration_master", "master_type": "dark", "name": "Unknown camera", "camera_id": None,
+            missing = await request(client, "POST", "/assets/import/preview", 422, {
+                "sources": [str(source)], "settings_revision": settings["settings_revision"],
+                "catalog": {"kind": "calibration_master", "master_type": "dark",
+                            "name": "Unknown camera", "camera_id": None},
             })
-            row, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
-            assert row["camera_snapshot"] is None and row["equipment_snapshot"] is None
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}")) as agent:
-                result = (await agent.call_tool("library_get", {"name": "Unknown camera"})).data
-                assert "camera" not in result
-                assert "equipment_group" not in result
+            assert missing["error"]["details"] == {"field": "camera_id", "reason": "required"}
+            assert (await request(client, "GET", "/catalog/calibration_master", 200))["items"] == []
     asyncio.run(exercise())
 
 
 def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
     async def exercise():
         fixtures = {}
-        for name in ("Lights", "Flats"):
+        for name in ("Lights",):
             folder = tmp_path / name
             folder.mkdir()
             (folder / "frame.fit").write_bytes(name.encode())
             fixtures[name] = str(folder)
-        for name in ("Match", "Difference", "Ordinary", "Inherited"):
+        for name in ("Match", "Difference", "Ordinary"):
             file = tmp_path / (name + ".fit")
             file.write_bytes(name.encode())
             fixtures[name] = str(file)
@@ -722,10 +721,9 @@ def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
                 return await import_items(client, sources=[fixtures[name]], catalog={"name": name, "kind": kind, **fields})
 
             lights = await import_record("Lights", "subframe_collection", frame_type="light", **optics)
-            flats = await import_record("Flats", "subframe_collection", frame_type="flat", **optics)
             await import_record("Match", "calibration_master", master_type="flat", **optics)
             await import_record("Difference", "calibration_master", master_type="flat", **{**optics, "filter_id": other_filter})
-            await import_record("Ordinary", "image_result", asset_type="master_frame", master_type="unknown", **optics)
+            await import_record("Ordinary", "image_result", asset_type="master_frame", master_type="light", **optics)
 
             async def comparisons():
                 path = "/catalog/calibration_master?collection=" + lights["collection_id"]
@@ -753,20 +751,17 @@ def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
                 assert response.status == 204
             assert await comparisons() == expected
 
-            await import_record("Inherited", "calibration_master", master_type="flat", source_collection_id=flats["collection_id"])
             ordinary, = (await request(client, "GET", "/catalog/image_result?exact_name=Ordinary", 200))["items"]
             converted = await request(client, "PATCH", "/catalog/image_result/" + ordinary["id"], 200, {"master_type": "flat"})
             assert converted["camera_id"] is None and converted["camera_snapshot"]["id"] == camera_id
 
             entry, = job["entries"]
             response = await client.put(BASE + endpoint + f"/{job['id']}/files/{entry['id']}", data=b"queued", headers=BROWSER)
-            assert response.status == 200, await response.text()
+            assert response.status == 422
+            assert (await response.json())["error"]["stage"] == "publish_import_ownership"
             rows = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
-            for name in ("Inherited", "Queued"):
-                row = next(row for row in rows if row["name"] == name)
-                assert row["camera_id"] is None and row["camera_snapshot"]["id"] == camera_id
-                assert row["filter_id"] is None and row["filter_state"] == "unknown"
-                assert row["filter_snapshot"]["id"] == filter_id
+            assert all(row["name"] != "Queued" for row in rows)
+            assert await comparisons() == {**expected, "Ordinary": ("match", "match")}
 
     asyncio.run(exercise())
 
@@ -1027,6 +1022,17 @@ async def import_items(client, **source):
     return await wait_import(client, operation["operation_id"])
 
 
+async def capture_equipment(client):
+    """Create one camera and its group for tests exercising a complete import."""
+    camera = await request(client, "POST", "/equipment", 201, {
+        "name": "Capture test camera", "equipment_type": "camera", "product_name": "Fixture",
+    })
+    group = await request(client, "POST", "/optical-trains", 201, {
+        "name": "Capture test group", "camera_id": camera["id"],
+    })
+    return camera["id"], group["id"]
+
+
 async def wait_import(client, operation_id):
     for _ in range(150):
         status = await request(client, "GET", f"/assets/imports/{operation_id}", 200)
@@ -1230,12 +1236,13 @@ def test_path_and_browser_upload_share_binding_and_capture_defaults(tmp_path):
             filter_row = await request(client, "POST", "/equipment", 201, {
                 "equipment_type": "filter", "name": "Hα", "product_name": "Ha",
             })
+            camera_id, _ = await capture_equipment(client)
             train = await request(client, "POST", "/optical-trains", 201, {
-                "name": "My train", "filter_ids": [filter_row["id"]],
+                "name": "My train", "camera_id": camera_id, "filter_ids": [filter_row["id"]],
             })
             start = await request(client, "POST", "/library/catalog-import", 202, {
                 "sources": [str(path)],
-                "catalog": {"kind": "subframe_collection", "name": "Host path",
+                "catalog": {"kind": "subframe_collection", "name": "Host path", "frame_type": "light",
                             "equipment_group": "my TRAIN", "filter_name": "hΑ"},
             }, AGENT)
             operation_id = start["operation_id"]
@@ -1250,7 +1257,7 @@ def test_path_and_browser_upload_share_binding_and_capture_defaults(tmp_path):
             endpoint = "/library/direct-imports"
             manifest = {
                 "files": [{"name": "frame.fit", "size_bytes": 4}], "settings_revision": settings["settings_revision"],
-                "catalog": {"kind": "subframe_collection", "name": "Browser upload", "equipment_train_id": train["id"],
+                "catalog": {"kind": "subframe_collection", "name": "Browser upload", "frame_type": "light", "equipment_train_id": train["id"],
                             "filter_id": filter_row["id"], "filter_state": "selected"},
             }
             preview = await request(client, "POST", endpoint + "/preview", 200, manifest)
@@ -1282,9 +1289,10 @@ def test_path_import_project_failure_preserves_source_and_managed_files(tmp_path
         first.write_bytes(b"same")
         second.write_bytes(b"same")
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             start = await request(client, "POST", "/library/catalog-import", 202, {
                 "sources": [str(first), str(second)],
-                "catalog": {"kind": "subframe_collection", "name": "Frames"},
+                "catalog": {"kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Frames"},
                 "project": {"project_id": str(uuid4())},
             }, AGENT)
             receipt = await wait_import(client, start["operation_id"])
@@ -1346,19 +1354,22 @@ def test_typed_catalog_import_calibration_and_project_tree(tmp_path):
                 (source / name).write_bytes(b"frame")
             master_file = tmp_path / "dark.fit"
             master_file.write_bytes(b"master")
+            camera_id, train_id = await capture_equipment(client)
             await import_items(client, sources=[str(master_file)], catalog={
                 "kind": "calibration_master", "name": "Dark A", "master_type": "dark", "temperature_c": -10.1,
+                "camera_id": camera_id,
             })
             masters = await request(client, "GET", "/catalog/calibration_master", 200)
             master, = masters["items"]
             settings = await request(client, "GET", "/storage", 200)
             payload = {"sources": [str(source)], "settings_revision": settings["settings_revision"],
                        "catalog": {"kind": "subframe_collection", "name": "M31", "frame_type": "light",
+                                   "equipment_train_id": train_id,
                                    "temperature_c": 20, "master_ids": [master["id"]]}}
             checked = await request(client, "POST", "/assets/import/preview", 200, payload)
             comparison = checked["calibration"][0]["fields"]
             assert comparison["temperature_c"]["status"] == "difference"
-            assert comparison["camera_id"]["status"] == "unknown"
+            assert comparison["camera_id"]["status"] == "match"
             operation = await request(client, "POST", "/assets/import", 202, {
                 **payload, "preview_id": checked["preview_id"], "idempotency_key": str(uuid4()),
             })
@@ -1401,9 +1412,10 @@ def test_unified_calibration_master_import_binding_and_edit(tmp_path):
         frame.parent.mkdir()
         frame.write_bytes(b'frame')
         async with library_client(tmp_path) as (client, _storage):
+            camera_id, train_id = await capture_equipment(client)
             await import_items(client, sources=[str(source)], catalog={
                 'kind': 'image_result', 'name': 'Dark', 'asset_type': 'master_frame',
-                'master_type': 'dark', 'exposure_seconds': 120,
+                'master_type': 'dark', "camera_id": camera_id, 'exposure_seconds': 120,
             })
             masters = await request(client, 'GET', '/catalog/calibration_master', 200)
             master, = masters['items']
@@ -1425,7 +1437,7 @@ def test_unified_calibration_master_import_binding_and_edit(tmp_path):
             detail = await request(client, 'GET', asset_path, 200)
             assert detail['catalog_resource'] == 'calibration_master'
             receipt = await import_items(client, sources=[str(frame.parent)], catalog={
-                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light',
+                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light', "equipment_train_id": train_id,
                 'master_ids': [master['id']],
             })
             facets = await request(client, 'GET', '/catalog/assets', 200)
@@ -1446,21 +1458,16 @@ def test_unified_calibration_master_import_binding_and_edit(tmp_path):
             assert [item['id'] for item in filtered['items']] == [image['id']]
             group = await request(client, 'GET', '/catalog/subframe_collection/' + receipt['collection_id'], 200)
             assert group['master_ids'] == [master['id']]
-            updated = await request(client, 'PATCH', '/catalog/image_result/' + image['id'], 200, {
+            invalid = await request(client, 'PATCH', '/catalog/image_result/' + image['id'], 422, {
                 'revision': image['revision'], 'master_type': 'light',
             })
-            assert updated['master_type'] == 'light'
-            assert (await request(client, 'GET', '/catalog/subframe_collection/' + receipt['collection_id'], 200))['master_ids'] == []
-            assert not (await request(client, 'GET', '/catalog/calibration_master', 200))['items']
-            assert (await request(client, 'GET', asset_path, 200))['catalog_resource'] == 'image_result'
-            assert source.read_bytes() == b'master'
-            await request(client, 'PATCH', '/catalog/image_result/' + image['id'], 200, {
-                'revision': updated['revision'], 'master_type': 'dark',
-            })
+            assert invalid['error']['reason_code'] == 'state_conflict'
+            assert (await request(client, 'GET', '/catalog/subframe_collection/' + receipt['collection_id'], 200))['master_ids'] == [master['id']]
             registered, = (await request(client, 'GET', '/catalog/calibration_master', 200))['items']
             master_path = "/catalog/calibration_master/" + image["id"]
             impact = await request(client, "GET", master_path + "/deletion-impact", 200)
             await request(client, "DELETE", master_path, 200, {"revision": registered['revision'], "impact_revision": impact["impact_revision"]})
+            assert (await request(client, 'GET', '/catalog/subframe_collection/' + receipt['collection_id'], 200))['master_ids'] == []
             assert not (await request(client, 'GET', '/catalog/image_result', 200))['items']
             assert source.read_bytes() == b'master'
     asyncio.run(exercise())
@@ -1483,9 +1490,10 @@ def test_fixture_import_plans_calibration_master_with_canonical_field(tmp_path, 
 
     async def exercise():
         async with library_client(tmp_path) as (client, _storage):
+            camera_id, _ = await capture_equipment(client)
             settings = await request(client, "GET", "/storage", 200)
             payload = {"sources": [task["source"]], "settings_revision": settings["settings_revision"],
-                       "catalog": task["catalog"]}
+                       "catalog": {**task["catalog"], "camera_id": camera_id}}
             preview = await request(client, "POST", "/assets/import/preview", 200, payload)
             assert preview["preview_id"] and not preview["failed"]
             retired = {key: value for key, value in task["catalog"].items() if key != "master_type"}
@@ -1505,11 +1513,13 @@ def test_catalog_names_unique_across_types_and_released_on_removal(tmp_path):
         for path in (group_file, video_file, master_file):
             path.write_bytes(b'test')
         async with library_client(tmp_path) as (client, _storage):
+            camera_id, train_id = await capture_equipment(client)
             group = await import_items(client, sources=[str(group_file.parent)], catalog={
-                'kind': 'subframe_collection', 'name': 'Étoile', 'frame_type': 'light',
+                'kind': 'subframe_collection', 'name': 'Étoile', 'frame_type': 'light', 'equipment_train_id': train_id,
             })
             settings = await request(client, 'GET', '/storage', 200)
-            for kind, extra in [('video', {}), ('image_result', {'asset_type': 'master_frame'}),
+            for kind, extra in [('video', {}), ('image_result', {'asset_type': 'master_frame',
+                                'master_type': 'light', 'equipment_train_id': train_id}),
                                 ('image_result', {'asset_type': 'image_result'})]:
                 result = await request(client, 'POST', '/assets/import/preview', 409, {
                     'settings_revision': settings['settings_revision'], 'sources': [str(video_file)],
@@ -1518,6 +1528,7 @@ def test_catalog_names_unique_across_types_and_released_on_removal(tmp_path):
                 assert result['error']['code'] == 'ASSET_NAME_CONFLICT'
             await import_items(client, sources=[str(master_file)], catalog={
                 'kind': 'image_result', 'name': 'Dark', 'asset_type': 'master_frame', 'master_type': 'dark',
+                'camera_id': camera_id,
             })
             master, = (await request(client, 'GET', '/catalog/image_result', 200))['items']
             result = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 409, {
@@ -1559,104 +1570,42 @@ def test_concurrent_catalog_name_reservations_are_atomic(tmp_path):
     asyncio.run(exercise())
 
 
-def test_ordinary_master_capture_source_and_type_changes(tmp_path):
-    async def exercise():
-        frame = tmp_path / 'lights' / 'light.fit'
-        master_file = tmp_path / 'master.fit'
-        frame.parent.mkdir()
-        frame.write_bytes(b'frame')
-        master_file.write_bytes(b'master')
-        async with library_client(tmp_path) as (client, _storage):
-            receipt = await import_items(client, sources=[str(frame.parent)], catalog={
-                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light',
-                'gain': 100, 'binning': '1',
-            })
-            group_id = receipt['collection_id']
-            await import_items(client, sources=[str(master_file)], catalog={
-                'kind': 'image_result', 'asset_type': 'master_frame', 'master_type': 'light',
-                'name': 'Light Master', 'source_collection_id': group_id, 'offset': 0,
-            })
-            master, = (await request(client, 'GET', '/catalog/image_result', 200))['items']
-            assert master['gain'] == 100 and master['offset'] == 0 and master['source_collection_id'] == group_id
-            assert master['source_collection_name'] == 'Lights'
-            for invalid_source in ('', False, 0, [], {}):
-                rejected = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 422,
-                                         {'revision': master['revision'], 'source_collection_id': invalid_source})
-                assert rejected['error']['code'] == 'INVALID_REQUEST'
-            rejected = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 422,
-                                     {'revision': master['revision'], 'source_collection_id': '', 'master_type': 'flat'})
-            assert rejected['error']['code'] == 'INVALID_REQUEST'
-            unchanged = await request(client, 'GET', '/catalog/image_result/' + master['id'], 200)
-            assert unchanged['source_collection_id'] == group_id and unchanged['revision'] == master['revision']
-            group_path = '/catalog/subframe_collection/' + group_id
-            impact = await request(client, 'GET', group_path + '/deletion-impact', 200)
-            assert impact['sources']
-            await request(client, 'DELETE', group_path, 200, {
-                'revision': 1, 'impact_revision': impact['impact_revision'],
-            })
-            assert (await request(client, 'GET', '/catalog/image_result/' + master['id'], 200))['source_collection_id'] is None
-            master = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 200, {
-                'revision': master['revision'], 'source_collection_id': None, 'iso': 800,
-            })
-            assert master['iso'] == 800 and master['gain'] == 100 and master['offset'] == 0
-            master = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 200, {
-                'revision': master['revision'], 'master_type': 'dark',
-            })
-            assert master['gain'] == 100 and master['offset'] == 0 and master['iso'] == 800
-            master = await request(client, 'PATCH', '/catalog/image_result/' + master['id'], 200, {
-                'revision': master['revision'], 'master_type': 'unknown',
-            })
-            assert master['gain'] == 100 and master['offset'] == 0 and master['iso'] == 800
-    asyncio.run(exercise())
-
-
-def test_collection_type_change_rejects_missing_linked_image_attributes(tmp_path):
-    from astrophoto.database.library_models import AssetAttributes
-
-    frame = tmp_path / 'lights' / 'light.fit'
-    master_file = tmp_path / 'master.fit'
-    frame.parent.mkdir()
-    frame.write_bytes(b'frame')
-    master_file.write_bytes(b'master')
+def test_ordinary_master_uses_explicit_capture_and_keeps_values_on_edit(tmp_path):
+    source = tmp_path / "master.fit"
+    source.write_bytes(b"master")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
-            receipt = await import_items(client, sources=[str(frame.parent)], catalog={
-                'kind': 'subframe_collection', 'name': 'Lights', 'frame_type': 'light',
+        async with library_client(tmp_path) as (client, _):
+            _, train_id = await capture_equipment(client)
+            await import_items(client, sources=[str(source)], catalog={
+                "kind": "image_result", "asset_type": "master_frame", "master_type": "light",
+                "name": "Light Master", "equipment_train_id": train_id, "gain": 100, "offset": 0,
             })
-            await import_items(client, sources=[str(master_file)], catalog={
-                'kind': 'image_result', 'asset_type': 'master_frame', 'master_type': 'light',
-                'name': 'Light Master', 'source_collection_id': receipt['collection_id'],
-            })
-            master, = (await request(client, 'GET', '/catalog/image_result', 200))['items']
-            with storage.db.session(transaction='write') as session:
-                session.delete(session.get(AssetAttributes, master['id']))
-            group_path = '/catalog/subframe_collection/' + receipt['collection_id']
-            failure = await request(client, 'PATCH', group_path, 409, {'revision': 1, 'frame_type': 'dark'})
-            assert failure['error']['code'] == 'RECOVERY_REQUIRED'
-            assert (await request(client, 'GET', group_path, 200))['frame_type'] == 'light'
+            master, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
+            assert master["gain"] == 100 and master["offset"] == 0
+            assert master["equipment_train_id"] == train_id
+            path = "/catalog/image_result/" + master["id"]
+            edited = await request(client, "PATCH", path, 200, {"revision": master["revision"], "iso": 800})
+            assert edited["iso"] == 800 and edited["gain"] == 100 and edited["offset"] == 0
+            assert edited["equipment_train_id"] == train_id
+            assert source.read_bytes() == b"master"
 
     asyncio.run(exercise())
-
 
 def test_calibration_master_can_change_purpose(tmp_path):
     async def exercise():
         source = tmp_path / 'dark.fit'
         source.write_bytes(b'master')
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source)], catalog={
-                'kind': 'calibration_master', 'name': 'Old Dark', 'master_type': 'dark',
+                'kind': 'calibration_master', 'name': 'Old Dark', 'master_type': 'dark', 'camera_id': camera_id,
             })
             master, = (await request(client, 'GET', '/catalog/calibration_master', 200))['items']
-            for invalid_source in ('', False, 0, [], {}):
-                rejected = await request(client, 'PATCH', '/catalog/calibration_master/' + master['id'], 422,
-                                         {'revision': master['revision'], 'source_collection_id': invalid_source})
-                assert rejected['error']['code'] == 'INVALID_REQUEST'
             edited = await request(client, 'PATCH', '/catalog/calibration_master/' + master['id'], 200, {
-                'revision': master['revision'], 'master_type': 'light',
+                'revision': master['revision'], 'master_type': 'dark_flat',
             })
-            assert edited['master_type'] == 'light'
-            assert not (await request(client, 'GET', '/catalog/calibration_master', 200))['items']
+            assert edited['master_type'] == 'dark_flat'
     asyncio.run(exercise())
 
 
@@ -1669,17 +1618,17 @@ def test_catalog_domain_update_converts_master_without_http_request(tmp_path):
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source)], catalog={
-                "kind": "calibration_master", "name": "Old Dark", "master_type": "dark",
+                "kind": "calibration_master", "name": "Old Dark", "master_type": "dark", "camera_id": camera_id,
             })
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
-            body = {"revision": master["revision"], "master_type": "light"}
+            body = {"revision": master["revision"], "master_type": "dark_flat"}
             with catalog_edit(storage, False) as (session, rename_directories):
                 edited = update_resource(session, "calibration_master", master["id"], body, rename_directories)
-            assert body == {"revision": master["revision"], "master_type": "light"}
-            assert edited["master_type"] == "light"
-            assert not (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
-            assert (await request(client, "GET", "/catalog/image_result/" + master["id"], 200))["master_type"] == "light"
+            assert body == {"revision": master["revision"], "master_type": "dark_flat"}
+            assert edited["master_type"] == "dark_flat"
+            assert (await request(client, "GET", "/catalog/image_result/" + master["id"], 200))["master_type"] == "dark_flat"
 
     asyncio.run(exercise())
 
@@ -1695,8 +1644,9 @@ def test_copied_subframe_group_stores_one_folder_and_frame_names(tmp_path):
         for path in (first / 'keep.fit', first / 'removed.fit', second / 'also.fit'):
             path.write_bytes(b'frame')
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(first)],
-                                         catalog={'kind': 'subframe_collection', 'name': 'Reference'})
+                                         catalog={'kind': 'subframe_collection', 'frame_type': 'dark', 'camera_id': camera_id, 'name': 'Reference'})
             group = await request(client, 'GET', '/catalog/subframe_collection/' + receipt['collection_id'], 200)
             assert {item['file_name'] for item in group['subframes']} == {'keep.fit', 'removed.fit'}
             (first / 'extra.fit').write_bytes(b'extra')
@@ -1710,58 +1660,34 @@ def test_copied_subframe_group_stores_one_folder_and_frame_names(tmp_path):
 
 def test_copied_image_result_categories_are_separate(tmp_path):
     async def exercise():
-        master = tmp_path / 'stack.fit'
-        result = tmp_path / 'processed.fit'
-        master.write_bytes(b'master')
-        result.write_bytes(b'result')
+        master = tmp_path / "stack.fit"
+        result = tmp_path / "processed.fit"
+        master.write_bytes(b"master")
+        result.write_bytes(b"result")
         async with library_client(tmp_path) as (client, storage):
-            for source, category in ((master, 'master_frame'), (result, 'image_result')):
+            _, train_id = await capture_equipment(client)
+            for source, fields in ((master, {"asset_type": "master_frame", "master_type": "light",
+                                             "equipment_train_id": train_id}),
+                                   (result, {"asset_type": "image_result"})):
                 await import_items(client, sources=[str(source)], catalog={
-                    'kind': 'image_result', 'name': source.stem, 'asset_type': category,
+                    "kind": "image_result", "name": source.stem, **fields,
                 })
-            masters = await request(client, 'GET', '/library/assets?role=master_frame', 200)
-            results = await request(client, 'GET', '/library/assets?role=processed', 200)
-            assert [row['name'] for row in masters['items']] == ['stack']
-            assert [row['name'] for row in results['items']] == ['processed']
-            for row in (masters['items'][0], results['items'][0]):
-                if row['name'] == 'processed':
-                    before = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
-                    await request(client, 'PATCH', f"/library/assets/{row['id']}", 200,
-                                  {'attributes': {'role': 'master_frame'}})
-                detail = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
-                assert detail['master_type'] == 'unknown'
-                if row['name'] == 'processed':
-                    assert detail['revision'] == before['revision'] + 1
-                    stale = await request(client, 'PATCH', f"/catalog/image_result/{row['id']}", 409,
-                                          {'revision': before['revision'], 'name': 'Stale edit'})
-                    assert stale['error']['code'] == 'REVISION_CONFLICT'
-                with storage.db.session() as session:
-                    from astrophoto.database.library_models import AssetAttributes
-                    assert session.get(AssetAttributes, row['id']).attributes['master_type'] == 'unknown'
-                if row['name'] == 'processed':
-                    await request(client, 'PATCH', f"/library/assets/{row['id']}", 200,
-                                  {'attributes': {'role': 'master_frame'}})
-                    unchanged = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
-                    assert unchanged['revision'] == detail['revision']
-                    await request(client, 'PATCH', f"/library/assets/{row['id']}", 200,
-                                  {'attributes': {'role': 'processed'}})
-                    reversed_role = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
-                    assert reversed_role['asset_type'] == 'image_result'
-                    assert reversed_role['revision'] == detail['revision'] + 1
-                    stale = await request(client, 'PATCH', f"/catalog/image_result/{row['id']}", 409,
-                                          {'revision': detail['revision'], 'name': 'Stale edit'})
-                    assert stale['error']['code'] == 'REVISION_CONFLICT'
-                    invalid = await request(client, 'PATCH', f"/library/assets/{row['id']}", 422,
-                                            {'attributes': {'role': 'master_frame', 'camera_id': str(uuid4())}})
-                    assert invalid['error']['code'] == 'INVALID_LIBRARY_REFERENCE'
-                    after_failure = await request(client, 'GET', f"/catalog/image_result/{row['id']}", 200)
-                    assert (after_failure['asset_type'], after_failure['revision']) == ('image_result', reversed_role['revision'])
+            for role, name, category, content in (
+                ("master_frame", "stack", "masters", b"master"),
+                ("processed", "processed", "images", b"result"),
+            ):
+                row, = (await request(client, "GET", "/library/assets?role=" + role, 200))["items"]
+                assert row["name"] == name
+                managed = storage.assets.resolve_asset(row["id"])
+                assert managed.parent.parent.name == category
+                assert managed.read_bytes() == content
+
     asyncio.run(exercise())
 
-
-def test_image_result_optical_binding_import_update_and_clear(tmp_path):
+def test_light_master_keeps_its_group_and_historical_filter(tmp_path):
     async def exercise():
         async with library_client(tmp_path) as (client, _storage):
+            camera_id, _ = await capture_equipment(client)
             chosen = await request(client, 'POST', '/equipment', 201, {
                 'equipment_type': 'filter', 'name': 'L', 'product_name': 'L',
             })
@@ -1769,11 +1695,11 @@ def test_image_result_optical_binding_import_update_and_clear(tmp_path):
                 'equipment_type': 'filter', 'name': 'R', 'product_name': 'R',
             })
             train = await request(client, 'POST', '/optical-trains', 201, {
-                'name': 'Imaging train', 'filter_ids': [chosen['id']],
+                'name': 'Imaging train', 'camera_id': camera_id, 'filter_ids': [chosen['id']],
             })
             source = tmp_path / 'image.fit'
             source.write_bytes(b'image')
-            config = {'kind': 'image_result', 'name': 'Image', 'asset_type': 'master_frame',
+            config = {'kind': 'image_result', 'name': 'Image', 'asset_type': 'master_frame', 'master_type': 'light',
                       'equipment_train_id': train['id'], 'filter_state': 'selected', 'filter_id': chosen['id']}
             settings = await request(client, 'GET', '/storage', 200)
             await request(client, 'POST', '/assets/import/preview', 422, {
@@ -1783,24 +1709,18 @@ def test_image_result_optical_binding_import_update_and_clear(tmp_path):
             await import_items(client, sources=[str(source)], catalog=config)
             saved, = (await request(client, 'GET', '/catalog/image_result', 200))['items']
             assert saved['equipment_train_id'] == train['id'] and saved['filter_snapshot']['name'] == 'L'
-            await request(client, 'PATCH', '/equipment/' + chosen['id'], 200, {
-                'name': 'Changed',
+            equipment_path = "/equipment/" + chosen["id"]
+            impact = await request(client, "GET", equipment_path + "/deletion-impact", 200)
+            response = await client.delete(BASE + equipment_path, headers=BROWSER, json={"token": impact["token"]})
+            assert response.status == 204
+            path = "/catalog/image_result/" + saved["id"]
+            after = await request(client, "GET", path, 200)
+            assert after["filter_snapshot"]["name"] == "L"
+            rejected = await request(client, "PATCH", path, 422, {
+                "revision": after["revision"], "equipment_train_id": None,
             })
-            path = '/catalog/image_result/' + saved['id']
-            unchanged = await request(client, 'GET', path, 200)
-            assert unchanged['filter_snapshot']['name'] == 'L'
-            cleared = await request(client, 'PATCH', path, 200, {
-                'revision': unchanged['revision'], 'equipment_train_id': None,
-            })
-            assert cleared['equipment_train_id'] is None and cleared['equipment_snapshot'] is None
-            assert cleared['filter_state'] == 'unknown' and cleared['filter_snapshot'] is None
-            rebound = await request(client, 'PATCH', path, 200, {
-                'revision': cleared['revision'], 'equipment_train_id': train['id'],
-                'filter_state': 'selected', 'filter_id': chosen['id'],
-            })
-            assert rebound['filter_snapshot']['name'] == 'Changed'
-            stale = await request(client, 'PATCH', path, 409, {'revision': cleared['revision'], 'equipment_train_id': None})
-            assert stale['error']['code'] == 'REVISION_CONFLICT'
+            assert rejected["error"]["reason_code"] == "state_conflict"
+            assert (await request(client, "GET", path, 200))["equipment_train_id"] == train["id"]
     asyncio.run(exercise())
 
 
@@ -1812,8 +1732,9 @@ def test_remove_subframes_preserves_files_and_empty_collection(tmp_path):
         for file in files:
             file.write_bytes(b'original')
         async with library_client(tmp_path) as (client, _storage):
+            _, train_id = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source)], catalog={
-                'kind': 'subframe_collection', 'name': 'Frames', 'frame_type': 'light',
+                'kind': 'subframe_collection', 'name': 'Frames', 'frame_type': 'light', 'equipment_train_id': train_id,
             })
             group_path = '/catalog/subframe_collection/' + receipt['collection_id']
             group = await request(client, 'GET', group_path, 200)
@@ -1840,8 +1761,9 @@ def test_edit_and_remove_collection_preserves_files_and_project_protection(tmp_p
         for file in files:
             file.write_bytes(b'original')
         async with library_client(tmp_path, session_log=True) as (client, _storage):
+            _, train_id = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source)], catalog={
-                'kind': 'subframe_collection', 'name': 'Frames', 'frame_type': 'light',
+                'kind': 'subframe_collection', 'name': 'Frames', 'frame_type': 'light', 'equipment_train_id': train_id,
             })
             path = '/catalog/subframe_collection/' + receipt['collection_id']
             group = await request(client, 'GET', path, 200)
@@ -1936,8 +1858,9 @@ def test_collection_deletion_log_reports_committed_and_unconfirmed_outcomes(tmp_
         for name in ("one.fit", "two.fit"):
             (sources / name).write_bytes(b"original")
         async with library_client(tmp_path, session_log=True) as (client, _storage):
+            _, train_id = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(sources)], catalog={
-                "kind": "subframe_collection", "name": "Delete test", "frame_type": "light",
+                "kind": "subframe_collection", "name": "Delete test", "frame_type": "light", "equipment_train_id": train_id,
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"]
             if mode == "partial":
@@ -1977,11 +1900,12 @@ def test_collection_deletion_log_reports_committed_and_unconfirmed_outcomes(tmp_
 def test_copy_binding_failure_preserves_published_collection(tmp_path):
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, train_id = await capture_equipment(client)
             source = tmp_path / "dark.fit"
             source.write_bytes(b"dark")
             for label in ("Dark A", "Dark B"):
                 await import_items(client, sources=[str(source)], catalog={
-                    "kind": "calibration_master", "name": label, "master_type": "dark",
+                    "kind": "calibration_master", "name": label, "master_type": "dark", "camera_id": camera_id,
                 })
             listing = await request(client, "GET", "/catalog/calibration_master", 200)
             first, second = sorted(listing["items"], key=lambda row: row["name"])
@@ -1990,7 +1914,7 @@ def test_copy_binding_failure_preserves_published_collection(tmp_path):
             endpoint = "/library/direct-imports"
             preview = await request(client, "POST", endpoint + "/preview", 200, {
                 "settings_revision": revision, "files": [{"name": "light.fit", "size_bytes": 5}],
-                "catalog": {"kind": "subframe_collection", "name": "Light", "frame_type": "light",
+                "catalog": {"kind": "subframe_collection", "name": "Light", "frame_type": "light", "equipment_train_id": train_id,
                             "master_ids": [first["id"]]},
             })
             job = await request(client, "POST", endpoint, 201, {
@@ -2036,10 +1960,11 @@ def test_path_import_binding_failure_is_retained_in_task_receipt(tmp_path, monke
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, train_id = await capture_equipment(client)
             dark = tmp_path / "dark.fit"
             dark.write_bytes(b"dark")
             await import_items(client, sources=[str(dark)], catalog={
-                "kind": "calibration_master", "name": "Dark", "master_type": "dark",
+                "kind": "calibration_master", "name": "Dark", "master_type": "dark", "camera_id": camera_id,
             })
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
             light = tmp_path / "lights" / "light.fit"
@@ -2050,7 +1975,7 @@ def test_path_import_binding_failure_is_retained_in_task_receipt(tmp_path, monke
                     "code": "LIBRARY_RECORD_NOT_FOUND", "master_ids": plan["master_ids"], "details": None,
                 })
                 receipt = await import_items(client, sources=[str(light.parent)], catalog={
-                    "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "master_ids": [master["id"]],
+                    "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "equipment_train_id": train_id, "master_ids": [master["id"]],
                 })
             assert receipt["binding_error"]["code"] == "LIBRARY_RECORD_NOT_FOUND"
             operations = await request(client, "GET", "/storage/operations", 200)
@@ -2087,9 +2012,10 @@ def test_video_filter_must_belong_to_train_and_snapshot_is_stable(tmp_path):
                 "catalog": {**config, "filter_id": other["id"]},
             })
             await import_items(client, sources=[str(file)], catalog=config)
-            await request(client, "PATCH", "/equipment/" + chosen["id"], 200, {
-                "name": "L renamed",
-            })
+            path = "/equipment/" + chosen["id"]
+            impact = await request(client, "GET", path + "/deletion-impact", 200)
+            removed = await client.delete(BASE + path, headers=BROWSER, json={"token": impact["token"]})
+            assert removed.status == 204
             videos = await request(client, "GET", "/catalog/video", 200)
             saved, = videos["items"]
             assert saved["filter_snapshot"]["name"] == "L"
@@ -2166,11 +2092,12 @@ def test_direct_group_resumes_after_host_restart_and_preserves_project(tmp_path)
         route = "/library/direct-imports"
         bodies = [b"first exposure", b"second exposure"]
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             project = await request(client, "POST", "/catalog/projects", 201, {"name": "M31"})
             config = await request(client, "PATCH", "/storage/settings", 200,
                                    {"expected_revision": 0, "cache": {"max_size_gb": 19}})
             manifest = {"files": [{"name": f"light-{index}.fit", "size_bytes": len(body)} for index, body in enumerate(bodies)],
-                        "catalog": {"kind": "subframe_collection", "name": "M31"},
+                        "catalog": {"kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "M31"},
                         "settings_revision": config["revision"]}
             preview = await request(client, "POST", route + "/preview", 200, manifest)
             assert not (storage.root / "runtime/library-uploads").exists()
@@ -2287,6 +2214,7 @@ def test_image_result_import_uses_one_asset_type_and_rejects_invalid_roles(tmp_p
     source.write_bytes(b"image")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            _, train_id = await capture_equipment(client)
             settings = await request(client, "GET", "/storage", 200)
             await request(client, "POST", "/assets/import/preview", 422, {
                 "sources": [str(source)], "settings_revision": settings["settings_revision"],
@@ -2294,7 +2222,8 @@ def test_image_result_import_uses_one_asset_type_and_rejects_invalid_roles(tmp_p
             })
             for name, fields, expected in (
                 ("Default", {}, "image_result"),
-                ("Master", {"asset_type": "master_frame"}, "master_frame"),
+                ("Master", {"asset_type": "master_frame", "master_type": "light",
+                            "equipment_train_id": train_id}, "master_frame"),
             ):
                 frame = tmp_path / f"{name}.fit"
                 frame.write_bytes(name.encode())

@@ -87,6 +87,7 @@ def extension(monkeypatch, tmp_path):
 
     folder_paths.get_annotated_filepath = resolve
     folder_paths.get_temp_directory = lambda: str(tmp_path / "temp")
+    folder_paths.get_system_user_directory = lambda name: str(home / "user" / ("__" + name))
     host_nodes.LoadImage = LoadImage
     host_nodes.NODE_CLASS_MAPPINGS = {}
     server = ModuleType("server")

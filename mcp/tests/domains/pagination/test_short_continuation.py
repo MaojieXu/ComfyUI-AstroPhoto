@@ -78,7 +78,7 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
     from astrophoto_mcp.api.library.client import LibraryClient, LibraryAPI
     from astrophoto_mcp.api.projects.client import ProjectAPI
 
-    async def listing(api, kind, query='', archive='active', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None):
+    async def listing(api, kind, query='', sort='name_asc', cursor=None, limit=50, equipment_type=None, expected_instance=None):
         assert expected_instance == 'instance-1'
         row = {'name': 'first' if cursor is None else 'second', 'equipment_type': 'camera', 'product_name': 'camera',
                'summary': {'camera': None, 'primary_optics': None, 'accessories': [], 'filters': [], 'others': []}}

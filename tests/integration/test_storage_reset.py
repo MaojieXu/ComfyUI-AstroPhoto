@@ -1,4 +1,4 @@
-"""HTTP reset backs up the live settings and database and keeps the media workspace."""
+"""HTTP reset backs up the whole data directory and initializes a fresh library."""
 
 import asyncio
 from pathlib import Path
@@ -12,7 +12,7 @@ from astrophoto.api.routes import register_routes
 from astrophoto.core.config import AppConfig
 from astrophoto.host import bootstrap as bootstrap_module
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
-from astrophoto.storage import reset as reset_module
+from astrophoto.storage import lifecycle as lifecycle_module
 from astrophoto.storage.initializer import DATABASE_FILE
 
 BASE = "/astrophoto/v1"
@@ -46,22 +46,22 @@ def keep_media(workspace: Path) -> Path:
     return media
 
 
-@pytest.mark.parametrize('use_default', [True, False])
-def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkeypatch, use_default):
+@pytest.mark.parametrize('backup_exists', [True, False])
+def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkeypatch, backup_exists):
     runtime, app = storage_app(tmp_path, monkeypatch)
     root = runtime.storage.root
     workspace = workspace_of(runtime)
     workspace_id = runtime.storage.initial_workspace_id
     instance_id = runtime.storage.workspaces.instance_id
     media = keep_media(workspace)
-    default = root.parent / 'AstroPhoto Backups'
-    backup_id = '11111111-1111-4111-8111-111111111111'
-    assert not default.exists()
-    payload = {'backup_id': backup_id} if use_default else {'backup_directory': str(tmp_path)}
-
+    previous = root.with_name(root.name + ".backup-1")
+    if backup_exists:
+        previous.mkdir()
+        (previous / "keep.txt").write_text("older backup", encoding="utf-8")
+    expected = root.with_name(root.name + (".backup-2" if backup_exists else ".backup-1"))
     async def exercise():
         async with TestClient(TestServer(app)) as client:
-            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL, json=payload)
+            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL, json={})
             assert accepted.status == 202
             started = await accepted.json()
             assert started["status"] == "resetting"
@@ -71,24 +71,24 @@ def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkey
             await asyncio.to_thread(runtime.lifecycle.wait)
             lifecycle = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()
             assert lifecycle["status"] == "ready"
-            assert lifecycle["storage_instance_id"] == instance_id
+            assert lifecycle["storage_instance_id"] != instance_id
             assert lifecycle["reset"]["step"] == "completed"
             assert lifecycle["reset"]["error"] is None
             backup = Path(lifecycle["reset"]["backup_path"])
-            assert backup.parent == (default if use_default else tmp_path)
-            if use_default:
-                assert backup.name == 'AstroPhoto-backup-' + backup_id
-            assert {"config/settings.json", "database/assets.db"} <= set(lifecycle["reset"]["moved"])
+            assert backup == expected
+            if backup_exists:
+                assert (previous / "keep.txt").read_text(encoding="utf-8") == "older backup"
+            assert (backup / media.relative_to(root)).read_bytes() == b"frame bytes"
             assert (backup / "config/settings.json").is_file()
             assert (backup / DATABASE_FILE).is_file()
             assert not (root / "runtime/reset.json").exists()
-            assert media.read_bytes() == b"frame bytes"
+            assert not media.exists()
 
             snapshot = await (await client.get(BASE + "/storage", headers=LOCAL)).json()
             assert snapshot["status"] == "ready"
             assert snapshot["data_root"]["path"] == str(root)
-            assert snapshot["default_workspace_id"] == workspace_id
-            assert [(row["id"], row["root_path"]) for row in snapshot["workspaces"]] == [(workspace_id, str(workspace))]
+            assert snapshot["default_workspace_id"] != workspace_id
+            assert [(row["id"], row["root_path"]) for row in snapshot["workspaces"]] == [(snapshot["default_workspace_id"], str(workspace))]
 
             public = await (await client.get(BASE + "/status")).json()
             assert "reset" not in public["storage"]
@@ -102,7 +102,7 @@ def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkey
         runtime.lifecycle.close()
 
 
-def test_http_reset_uses_new_workspace_when_original_is_ambiguous(tmp_path, monkeypatch):
+def test_http_reset_with_invalid_settings_recreates_only_the_default_workspace(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -132,15 +132,15 @@ def test_http_reset_uses_new_workspace_when_original_is_ambiguous(tmp_path, monk
             rejected = await client.post(BASE + "/storage/reset", headers=LOCAL,
                                          json={"workspace_path": str(workspace)})
             assert rejected.status == 422
-            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL, json={"backup_directory": str(tmp_path)})
+            accepted = await client.post(BASE + "/storage/reset", headers=LOCAL, json={})
             assert accepted.status == 202
             await asyncio.to_thread(runtime.lifecycle.wait)
             lifecycle = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()
             assert lifecycle["status"] == "ready"
             receipt = lifecycle["reset"]
-            assert receipt["step"] == "completed" and receipt["workspace_created"] is True
-            assert Path(receipt["workspace_path"]).parent == root / "storage-recovery"
-            assert Path(receipt["workspace_path"]) != workspace
+            assert receipt["step"] == "completed"
+            snapshot = await (await client.get(BASE + "/storage", headers=LOCAL)).json()
+            assert [row["root_path"] for row in snapshot["workspaces"]] == [str(workspace)]
             assert (Path(receipt["backup_path"]) / DATABASE_FILE).is_file()
             assert workspace.is_dir() and second.is_dir()
 
@@ -158,7 +158,7 @@ def test_http_reset_refuses_active_work_and_keeps_the_runtime_ready(tmp_path, mo
 
     async def exercise():
         async with TestClient(TestServer(app)) as client:
-            response = await client.post(BASE + "/storage/reset", headers=LOCAL, json={"backup_directory": str(tmp_path)})
+            response = await client.post(BASE + "/storage/reset", headers=LOCAL, json={})
             assert response.status == 423
             error = (await response.json())["error"]
             assert error["code"] == "STORAGE_BUSY"
@@ -199,7 +199,7 @@ def test_http_reset_rejects_untrusted_and_agent_callers(tmp_path, monkeypatch):
 
 def test_http_open_is_busy_while_a_reset_is_running(tmp_path, monkeypatch):
     entering, release = Event(), Event()
-    rebuild = reset_module.reset_storage
+    rebuild = lifecycle_module.prepare_rebuild
     open_resources = bootstrap_module.open_storage_resources
     opens = []
 
@@ -212,7 +212,7 @@ def test_http_open_is_busy_while_a_reset_is_running(tmp_path, monkeypatch):
         opens.append(args[0])
         return open_resources(*args, **options)
 
-    monkeypatch.setattr(reset_module, "reset_storage", blocked_rebuild)
+    monkeypatch.setattr(lifecycle_module, "prepare_rebuild", blocked_rebuild)
     monkeypatch.setattr(bootstrap_module, "open_storage_resources", counting_open)
     runtime, app = storage_app(tmp_path, monkeypatch)
     assert len(opens) == 1
@@ -220,7 +220,7 @@ def test_http_open_is_busy_while_a_reset_is_running(tmp_path, monkeypatch):
     async def exercise():
         async with TestClient(TestServer(app)) as client:
             accepted = await client.post(BASE + "/storage/reset", headers=LOCAL,
-                                         json={"backup_directory": str(tmp_path)})
+                                         json={})
             assert accepted.status == 202
             assert await asyncio.to_thread(entering.wait, 30)
             during = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()

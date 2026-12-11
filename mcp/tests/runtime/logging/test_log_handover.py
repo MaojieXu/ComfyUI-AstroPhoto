@@ -13,8 +13,11 @@ def test_tool_and_transport_events_reach_the_host_sink():
     request_id = str(uuid4())
     seen = []
 
+    request_traces = []
+
     def respond(request):
-        if len([row for row in seen if row["event_name"] == "mcp.tool" and row["phase"] == "started"]) > 1:
+        request_traces.append(request.headers["traceparent"].split("-")[1])
+        if len(request_traces) == 2:
             raise httpx.ConnectError("private networking details", request=request)
         return httpx.Response(201, headers={"X-Request-ID": request_id},
                               json={"id": str(uuid4()), "name": "private name", "revision": 1})
@@ -23,26 +26,26 @@ def test_tool_and_transport_events_reach_the_host_sink():
         server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond),
                                event_sink=seen.append)
         async with Client(server) as client:
-            for _ in range(2):
+            for fails in (False, True):
                 result = await client.call_tool(
                     "call_tool", {"name": "project_create", "arguments": {"name": "private name"}},
                     raise_on_error=False)
-                assert result.is_error is (len(seen) > 0 and any(
-                    row["outcome"] == "failed" for row in seen if row["phase"] == "finished"))
+                assert result.is_error is fails
 
     asyncio.run(exercise())
     tools = [row for row in seen if row["event_name"] == "mcp.tool"]
-    started = [row for row in tools if row["phase"] == "started"]
-    finished = [row for row in tools if row["phase"] == "finished"]
-    assert len(started) == len(finished) == 2
-    assert [row["ids"]["trace_id"] for row in started] == [row["ids"]["trace_id"] for row in finished]
-    assert all(row["attrs"]["tool_name"] == "project_create" for row in tools)
+    assert all(row["phase"] == "finished" for row in tools)
+    success, = [row for row in tools if row["outcome"] == "succeeded"]
+    assert success["phase"] == "finished" and success["outcome"] == "succeeded"
+    assert success["attrs"]["tool_name"] == "project_create"
+    assert success["ids"]["trace_id"] == request_traces[0]
+    transport, = [row for row in seen if row["event_name"] == "mcp.http"]
+    assert transport["ids"]["trace_id"] == request_traces[1]
+    assert transport["phase"] == "finished"
+    assert transport["error_code"] == "MCP_HOST_TRANSPORT_FAILED"
+    assert transport["reason_code"] == "host_transport_failed"
     assert "private name" not in str(seen)
-    transport = [row for row in seen if row["event_name"] == "mcp.http" and row["phase"] == "finished"]
-    assert any(row["error_code"] == "MCP_HOST_TRANSPORT_FAILED"
-               and row["reason_code"] == "host_transport_failed" for row in transport)
-    assert any(row["ids"].get("request_id") == request_id for row in transport if row["outcome"] == "succeeded")
-
+    assert "private networking details" not in str(seen)
 
 def test_a_standalone_server_writes_no_files(tmp_path, monkeypatch):
     monkeypatch.setenv("ASTROPHOTO_MCP_LOG_DATA_ROOT", str(tmp_path / "unopened"))

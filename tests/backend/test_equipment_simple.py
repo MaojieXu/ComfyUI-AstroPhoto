@@ -3,8 +3,8 @@ from uuid import uuid4
 
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
-from astrophoto.equipment.devices.schemas import CreateDevice, PatchDevice
-from astrophoto.equipment.trains.schemas import CreateTrain, PatchTrain
+from astrophoto.equipment.devices.schemas import CreateDevice
+from astrophoto.equipment.trains.schemas import CreateTrain
 from astrophoto.app import AstroPhotoRuntime
 
 
@@ -50,12 +50,6 @@ def test_single_record_configuration_and_references(runtime):
     assert runtime.equipment.get_equipment(devices[4]["id"])["usage_summary"] == [
         {"train_id": train["id"], "name": train["name"]},
     ]
-    updated = runtime.optical_trains.update_train(train["id"], PatchTrain(
-        name="Changed", other_ids=[devices[4]["id"]],
-    ))
-    assert updated["name"] == "Changed" and updated["other_ids"] == [devices[4]["id"]]
-    latest = runtime.optical_trains.update_train(train["id"], PatchTrain(name="Stale"))
-    assert latest["other_ids"] == [devices[4]["id"]]
     runtime.equipment.delete_equipment(devices[4]["id"], runtime.equipment.deletion_impact(devices[4]["id"])["token"])
     assert runtime.optical_trains.get_train(train["id"])["other_ids"] == []
     with pytest.raises(StorageError):
@@ -71,7 +65,8 @@ def test_single_record_configuration_and_references(runtime):
     with pytest.raises(StorageError, match="TRAIN_NOT_FOUND"):
         runtime.optical_trains.delete_train(train["id"], impact_token)
     assert runtime.optical_trains.list_trains()["items"] == []
-    assert runtime.optical_trains.get_train(train["id"])["status"] == "deleted"
+    with pytest.raises(StorageError, match="TRAIN_NOT_FOUND"):
+        runtime.optical_trains.get_train(train["id"])
     assert runtime.library.get_asset(asset_id)["attributes"]["optical_train_id"] == train["id"]
     with pytest.raises(StorageError):
         runtime.library.validate_import({"optical_train_id": train["id"]})
@@ -108,9 +103,6 @@ def test_persisted_train_member_roles_and_uniqueness_require_recovery(runtime, d
         with pytest.raises(StorageError) as error:
             load()
         assert error.value.code == 'RECOVERY_REQUIRED'
-    with pytest.raises(StorageError) as error:
-        runtime.optical_trains.update_train(train['id'], PatchTrain(name='Renamed'))
-    assert error.value.code == 'RECOVERY_REQUIRED'
     with runtime.db.session(transaction='read') as session:
         assert session.get(OpticalTrain, train['id']).name == 'Group'
     with runtime.db.session(transaction='read') as session:
@@ -125,29 +117,20 @@ def test_persisted_train_member_roles_and_uniqueness_require_recovery(runtime, d
         assert session.get(Equipment, camera['id']) is not None
 
 
-def test_names_are_unique_across_create_rename_and_archive(runtime):
+def test_deleted_equipment_and_train_names_remain_reserved(runtime):
     devices = runtime.equipment
     trains = runtime.optical_trains
-    first = devices.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
-    second = devices.create_equipment(CreateDevice(equipment_type="other", name="Other", product_name="P"))
-    devices.set_archived(first["id"], True)
-    with pytest.raises(StorageError) as error:
-        devices.update_equipment(second["id"], PatchDevice(name=" camera "))
-    assert error.value.details == {"fields": {"name": "duplicate"}}
-    with pytest.raises(StorageError):
-        devices.create_equipment(CreateDevice(equipment_type="filter", name="CAMERA", product_name="P"))
+    camera = devices.create_equipment(CreateDevice(equipment_type="camera", name="Camera", product_name="P"))
+    train = trains.create_train(CreateTrain(name="Group"))
+    devices.delete_equipment(camera["id"], devices.deletion_impact(camera["id"])["token"])
+    trains.delete_train(train["id"], trains.deletion_impact(train["id"])["token"])
 
-    first_train = trains.create_train(CreateTrain(name="Group"))
-    second_train = trains.create_train(CreateTrain(name="Another"))
-    first_train = trains.set_archived(first_train["id"], True)
-    with pytest.raises(StorageError) as error:
-        trains.update_train(second_train["id"], PatchTrain(name=" group "))
-    assert error.value.details == {"fields": {"name": "duplicate"}}
-    with pytest.raises(StorageError):
-        trains.create_train(CreateTrain(name="GROUP"))
-    trains.delete_train(first_train["id"], trains.deletion_impact(first_train["id"])["token"])
-    assert trains.create_train(CreateTrain(name="Group"))["name"] == "Group"
-
+    assert devices.list_equipment()["total"] == trains.list_trains()["total"] == 0
+    with pytest.raises(StorageError) as device_error:
+        devices.create_equipment(CreateDevice(equipment_type="filter", name=" CAMERA ", product_name="P"))
+    with pytest.raises(StorageError) as train_error:
+        trains.create_train(CreateTrain(name=" GROUP "))
+    assert device_error.value.details == train_error.value.details == {"fields": {"name": "duplicate"}}
 
 def test_sorted_equipment_and_train_cursor(runtime):
     for name in ['Bravo', 'Alpha', 'Charlie']:

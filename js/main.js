@@ -33370,8 +33370,8 @@ function LU() {
 		"ready",
 		"waiting_user",
 		"waiting_retry"
-	].includes(s.value)), l, u, d = !1, f = document.visibilityState !== "hidden", p = !1, m = !0, h = XM(t);
-	function g(t, n, i, a, o = !1) {
+	].includes(s.value)), l, u, d = !1, f = document.visibilityState !== "hidden", p = !1, m = !0, h = [], g = XM(t);
+	function _(t, n, i, a, o = !1) {
 		if (a === CU) return;
 		wU !== void 0 && AA(wU), wU = kA("error", t, {
 			description: n,
@@ -33382,22 +33382,22 @@ function LU() {
 			}
 		}), CU = a;
 		function s() {
-			let n = r.value?.reset, a = r.value?.error, s = a?.code === "TARGET_NOT_EMPTY" ? a.details?.entries : void 0, c = Array.isArray(s) ? s.filter((e) => typeof e == "string") : [], l = VA(t, c.length ? [
-				...i,
+			let n = r.value?.reset, a = r.value?.error, s = a?.code === "TARGET_NOT_EMPTY" ? a.details?.entries : void 0, c = Array.isArray(s) ? s.filter((e) => typeof e == "string") : [], l = typeof i == "function" ? i() : i, u = VA(t, c.length ? [
+				...l,
 				e("storageLifecycle.unknownEntries"),
 				...c
-			] : [...i], o ? {
+			] : [...l], o ? {
 				label: e(n?.pending ? "storageLifecycle.resumeReset" : "storageLifecycle.cleanup"),
 				run: () => {
-					l?.(), PU?.();
+					u?.(), PU?.();
 				}
 			} : void 0);
 		}
 	}
-	function _() {
+	function v() {
 		AA(wU), wU = void 0, CU = "";
 	}
-	function v() {
+	function y() {
 		for (let e of [
 			wU,
 			EU,
@@ -33405,33 +33405,33 @@ function LU() {
 		]) AA(e);
 		wU = void 0, EU = void 0, OU = void 0;
 		for (let e of kU) AU.delete(e);
-		if (kU = [], CU = "", r.value && x(r.value), FU) {
-			let t = y(FU);
-			g(e(FU.titleKey), t, [
+		if (kU = [], CU = "", r.value && S(r.value), FU) {
+			let t = b(FU);
+			_(e(FU.titleKey), t, [
 				t,
 				FU.code,
-				...b(FU)
+				...x(FU)
 			].filter((e) => !!e), "poll");
 		}
 	}
-	L(n, v);
-	function y(t) {
+	L(n, y);
+	function b(t) {
 		return EA(e, t);
 	}
-	function b(t) {
+	function x(t) {
 		return [t.stage && `${e("diagnostics.stage")}: ${t.stage}`, t.reasonCode && `${e("diagnostics.reasonCode")}: ${t.reasonCode}`].filter((e) => !!e);
 	}
-	function x(t) {
+	function S(t) {
 		let n = t.reset;
 		t.lifecycle_status === "resetting" && !o.value ? (DU !== void 0 && (AA(DU), DU = void 0), EU ??= kA("info", e("storageLifecycle.resetting"), { duration: Infinity })) : EU !== void 0 && (AA(EU), EU = void 0);
 		let r = n?.step === "failed", i = r ? n.error ?? t.error : t.error;
 		if (r || i && ["waiting_retry", "waiting_user"].includes(t.lifecycle_status)) {
-			let a = e(r ? "storageLifecycle.resetSteps.failed" : "storageLifecycle.failureTitle"), o = i?.details?.reason === "reset_interrupted" ? e("storageLifecycle.resetInterrupted") : !r && i?.details?.config_invalid === !0 ? e("storageLifecycle.configInvalid") : i ? y(i.code) : a;
-			g(a, o, [
+			let a = e(r ? "storageLifecycle.resetSteps.failed" : "storageLifecycle.failureTitle"), o = i?.details?.reason === "reset_interrupted" ? e("storageLifecycle.resetInterrupted") : !r && i?.details?.config_invalid === !0 ? e("storageLifecycle.configInvalid") : i ? b(i.code) : a;
+			h = [
 				o,
 				i?.code,
 				i?.message === i?.code ? null : i?.message,
-				...b({
+				...x({
 					stage: i?.stage,
 					reasonCode: i?.reason_code
 				}),
@@ -33441,7 +33441,7 @@ function LU() {
 				n?.backup_path && e("storageLifecycle.backupPath") + ": " + n.backup_path,
 				n?.pending && n.backup_available === !1 && e(n.backup_reselect ? "storageLifecycle.backupReselectHint" : "storageLifecycle.backupReconnectHint"),
 				n?.moved.length && e("storageLifecycle.backupFiles") + ": " + n.moved.join(", ")
-			].filter((e) => typeof e == "string" && !!e), JSON.stringify([
+			].filter((e) => typeof e == "string" && !!e), _(a, r ? o : void 0, () => h, JSON.stringify([
 				r,
 				i?.code,
 				i?.details?.reason,
@@ -33451,7 +33451,7 @@ function LU() {
 				n?.backup_reselect,
 				t.lifecycle_status
 			]), r || t.lifecycle_status === "waiting_user");
-		} else t.lifecycle_status === "ready" && _();
+		} else t.lifecycle_status === "ready" && v();
 		if (n?.step === "completed" && n.backup_path && n.backup_path !== TU) {
 			TU = n.backup_path;
 			let t = e("storageLifecycle.resetSteps.completed"), r = n.workspace_path ? e(n.workspace_created ? "storageLifecycle.newWorkspace" : "storageLifecycle.reusedWorkspace", { path: n.workspace_path }) : void 0, i = [e("storageLifecycle.backupPath") + ": " + n.backup_path];
@@ -33478,19 +33478,19 @@ function LU() {
 				description: s.map((t) => e(t.type === "created" || t.type === "storage_created" ? "storageLifecycle.created" : "storageLifecycle.recovered")).join(" · "),
 				action: {
 					label: e("storageLifecycle.acknowledge"),
-					onClick: () => w(t)
+					onClick: () => T(t)
 				}
 			});
 		}
 	}
-	function S(e) {
+	function C(e) {
 		if (l && clearTimeout(l), l = void 0, d || !f || p || !m) return;
 		let t = IU(e ?? "not_open");
 		t !== void 0 && (l = setTimeout(() => {
-			C();
+			w();
 		}, t));
 	}
-	async function C(n = !1) {
+	async function w(n = !1) {
 		if (!m || p || d) return;
 		u?.abort();
 		let a = u = new AbortController();
@@ -33500,7 +33500,7 @@ function LU() {
 			if (a.signal.aborted || d || ((e.lifecycle_status === "not_open" || n && ["waiting_retry", "waiting_user"].includes(e.lifecycle_status)) && (await nV(a.signal), e = await eV(a.signal)), a.signal.aborted || d)) return;
 			e.lifecycle_status === "ready" && !i.value && HV(a.signal).catch((e) => {
 				a.signal.aborted || console.warn("AstroPhoto preview settings are unavailable; the canvas keeps its defaults", fA(e).code);
-			}), r.value = e, i.value = e.lifecycle_status === "ready", XM(t)?.setStorageReady(i.value), FU = void 0, x(e), S(e.lifecycle_status);
+			}), r.value = e, i.value = e.lifecycle_status === "ready", XM(t)?.setStorageReady(i.value), FU = void 0, S(e), C(e.lifecycle_status);
 		} catch (n) {
 			if (a.signal.aborted || d) return;
 			i.value = !1, XM(t)?.setStorageReady(!1);
@@ -33510,49 +33510,49 @@ function LU() {
 				code: s.code,
 				stage: s.stage,
 				reasonCode: s.reasonCode
-			}, g(e(o), y(s), [
-				y(s),
+			}, _(e(o), b(s), [
+				b(s),
 				s.code,
-				...b(s)
-			].filter((e) => !!e), "poll"), S(void 0);
+				...x(s)
+			].filter((e) => !!e), "poll"), C(void 0);
 		}
 	}
-	async function w(t) {
+	async function T(t) {
 		if (!(NU || t.length === 0)) {
 			NU = !0;
 			try {
-				await iV(t), t.forEach((e) => jU.add(e)), AA(OU), OU = void 0, kU = [], await C();
+				await iV(t), t.forEach((e) => jU.add(e)), AA(OU), OU = void 0, kU = [], await w();
 			} catch (t) {
 				let n = fA(t);
-				g(e("storageLifecycle.noticeError"), y(n), [
-					y(n),
+				_(e("storageLifecycle.noticeError"), b(n), [
+					b(n),
 					n.code,
-					...b(n)
+					...x(n)
 				].filter((e) => !!e), "notice:" + n.code);
 			} finally {
 				NU = !1;
 			}
 		}
 	}
-	async function T() {
+	async function E() {
 		if (!a.value) {
-			a.value = !0, i.value = !1, XM(t)?.setStorageReady(!1), _();
+			a.value = !0, i.value = !1, XM(t)?.setStorageReady(!1), v();
 			try {
-				await rV(), await C();
+				await rV(), await w();
 				return;
 			} catch (t) {
 				let n = fA(t);
-				return g(e("storageLifecycle.resetSteps.failed"), y(n), [
-					y(n),
+				return _(e("storageLifecycle.resetSteps.failed"), b(n), [
+					b(n),
 					n.code,
-					...b(n)
-				].filter((e) => !!e), "reset-request:" + n.code, !0), C(), n.code;
+					...x(n)
+				].filter((e) => !!e), "reset-request:" + n.code, !0), w(), n.code;
 			} finally {
 				a.value = !1;
 			}
 		}
 	}
-	function E(e, t, n = "secondary", r = !1) {
+	function D(e, t, n = "secondary", r = !1) {
 		return Vi("button", {
 			type: "button",
 			class: IA({
@@ -33563,7 +33563,7 @@ function LU() {
 			disabled: r
 		}, e);
 	}
-	function D() {
+	function O() {
 		if (o.value || a.value || !c.value) return;
 		o.value = !0;
 		let t = r.value?.data_root.path, n = r.value?.reset?.pending ? r.value.reset.backup_path : t && t + ".backup-N";
@@ -33575,54 +33575,54 @@ function LU() {
 					" ",
 					n
 				]),
-				Vi("div", { class: "mt-4 flex justify-end gap-2" }, [E(e("storageLifecycle.cancelReset"), t), E(e("storageLifecycle.startReset"), () => {
-					t(), T();
+				Vi("div", { class: "mt-4 flex justify-end gap-2" }, [D(e("storageLifecycle.cancelReset"), t), D(e("storageLifecycle.startReset"), () => {
+					t(), E();
 				}, "primary")])
 			]), () => {
 				o.value = !1;
 			});
 		} catch (e) {
-			o.value = !1, kA("error", y(fA(e)));
+			o.value = !1, kA("error", b(fA(e)));
 		}
 	}
-	PU = D;
-	function O() {
+	PU = O;
+	function k() {
 		p = !0, i.value = !1, XM(t)?.setStorageReady(!1), u?.abort(), u = void 0, l && clearTimeout(l), l = void 0;
 	}
-	function k() {
-		p && !d && (p = !1, f = !0, C());
-	}
 	function A() {
-		document.visibilityState === "hidden" ? (f = !1, O()) : f || (f = !0, p = !1, C());
+		p && !d && (p = !1, f = !0, w());
 	}
 	function j() {
-		f = !1, O();
+		document.visibilityState === "hidden" ? (f = !1, k()) : f || (f = !0, p = !1, w());
 	}
 	function ee() {
-		f = !0, k();
+		f = !1, k();
 	}
 	function te() {
-		m = !0, O(), f && k();
+		f = !0, A();
 	}
 	function ne() {
-		m = !1, O();
+		m = !0, k(), f && A();
 	}
-	h && L(h.connected, (e) => {
-		e ? f && m && k() : O();
-	}, { flush: "sync" });
 	function re() {
-		d = !0, i.value = !1, XM(t)?.setStorageReady(!1), PU === D && (PU = void 0), u?.abort(), l && clearTimeout(l), l = void 0, document.removeEventListener("visibilitychange", A), window.removeEventListener("pagehide", j), window.removeEventListener("pageshow", ee), t.api.removeEventListener("reconnecting", ne), t.api.removeEventListener("reconnected", te);
+		m = !1, k();
 	}
-	return document.addEventListener("visibilitychange", A), window.addEventListener("pagehide", j), window.addEventListener("pageshow", ee), t.api.addEventListener("reconnecting", ne), t.api.addEventListener("reconnected", te), je(re), f && C(), {
+	g && L(g.connected, (e) => {
+		e ? f && m && A() : k();
+	}, { flush: "sync" });
+	function ie() {
+		d = !0, i.value = !1, XM(t)?.setStorageReady(!1), PU === O && (PU = void 0), u?.abort(), l && clearTimeout(l), l = void 0, document.removeEventListener("visibilitychange", j), window.removeEventListener("pagehide", ee), window.removeEventListener("pageshow", te), t.api.removeEventListener("reconnecting", re), t.api.removeEventListener("reconnected", ne);
+	}
+	return document.addEventListener("visibilitychange", j), window.addEventListener("pagehide", ee), window.addEventListener("pageshow", te), t.api.addEventListener("reconnecting", re), t.api.addEventListener("reconnected", ne), je(ie), f && w(), {
 		lifecycle: r,
 		ready: i,
 		recoveryBusy: a,
 		phase: s,
 		canReset: c,
 		confirmingReset: o,
-		refresh: C,
-		confirmReset: D,
-		stop: re
+		refresh: w,
+		confirmReset: O,
+		stop: ie
 	};
 }
 // src/i18n/locales/en/sidebar.json

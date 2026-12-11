@@ -109,7 +109,7 @@ def test_custom_cache_limit_survives_reopen_and_reset_uses_factory_default(root)
             assert snapshot["cache"]["max_size_gb"] == 37
             accepted = await client.post(
                 "/astrophoto/v1/storage/reset", headers=BROWSER,
-                json={"backup_directory": str(root.parent)},
+                json={},
             )
             assert accepted.status == 202
             await asyncio.to_thread(runtime.lifecycle.wait)
@@ -429,7 +429,7 @@ def test_open_reports_conflicting_default_location_record(root):
 
 
 @pytest.mark.parametrize(("revision", "wal"), [
-    (1, False), (3, False), (4, True),
+    (1, False), (2, False), (4, True),
 ])
 def test_development_database_is_rejected(tmp_path, revision, wal):
     import sqlite3

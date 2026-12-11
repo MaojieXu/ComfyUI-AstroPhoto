@@ -22,7 +22,7 @@ test('caught business request failures report actual response evidence and exclu
     if (path === reportPath) return new Response(null, { status: 202 });
     if (path.endsWith('/status')) {
       return new Response(invalidSyntax ? 'invalid JSON' : '{}', {
-        status: 201, headers: { 'X-Request-ID': invalidSyntax ? 'request-1' : 'request-2' },
+        status: 201, headers: { 'X-Request-ID': invalidSyntax ? '12345678-1234-4234-8234-123456789abc' : '12345678-1234-4234-8234-123456789abd' },
       });
     }
     throw new TypeError('connection unavailable');
@@ -31,7 +31,7 @@ test('caught business request failures report actual response evidence and exclu
   invalidSyntax = false;
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
   try {
-    await expect(fetchStatus()).rejects.toMatchObject({ code: 'schema', status: 201, requestId: 'request-2' });
+    await expect(fetchStatus()).rejects.toMatchObject({ code: 'schema', status: 201, requestId: '12345678-1234-4234-8234-123456789abd' });
   } finally { clock.mockRestore(); }
   await expect(writeDirectFile('job', { id: 'entry', index: 0, name: 'a.fit', size_bytes: 1,
     workspace_id: 'disk', lane: 'disk', status: 'pending', error: null },
@@ -40,8 +40,8 @@ test('caught business request failures report actual response evidence and exclu
   const reports = app.api.fetchApi.mock.calls.filter(([path]) => path === reportPath)
     .map(([, options]) => JSON.parse(options.body));
   expect(reports).toEqual([
-    expect.objectContaining({ kind: 'response_decode_error', request_id: 'request-1', http_status: 201 }),
-    expect.objectContaining({ kind: 'response_decode_error', request_id: 'request-2', http_status: 201 }),
+    expect.objectContaining({ kind: 'response_decode_error', request_id: '12345678-1234-4234-8234-123456789abc', http_status: 201 }),
+    expect.objectContaining({ kind: 'response_decode_error', request_id: '12345678-1234-4234-8234-123456789abd', http_status: 201 }),
     expect.objectContaining({ kind: 'network_error' }),
   ]);
 });
@@ -56,9 +56,9 @@ test('request serialization errors are not reported as network failures', async 
 });
 test('JSON and streaming requests preserve the same error envelope', async () => {
   const error = { code: 'SOURCE_CHANGED', details: { fields: { path: 'invalid' }, remaining: 2 } };
-  app.api.fetchApi.mockImplementation(async () => Response.json({ error, request_id: 'request-1' }, { status: 409 }));
+  app.api.fetchApi.mockImplementation(async () => Response.json({ error, request_id: '12345678-1234-4234-8234-123456789abc' }, { status: 409 }));
   const expected = { code: 'SOURCE_CHANGED', status: 409, fields: { path: 'invalid' },
-    details: error.details, requestId: 'request-1' };
+    details: error.details, requestId: '12345678-1234-4234-8234-123456789abc' };
   await expect(getJson('/astrophoto/v1/test')).rejects.toMatchObject(expected);
   await expect(writeDirectFile('job', { id: 'entry', index: 0, name: 'a.fit', size_bytes: 1,
     workspace_id: 'disk', lane: 'disk', status: 'pending', error: null },

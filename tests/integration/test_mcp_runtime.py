@@ -17,7 +17,14 @@ def test_listener_conflict_retry_boundary_and_shutdown(monkeypatch, tmp_path):
     port = held.getsockname()[1]
     monkeypatch.setattr(mcp_runtime, "MCP_PORT", port)
     events = []
-    runtime = mcp_runtime.McpRuntime("http://127.0.0.1:8188", "runtime-id", event_sink=events.append)
+    started = []
+
+    def on_started():
+        started.append(port)
+        return True
+
+    runtime = mcp_runtime.McpRuntime("http://127.0.0.1:8188", "runtime-id", event_sink=events.append,
+                                    on_started=on_started)
 
     async def exercise():
         failed = await runtime.start()
@@ -52,7 +59,8 @@ def test_listener_conflict_retry_boundary_and_shutdown(monkeypatch, tmp_path):
         await runtime.close()
         assert runtime.phase == "stopped"
         assert [event["outcome"] for event in events
-                if event["event_name"] == "mcp.server" and event["phase"] == "finished"] == ["failed", "succeeded"]
+                if event["event_name"] == "mcp.server" and event["phase"] == "finished"] == ["failed"]
+        assert started == [port]
         probe = socket.socket()
         try:
             probe.bind(("127.0.0.1", port))

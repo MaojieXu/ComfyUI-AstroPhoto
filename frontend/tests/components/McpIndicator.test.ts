@@ -38,23 +38,22 @@ test('localizes the port conflict notice and keeps the system error in diagnosti
   try {
     await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[0]).toBe('MCP unavailable');
     expect(app.extensionManager.toast.error.mock.calls.at(-1)![1]).toMatchObject({
-      description: 'The fixed port is in use. Close the program using it and retry.', action: { label: 'Diagnostics' },
+      description: 'The fixed port is in use. Close the program using it and restart ComfyUI.', action: { label: 'Diagnostics' },
     });
     i18n.global.locale.value = 'zh';
     await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[0]).toBe('MCP 不可用');
     expect(app.extensionManager.toast.dismiss).toHaveBeenCalledWith(76);
     const [, notice] = app.extensionManager.toast.error.mock.calls.at(-1)!;
     expect(notice).toMatchObject({
-      description: '固定端口已被占用。关闭占用它的程序后点击重试。', action: { label: '诊断详情' },
+      description: '固定端口已被占用。关闭占用它的程序后重启 ComfyUI。', action: { label: '诊断详情' },
     });
     notice.action.onClick();
     const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
     const details = mount(dialog.component);
     expect(details.text()).toContain('PORT_IN_USE');
     expect(details.text()).toContain(systemError);
-    await details.get('button').trigger('click');
+    expect(details.findAll('button').map(button => button.text())).toEqual(['Download log']);
     details.unmount();
-    await expect.poll(() => api.retryMcp).toHaveBeenCalled();
   } finally { wrapper.unmount(); container.remove(); }
 });
 

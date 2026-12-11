@@ -59,7 +59,7 @@ def test_status_reports_lifecycle_error_without_private_details(tmp_path):
     lifecycle.close()
 
 
-def test_notice_read_failure_preserves_lifecycle_status_and_error(tmp_path, monkeypatch, caplog):
+def test_notice_read_failure_preserves_lifecycle_status_and_error(tmp_path, monkeypatch):
     from astrophoto.storage import notices
 
     def fail_notices(_root):
@@ -87,5 +87,4 @@ def test_notice_read_failure_preserves_lifecycle_status_and_error(tmp_path, monk
     public = status_payload(runtime)
     assert public["storage"]["notice_error"] is None
     assert "private notice failure" not in str(public)
-    assert "private notice failure" in caplog.text
     lifecycle.close()

@@ -68,7 +68,7 @@ def test_storage_reset_waits_for_a_request_that_already_owns_the_runtime(tmp_pat
         async with client_for(runtime, spec, reset) as client:
             in_flight = asyncio.create_task(client.get("/entry", headers=BROWSER))
             assert await asyncio.to_thread(started.wait, 5)
-            pending = asyncio.create_task(client.post("/storage/reset", headers=BROWSER, json={"backup_directory": str(tmp_path)}))
+            pending = asyncio.create_task(client.post("/storage/reset", headers=BROWSER, json={}))
             try:
                 async with asyncio.timeout(5):
                     while runtime.lifecycle.phase != "resetting":

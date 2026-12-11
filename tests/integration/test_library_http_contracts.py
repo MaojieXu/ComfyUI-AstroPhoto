@@ -38,31 +38,20 @@ def test_library_http_report_ignores_an_unregistered_handler():
     ("/equipment", {"equipment_type": "camera", "product_name": "CCD"}),
     ("/optical-trains", {}),
 ], ids=["equipment", "optical-train"])
-def test_archive_restore_and_partial_patch_preserve_device_records(tmp_path, collection, extra):
+def test_deleted_equipment_is_hidden_and_returns_empty_receipt(tmp_path, collection, extra):
     async def exercise():
         async with library_client(tmp_path) as (client, _):
             created = await request(client, "POST", collection, 201, {
                 "name": "Imaging", "notes": "Original notes", **extra,
             })
             path = collection + "/" + created["id"]
-            renamed = await request(client, "PATCH", path, 200, {"name": "Observatory"})
-            assert renamed["notes"] == "Original notes"
-            cleared = await request(client, "PATCH", path, 200, {"notes": None})
-            assert cleared["notes"] is None and cleared["name"] == "Observatory"
-
-            archived = await request(client, "POST", path + "/archive", 200, {})
-            assert archived["archived_at_utc"] is not None
-            assert (await request(client, "GET", collection, 200))["total"] == 0
-            archived_page = await request(client, "GET", collection + "?archived=true", 200)
-            assert [item["id"] for item in archived_page["items"]] == [created["id"]]
-
-            restored = await request(client, "POST", path + "/restore", 200, {})
-            assert restored["id"] == created["id"] and restored["archived_at_utc"] is None
-            assert (await request(client, "GET", collection, 200))["total"] == 1
+            assert (await request(client, "GET", path, 200))["notes"] == "Original notes"
             impact = await request(client, "GET", path + "/deletion-impact", 200)
             assert impact["target"]["id"] == created["id"]
             removed = await client.delete(BASE + path, headers=BROWSER, json={"token": impact["token"]})
             assert removed.status == 204 and await removed.read() == b""
+            assert (await request(client, "GET", collection, 200))["total"] == 0
+            await request(client, "GET", path, 404)
             assert str(UUID(removed.headers["X-Request-ID"])) == removed.headers["X-Request-ID"]
     asyncio.run(exercise())
 
@@ -186,9 +175,15 @@ def test_agent_folder_import_append_and_calibration_bindings(tmp_path):
         async with library_client(tmp_path) as (client, _):
             manifest = await request(client, "POST", "/catalog/source-folder", 200, {"path": str(folder)})
             assert manifest["names"] == [first.name]
+            camera = await request(client, "POST", "/equipment", 201, {
+                "name": "Camera", "equipment_type": "camera", "product_name": "CCD",
+            })
+            train = await request(client, "POST", "/optical-trains", 201, {
+                "name": "Imaging train", "camera_id": camera["id"],
+            })
             accepted = await request(client, "POST", "/library/catalog-import", 202, {
                 "sources": [str(folder)],
-                "catalog": {"kind": "subframe_collection", "name": "Night", "frame_type": "light"},
+                "catalog": {"kind": "subframe_collection", "name": "Night", "frame_type": "light", "equipment_train_id": train["id"]},
             }, AGENT)
             operation_id = accepted["operation_id"]
             assert accepted["task"] == "IMP-" + operation_id.replace("-", "")[:8].upper()
@@ -214,7 +209,7 @@ def test_agent_folder_import_append_and_calibration_bindings(tmp_path):
             assert [row["file_name"] for row in members["items"]] == [first.name, second.name]
 
             await import_items(client, sources=[str(master_source)], catalog={
-                "kind": "calibration_master", "name": "Dark", "master_type": "dark",
+                "kind": "calibration_master", "name": "Dark", "master_type": "dark", "camera_id": camera["id"],
             })
             master, = (await request(client, "GET", "/catalog/calibration_master", 200))["items"]
             bindings = group + "/bindings"

@@ -169,7 +169,7 @@ def test_copy_import_records_source_failure(monkeypatch, tmp_path):
         raise StorageError('SOURCE_NOT_FOUND')
     monkeypatch.setattr(service, 'validate_selected_source_path', fail)
     monkeypatch.setattr('astrophoto.assets.imports.service.remove_stage', lambda _path: None)
-    monkeypatch.setattr(service, '_record', lambda *args: args)
+    monkeypatch.setattr(service, '_record', lambda *args, log_index=None: args)
     item = {'source': 'image.fit', 'relative_key': 'objects/images/a/image.fit', 'id': 'file', 'stat': (1, 1)}
     outcome, failure = service.import_copy('operation', tmp_path, tmp_path, item, {'workspace_id': 'workspace'}, {},
                                            SimpleNamespace(phase='preparing'), None)[-2:]

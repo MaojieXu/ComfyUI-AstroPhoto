@@ -40,6 +40,7 @@ function serve(capabilities: { available: boolean; reason: string | null }) {
   const snapshot = status(capabilities);
   const lifecycle = { ...storageStatus('ready'), step: null, next_retry_at: null, notices: [], error: null, notice_error: null };
   app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path === `${api}/diagnostics/frontend-started`) return new Response(null, { status: 204 });
     if (path === `${api}/status`) return Response.json(snapshot);
     if (path === `${api}/storage`) return Response.json(storage);
     if (path === `${api}/storage/lifecycle`) return Response.json(lifecycle);
@@ -94,7 +95,7 @@ test('08-A: the public entry registers the shared extensions once and delegates 
 
   const sidebar = app.registerExtension.mock.calls.map(([entry]) => entry).find(entry => entry.name === 'AstroPhoto.Sidebar')!;
   sidebar.setup();
-  expect(requested()).toEqual([`${api}/previews/settings`]);
+  expect(requested()).toEqual([`${api}/diagnostics/frontend-started`]);
   expect(tabs).toHaveLength(1);
   expect(tabs[0].id).toBe('astrophoto.sidebar');
   const container = document.createElement('div');

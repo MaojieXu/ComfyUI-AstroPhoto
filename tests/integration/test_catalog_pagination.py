@@ -118,7 +118,8 @@ def test_catalog_cursor_recovers_after_writes_and_anchor_removal(tmp_path, monke
 
 
 def test_large_calibration_candidate_listing(tmp_path):
-    from tests.integration.test_photography_library import library_client, request
+    from astrophoto.assets.catalog.queries import camera_binding
+    from tests.integration.test_photography_library import capture_equipment, library_client, request
 
     source = tmp_path / "frame.fit"
     source.write_bytes(b"fixture")
@@ -127,9 +128,12 @@ def test_large_calibration_candidate_listing(tmp_path):
 
     async def exercise():
         async with library_client(tmp_path) as (browser, storage):
+            camera_id, _ = await capture_equipment(browser)
             with storage.db.session(transaction="write") as session:
+                _, snapshot = camera_binding(session, camera_id)
                 session.add(date_record(collection_id))
                 session.add(SubframeCollection(id=collection_id, name="Lights", frame_type="light",
+                                               camera_id=camera_id, camera_snapshot=snapshot,
                                                calibration_state="unknown", created_at_utc="now", updated_at_utc="now", gain=100))
                 rows = [(str(uuid4()), index) for index in range(1000)]
                 session.add_all(date_record(key) for key, _ in rows)
@@ -138,6 +142,7 @@ def test_large_calibration_candidate_listing(tmp_path):
                 session.add_all(AssetLocation(id=key, asset_id=key, workspace_id=storage.initial_workspace_id,
                                               relative_key=f"objects/masters/{key}/frame.fit") for key, _ in rows)
                 session.add_all(CalibrationMaster(id=key, name=f"Master {index:04}", type="dark_flat" if index % 5 == 0 else "dark",
+                                                  camera_id=camera_id, camera_snapshot=snapshot,
                                                   gain=200 if index % 2 else 100, created_at_utc="now",
                                                   updated_at_utc="now") for key, index in rows)
                 session.flush()

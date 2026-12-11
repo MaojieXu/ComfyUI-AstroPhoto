@@ -38,9 +38,8 @@ test('tracks imports across views, restores state and clears only finished entri
   clearTaskError('import-test');
   panel.unmount();
   operations = [{ ...backgroundImport, status: 'completed', phase: 'completed', receipt: { processed: 3, total: 3 } }, imported];
-  await expect.poll(() => success.mock.calls.length, { timeout: 5000 }).toBe(1);
   const reopened = mount(TaskPanel, options);
-  await nextTick();
+  await expect.poll(() => reopened.findAll('.ap-task-dismiss')).toHaveLength(1);
   expect(reopened.get('.ap-task-toggle').attributes('aria-expanded')).toBe('true');
   expect(reopened.text()).toContain('Asset import');
   await reopened.get('.ap-task-dismiss').trigger('click');
@@ -179,7 +178,7 @@ test('poll failure retains previous tasks and marks them as potentially stale', 
   }
 });
 
-test('page suspension aborts polling and restores one tracker without stale responses', async () => {
+test('closing the task panel aborts polling and reopening ignores stale responses', async () => {
   sessionStorage.clear();
   let firstSignal: AbortSignal | undefined;
   let releaseFirst!: (response: Response) => void;
@@ -191,13 +190,12 @@ test('page suspension aborts polling and restores one tracker without stale resp
     return Promise.resolve(Response.json({ operations: [job] }));
   });
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
-  let mounted = true;
+  let reopened: ReturnType<typeof mount> | undefined;
   try {
     await expect.poll(() => !!firstSignal).toBe(true);
-    panel.unmount(); // Tracking intentionally survives sidebar destruction.
-    mounted = false;
-    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    panel.unmount();
     expect(firstSignal!.aborted).toBe(true);
+    reopened = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     await expect.poll(() => taskReceipts.value[0]?.operation_id).toBe('current');
@@ -210,7 +208,8 @@ test('page suspension aborts polling and restores one tracker without stale resp
     expect(app.api.fetchApi).toHaveBeenCalledTimes(2);
   } finally {
     releaseFirst(Response.json({ operations: [] }));
-    if (mounted) panel.unmount();
+    if (reopened) reopened.unmount();
+    else panel.unmount();
     stopTaskTracking();
     sessionStorage.clear();
   }
@@ -220,6 +219,7 @@ function lifecycleController(state: Record<string, unknown>) {
   const lifecycle = shallowRef(state);
   const controller = {
     lifecycle,
+    ready: ref(state.lifecycle_status === 'ready'),
     recoveryBusy: ref(false),
     phase: shallowRef(state.lifecycle_status),
     canReset: shallowRef(false),
@@ -292,7 +292,7 @@ test('data reset still reports its own step and progress in the shared list', as
   try {
     await panel.get('.ap-task-toggle').trigger('click');
     expect(panel.text()).toContain('Rebuilding AstroPhoto data');
-    expect(panel.text()).toContain('Backing up settings and the database…');
+    expect(panel.text()).toContain('Backing up the data directory…');
     expect(panel.get('progress').attributes('value')).toBe('512');
     expect(app.api.fetchApi).not.toHaveBeenCalled();
   } finally { panel.unmount(); sessionStorage.clear(); }
@@ -430,7 +430,7 @@ test('a client-side task failure keeps one notification in the new language', as
   }
 });
 
-test('a poll failure caused by an unopened store stays inline without a second notice', async () => {
+test('an unopened store suppresses task polling and notices', async () => {
   sessionStorage.clear();
   const error = vi.fn();
   Object.assign(app.extensionManager, { toast: { success: vi.fn(), error, warning: vi.fn() } });
@@ -446,8 +446,8 @@ test('a poll failure caused by an unopened store stays inline without a second n
   const panel = mount(TaskPanel, { props: { lifecycle: controller as never },
     global: { plugins: [createFrontendI18n()] } });
   try {
-    await expect.poll(() => panel.get('.ap-task-summary').text(), { timeout: 5000 })
-      .toBe(enSidebar.taskPanel.loadFailed);
+    await nextTick();
+    expect(app.api.fetchApi).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   } finally {
     panel.unmount();

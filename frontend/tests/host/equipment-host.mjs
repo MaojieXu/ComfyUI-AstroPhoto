@@ -25,7 +25,7 @@ const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const names = {
   camera: 'Camera ' + run, optics: 'Optics ' + run, reducer: 'Reducer ' + run, barlow: 'Barlow ' + run,
-  filter: 'Dual ' + run, quick: 'Extra filter ' + run, train: 'Train ' + run, renamed: 'Renamed ' + run,
+  filter: 'Dual ' + run, quick: 'Extra filter ' + run, train: 'Train ' + run,
 };
 const button = (name, scope = modulePanel) => scope.getByRole('button', { name, exact: typeof name === 'string' });
 const input = (name, scope = modulePanel) => scope.getByRole('textbox', { name });
@@ -60,8 +60,8 @@ async function add(type, name, fill = async () => {}) {
   await button('Add equipment').click();
   await modulePanel.getByRole('heading', { name: 'Choose equipment type' }).waitFor();
   await button(type).click();
-  await input(/^Product name/).fill(name);
-  await input(/^Name/).fill(name);
+  await input(/^Product model/).fill(name);
+  await input(/^(Equipment name|Name)/).fill(name);
   await fill();
   await button('Save').click();
   await modulePanel.getByRole('heading', { name, exact: true }).waitFor();
@@ -79,11 +79,7 @@ function filters() {
 }
 
 async function assertCurrentConfiguration(camera, notes) {
-  const current = button('Current configuration');
-  await current.waitFor();
-  assert.equal(await current.getAttribute('aria-expanded'), 'true');
-  const panelId = await current.getAttribute('aria-controls');
-  const currentPanel = page.locator(`[id="${panelId}"]`);
+  const currentPanel = modulePanel.locator('.ap-equipment-detail-section');
   await currentPanel.getByText(camera, { exact: true }).waitFor();
   await currentPanel.getByText(notes, { exact: true }).waitFor();
   await currentPanel.getByText(names.barlow, { exact: true }).waitFor();
@@ -94,7 +90,6 @@ async function assertCurrentConfiguration(camera, notes) {
 async function deleteFixture(name, resource) {
   await modulePanel.getByRole('heading', { name, exact: true }).waitFor();
   await button('Delete permanently').click();
-  await page.getByRole('dialog').getByText(name, { exact: true }).waitFor();
   const target = new RegExp(`/astrophoto/v1/${resource}/[a-f0-9-]+$`);
   const [receipt] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'DELETE' &&
@@ -115,7 +110,7 @@ async function listRunRecords(resource) {
     ? Object.entries(names).filter(([key]) => key !== 'train').map(([, name]) => name)
     : [names.train]);
   const matches = [];
-  const search = new URLSearchParams({ q: run, archived: 'all', limit: '100' });
+  const search = new URLSearchParams({ q: run, limit: '100' });
   const collection = new URL('/astrophoto/v1/' + resource, url);
   do {
     collection.search = search.toString();
@@ -135,21 +130,14 @@ async function cleanupRun() {
     for (const row of await listRunRecords(resource)) {
       const { id } = row;
       const target = new URL('/astrophoto/v1/' + resource + '/' + id, url).href;
-      if (resource === 'optical-trains' && row.status !== 'archived') {
-        const cleared = await page.request.patch(target, { headers: apiHeaders, data: {
-          name: row.name, notes: row.notes,
-          camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
-        } });
-        assert.equal(cleared.status(), 200, await cleared.text());
-      }
-      const receipt = await page.request.delete(target, { headers: apiHeaders, data: {} });
+      const impact = await page.request.get(target + '/deletion-impact', { headers: apiHeaders });
+      assert.equal(impact.status(), 200, await impact.text());
+      const { token } = await impact.json();
+      const receipt = await page.request.delete(target, { headers: apiHeaders, data: { token } });
       if (receipt.status() !== 204 || !receipt.headers()['x-request-id'])
         failures.push('DELETE ' + target + ': ' + receipt.status() + ' ' + await receipt.text());
       const after = await page.request.get(target, { headers: apiHeaders });
-      if (resource === 'optical-trains') {
-        if (after.status() !== 200 || (await after.json()).status !== 'deleted')
-          failures.push('Missing equipment-group tombstone ' + target);
-      } else if (after.status() !== 404) {
+      if (after.status() !== 404) {
         failures.push('GET after DELETE ' + target + ': ' + after.status());
       }
     }
@@ -164,6 +152,7 @@ let cleanup = false;
 let testError;
 
 try {
+  await open();
   if (verifyRestart) {
     const previous = await listRunRecords('optical-trains');
     assert.equal(previous.length, 1, 'Expected one prepared run; seed it with --prepare-restart');
@@ -172,28 +161,18 @@ try {
     assert.deepEqual(await listRunRecords('equipment'), [], 'Use a new unique run ID');
   }
   cleanup = true;
-  await open();
   if (verifyRestart) {
     await tab('Equipment Groups').click();
     await button(new RegExp('^' + names.train)).click();
-    await assertCurrentConfiguration(names.renamed, 'Second configuration');
+    await assertCurrentConfiguration(names.camera, 'Imaging configuration');
     assert.deepEqual(errors, []);
     console.log('PASS real ComfyUI restart: current train configuration and current device name');
     if (verifyDelete) {
-      await tab('My Equipment').click();
-      await button(new RegExp('^' + names.renamed)).click();
-      await button('Delete permanently').click();
-      await modulePanel.getByRole('alert').getByRole('button', { name: names.train, exact: true }).click();
       await deleteFixture(names.train, 'optical-trains');
       await tab('My Equipment').click();
-      await button(new RegExp('^' + names.renamed)).click();
-      await button('Delete permanently').click();
-      await modulePanel.getByRole('alert').getByRole('button', { name: names.train, exact: true }).click();
-      await modulePanel.getByRole('heading', { name: names.train, exact: true }).waitFor();
-      await modulePanel.getByText('Deleted', { exact: true }).waitFor();
-      await assertCurrentConfiguration(names.renamed, 'Second configuration');
+      await button(new RegExp('^' + names.camera)).click();
+      await deleteFixture(names.camera, 'equipment');
       assert.deepEqual(errors, []);
-      console.log('PASS real ComfyUI deletion: hidden train retains historical configuration and protects linked devices');
     }
   } else {
     await add(/^Camera Imaging/, names.camera);
@@ -201,7 +180,7 @@ try {
     await add(/^Optical accessory Reducer/, names.reducer);
     await add(/^Optical accessory Reducer/, names.barlow);
     await add(/^Filter Imaging/, names.filter);
-    const search = modulePanel.getByLabel('Search device or product name', { exact: true });
+    const search = modulePanel.getByLabel('Search by equipment name or product model', { exact: true });
     await search.fill(run);
     await button(new RegExp('^' + names.camera)).waitFor();
     await tab('My Equipment').focus();
@@ -209,13 +188,8 @@ try {
     assert(await tab('Equipment Groups').evaluate(el => el === document.activeElement));
     await page.keyboard.press('Enter');
     await button('Create equipment group').click();
-    await input(/^Name/).fill(names.train);
-    await input('Notes').fill('Draft note');
-    assert.equal(await button('Publish revision').count(), 0);
-    await button('Save').click();
-    await button('Edit equipment group').click();
-    await input('Notes').waitFor();
-    assert.equal(await input('Notes').inputValue(), 'Draft note');
+    await input(/^(Equipment name|Name)/).fill(names.train);
+    await input('Notes').fill('Imaging configuration');
     await choose('Imaging camera', names.camera);
     await choose('Primary optics', names.optics);
     await choose('Optical accessory', names.reducer);
@@ -227,11 +201,11 @@ try {
     await filterOption.press('Escape');
     await filterOption.waitFor({ state: 'hidden' });
     await button('Add Filter').click();
-    await input(/^Product name/).fill(names.quick);
-    await input(/^Name/).fill(names.quick);
+    await input(/^Product model/).fill(names.quick);
+    await input(/^(Equipment name|Name)/).fill(names.quick);
     await button('Save').click();
-    await modulePanel.getByRole('heading', { name: 'Edit equipment group' }).waitFor();
-    assert.equal(await input(/^Name/).inputValue(), names.train);
+    await modulePanel.getByRole('heading', { name: 'Create equipment group' }).waitFor();
+    assert.equal(await input(/^(Equipment name|Name)/).inputValue(), names.train);
     await filters().click();
     const quickOption = page.getByRole('option', { name: names.quick, exact: true });
     await quickOption.and(page.locator('[aria-selected="true"]')).waitFor();
@@ -239,38 +213,24 @@ try {
     await quickOption.press('Escape');
     await quickOption.waitFor({ state: 'hidden' });
     await button('Save').click();
-    await assertCurrentConfiguration(names.camera, 'Draft note');
+    await assertCurrentConfiguration(names.camera, 'Imaging configuration');
     console.log('PASS device entry, incomplete configuration, quick add and single accessory');
 
     await tab('My Equipment').click();
     assert.equal(await search.inputValue(), run);
     await button(new RegExp('^' + names.camera)).click();
-    await button('Edit').click();
-    await input(/^Name/).fill(names.renamed);
-    await button('Save').click();
-    await modulePanel.getByRole('heading', { name: names.renamed }).waitFor();
-    await button('Archive').click();
-    await button('Restore').waitFor();
-    await button('Restore').click();
-    await button('Archive').waitFor();
+    await modulePanel.getByRole('heading', { name: names.camera, exact: true }).waitFor();
     await tab('Equipment Groups').click();
-    await button(new RegExp('^' + names.train)).click();
-    await assertCurrentConfiguration(names.renamed, 'Draft note');
-    await button('Edit equipment group').click();
-    await input('Notes').fill('Second configuration');
-    await button('Save').click();
-    await modulePanel.getByText('Second configuration', { exact: true }).waitFor();
-    assert.equal(await modulePanel.getByText('Revision history', { exact: true }).count(), 0);
-    await button('Edit equipment group').click();
-    await input(/^Name/).fill('Unsaved candidate');
+    await button('Create equipment group').click();
+    await input(/^(Equipment name|Name)/).fill('Unsaved candidate');
     await tab('Nodes', sidebar).click();
     await confirm('Cancel');
-    assert.equal(await input(/^Name/).inputValue(), 'Unsaved candidate');
+    assert.equal(await input(/^(Equipment name|Name)/).inputValue(), 'Unsaved candidate');
     await button('AstroPhoto', page).click();
     await button('AstroPhoto', page).click();
-    assert.equal(await input(/^Name/).inputValue(), 'Unsaved candidate');
+    assert.equal(await input(/^(Equipment name|Name)/).inputValue(), 'Unsaved candidate');
     assert.equal(await sidebar.count(), 1);
-    console.log('PASS equipment edit/archive/restore, single configuration with current device data, local unsaved guard and sidebar reopen');
+    console.log('PASS equipment details, unsaved creation guard and sidebar reopen');
 
     const colors = [];
     for (const theme of ['dark', 'light']) {

@@ -175,7 +175,7 @@ test('a periodic check after waiting for the user updates settings and reopens a
     [...panel.querySelectorAll<HTMLButtonElement>('.ap-module')]
       .find(button => button.textContent?.includes('Configuration'))!.click();
     await nextTick();
-    expect(lifecycleCalls()).toBe(2);
+    expect(lifecycleCalls()).toBe(1);
     expect(panel.textContent).not.toContain('Rebuild AstroPhoto data…');
     expect(panel.textContent).not.toContain('Current path:');
     expect(businessPaths()).toEqual([]);
@@ -183,11 +183,11 @@ test('a periodic check after waiting for the user updates settings and reopens a
 
     state = 'ready';
     await vi.advanceTimersByTimeAsync(9980);
-    expect(lifecycleCalls()).toBe(2);
+    expect(lifecycleCalls()).toBe(1);
     expect(panel.textContent).not.toContain('Rebuild AstroPhoto data…');
     await vi.advanceTimersByTimeAsync(30);
     await nextTick();
-    expect(lifecycleCalls()).toBe(3);
+    expect(lifecycleCalls()).toBe(2);
     expect(storageCalls()).toBeGreaterThan(storageBefore);
     expect(panel.textContent).toContain('Storage locations');
     expect(panel.textContent).not.toContain('Current path:');
@@ -318,9 +318,11 @@ test('settings hides the rebuild entry while failure notifications retain diagno
     const failure = () => app.extensionManager.toast.error.mock.calls.filter(([title]) => title === 'The AstroPhoto data directory could not be opened.');
     await expect.poll(() => failure().length).toBe(1);
     const notice = failure()[0][1];
-    expect(notice.description).toBe('The data directory settings could not be read or validated.');
+    expect(notice.description).toBeUndefined();
     notice.action.onClick();
-    expect(app.extensionManager.dialog.showExtensionDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Clean up and rebuild AstroPhoto data' }));
+    expect(app.extensionManager.dialog.showExtensionDialog).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'The AstroPhoto data directory could not be opened.',
+    }));
     await expect.element(page.getByRole('tab', { name: 'Nodes', exact: true })).toBeVisible();
     await page.getByRole('tab', { name: 'Settings', exact: true }).click();
     const module = [...container.querySelectorAll<HTMLButtonElement>('.ap-module')].find(button => button.textContent?.includes('Configuration'))!;
@@ -448,12 +450,16 @@ test('CASE-02: refresh hides stale actions, rejects a late result and retries a 
   await expect.poll(() => requests.length).toBe(3);
   expect(requests[1].signal.aborted).toBe(true);
   requests[2].resolve(new Response(null, { status: 503 }));
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action?.label).toBe('Retry');
+  await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action?.label).toBe('Diagnostics');
   expect(container.querySelector<HTMLElement>('.ap-search-toolbar')?.hidden).toBe(true);
   requests[1].resolve(catalog('Obsolete'));
   await nextTick();
   expect(container.querySelector('.ap-node-drag')).toBeNull();
   app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
+  const details = mount(dialog.component);
+  await details.findAll('button').find(button => button.text() === 'Retry')!.trigger('click');
+  details.unmount();
   await expect.poll(() => requests.length).toBe(4);
   requests[3].resolve(catalog('Current'));
   await expect.poll(() => container.querySelector('.ap-node-drag')?.textContent?.trim()).toBe('Current');

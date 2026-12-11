@@ -10,7 +10,7 @@ import uvicorn
 
 from astrophoto.assets.library import writes as library_writes
 from astrophoto_mcp.server import create_server
-from tests.integration.test_photography_library import import_items, library_client, request
+from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
 
 
 @pytest.mark.parametrize("code", ["MANAGED_FILE_SHARED", "INTERNAL_STORAGE_ERROR"])
@@ -125,11 +125,12 @@ def test_subframe_filename_must_be_unique(tmp_path):
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             group = await import_items(client, sources=[str(first.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights",
+                "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Lights",
             })
             other = await import_items(client, sources=[str(second.parent)], catalog={
-                "kind": "subframe_collection", "name": "Other",
+                "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Other",
             })
             route = "/catalog/subframe_collection/" + group["collection_id"] + "/files"
             first_row, = (await request(client, "GET", route, 200))["items"]
@@ -166,8 +167,9 @@ def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, 
     source.write_bytes(b"original")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source.parent)], catalog={
-                "kind": "subframe_collection", "name": "Lights",
+                "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Lights",
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
             member, = (await request(client, "GET", path, 200))["items"]
@@ -417,8 +419,9 @@ def test_corrupt_group_dates_are_detected_before_managed_file_deletion(tmp_path,
     source.write_bytes(b"original")
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source)], catalog={
-                "kind": "subframe_collection", "name": "Group",
+                "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group",
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"]
             member, = (await request(client, "GET", path + "/files", 200))["items"]
@@ -440,8 +443,9 @@ def test_removing_one_managed_subframe_does_not_report_nonempty_directory_as_cle
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source) for source in sources], catalog={
-                "kind": "subframe_collection", "name": "Group",
+                "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group",
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"]
             first, second = (await request(client, "GET", path + "/files", 200))["items"]
@@ -463,8 +467,9 @@ def test_collection_reports_completed_members_and_retries(tmp_path, monkeypatch,
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
+            camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=list(map(str, sources)), catalog={
-                "kind": "subframe_collection", "name": "Group",
+                "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group",
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"]
             members = (await request(client, "GET", path + "/files", 200))["items"]

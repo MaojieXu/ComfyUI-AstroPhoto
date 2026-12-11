@@ -40,9 +40,9 @@ test('a persistent notice updates its action language even when its title is unc
   app.extensionManager.toast.error.mockReturnValueOnce(12).mockReturnValue(13);
   const wrapper = mount(node(ref('AstroPhoto')), { global: { plugins: [i18n] } });
   try {
-    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1].action?.label).toBe('Retry');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1].action?.label).toBe('Diagnostics');
     i18n.global.locale.value = 'zh';
-    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1].action?.label).toBe('重试');
+    await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1].action?.label).toBe('诊断详情');
     expect(app.extensionManager.toast.dismiss).toHaveBeenCalledWith(12);
   } finally { wrapper.unmount(); }
 });

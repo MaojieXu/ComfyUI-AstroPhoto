@@ -28,7 +28,7 @@ def test_import_candidates_use_shared_rules_without_writes(tmp_path):
                 session.add(AssetLocation(id=str(uuid4()), asset_id=key, workspace_id=workspace, relative_key=key + ".fit"))
                 session.add(CalibrationMaster(id=key, name=kind, type=kind, temperature_c=-9,
                                               camera_id=camera_id, camera_snapshot=snapshot,
-                                              bias_calibration_state="calibrated", created_at_utc="now", updated_at_utc="now"))
+                                              created_at_utc="now", updated_at_utc="now"))
                 reserve_name(session, kind, key)
                 touch_dates(session, key, created=True)
             session.add(SubframeCollection(id=collection, name="Frames", frame_type="dark", calibration_state="unknown",
@@ -50,7 +50,7 @@ def test_import_candidates_use_shared_rules_without_writes(tmp_path):
         by_name = service.list_resources(runtime, "calibration_master", {"collection_name": "Frames", "expected_collection_id": collection})
         assert by_name["collection_id"] == collection and by_name["items"][0]["id"] == bias
         candidate = next(item for item in response["items"] if item["id"] == dark)
-        assert "possible_duplicate_bias" in candidate["warnings"]
+        assert not candidate["warnings"]
         assert len(service.import_calibration_candidates(runtime, {"frame_type": "bias"}, {})["items"]) == 0
         with runtime.db.session(transaction="read") as session:
             assert session.scalar(select(func.count()).select_from(SubframeCollection)) == 1

@@ -17,9 +17,16 @@ import type { Asset } from '../../src/features/assets/api';
 import type { Project } from '../../src/features/assets/projects/api';
 import '../../src/styles/theme.css';
 import { app } from '../host';
+import { startWorkflowCache, workflowCache } from '../../src/host/workflowCache';
 import { status } from '../host/fixtures';
 
 const prefix = '/astrophoto/v1';
+const captureCamera = { id: '77777777-7777-4777-8777-777777777777', equipment_type: 'camera',
+  name: 'Import test camera', product_name: 'Fixture', row_version: 1, notes: null };
+const captureTrain = { id: '88888888-8888-4888-8888-888888888888', name: 'Import test group',
+  notes: null, row_version: 1, camera_id: captureCamera.id, primary_optics_id: null,
+  accessory_id: null, filter_ids: [], other_ids: [], components: [captureCamera],
+  summary: { camera: captureCamera.name, primary_optics: null, accessories: [], filters: [], others: [] } };
 const asset: Asset = {
   id: '11111111-1111-4111-8111-111111111111', revision: 1, name: 'Andromeda.fit', size_bytes: 55,
   workspace_id: '33333333-3333-4333-8333-333333333333', available: true,
@@ -47,10 +54,16 @@ function facet(row: { id: string; name: string; asset_type: string; [key: string
     ...(row.asset_type === 'master_frame' ? { master_type: 'unknown' } : {}), ...row };
 }
 function serve(override?: Handler) {
+  startWorkflowCache(app);
+  workflowCache(app)!.setStorageReady(true);
   app.api.fetchApi.mockImplementation(async (path: string, request: RequestInit = {}) => {
     const response = override?.(path, request);
     if (response) return response;
     if (path === prefix + '/status') return Response.json(status);
+    if (path.includes('/equipment?')) return Response.json({ items: [captureCamera], next: null });
+    if (path.includes('/optical-trains?')) return Response.json({ items: [captureTrain], next: null });
+    if (path === prefix + '/optical-trains/' + captureTrain.id) return Response.json(captureTrain);
+    if (path.includes('/catalog/calibration-candidates?')) return empty();
     if (path === prefix + '/storage/lifecycle') return Response.json({ status: 'ready', lifecycle_status: 'ready',
       step: null, error: null, data_root: { path: 'C:/test' }, notices: [] });
     if (path === prefix + '/storage/native-picker') {
@@ -67,6 +80,7 @@ function serve(override?: Handler) {
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
+  workflowCache(app)?.setStorageReady(false);
   sessionStorage.removeItem('astrophoto.directImport.v1');
   vi.restoreAllMocks();
   app.api.fetchApi.mockReset();
@@ -105,6 +119,24 @@ async function createProjectAction() {
   if (!root) throw new Error('Project panel unavailable');
   root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
   await page.getByRole('menuitem', { name: 'Create project', exact: true }).click();
+}
+
+async function selectCaptureCamera(purpose: string) {
+  await page.getByRole('combobox', { name: purpose, exact: true }).click();
+  await page.getByRole('option', { name: 'Dark', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Camera', exact: true }).click();
+  await page.getByRole('option', { name: captureCamera.name, exact: true }).click();
+}
+
+async function retryNotice() {
+  app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  const [dialog] = app.extensionManager.dialog.showExtensionDialog.mock.calls.at(-1)!;
+  const details = mount(dialog.component);
+  try {
+    await details.findAll('button').find(button => button.text() === 'Retry')!.trigger('click');
+  } finally {
+    details.unmount();
+  }
 }
 
 async function allAssets() { await tab('All Assets').click(); }
@@ -188,9 +220,9 @@ test('facet filtering keeps matching subframe groups and combines categories', a
 });
 
 test.each([
-  { kind: 'video', endpoint: 'video', train: true },
-  { kind: 'image_result', endpoint: 'image_result', train: true },
-])('catalog $endpoint detail shows the registered location', async ({ kind, endpoint, train }) => {
+  { kind: 'video', endpoint: 'video' },
+  { kind: 'image_result', endpoint: 'image_result' },
+])('catalog $endpoint detail shows the registered location', async ({ kind, endpoint }) => {
   serve(path => {
     if (path === prefix + '/storage') return Response.json(storage(1));
     if (path === prefix + '/catalog/' + endpoint + '/' + asset.id) return Response.json({
@@ -208,9 +240,7 @@ test.each([
   await expect.element(page.getByText('C:/test/workspace/objects/images/result.fit')).toBeVisible();
   await expect.element(page.getByText('Test note')).toBeVisible();
   expect(wrapper.find('.ap-catalog-subtitle').text()).toBe(endpoint === 'video' ? 'Video' : 'Image Result');
-  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
-  expect(page.getByText('Imaging train').elements().length).toBe(train ? 1 : 0);
-  await expect.element(page.getByText('Historic H-alpha')).toBeVisible();
+  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).not.toBeInTheDocument();
 });
 
 test.each([{}, { master_type: null }, { master_type: 'invalid' }])('master detail rejects missing or invalid purpose', async fields => {
@@ -390,11 +420,7 @@ test('asset edits preserve a deleted equipment group by its historical ID', asyn
   const historical = { ...asset, attributes: { ...asset.attributes, optical_train_id: groupId } };
   let sent: unknown;
   serve((path, request) => {
-    if (path === prefix + '/optical-trains/' + groupId) return Response.json({
-      id: groupId, name: 'M31 original setup', notes: null, status: 'deleted', row_version: 2, has_draft: false,
-      camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [], other_ids: [],
-      summary: { camera: null, primary_optics: null, accessories: [], filters: [], others: [] },
-    });
+    if (path === prefix + '/optical-trains/' + groupId) return Response.json({ error: { code: 'TRAIN_NOT_FOUND' } }, { status: 404 });
     if (path === prefix + '/library/assets/' + asset.id && request.method === 'PATCH') {
       sent = JSON.parse(String(request.body));
       return Response.json(historical);
@@ -404,36 +430,10 @@ test('asset edits preserve a deleted equipment group by its historical ID', asyn
   const wrapper = mount(AssetEditor, { attachTo: document.body, props: { asset: historical },
     global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => wrapper.unmount());
-  await expect.element(page.getByRole('combobox', { name: 'Equipment group' })).toHaveTextContent('M31 original setup · Deleted');
+  await expect.element(page.getByRole('combobox', { name: 'Equipment group' })).toHaveTextContent(groupId);
   await page.getByRole('textbox', { name: 'Target', exact: true }).fill('M31 core');
   await button('Save').click();
   expect(sent).toMatchObject({ attributes: { target: 'M31 core', optical_train_id: groupId } });
-});
-
-test.each([
-  ['equipment group', 'Equipment Train', '', { equipment_train_id: null, filter_state: 'unknown', filter_id: null }],
-  ['filter only', 'Filter', 'none', { filter_state: 'none', filter_id: null }],
-] as const)('the image result editor updates %s without writing unrelated fields', async (_case, label, option, patch) => {
-  let sent: unknown;
-  const trainId = '88888888-8888-4888-8888-888888888888';
-  const filterId = '99999999-9999-4999-8999-999999999999';
-  serve((path, request) => {
-    if (path === prefix + '/catalog/image_result/' + asset.id && request.method === 'PATCH') {
-      sent = JSON.parse(String(request.body));
-      return Response.json({});
-    }
-  });
-  const wrapper = mount(CatalogEditor, { attachTo: document.body, props: {
-    endpoint: 'image_result/' + asset.id, group: false,
-    record: { name: 'Result', asset_type: 'image_result', revision: 1, equipment_train_id: trainId,
-      equipment_snapshot: { name: 'Imaging train' }, filter_state: 'selected', filter_id: filterId, filter_snapshot: { name: 'L' } },
-  }, global: { plugins: [createFrontendI18n()] } });
-  cleanups.push(() => wrapper.unmount());
-  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
-  await page.getByRole('combobox', { name: label, exact: true }).click();
-  await page.getByRole('option', { name: option === 'none' ? 'None' : 'Unspecified', exact: true }).click();
-  await button('Save').click();
-  await vi.waitFor(() => expect(sent).toEqual({ revision: 1, ...patch }));
 });
 
 test('outer asset rows show name and type without batch selection or actions', async () => {
@@ -760,7 +760,7 @@ test('filter options report a loading failure and can retry', async () => {
   await allAssets();
   await button('Filters').click();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
-  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  await retryNotice();
   await expect.element(button('Master Frame 1')).toBeVisible();
 });
 
@@ -776,7 +776,7 @@ test('filter options reject a missing pagination cursor and recover on retry', a
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   await expect.element(page.getByText('No filter options available yet.')).not.toBeInTheDocument();
   malformed = false;
-  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  await retryNotice();
   await expect.element(button('Master Frame 1')).toBeVisible();
 });
 
@@ -797,7 +797,7 @@ test('import calibration rejects malformed candidate responses', async () => {
     if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/M31' });
     if (path === prefix + '/catalog/source-folder') return Response.json({ names: ['a.fit'] });
     if (path.startsWith(prefix + '/catalog/calibration-candidates?')) return Response.json({ items: [{
-      id: 'master', name: 'Dark', master_type: 'dark', status: 'invalid',
+      id: 'master', name: 'Dark', master_type: false,
     }], next: null });
     return undefined;
   });
@@ -839,6 +839,8 @@ test('subframe import keeps one master per type and waits for candidate verifica
   await page.getByRole('option', { name: 'Light', exact: true }).click();
   const dark = page.getByRole('combobox', { name: 'Dark', exact: true });
   const bias = page.getByRole('combobox', { name: 'Bias', exact: true });
+  await page.getByRole('combobox', { name: 'Equipment Train', exact: true }).click();
+  await page.getByRole('option', { name: captureTrain.name, exact: true }).click();
   await expect.element(dark).toBeEnabled();
   const darkControl = dark.element();
   const darkLabel = element.querySelector(`label[for="${darkControl.id}"]`)!;
@@ -848,13 +850,11 @@ test('subframe import keeps one master per type and waits for candidate verifica
   await page.getByRole('option', { name: 'First dark' }).click();
   await bias.click();
   await page.getByRole('option', { name: 'First bias' }).click();
-  await dark.click();
-  await page.getByRole('option', { name: 'Second dark' }).click();
-  await expect.element(bias).toHaveTextContent('First bias');
   await page.getByRole('textbox', { name: 'Name' }).fill('Calibrated group');
   await expect.element(button('Import')).toBeEnabled();
   failCandidates = true;
-  await page.getByRole('spinbutton', { name: 'Exposure (s)', exact: true }).fill('120');
+  await dark.click();
+  await page.getByRole('option', { name: 'Second dark' }).click();
   await expect.element(page.getByText('Retry checking the selected master frames before importing.')).toBeVisible();
   await expect.element(dark).toHaveTextContent('Second dark');
   await expect.element(bias).toHaveTextContent('First bias');
@@ -942,6 +942,7 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   files.forEach(file => captured.items.add(file));
   directoryPicker.files = captured.files;
   directoryPicker.dispatchEvent(new Event('change', { bubbles: true }));
+  await selectCaptureCamera('Frame Type');
   await button('Import').click();
   await vi.waitFor(() => expect(previews).toEqual([expect.objectContaining({ settings_revision: 3,
     catalog: expect.objectContaining({ kind: 'subframe_collection', name: 'Panel01' }),
@@ -967,7 +968,7 @@ test('copy previews file metadata, writes on confirmation and resumes only the m
   const reselect = element.querySelector<HTMLInputElement>('.ap-operation input[type=file]')!;
   pick(reselect, files[1]);
   await button('Retry remaining files (1)').click();
-  await expect.element(page.getByText('Imported 2 of 2 files', { exact: true })).toBeVisible();
+  await expect.element(button('All Assets')).toBeVisible();
   expect(puts).toEqual(['M31.fit', 'Moon.fit', 'Moon.fit']);
   await vi.waitFor(() => expect(sessionStorage.getItem('astrophoto.directImport.v1')).toBeNull());
 });
@@ -1021,8 +1022,9 @@ test('subframe copy preflights the whole manifest and uploads it to the single w
   }
   input.files = selected.files;
   input.dispatchEvent(new Event('change', { bubbles: true }));
+  await selectCaptureCamera('Frame Type');
   await button('Import').click();
-  await expect.element(page.getByText('Imported 2 of 2 files', { exact: true })).toBeVisible();
+  await expect.element(button('All Assets')).toBeVisible();
   expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ settings_revision: 5,
     files: files.map(file => ({ name: file.name, size_bytes: file.size, last_modified_ms: file.lastModified })),
     catalog: expect.objectContaining({ kind: 'subframe_collection', name: 'M31' }) }));
@@ -1055,18 +1057,10 @@ test('UX-14/20/23: revision conflict preserves modified metadata; Reference has 
   }]);
 });
 
-test.each(['Master Frame', 'Image Result'])('%s saves the same image result model', async kind => {
+test('processed image imports without equipment or capture fields', async () => {
   const checked = vi.fn();
-  const trainId = '88888888-8888-4888-8888-888888888888';
-  const filterId = '99999999-9999-4999-9999-999999999999';
-  const train = { id: trainId, name: 'Imaging train', notes: null, status: 'published', row_version: 1,
-    camera_id: null, primary_optics_id: null, accessory_id: null, filter_ids: [filterId], other_ids: [],
-    summary: { camera: null, primary_optics: null, accessories: [], filters: ['L'], others: [] } };
   serve((path, request) => {
     if (path === prefix + '/storage') return Response.json(storage(3));
-    if (path === prefix + '/storage/native-picker') return Response.json({ status: 'selected', path: 'C:/Photos/stack.fit' });
-    if (path.startsWith(prefix + '/optical-trains?')) return Response.json({ items: [train], next: null });
-    if (path === prefix + '/optical-trains/' + trainId) return Response.json(train);
     if (path === prefix + '/library/direct-imports/preview') {
       checked(JSON.parse(String(request.body)));
       return Response.json({ preview_id: 'preview', file_count: 1, failed: 1, size_bytes: 8, workspaces: [] });
@@ -1075,27 +1069,14 @@ test.each(['Master Frame', 'Image Result'])('%s saves the same image result mode
   const { element } = openSidebar();
   vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   await importAssets();
-  await kindButton(kind).click();
+  await kindButton('Image Result').click();
   selectImportFile(element, new File(['12345678'], 'stack.fit', { lastModified: 1234 }));
   await page.getByRole('textbox', { name: 'Name' }).fill('Stack');
-  if (kind === 'Image Result') {
-    await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).toBeVisible();
-    const trainSelect = page.getByRole('combobox', { name: 'Equipment Train', exact: true });
-    await trainSelect.click();
-    await page.getByRole('option', { name: 'Imaging train', exact: true }).click();
-    const filterSelect = page.getByRole('combobox', { name: 'Filter', exact: true });
-    await filterSelect.click();
-    await page.getByRole('option', { name: 'L', exact: true }).click();
-  }
+  await expect.element(page.getByRole('heading', { name: 'Equipment and filter' })).not.toBeInTheDocument();
   await button('Import').click();
   await vi.waitFor(() => expect(checked).toHaveBeenCalledWith({
-    files: [{ name: 'stack.fit', size_bytes: 8, last_modified_ms: 1234 }], settings_revision: 3, catalog: { kind: 'image_result', name: 'Stack', notes: null,
-      asset_type: kind === 'Master Frame' ? 'master_frame' : 'image_result',
-      ...(kind === 'Master Frame' ? { master_type: 'unknown' } : {}),
-      exposure_seconds: null, iso: null, gain: null, offset: null, temperature_c: null, readout_mode: null,
-      equipment_train_id: kind === 'Image Result' ? trainId : null,
-      filter_state: kind === 'Image Result' ? 'selected' : 'unknown',
-      filter_id: kind === 'Image Result' ? filterId : null },
+    files: [{ name: 'stack.fit', size_bytes: 8, last_modified_ms: 1234 }], settings_revision: 3,
+    catalog: { kind: 'image_result', asset_type: 'image_result', name: 'Stack', notes: null },
   }));
 });
 
@@ -1114,8 +1095,7 @@ test('calibration master is configured during the master frame import', async ()
   await importAssets();
   await kindButton('Master Frame').click();
   selectImportFile(element, new File(['12345678'], 'dark.fit', { lastModified: 1234 }));
-  await page.getByRole('combobox', { name: 'Master purpose' }).click();
-  await page.getByRole('option', { name: 'Dark', exact: true }).click();
+  await selectCaptureCamera('Master purpose');
   await button('Import').click();
   await vi.waitFor(() => expect(checked).toHaveBeenCalledWith(expect.objectContaining({
     catalog: expect.objectContaining({ kind: 'image_result', asset_type: 'master_frame', master_type: 'dark' }),
@@ -1172,6 +1152,7 @@ test('asset import displays a clear duplicate name error', async () => {
   await importAssets();
   await kindButton('Master Frame').click();
   selectImportFile(element, new File(['12345678'], 'duplicate.fit', { lastModified: 1234 }));
+  await selectCaptureCamera('Master purpose');
   await button('Import').click();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.some(([title]) => /asset name is already in use/i.test(title))).toBe(true);
 });
@@ -1197,7 +1178,7 @@ test('an existing master frame can be edited into a calibration master', async (
   await vi.waitFor(() => expect(writes).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, master_type: 'dark' })));
 });
 
-test('catalog editor retains historical camera and source when lists do not contain them', async () => {
+test('catalog editor retains a historical camera when renaming a master', async () => {
   let sent: unknown;
   serve((path, request) => {
     if (path.startsWith(prefix + '/catalog/subframe_collection?')) return empty();
@@ -1210,11 +1191,9 @@ test('catalog editor retains historical camera and source when lists do not cont
     endpoint: 'calibration_master/' + asset.id, group: false,
     record: { name: 'Master', revision: 1, asset_type: 'master_frame', master_type: 'dark',
       camera_id: 'missing-camera', camera_snapshot: { name: 'Historic camera' },
-      source_collection_id: 'missing-source', source_collection_name: 'Historic source', filter_state: 'unknown' },
+      filter_state: 'unknown' },
   }, global: { plugins: [createFrontendI18n()] } });
   cleanups.push(() => wrapper.unmount());
-  await expect.element(page.getByRole('combobox', { name: 'Camera', exact: true })).toHaveTextContent('Historic camera');
-  await expect.element(page.getByRole('combobox', { name: 'Source subframe group', exact: true })).toHaveTextContent('Historic source');
   await page.getByRole('textbox', { name: 'Name' }).fill('Renamed');
   await button('Save').click();
   await vi.waitFor(() => expect(sent).toEqual({ revision: 1, name: 'Renamed' }));
@@ -1360,7 +1339,7 @@ test('a cancelled asset picker read cannot open the picker after a newer refresh
   await expect.element(button('Original')).toBeVisible();
   await projectAction(project.name, 'Add existing assets');
   await vi.waitFor(() => expect(pending).toHaveLength(1));
-  app.api.dispatchEvent(new Event('reconnected'));
+  app.api.dispatchEvent(new Event('astrophoto.library_changed'));
   await vi.waitFor(() => expect(pending).toHaveLength(2));
   expect(pending[0].signal.aborted).toBe(true);
   pending[1].resolve(Response.json({ project, items: [
@@ -1391,9 +1370,9 @@ test('project tree ignores an older refresh that finishes after a newer one', as
   await tab('Projects').click();
   await button(project.name).click();
   await expect.element(button('Original')).toBeVisible();
-  app.api.dispatchEvent(new Event('reconnected'));
+  app.api.dispatchEvent(new Event('astrophoto.library_changed'));
   await vi.waitFor(() => expect(pending).toHaveLength(1));
-  app.api.dispatchEvent(new Event('reconnected'));
+  app.api.dispatchEvent(new Event('astrophoto.library_changed'));
   await vi.waitFor(() => expect(pending).toHaveLength(2));
   expect(pending[0].signal.aborted).toBe(true);
   pending[1].resolve(Response.json({ project, items: [
@@ -1477,7 +1456,7 @@ test('deleting a project cancels its pending tree refresh', async () => {
   await tab('Projects').click();
   await button(project.name).click();
   await vi.waitFor(() => expect(reads).toBe(1));
-  app.api.dispatchEvent(new Event('reconnected'));
+  app.api.dispatchEvent(new Event('astrophoto.library_changed'));
   await vi.waitFor(() => expect(pending).toBeDefined());
   await projectAction(project.name, 'Remove Project');
   await vi.waitFor(() => expect(deleted).toBe(true));
@@ -1812,7 +1791,7 @@ test('project inline creation preserves a valid name and can retry after a servi
   await userEvent.keyboard('{Enter}');
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action).toBeTruthy();
   await expect.element(page.getByRole('textbox', { name: 'Folder name' })).toHaveValue('Raw');
-  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  await retryNotice();
   await vi.waitFor(() => expect(attempts).toBe(2));
   await vi.waitFor(() => expect(page.getByRole('textbox', { name: 'Folder name' }).elements()).toHaveLength(0));
 });
@@ -1943,7 +1922,7 @@ test('project subframe groups expand in place, retry a page, and expose read-onl
   await vi.waitFor(() => expect(scrollIntoPage).toBeDefined());
   scrollIntoPage?.();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.at(-1)?.[1]?.action).toBeTruthy();
-  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  await retryNotice();
   await expect.element(button(second.file_name)).toBeVisible();
   await expect.element(page.getByText('Subframe Group · 2 frames', { exact: true })).toBeVisible();
   await button(first.file_name).click();
@@ -1972,6 +1951,6 @@ test('detailed library errors notify the host and retain their retry control', a
   cleanups.push(() => { wrapper.unmount(); element.remove(); Reflect.deleteProperty(app.extensionManager, 'toast'); });
   expect(toast.error).toHaveBeenCalledTimes(1);
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
-  await app.extensionManager.toast.error.mock.calls.at(-1)![1].action.onClick();
+  await retryNotice();
   expect(retry).toHaveBeenCalledTimes(1);
 });

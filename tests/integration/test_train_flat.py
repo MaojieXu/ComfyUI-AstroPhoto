@@ -26,15 +26,14 @@ def test_train_flat_http(tmp_path):
                 train = await response.json()
                 path = BASE + "/optical-trains/" + train["id"]
                 response = await client.patch(path, headers=HEADERS, json={"name": "Updated"})
-                assert response.status == 200
-                assert (await response.json())["name"] == "Updated"
+                assert response.status == 405
                 response = await client.get(path, headers=HEADERS)
-                assert (await response.json())["name"] == "Updated"
+                assert (await response.json())["name"] == "Test"
                 for name in ("Alpha", "Zulu"):
                     assert (await client.post(BASE + "/optical-trains", headers=HEADERS, json={"name": name})).status == 201
                 response = await client.get(BASE + "/optical-trains?sort=name_asc&limit=2", headers=HEADERS)
                 page = await response.json()
-                assert [item['name'] for item in page['items']] == ['Alpha', 'Updated']
+                assert [item['name'] for item in page['items']] == ['Alpha', 'Test']
                 response = await client.get(BASE + "/optical-trains", headers=HEADERS,
                                             params={'sort': 'name_asc', 'limit': '2', 'after': page['next']})
                 assert [item['name'] for item in (await response.json())['items']] == ['Zulu']

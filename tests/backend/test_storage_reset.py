@@ -379,7 +379,7 @@ def test_reset_cross_volume_failure_keeps_originals(storage, monkeypatch):
         assert committed_reset(root) is None
 
 
-def test_interrupted_rebuild_is_not_resumed_by_open_but_resumes_on_request(storage, monkeypatch):
+def test_open_resumes_interrupted_rebuild_and_preserves_backup(storage, monkeypatch):
     root = storage.root
     workspace = workspace_of(storage)
     media = write_media_asset(storage, workspace)
@@ -403,29 +403,14 @@ def test_interrupted_rebuild_is_not_resumed_by_open_but_resumes_on_request(stora
     try:
         lifecycle.open()
         status = lifecycle.wait()
-        assert status["status"] == "waiting_user"
-        assert status["error"]["code"] == "RECOVERY_REQUIRED"
-        assert status["error"]["details"]["reason"] == "reset_interrupted"
-        assert status["error"]["details"]["config_invalid"] is False
-        assert status["reset"]["step"] == "failed"
-        assert status["reset"]["backup_path"] == str(backup)
-        assert status["reset"]["moved"] == journal["moved"]
-        assert status["reset"]["error"]["code"] == "RECOVERY_REQUIRED"
-        # Opening did not move or rebuild anything.
-        assert not (root / "config/settings.json").exists()
-        assert not (root / DATABASE_FILE).exists()
+        assert status["status"] == "ready"
+        assert (root / DATABASE_FILE).is_file()
         assert read_json(backup / "config/settings.json") == settings
         assert backups(root) == [backup]
+        assert media.read_bytes() == b"frame bytes"
+        assert load_reset(root) is None
     finally:
         lifecycle.close()
-
-    result = reset_storage(root)
-    assert result["backup_path"] == str(backup)
-    assert result["moved"] == journal["moved"]
-    assert backups(root) == [backup]
-    assert media.read_bytes() == b"frame bytes"
-    assert committed_reset(root) is not None
-
 
 def test_committed_rebuild_reopens_without_touching_its_files(storage):
     root = storage.root
@@ -596,7 +581,7 @@ def test_reset_refuses_a_pending_database_restore(storage):
     assert workspace.is_dir()
 
 
-def test_rebuild_missing_workspace_directory_keeps_the_journal(storage):
+def test_open_recreates_missing_staging_before_journal_finalization(storage):
     root = storage.root
     workspace = workspace_of(storage)
     storage.close()
@@ -604,21 +589,14 @@ def test_rebuild_missing_workspace_directory_keeps_the_journal(storage):
     (workspace / ".staging").rmdir()
 
     assert committed_reset(root) is None
-    with pytest.raises(StorageError) as caught:
-        open_storage_resources(root, {}, coordinate=False)
-    assert "Resume the interrupted rebuild" in str(caught.value)
-    assert load_reset(root) is not None
-
-    reset_storage(root)
-    assert (workspace / ".staging").is_dir()
-    assert committed_reset(root) is not None
     service = open_storage_resources(root, {}, coordinate=False)
     try:
+        assert (workspace / ".staging").is_dir()
+        assert committed_reset(root) is not None
         complete_pending_reset(root)
+        assert load_reset(root) is None
     finally:
         service.close()
-    assert load_reset(root) is None
-
 
 def test_layout_check_accepts_the_workspace_the_reset_created(storage, tmp_path):
     root = storage.root

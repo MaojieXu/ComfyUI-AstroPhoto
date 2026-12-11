@@ -66,7 +66,7 @@ test('a waiting-retry failure notifies once across automatic checks and clears w
     await flushRequest();
     expect(error).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledWith('The AstroPhoto data directory could not be opened.', expect.objectContaining({
-      duration: Infinity, closable: true, action: expect.objectContaining({ label: 'View recovery options', onClick: expect.any(Function) }),
+      duration: Infinity, closable: true, action: expect.objectContaining({ label: 'Diagnostics', onClick: expect.any(Function) }),
     }));
     await vi.advanceTimersByTimeAsync(5000);
     await flushRequest();
@@ -91,11 +91,11 @@ test('waiting_user uses low-frequency checks', async () => {
   try {
     mountLifecycle();
     await vi.advanceTimersByTimeAsync(0);
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(1);
     await vi.advanceTimersByTimeAsync(9999);
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
   } finally {
     vi.useRealTimers();
   }
@@ -107,21 +107,21 @@ test('waiting_user stops checking while hidden and checks at once when visible',
   const wrapper = mountLifecycle();
   try {
     await flushRequest();
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(1);
     await vi.advanceTimersByTimeAsync(10000);
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
     setDocumentVisibility('hidden');
     await vi.advanceTimersByTimeAsync(40000);
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
     setDocumentVisibility('visible');
     await flushRequest();
-    expect(calls()).toBe(4);
+    expect(calls()).toBe(3);
     // flushRequest advances up to 6ms past the immediate check, so keep that slack
     // before expecting the next periodic check.
     await vi.advanceTimersByTimeAsync(9980);
-    expect(calls()).toBe(4);
+    expect(calls()).toBe(3);
     await vi.advanceTimersByTimeAsync(30);
-    expect(calls()).toBe(5);
+    expect(calls()).toBe(4);
   } finally {
     Reflect.deleteProperty(document, 'visibilityState');
     wrapper.unmount();
@@ -136,18 +136,18 @@ test('an explicit refresh mid-cycle checks at once and restarts the waiting peri
   const wrapper = mountLifecycle(value => { controller = value; });
   try {
     await flushRequest();
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(1);
     await vi.advanceTimersByTimeAsync(4000);
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(1);
     void controller.refresh();
     await flushRequest();
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
     // flushRequest moves up to 6ms past each check, so the canceled cycle would have
     // fired by 10006ms while the refreshed cycle cannot fire before 14000ms.
     await vi.advanceTimersByTimeAsync(9000);
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
     await vi.advanceTimersByTimeAsync(1010);
-    expect(calls()).toBe(4);
+    expect(calls()).toBe(3);
   } finally {
     wrapper.unmount();
     vi.useRealTimers();
@@ -170,12 +170,12 @@ test('waiting_user keeps one failure notification and withdraws it after recover
     state = lifecycle('waiting_user', failure('two', 'Retry attempt 2 failed.'));
     await vi.advanceTimersByTimeAsync(10000);
     await flushRequest();
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(2);
     expect(error).toHaveBeenCalledTimes(1);
     state = lifecycle('ready');
     await vi.advanceTimersByTimeAsync(10000);
     await flushRequest();
-    expect(calls()).toBe(4);
+    expect(calls()).toBe(3);
     expect(dismiss).toHaveBeenCalledWith(61);
     expect(error).toHaveBeenCalledTimes(1);
   } finally {
@@ -219,7 +219,7 @@ test('reopening the panel does not repeat the same open failure', async () => {
     const first = mountLifecycle();
     await vi.advanceTimersByTimeAsync(0);
     expect(error).toHaveBeenCalledWith('The AstroPhoto data directory could not be opened.', expect.objectContaining({
-      action: expect.objectContaining({ label: 'View recovery options', onClick: expect.any(Function) }),
+      action: expect.objectContaining({ label: 'Diagnostics', onClick: expect.any(Function) }),
     }));
     expect(error).toHaveBeenCalledTimes(1);
     first.unmount();
@@ -232,100 +232,38 @@ test('reopening the panel does not repeat the same open failure', async () => {
   }
 });
 
-test('failure recovery opens diagnostics and requires confirmation before rebuilding', async () => {
-  const state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Restore the database.', details: null });
-  let submitted = false;
-  let completed = false;
-  app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.endsWith('/native-picker')) return Response.json({ status: 'unavailable', path: null });
-    if (path.endsWith('/reset')) {
-      submitted = true;
-      return Response.json({});
-    }
-    if (completed) return Response.json({ ...lifecycle('ready'),
-      reset: { step: 'completed', backup_path: 'D:/User backups/backup', moved: [] },
-    });
-    return Response.json(submitted ? {
-      ...lifecycle('resetting'),
-      reset: { step: 'backing_up', backup_path: 'D:/User backups/backup', moved: [], copied_bytes: 25, total_bytes: 100 },
-    } : state);
-  });
+test('failure details require confirmation before rebuilding beside the data directory', async () => {
+  const state = lifecycle('waiting_user', { code: 'RECOVERY_REQUIRED', message: 'Invalid settings.', details: { config_invalid: true } });
+  app.api.fetchApi.mockImplementation(async path => Response.json(path.endsWith('/reset') ? {} : state));
   const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
   const close = vi.fn();
-  dialog.mockImplementation(({ key }: { key: string }) => {
-    // ComfyUI stores a prefixed key but closes using the key supplied by the extension.
-    const stored = key.startsWith('extension-') ? key : `extension-${key}`;
-    return { closeDialog: () => { if (key === stored) close(key); } };
-  });
-  const wrapper = mountLifecycle();
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
-  const options = app.extensionManager.toast.error.mock.calls.at(-1)![1];
-  options.action.onClick();
-  const recovery = mount(dialog.mock.calls.at(-1)![0].component);
-  expect(recovery.text()).toContain('Restore the database.');
-  expect(recovery.text()).not.toContain('Select original database…');
-  // The host mounts the dialog with a separate Vue runtime, so the action
-  // must be an HTML vnode and must not need an extension Vue slot.
-  const render = dialog.mock.calls.at(-1)![0].component.setup();
-  const button = render().children[1].children[0];
-  expect(button.type).toBe('button');
-  expect(button.children).toBe('Clean up and rebuild…');
-  await recovery.get('button').trigger('click');
-  await expect.poll(() => dialog.mock.calls.length).toBe(2);
-  expect(close).toHaveBeenCalled();
-  const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
-  expect(rebuild.text()).not.toContain('Delete');
-  const start = rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!;
-  expect(start.attributes('disabled')).toBeUndefined();
-  expect(app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/native-picker'))).toBe(false);
-  await rebuild.findAll('button').find(item => item.text() === 'Change backup location…')!.trigger('click');
-  await rebuild.findAll('button').find(item => item.text() === 'Choose folder')!.trigger('click');
-  await expect.poll(() => rebuild.text()).toContain('Enter a folder path on the host computer.');
-  await rebuild.get('input').setValue('D:/User backups');
-  expect(rebuild.text()).toContain('D:/User backups/AstroPhoto-backup-');
-  expect(app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(false);
-  await start.trigger('click');
-  await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(true);
-  await expect.poll(() => rebuild.get('progress').attributes('value')).toBe('25');
-  expect(rebuild.get('progress').attributes('max')).toBe('100');
-  completed = true;
-  await expect.poll(() => rebuild.text(), { timeout: 4000 }).toContain('AstroPhoto data rebuilt.');
-  await rebuild.findAll('button').find(item => item.text() === 'Close')!.trigger('click');
-  expect(close).toHaveBeenLastCalledWith(dialog.mock.calls.at(-1)![0].key);
-  rebuild.unmount();
-  recovery.unmount();
-  wrapper.unmount();
-});
-
-test('a configuration error opens one confirmation with the default backup location', async () => {
-  const state = lifecycle('waiting_user', { code: 'RECOVERY_REQUIRED', message: 'Invalid settings.', details: { config_invalid: true } });
-  app.api.fetchApi.mockImplementation(async (path: string) => Response.json(path.endsWith('/reset') ? {} : state));
-  const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
-  dialog.mockReturnValue({ closeDialog: vi.fn() });
+  dialog.mockReturnValue({ closeDialog: close });
   const wrapper = mountLifecycle();
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   const notice = app.extensionManager.toast.error.mock.calls.at(-1)![1];
-  expect(notice.action.label).toBe('Clean up and rebuild…');
+  expect(notice.action.label).toBe('Diagnostics');
   notice.action.onClick();
-  expect(dialog.mock.calls).toHaveLength(1);
+  const details = mount(dialog.mock.calls.at(-1)![0].component);
+  expect(details.text()).toContain('Invalid settings.');
+  await details.findAll('button').find(button => button.text() === 'Clean up and rebuild…')!.trigger('click');
+  expect(dialog.mock.calls).toHaveLength(2);
   const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
-  const preview = rebuild.text().match(/C:\/AstroPhoto Backups\/AstroPhoto-backup-([a-f0-9-]+)/);
-  expect(preview).not.toBeNull();
-  expect(rebuild.get('summary').text()).toBe('Diagnostics');
-  expect(rebuild.find('input').exists()).toBe(false);
+  expect(rebuild.text()).toContain(state.data_root.path + '.backup-N');
   expect(app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(false);
   await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
   await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/reset'))).toBe(true);
   const [, request] = app.api.fetchApi.mock.calls.find(([path]) => path.endsWith('/reset'))!;
-  expect(JSON.parse(String(request.body))).toEqual({ backup_id: preview?.[1] });
+  expect(JSON.parse(String(request.body))).toEqual({});
+  expect(close).toHaveBeenCalledTimes(2);
   rebuild.unmount();
+  details.unmount();
   wrapper.unmount();
 });
 
 test('open failure details list the latest unrecognized names on separate lines', async () => {
   vi.useFakeTimers();
   let state = lifecycle('waiting_user', { code: 'TARGET_NOT_EMPTY', message: 'Directory contains unrecognized items.',
-    details: { path: 'C:/fixture', entries: ['first.fit', '旧目录'] }, event_id: '12345678-1234-1234-1234-123456789abc' });
+    details: { path: 'C:/fixture', entries: ['first.fit', '旧目录'], request_id: '12345678-1234-1234-1234-123456789abc' } });
   app.api.fetchApi.mockImplementation(async () => Response.json(state));
   const error = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
   const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
@@ -335,7 +273,7 @@ test('open failure details list the latest unrecognized names on separate lines'
     await flushRequest();
     expect(error).toHaveBeenCalledTimes(1);
     state = lifecycle('waiting_user', { code: 'TARGET_NOT_EMPTY', message: 'Directory contains unrecognized items.',
-      details: { path: 'C:/fixture', entries: ['new.fit', '目录'] }, event_id: '12345678-1234-1234-1234-123456789abc' });
+      details: { path: 'C:/fixture', entries: ['new.fit', '目录'], request_id: '12345678-1234-1234-1234-123456789abc' } });
     await vi.advanceTimersByTimeAsync(10000);
     expect(error).toHaveBeenCalledTimes(1);
     error.mock.calls.at(-1)![1].action.onClick();
@@ -344,7 +282,7 @@ test('open failure details list the latest unrecognized names on separate lines'
     const heading = lines.indexOf('Unrecognized files and folders');
     expect(heading).toBeGreaterThanOrEqual(0);
     expect(lines.slice(heading, heading + 3)).toEqual(['Unrecognized files and folders', 'new.fit', '目录']);
-    expect(lines).toContain('Diagnostic ID: 12345678-1234-1234-1234-123456789abc');
+    expect(lines).toContain('Request ID 12345678-1234-1234-1234-123456789abc');
     expect(lines).not.toContain('first.fit');
     details.unmount();
   } finally {
@@ -353,56 +291,6 @@ test('open failure details list the latest unrecognized names on separate lines'
   }
 });
 
-
-test('waiting_user can select an original database when recovery is available', async () => {
-  const state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Restore the database.',
-    details: { path: 'C:/fixture', database_recovery_available: true } });
-  app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/old/assets.db' });
-    if (path.endsWith('/recovery/database')) return Response.json({ status: 'opening' }, { status: 202 });
-    return Response.json(state);
-  });
-  const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
-  const close = vi.fn();
-  dialog.mockReturnValue({ closeDialog: close });
-  const wrapper = mountLifecycle();
-  await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
-  const options = app.extensionManager.toast.error.mock.calls.at(-1)![1];
-  options.action.onClick();
-  const recovery = mount(dialog.mock.calls.at(-1)![0].component);
-  const select = recovery.findAll('button').find(button => button.text() === 'Select original database…')!;
-  expect(select).toBeTruthy();
-  await select.trigger('click');
-  await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.endsWith('/recovery/database'))).toBe(true);
-  const [, request] = app.api.fetchApi.mock.calls.find(([path]) => path.endsWith('/recovery/database'))!;
-  expect(JSON.parse(String(request.body))).toEqual({ source_path: 'D:/old/assets.db' });
-  expect(close).toHaveBeenCalled();
-  recovery.unmount();
-  wrapper.unmount();
-});
-
-test('failed database recovery reports the host reason', async () => {
-  const state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Restore the database.',
-    details: { path: 'C:/fixture-failure', database_recovery_available: true } });
-  app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/old/assets.db' });
-    if (path.endsWith('/recovery/database')) return Response.json({ error: { code: 'TARGET_NOT_EMPTY' } }, { status: 409 });
-    return Response.json(state);
-  });
-  const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
-  dialog.mockReturnValue({ closeDialog: vi.fn() });
-  const error = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
-  const wrapper = mountLifecycle();
-  await expect.poll(() => error.mock.calls.length).toBe(1);
-  error.mock.calls.at(-1)![1].action.onClick();
-  const recovery = mount(dialog.mock.calls.at(-1)![0].component);
-  await recovery.findAll('button').find(button => button.text() === 'Select original database…')!.trigger('click');
-  await expect.poll(() => error.mock.calls.length).toBe(2);
-  expect(error.mock.calls.at(-1)![0]).toBe('Could not restore from the selected database.');
-  expect(error.mock.calls.at(-1)![1].description).toBe('The destination is already occupied.');
-  recovery.unmount();
-  wrapper.unmount();
-});
 
 test('a completed rebuild notification expires and is not repeated across panels', async () => {
   vi.useFakeTimers();
@@ -453,28 +341,35 @@ test('acknowledging create or restore notices stops the resident notification', 
   }
 });
 
-test('a changed open failure reason updates the resident notification without stacking', async () => {
+test('open failure details show the latest reason without stacking notifications', async () => {
   let state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Settings could not be read.',
     details: { path: 'C:/fixture', config_invalid: true, database_recovery_available: false }, diagnostic_id: 'reason-one' });
   app.api.fetchApi.mockImplementation(async () => Response.json(state));
   const error = app.extensionManager.toast.error as ReturnType<typeof vi.fn>;
-  const dismiss = app.extensionManager.toast.dismiss as ReturnType<typeof vi.fn>;
+  const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
   error.mockReturnValueOnce(51).mockReturnValue(52);
   const wrapper = mountLifecycle();
   await expect.poll(() => error.mock.calls.length).toBe(1);
-  expect(error.mock.calls.at(-1)![1].description).toBe('The data directory settings could not be read or validated.');
+  const notice = error.mock.calls.at(-1)![1];
+  expect(notice.description).toBeUndefined();
+  notice.action.onClick();
+  const first = mount(dialog.mock.calls.at(-1)![0].component);
+  expect(first.text()).toContain('The data directory settings could not be read or validated.');
+  first.unmount();
   state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Database could not be read.',
     details: { path: 'C:/fixture', config_invalid: false, database_recovery_available: false },
     diagnostic_id: 'reason-two' });
   let checked = calls();
   window.dispatchEvent(new PageTransitionEvent('pagehide'));
   window.dispatchEvent(new PageTransitionEvent('pageshow'));
-  await expect.poll(() => error.mock.calls.length).toBe(2);
   await expect.poll(() => calls()).toBeGreaterThan(checked);
-  expect(dismiss.mock.calls.filter(([id]) => id === 51)).toHaveLength(1);
-  expect(error.mock.calls.at(-1)![1]).toEqual(expect.objectContaining({
-    description: 'The asset database could not be opened.', duration: Infinity,
-  }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(error).toHaveBeenCalledTimes(1);
+  notice.action.onClick();
+  const latest = mount(dialog.mock.calls.at(-1)![0].component);
+  expect(latest.text()).toContain('The asset database could not be opened.');
+  expect(latest.text()).not.toContain('The data directory settings could not be read or validated.');
+  latest.unmount();
   state = lifecycle('waiting_user', { code: 'DATABASE_INVALID', message: 'Database still unreadable.',
     details: { path: 'C:/fixture', config_invalid: false, database_recovery_available: false },
     diagnostic_id: 'reason-three' });
@@ -482,7 +377,7 @@ test('a changed open failure reason updates the resident notification without st
   window.dispatchEvent(new PageTransitionEvent('pagehide'));
   window.dispatchEvent(new PageTransitionEvent('pageshow'));
   await expect.poll(() => calls()).toBeGreaterThan(checked);
-  expect(error).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledTimes(1);
   wrapper.unmount();
 });
 
@@ -508,22 +403,15 @@ test('the settings entry shares the rebuild confirmation and reports a refused r
   await wrapper.get('.ap-storage-actions button').trigger('click');
   await expect.poll(() => dialog.mock.calls.length).toBe(1);
   const confirm = mount(dialog.mock.calls.at(-1)![0].component);
-  expect(confirm.text()).toContain('AstroPhoto backs up and verifies the current settings and database');
-  expect(confirm.text()).toContain('Keeps stored media and original import files.');
-  await confirm.findAll('button').find(button => button.text() === 'Change backup location…')!.trigger('click');
-  await confirm.get('input').setValue('D:/User backups');
-  expect(confirm.text()).toContain('D:/User backups/AstroPhoto-backup-');
+  expect(confirm.text()).toContain('AstroPhoto renames the entire data directory as a backup');
   await confirm.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
   await expect.poll(() => app.api.fetchApi.mock.calls.filter(([path]) => path.endsWith('/reset')).length).toBe(1);
   const [, request] = app.api.fetchApi.mock.calls.find(([path]) => path.endsWith('/reset'))!;
-  expect(JSON.parse(String(request.body))).toEqual({ backup_directory: 'D:/User backups', backup_id: expect.any(String) });
+  expect(JSON.parse(String(request.body))).toEqual({});
   await expect.poll(() => error.mock.calls.filter(([title]) => title === 'AstroPhoto data rebuild stopped.').length).toBe(1);
   const failure = error.mock.calls.find(([title]) => title === 'AstroPhoto data rebuild stopped.')![1];
   expect(failure.description).toBe('Another storage operation is active.');
-  expect(failure.action.label).toBe('View recovery options');
-  expect(confirm.text()).toContain('Another storage operation is active.');
-  await confirm.findAll('button').find(button => button.text() === 'Change backup location…')!.trigger('click');
-  expect(confirm.find('input').exists()).toBe(true);
+  expect(failure.action.label).toBe('Diagnostics');
   expect(app.api.fetchApi.mock.calls.filter(([path]) => path.endsWith('/reset'))).toHaveLength(1);
   confirm.unmount();
   wrapper.unmount();
@@ -551,9 +439,6 @@ test('a running rebuild disables the entry and keeps one resident progress notif
   await expect.poll(() => dialog.mock.calls.length).toBe(1);
   const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
   await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
-  await expect.poll(() => rebuild.text()).toContain('Backing up settings and the database…');
-  expect(rebuild.get('progress').attributes('value')).toBe('10');
-  expect(rebuild.get('progress').attributes('max')).toBe('40');
   // The resident progress notification appears once the confirmation dialog is closed.
   rebuild.unmount();
   await expect.poll(() => info.mock.calls.filter(([title]) => title === 'Resetting AstroPhoto data…').length,
@@ -582,7 +467,7 @@ test('the completed rebuild receipt opens diagnostics without a rebuild entry', 
   success.mock.calls.at(-1)![1].action.onClick();
   const details = mount(dialog.mock.calls.at(-1)![0].component);
   expect(details.findAll('li').map(line => line.text())).toContain('Backup location: D:/backups/unique-receipt');
-  expect(details.findAll('button')).toHaveLength(0);
+  expect(details.findAll('button').map(button => button.text())).toEqual(['Download log']);
   details.unmount();
   wrapper.unmount();
 });
@@ -607,12 +492,10 @@ test('a background rebuild failure shows the localized reason instead of the bac
     await expect.poll(() => dialog.mock.calls.length).toBe(1);
     const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
     await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
-    await expect.poll(() => rebuild.text()).toContain('Backing up settings and the database…');
     state = { ...lifecycle('ready'), reset: { step: 'failed', backup_path: 'D:/backups/localized', moved: [],
       error: { code: 'RECOVERY_REQUIRED', message: 'The original backup location is unavailable' } } };
-    await expect.poll(() => rebuild.find('[role="alert"]').exists(), { timeout: 4000 }).toBe(true);
-    expect(rebuild.get('[role="alert"]').text()).toBe(enSidebar.errors.RECOVERY_REQUIRED);
-    expect(rebuild.text()).not.toContain('The original backup location is unavailable');
+    const errors = app.extensionManager.toast.error.mock.calls;
+    await expect.poll(() => errors.at(-1)?.[1].description, { timeout: 4000 }).toBe(enSidebar.errors.RECOVERY_REQUIRED);
     rebuild.unmount();
   } finally {
     wrapper.unmount();
@@ -640,7 +523,7 @@ test('the resident open failure notification is rebuilt in the current language'
     expect(dismiss).toHaveBeenCalledWith(83);
     expect(error).toHaveBeenCalledTimes(2);
     expect(error.mock.calls[1][0]).not.toBe(error.mock.calls[0][0]);
-    expect(error.mock.calls[1][1].description).not.toBe(error.mock.calls[0][1].description);
+    expect(error.mock.calls[1][1].description).toBeUndefined();
   } finally {
     wrapper.unmount();
     vi.useRealTimers();

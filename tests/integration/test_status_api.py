@@ -66,7 +66,10 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             assert not root.exists()
 
             endpoint = "/astrophoto/v1/storage/open"
-            denied = await client.post(endpoint, json={}, headers={"X-AstroPhoto-Agent": "1"})
+            trace_id = "0123456789abcdef0123456789abcdef"
+            denied = await client.post(endpoint, json={}, headers={
+                "X-AstroPhoto-Agent": "1", "traceparent": f"00-{trace_id}-0123456789abcdef-01",
+            })
             assert denied.status == 403
             assert not root.exists()
             opened = await client.post(endpoint, json={}, headers={"Sec-Fetch-Site": "same-origin"})
@@ -76,8 +79,7 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             assert receipt["status"] == "ready"
             assert (root / "database/assets.db").is_file()
 
-            trace_id = "0123456789abcdef0123456789abcdef"
-            response = await client.get(STATUS_PATH, headers={"traceparent": f"00-{trace_id}-0123456789abcdef-01"})
+            response = await client.get(STATUS_PATH)
             after = await response.json()
             assert response.headers["X-Request-ID"] == after["request_id"]
             assert after["storage_instance_id"] == receipt["storage_instance_id"]
@@ -94,10 +96,10 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
         plugin.runtime.lifecycle.close()
         plugin.runtime.runlog.close()
         assert plugin.runtime.lifecycle.phase == "closed"
-        correlated = [entry for entry in entries if entry.get("trace_id") == trace_id]
-        assert [entry["phase"] for entry in correlated] == ["started", "finished"]
-        assert all(entry.get("request_id") == after["request_id"] for entry in correlated)
-        assert any(entry.get("outcome") == "denied" for entry in entries)
+        correlated, = [entry["attributes"] for entry in entries
+                       if entry["attributes"].get("trace_id") == trace_id]
+        assert correlated["phase"] == "finished" and correlated["outcome"] == "denied"
+        assert correlated["request_id"] == denied.headers["X-Request-ID"]
     asyncio.run(exercise())
 
 
