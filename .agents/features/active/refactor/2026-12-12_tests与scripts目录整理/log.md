@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-- 状态：**实施中，S1–S4 已完成，S5 未开始**。D1–D7 保持有效。
+- 状态：**S1–S5 全部完成，全量验证通过，等待独立审查与用户验收**。D1–D7 保持有效。
 - 目标与范围：整理测试、文档与脚本归属，保留现有覆盖和保留脚本的行为。D6 明确退役的入口除外。
-- 当前进度：S1–S3 已完成并提交；S4（合并测试文档）已完成，全量 1582 passed / 59 skipped，唯一失败来自并行工作的未跟踪 Feature 记录。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
+- 当前进度：S1–S5 全部完成并提交。干净检出 `b75d2141` 实测全量 1583 passed / 59 skipped、Ruff 通过、`tests/packaging` 36 项通过；当前工作树另有 1 项失败来自并行工作的未跟踪 Feature 记录，与该迁移无关。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
 - [审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。流程缺口已在两份计划中修订。实施前按总览建立同环境基线。
 - 当前无新增方向性决策。测试范围、产品架构或 D1–D7 如需变更，先交用户决定。
 - 并行工作提示：工作树存在另一个未跟踪的 Feature 目录 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/`，非本次范围，未读取、未暂存。
@@ -139,6 +139,7 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12｜修改｜`docs/README.md`、`docs/modules/{siril,nodes,workflow,assets,equipment,storage,frontend}.md`｜S4：去掉文件名清单，指向模块测试行与包内 README；删除 `siril.md` 重复证据行。
 - 2026-12-12｜修改｜`AGENTS.md`｜S4：命令块收敛为常用门禁并指向开发指南。
 - 2026-12-12｜修改｜`tests/packaging/test_document_navigation.py`｜S4：把两份包内 README 纳入出链检查。
+- 2026-12-12｜修改｜本文件｜S5：记录端到端验证结果、偏差与未验证项。
 
 ## 关键变化
 以下按时间保留历史记录。早期数量、候选和推断以最新审计及修订方案为准。
@@ -172,3 +173,9 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12：S4 完成。`docs/development.md` 的测试章节改为「分层表 + 落点规则 + 门控开关 + 共享 fixture + 工程脚本表 + 案例索引」，四处门禁命令副本合并为一处（`## 常用命令`），`AGENTS.md` 只保留常用门禁并指向该节。新增 `src/astrophoto_software/siril/tests/README.md`（运行方式、接缝、环境变量、快照维护、未覆盖项）与 `src/frontend/tests/README.md`（Vitest 与 8 个 `.mjs` 宿主脚本、逐脚本环境变量与副作用、与根 `tests/host/` 的消歧）。两份 README 纳入 `test_document_navigation.py` 的出链检查。
 - 2026-12-12：S4 同步的引用：`docs/README.md` 第三列去掉测试文件名改为模块测试行链接；`docs/modules/siril.md` 删除与测试行重复的证据行；`assets`、`equipment`、`storage`、`workflow` 四处“自动化覆盖见下方测试入口”统一指向开发指南的分层章节；`docs/modules/frontend.md` 只留索引；`.agents/skills/comfy-frontend/references/host-routes.md` 的 `siril_locales.py` 标签更正为 `node_locales.py`。`docs/development.md` 的仓库布局与路由观察器命令同步到两棵测试树。
 - 2026-12-12：S4 验收场景 1（新增测试落点唯一）：按落点规则逐条代入「Siril 会话超时」「设备删除影响」「MCP 分页」，分别落入 `siril/tests/units/`、`tests/integration/test_equipment_api.py`、`tests/mcp/`，各自只有一种结论，且规则本身不要求再读第二个文件。场景 2（脚本归属可见）：根 `scripts/` 五个脚本在 `docs/development.md` 都有命令与用途行，`api_inventory.py` 与 `render_api_reference.py` 另在 `docs/api/README.md` 有完整命令；`tests/assets/` 与 `tests/tools/performance_report.py` 有入口；`pi_shell_probe` 已移出可执行目录。
+- 2026-12-12：S5 端到端验收。收集 1642 项；干净检出 `b75d2141` 全量 1583 passed / 59 skipped，Ruff 通过，`tests/packaging` 36 项通过，`tests/mcp` 380 项通过。当前工作树的全量结果为 1582 passed / 59 skipped / 1 failed，失败项是并行工作未跟踪的 `active/research/2026-12-11_工作流管理架构探查/log.md` 缺少「关键变化」章节，该路径在基线 `9ec3ec40` 不存在，本次未读取内容、未改动。
+- 2026-12-12：S5 覆盖映射复核。基线 1640 项按 From → To 映射后与最终 1642 项比对：未解释缺失 0、重复 0、新增恰好 2 项（`test_siril_registration_and_definition` 与泄漏参数 `[src/astrophoto_software/siril/tests/units/test_leak.py]`）。59 项跳过的原因与数量逐条相同。`test_registration.py` 拆分前后的断言集合为 67 = 67。
+- 2026-12-12：S5 发行与 HTTP 边界。`release.py check`、`registry`、`artifacts` 均通过；Registry 356 个成员，无任何 `tests/` 路径，345 个生产 `.py` 全部在内。HTTP 观察器在基线与最终各跑一次：68 条路由、逐路由命中用例集合完全一致；67/68 覆盖，缺失项仍是迁移前就缺的 `POST /catalog/calibration-candidates`，该命令在基线上同样返回非零。
+- 2026-12-12：S5 前端。`typecheck`、`lint`、`test`（51 个文件 / 424 项）、`check:build`、`check:proxy`、`check:design` 全部通过；重新构建后 `js/` 内容与提交版本一致（仅换行符差异，已还原工作树）。
+- 2026-12-12：本轮实际偏差，均已在对应阶段记录。一、删除仅含 docstring 的 `src/__init__.py`：该包标记会让 pytest 把 `src` 当祖先包导入并执行仓库根入口，导致 Siril 测试树单独运行时 314 项全部失败；同步修改 `scripts/release.py` 与 `tests/packaging/test_contents.py`。二、`scripts/check_node.py` 在 S2 而非 S3 删除，避免中间提交留下指向已移动测试的失效路径。
+- 2026-12-12：未验证事项，需宿主或外部环境：`src/frontend/tests/host/` 的 8 个真实宿主脚本（缺 `COMFYUI_TEST_URL` 与隔离宿主）、真实 Siril 1.4.5 CLI 用例（缺 `ASTROPHOTO_SIRIL_TEST_CLI`）、第二磁盘与备份盘门控（缺 `ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_TEST_BACKUP_VOLUME`）、`import_library_test_assets.py --execute` 与 `seed_equipment_fixture.py` 的真实写库路径、`tests/host/node_components_smoke.py`、CI 与真实 Registry 安装。
