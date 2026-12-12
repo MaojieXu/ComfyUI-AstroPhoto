@@ -1,37 +1,35 @@
 """Subframe listing and host folder inspection."""
 
-from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from ...api import status
-from ...api.contracts import OpaquePage
-from ...api.errors import canonical_id
+from ....core.errors import StorageError
 from ...api.library.views import subframe_path
+from ...protocol.binding import target_binding
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, page_with_cursor, prepare_query, save_page
 from ...protocol.payloads import compact
+from . import failure, unexpected_output
 
 
-async def list_subframes(client, ctx, *, collection_name, limit, continue_with):
+async def list_subframes(services, ctx, *, collection_name, limit, continue_with):
     args, continue_with = page_arguments({'limit': limit, 'continue_with': continue_with}, {'limit': 50})
-    target = await status.target_binding(client.api)
+    target = await target_binding(services)
     identity = {'collection_name': key(collection_name)}
     cursor = None
     if continue_with:
         args, cursor = await load_page(ctx, continue_with, 'library_list_subframes', target, identity)
     scope = ['named/subframes', {'name': collection_name}]
-    page = prepare_query({}, args['limit'], cursor, scope)
-    body = {'name': collection_name, **page}
+    body = {'name': collection_name, **prepare_query({}, args['limit'], cursor, scope)}
     if cursor is not None:
         body['expected_collection_id'] = args['collection_id']
-    raw = await client.named_request('POST', 'named/subframes', body=body, expected_instance=target[1])
     try:
-        OpaquePage.model_validate(raw)
-        canonical_id(raw.get('collection_id'))
-    except (ToolError, ValidationError):
-        raise ToolError('INVALID_RESPONSE: invalid collection identity or page') from None
+        raw = await services.library.list_subframes(target[1], body)
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('subframe page') from exc
     if cursor is not None and raw['collection_id'] != args['collection_id']:
-        raise ToolError('INVALID_RESPONSE: subframe page identifies a different collection')
+        raise unexpected_output('subframe page')
     args['collection_id'] = raw['collection_id']
     result = page_with_cursor(raw, scope)
     items = []
@@ -42,15 +40,22 @@ async def list_subframes(client, ctx, *, collection_name, limit, continue_with):
     return await save_page(ctx, 'library_list_subframes', target, identity, args, result)
 
 
-async def inspect_folder(client, ctx, *, folder_path, limit, continue_with):
+async def inspect_folder(services, ctx, *, folder_path, limit, continue_with):
     args, continue_with = page_arguments({'limit': limit, 'continue_with': continue_with}, {'limit': 100})
-    target = await status.target_binding(client.api)
+    target = await target_binding(services)
     identity = {'folder_path': folder_path}
     cursor = None
     if continue_with:
         args, cursor = await load_page(ctx, continue_with, 'library_inspect_folder', target, identity)
-    result = await client.page('source-folder', {}, cursor, args['limit'], body={'path': folder_path},
-                               expected_instance=target[1])
+    scope = ['source-folder', {}, {'path': folder_path}]
+    try:
+        raw = await services.library.inspect_folder(
+            target[1], {'path': folder_path}, prepare_query({}, args['limit'], cursor, scope))
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('folder page') from exc
+    result = page_with_cursor(raw, scope)
     result['folder_path'] = folder_path
     result['items'] = [{'relative_path': name} for name in result['items']]
     return await save_page(ctx, 'library_inspect_folder', target, identity, args, result)

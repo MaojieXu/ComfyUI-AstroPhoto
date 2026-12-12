@@ -63,7 +63,7 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     origins = TaskOrigins(url, transport, http) if host_instance_id is not None else None
     if direct_url(url):
         register_equipment(server, services)
-        register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins)
+        register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins, services)
         register_projects(server, ProjectAPI(url, transport, session=http))
         canvas = CanvasClient(url, transport, session=http)
         register_canvas_tools(server, canvas, connections)

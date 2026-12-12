@@ -1,27 +1,22 @@
 """Library asset queries and edits."""
 
 from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 
-from ...api import status
-from ...api.library.views import comparison_view, public
+from ...api.library.views import comparison_view, public, validate_summary
+from ....core.errors import StorageError, WriteUnconfirmed
 from ...protocol.annotations import UNSET
-
-from ...protocol.pagination import load_page, page_arguments, save_page
-from ...protocol.payloads import capture_fields, compact, patch
+from ...protocol.binding import target_binding
+from ...protocol.naming import key
+from ...protocol.pagination import load_page, page_arguments, page_with_cursor, prepare_query, save_page
+from ...protocol.payloads import capture_fields, compact, patch, resource
+from . import failure, unexpected_output
 from .payloads import equipment_fields
 
 
-async def deletion_binding(api):
-    identity = (await api.status_payload()).get('storage_instance_id')
-    if not isinstance(identity, str) or not identity:
-        raise ToolError('INSTANCE_IDENTITY_UNAVAILABLE: cannot bind deletion confirmation to the host')
-    return [str(api.base_url), identity]
-
-
-async def list_assets(client, ctx, *, query, asset_type, frame_type, master_type, calibration_state,
+async def list_assets(services, ctx, *, query, asset_type, frame_type, master_type, calibration_state,
                       equipment_group, filter_name, camera, capture, project_name, unknown, sort_by,
                       limit, continue_with):
-    api = client.api
     supplied = {
         'query': query, 'asset_type': asset_type, 'frame_type': frame_type, 'master_type': master_type,
         'calibration_state': calibration_state, 'equipment_group': equipment_group, 'filter_name': filter_name,
@@ -37,7 +32,7 @@ async def list_assets(client, ctx, *, query, asset_type, frame_type, master_type
     })
     if len(set(args['unknown'])) != len(args['unknown']):
         raise ToolError('INVALID_ARGUMENT: repeated unknown field')
-    target = await status.target_binding(api)
+    target = await target_binding(services)
     cursor = None
     if continue_with:
         args, cursor = await load_page(ctx, continue_with, 'library_list', target, {})
@@ -48,25 +43,41 @@ async def list_assets(client, ctx, *, query, asset_type, frame_type, master_type
                      unknown=','.join(args['unknown']) or None)
     if args['capture'] is not None:
         params.update({name: value for name, value in args['capture'].items() if value is not None})
-    result = await client.page('assets', params, cursor, args['limit'], expected_instance=target[1])
+    scope = ['assets', params, None]
+    try:
+        page = await services.library.list_assets(target[1],
+                                                  prepare_query(params, args['limit'], cursor, scope))
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('asset page') from exc
+    result = page_with_cursor(page, scope)
     result['items'] = [public(row) for row in result['items']]
     return await save_page(ctx, 'library_list', target, {}, args, result)
 
 
-async def get_asset(client, name):
-    target = await status.target_binding(client.api)
-    resolved = await client.resolve(name, expected_instance=target[1])
-    row = resolved['resource']
+async def get_asset(services, name):
+    target = await target_binding(services)
+    try:
+        resolved = await services.library.resolve(target[1], {'name': name})
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('catalog resolution') from exc
+    row = resolved.get('resource')
+    validate_summary(row)
+    if key(row['name']) != key(name) or resolved.get('kind') != resource(row['asset_type']):
+        raise unexpected_output('catalog resolution')
     result = public(row)
     if row['asset_type'] == 'subframe_collection':
         masters = resolved.get('calibration_masters')
         if not isinstance(masters, dict) or not isinstance(masters.get('items'), list):
-            raise ToolError('INVALID_RESPONSE: missing calibration masters')
+            raise unexpected_output('calibration masters')
         for master in masters['items']:
             if (not isinstance(master, dict) or master.get('status') not in ('match', 'difference', 'unknown')
                     or not isinstance(master.get('warnings'), list)
                     or any(not isinstance(w, str) for w in master['warnings'])):
-                raise ToolError('INVALID_RESPONSE: invalid calibration master')
+                raise unexpected_output('calibration master')
         result['calibration_masters'] = [
             {**public(master), 'status': master['status'], 'warnings': master.get('warnings', []),
              'comparison': comparison_view(master['comparison'], row, master)}
@@ -75,19 +86,31 @@ async def get_asset(client, name):
     return result
 
 
-async def update_asset(client, *, name, new_name, notes, equipment, frame_type, calibration_state,
+async def update_asset(services, *, name, new_name, notes, equipment, frame_type, calibration_state,
                        master_type, capture):
-    target = await status.target_binding(client.api)
+    target = await target_binding(services)
     changes = {**patch(name=new_name, notes=notes, frame_type=frame_type, calibration_state=calibration_state,
                        master_type=master_type),
                **capture_fields(capture), **equipment_fields(equipment)}
     if not changes:
         raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
-    result = await client.named_request('POST', 'named/update', body={'name': name, 'patch': changes},
-                                        expected_instance=target[1])
+    try:
+        result = await services.library.update_asset(target[1], {'name': name, 'patch': changes})
+    except WriteUnconfirmed as exc:
+        raise update_unconfirmed(name) from exc
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise update_unconfirmed(name) from exc
     if not isinstance(result.get('updated_fields'), list) or not isinstance(result.get('cleared_fields'), list):
-        raise ToolError('INVALID_RESPONSE: invalid update receipt')
+        raise unexpected_output('update receipt')
     updated = public(result.get('resource'))
     updated['updated_fields'] = result['updated_fields']
     updated['cleared_fields'] = result['cleared_fields']
     return updated
+
+
+def update_unconfirmed(name):
+    """Return the tool error for an update that may have committed without a readable receipt."""
+    return ToolError(f'UPDATE_UNCONFIRMED: the asset may have changed as {name}; '
+                     f'call library_get(name={name!r}) before retrying')

@@ -60,6 +60,7 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 素材更新在解析素材、来源组和设备名称之前绑定宿主实例；设备分页、详情读取与最终写入都使用同一实例身份。
 素材导入在解析来源组和设备前绑定宿主实例，并在提交时携带同一身份；已受理任务的来源登记与未知结果处理仍按导入回执契约执行。
 素材详情、校准候选、绑定和解除操作在名称解析前绑定实例，关联读取及写入沿用该身份；目标变化时不混合不同实例的数据。
+十三个素材工具都调用当前宿主注入的素材业务服务，缺少注入返回 `HOST_NOT_BOUND`，未开库返回 `INSTANCE_UNAVAILABLE`。每次调用在租约内核对存储实例，输入经与 HTTP 相同的 Pydantic 契约校验，输出经同一响应模型归一，不回退 HTTP。未迁移的导入、追加与任务状态查询仍走公开 HTTP。更新、删除和校准提交在提交阶段发生异常或无法读回执时分别返回 `UPDATE_UNCONFIRMED`、`DELETION_UNCONFIRMED` 和 `CALIBRATION_UNCONFIRMED`；此时只能回查原实例的原目标，不自动重复写入。带 `catalog_state=unconfirmed` 的文件删除仍返回原错误码并附已删除文件清单；整组删除部分完成时返回 `MANAGED_FILE_DELETE_FAILED` 并附 `removed_asset_ids`、`remaining_asset_ids`；`cleanup_pending` 表示目录提交已完成但清理未结束。这三种情况都要求先回查原实例的原目标，不自动重复删除。
 
 `library_list` 的相机名称由后端解析为当前设备身份，再匹配素材历史快照；设备改名后使用当前名称筛选，旧历史名称不再单独匹配。
 摘要中的拍摄数值必须为有限数字，分箱和读出模式必须为字符串；明确的 null 保留为未知，字段未提供时不虚构数值。
@@ -88,22 +89,22 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
-| `library_list` | 名称、类型、项目、相机、拍摄参数、设备、滤镜、校准和未知字段等筛选及分页，返回素材页 | `GET /catalog/assets` 或对应类型列表。 |
-| `library_get` | 唯一素材 `name`，返回详情，组附校准主帧 | 查询名称、类型详情和适用绑定。 |
-| `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | 解析组后 `GET /catalog/subframe_collection/{id}/files`。 |
-| `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `POST /catalog/source-folder`。只列授权文件名，使用短续读编号翻页。 |
+| `library_list` | 名称、类型、项目、相机、拍摄参数、设备、滤镜、校准和未知字段等筛选及分页，返回素材页 | `catalog.service.list_resources(kind="assets")`，与 `GET /catalog/assets` 同一资源投影。 |
+| `library_get` | 唯一素材 `name`，返回详情，组附校准主帧 | `library.resolution.resolve`：查询名称、类型详情和适用绑定。 |
+| `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | `library.named.subframes`，与 `POST /library/named/subframes` 同一结果。 |
+| `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `catalog.service.inspect_folder`。只列授权文件名，使用短续读编号翻页。 |
 | `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,status` | 调用 `POST /library/catalog-import`。复制到受管存储并保留来源文件。非组只接收一个文件。 |
 | `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{id}`，`id` 接受操作 UUID 或 `IMP-…` 短任务号。作业已归属某实例时回到该实例查询。 |
 | `library_add_subframes` | `collection_name,source_paths`，返回 `task,status,collection_name` | 解析组后 `POST /catalog/subframe_collection/{id}/files`。保留现有拍摄数据和成员顺序。 |
-| `library_update` | 名称和本次编辑的字段，返回更新摘要 | 解析素材、设备或来源组后 `PATCH /catalog/{resource}/{id}`。受管改名会同步磁盘目录。 |
-| `library_remove` | `name,confirmation?,confirmed?` | 删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |
-| `library_remove_subframe` | `collection_name,file_path?/file_name?,confirmation?,confirmed?` | 指定路径或组内精确唯一文件名；有歧义时需完整路径。删除受管副本并保留外部原件；有关联时须先获得用户明确同意。 |
-| `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及拍摄参数 | 按已登记的设备身份查找可选主帧。 |
-| `library_bind_calibration` | 组名称和 1–100 个主帧名称 | 先预检比较与替换影响，用户确认后提交绑定。 |
-| `library_unbind_calibration` | 组名称和主帧名称 | 先预检并确认后解除绑定；主帧及文件保留。 |
-| `library_batch_calibration` | 1–100 个组名称、主帧名称及绑定或解除操作 | 先逐项预检，用户确认后提交，返回逐项结果。 |
-| `library_find_import_calibration` | 拟导入组的帧类型和设备，设备使用相机名称或组合名称 | 在创建素材前按相机或组合查找候选，支持分页。 |
-| `library_deletion_impact` | `name,file_path?/file_name?` | 查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。新协议确认句柄为随机能力凭据，绑定目标、对象和期限，不代表调用者身份。Tool 结果不返回原始 `impact_revision`，调用方只提交短确认编号。 |
+| `library_update` | 名称和本次编辑的字段，返回更新摘要 | `library.named.update`，与 `POST /library/named/update` 同一回执。受管改名会同步磁盘目录。 |
+| `library_remove` | `name,confirmation?,confirmed?` | `library.named.delete`：删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |
+| `library_remove_subframe` | `collection_name,file_path?/file_name?,confirmation?,confirmed?` | 与 `library_remove` 共用 `library.named.delete`，以文件选择器限定目标；有歧义时需完整路径。删除受管副本并保留外部原件；有关联时须先获得用户明确同意。 |
+| `library_find_calibration` | 组名称、可选类型和筛选，返回组名、主帧摘要及拍摄参数 | `catalog.service.list_resources(kind="calibration_master")`，按已登记的设备身份排除已绑定主帧。 |
+| `library_bind_calibration` | 组名称和 1–100 个主帧名称 | `catalog.service.named_binding`：先预检比较与替换影响，用户确认后提交绑定。 |
+| `library_unbind_calibration` | 组名称和主帧名称 | `catalog.service.batch_bindings(action="unbind")`：先预检并确认后解除绑定；主帧及文件保留。 |
+| `library_batch_calibration` | 1–100 个组名称、主帧名称及绑定或解除操作 | `catalog.service.batch_bindings`：先逐项预检，用户确认后提交，逐项事务保持部分成功语义。 |
+| `library_find_import_calibration` | 拟导入组的帧类型和设备，设备使用相机名称或组合名称 | `catalog.service.import_calibration_candidates`：在创建素材前按相机或组合查找候选，支持分页。 |
+| `library_deletion_impact` | `name,file_path?/file_name?` | `library.named.impact`：查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。新协议确认句柄为随机能力凭据，绑定目标、对象和期限，不代表调用者身份。Tool 结果不返回原始 `impact_revision`，调用方只提交短确认编号。 |
 
 导入受理后的 `queued` 表示已取得有效任务回执，不表示导入完成。短任务号由持久任务服务解析；任务号不存在返回 `OPERATION_NOT_FOUND`，别名记录损坏、与操作身份不符或对应操作缺失返回 `RECOVERY_REQUIRED`。本地来源索引没有记录时不报未知任务，改由宿主持久状态解析，并在状态请求中携带已核验的存储实例身份；记录属于其他实例时返回 `TASK_ORIGIN_UNAVAILABLE`。状态查询中的计数如已出现，必须是非负整数；逐项错误只返回条目序号和错误码，任务错误只返回错误码。完成状态的计数与错误条目须相互一致，畸形回执返回 `INVALID_RESPONSE`。素材摘要一旦出现，其身份、名称和类型须完整有效；尚未产生摘要时可以省略。
 

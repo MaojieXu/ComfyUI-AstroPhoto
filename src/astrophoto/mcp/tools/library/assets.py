@@ -12,7 +12,7 @@ from ..schemas.library import (AssetType, CalibrationState, CaptureParameters, E
 from ..schemas.shared import DatedSort, Limit, Name, Notes
 
 
-def register_library_asset_tools(server: FastMCP, client):
+def register_library_asset_tools(server: FastMCP, services):
     @server.tool(annotations=READ)
     async def library_list(query: str | MISSING = UNSET, asset_type: AssetType | None | MISSING = UNSET, frame_type: FrameType | None | MISSING = UNSET,
                            master_type: FrameType | None | MISSING = UNSET, calibration_state: CalibrationState | None | MISSING = UNSET,
@@ -39,7 +39,7 @@ def register_library_asset_tools(server: FastMCP, client):
             limit: Maximum results per page.
             continue_with: Short continuation returned by this tool.
         """
-        return await assets.list_assets(client, ctx, query=query, asset_type=asset_type, frame_type=frame_type,
+        return await assets.list_assets(services, ctx, query=query, asset_type=asset_type, frame_type=frame_type,
                                         master_type=master_type, calibration_state=calibration_state,
                                         equipment_group=equipment_group, filter_name=filter_name, camera=camera,
                                         capture=capture, project_name=project_name, unknown=unknown,
@@ -52,7 +52,7 @@ def register_library_asset_tools(server: FastMCP, client):
         Args:
             name: Unique library asset name.
         """
-        return await assets.get_asset(client, name)
+        return await assets.get_asset(services, name)
 
     @server.tool(annotations=WRITE)
     async def library_update(name: Name, new_name: Name | MISSING = UNSET, notes: Notes | None | MISSING = UNSET,
@@ -75,7 +75,7 @@ def register_library_asset_tools(server: FastMCP, client):
             master_type: Purpose of a master frame.
             capture: Capture fields to update; null clears each individual field.
         """
-        return await assets.update_asset(client, name=name, new_name=new_name, notes=notes, equipment=equipment,
+        return await assets.update_asset(services, name=name, new_name=new_name, notes=notes, equipment=equipment,
                                          frame_type=frame_type, calibration_state=calibration_state,
                                          master_type=master_type,
                                          capture=capture)

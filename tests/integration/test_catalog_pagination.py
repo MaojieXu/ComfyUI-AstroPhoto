@@ -15,6 +15,7 @@ from astrophoto.core.config import AppConfig
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
 from astrophoto.database.library_models import LibraryRecord
 from astrophoto.database.models import Asset, AssetLocation
+from astrophoto.host.services import HostServices
 from astrophoto.mcp.server import create_server
 
 
@@ -46,27 +47,27 @@ def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_coun
             ))
 
     async def exercise():
-        async with TestClient(TestServer(app)) as browser, Client(
-            create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy"
-        ) as agent:
-            cursor = None
-            observed = []
-            samples = []
-            while True:
-                start = perf_counter()
-                args = ({"continue_with": cursor} if cursor else
-                        {"asset_type": "subframe_collection", "limit": 100})
-                page = (await agent.call_tool("library_list", args)).data
-                samples.append(round((perf_counter() - start) * 1000, 2))
-                assert page["total"] == len(expected)
-                observed.extend(item["name"] for item in page["items"])
-                cursor = page["continue_with"]
-                if cursor is None:
-                    break
-                assert len(samples) < (record_count + 99) // 100
-            assert observed == sorted(expected)
-            print(f"{record_count} static records, {len(samples)} pages, first/last/max ms: "
-                  f"{samples[0]}/{samples[-1]}/{max(samples)}")
+        async with TestClient(TestServer(app)) as browser:
+            url = f"http://127.0.0.1:{browser.server.port}"
+            async with Client(create_server(url, services=HostServices(runtime, url)), mode="legacy") as agent:
+                cursor = None
+                observed = []
+                samples = []
+                while True:
+                    start = perf_counter()
+                    args = ({"continue_with": cursor} if cursor else
+                            {"asset_type": "subframe_collection", "limit": 100})
+                    page = (await agent.call_tool("library_list", args)).data
+                    samples.append(round((perf_counter() - start) * 1000, 2))
+                    assert page["total"] == len(expected)
+                    observed.extend(item["name"] for item in page["items"])
+                    cursor = page["continue_with"]
+                    if cursor is None:
+                        break
+                    assert len(samples) < (record_count + 99) // 100
+                assert observed == sorted(expected)
+                print(f"{record_count} static records, {len(samples)} pages, first/last/max ms: "
+                      f"{samples[0]}/{samples[-1]}/{max(samples)}")
 
     try:
         asyncio.run(exercise())
@@ -80,39 +81,40 @@ def test_catalog_cursor_recovers_after_writes_and_anchor_removal(tmp_path, monke
 
 
     async def exercise():
-        async with library_client(tmp_path) as (browser, storage), Client(
-            create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy"
-        ) as agent:
-            def insert(*names):
-                with storage.db.session(transaction="write") as session:
-                    for name in names:
-                        resource_id = str(uuid4())
-                        session.add(date_record(resource_id))
-                        session.add(SubframeCollection(id=resource_id, name=name, frame_type="light",
-                                                       calibration_state="unknown", created_at_utc="now", updated_at_utc="now"))
+        async with library_client(tmp_path) as (browser, storage):
+            url = f"http://127.0.0.1:{browser.server.port}"
+            async with Client(create_server(url, services=HostServices(storage.host_runtime, url)),
+                              mode="legacy") as agent:
+                def insert(*names):
+                    with storage.db.session(transaction="write") as session:
+                        for name in names:
+                            resource_id = str(uuid4())
+                            session.add(date_record(resource_id))
+                            session.add(SubframeCollection(id=resource_id, name=name, frame_type="light",
+                                                           calibration_state="unknown", created_at_utc="now", updated_at_utc="now"))
 
-            insert("B", "D")
+                insert("B", "D")
 
-            async def fetch(cursor=None):
-                args = ({"continue_with": cursor} if cursor else
-                        {"asset_type": "subframe_collection", "limit": 1, "sort_by": "name_asc"})
-                return (await agent.call_tool("library_list", args)).data
+                async def fetch(cursor=None):
+                    args = ({"continue_with": cursor} if cursor else
+                            {"asset_type": "subframe_collection", "limit": 1, "sort_by": "name_asc"})
+                    return (await agent.call_tool("library_list", args)).data
 
-            first = await fetch()
-            assert [row["name"] for row in first["items"]] == ["B"]
-            # Mutate the live catalog while a client still holds its cursor.
-            await asyncio.to_thread(insert, "A", "C")
-            second = await fetch(first["continue_with"])
-            assert [row["name"] for row in second["items"]] == ["C"]
-            third = await fetch(second["continue_with"])
-            assert [row["name"] for row in third["items"]] == ["D"]
-            assert third["continue_with"] is None
-            anchor, = (await request(browser, "GET", "/catalog/subframe_collection?exact_name=B", 200))["items"]
-            await request(browser, "DELETE", "/catalog/subframe_collection/" + anchor["id"], 200, {"revision": 1})
-            with pytest.raises(ToolError, match="REVISION_CONFLICT"):
-                await fetch(first["continue_with"])
-            fresh = await fetch()
-            assert fresh["total"] == 3 and [row["name"] for row in fresh["items"]] == ["A"]
+                first = await fetch()
+                assert [row["name"] for row in first["items"]] == ["B"]
+                # Mutate the live catalog while a client still holds its cursor.
+                await asyncio.to_thread(insert, "A", "C")
+                second = await fetch(first["continue_with"])
+                assert [row["name"] for row in second["items"]] == ["C"]
+                third = await fetch(second["continue_with"])
+                assert [row["name"] for row in third["items"]] == ["D"]
+                assert third["continue_with"] is None
+                anchor, = (await request(browser, "GET", "/catalog/subframe_collection?exact_name=B", 200))["items"]
+                await request(browser, "DELETE", "/catalog/subframe_collection/" + anchor["id"], 200, {"revision": 1})
+                with pytest.raises(ToolError, match="REVISION_CONFLICT"):
+                    await fetch(first["continue_with"])
+                fresh = await fetch()
+                assert fresh["total"] == 3 and [row["name"] for row in fresh["items"]] == ["A"]
 
     asyncio.run(exercise())
 

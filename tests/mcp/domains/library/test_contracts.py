@@ -111,3 +111,40 @@ def test_catalog_schema_rejects_invalid_requests_before_http(monkeypatch):
                 assert (await client.call_tool(tool, args, raise_on_error=False)).is_error, (tool, args)
 
     asyncio.run(exercise())
+
+
+MIGRATED_CALLS = [
+    ("library_list", {}),
+    ("library_get", {"name": "Asset"}),
+    ("library_update", {"name": "Asset", "notes": "note"}),
+    ("library_deletion_impact", {"name": "Asset"}),
+    ("library_remove", {"name": "Asset", "confirmation": "handle", "confirmed": True}),
+    ("library_remove_subframe", {"collection_name": "Asset", "file_name": "a.fit",
+                                 "confirmation": "handle", "confirmed": True}),
+    ("library_list_subframes", {"collection_name": "Asset"}),
+    ("library_inspect_folder", {"folder_path": "/data"}),
+    ("library_find_calibration", {"collection_name": "Asset"}),
+    ("library_find_import_calibration", {"frame_type": "light"}),
+    ("library_bind_calibration", {"collection_name": "Asset", "master_names": ["Dark"]}),
+    ("library_unbind_calibration", {"collection_name": "Asset", "master_name": "Dark"}),
+    ("library_batch_calibration", {"collection_names": ["Asset"], "master_name": "Dark", "action": "bind"}),
+]
+
+
+def test_migrated_library_tools_never_reach_the_host_http_api():
+    from tests.mcp.support import HostServicesDouble
+
+    requests = []
+
+    def deny(request):
+        requests.append(str(request.url))
+        return httpx.Response(500, json={"error": {"code": "UNEXPECTED_HTTP"}})
+
+    async def exercise():
+        server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(deny),
+                               services=HostServicesDouble())
+        async with Client(server) as client:
+            for tool, args in MIGRATED_CALLS:
+                await client.call_tool(tool, args, raise_on_error=False)
+    asyncio.run(exercise())
+    assert requests == []

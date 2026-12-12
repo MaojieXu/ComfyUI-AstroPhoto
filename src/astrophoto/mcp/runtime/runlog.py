@@ -229,7 +229,7 @@ class ToolRunLog(Middleware):
             if isinstance(cause, StorageError) and (evidence := cause.diagnostic) is not None:
                 category = spec_for(cause.code).category
                 outcome = "rejected" if category in {"input", "not_found", "conflict"} else "failed"
-                if code.endswith("_UNCONFIRMED"):
+                if code.endswith("_UNCONFIRMED") or (cause.details or {}).get("catalog_state") == "unconfirmed":
                     outcome = "unconfirmed"
                 fields.update(outcome=outcome, stage=evidence.stage, reason_code=evidence.reason_code,
                               error_code=code, failure_role="primary")

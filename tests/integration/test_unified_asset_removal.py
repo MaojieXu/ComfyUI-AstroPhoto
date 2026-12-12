@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -10,7 +11,9 @@ import uvicorn
 
 from astrophoto.assets.library import writes as library_writes
 from astrophoto.mcp.server import create_server
-from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
+from tests.integration.test_photography_library import (
+    bound_server, capture_equipment, import_items, library_client, request,
+)
 
 
 @pytest.mark.parametrize("code", ["MANAGED_FILE_SHARED", "INTERNAL_STORAGE_ERROR"])
@@ -83,7 +86,7 @@ def test_confirmation_across_modern_http_calls(tmp_path):
             await request(client, "POST", "/catalog/projects/" + project["id"] + "/references", 201, {
                 "parent_path": "/", "assets": [{"kind": "image_result", "resource_id": row["id"]}],
             })
-            mcp = create_server(f"http://127.0.0.1:{client.server.port}")
+            mcp = bound_server(client, storage.host_runtime)
             sock = socket.socket()
             sock.bind(("127.0.0.1", 0))
             sock.listen()
@@ -142,7 +145,7 @@ def test_subframe_filename_must_be_unique(tmp_path):
                 library_writes.insert_location(session, duplicate_id, workspace_id=first_row["workspace_id"],
                                                relative_key="objects/subframes/Lights/duplicate/light.fit")
                 session.add(Subframe(id=duplicate_id, collection_id=group["collection_id"], frame_index=99))
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+            async with Client(bound_server(client, storage.host_runtime), mode="legacy") as agent:
                 result = await agent.call_tool("library_remove_subframe", {
                     "collection_name": "Lights", "file_name": "light.fit",
                 }, raise_on_error=False)
@@ -159,12 +162,12 @@ def test_subframe_filename_must_be_unique(tmp_path):
 
 
 def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, monkeypatch):
-    from fastmcp.exceptions import ToolError
-    from astrophoto.mcp.api.library.client import LibraryClient
+    from astrophoto.host.services import HostServices
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
     source.write_bytes(b"original")
+
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
             camera_id, _ = await capture_equipment(client)
@@ -173,15 +176,22 @@ def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, 
             })
             path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
             member, = (await request(client, "GET", path, 200))["items"]
-            original = LibraryClient.named_request
+            url = f"http://127.0.0.1:{client.server.port}"
+            services = HostServices(storage.host_runtime, url)
+            snapshot = await services.binding()
+            with monkeypatch.context() as patch:
+                patch.setattr(services, "_binding",
+                              lambda: {**snapshot, "storage_instance_id": "replacement-instance"})
+                async with Client(create_server(url, services=services), mode="legacy") as agent:
+                    denied = await agent.call_tool("library_deletion_impact", {"name": "Lights"}, raise_on_error=False)
+                    assert denied.is_error and "TARGET_INSTANCE_MISMATCH" in denied.content[0].text
             seen = []
-            async def changing_target(self, method, route, *, body=None, expected_instance=None):
-                seen.append((route, expected_instance))
-                if route == "named/delete":
-                    raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-                return await original(self, method, route, body=body, expected_instance=expected_instance)
-            monkeypatch.setattr(LibraryClient, "named_request", changing_target)
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+            original = services.library.delete_named
+            async def observe(instance_id, body):
+                seen.append((body.get("expected_member_id"), instance_id))
+                return await original(instance_id, body)
+            monkeypatch.setattr(services.library, "delete_named", observe)
+            async with Client(create_server(url, services=services), mode="legacy") as agent:
                 preview = (await agent.call_tool("library_deletion_impact", {
                     "name": "Lights", "file_name": "frame.fit",
                 })).data
@@ -190,11 +200,11 @@ def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, 
                     "collection_name": "Lights", "file_name": "frame.fit",
                     "confirmation": preview["confirmation"], "confirmed": True,
                 }, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert [route for route, _ in seen] == ["named/deletion-impact", "named/delete"]
-            assert all(identity == storage.workspaces.instance_id for _, identity in seen)
-            assert storage.assets.resolve_asset(member["id"]).read_bytes() == source.read_bytes()
+                assert not result.is_error, result
+            assert seen == [(member["id"], storage.workspaces.instance_id)]
+            assert not Path(member["file_path"]).exists()
             assert source.read_bytes() == b"original"
+
     asyncio.run(exercise())
 
 
@@ -209,7 +219,7 @@ def test_library_remove_respects_file_ownership(tmp_path):
             })
             row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             physical = storage.assets.resolve_asset(row["id"])
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}")) as agent:
+            async with Client(bound_server(client, storage.host_runtime)) as agent:
                 categories = (await agent.call_tool("list_tool_categories", {})).data["categories"]
                 assert "storage" not in {category["name"] for category in categories}
                 result = (await agent.call_tool("library_remove", {"name": "Target"})).data
@@ -222,7 +232,7 @@ def test_library_remove_respects_file_ownership(tmp_path):
 
 
 def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
-    from astrophoto.mcp.api.library.client import LibraryAPI
+    from astrophoto.host.services import HostServices
 
     source = tmp_path / "impact.fit"
     source.write_bytes(b"original")
@@ -252,7 +262,9 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
                 "revision": row["revision"], "impact_revision": before["impact_revision"],
             })
             assert stale["error"]["code"] == "REVISION_CONFLICT"
-            mcp_server = create_server(f"http://127.0.0.1:{client.server.port}")
+            url = f"http://127.0.0.1:{client.server.port}"
+            services = HostServices(storage.host_runtime, url)
+            mcp_server = create_server(url, services=services)
             async with Client(mcp_server, mode="legacy") as agent:
                 preview = (await agent.call_tool("library_deletion_impact", {"name": "Target"})).data
                 assert preview["confirmation"]
@@ -265,14 +277,10 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
                     "name": "Target", "confirmation": "UNKNOWN", "confirmed": True,
                 }, raise_on_error=False)
                 assert invalid.is_error
-                send = LibraryAPI._send
-                async def replaced_instance(self, method, route, **kwargs):
-                    status, payload = await send(self, method, route, **kwargs)
-                    if route == 'status':
-                        payload = {**payload, 'storage_instance_id': 'replacement-instance'}
-                    return status, payload
+                snapshot = await services.binding()
                 with monkeypatch.context() as patch:
-                    patch.setattr(LibraryAPI, '_send', replaced_instance)
+                    patch.setattr(services, "_binding",
+                                  lambda: {**snapshot, "storage_instance_id": "replacement-instance"})
                     replaced = await agent.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,
                     }, raise_on_error=False)

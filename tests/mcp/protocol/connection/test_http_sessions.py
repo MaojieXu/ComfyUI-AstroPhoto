@@ -56,13 +56,24 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
     import httpx
     import pytest
     from fastmcp.exceptions import ToolError
-    from astrophoto.mcp.api.library.client import LibraryClient, LibraryAPI
     from astrophoto.mcp.runtime.connections import SessionObserver
     from astrophoto.mcp.server import create_server
 
     storage = ['one']
     deleted = []
-    from tests.mcp.support import HOST_URL, HostServicesDouble
+    from tests.mcp.support import HOST_URL, HostServicesDouble, LibraryCalls
+
+    class Library(LibraryCalls):
+        async def deletion_impact(self, instance_id, request):
+            self.calls.append(('deletion_impact', instance_id, request))
+            return {'id': '12345678-1234-4123-8123-123456789abc', 'member_id': None,
+                    'impact_revision': 'revision', 'associated': 1}
+
+        async def delete_named(self, instance_id, request):
+            self.calls.append(('delete_named', instance_id, request))
+            assert request['expected_id'] == '12345678-1234-4123-8123-123456789abc'
+            deleted.append(instance_id)
+            return {'deleted': True}
 
     class Bound(HostServicesDouble):
         async def binding(self):
@@ -74,31 +85,14 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
             row = {'name': 'first' if after is None else 'second', 'equipment_type': 'camera',
                    'product_name': 'camera'}
             return {'items': [row], 'total': 2, 'next': None if after else 'cursor'}
-    async def find_name(client, name, *args, **kwargs):
-        return {'id': 'asset-1' if name == 'one' else 'asset-2', 'name': name,
-                'asset_type': 'image_result', 'revision': 1}
-    async def send(self, method, route, **kwargs):
-        assert route == 'status'
-        return 200, {'storage_instance_id': storage[0]}
-    async def named_request(self, method, route, *, body=None, expected_instance=None):
-        if route == 'named/deletion-impact':
-            return {'id': '12345678-1234-4123-8123-123456789abc', 'member_id': None,
-                    'impact_revision': 'revision', 'associated': 1}
-        assert route == 'named/delete' and body['expected_id'] == '12345678-1234-4123-8123-123456789abc'
-        deleted.append(route)
-        return {'deleted': True}
     def respond(request):
         return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
             'runtime': {'routes_registered': True}, 'data_home': str(tmp_path),
             'storage_instance_id': storage[0], 'storage': {'status': 'ready'}})
-    monkeypatch.setattr(LibraryAPI, '_send', send)
-    monkeypatch.setattr(LibraryClient, 'named_request', named_request)
-
-
     async def run():
         registry = ConnectionRegistry()
         mcp = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond),
-                            connections=registry, services=Bound())
+                            connections=registry, services=Bound(library=Library()))
         app = SessionObserver(mcp.http_app(path='/mcp', stateless_http=False), registry)
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))

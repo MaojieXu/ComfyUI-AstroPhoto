@@ -20,6 +20,15 @@ BROWSER = {"X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin"}
 AGENT = {"X-AstroPhoto-Agent": "1"}
 
 
+def bound_server(client, runtime):
+    """Build the MCP server bound to the runtime this test host serves over HTTP."""
+    from astrophoto.host.services import HostServices
+    from astrophoto.mcp.server import create_server
+
+    url = f"http://127.0.0.1:{client.server.port}"
+    return create_server(url, services=HostServices(runtime, url))
+
+
 def test_asset_availability_does_not_mask_internal_storage_errors(tmp_path, monkeypatch):
     from astrophoto.core.errors import StorageError
     from astrophoto.database.models import Asset
@@ -435,7 +444,6 @@ def test_bound_mcp_request_cannot_write_to_replacement_instance(tmp_path):
 @pytest.mark.parametrize("external_workspace", [False, True])
 def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, external_workspace):
     from fastmcp import Client
-    from astrophoto.mcp.server import create_server
 
     source = tmp_path / 'source.fit'
     source.write_bytes(b'original')
@@ -456,7 +464,7 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
             managed = storage.assets.resolve_asset(row['id'])
             assert managed.is_relative_to(storage.workspaces.require(expected_workspace))
             assert managed.read_bytes() == b'original'
-            async with Client(create_server(f'http://127.0.0.1:{client.server.port}')) as agent:
+            async with Client(bound_server(client, storage.host_runtime)) as agent:
                 result = (await agent.call_tool('library_remove', {'name': 'Managed'})).data
                 assert result['removed'] and len(result['deleted_files']) == 1
             assert not managed.exists() and source.read_bytes() == b'original'
@@ -470,7 +478,7 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
             manifest.write_text('{}', encoding='utf-8')
             storage.library.record_output(output_id, workspace, key, None, {'size_bytes': 6})
             storage.library.collect_output(output_id)
-            async with Client(create_server(f'http://127.0.0.1:{client.server.port}')) as agent:
+            async with Client(bound_server(client, storage.host_runtime)) as agent:
                 result = (await agent.call_tool('library_remove', {'name': 'result.fit'})).data
                 assert result['removed'] and len(result['deleted_files']) == 1
             assert not output.exists() and manifest.is_file()
@@ -480,7 +488,7 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
             await import_items(client, sources=[str(external)], catalog={
                 'kind': 'image_result', 'name': 'External', 'asset_type': 'image_result',
             })
-            async with Client(create_server(f'http://127.0.0.1:{client.server.port}')) as agent:
+            async with Client(bound_server(client, storage.host_runtime)) as agent:
                 removed = (await agent.call_tool('library_remove', {'name': 'External'})).data
                 assert removed['removed'] and len(removed['deleted_files']) == 1
             assert external.read_bytes() == b'external'
@@ -563,8 +571,6 @@ def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_pat
 def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
     from fastmcp import Client
 
-    from astrophoto.mcp.server import create_server
-
     source = tmp_path / "legacy.fit"
     source.write_bytes(b"original")
 
@@ -592,7 +598,7 @@ def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
             detail = await request(client, "GET", path + "?path=/Legacy%20dark", 200)
             assert detail["node"]["asset_type"] == "master_frame"
             assert detail["resource"]["id"] == master_id and detail["resource"]["master_type"] == "dark"
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+            async with Client(bound_server(client, storage.host_runtime), mode="legacy") as agent:
                 result = (await agent.call_tool("project_get", {"project_name": "M31", "path": "/Legacy dark"})).data
                 assert result["asset"]["name"] == "Legacy dark"
                 assert result["asset"]["master_type"] == "dark"

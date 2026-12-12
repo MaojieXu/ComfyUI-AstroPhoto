@@ -3,27 +3,29 @@
 import re
 
 from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 
-from ...api import status
+from ....core.errors import StorageError, WriteUnconfirmed
 from ...api.errors import canonical_id
 from ...api.library.views import comparison_view, public
 from ...protocol.annotations import UNSET
+from ...protocol.binding import target_binding
 from ...protocol.confirmations import confirm, preview
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, page_with_cursor, prepare_query, save_page
 from ...protocol.payloads import capture_fields, compact
-from .assets import deletion_binding
+from . import failure, unexpected_output
 from .payloads import equipment_fields
 
 ERROR_CODE = re.compile(r'[A-Z][A-Z0-9_]{0,127}')
 
 
-async def find_calibration(client, ctx, *, collection_name, master_type, query, sort_by, limit, continue_with):
+async def find_calibration(services, ctx, *, collection_name, master_type, query, sort_by, limit, continue_with):
     args, continue_with = page_arguments(
         {'master_type': master_type, 'query': query, 'sort_by': sort_by, 'limit': limit,
          'continue_with': continue_with},
         {'master_type': None, 'query': '', 'sort_by': 'name_asc', 'limit': 50})
-    target = await status.target_binding(client.api)
+    target = await target_binding(services)
     identity = {'collection_name': key(collection_name)}
     cursor = None
     if continue_with:
@@ -34,14 +36,19 @@ async def find_calibration(client, ctx, *, collection_name, master_type, query, 
     query_params = prepare_query(params, args['limit'], cursor, scope)
     if cursor is not None:
         query_params['expected_collection_id'] = args['collection_id']
-    raw = await client.call('GET', 'calibration_master', params=query_params, expected_instance=target[1])
+    try:
+        raw = await services.library.calibration_candidates(target[1], query_params)
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('calibration page') from exc
     collection_id = raw.get('collection_id')
     try:
         canonical_id(collection_id)
     except ToolError:
-        raise ToolError('INVALID_RESPONSE: invalid collection identity') from None
+        raise unexpected_output('collection identity') from None
     if cursor is not None and collection_id != args['collection_id']:
-        raise ToolError('INVALID_RESPONSE: calibration page identifies a different collection')
+        raise unexpected_output('calibration page identifying a different collection')
     args['collection_id'] = collection_id
     result = page_with_cursor(raw, scope)
     result['collection_name'] = collection_name
@@ -50,13 +57,13 @@ async def find_calibration(client, ctx, *, collection_name, master_type, query, 
     return await save_page(ctx, 'library_find_calibration', target, identity, args, result)
 
 
-async def find_import_calibration(client, ctx, *, frame_type, equipment, capture, selected_master_names,
+async def find_import_calibration(services, ctx, *, frame_type, equipment, capture, selected_master_names,
                                   limit, continue_with):
     args, continue_with = page_arguments(
         {'frame_type': frame_type, 'equipment': equipment, 'capture': capture,
          'selected_master_names': selected_master_names, 'limit': limit, 'continue_with': continue_with},
         {'frame_type': UNSET, 'equipment': None, 'capture': None, 'selected_master_names': [], 'limit': 50})
-    target = await status.target_binding(client.api)
+    target = await target_binding(services)
     cursor = None
     if continue_with:
         args, cursor = await load_page(ctx, continue_with, 'library_find_import_calibration', target, {})
@@ -72,16 +79,22 @@ async def find_import_calibration(client, ctx, *, frame_type, equipment, capture
         if args['capture'] is not None:
             body.update(capture_fields(args['capture']))
         args = {'body': body, 'limit': args['limit']}
-    result = await client.page('calibration-candidates', {}, cursor, args['limit'], body=args['body'],
-                               expected_instance=target[1])
+    scope = ['calibration-candidates', {}, args['body']]
+    try:
+        raw = await services.library.import_candidates(
+            target[1], args['body'], prepare_query({}, args['limit'], cursor, scope))
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('calibration candidate page') from exc
+    result = page_with_cursor(raw, scope)
     result['items'] = [{**public(item), 'status': item['status'], 'warnings': item.get('warnings', []),
                         'comparison': comparison_view(item['comparison'])} for item in result['items']]
     return await save_page(ctx, 'library_find_import_calibration', target, {}, args, result)
 
 
-async def calibration_action(ctx, client, *, collection_names, master_name, action, confirmation, confirmed):
-    api = client.api
-    target = await deletion_binding(api)
+async def calibration_action(ctx, services, *, collection_names, master_name, action, confirmation, confirmed):
+    target = await target_binding(services)
     collection_names = [name.strip() for name in collection_names]
     if any(not name for name in collection_names):
         raise ToolError('INVALID_ARGUMENT: collection name must not be blank')
@@ -90,10 +103,17 @@ async def calibration_action(ctx, client, *, collection_names, master_name, acti
     body = {'collection_names': collection_names, 'master_name': master_name, 'action': action}
 
     async def request(preview_mode, tokens=None):
-        result = await client.call('POST', 'calibration-bindings/batch',
-                                   body={**body, 'preview': preview_mode,
-                                         **({'confirmation_tokens': tokens} if tokens is not None else {})},
-                                   expected_instance=target[-1])
+        try:
+            result = await services.library.batch_calibration(target[1], {
+                **body, 'preview': preview_mode,
+                **({'confirmation_tokens': tokens} if tokens is not None else {})})
+        except WriteUnconfirmed as exc:
+            raise calibration_unconfirmed(body['collection_names']) from exc
+        except StorageError as exc:
+            raise failure(exc) from exc
+        except ValidationError as exc:
+            raise (unexpected_output('calibration outcome') if preview_mode
+                   else calibration_unconfirmed(body['collection_names'])) from exc
         items = result.get('items') if isinstance(result, dict) else None
         if (not isinstance(items, list) or len(items) != len(collection_names)
                 or any(not isinstance(item, dict) for item in items)
@@ -141,7 +161,7 @@ async def calibration_action(ctx, client, *, collection_names, master_name, acti
         code = await preview(ctx, 'calibration', target, {'body': body}, items=items)
         status_name = 'preview'
     else:
-        if target != await deletion_binding(api):
+        if target != await target_binding(services):
             raise ToolError('INSTANCE_CHANGED: preview calibration again')
         tokens = {item['collection_name']: item['confirmation_token'] for item in record['items']
                   if item.get('error') is None}
@@ -163,18 +183,24 @@ async def calibration_action(ctx, client, *, collection_names, master_name, acti
             **({'confirmation': code} if status_name == 'preview' else {})}
 
 
-async def bind_calibration(ctx, client, *, collection_name, master_names, confirmation, confirmed):
-    api = client.api
-    target = await deletion_binding(api)
+async def bind_calibration(ctx, services, *, collection_name, master_names, confirmation, confirmed):
+    target = await target_binding(services)
     if len({key(name) for name in master_names}) != len(master_names):
         raise ToolError('INVALID_ARGUMENT: repeated master')
     body = {'collection_name': collection_name, 'master_names': master_names}
 
     async def request(preview_mode, token=None):
-        response = await client.call('POST', 'calibration-bindings/named',
-                                     body={**body, 'preview': preview_mode,
-                                           **({'confirmation_token': token} if token else {})},
-                                     expected_instance=target[-1])
+        try:
+            response = await services.library.bind_calibration_by_name(target[1], {
+                **body, 'preview': preview_mode,
+                **({'confirmation_token': token} if token else {})})
+        except WriteUnconfirmed as exc:
+            raise calibration_unconfirmed([collection_name]) from exc
+        except StorageError as exc:
+            raise failure(exc) from exc
+        except ValidationError as exc:
+            raise (unexpected_output('calibration outcome') if preview_mode
+                   else calibration_unconfirmed([collection_name])) from exc
         items = response.get('items') if isinstance(response, dict) else None
         if (not isinstance(items, list) or len(items) != len(master_names)
                 or any(not isinstance(item, dict) or not isinstance(item.get('name'), str) for item in items)
@@ -211,3 +237,10 @@ async def bind_calibration(ctx, client, *, collection_name, master_names, confir
          'previous_master_name': item.get('previous_master_name'),
          'bias_exposure_seconds': item.get('bias_exposure_seconds'), 'warnings': item['warnings']}
         for item in result['items']], **({'confirmation': code} if status_name == 'preview' else {})}
+
+
+def calibration_unconfirmed(collection_names):
+    """Return the tool error for a binding change whose receipt could not be confirmed."""
+    names = ', '.join(collection_names)
+    return ToolError(f'CALIBRATION_UNCONFIRMED: bindings of {names} may have changed; '
+                     f'inspect the original collections with library_find_calibration before retrying')

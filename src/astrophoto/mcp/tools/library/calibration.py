@@ -11,7 +11,7 @@ from ..schemas.library import CalibrationType, CaptureParameters, EquipmentBindi
 from ..schemas.shared import DatedSort, Limit, Name
 
 
-def register_library_calibration_tools(server: FastMCP, client):
+def register_library_calibration_tools(server: FastMCP, services):
     @server.tool(annotations=READ)
     async def library_find_calibration(collection_name: Name, master_type: CalibrationType | None | MISSING = UNSET,
                                        query: str | MISSING = UNSET, sort_by: DatedSort | MISSING = UNSET, limit: Limit | MISSING = UNSET,
@@ -26,7 +26,7 @@ def register_library_calibration_tools(server: FastMCP, client):
             limit: Maximum results per page.
             continue_with: Short continuation returned by this tool.
         """
-        return await calibration.find_calibration(client, ctx, collection_name=collection_name,
+        return await calibration.find_calibration(services, ctx, collection_name=collection_name,
                                                   master_type=master_type, query=query, sort_by=sort_by,
                                                   limit=limit, continue_with=continue_with)
 
@@ -38,7 +38,7 @@ def register_library_calibration_tools(server: FastMCP, client):
                                               limit: Limit | MISSING = UNSET, continue_with: str | None = None,
                                               *, ctx: Context) -> dict:
         """Find calibration candidates by frame purpose and recorded camera or equipment group before import."""
-        return await calibration.find_import_calibration(client, ctx, frame_type=frame_type, equipment=equipment,
+        return await calibration.find_import_calibration(services, ctx, frame_type=frame_type, equipment=equipment,
                                                          capture=capture, selected_master_names=selected_master_names,
                                                          limit=limit, continue_with=continue_with)
 
@@ -46,7 +46,7 @@ def register_library_calibration_tools(server: FastMCP, client):
     async def library_bind_calibration(collection_name: Name, master_names: Annotated[list[Name], Field(min_length=1, max_length=100)],
                                        confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
         """Preview and confirm binding or replacing calibration masters for a collection."""
-        return await calibration.bind_calibration(ctx, client, collection_name=collection_name,
+        return await calibration.bind_calibration(ctx, services, collection_name=collection_name,
                                                   master_names=master_names, confirmation=confirmation,
                                                   confirmed=confirmed)
 
@@ -54,7 +54,7 @@ def register_library_calibration_tools(server: FastMCP, client):
     async def library_unbind_calibration(collection_name: Name, master_name: Name,
                                          confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
         """Preview, then confirm removal of a calibration binding."""
-        return await calibration.calibration_action(ctx, client, collection_names=[collection_name],
+        return await calibration.calibration_action(ctx, services, collection_names=[collection_name],
                                                     master_name=master_name, action='unbind',
                                                     confirmation=confirmation, confirmed=confirmed)
 
@@ -63,6 +63,6 @@ def register_library_calibration_tools(server: FastMCP, client):
                                         master_name: Name, action: Literal['bind', 'unbind'],
                                         confirmation: str | None = None, confirmed: bool = False, *, ctx: Context) -> dict:
         """Preview, then confirm batch binding or removal. Results report per-target errors; bound is the prior state."""
-        return await calibration.calibration_action(ctx, client, collection_names=collection_names,
+        return await calibration.calibration_action(ctx, services, collection_names=collection_names,
                                                     master_name=master_name, action=action,
                                                     confirmation=confirmation, confirmed=confirmed)

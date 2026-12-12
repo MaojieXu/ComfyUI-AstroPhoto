@@ -95,18 +95,13 @@ def test_catalog_summary_preserves_historical_filter_snapshot():
                                  {"id": CATALOG_ID, "name": "Asset", "asset_type": "video"}])
 def test_name_lookup_rejects_invalid_summary_before_classification(row):
     from fastmcp.exceptions import ToolError
-    from astrophoto.mcp.api.library.client import LibraryClient
 
-    class Catalog:
-        api = None
-        def __init__(self):
-            self.api = self
-        async def library_request(self, *_args, **_kwargs):
-            return 200, {"kind": "video", "resource": row}
-    async def exercise():
-        with pytest.raises(ToolError, match="INVALID_RESPONSE"):
-            await LibraryClient(Catalog()).resolve("Asset", "video")
-    asyncio.run(exercise())
+    from astrophoto.mcp.operations.library.assets import get_asset
+    from tests.mcp.support import HostServicesDouble, LibraryCalls
+
+    services = HostServicesDouble(library=LibraryCalls({"resolve": {"kind": "video", "resource": row}}))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+        asyncio.run(get_asset(services, "Asset"))
 
 
 def test_catalog_camera_uses_explicit_snapshot_instead_of_guessing_from_train():
@@ -117,23 +112,20 @@ def test_catalog_camera_uses_explicit_snapshot_instead_of_guessing_from_train():
     assert view({**row, "camera_snapshot": {"name": "explicit camera"}})["camera"] == "explicit camera"
 
 
-@pytest.mark.parametrize("detail", [
-    {"id": CATALOG_ID, "name": "Renamed", "revision": 1, "asset_type": "image_result"},
-    {"id": CATALOG_ID, "name": "Asset", "revision": 1},
+@pytest.mark.parametrize(("kind", "detail"), [
+    ("image_result", {"id": CATALOG_ID, "name": "Renamed", "revision": 1, "asset_type": "image_result"}),
+    ("image_result", {"id": CATALOG_ID, "name": "Asset", "revision": 1}),
+    ("video", {"id": CATALOG_ID, "name": "Asset", "revision": 1, "asset_type": "image_result"}),
 ])
-def test_catalog_resolution_rejects_wrong_or_invalid_resource(detail):
+def test_catalog_resolution_rejects_wrong_or_invalid_resource(kind, detail):
     from fastmcp.exceptions import ToolError
-    from astrophoto.mcp.api.library.client import LibraryClient
 
-    class Catalog:
-        def __init__(self):
-            self.api = self
-        async def library_request(self, *_args, **_kwargs):
-            return 200, {"kind": "image_result", "resource": detail}
-    async def exercise():
-        with pytest.raises(ToolError, match="INVALID_RESPONSE"):
-            await LibraryClient(Catalog()).resolve("Asset")
-    asyncio.run(exercise())
+    from astrophoto.mcp.operations.library.assets import get_asset
+    from tests.mcp.support import HostServicesDouble, LibraryCalls
+
+    services = HostServicesDouble(library=LibraryCalls({"resolve": {"kind": kind, "resource": detail}}))
+    with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+        asyncio.run(get_asset(services, "Asset"))
 
 
 @pytest.mark.parametrize("field,snapshot", [
@@ -180,20 +172,15 @@ def test_catalog_path_rejects_malformed_backend_value(path):
         path_of({"file_path": path})
 
 
-def test_catalog_errors_exclude_untrusted_message(monkeypatch):
+def test_catalog_errors_exclude_untrusted_message():
+    from astrophoto.core.errors import StorageError
+    from tests.mcp.support import HostServicesDouble, LibraryCalls
 
-    def handler(request):
-        if request.url.path == '/astrophoto/v1/status':
-            return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-                'runtime': {'routes_registered': True}, 'data_home': '/test', 'storage_instance_id': 'test-instance',
-                'capabilities': {'assets': {'available': True}, 'equipment': {'available': True}}})
-        assert request.headers["X-AstroPhoto-Agent"] == "1"
-        assert {"x-astrophoto-local", "origin", "sec-fetch-site"}.isdisjoint(request.headers)
-        return httpx.Response(403, json={"error": {"code": "UNAUTHORIZED_LIBRARY_OPERATION",
-                                                  "message": UNSAFE_DETAIL, "details": {"message": UNSAFE_DETAIL}}})
+    failure = StorageError("UNAUTHORIZED_LIBRARY_OPERATION", details={"message": UNSAFE_DETAIL})
+    services = HostServicesDouble(library=LibraryCalls(failures={"list_assets": failure}))
 
     async def exercise():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(handler))) as client:
+        async with Client(create_server("http://127.0.0.1:8188", services=services)) as client:
             result = await client.call_tool("library_list", {}, raise_on_error=False)
             assert result.is_error
             assert "UNAUTHORIZED_LIBRARY_OPERATION" in result.content[0].text
@@ -212,15 +199,17 @@ def test_host_client_distinguishes_invalid_json_from_transport_defect():
     async def run():
         api = LibraryAPI("http://127.0.0.1:8188", httpx.MockTransport(fail))
         with pytest.raises(ToolError, match="INVALID_REQUEST"):
-            await api.catalog_request("POST", "video", body={"invalid": object()})
+            await api.library_request("POST", "resolve", body={"invalid": object()})
         with pytest.raises(TypeError, match="transport defect"):
-            await api.catalog_request("POST", "video", body={})
+            await api.library_request("POST", "resolve", body={})
     asyncio.run(run())
 
 
-def test_library_list_forwards_combined_project_and_unknown_filters(monkeypatch):
+def test_library_list_forwards_combined_project_and_unknown_filters():
     from astrophoto.mcp.tools.library import register_library
     from astrophoto.mcp.tools.schemas.library import CaptureParameters
+    from tests.mcp.support import HOST_INSTANCE, HostServicesDouble, LibraryCalls
+
     class Server:
         def __init__(self):
             self.tools = {}
@@ -229,23 +218,18 @@ def test_library_list_forwards_combined_project_and_unknown_filters(monkeypatch)
                 self.tools[fn.__name__] = fn
                 return fn
             return register
-    class Backend:
-        api = object()
-        async def page(self, route, params, cursor, limit, *, expected_instance):
-            assert route == 'assets'
-            assert params['asset_type'] == 'subframe_collection'
-            assert params['project_name'] == 'M31'
-            assert params['camera'] == 'Camera'
-            assert params['unknown'] == 'gain,filter'
-            assert params['exposure_seconds'] == 120
-            return {'items': [], 'total': 0, 'next_cursor': None}
-    async def target(_api):
-        return ['url', 'instance']
-    monkeypatch.setattr('astrophoto.mcp.api.status.target_binding', target)
+    library = LibraryCalls({"list_assets": {"items": [], "total": 0, "next": None}})
     server = Server()
-    register_library(server, Backend())
+    register_library(server, None, None, HostServicesDouble(library=library))
     async def exercise():
         result = await server.tools['library_list'](asset_type='subframe_collection', project_name='M31',
             camera='Camera', unknown=['gain', 'filter'], capture=CaptureParameters(exposure_seconds=120), ctx=object())
         assert result['items'] == []
     asyncio.run(exercise())
+    action, instance, filters = library.calls[0]
+    assert (action, instance) == ('list_assets', HOST_INSTANCE)
+    assert filters['asset_type'] == 'subframe_collection'
+    assert filters['project_name'] == 'M31'
+    assert filters['camera'] == 'Camera'
+    assert filters['unknown'] == 'gain,filter'
+    assert filters['exposure_seconds'] == 120

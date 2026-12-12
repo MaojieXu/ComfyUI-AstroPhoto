@@ -14,6 +14,7 @@ from fastmcp.exceptions import ToolError
 
 from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.services import HostServices
 from astrophoto.system.startup_log import StartupLog
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
@@ -64,7 +65,8 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
                             "X-AstroPhoto-Local": "1", "Sec-Fetch-Site": "same-origin",
                         })
                         assert resp.status == 200, await resp.text()
-                async with Client(create_server(f"http://127.0.0.1:{browser.server.port}"), mode="legacy") as agent:
+                url = f"http://127.0.0.1:{browser.server.port}"
+                async with Client(create_server(url, services=HostServices(runtime, url)), mode="legacy") as agent:
                     assert (await agent.call_tool("library_list", {})).data["items"] == []
             assert (root / "database" / "assets.db").is_file()
             assert runtime.startup_log.path.parent == root / "runtime/logs"
@@ -115,15 +117,16 @@ def test_asset_update_pins_lookup_and_write_to_original_instance(tmp_path, monke
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Result", "asset_type": "image_result",
             })
+            url = f"http://127.0.0.1:{client.server.port}"
+            services = HostServices(storage.host_runtime, url)
             seen = []
-            async def reject_update(self, method, route, *, body=None, expected_instance=None):
-                assert method == "POST" and route == "named/update"
+            async def reject_update(instance_id, body):
                 assert body == {"name": "Result", "patch": {"notes": "changed", "equipment_group": None,
-                                                                  "filter_name": None, "filter_state": "unknown"}}
-                seen.append(expected_instance)
+                                                            "filter_name": None, "filter_state": "unknown"}}
+                seen.append(instance_id)
                 raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-            monkeypatch.setattr(LibraryClient, "named_request", reject_update)
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+            monkeypatch.setattr(services.library, "update_asset", reject_update)
+            async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("library_update", {
                     "name": "Result", "notes": "changed", "equipment": None,
                 }, raise_on_error=False)
@@ -237,16 +240,16 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
             await import_items(client, sources=[str(master_source)], catalog={
                 "kind": "calibration_master", "name": "Dark", "master_type": "dark", "camera_id": camera_id,
             })
-            call = LibraryClient.call
+            url = f"http://127.0.0.1:{client.server.port}"
+            services = HostServices(storage.host_runtime, url)
             seen = []
-            async def reject_write(self, method, route, **kwargs):
-                if method == "POST" and route.startswith("calibration-bindings/"):
-                    seen.append(("write", kwargs.get("expected_instance")))
-                    raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-                return await call(self, method, route, **kwargs)
-            monkeypatch.setattr(LibraryClient, "call", reject_write)
+            async def reject_write(instance_id, body):
+                seen.append(("write", instance_id))
+                raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
+            monkeypatch.setattr(services.library, "bind_calibration_by_name", reject_write)
+            monkeypatch.setattr(services.library, "batch_calibration", reject_write)
             args = {"collection_name": "Lights", **({"master_names": ["Dark"]} if tool == "library_bind_calibration" else {"master_name": "Dark"})}
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+            async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool(tool, args, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
             assert [step for step, _ in seen] == ["write"]
@@ -308,7 +311,10 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
     app.add_routes(routes)
 
     async def exercise():
-        async with TestClient(TestServer(app)) as browser, Client(create_server(f'http://127.0.0.1:{browser.server.port}'), mode='legacy') as agent:
+        async with TestClient(TestServer(app)) as browser, Client(
+            create_server(f'http://127.0.0.1:{browser.server.port}',
+                          services=HostServices(runtime, f'http://127.0.0.1:{browser.server.port}')), mode='legacy'
+        ) as agent:
             async def call(tool, **args):
                 return (await agent.call_tool(tool, args)).data
 

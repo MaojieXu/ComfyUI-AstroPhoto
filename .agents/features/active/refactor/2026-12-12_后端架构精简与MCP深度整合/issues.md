@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `111d8de7f8f735e9873761375144bcc0ec8214aa`（Step 03） |
-| 当前 Step 与阶段 | 04 · 未开始（00–03 已提交） |
+| 最后核实的提交 | `2a3a028e493cd17294cb01ee1e0108663aa4c9b6`（Step 03 验收，Step 04 BEFORE） |
+| 当前 Step 与阶段 | 04 · 待提交 |
 | 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）已提交；Step 03 实现、测试与审查完成；证据见 `.artifact/mcp-integration/00..03/` 与 `evidence/implementation/step-NN.md` |
 | 待处理编号 | I-004、I-005、I-008、I-011、I-013、I-014 |
-| 正在运行的命令、工作目录与结果位置 | 无。Step 03 全量 1601 通过、59 跳过、1 条既有 Astropy 警告；HTTP 68/68；Ruff 与前端检查通过。产物在 `.artifact/mcp-integration/03/`。 |
-| 下一项具体操作 | 读取 `step-04.md`，以 BEFORE=`111d8de7` 开始素材、子帧与校准 13 个工具；开始前把 Step 03 的 SHA 与状态随 Step 04 记录入库 |
+| 正在运行的命令、工作目录与结果位置 | 无。Step 04 全量 1620 通过、59 跳过、1 条既有 Astropy 警告；HTTP 68/68；Ruff 与前端检查通过。产物在 `.artifact/mcp-integration/04/`。真实宿主 8188（PID 28640）仍在运行。 |
+| 下一项具体操作 | 提交 Step 04（`Move library and calibration tools to the business service`）→ 核对 SHA → 进入 Step 05 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -25,7 +25,7 @@
 | [01](step-01.md) | 已提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | `f932989` | I-004、I-009、I-010、I-011、I-012 |
 | [02](step-02.md) | 已提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | `1ca1636` | I-013 |
 | [03](step-03.md) | 已提交 | `76060a71` | `.artifact/mcp-integration/03/`、`evidence/implementation/step-03.md` | 1 轮（211e22aa），OK with notes，无 P0/P1，6 条 P2 已处置或记录 | `111d8de7` | I-014、I-015 |
-| [04](step-04.md) | 未开始 | — | — | — | — | — |
+| [04](step-04.md) | 待提交 | `2a3a028e` | `.artifact/mcp-integration/04/`、`evidence/implementation/step-04.md` | 3 路（e7c6a988 / 8bce0f99 / 049b6986），2 个 BLOCK 的 P1 已修并补测 | — | I-016、I-017、I-018、I-019 |
 | [05](step-05.md) | 未开始 | — | — | — | — | — |
 | [06](step-06.md) | 未开始 | — | — | — | — | — |
 | [07](step-07.md) | 未开始 | — | — | — | — | — |
@@ -51,6 +51,10 @@
 | I-013 | 02 | P2 | Step 02 实际 1585 通过、59 跳过。JUnit 标识少 55、新增 36，含改名与参数编号变化，净减 19 | 不能据此认定旧测试完全承接。补测分页、成员与身份校验 | 待复核 | Step 09 复核 |
 | I-014 | 03 | P2 | `src/astrophoto/change_log.py:46-47` 的 `preset` 分支随原样迁移带入，`EQUIPMENT_LOG_FIELDS["preset"]` 全仓无生产者，属死代码 | 本步按 step-03 §3.1“原样迁移”保留，不改语义；Step 09 收口时按删除死代码规则处理并复核 `entity["camera_id"]` 假设 | 待处理 | Step 03 审查 `211e22aa` P2-3；Step 09 收口 |
 | I-015 | 03 | P2 | 初次交付缺少真实导入与改名验证 | 已在 8188/8765 补验任务排队、完成、素材改名并清理测试数据 | 已关闭 | [复核记录](evidence/implementation/step-03.md#补充复核) |
+| I-016 | 04 | P1 | `HostServices._invoke` 在 `commit_started` 为真时把任意异常折成 `WriteUnconfirmed("WRITE_UNCONFIRMED")`，丢弃 `StorageError.code` 与 `details`；素材整组部分删除、提交失败与回执投影失败因此丢失 `catalog_state`/`deleted_files`/`removed_asset_ids`/`remaining_asset_ids`/`cleanup_pending`，MCP 统一报 `DELETION_UNCONFIRMED`，与 HTTP 回执不同 | `_invoke` 保留原码与 details；`operations/library/deletion.py` 对含 `catalog_state`/`remaining_asset_ids` 的详情走 `failure(exc)` 渲染原码。新增三条直连提交点用例 | 已修复待复核 | Step 04 审查 `8bce0f99` P1、`049b6986` P1；`tests/integration/test_library_direct.py` |
+| I-017 | 04 | P2 | 迁移 `test_library_unavailable.py` 时删除 `unreachable`/`invalid-status`/`unknown-library` 三个 HTTP 探测用例，但 `api/status.py` 的 `target_binding` 仍是导入与项目工具的唯一绑定入口，三条 `INSTANCE_UNAVAILABLE` 文案一度全仓无断言 | 在 `test_target_discovery.py` 用仍走 HTTP 的 `library_import` 复测同三条文案 | 已修复待复核 | Step 04 审查 `8bce0f99` P2-4、`049b6986` P2；`tests/mcp/runtime/host_binding/test_target_discovery.py` |
+| I-018 | 04 | P2 | 真实宿主验收产生的测试设备与组合为软删除，名称（如 `Step04 probe camera`）仍在隔离开发库中占用，无法用同名重建 | 已改用带随机后缀的名称，验收数据本身已按确认契约删除；该库为可丢弃开发数据，需要时按开发重建规则清空数据根 | 待人工确认 | `.artifact/mcp-integration/04/live-report.json` |
+| I-019 | 04 | P2 | `tests/backend/test_fits_png.py::test_prepare_preview_preserves_processed_fits_and_png[clean]` 在 `tests/nodes tests/backend siril` 分组首次运行中失败一次，单独与随后整组复跑均通过；全量套件未复现 | 记为偶发，与本步改动无关；若再次复现按真实回归处理 | 观察中 | Step 04 分组运行记录；`tests/backend/test_fits_png.py` |
 | I-008 | 00 | P2 | 间接调用可能绕过门禁 | 已补同模块 helper、导入别名反例和十个设备工具出站拦截。静态分析不保证覆盖跨模块动态调用 | 处理中 | 后续各步继续验证实际出站 |
 | I-007 | 00 | P1 | 本 Feature 的 `log.md`、`decision-list.md`、`plan-01`、`proposal-02`、`step-07`、`step-08` 含指向并行未入库 Feature 目录的相对链接；本地因文件存在而通过导航测试，干净检出后会断链 | 6 个文件的 12 处跨 Feature 链接改为纯文字路径（`` `../…/log.md` ``），不依赖未入库目录；对应 Feature 入库后可恢复链接 | 已关闭 | `tests/packaging/test_document_navigation.py`；本步提交的干净检出 |
 

@@ -9,7 +9,7 @@ from ..schemas.library import Path
 from ..schemas.shared import Limit, Name
 
 
-def register_library_subframe_tools(server: FastMCP, client):
+def register_library_subframe_tools(server: FastMCP, services):
     @server.tool(annotations=READ)
     async def library_list_subframes(collection_name: Name, limit: Limit | MISSING = UNSET, continue_with: str | None = None, *, ctx: Context) -> dict:
         """List registered files in a subframe collection. Capture parameters belong to the collection.
@@ -19,7 +19,7 @@ def register_library_subframe_tools(server: FastMCP, client):
             limit: Maximum files per page.
             continue_with: Short continuation returned by this tool.
         """
-        return await subframes.list_subframes(client, ctx, collection_name=collection_name, limit=limit,
+        return await subframes.list_subframes(services, ctx, collection_name=collection_name, limit=limit,
                                               continue_with=continue_with)
 
     @server.tool(annotations=READ)
@@ -31,5 +31,5 @@ def register_library_subframe_tools(server: FastMCP, client):
             limit: Maximum files per page.
             continue_with: Short continuation returned by this tool.
         """
-        return await subframes.inspect_folder(client, ctx, folder_path=folder_path, limit=limit,
+        return await subframes.inspect_folder(services, ctx, folder_path=folder_path, limit=limit,
                                               continue_with=continue_with)

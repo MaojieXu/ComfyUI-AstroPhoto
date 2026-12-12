@@ -5,6 +5,7 @@ import asyncio
 from ...api.contract import dump_output
 from ...core.errors import FailureEvidence, StorageError, WriteUnconfirmed, classify_failure, commit_started, evidence_for
 from .equipment import EquipmentCalls
+from .library import LibraryCalls
 
 
 class HostServices:
@@ -14,6 +15,7 @@ class HostServices:
         self._runtime = runtime
         self._base_url = base_url
         self.equipment = EquipmentCalls(self)
+        self.library = LibraryCalls(self)
 
     async def binding(self):
         """Return the host address, registration state and live storage identity."""
@@ -34,8 +36,10 @@ class HostServices:
                 if not commit_started.get():
                     raise
                 evidence = exc.diagnostic if isinstance(exc, StorageError) else None
-                raise WriteUnconfirmed("WRITE_UNCONFIRMED", diagnostic=evidence or FailureEvidence(
-                    "validate_receipt", "operation_receipt_missing")) from exc
+                raise WriteUnconfirmed(exc.code if isinstance(exc, StorageError) else "WRITE_UNCONFIRMED",
+                                       details=exc.details if isinstance(exc, StorageError) else None,
+                                       diagnostic=evidence or FailureEvidence(
+                                           "validate_receipt", "operation_receipt_missing")) from exc
             finally:
                 commit_started.reset(token)
 
