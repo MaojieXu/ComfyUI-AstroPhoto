@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 import sys
 from threading import Lock
 from types import ModuleType, SimpleNamespace
@@ -29,7 +30,7 @@ def test_background_node_routes_modes_and_rejects_conflicting_inputs(extension, 
     schema = node.define_schema()
     actual = {"inputs": [[item.id, item.io_type, {k: v for k, v in item.options.items() if k not in {"display_name", "tooltip"}}] for item in schema.inputs],
               "outputs": [[item.id, item.io_type] for item in schema.outputs]}
-    expected = json.loads((extension.root / "tests/nodes/siril_schema.json").read_text(encoding="utf-8"))
+    expected = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "siril_schema.json").read_text(encoding="utf-8"))
     assert actual == expected[schema.node_id]
     monkeypatch.setattr(node, "runtime", SimpleNamespace(storage=SimpleNamespace(formal_processing=Lock()), trusted_local=True,
                         processing_bundle=SimpleNamespace(software=object())))

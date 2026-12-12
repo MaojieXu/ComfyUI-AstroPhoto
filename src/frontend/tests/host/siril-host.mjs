@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 const { COMFYUI_TEST_URL: url, ASTROPHOTO_SIRIL_TEST_CLI: cli,
   ASTROPHOTO_SIRIL_TEST_FITS: fits, ASTROPHOTO_SIRIL_EVIDENCE: evidence } = process.env;
 const registrationOnly = process.argv.includes('--registration-only');
-const expectedIds = Object.keys(JSON.parse(await readFile(new URL('../../../../tests/nodes/siril_schema.json', import.meta.url), 'utf8'))).sort();
+const expectedIds = Object.keys(JSON.parse(await readFile(new URL('../../../astrophoto_software/siril/tests/fixtures/siril_schema.json', import.meta.url), 'utf8'))).sort();
 assert(url && (registrationOnly || cli && fits && evidence), 'Set live host URL, CLI, FITS and evidence directory');
 assert(['localhost', '127.0.0.1'].includes(new URL(url).hostname));
 async function createInitialNodes(page, sourcePath) {

@@ -92,7 +92,7 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "src/astrophoto/assets/library/workspace_delete.py",
                     "src/astrophoto/assets/fits.py", "src/astrophoto/assets/library/fits_routes.py",
                     "src/astrophoto/workflow/preview/routes.py", "src/astrophoto/host/bundles.py",
-                    "src/__init__.py", "src/astrophoto_software/siril/__init__.py",
+                    "src/astrophoto_software/siril/__init__.py",
                     "src/astrophoto/nodes/__init__.py", "src/astrophoto/nodes/bundle.py",
                     "src/astrophoto/nodes/_dependencies.py", "src/astrophoto/nodes/registry.py",
                     "src/astrophoto/host/scientific_node.py", "src/astrophoto/workflow/node_definition.py",
@@ -129,7 +129,8 @@ def check_registry(path: Path, version: str) -> list[str]:
             shipped = parts[0] == "src" and len(parts) > 2 and parts[1] in shipped_sources
             if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if mcp_source else set()))
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
-                    or (parts[0] == "src" and not shipped and name != "src/__init__.py")
+                    or (parts[0] == "src" and not shipped)
+                    or (shipped and "tests" in parts)
                     or (shipped and suffix != ".py" and not (mcp_source and name.startswith("src/astrophoto/mcp/skills/")))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")

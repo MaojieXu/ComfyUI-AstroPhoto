@@ -50,7 +50,7 @@
 - `previews/` 保存界面预览。`working-*` 存放本次处理的临时内容，准备完毕后发布整套结果。调用方负责串行发布并阻止过期任务提交。
 - 汇集文件与提取文件成功后替换该节点的当前结果。AutoStretch 在 `versions/` 下为队列保留已交付的结果版本。节点移除时撤销结果作用域，进行中的任务不能再发布；正常关闭及启动时清理节点缓存。输入来源节点只解析原文件。缓存路径在当前运行会话内有效。
 
-机器可读节点输入与输出以 [Core 注册表](../../src/astrophoto/nodes/registry.py) 和 [Siril 注册表](../../src/astrophoto_software/siril/registry.py) 所加载的 V3 Schema 为准。测试见 `tests/nodes/`、`tests/integration/` 和 `src/frontend/tests/host/`。测试替身不能代替真实宿主执行验证。
+机器可读节点输入与输出以 [Core 注册表](../../src/astrophoto/nodes/registry.py) 和 [Siril 注册表](../../src/astrophoto_software/siril/registry.py) 所加载的 V3 Schema 为准。测试见 `tests/nodes/`、`src/astrophoto_software/siril/tests/`、`tests/integration/` 和 `src/frontend/tests/host/`。测试替身不能代替真实宿主执行验证。
 
 ## 画布与工作流操作
 

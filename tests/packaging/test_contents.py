@@ -29,10 +29,12 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
 @pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "tests/mcp/leaked.py", "src/leaked.py",
                                   "src/astrophoto/databases/assets.db", "src/frontend/src/leaked.py",
                                   "src/astrophoto/.astrophoto/config/settings.json",
+                                  "src/astrophoto_software/siril/tests/units/test_leak.py",
                                   "src/astrophoto_plugin/bundle.py"])
 def test_registry_archive(tmp_path, leak, shared_registry):
     files = registry_files()
-    assert not any(name.startswith(("reference/", "src/frontend/", "tests/", "benchmark/")) for name in files)
+    assert not any(name.startswith(("reference/", "src/frontend/", "tests/", "benchmark/",
+                                    "src/astrophoto_software/siril/tests/")) for name in files)
     archive = tmp_path / "registry.zip"
     shutil.copy2(shared_registry, archive)
     names = check_registry(archive, check_versions())
@@ -113,7 +115,6 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path,
     from astrophoto_software.siril.registry import NODE_DEFINITIONS
 
     files = registry_files()
-    assert "src/__init__.py" in files
     shipped = {name for name in files if name.startswith(("src/astrophoto/nodes/", "src/astrophoto_software/"))}
     expected = {
         "src/astrophoto/nodes/__init__.py",

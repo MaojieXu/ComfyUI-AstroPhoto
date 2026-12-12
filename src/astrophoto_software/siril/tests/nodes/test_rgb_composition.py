@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 import sys
 from threading import Lock
 from types import ModuleType, SimpleNamespace
@@ -20,7 +21,7 @@ def test_rgb_composition_input_combinations(extension, monkeypatch):
     schema = node.define_schema()
     actual = {'inputs': [[item.id, item.io_type, {k: v for k, v in item.options.items() if k not in {'display_name', 'tooltip'}}] for item in schema.inputs],
               'outputs': [[item.id, item.io_type] for item in schema.outputs]}
-    snapshot = json.loads((extension.root / 'tests/nodes/siril_schema.json').read_text(encoding='utf8'))
+    snapshot = json.loads((Path(__file__).resolve().parents[1] / 'fixtures' / 'siril_schema.json').read_text(encoding='utf8'))
     assert actual == snapshot[schema.node_id]
     implementation = sys.modules[node.__module__]
     calls = []

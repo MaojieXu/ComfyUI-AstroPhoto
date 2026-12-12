@@ -35,11 +35,11 @@ jobs:
       - run: pnpm -C src/frontend check:proxy
       - run: uv run ruff check src tests scripts __init__.py
       - name: Extension unit tests (host API doubles)
-        run: uv run pytest tests/nodes tests/backend
+        run: uv run pytest tests/nodes tests/backend src/astrophoto_software/siril/tests/units src/astrophoto_software/siril/tests/nodes
       - name: Native aiohttp integration (no ComfyUI process)
         id: library_http
         run: >
-          uv run python -m pytest tests/integration -m "not host"
+          uv run python -m pytest tests/integration src/astrophoto_software/siril/tests/integration -m "not host"
           -p tests.library_http_report
           --library-http-report "${{ runner.temp }}/library-http-coverage.json"
       - name: Library HTTP test coverage

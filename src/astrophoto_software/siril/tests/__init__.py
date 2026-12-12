@@ -1,1 +1,0 @@
-"""Siril software tests."""

@@ -1,6 +1,6 @@
 # AstroPhoto 节点清单
 
-本页按业务分组列出 AstroPhoto 注册到 ComfyUI 的 71 个节点，供查找用途、可连线端口和源码：5 个公用节点，以及分属 16 个业务分组的 66 个 Siril 处理节点。Siril 节点取自 [命令表](../../src/astrophoto_software/siril/command_table.py) 201 条命令中公开的部分。节点集合由 [注册测试](../../tests/nodes/test_registration.py) 锁定，分组名与命令归属见 [分组定义](../../src/astrophoto_software/siril/command_presentation.py)。登记范围以 [宿主注册入口](../../__init__.py) 为准。端口通用语义及执行规则见 [工作流](workflow.md)。
+本页按业务分组列出 AstroPhoto 注册到 ComfyUI 的 71 个节点，供查找用途、可连线端口和源码：5 个公用节点，以及分属 16 个业务分组的 66 个 Siril 处理节点。Siril 节点取自 [命令表](../../src/astrophoto_software/siril/command_table.py) 201 条命令中公开的部分。节点集合由 [注册测试](../../tests/nodes/test_registration.py) 与 [Siril 注册测试](../../src/astrophoto_software/siril/tests/nodes/test_siril_registration.py) 锁定，分组名与命令归属见 [分组定义](../../src/astrophoto_software/siril/command_presentation.py)。登记范围以 [宿主注册入口](../../__init__.py) 为准。端口通用语义及执行规则见 [工作流](workflow.md)。
 
 新增、移除、重命名或移动节点分组，或修改节点用途、端口条件、源码位置时，同步更新对应行；节点数和分组数变化时同步首段统计。输入、输出按 Schema 顺序列出。表中列出的端口用于连线，选图、参考帧选择和裁剪区域等控件参数由节点定义说明。
 
@@ -177,4 +177,4 @@
 | 范围 | 入口 |
 | --- | --- |
 | 注册表 | `src/astrophoto/nodes/registry.py`、`src/astrophoto_software/siril/registry.py`、`src/astrophoto_software/siril/command_presentation.py` |
-| 测试 | `tests/nodes/test_registration.py`、`tests/nodes/`、`src/frontend/tests/components/ScientificNodes.test.ts` |
+| 测试 | `tests/nodes/test_registration.py`、`tests/nodes/`、`src/astrophoto_software/siril/tests/nodes/`、`src/frontend/tests/components/ScientificNodes.test.ts` |

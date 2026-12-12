@@ -10,7 +10,7 @@
 | 修改设备、设备组合或拍摄预设 | [设备模块](modules/equipment.md) | `src/astrophoto/equipment/`；`tests/integration/test_equipment_api.py` |
 | 修改数据根、工作区或任务 | [存储模块](modules/storage.md) | `src/astrophoto/storage/`；`tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` |
 | 新增或修改节点、路径端口、预览倍率 | [工作流模块](modules/workflow.md)、[节点清单](modules/nodes.md) | `src/astrophoto/nodes/`、`src/astrophoto_software/siril/nodes/`、`src/astrophoto/workflow/`、`src/frontend/src/node_components/`；`tests/nodes/`、`src/frontend/tests/components/` |
-| 修改 Siril 处理、预览或结果收录 | [Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/`；`tests/backend/test_siril*.py`、`tests/integration/test_siril_api.py` |
+| 修改 Siril 处理、预览或结果收录 | [Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/`；`src/astrophoto_software/siril/tests/` |
 | 修改前端界面、宿主适配或交互 | [前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md)、[组件选型](modules/frontend-components.md) | `src/frontend/src/`；方案先确认，按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 复核 |
 | 修改错误码、日志、诊断或版本提示 | [诊断模块](modules/diagnostics.md) | `src/astrophoto/core/error_catalog.py`、`src/astrophoto/system/`；`tests/backend/test_runlog.py`、`tests/integration/test_diagnostics.py` |
 | 修改 MCP 工具、部署或 Skills | [MCP 模块](modules/mcp.md)、[MCP 契约](api/mcp/contracts.md) | `src/astrophoto/mcp/`；`tests/mcp/`、`tests/packaging/test_library_architecture.py` |

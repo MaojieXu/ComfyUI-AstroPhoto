@@ -6,9 +6,12 @@ from astrophoto.core.error_catalog import ERRORS, spec_for
 
 def _literal_codes():
     root = Path(__file__).resolve().parents[2]
+    software_tests = root / "src/astrophoto_software"
     found = set()
     for name in ("src/astrophoto", "src/astrophoto_software"):
         for path in (root / name).rglob("*.py"):
+            if path.is_relative_to(software_tests) and "tests" in path.relative_to(software_tests).parts[:2]:
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):

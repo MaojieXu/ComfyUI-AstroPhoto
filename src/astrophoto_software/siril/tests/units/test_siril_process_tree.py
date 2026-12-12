@@ -66,10 +66,10 @@ def test_kill_on_close_reaps_child_tree_when_owner_exits(tmp_path):
         "time.sleep(60)\n"
     )
     script = tmp_path / "owner.py"
-    project = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    src = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
     script.write_text(
         "import os, sys\nfrom pathlib import Path\n"
-        f"sys.path.insert(0, {project!r})\n"
+        f"sys.path.insert(0, {src!r})\n"
         "from astrophoto_software.siril.process_tree import run_process_tree\n"
         "with Path('job.log').open('wb') as log:\n"
         f"    run_process_tree([sys.executable, '-c', {target!r}], cwd=Path.cwd(), env=os.environ.copy(),\n"

@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 const { COMFYUI_TEST_URL: url } = process.env;
 assert(url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname), 'Use a local ComfyUI test host');
 const current = process.argv.includes('--current');
-const expectedIds = Object.keys(JSON.parse(await readFile(new URL('../../../../tests/nodes/siril_schema.json', import.meta.url), 'utf8'))).sort();
+const expectedIds = Object.keys(JSON.parse(await readFile(new URL('../../../astrophoto_software/siril/tests/fixtures/siril_schema.json', import.meta.url), 'utf8'))).sort();
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 const sidebarButton = page.locator('button').filter({ has: page.locator('.astrophoto-sidebar-icon') });
