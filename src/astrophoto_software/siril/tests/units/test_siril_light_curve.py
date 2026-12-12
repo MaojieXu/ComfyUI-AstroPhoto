@@ -8,6 +8,7 @@ from uuid import uuid4
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.time import Time
 
 from astrophoto.storage.node_results import NodeResultStore
 from astrophoto_software.siril import batch
@@ -110,12 +111,15 @@ def test_online_mode_validates_commands_and_csv(tmp_path):
             light_curve.validate_star_list(p)
 
 
+@pytest.mark.filterwarnings("error::astropy.wcs.FITSFixedWarning")
 def test_online_sequence_has_one_session_and_publishes_star_list(tmp_path, monkeypatch):
     source = tmp_path / 'frames'
     source.mkdir()
     for i in range(2):
         hdu = fits.PrimaryHDU(np.ones((256, 256), dtype=np.float32))
-        for key, value in {'DATE-OBS': (datetime(2025, 1, 1) + timedelta(minutes=i)).isoformat(), 'EXPTIME': 30.,
+        observed = datetime(2025, 1, 1) + timedelta(minutes=i)
+        for key, value in {'DATE-OBS': observed.isoformat(), 'MJD-OBS': Time(observed, scale='utc').mjd,
+                           'EXPTIME': 30.,
                            'CTYPE1': 'RA---TAN', 'CTYPE2': 'DEC--TAN', 'CRPIX1': 128., 'CRPIX2': 128.,
                            'CRVAL1': 291., 'CRVAL2': 42., 'CD1_1': -.004, 'CD1_2': 0., 'CD2_1': 0., 'CD2_2': .004}.items():
             hdu.header[key] = value
