@@ -396,11 +396,13 @@ def test_unscheduled_import_is_reconciled_on_next_storage_start(tmp_path, monkey
 
 def test_mcp_local_equipment_and_catalog_without_tokens(tmp_path, monkeypatch):
     from fastmcp import Client
+    from astrophoto.host.services import HostServices
     from astrophoto.mcp.server import create_server
 
     async def exercise():
-        async with library_client(tmp_path) as (client, _):
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}")) as agent:
+        async with library_client(tmp_path) as (client, storage):
+            url = f"http://127.0.0.1:{client.server.port}"
+            async with Client(create_server(url, services=HostServices(storage.host_runtime, url))) as agent:
                 created = (await agent.call_tool("equipment_create", {"equipment_type": "camera", "name": "Camera", "product_name": "P"})).data
                 assert created["name"] == "Camera"
                 assert (await agent.call_tool("equipment_get", {"name": "Camera"})).data["name"] == "Camera"
@@ -998,7 +1000,10 @@ async def library_client(tmp_path, *, session_log=False):
     app.add_routes(routes)
     try:
         async with TestClient(TestServer(app)) as client:
-            yield client, runtime.storage
+            storage = runtime.storage
+            # The few tests that bind a service need the host runtime that owns it.
+            storage.host_runtime = runtime
+            yield client, storage
     finally:
         runtime.storage.close()
         if session_log:

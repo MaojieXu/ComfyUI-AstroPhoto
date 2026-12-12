@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictStr, ValidationError
 
 from fastmcp.exceptions import ToolError
 
+from ..protocol.binding import unavailable_reason
 from .http import PREFIX, PublicHTTP
 
 
@@ -35,24 +36,6 @@ class StorageStatus(BaseModel):
     @property
     def error_code(self):
         return self.error.code if self.error is not None else self.reason
-
-
-# Guidance follows the lifecycle phase so automatic retries are not reported as a manual action.
-NEXT_ACTION = {
-    "not_open": "Open the AstroPhoto panel in ComfyUI.",
-    "opening": "Wait for the AstroPhoto library to finish opening, then check connection status again.",
-    "waiting_retry": "AstroPhoto retries opening the library automatically; wait, then check connection status again.",
-    "waiting_user": "Open the AstroPhoto panel in ComfyUI and follow the storage error and recovery actions there.",
-    "resetting": "Wait for the AstroPhoto data reset to finish, then check connection status again.",
-    "degraded": "Open the AstroPhoto panel in ComfyUI and check the storage error.",
-    "closing": "The ComfyUI host is shutting down; check connection status after it restarts.",
-    "closed": "The ComfyUI host closed the AstroPhoto library; restart ComfyUI and open the AstroPhoto panel.",
-}
-
-
-def next_action(status):
-    """Return the actionable step for a storage lifecycle status, if one applies."""
-    return NEXT_ACTION.get(status)
 
 
 class HostStatus(BaseModel):
@@ -110,10 +93,8 @@ async def target_binding(api):
         reason = "the ComfyUI host could not be reached; check that it is running"
     elif status is None:
         reason = "the ComfyUI host did not report a valid AstroPhoto status"
-    elif not status.registered:
-        reason = "the AstroPhoto extension is not registered on this ComfyUI host; check the extension"
-    elif status.library_status == "unknown":
+    elif status.library_status == "unknown" and status.registered:
         reason = "the AstroPhoto library status is unknown"
     else:
-        reason = next_action(status.library_status) or "the AstroPhoto library is not ready"
+        reason = unavailable_reason(status.registered, status.library_status)
     raise ToolError(f"INSTANCE_UNAVAILABLE: {reason}")

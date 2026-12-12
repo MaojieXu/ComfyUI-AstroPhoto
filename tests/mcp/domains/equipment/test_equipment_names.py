@@ -105,13 +105,13 @@ def test_equipment_resolution_rejects_wrong_name():
         asyncio.run(resolve(ChangedAPI(), 'equipment', 'Camera'))
 
 
-def test_schema_offers_creation_without_edit_or_presets():
+def test_schema_offers_creation_without_edit_or_presets(host_services):
     async def exercise():
         api = FakeAPI()
         with warnings.catch_warnings():
             warnings.simplefilter('error', PydanticJsonSchemaWarning)
             server = FastMCP('test')
-            register_equipment(server, api)
+            register_equipment(server, api, host_services({**api.item, 'usage_summary': []}))
         async with Client(server) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
                 schema = tools['equipment_create'].input_schema

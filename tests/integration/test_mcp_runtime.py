@@ -7,7 +7,6 @@ from threading import Event
 import httpx
 import pytest
 
-from astrophoto.core.errors import StorageError
 from astrophoto.host import mcp_runtime
 
 
@@ -298,12 +297,13 @@ def test_private_rejection_records_one_primary_event_per_route(tmp_path):
     asyncio.run(exercise())
 
 
-def test_equipment_lookup_follows_one_live_storage_instance(tmp_path):
+def test_equipment_service_follows_one_live_storage_instance(tmp_path):
     """Same-name devices in two instances stay separate, and a closed storage stops answering."""
     from astrophoto.core.config import AppConfig
+    from astrophoto.core.errors import StorageError
     from astrophoto.equipment.devices.schemas import CreateDevice
     from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
-    from astrophoto.host.mcp_runtime import equipment_lookup
+    from astrophoto.host.services import HostServices
 
     first = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "first"))
     second = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "second"))
@@ -314,32 +314,36 @@ def test_equipment_lookup_follows_one_live_storage_instance(tmp_path):
             CreateDevice(equipment_type="camera", name="Camera", product_name="First model"))
         second.storage.equipment.create_equipment(
             CreateDevice(equipment_type="camera", name="Camera", product_name="Second model"))
-        lookup = equipment_lookup(first)
+        services = HostServices(first, "http://127.0.0.1:8188")
         first_id = first.storage.workspaces.instance_id
         second_id = second.storage.workspaces.instance_id
         assert first_id != second_id
 
         async def exercise():
-            assert (await lookup(first_id, "Camera"))["product_name"] == "First model"
-            assert await lookup(second_id, "Camera") is None
-            return await lookup(first_id, "Missing")
+            assert (await services.equipment.resolve(first_id, "Camera"))["product_name"] == "First model"
+            with pytest.raises(StorageError) as mismatch:
+                await services.equipment.resolve(second_id, "Camera")
+            assert mismatch.value.code == "TARGET_INSTANCE_MISMATCH"
+            with pytest.raises(StorageError) as missing:
+                await services.equipment.resolve(first_id, "Missing")
+            assert missing.value.code == "EQUIPMENT_NOT_FOUND"
 
-        with pytest.raises(StorageError) as failure:
-            asyncio.run(exercise())
-        assert failure.value.code == "EQUIPMENT_NOT_FOUND"
+        asyncio.run(exercise())
 
         first.lifecycle.close()
         assert first.storage is None
-        assert asyncio.run(lookup(first_id, "Camera")) is None
+        with pytest.raises(StorageError):
+            asyncio.run(services.equipment.resolve(first_id, "Camera"))
     finally:
         first.lifecycle.close()
         second.lifecycle.close()
 
 
-def test_equipment_lookup_keeps_storage_open_until_the_read_finishes(tmp_path, monkeypatch):
+def test_equipment_service_keeps_storage_open_until_the_read_finishes(tmp_path, monkeypatch):
     from astrophoto.core.config import AppConfig
     from astrophoto.equipment.devices.schemas import CreateDevice
     from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+    from astrophoto.host.services import HostServices
 
     runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "storage"))
     initialize_storage_runtime(runtime)
@@ -356,11 +360,11 @@ def test_equipment_lookup_keeps_storage_open_until_the_read_finishes(tmp_path, m
         return resolve_name(name)
 
     monkeypatch.setattr(storage.equipment, "resolve_name", pause_read)
-    lookup = mcp_runtime.equipment_lookup(runtime)
+    services = HostServices(runtime, "http://127.0.0.1:8188")
     instance_id = storage.workspaces.instance_id
 
     async def exercise():
-        reading = asyncio.create_task(lookup(instance_id, "Camera"))
+        reading = asyncio.create_task(services.equipment.resolve(instance_id, "Camera"))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
             closing = asyncio.create_task(asyncio.to_thread(runtime.lifecycle.close))
@@ -377,7 +381,6 @@ def test_equipment_lookup_keeps_storage_open_until_the_read_finishes(tmp_path, m
             release.set()
             await reading
         assert reading.result()["name"] == "Camera"
-        assert await lookup(instance_id, "Camera") is None
 
     try:
         asyncio.run(exercise())

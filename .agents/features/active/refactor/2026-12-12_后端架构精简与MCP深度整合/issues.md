@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | 尚无本阶段提交（Step 00 待提交） |
-| 当前 Step 与阶段 | 00 · 待提交 |
-| 已完成及证据 | 基线采集（`.artifact/mcp-integration/00/`）、门禁测试 13 项、文档同步、`evidence/step-00-baseline.md` |
-| 待处理编号 | I-004、I-005 |
-| 正在运行的命令、工作目录与结果位置 | 无；结果在 `.artifact/mcp-integration/00/` |
-| 下一项具体操作 | 提交 Step 00（消息 `Add the MCP direct-service baseline and gates`），核对 SHA 后进入 Step 01 |
+| 最后核实的提交 | `26a352407ae87ce7d6ebe88432cf3d77e9aa2fa7`（Step 00） |
+| 当前 Step 与阶段 | 01 · 待提交 |
+| 已完成及证据 | Step 00 已提交；Step 01 实现与自动化验证完成（`.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md`） |
+| 待处理编号 | I-004、I-005、I-008 |
+| 正在运行的命令、工作目录与结果位置 | 无；结果在 `.artifact/mcp-integration/01/` |
+| 下一项具体操作 | 提交 Step 01（`Call the equipment service directly from MCP`），核对 SHA 后进入 Step 02 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -21,8 +21,8 @@
 
 | Step | 状态 | BEFORE | 测试和证据位置 | 独立审查与复核 | 提交或定位方式 | 问题编号 |
 | --- | --- | --- | --- | --- | --- | --- |
-| [00](step-00.md) | 待提交 | `49e3b5ba` | `.artifact/mcp-integration/00/`、`evidence/step-00-baseline.md` | 2 轮（f57b0152、a5f2867b），结论 OK with notes | — | I-001、I-002、I-003、I-004 |
-| [01](step-01.md) | 未开始 | — | — | — | — | — |
+| [00](step-00.md) | 已提交 | `49e3b5ba` | `.artifact/mcp-integration/00/`、`evidence/step-00-baseline.md` | 2 轮（f57b0152、a5f2867b），结论 OK with notes | `26a3524` | I-001–I-008 |
+| [01](step-01.md) | 待提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | — | I-004、I-009、I-010、I-011、I-012 |
 | [02](step-02.md) | 未开始 | — | — | — | — | — |
 | [03](step-03.md) | 未开始 | — | — | — | — | — |
 | [04](step-04.md) | 未开始 | — | — | — | — | — |
@@ -44,6 +44,10 @@
 | I-004 | 00 | P1 | 门禁的迁移进度由 `MIGRATED_THROUGH` 常量决定；若某步迁移工具后未同步该常量，旧客户端检查会继续扫空集合而看似通过 | 每步提交前必须把 `MIGRATED_THROUGH` 改为本步编号并核对 `MIGRATION_PROGRESS` 累计数；审查清单固定检查该项。Step 00 已验证：模拟 `01`/`02`/`04` 时分别报 1/10/23 个真实违规 | 处理中 | `evidence/step-00-baseline.md` §6；每步审查时复查 |
 | I-005 | 00 | P2 | MCP 的 SQLite 豁免在两处重复登记：新门禁 `LEASE_ALLOWED` 与 `tests/packaging/test_library_architecture.py:97-113`。Step 05 删除 `task_origins.py` 时若只改一处，新门禁会因许可指向已不存在的路径而继续通过，旧门禁会因 `allowed.is_file()` 而失败 | Step 05 的删除清单必须同时列出两处；在此之前不改动 | 待处理 | Step 05 实施时逐项核对 |
 | I-006 | 00 | P2 | 基线算术错误：首版把四个分组命令的 1589 passed 当成全量套件结果。全量套件实际为 1584 passed / 59 skipped / 1643 collected（由 `after.txt` 1597 − 13 新门禁反推）；分组合计 1649 是因为 6 个 Siril 集成项被两组重复计入 | 已更正基线文档 §3 与 log 关键变化；后续步骤核对收集数统一用全量口径 1643/1584 | 已关闭 | `evidence/step-00-baseline.md` §3；`collect-before.txt`、`after.txt` |
+| I-009 | 01 | P2 | Step 00 提交漏了 `evidence/implementation/step-00.md`（指南要求在提交内）。另：Step 01 首轮重启宿主时直接 `Start-Process`，未设置 `USERPROFILE`，宿主把 `data_home` 解析为用户家目录 `C:\Users\Administrator\.astrophoto`，隔离开发数据根未生效 | Step 00 报告已在本步补记，不追加提交改历史。宿主已停止，改用 `scripts/start_astrophoto_dev_host.ps1` 重启，`data_home` 恢复为 `.artifact/dev-home/.astrophoto`；已验证家目录未创建 `.astrophoto`。后续重启一律走该脚本 | 已关闭 | `.artifact/mcp-integration/01/host-mcp.json`；每步重启前先看脚本头注释 |
+| I-010 | 01 | P2 | 真实宿主开库后的 `equipment_get` 成功路径未在实机验证：无人值守期间不代用户打开 AstroPhoto 面板，宿主按契约保持 `not_open` | 失败路径已在 8765 实测（`INSTANCE_UNAVAILABLE` + 无自动开库）；成功路径由 `tests/integration/test_equipment_api.py` 的真实 runtime + aiohttp + 零 HTTP 拦截覆盖。待用户打开面板后可复验 | 待人工验证 | `evidence/implementation/step-01.md` §2；用户下次开面板时补验 |
+| I-011 | 01 | P2 | `tests/integration/test_photography_library.py` 的 `library_client` 给 `AstroPhotoRuntime` 挂了测试专用 `host_runtime` 属性，生产类没有该属性；审查指出它不属于生产契约 | 影响面仅该用例，`library_client` 每次新建运行时、无跨用例泄漏；Step 09 收口时评估是否改为单独的宿主 fixture | 待处理 | `tests/integration/test_photography_library.py:1000-1006` |
+| I-012 | 01 | P2 | 直连路径的 `TARGET_INSTANCE_MISMATCH` 在 `mcp.tool` 事件中 `outcome` 可能记为 `failed`，迁移前 HTTP 路径记为 `rejected`；错误码与阶段已由 P1-1 修复 | Step 02 引入写操作时连同 P-9 一并核对 `runlog` 的分类；不影响当前只读工具的正确性 | 待处理 | `src/astrophoto/mcp/runtime/runlog.py:226-245`；Step 02 测试补断言 |
 | I-008 | 00 | P2 | `step-00.md` §4.2 的「间接重导出」与「迁移链经间接客户端回退」两个反例没有实现：静态门禁只看已迁移工具函数体内的 `client/api/local_lookup` 直接引用，若工具把调用委托给持有客户端的 helper，静态检查会漏报 | 该洞由每步的运行时出站拦截（`step-01.md` §4 的零内部 HTTP 断言）覆盖；静态门禁明确只保证直接引用。不加检测代码，避免 AST 数据流推断的误报 | 待处理 | 每步实现零 HTTP 断言时对照；Step 09 收口复核 |
 | I-007 | 00 | P1 | 本 Feature 的 `log.md`、`decision-list.md`、`plan-01`、`proposal-02`、`step-07`、`step-08` 含指向并行未入库 Feature 目录的相对链接；本地因文件存在而通过导航测试，干净检出后会断链 | 6 个文件的 12 处跨 Feature 链接改为纯文字路径（`` `../…/log.md` ``），不依赖未入库目录；对应 Feature 入库后可恢复链接 | 已关闭 | `tests/packaging/test_document_navigation.py`；本步提交的干净检出 |
 

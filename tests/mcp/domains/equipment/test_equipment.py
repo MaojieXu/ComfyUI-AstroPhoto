@@ -7,12 +7,12 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
 from astrophoto.mcp.api.equipment.client import EquipmentAPI
+from tests.mcp.support import HOST_INSTANCE, HOST_URL
 from astrophoto.mcp.server import create_server
 from astrophoto.mcp.tools.equipment import register_equipment
 
 
-URL = "http://127.0.0.1:8188"
-ID = "11111111-1111-4111-8111-111111111111"
+ID = HOST_INSTANCE
 FILTER_ID = "22222222-2222-4222-8222-222222222222"
 EQUIPMENT = {"id": ID, "equipment_type": "camera", "name": "Camera", "product_name": "Canon",
              "notes": None, "row_version": 1, "usage_summary": []}
@@ -24,7 +24,7 @@ def test_invalid_json_request_is_rejected_before_transport():
     def unexpected(_request):
         pytest.fail("invalid JSON must not reach the transport")
 
-    api = EquipmentAPI(URL, httpx.MockTransport(unexpected))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(unexpected))
     for body in ({"value": object()}, {"value": float("nan")}):
         with pytest.raises(ToolError, match="INVALID_REQUEST"):
             asyncio.run(api.request("POST", "equipment", "equipment", body=body))
@@ -33,7 +33,7 @@ def test_invalid_json_request_is_rejected_before_transport():
 @pytest.mark.parametrize('usage', [None, {}, [{'train_id': ID}], [{'train_id': 'bad', 'name': 'Group'}]])
 def test_equipment_detail_requires_valid_usage(usage):
     row = {**EQUIPMENT, 'usage_summary': usage}
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
     with pytest.raises(ToolError, match='INVALID_RESPONSE'):
         asyncio.run(api.get('equipment/' + ID, 'equipment'))
 
@@ -43,7 +43,7 @@ def test_internal_transport_errors_are_not_reported_as_invalid_input(failure):
     def broken(_request):
         raise failure("internal transport defect")
 
-    api = EquipmentAPI(URL, httpx.MockTransport(broken))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(broken))
     with pytest.raises(failure, match="internal transport defect"):
         asyncio.run(api.request("GET", "equipment", "equipment", collection=True))
 
@@ -57,7 +57,7 @@ def test_internal_transport_errors_are_not_reported_as_invalid_input(failure):
 def test_malformed_train_summary_is_not_treated_as_empty(summary):
     row = {"id": ID, "name": "Group", "row_version": 1, "summary": summary,
            "camera_id": None, "primary_optics_id": None, "accessory_id": None, "filter_ids": [], "other_ids": []}
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
     with pytest.raises(ToolError, match="INVALID_RESPONSE"):
         asyncio.run(api.get("optical-trains/" + ID, "train"))
 
@@ -66,7 +66,7 @@ def test_train_summary_accepts_real_empty_and_populated_values():
     summary = {"camera": "Camera", "primary_optics": None, "accessories": [], "filters": ["H-alpha"], "others": []}
     row = {"id": ID, "name": "Group", "row_version": 1, "summary": summary,
            "camera_id": ID, "primary_optics_id": None, "accessory_id": None, "filter_ids": [FILTER_ID], "other_ids": []}
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
     assert asyncio.run(api.get("optical-trains/" + ID, "train"))["summary"] == summary
 
 
@@ -79,7 +79,7 @@ def test_invalid_train_member_references_do_not_reach_tools(changes):
     row = {"id": ID, "name": "Group", "row_version": 1, "summary": summary,
            "camera_id": ID, "primary_optics_id": None, "accessory_id": None, "filter_ids": [FILTER_ID], "other_ids": []}
     row.update(changes)
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
     with pytest.raises(ToolError, match="INVALID_RESPONSE"):
         asyncio.run(api.get("optical-trains/" + ID, "train"))
 
@@ -88,7 +88,7 @@ def test_missing_train_member_field_is_not_interpreted_as_empty():
     row = {"id": ID, "name": "Group", "row_version": 1,
            "summary": {"camera": None, "primary_optics": None, "accessories": [], "filters": [], "others": []},
            "camera_id": None, "primary_optics_id": None, "accessory_id": None, "filter_ids": []}
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=row)))
     with pytest.raises(ToolError, match="INVALID_RESPONSE"):
         asyncio.run(api.get("optical-trains/" + ID, "train"))
 
@@ -99,7 +99,7 @@ def test_missing_train_member_field_is_not_interpreted_as_empty():
     {"items": [], "next": "", "total": 0},
 ])
 def test_invalid_equipment_pagination_is_not_treated_as_complete(page):
-    api = EquipmentAPI(URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=page)))
+    api = EquipmentAPI(HOST_URL, httpx.MockTransport(lambda _request: httpx.Response(200, json=page)))
     with pytest.raises(ToolError, match="INVALID_RESPONSE"):
         asyncio.run(api.get("equipment", "equipment", collection=True, paged=True))
 
@@ -122,7 +122,7 @@ def test_equipment_deletion_rechecks_original_target_after_server_error(tmp_path
         return httpx.Response(200, json=impact)
 
     async def exercise():
-        async with Client(create_server(URL, transport=httpx.MockTransport(respond))) as client:
+        async with Client(create_server(HOST_URL, transport=httpx.MockTransport(respond))) as client:
             preview = (await client.call_tool('equipment_deletion_impact', {'name': 'Camera'})).data
             result = await client.call_tool('equipment_delete', {
                 'name': 'Camera', 'confirmation': preview['confirmation'], 'confirmed': True,
@@ -149,7 +149,7 @@ def test_read_tools_schema_permissions_and_adapter(monkeypatch, business_tools):
         return httpx.Response(200, json={"items": [EQUIPMENT], "next": None, "total": 1})
 
     async def exercise():
-        async with Client(create_server(URL, transport=httpx.MockTransport(mock))) as client:
+        async with Client(create_server(HOST_URL, transport=httpx.MockTransport(mock))) as client:
             tools = {tool.name: tool for tool in await business_tools(client)}
             assert EXPECTED | {"equipment_create", "equipment_delete"} <= set(tools)
             assert tools["equipment_get"].input_schema["required"] == ["name"]
@@ -161,13 +161,13 @@ def test_read_tools_schema_permissions_and_adapter(monkeypatch, business_tools):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("url", ["http://localhost:8188", "http://192.0.2.1", URL + "/proxy", URL])
+@pytest.mark.parametrize("url", ["http://localhost:8188", "http://192.0.2.1", HOST_URL + "/proxy", HOST_URL])
 def test_nondirect_host_keeps_base_tools(url, business_tools):
 
     async def exercise():
         async with Client(create_server(url)) as client:
             names = {tool.name for tool in await business_tools(client)}
-            if url in (URL, "http://localhost:8188"):
+            if url in (HOST_URL, "http://localhost:8188"):
                 assert EXPECTED <= names
             else:
                 assert names == set()
@@ -190,7 +190,7 @@ def test_invalid_or_denied_backend_is_mcp_error(monkeypatch, failure):
         return httpx.Response(int(failure), json={"error": {"code": "TEST_ERROR"}})
 
     async def exercise():
-        async with Client(create_server(URL, transport=httpx.MockTransport(mock))) as client:
+        async with Client(create_server(HOST_URL, transport=httpx.MockTransport(mock))) as client:
             result = await client.call_tool("equipment_get", {"name": "Camera"}, raise_on_error=False)
             assert result.is_error
 
@@ -209,7 +209,7 @@ def test_validation_reasons_filter_untrusted_fields(monkeypatch):
         }})
 
     async def exercise():
-        async with Client(create_server(URL, transport=httpx.MockTransport(mock))) as client:
+        async with Client(create_server(HOST_URL, transport=httpx.MockTransport(mock))) as client:
             result = await client.call_tool("equipment_create", {
                 "equipment_type": "camera", "name": "Camera", "product_name": "Canon",
             }, raise_on_error=False)
@@ -221,24 +221,15 @@ def test_validation_reasons_filter_untrusted_fields(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_equipment_get_reads_through_the_injected_host_service(monkeypatch):
+def test_equipment_get_reads_through_the_injected_host_service(host_services):
     """A same-instance read goes through the bound service and never calls the HTTP resolve route."""
-    calls = []
-
-    async def target(_client):
-        return [URL, ID]
-
-    async def local(instance_id, name):
-        calls.append((instance_id, name))
-        return {**EQUIPMENT, "pixel_size_um": 3.76}
-
-    monkeypatch.setattr("astrophoto.mcp.api.status.target_binding", target)
+    services = host_services({**EQUIPMENT, "pixel_size_um": 3.76})
 
     def unexpected(request):
         pytest.fail(f"equipment_get must not reach HTTP: {request.method} {request.url}")
 
     server = FastMCP("test")
-    register_equipment(server, EquipmentAPI(URL, httpx.MockTransport(unexpected)), local)
+    register_equipment(server, EquipmentAPI(HOST_URL, httpx.MockTransport(unexpected)), services)
 
     async def exercise():
         async with Client(server) as client:
@@ -247,59 +238,39 @@ def test_equipment_get_reads_through_the_injected_host_service(monkeypatch):
     item = asyncio.run(exercise())
     assert item["name"] == "Camera" and item["pixel_size_um"] == 3.76
     assert item["equipment_groups"] == []
-    assert calls == [(ID, "camera")]
+    assert services.calls == [(HOST_INSTANCE, "camera")]
 
 
-def test_equipment_get_falls_back_to_http_when_the_bound_service_declines(monkeypatch):
-    """Another instance, or no local service, keeps the existing HTTP resolve path."""
-    calls = []
-    requests = []
+def test_equipment_get_refuses_a_host_without_the_shared_service():
+    """An unbound host refuses the migrated tool instead of falling back to HTTP."""
 
-    async def target(_client):
-        return [URL, ID]
-
-    async def local(instance_id, name):
-        calls.append((instance_id, name))
-        return None
-
-    monkeypatch.setattr("astrophoto.mcp.api.status.target_binding", target)
-
-    def host(request):
-        requests.append((request.method, request.url.path))
-        return httpx.Response(200, json=EQUIPMENT)
+    def unexpected(request):
+        pytest.fail(f"equipment_get must not reach HTTP: {request.method} {request.url}")
 
     server = FastMCP("test")
-    register_equipment(server, EquipmentAPI(URL, httpx.MockTransport(host)), local)
+    register_equipment(server, EquipmentAPI(HOST_URL, httpx.MockTransport(unexpected)))
 
     async def exercise():
         async with Client(server) as client:
-            return (await client.call_tool("equipment_get", {"name": "Camera"})).data
+            await client.call_tool("equipment_get", {"name": "Camera"})
 
-    item = asyncio.run(exercise())
-    assert item["name"] == "Camera"
-    assert calls == [(ID, "Camera")]
-    assert requests == [("POST", "/astrophoto/v1/equipment/resolve")]
+    with pytest.raises(ToolError, match="HOST_NOT_BOUND"):
+        asyncio.run(exercise())
 
 
-def test_equipment_get_does_not_retry_locally_after_a_domain_failure(monkeypatch):
-    """A local domain error is reported as-is instead of silently querying another instance over HTTP."""
+def test_equipment_get_does_not_retry_over_http_after_a_domain_failure(host_services):
+    """A domain failure is reported as-is instead of silently querying another instance over HTTP."""
+    from astrophoto.core.errors import StorageError
+
+    services = host_services(failure=StorageError("EQUIPMENT_NOT_FOUND"))
     requests = []
-
-    async def target(_client):
-        return [URL, ID]
-
-    async def local(_instance_id, _name):
-        from astrophoto.core.errors import StorageError
-        raise StorageError("EQUIPMENT_NOT_FOUND")
-
-    monkeypatch.setattr("astrophoto.mcp.api.status.target_binding", target)
 
     def host(request):
         requests.append(request.url.path)
         return httpx.Response(200, json=EQUIPMENT)
 
     server = FastMCP("test")
-    register_equipment(server, EquipmentAPI(URL, httpx.MockTransport(host)), local)
+    register_equipment(server, EquipmentAPI(HOST_URL, httpx.MockTransport(host)), services)
 
     async def exercise():
         async with Client(server) as client:
@@ -308,3 +279,31 @@ def test_equipment_get_does_not_retry_locally_after_a_domain_failure(monkeypatch
     with pytest.raises(ToolError, match="EQUIPMENT_NOT_FOUND"):
         asyncio.run(exercise())
     assert requests == []
+
+
+def test_equipment_get_reports_the_instance_evidence(host_services):
+    """A bound-instance conflict keeps its evidence in the tool error and the run log."""
+    from astrophoto.core.errors import FailureEvidence, StorageError
+    from astrophoto.mcp.server import create_server
+
+    services = host_services(failure=StorageError(
+        "TARGET_INSTANCE_MISMATCH",
+        diagnostic=FailureEvidence("authorize_runtime_binding", "runtime_binding_rejected")))
+    events = []
+
+    def unexpected(request):
+        pytest.fail(f"equipment_get must not reach HTTP: {request.method} {request.url}")
+
+    async def exercise():
+        server = create_server(HOST_URL, transport=httpx.MockTransport(unexpected), services=services,
+                               event_sink=events.append)
+        async with Client(server, mode="legacy") as client:
+            result = await client.call_tool("equipment_get", {"name": "Camera"}, raise_on_error=False)
+            return result.content[0].text
+
+    text = asyncio.run(exercise())
+    assert text.startswith("TARGET_INSTANCE_MISMATCH:")
+    assert "stage=authorize_runtime_binding" in text and "reason_code=runtime_binding_rejected" in text
+    recorded = [event for event in events if event["attrs"].get("tool_name") == "equipment_get"]
+    assert recorded[-1]["error_code"] == "TARGET_INSTANCE_MISMATCH"
+    assert recorded[-1]["stage"] == "authorize_runtime_binding"

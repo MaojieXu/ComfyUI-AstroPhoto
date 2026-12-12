@@ -4,9 +4,10 @@ from fastmcp.exceptions import ToolError
 
 from ....core.errors import StorageError
 from ...api import status
-from ...api.equipment.client import equipment_error_code, listing, resolve
+from ...api.equipment.client import equipment_error_code, listing
 from ...api.equipment.views import device_view, page_view
 from ...api.errors import safe_fields
+from ...protocol.binding import target_binding
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, save_page
 
@@ -26,25 +27,26 @@ async def list_equipment(client, ctx, *, query, equipment_type, sort_by, continu
     return await save_page(ctx, 'equipment_list', target, {}, args, result)
 
 
-async def get_equipment(client, *, name, local=None):
-    """Read one device by name, preferring the bound host service when it shares this process."""
-    target = await status.target_binding(client)
-    if local is not None:
-        try:
-            item = await local(target[1], name)
-        except StorageError as exc:
-            fields = safe_fields(exc.details)
-            code = equipment_error_code(exc.code, fields, "equipment")
-            suffix = "".join(f" {field}={reason}" for field, reason in sorted(fields.items()))
-            if (evidence := exc.diagnostic) is not None:
-                suffix += f" stage={evidence.stage} reason_code={evidence.reason_code}"
-            raise ToolError(f"{code}: Resolve equipment by name on the bound host{suffix}") from exc
-        if item is not None:
-            if key(item["name"]) != key(name):
-                raise ToolError("INVALID_RESPONSE: equipment resolve returned a different name")
-            return device_view(item)
-    return device_view(await resolve(client, 'equipment', name,
-                                     expected_instance=target[1]))
+async def get_equipment(services, *, name):
+    """Read one device by name from the business service this host shares with MCP."""
+    target = await target_binding(services)
+    try:
+        item = await services.equipment.resolve(target[1], name)
+    except StorageError as exc:
+        raise _equipment_failure(exc) from exc
+    if key(item["name"]) != key(name):
+        raise ToolError("INVALID_RESPONSE: equipment resolve returned a different name")
+    return device_view(item)
+
+
+def _equipment_failure(exc):
+    """Describe a failed equipment read with the same code and evidence the HTTP envelope carries."""
+    fields = safe_fields(exc.details)
+    code = equipment_error_code(exc.code, fields, "equipment")
+    suffix = "".join(f" {field}={reason}" for field, reason in sorted(fields.items()))
+    if (evidence := exc.diagnostic) is not None:
+        suffix += f" stage={evidence.stage} reason_code={evidence.reason_code}"
+    return ToolError(f"{code}: Resolve equipment by name on the bound host{suffix}")
 
 
 async def create_equipment(client, *, equipment_type, name, product_name, notes, technical_fields):

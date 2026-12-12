@@ -172,6 +172,13 @@ class StorageLifecycle:
         with self._lock:
             return self._storage if self._phase == "ready" else None
 
+    def binding(self) -> dict:
+        """Return the lifecycle phase and published storage identity without probing the library."""
+        with self._lock:
+            ready = self._phase == "ready"
+            return {"phase": self._phase,
+                    "storage_instance_id": self._storage.workspaces.instance_id if ready else None}
+
     @property
     def error(self) -> StorageError | None:
         with self._lock:

@@ -1,11 +1,9 @@
 """Bind the host's route declaration to aiohttp's request and response boundary."""
 
 import asyncio
-import errno
 import json
 import logging
 import math
-import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from time import monotonic
@@ -16,7 +14,7 @@ from filelock import Timeout
 from sqlalchemy.exc import OperationalError
 
 from ..core.error_catalog import spec_for
-from ..core.errors import FailureEvidence, StorageError
+from ..core.errors import FailureEvidence, StorageError, classify_failure, evidence_for
 from ..system.log_events import SLOW_QUERY_MS
 from ..system.runlog import Correlation, context, new_trace_id, record, record_background
 from .contract import RouteSpec
@@ -75,25 +73,6 @@ def _configuration_fields(spec, call):
         return {"action": "preview_settings_update", "submitted_factor": call.body.default_factor,
                 "submitted_width_px": call.body.canvas.width, "submitted_height_px": call.body.canvas.max_height}
     return {}
-
-
-def _evidence_for(exc: StorageError) -> FailureEvidence:
-    if exc.diagnostic is not None:
-        return exc.diagnostic
-    if exc.code == "STORAGE_NOT_OPEN":
-        return FailureEvidence("require_storage", "storage_not_open")
-    if exc.code == "TARGET_INSTANCE_MISMATCH":
-        return FailureEvidence("authorize_runtime_binding", "runtime_binding_rejected")
-    category = spec_for(exc.code).category
-    if category == "denied":
-        return FailureEvidence("authorize", "authorize")
-    if category in {"input", "not_found"}:
-        return FailureEvidence("validate_input", "validate_input")
-    if category == "conflict":
-        return FailureEvidence("apply_change", "handler_exception")
-    if category == "busy":
-        return FailureEvidence("apply_change", "state_conflict")
-    return FailureEvidence("dispatch_handler", "handler_exception")
 
 
 def _equipment_action(spec: RouteSpec, request: web.Request) -> str:
@@ -222,14 +201,14 @@ def native_handler(runtime, spec):
         runtime_headers = request.headers.getall("X-AstroPhoto-Runtime-ID", [])
         if runtime_headers and (len(runtime_headers) != 1 or runtime_headers[0] != runtime.runtime_instance_id):
             receipt.error = "TARGET_INSTANCE_MISMATCH"
-            evidence = _evidence_for(StorageError(receipt.error))
+            evidence = evidence_for(StorageError(receipt.error))
             receipt.stage, receipt.reason = evidence.stage, evidence.reason_code
             response = storage_error_response(StorageError(receipt.error), receipt.request_id, evidence=evidence)
             _set_native_failure_headers(response, receipt.error, evidence)
             return response
         response = await spec.action(request)
         if response.status >= 400 and (error := request.get(_NATIVE_RESPONSE_FAILURE)) is not None:
-            evidence = _evidence_for(error)
+            evidence = evidence_for(error)
             receipt.error, receipt.stage, receipt.reason = error.code, evidence.stage, evidence.reason_code
             outcome = ("denied" if response.status in {401, 403} else
                        "failed" if response.status >= 500 else _outcome_for(error.code))
@@ -306,7 +285,7 @@ def handler(runtime, spec: RouteSpec):
 
     def respond(exc, receipt, *, background=False, log_message=None):
         receipt.error = exc.code
-        evidence = _evidence_for(exc)
+        evidence = evidence_for(exc)
         status = spec.invalid_request_status if exc.code == "INVALID_REQUEST" else spec_for(exc.code).http_status
         if background and exc.code == "STORAGE_NOT_OPEN":
             record_background("http.poll", spec.path, "host.api",
@@ -435,7 +414,7 @@ def handler(runtime, spec: RouteSpec):
         try:
             if not authorize(request, runtime):
                 if spec.unauthorized_response is not None:
-                    evidence = _evidence_for(StorageError(unauthorized_code))
+                    evidence = evidence_for(StorageError(unauthorized_code))
                     receipt.error, receipt.stage, receipt.reason = (
                         unauthorized_code, evidence.stage, evidence.reason_code)
                     return spec.unauthorized_response(receipt.request_id)
@@ -461,26 +440,17 @@ def handler(runtime, spec: RouteSpec):
             return await asyncio.to_thread(dispatch_json, request, data, receipt, agent)
         except StorageError as exc:
             return respond(exc, receipt, background=bool(request.get(_HTTP_POLL)))
-        except Timeout:
-            return respond(StorageError("STORAGE_BUSY",
-                                        diagnostic=FailureEvidence("lock_active_root", "store_lock_held")), receipt)
+        except Timeout as exc:
+            return respond(classify_failure(exc), receipt)
         except OperationalError as exc:
-            error_code = getattr(exc.orig, "sqlite_errorcode", None)
-            if isinstance(error_code, int) and error_code & 0xff in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-                return respond(StorageError("STORAGE_BUSY", diagnostic=FailureEvidence(
-                    "execute_database_query", "state_conflict")), receipt)
-            return respond(StorageError("DATABASE_INVALID",
-                                        diagnostic=FailureEvidence("execute_database_query", "read_failed")),
-                           receipt, log_message="AstroPhoto database request %s failed")
+            failure = classify_failure(exc)
+            if failure.code != "DATABASE_INVALID":
+                return respond(failure, receipt)
+            return respond(failure, receipt, log_message="AstroPhoto database request %s failed")
         except OSError as exc:
-            if exc.errno == errno.ENOSPC or getattr(exc, "winerror", 0) == 112:
-                return respond(StorageError("INSUFFICIENT_DISK_SPACE",
-                                            diagnostic=FailureEvidence("write_file", "insufficient_disk_space")),
-                               receipt)
-            if exc.errno in {errno.EACCES, errno.EPERM, errno.EROFS}:
-                return respond(StorageError("STORAGE_PATH_UNWRITABLE",
-                                            diagnostic=FailureEvidence("write_file", "source_path_invalid")),
-                               receipt)
+            failure = classify_failure(exc)
+            if failure is not None:
+                return respond(failure, receipt)
             return respond(StorageError("INTERNAL_STORAGE_ERROR",
                                         diagnostic=FailureEvidence("dispatch_handler", "handler_exception")),
                            receipt, log_message="AstroPhoto filesystem request %s failed")

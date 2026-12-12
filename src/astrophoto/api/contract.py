@@ -158,6 +158,11 @@ class RouteSpec:
 
     def serialize(self, result) -> dict:
         # Output validation is a producer error and is deliberately outside input error conversion.
-        adapter = _adapter(self.response_model)
-        value = adapter.validate_python(result)
-        return adapter.dump_python(value, mode="json", by_alias=True, exclude_unset=True)
+        return dump_output(self.response_model, result)
+
+
+def dump_output(model, result) -> dict:
+    """Normalize a business result to the JSON shape its declared model describes."""
+    adapter = _adapter(model)
+    value = adapter.validate_python(result)
+    return adapter.dump_python(value, mode="json", by_alias=True, exclude_unset=True)

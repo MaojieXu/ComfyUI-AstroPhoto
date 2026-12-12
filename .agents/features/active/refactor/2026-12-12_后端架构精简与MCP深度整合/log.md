@@ -7,7 +7,7 @@
   - 方向一：在「源码收归 src」与「`equipment_get` 后端直连试点」的基础上，把 MCP 的业务职责收归后端，使 MCP 最终只保留一层协议驱动层。
   - 方向二：精简 `src/astrophoto/` 内部结构，降低职责过小的文件、重复封装与跨文件跳转带来的认知成本。
 - 当前进度：首轮探查和 Pi 的 Step 00–09 初稿已完成。三路独立静态复核后修订共享服务、任务来源、写后恢复、画布与队列、测试和验收条件。保留原始探查稿供追溯。第一阶段实施已按 R10 启动，从 Step 00 起逐步闭环，进度与问题在 [issues.md](issues.md)。
-- 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00 已实现并完成两轮独立审查，当前处于验证与提交阶段，进度见 [issues.md](issues.md)。
+- 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00 已提交（`26a3524`），Step 01 实现与自动化验证完成，当前处于审查与提交阶段，进度见 [issues.md](issues.md)。
 - 方案 A 已确认，保持一次提交，必要时人工核对。见[恢复规则](plan-02-development-index.md#8-已确认范围与恢复规则)。本阶段没有待确认的产品选项，等待实施指令。
 - 实施交接见 [Pi Agent 实施指南](guide_prompt-implementation.md)。用户将启动指令交给 Pi，由 Pi 实现、测试、调用独立 Subagent 审查并逐步提交。用户收到全部交付后转给 Codex，按父子提交逐步核验并做整体 Code Review。本轮只准备交接材料。
 - 计划口径：59 个业务工具 + 4 个发现入口；每步以一次本地提交结束，Step 09 完成阶段验收。详细计划本身不包含实施授权。
@@ -174,6 +174,9 @@
 - 2026-12-12｜新增｜同目录 `issues.md`｜Pi 无人值守进度、问题记录与恢复点。
 - 2026-12-12｜修改｜同目录 `guide_prompt.md`、`guide_prompt-implementation.md`、`log.md`、`plan-01-delivery-steps.md`、`test-matrix.md`、`step-00.md`、`step-09.md`｜同步 R10 的连续执行、延期边界和最终交接方式。
 
+- 2026-12-12｜修改｜`src/astrophoto/core/errors.py`、`src/astrophoto/api/contract.py`、`src/astrophoto/api/dispatch.py`、`src/astrophoto/storage/lifecycle.py`、`src/astrophoto/host/extension.py`、`src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/mcp/api/status.py`、`src/astrophoto/mcp/server.py`、`src/astrophoto/mcp/tools/equipment.py`、`src/astrophoto/mcp/operations/equipment/records.py`｜Step 01：抽出 `classify_failure` 与 `dump_output`，新增共享入口，删除 `equipment_lookup`。
+- 2026-12-12｜新增｜`src/astrophoto/host/services/__init__.py`、`src/astrophoto/host/services/equipment.py`、`src/astrophoto/mcp/protocol/binding.py`、`tests/integration/test_direct_services.py`｜Step 01 共享入口、绑定与租约测试。
+- 2026-12-12｜修改｜`tests/mcp/conftest.py`、`tests/mcp/domains/equipment/test_equipment.py`、`test_equipment_names.py`、`test_equipment_public_api.py`、`tests/integration/test_equipment_api.py`、`test_mcp_runtime.py`、`test_photography_library.py`、`tests/packaging/test_mcp_service_boundary.py`、`docs/modules/mcp.md`、`docs/development.md`、`docs/architecture.md`、`.agents/skills/mcp-develop/SKILL.md`｜Step 01 测试改写、门禁登记与文档同步。
 - 2026-12-12｜新增｜同目录 `evidence/step-00-baseline.md`｜Step 00 实测基线、样本 A–D 与门禁结果。
 - 2026-12-12｜新增｜`tests/packaging/test_mcp_service_boundary.py`｜MCP 导入、旧客户端、租约与线程、工具登记四类门禁及反例组。
 - 2026-12-12｜修改｜同目录 `test-matrix.md`、`step-07.md`、`step-08.md`、`decision-list.md`、`plan-01-delivery-steps.md`、`proposal-02-file-consolidation.md`｜回填 Step 00 门禁状态；把指向未入库并行 Feature 的相对链接改为纯文字路径。
@@ -205,3 +208,5 @@
 - 2026-12-12：用户选择 A。导入和追加均保持一次提交，凭据只在本次调用内生成。完全断线未取得凭据时，人工核对原实例，无法确认则保持未确认。该决定仅确定计划范围。
 - 2026-12-12：确定 Pi 负责第一阶段实施和逐步独立审查，Codex 收到用户转交的最终结果后复核十个提交及累计差异。增加实施指南，未启动 Step 00。
 - 2026-12-12：用户要求夜间无人值守执行并统一记录问题。明确每步独立闭环后自动继续、问题记录与断点恢复、最终一次性交接。尚未启动 Pi。
+
+- 2026-12-12：Step 01 实施。`equipment_get` 改为经 `HostServices.equipment.resolve` 调用绑定的 `EquipmentService.resolve_name`：工作线程内持租约、实例不符返回 `TARGET_INSTANCE_MISMATCH` 且不回退 HTTP、输出经 `DeviceDetail` 归一、MCP 仍用 `device_view` 投影。删除 `equipment_lookup` 与 `create_server(equipment_lookup=...)`，注入面统一为 `services`；`NEXT_ACTION` 移到 `protocol/binding.py`，公共异常分类与输出归一分别抽到 `core/errors.py:classify_failure` 与 `api/contract.py:dump_output`。新增 `tests/integration/test_direct_services.py`（6 项：绑定快照、实例、关库、异常归一、输出归一、取消与租约）与一条实例证据用例。三轮独立审查（`effe4f8d`、`0d682b79`、`6435da89`）均无 P0/P1：首轮指出直连路径丢失 `stage`/`reason_code`，已在共享入口补 `evidence_for` 并加事件断言；另修正 `HostServices` 暴露 runtime、文案重复、死分支、测试重复断言、文档缺 `HOST_NOT_BOUND`、证据映射重复、`unavailable_reason` 入参形状与测试常量重复。全量 1604 passed / 59 skipped，Ruff 与前端的 typecheck、lint、424 项组件测试、3 项构建检查通过。真实宿主按 `scripts/start_astrophoto_dev_host.ps1` 重启并确认加载本工作树；8765 调 `equipment_get` 返回 `INSTANCE_UNAVAILABLE: Open the AstroPhoto panel in ComfyUI.`，MCP 调用后 `/status` 仍为 `not_open`，证明不自动开库。开库后的成功路径留待用户开面板时补验（I-010）。

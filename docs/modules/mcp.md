@@ -26,9 +26,9 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 同实例只读服务例外
 
-本机直连的 `equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的窄查询能力调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/mcp_runtime.py` 的 `equipment_lookup`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，只有该工具的注册处收到它。约束：查询按 `storage.workspaces.instance_id` 绑定；当前实现实例不匹配时回退一次公开 HTTP resolve，Step 01 起改为返回 `TARGET_INSTANCE_MISMATCH` 且不回退 HTTP；查询持有当前存储租约，关库和重置会等待读取结束；设备名与 HTTP 路径共用校验，错误保持同一 MCP 语义；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖该等价性与零 HTTP 调用。
+本机直连的 `equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的共享入口 `HostServices` 调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/services/`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，服务对象由宿主运行时持有。约束：查询按 `storage.workspaces.instance_id` 绑定，实例不匹配返回 `TARGET_INSTANCE_MISMATCH`，不回退 HTTP、不转查其他实例；查询在工作线程内持有当前存储租约，关库和重置会等待读取结束；设备名与 HTTP 路径共用 `NameLookup` 校验与 `equipment/http_errors.py` 的 `validation_error`，输出经同一 `DeviceDetail` 契约归一；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py`、`tests/integration/test_direct_services.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖等价性、租约和零 HTTP 调用。
 
-**迁移中的适用范围（仅限 `2026-12-12_后端架构精简与MCP深度整合`，见 R8）**：该 Feature 按 Step 把业务工具从“经公开 HTTP 二次调度”改为“调用宿主注入的公开业务服务”。已迁移工具使用 `HostServices`，保留实例校验、就绪检查、租约、确认与错误语义；未迁移工具仍走公开 HTTP。已迁移集合由 `tests/packaging/test_mcp_service_boundary.py` 的迁移计划表逐步扩大，最终为 59 个业务工具。该例外不适用于其他 Feature，也不允许访问宿主私有实现或业务数据库。
+**迁移中的适用范围（仅限 `2026-12-12_后端架构精简与MCP深度整合`，见 R8）**：该 Feature 按 Step 把业务工具从“经公开 HTTP 二次调度”改为“调用宿主注入的公开业务服务”。已迁移工具使用 `HostServices`，保留实例校验、就绪检查、租约、确认与错误语义；未迁移工具仍走公开 HTTP。已迁移集合由 `tests/packaging/test_mcp_service_boundary.py` 的迁移计划表逐步扩大，最终为 59 个业务工具；当前只有 `equipment_get`。已迁移工具在没有注入服务时返回 `HOST_NOT_BOUND`，不回退 HTTP；该例外不适用于其他 Feature，也不允许访问宿主私有实现或业务数据库。
 
 ## 连接与会话
 

@@ -285,6 +285,7 @@ def test_equipment_errors_state_the_stage_and_reason_that_observed_them(tmp_path
 def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monkeypatch):
     from fastmcp import Client
 
+    from astrophoto.host.services import HostServices
     from astrophoto.mcp.server import create_server
 
 
@@ -299,7 +300,8 @@ def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monk
             runtime.trusted_local = True
             assert browser.server.port
             url = f"http://127.0.0.1:{browser.server.port}"
-            async with Client(create_server(url), mode="legacy", elicitation_handler=elicit) as agent:
+            async with Client(create_server(url, services=HostServices(runtime, url)), mode="legacy",
+                              elicitation_handler=elicit) as agent:
                 added = await agent.call_tool("equipment_create", {
                     "equipment_type": "camera", "name": "Camera", "product_name": "Test camera", "notes": "North",
                 })
@@ -390,10 +392,12 @@ def test_equipment_route_conflict_has_no_partial_registration(tmp_path):
 
 def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp_path):
     """The in-process read returns exactly the projection the HTTP resolve route produces."""
+    import httpx
     from fastmcp import Client
     from fastmcp.exceptions import ToolError
 
-    from astrophoto.host.mcp_runtime import equipment_lookup
+    from astrophoto.host.services import HostServices
+    from astrophoto.mcp.api.equipment.client import equipment_error_code
     from astrophoto.mcp.api.equipment.views import device_view
     from astrophoto.mcp.server import create_server
 
@@ -412,24 +416,31 @@ def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp
 
             over_http = await (await browser.post(EQUIPMENT + "/resolve", headers=BROWSER,
                                                   json={"name": "Camera"})).json()
+
+            def unexpected(request):
+                pytest.fail(f"equipment_get must not reach the host HTTP API: {request.method} {request.url}")
+
             events = []
-            async with Client(create_server(url, equipment_lookup=equipment_lookup(runtime), event_sink=events.append),
-                              mode="legacy") as agent:
+            server = create_server(url, transport=httpx.MockTransport(unexpected),
+                                   services=HostServices(runtime, url), event_sink=events.append)
+            async with Client(server, mode="legacy") as agent:
                 local = (await agent.call_tool("equipment_get", {"name": "  Camera  "})).data
                 assert local == device_view(over_http)
                 assert local["equipment_groups"] == ["Group"]
 
-                for name, reason in (("Missing", None), ("", None), ("   ", "required"), ("Camera\0", "invalid_value")):
-                    with pytest.raises(ToolError) as http_failure:
-                        async with Client(create_server(url), mode="legacy") as remote:
-                            await remote.call_tool("equipment_get", {"name": name})
-                    with pytest.raises(ToolError) as local_failure:
+                for name, reason in (("Missing", None), ("   ", "required"), ("Camera\0", "invalid_value")):
+                    response = await browser.post(EQUIPMENT + "/resolve", headers=BROWSER, json={"name": name})
+                    error = (await response.json())["error"]
+                    expected = equipment_error_code(error["code"], (error.get("details") or {}).get("fields", {}),
+                                                    "equipment")
+                    with pytest.raises(ToolError) as failure:
                         await agent.call_tool("equipment_get", {"name": name})
-                    assert str(http_failure.value).split(":")[0] == str(local_failure.value).split(":")[0]
+                    assert str(failure.value).startswith(expected + ":")
                     if reason:
-                        for failure in (http_failure.value, local_failure.value):
-                            assert str(failure).startswith("INVALID_ARGUMENT:")
-                            assert f"name={reason}" in str(failure)
+                        assert str(failure.value).startswith("INVALID_ARGUMENT:")
+                        assert f"name={reason}" in str(failure.value)
+                with pytest.raises(ToolError, match="string_too_short"):
+                    await agent.call_tool("equipment_get", {"name": ""})
 
             invalid_names = [event for event in events
                              if event["attrs"].get("tool_name") == "equipment_get"

@@ -2,6 +2,12 @@ import pytest
 
 from astrophoto.mcp.server import create_server
 from mcp.types import Tool
+from tests.mcp.support import HostServicesDouble
+
+@pytest.fixture
+def host_services():
+    """Build an injected host-service double whose calls are recorded on the object."""
+    return HostServicesDouble
 
 
 @pytest.fixture(autouse=True)

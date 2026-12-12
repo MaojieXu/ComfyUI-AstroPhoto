@@ -11,13 +11,10 @@ from ipaddress import ip_address
 from contextlib import nullcontext
 
 from aiohttp import web
-from pydantic import ValidationError
 
 from ..api.contract import RouteSpec
 from ..api.dispatch import note_native_failure
 from ..api.security import direct_local_request
-from ..equipment.http_errors import validation_error as equipment_validation_error
-from ..equipment.schemas import NameLookup
 
 logger = logging.getLogger(__name__)
 
@@ -89,32 +86,12 @@ class LocalOnly:
         await self.app(scope, receive, send)
 
 
-def equipment_lookup(runtime):
-    """Read one device by name from this host's live storage, as the MCP equipment_get source."""
-
-    def resolve(instance_id: str, name: str) -> dict | None:
-        # Hold the lease inside the worker so cancelling the await cannot release it early.
-        with runtime.lifecycle.storage_request() as storage:
-            if storage is None or instance_id != storage.workspaces.instance_id:
-                return None
-            try:
-                validated_name = NameLookup(name=name).name
-            except ValidationError as exc:
-                raise equipment_validation_error(exc, "body") from None
-            return storage.equipment.resolve_name(validated_name)
-
-    async def lookup(instance_id: str, name: str) -> dict | None:
-        return await asyncio.to_thread(resolve, instance_id, name)
-
-    return lookup
-
-
 class McpRuntime:
     def __init__(self, host_url, host_instance_id, *, allowed=True, event_sink=None, route_prefix=None,
-                 on_started: Callable[[], bool] | None = None, equipment_lookup=None):
+                 on_started: Callable[[], bool] | None = None, services=None):
         self.host_url = host_url
         self.host_instance_id = host_instance_id
-        self.equipment_lookup = equipment_lookup
+        self.services = services
         self.allowed = allowed
         self.event_sink = event_sink
         self._on_started = on_started
@@ -179,7 +156,7 @@ class McpRuntime:
                 self.connections = ConnectionRegistry()
                 app = create_http_app(self.host_url, self.host_instance_id, self.connections,
                                       route_prefix=self.route_prefix, event_sink=self._application_event,
-                                      equipment_lookup=self.equipment_lookup)
+                                      services=self.services)
                 stage = "bind_listener"
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

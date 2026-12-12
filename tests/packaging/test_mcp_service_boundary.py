@@ -27,7 +27,7 @@ ALLOWED_MCP_IMPORTS = frozenset({
     "astrophoto.core.errors",
 })
 ENTRY_POINTS = frozenset({"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"})
-CLIENT_BINDINGS = frozenset({"client", "api", "local_lookup"})
+CLIENT_BINDINGS = frozenset({"client", "api"})
 LEASE_CALLS = frozenset({"storage_request", "run_in_executor", "to_thread", "commit", "rollback"})
 LEASE_ALLOWED = frozenset({
     ("runtime/task_origins.py", "sqlite3"),
@@ -66,7 +66,7 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "00"
+MIGRATED_THROUGH = "01"
 
 
 def display(path):
