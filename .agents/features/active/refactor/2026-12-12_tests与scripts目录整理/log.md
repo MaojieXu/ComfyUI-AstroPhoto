@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-- 状态：**S1–S5 全部完成，全量验证通过，等待独立审查与用户验收**。D1–D7 保持有效。
+- 状态：**S1–S5 全部完成，全量验证通过，独立审查完成并已修正其发现，等待用户验收**。D1–D7 保持有效。
 - 目标与范围：整理测试、文档与脚本归属，保留现有覆盖和保留脚本的行为。D6 明确退役的入口除外。
 - 当前进度：S1–S5 全部完成并提交。干净检出 `b75d2141` 实测全量 1583 passed / 59 skipped、Ruff 通过、`tests/packaging` 36 项通过；当前工作树另有 1 项失败来自并行工作的未跟踪 Feature 记录，与该迁移无关。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
 - [审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。流程缺口已在两份计划中修订。实施前按总览建立同环境基线。
@@ -179,3 +179,6 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12：S5 前端。`typecheck`、`lint`、`test`（51 个文件 / 424 项）、`check:build`、`check:proxy`、`check:design` 全部通过；重新构建后 `js/` 内容与提交版本一致（仅换行符差异，已还原工作树）。
 - 2026-12-12：本轮实际偏差，均已在对应阶段记录。一、删除仅含 docstring 的 `src/__init__.py`：该包标记会让 pytest 把 `src` 当祖先包导入并执行仓库根入口，导致 Siril 测试树单独运行时 314 项全部失败；同步修改 `scripts/release.py` 与 `tests/packaging/test_contents.py`。二、`scripts/check_node.py` 在 S2 而非 S3 删除，避免中间提交留下指向已移动测试的失效路径。
 - 2026-12-12：未验证事项，需宿主或外部环境：`src/frontend/tests/host/` 的 8 个真实宿主脚本（缺 `COMFYUI_TEST_URL` 与隔离宿主）、真实 Siril 1.4.5 CLI 用例（缺 `ASTROPHOTO_SIRIL_TEST_CLI`）、第二磁盘与备份盘门控（缺 `ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_TEST_BACKUP_VOLUME`）、`import_library_test_assets.py --execute` 与 `seed_equipment_fixture.py` 的真实写库路径、`tests/host/node_components_smoke.py`、CI 与真实 Registry 安装。
+- 2026-12-12：独立审查（只读）结论 OK with notes：7 项检查通过、1 项因审查方无 shell 无法读取已提交区间而未能验证提交边界（由主 Agent 用 `git show --stat` 逐提交核对，各提交只含本阶段文件与本 Feature 记录）。无 P0/P1。审查无法独立复核「拆分前后 67 = 67 断言」，该项已由主 Agent 用旧 blob 的 assert 集合比对完成。
+- 2026-12-12：审查发现 3 处新增文档的事实错误并已修正。一、`siril/tests/README.md` 把 `ASTROPHOTO_SIRIL_ASTROMETRY` 列为测试跳过门控，实际是宿主生产配置（`session.py:116`），测试用 monkeypatch 注入（`test_siril_platesolving.py:52,59`）；二、同文件把 `ASTROPHOTO_TEST_ENV` 说成隔离开关，实际只是子进程环境白名单用例里的字面样例；三、`frontend/tests/README.md` 笼统写「拒绝非 localhost」，实际 `storage-host.mjs:9` 与 `assets-host.mjs:11` 只接受 `127.0.0.1`，已在总述与表格标注。
+- 2026-12-12：同时修正审查指出的既有失效引用 `.agents/skills/comfy-frontend/SKILL.md:73` 的 `scripts/siril_locales.py` → `scripts/node_locales.py`（本次未改动该行，属顺手修正的同路径错误）。

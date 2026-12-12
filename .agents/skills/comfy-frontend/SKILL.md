@@ -70,7 +70,7 @@ description: 设计、实现或验收 AstroPhoto 的用户可见前端；样式�
 
 前端开发先检查当前工作树是否已有监听构建：有则复用，否则启动 `pnpm -C src/frontend watch`，确认构建成功；监听产物已更新时不重复 `build`。启动、重启与端口约定见[开发与验证](../../../docs/development.md)。
 
-构建期校验界面文案：缺中文、占位符不一致、中文直接复制英文、或源码里的字面 `t()` 键未定义时，`watch` 与 `build` 直接失败并列出条目。只改文案无需另跑测试；节点与分类文案走 `scripts/siril_locales.py` 与 pytest，前端运行时从宿主 `/api/i18n` 读取，不内嵌副本。规则见[前端模块](../../../docs/modules/frontend.md#长内容与多语言)。
+构建期校验界面文案：缺中文、占位符不一致、中文直接复制英文、或源码里的字面 `t()` 键未定义时，`watch` 与 `build` 直接失败并列出条目。只改文案无需另跑测试；节点与分类文案走 `scripts/node_locales.py` 与 pytest，前端运行时从宿主 `/api/i18n` 读取，不内嵌副本。规则见[前端模块](../../../docs/modules/frontend.md#长内容与多语言)。
 
 ```powershell
 pnpm -C src/frontend typecheck

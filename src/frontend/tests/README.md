@@ -30,16 +30,16 @@ pnpm -C src/frontend check:design
 
 ## 真实宿主脚本
 
-全部要求 `COMFYUI_TEST_URL` 指向本机回环上的隔离宿主；脚本会拒绝非 localhost 地址。
+全部要求 `COMFYUI_TEST_URL` 指向本机回环上的隔离宿主；每个脚本自行校验协议与主机名，`storage-host.mjs` 与 `assets-host.mjs` 只接受 `127.0.0.1`，其余见各自的断言。
 
 | 脚本 | npm 入口 | 必需环境变量 | 副作用 |
 | --- | --- | --- | --- |
 | `host-runtime.mjs` | `test:host` | `COMFYUI_TEST_URL`、`ASTROPHOTO_BASELINE_WORKFLOW`、`ASTROPHOTO_MIGRATION_EVIDENCE` | 写 `report.json` 到证据目录 |
 | `equipment-host.mjs` | `test:equipment-host` | `COMFYUI_TEST_URL`、`ASTROPHOTO_TEST_EQUIPMENT_RUN` | 在指定运行目录内建设备 |
-| `storage-host.mjs` | `test:storage-host` | `COMFYUI_TEST_URL`、`ASTROPHOTO_TEST_STORAGE_ROOT` | 在指定根内做位置移除与重置 |
+| `storage-host.mjs` | `test:storage-host` | `COMFYUI_TEST_URL`（须为 `127.0.0.1`）、`ASTROPHOTO_TEST_STORAGE_ROOT` | 在指定根内做位置移除与重置 |
 | `siril-host.mjs` | `test:siril-host` | `COMFYUI_TEST_URL`、`ASTROPHOTO_SIRIL_TEST_CLI`、`ASTROPHOTO_SIRIL_TEST_FITS`、`ASTROPHOTO_SIRIL_EVIDENCE` | 写工作流、运行与 CLI 证据到证据目录 |
 | `siril-presentation.mjs` | 无，`node` 直跑 | `COMFYUI_TEST_URL` | 只读浏览器截图证据 |
-| `assets-host.mjs` | 无，`node` 直跑 | `COMFYUI_TEST_URL`、`ASTROPHOTO_TEST_ASSETS_ROOT`、`ASTROPHOTO_TEST_ASSET_SOURCE` | 在素材根内导入与删除 |
+| `assets-host.mjs` | 无，`node` 直跑 | `COMFYUI_TEST_URL`（须为 `127.0.0.1`）、`ASTROPHOTO_TEST_ASSETS_ROOT`、`ASTROPHOTO_TEST_ASSET_SOURCE` | 在素材根内导入与删除 |
 | `canvas-bridge.mjs` | 无，`node` 直跑 | `COMFYUI_TEST_URL`；可选 `ASTROPHOTO_AGENT_TEST_FITS` | 改写隔离画布与工作流 |
 | `review-fixes.mjs` | 无，`node` 直跑 | `COMFYUI_TEST_URL`；可选 `ASTROPHOTO_TEST_MCP_URL` | 只读检查，默认 MCP 地址 `http://127.0.0.1:8765/mcp` |
 

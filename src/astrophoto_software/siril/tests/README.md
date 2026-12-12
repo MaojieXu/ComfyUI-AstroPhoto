@@ -30,11 +30,10 @@ uv run pytest src/astrophoto_software/siril/tests/units/test_siril_process_tree.
 | 变量 | 作用 | 未设置时 |
 | --- | --- | --- |
 | `ASTROPHOTO_SIRIL_TEST_CLI` | 指向官方 Siril 1.4.5 可执行文件，启用真实 CLI 用例 | 相应用例 skip，原因写在 `-rs` 输出 |
-| `ASTROPHOTO_SIRIL_ASTROMETRY` | 指向真实 Astrometry 配置，启用解板用例 | skip |
 | `ASTROPHOTO_SIRIL_TEST_FITS` | 前端 `siril-host.mjs` 使用的真实 FITS | 由该脚本报错 |
 | `ASTROPHOTO_SIRIL_EVIDENCE` | 前端 `siril-host.mjs` 的证据输出目录 | 由该脚本报错 |
 
-`ASTROPHOTO_TEST_ENV` 只用于隔离运行环境，不改变断言。真实 CLI 用例会产生子进程与磁盘写入，运行前确认指向的二进制与工作目录，不要把生产数据根或正式处理目录指给它。
+解板插件的路径由宿主生产环境变量 `ASTROPHOTO_SIRIL_ASTROMETRY` 配置（见 `session.py`），相关测试用 `monkeypatch` 注入，不因未设置而跳过。真实 CLI 用例会产生子进程与磁盘写入，运行前确认指向的二进制与工作目录，不要把生产数据根或正式处理目录指给它。
 
 ## 快照维护
 
