@@ -59,15 +59,21 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
     from astrophoto.mcp.api.library.client import LibraryClient, LibraryAPI
     from astrophoto.mcp.runtime.connections import SessionObserver
     from astrophoto.mcp.server import create_server
-    from astrophoto.mcp.operations.equipment import records as equipment_records
 
     storage = ['one']
     deleted = []
-    async def listing(api, kind, query='', sort='name_asc', cursor=None,
-                      limit=50, equipment_type=None, expected_instance=None):
-        row = {'name': 'first' if cursor is None else 'second', 'equipment_type': 'camera',
-               'product_name': 'camera'}
-        return {'items': [row], 'total': 2, 'next': 'cursor' if cursor is None else None}
+    from tests.mcp.support import HOST_URL, HostServicesDouble
+
+    class Bound(HostServicesDouble):
+        async def binding(self):
+            return {'base_url': HOST_URL, 'registered': True, 'phase': 'ready',
+                    'storage_instance_id': storage[0]}
+
+        async def page(self, instance_id, kind, query):
+            after = query.get('after')
+            row = {'name': 'first' if after is None else 'second', 'equipment_type': 'camera',
+                   'product_name': 'camera'}
+            return {'items': [row], 'total': 2, 'next': None if after else 'cursor'}
     async def find_name(client, name, *args, **kwargs):
         return {'id': 'asset-1' if name == 'one' else 'asset-2', 'name': name,
                 'asset_type': 'image_result', 'revision': 1}
@@ -85,14 +91,14 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
         return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
             'runtime': {'routes_registered': True}, 'data_home': str(tmp_path),
             'storage_instance_id': storage[0], 'storage': {'status': 'ready'}})
-    monkeypatch.setattr(equipment_records, 'listing', listing)
     monkeypatch.setattr(LibraryAPI, '_send', send)
     monkeypatch.setattr(LibraryClient, 'named_request', named_request)
 
 
     async def run():
         registry = ConnectionRegistry()
-        mcp = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond), connections=registry)
+        mcp = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond),
+                            connections=registry, services=Bound())
         app = SessionObserver(mcp.http_app(path='/mcp', stateless_http=False), registry)
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))

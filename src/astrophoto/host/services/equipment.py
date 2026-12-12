@@ -1,27 +1,87 @@
-"""Equipment reads shared by the HTTP route and the MCP tool."""
+"""Equipment reads and writes shared by the HTTP routes and the MCP tools."""
 
 from pydantic import ValidationError
 
-from ...equipment.devices.schemas import DeviceDetail
+from ...equipment.devices.schemas import CreateDevice, DeviceDetail, DevicePage, DeviceQuery
 from ...equipment.http_errors import validation_error
-from ...equipment.schemas import NameLookup
+from ...equipment.schemas import DeleteConfirmation, DeletionImpact, NameLookup
+from ...equipment.trains.schemas import CreateTrain, TrainDetail, TrainPage, TrainQuery
+
+DETAIL = {"equipment": DeviceDetail, "train": TrainDetail}
+PAGE = {"equipment": DevicePage, "train": TrainPage}
 
 
 class EquipmentCalls:
-    """Resolve equipment records through this host's live service."""
+    """Read and write equipment records through this host's live services."""
 
     def __init__(self, services):
         self.services = services
 
-    async def resolve(self, instance_id, name):
-        """Return one device detail from the storage instance the caller is bound to."""
-        return await self.services._invoke(instance_id, lambda storage: _resolve_name(storage, name),
-                                           response_model=DeviceDetail)
+    async def page(self, instance_id, kind, query):
+        """Return one page of devices or groups."""
+        return await self.services._invoke(instance_id, lambda storage: _page(storage, kind, query),
+                                           response_model=PAGE[kind])
+
+    async def resolve(self, instance_id, kind, name):
+        """Return one device or group by its unique name."""
+        return await self.services._invoke(instance_id, lambda storage: _resolve(storage, kind, name),
+                                           response_model=DETAIL[kind])
+
+    async def create(self, instance_id, kind, body):
+        """Register one device or group."""
+        return await self.services._invoke(instance_id, lambda storage: _create(storage, kind, body),
+                                           response_model=DETAIL[kind])
+
+    async def impact(self, instance_id, kind, record_id):
+        """Describe the current deletion impact of one device or group."""
+        return await self.services._invoke(instance_id, lambda storage: _impact(storage, kind, record_id),
+                                           response_model=DeletionImpact)
+
+    async def delete(self, instance_id, kind, record_id, token):
+        """Delete one device or group with the token its impact issued."""
+        return await self.services._invoke(instance_id, lambda storage: _delete(storage, kind, record_id, token),
+                                           response_model=None)
 
 
-def _resolve_name(storage, name):
+def _parse(model, values):
     try:
-        validated = NameLookup(name=name)
+        return model(**values)
     except ValidationError as exc:
         raise validation_error(exc, "body") from None
-    return storage.equipment.resolve_name(validated.name)
+
+
+def _page(storage, kind, query):
+    values = {"q": query.get("q", ""), "sort": query.get("sort"), "after": query.get("after"),
+              "limit": str(query.get("limit", 50))}
+    if kind == "equipment":
+        call = _parse(DeviceQuery, {**values, "type": query.get("type")})
+        return storage.equipment.list_equipment(kind=call.kind, q=call.q, after=call.after,
+                                                limit=call.limit, sort=call.sort)
+    call = _parse(TrainQuery, values)
+    return storage.optical_trains.list_trains(q=call.q, after=call.after, limit=call.limit, sort=call.sort)
+
+
+def _resolve(storage, kind, name):
+    validated = _parse(NameLookup, {"name": name})
+    if kind == "equipment":
+        return storage.equipment.resolve_name(validated.name)
+    return storage.optical_trains.resolve_name(validated.name)
+
+
+def _create(storage, kind, body):
+    if kind == "equipment":
+        return storage.equipment.create_equipment(_parse(CreateDevice, body))
+    return storage.optical_trains.create_train(_parse(CreateTrain, body))
+
+
+def _impact(storage, kind, record_id):
+    if kind == "equipment":
+        return storage.equipment.deletion_impact(record_id)
+    return storage.optical_trains.deletion_impact(record_id)
+
+
+def _delete(storage, kind, record_id, token):
+    confirmation = _parse(DeleteConfirmation, {"token": token})
+    if kind == "equipment":
+        return storage.equipment.delete_equipment(record_id, confirmation.token)
+    return storage.optical_trains.delete_train(record_id, confirmation.token)

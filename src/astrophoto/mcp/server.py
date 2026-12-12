@@ -9,7 +9,6 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 
 from . import __version__
 from .api.canvas import CanvasClient
-from .api.equipment.client import EquipmentAPI
 from .api.http import HTTPSession
 from .api.library.client import LibraryAPI, LibraryClient
 from .api.projects.client import ProjectAPI
@@ -63,8 +62,7 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     url = resolve_comfy_url(base_url)
     origins = TaskOrigins(url, transport, http) if host_instance_id is not None else None
     if direct_url(url):
-        equipment = EquipmentAPI(url, transport, session=http)
-        register_equipment(server, equipment, services)
+        register_equipment(server, services)
         register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins)
         register_projects(server, ProjectAPI(url, transport, session=http))
         canvas = CanvasClient(url, transport, session=http)

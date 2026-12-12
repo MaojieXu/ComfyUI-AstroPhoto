@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `26a352407ae87ce7d6ebe88432cf3d77e9aa2fa7`（Step 00） |
-| 当前 Step 与阶段 | 01 · 待提交 |
-| 已完成及证据 | Step 00 已提交；Step 01 实现与自动化验证完成（`.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md`） |
+| 最后核实的提交 | `f932989faf5a736eccf45400bded18af252c1b3c`（Step 01） |
+| 当前 Step 与阶段 | 02 · 待提交 |
+| 已完成及证据 | Step 00、01 已提交；Step 02 实现与自动化验证完成（`.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md`） |
 | 待处理编号 | I-004、I-005、I-008 |
-| 正在运行的命令、工作目录与结果位置 | 无；结果在 `.artifact/mcp-integration/01/` |
-| 下一项具体操作 | 提交 Step 01（`Call the equipment service directly from MCP`），核对 SHA 后进入 Step 02 |
+| 正在运行的命令、工作目录与结果位置 | 无；结果在 `.artifact/mcp-integration/02/` |
+| 下一项具体操作 | 提交 Step 02，核对 SHA 后进入 Step 03 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -22,8 +22,8 @@
 | Step | 状态 | BEFORE | 测试和证据位置 | 独立审查与复核 | 提交或定位方式 | 问题编号 |
 | --- | --- | --- | --- | --- | --- | --- |
 | [00](step-00.md) | 已提交 | `49e3b5ba` | `.artifact/mcp-integration/00/`、`evidence/step-00-baseline.md` | 2 轮（f57b0152、a5f2867b），结论 OK with notes | `26a3524` | I-001–I-008 |
-| [01](step-01.md) | 待提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | — | I-004、I-009、I-010、I-011、I-012 |
-| [02](step-02.md) | 未开始 | — | — | — | — | — |
+| [01](step-01.md) | 待提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | `f932989` | I-004、I-009、I-010、I-011、I-012 |
+| [02](step-02.md) | 待提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | — | I-013 |
 | [03](step-03.md) | 未开始 | — | — | — | — | — |
 | [04](step-04.md) | 未开始 | — | — | — | — | — |
 | [05](step-05.md) | 未开始 | — | — | — | — | — |
@@ -48,6 +48,7 @@
 | I-010 | 01 | P2 | 真实宿主开库后的 `equipment_get` 成功路径未在实机验证：无人值守期间不代用户打开 AstroPhoto 面板，宿主按契约保持 `not_open` | 失败路径已在 8765 实测（`INSTANCE_UNAVAILABLE` + 无自动开库）；成功路径由 `tests/integration/test_equipment_api.py` 的真实 runtime + aiohttp + 零 HTTP 拦截覆盖。待用户打开面板后可复验 | 待人工验证 | `evidence/implementation/step-01.md` §2；用户下次开面板时补验 |
 | I-011 | 01 | P2 | `tests/integration/test_photography_library.py` 的 `library_client` 给 `AstroPhotoRuntime` 挂了测试专用 `host_runtime` 属性，生产类没有该属性；审查指出它不属于生产契约 | 影响面仅该用例，`library_client` 每次新建运行时、无跨用例泄漏；Step 09 收口时评估是否改为单独的宿主 fixture | 待处理 | `tests/integration/test_photography_library.py:1000-1006` |
 | I-012 | 01 | P2 | 直连路径的 `TARGET_INSTANCE_MISMATCH` 在 `mcp.tool` 事件中 `outcome` 可能记为 `failed`，迁移前 HTTP 路径记为 `rejected`；错误码与阶段已由 P1-1 修复 | Step 02 引入写操作时连同 P-9 一并核对 `runlog` 的分类；不影响当前只读工具的正确性 | 待处理 | `src/astrophoto/mcp/runtime/runlog.py:226-245`；Step 02 测试补断言 |
+| I-013 | 02 | P2 | 旧 HTTP 客户端删除后，本步删除了 33 个收集项（旧 DTO/传输用例），净新增 11 项直连与绑定用例；断言总数仍下降 22 项，需在报告中逐项列出承载点，避免被误读为“放松测试” | 已在 `evidence/implementation/step-02.md` §4 列出删除与新增承载点；全量 1582 passed / 59 skipped，无失败或跳过变化。审查确认删除项均只覆盖已删除的旧客户端代码 | 已关闭 | 本步报告 §4；Step 09 复核时对照 |
 | I-008 | 00 | P2 | `step-00.md` §4.2 的「间接重导出」与「迁移链经间接客户端回退」两个反例没有实现：静态门禁只看已迁移工具函数体内的 `client/api/local_lookup` 直接引用，若工具把调用委托给持有客户端的 helper，静态检查会漏报 | 该洞由每步的运行时出站拦截（`step-01.md` §4 的零内部 HTTP 断言）覆盖；静态门禁明确只保证直接引用。不加检测代码，避免 AST 数据流推断的误报 | 待处理 | 每步实现零 HTTP 断言时对照；Step 09 收口复核 |
 | I-007 | 00 | P1 | 本 Feature 的 `log.md`、`decision-list.md`、`plan-01`、`proposal-02`、`step-07`、`step-08` 含指向并行未入库 Feature 目录的相对链接；本地因文件存在而通过导航测试，干净检出后会断链 | 6 个文件的 12 处跨 Feature 链接改为纯文字路径（`` `../…/log.md` ``），不依赖未入库目录；对应 Feature 入库后可恢复链接 | 已关闭 | `tests/packaging/test_document_navigation.py`；本步提交的干净检出 |
 

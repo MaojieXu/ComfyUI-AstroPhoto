@@ -26,15 +26,15 @@
 通过 `list_category_tools` 查询 `equipment` 分类，获取设备与设备组合的全部十个工具。
 
 设备摘要含名称、设备类型、产品名、备注和时间。组合摘要含名称、备注及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效和目标实例变化。
-名称解析时，详情 ID 和设备类型必须与列表命中项一致；名称在读取期间变化返回 `VERSION_CONFLICT`，不继续操作其他对象。
+名称解析时，详情 ID 和设备类型必须与列表命中项一致；名称在读取期间变化返回 `VERSION_CONFLICT`，不继续操作其他对象。设备或组合创建提交后回执无法按 `DeviceDetail`/`TrainDetail` 读取时返回 `CREATE_UNCONFIRMED`，并按提示用 `equipment_get`/`equipment_group_get` 按名回查原目标，不自动重试。
 设备名称解析自动遍历分页时拒绝重复游标，包括跨多个页面的循环，返回 `INVALID_RESPONSE`。
 设备或组合按名称读取、更新和删除，以及组合成员解析与创建使用同一宿主实例；实例变化时停止后续请求。
 
-设备分页响应的总数为不小于当前条目数的非负整数；设备及素材目录分页的下一页游标只能为非空字符串或 null。服务端返回畸形分页字段时，MCP 返回 `INVALID_RESPONSE`，不将其当作完整列表。
+设备分页响应的 `items`、`total`、`next` 由后端 `DevicePage`/`TrainPage` 模型校验存在与类型；后端作为产出方保证 `total` 为非负整数、`next` 为非空字符串或 null。MCP 只做投影与续页句柄替换，不叠加独立的跨字段校验；类型不符时返回 `INVALID_RESPONSE`。
 
 MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的请求数据报告为 `INVALID_REQUEST`；网络和超时按传输错误报告，发送过程中的其他内部异常不归责为输入错误。成功响应不是有效 JSON 或设备数据时返回 `INVALID_RESPONSE`。
 
-设备组合响应必须包含摘要中的 `camera`、`primary_optics`、`accessories`、`filters` 和 `others`，以及对应的成员 ID 字段。单选 ID 和名称可为 null；多选 ID 为最多 50 个互异规范 UUID，名称数组数量须与 ID 一致，光学附件最多一项。字段缺失、类型无效或 ID 与摘要数量不符属于 `INVALID_RESPONSE`，不会转换为空成员。
+设备组合响应必须包含摘要中的 `camera`、`primary_optics`、`accessories`、`filters` 和 `others`，以及对应的成员 ID 字段。字段由后端 `TrainRecord` 模型校验：缺失或类型无效返回 `INVALID_RESPONSE`；单选 ID 和名称可为 null，多选 ID 与名称由后端写入规则约束。
 
 设备和组合更新响应的 `changed`、`cleared` 按更新前后实际可见值计算；未提供字段不改变，`notes: null` 清空备注，组合的单成员 `null` 与列表 `[]` 分别清空对应成员和列表。
 

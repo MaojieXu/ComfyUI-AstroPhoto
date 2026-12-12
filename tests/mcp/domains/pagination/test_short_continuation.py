@@ -63,8 +63,6 @@ def test_all_eight_tool_schemas_use_short_continuation():
 
 
 @pytest.mark.parametrize('tool,first,repeat', [
-    ('equipment_list', {'limit': 1}, {}),
-    ('equipment_group_list', {'limit': 1}, {}),
     ('library_list', {'limit': 1}, {}),
     ('library_list_subframes', {'collection_name': 'Lights', 'limit': 1}, {'collection_name': 'Lights'}),
     ('library_inspect_folder', {'folder_path': '/data', 'limit': 1}, {'folder_path': '/data'}),
@@ -73,7 +71,6 @@ def test_all_eight_tool_schemas_use_short_continuation():
     ('project_get', {'project_name': 'M31', 'limit': 1}, {'project_name': 'M31'}),
 ])
 def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
-    from astrophoto.mcp.operations.equipment import groups as equipment_groups, records as equipment_records
     from astrophoto.mcp.operations.projects import tree as project_tree
     from astrophoto.mcp.api.library.client import LibraryClient, LibraryAPI
     from astrophoto.mcp.api.projects.client import ProjectAPI
@@ -152,8 +149,6 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
     async def probe(url, transport=None, *, session=None):
         return True, SimpleNamespace(has_library=True, storage_instance_id='instance-1')
 
-    monkeypatch.setattr(equipment_records, 'listing', listing)
-    monkeypatch.setattr(equipment_groups, 'listing', listing)
     monkeypatch.setattr(LibraryClient, 'page', page)
     monkeypatch.setattr(ProjectAPI, 'page', page)
     monkeypatch.setattr(ProjectAPI, 'call', project_call)
@@ -201,19 +196,43 @@ def test_same_address_new_instance_cannot_resume():
 
 def test_instance_identity_is_forwarded_to_paged_requests():
     from astrophoto.mcp.api.library.client import LibraryClient
-    from astrophoto.mcp.api.equipment.client import listing
 
     class API:
         async def catalog_request(self, method, route, **kwargs):
             assert kwargs['expected_instance'] == 'instance-1'
             return {'items': [], 'next': None}
 
-        async def get(self, path, kind, **kwargs):
-            assert kwargs['expected_instance'] == 'instance-1'
-            return {'items': [], 'next': None}
+    async def run():
+        await LibraryClient(API()).page('assets', {}, None, 10, expected_instance='instance-1')
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('tool,args', [('equipment_list', {}), ('equipment_group_list', {})])
+def test_equipment_list_keeps_short_continuation(tool, args):
+    """The migrated listings still replace the backend cursor with a short handle."""
+    from tests.mcp.support import HOST_INSTANCE, HOST_URL, HostServicesDouble
+
+    device = {'id': HOST_INSTANCE, 'equipment_type': 'camera', 'name': 'Camera', 'product_name': 'Model',
+              'notes': None, 'row_version': 1, 'usage_summary': []}
+    group = {'id': HOST_INSTANCE, 'name': 'Group', 'notes': None, 'row_version': 1,
+             'created_at_utc': None, 'updated_at_utc': None,
+             'summary': {'camera': None, 'primary_optics': None, 'accessories': [], 'filters': [], 'others': []}}
+
+    class Paged(HostServicesDouble):
+        async def page(self, instance_id, kind, query):
+            self.calls.append(('page', instance_id, kind, query))
+            after = query.get('after')
+            item = group if kind == 'train' else device
+            return {'items': [item], 'total': 2, 'next': None if after else 'backend-cursor'}
+
+    services = Paged(device)
 
     async def run():
-        api = API()
-        await LibraryClient(api).page('assets', {}, None, 10, expected_instance='instance-1')
-        await listing(api, 'equipment', expected_instance='instance-1')
+        async with Client(create_server(HOST_URL, services=services), mode='legacy') as client:
+            first = (await client.call_tool(tool, {**args, 'limit': 1})).data
+            assert first['has_more'] and first['continue_with'] and 'next_cursor' not in first
+            second = (await client.call_tool(tool, {'continue_with': first['continue_with']})).data
+            assert second['items'][0]['name'] in ('Camera', 'Group') and not second['has_more']
+
     asyncio.run(run())
+    assert [call[3]['after'] for call in services.calls] == [None, 'backend-cursor']

@@ -47,7 +47,7 @@ def test_invoke_rejects_another_instance(host):
 
     async def exercise():
         with pytest.raises(StorageError) as failure:
-            await services.equipment.resolve("11111111-1111-4111-8111-111111111111", "Camera")
+            await services.equipment.resolve("11111111-1111-4111-8111-111111111111", "equipment", "Camera")
         assert failure.value.code == "TARGET_INSTANCE_MISMATCH"
         assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
             "authorize_runtime_binding", "runtime_binding_rejected")
@@ -62,7 +62,7 @@ def test_invoke_reports_a_closed_library(host):
 
     async def exercise():
         with pytest.raises(StorageError) as failure:
-            await services.equipment.resolve(instance, "Camera")
+            await services.equipment.resolve(instance, "equipment", "Camera")
         assert failure.value.code == "STORAGE_NOT_OPEN"
         assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
             "require_storage", "storage_not_open")
@@ -129,7 +129,7 @@ def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(host, monkeyp
     monkeypatch.setattr(storage.equipment, "resolve_name", pause_read)
 
     async def exercise():
-        reading = asyncio.create_task(services.equipment.resolve(instance, "Camera"))
+        reading = asyncio.create_task(services.equipment.resolve(instance, "equipment", "Camera"))
         assert await asyncio.to_thread(entered.wait, 5)
         reading.cancel()
         with pytest.raises(asyncio.CancelledError):

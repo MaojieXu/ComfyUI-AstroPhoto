@@ -397,7 +397,7 @@ def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp
     from fastmcp.exceptions import ToolError
 
     from astrophoto.host.services import HostServices
-    from astrophoto.mcp.api.equipment.client import equipment_error_code
+    from astrophoto.mcp.operations.equipment import equipment_error_code
     from astrophoto.mcp.api.equipment.views import device_view
     from astrophoto.mcp.server import create_server
 

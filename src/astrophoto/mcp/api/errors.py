@@ -5,6 +5,8 @@ from uuid import UUID
 
 from fastmcp.exceptions import ToolError
 
+from ...core.error_catalog import spec_for
+
 
 def canonical_id(value):
     try:
@@ -68,6 +70,14 @@ def write_result_unconfirmed(error):
     if isinstance(error, HostResponseError):
         return error.status >= 500
     return str(error).startswith(("NETWORK_ERROR:", "TIMEOUT:", "INVALID_RESPONSE:"))
+
+
+def direct_write_unconfirmed(error):
+    """Whether a failed direct write may still have been applied on the bound host."""
+    if error.code in {"EQUIPMENT_VERSION_CONFLICT", "STORAGE_NOT_OPEN"}:
+        return False
+    # An unregistered code falls back to the catalog's input category, so this stays conservative.
+    return spec_for(error.code).category not in {"input", "not_found", "denied", "conflict", "busy"}
 
 
 def error_details(response):

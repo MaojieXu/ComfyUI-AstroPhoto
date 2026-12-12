@@ -8,7 +8,6 @@ from astrophoto.api.routes import register_routes
 from astrophoto.core.config import AppConfig
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.host.services import HostServices
-from astrophoto.mcp.api.equipment.client import EquipmentAPI
 from astrophoto.mcp.tools.equipment import register_equipment
 
 
@@ -24,13 +23,8 @@ def test_equipment_tools_against_public_api(tmp_path, monkeypatch):
         try:
             async with TestServer(app) as host:
                 url = str(host.make_url('/')).rstrip('/')
-                instance = runtime.storage.workspaces.instance_id
-                async def target(_api):
-                    return [url, instance]
-                monkeypatch.setattr('astrophoto.mcp.api.status.target_binding', target)
-                api = EquipmentAPI(url)
                 server = FastMCP('test')
-                register_equipment(server, api, HostServices(runtime, url))
+                register_equipment(server, HostServices(runtime, url))
                 async with Client(server) as client:
                     await client.call_tool('equipment_create', {'equipment_type': 'camera', 'name': 'Camera',
                         'product_name': 'Model', 'technical_fields': {'pixel_size_um': 3.76}})
