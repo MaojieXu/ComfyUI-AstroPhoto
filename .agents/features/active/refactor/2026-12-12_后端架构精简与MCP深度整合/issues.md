@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `f932989faf5a736eccf45400bded18af252c1b3c`（Step 01） |
-| 当前 Step 与阶段 | 02 · 待提交 |
-| 已完成及证据 | Step 00、01 已提交；Step 02 实现与自动化验证完成（`.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md`） |
+| 最后核实的提交 | `1ca1636e4e11682c57679b9b2b3c1e06748e8058`（Step 02） |
+| 当前 Step 与阶段 | 03 · 未开始（00–02 已提交） |
+| 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）已提交；证据见 `.artifact/mcp-integration/00..02/` 与 `evidence/implementation/step-0{0,1,2}.md` |
 | 待处理编号 | I-004、I-005、I-008 |
-| 正在运行的命令、工作目录与结果位置 | 无；结果在 `.artifact/mcp-integration/02/` |
-| 下一项具体操作 | 提交 Step 02，核对 SHA 后进入 Step 03 |
+| 正在运行的命令、工作目录与结果位置 | 无；最新结果在 `.artifact/mcp-integration/02/` |
+| 下一项具体操作 | 读取 `step-03.md`，按 Step 00–02 的闭环模式实施存储/持久任务/诊断收拢（公共能力步），先记录 BEFORE=`1ca1636` |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -23,7 +23,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | [00](step-00.md) | 已提交 | `49e3b5ba` | `.artifact/mcp-integration/00/`、`evidence/step-00-baseline.md` | 2 轮（f57b0152、a5f2867b），结论 OK with notes | `26a3524` | I-001–I-008 |
 | [01](step-01.md) | 待提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | `f932989` | I-004、I-009、I-010、I-011、I-012 |
-| [02](step-02.md) | 待提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | — | I-013 |
+| [02](step-02.md) | 已提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | `1ca1636` | I-013 |
 | [03](step-03.md) | 未开始 | — | — | — | — | — |
 | [04](step-04.md) | 未开始 | — | — | — | — | — |
 | [05](step-05.md) | 未开始 | — | — | — | — | — |
