@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import clahe
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import clahe
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_clahe_commands_validate_domains_and_keep_order():

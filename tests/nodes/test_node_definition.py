@@ -4,7 +4,7 @@ from importlib import import_module
 def test_declaration_builds_schema_and_locale_and_forwards_execution(extension):
     from comfy_api.latest import io
 
-    definition = import_module(f"{extension.module.__name__}.astrophoto.workflow.node_definition")
+    definition = import_module("astrophoto.workflow.node_definition")
     text = definition.LocalizedText
 
     def backend(cls, image_path, strength, scope=""):
@@ -58,7 +58,7 @@ def test_declaration_builds_schema_and_locale_and_forwards_execution(extension):
 
 
 def test_ordinary_python_backend_returns_native_outputs(extension):
-    definition = import_module(f"{extension.module.__name__}.astrophoto.workflow.node_definition")
+    definition = import_module("astrophoto.workflow.node_definition")
     label = definition.LocalizedText("Test", "测试")
 
     def backend(number):
@@ -82,7 +82,7 @@ def test_ordinary_python_backend_returns_native_outputs(extension):
 
 
 def test_node_errors_use_a_bounded_code_prefixed_host_message(extension):
-    definition = import_module(f"{extension.module.__name__}.astrophoto.workflow.node_definition")
+    definition = import_module("astrophoto.workflow.node_definition")
     label = definition.LocalizedText("Test", "测试")
 
     def backend():

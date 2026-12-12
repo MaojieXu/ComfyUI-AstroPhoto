@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from extension.siril import previews
+from astrophoto_software.siril import previews
 
 
 def test_preview_invalidates_when_reference_changes(tmp_path, monkeypatch):

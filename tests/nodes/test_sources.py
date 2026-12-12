@@ -7,13 +7,13 @@ import pytest
 def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
     import importlib
 
-    package = "astrophoto_extension_test.astrophoto"
+    package = "astrophoto"
     runtime_type = importlib.import_module(package + ".app").AstroPhotoRuntime
     models = importlib.import_module(package + ".database.models")
     catalog = importlib.import_module(package + ".database.catalog_models")
     errors = importlib.import_module(package + ".core.errors")
     runtime = runtime_type.initialize(tmp_path / "node-data", {})
-    core = importlib.import_module(f"{extension.module.__name__}.extension.core.bundle")
+    core = importlib.import_module("astrophoto_plugin.bundle")
     asset_node, collection_node = core.node_types()[:2]
     asset_node.runtime = collection_node.runtime = SimpleNamespace(storage=runtime, trusted_local=True)
     workspace = runtime.initial_workspace_id
@@ -61,8 +61,8 @@ def test_collect_node_passes_file_and_folder_paths(extension, monkeypatch, tmp_p
     file = tmp_path / "one.fit"
     folder = tmp_path / "frames"
     from threading import Event, Lock
-    from astrophoto_extension_test.astrophoto.storage.node_results import NodeResultStore
-    from astrophoto_extension_test.extension.core.bundle import node_types
+    from astrophoto.storage.node_results import NodeResultStore
+    from astrophoto_plugin.bundle import node_types
 
     file.write_bytes(b"first")
     folder.mkdir()

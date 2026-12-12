@@ -9,8 +9,8 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import wcs_edit
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import wcs_edit
+from astrophoto_software.siril._dependencies import errors
 
 
 def _header():

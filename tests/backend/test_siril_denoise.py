@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import denoise
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import denoise
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_denoise_conditional_arguments():

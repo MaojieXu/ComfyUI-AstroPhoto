@@ -6,7 +6,7 @@ import re
 from astrophoto.workflow.preview.definition import INSPECTOR_ANALYSIS, INSPECTOR_PARAMETERS
 
 ROOT = Path(__file__).resolve().parents[2]
-PREVIEW = ROOT / "frontend/src/node_components/preview"
+PREVIEW = ROOT / "src/frontend/src/node_components/preview"
 
 
 def _frontend_kinds(filename, constant):

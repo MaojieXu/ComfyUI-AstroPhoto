@@ -15,11 +15,14 @@ from aiohttp.web import RouteTableDef
 from fastmcp import Client
 from pydantic import TypeAdapter
 
+ROOT = Path(__file__).resolve().parents[1]
+for _package_root in (ROOT / "src", ROOT / "mcp" / "src"):
+    if str(_package_root) not in sys.path:
+        sys.path.insert(0, str(_package_root))
+
 from astrophoto.api.routes import BASE, register_routes
 from astrophoto_mcp.server import create_server
-from extension.siril.bundle import SirilBundle
-
-ROOT = Path(__file__).resolve().parents[1]
+from astrophoto_software.siril.bundle import SirilBundle
 
 
 def registered_routes(bundle=None):

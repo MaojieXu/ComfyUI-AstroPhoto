@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import invert
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import invert
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_invert_publishes_result_and_preserves_source_and_previous_on_failure(tmp_path, monkeypatch):

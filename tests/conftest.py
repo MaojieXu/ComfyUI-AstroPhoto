@@ -1,12 +1,27 @@
 """Extension fixtures with explicit, isolated ComfyUI host substitutes."""
 
 import importlib.util
+import os
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
 from aiohttp import web
+
+@pytest.fixture(scope="session", autouse=True)
+def source_path():
+    """Expose the source root to child processes started by the suite."""
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    previous = os.environ.get("PYTHONPATH")
+    os.environ["PYTHONPATH"] = src if not previous else os.pathsep.join([src, previous])
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("PYTHONPATH", None)
+        else:
+            os.environ["PYTHONPATH"] = previous
 
 
 @pytest.fixture

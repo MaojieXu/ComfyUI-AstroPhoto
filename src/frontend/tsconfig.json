@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "vue",
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@comfyorg/design-system/*": ["./node_modules/@comfyorg/design-system/dist/*.vue.d.ts"],
+      "@comfyorg/comfyui-frontend-types": ["./node_modules/@comfyorg/comfyui-frontend-types"],
+      "@vueuse/core": ["./node_modules/@vueuse/core"],
+      "reka-ui": ["./node_modules/reka-ui"],
+      "vue": ["./node_modules/vue"],
+      "vue/*": ["./node_modules/vue/*"],
+      "vue-i18n": ["./node_modules/vue-i18n"]
+    },
+    "types": ["vite/client"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "frontend-entry.ts", "../astrophoto_plugin/**/*.ts", "../astrophoto_plugin/**/*.tsx", "../astrophoto_plugin/**/*.vue", "../astrophoto_software/**/*.ts", "../astrophoto_software/**/*.tsx", "../astrophoto_software/**/*.vue"],
+  "exclude": ["node_modules", "../../js", "tests"]
+}

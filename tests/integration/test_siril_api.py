@@ -12,16 +12,16 @@ from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.core.config import AppConfig
 from astrophoto.database.models import Asset, AssetLocation
-from extension.siril.bundle import SirilBundle
-from extension.siril.commands import catalogue
-from extension.siril.processing import parameters
+from astrophoto_software.siril.bundle import SirilBundle
+from astrophoto_software.siril.commands import catalogue
+from astrophoto_software.siril.processing import parameters
 
 BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
 def test_siril_extension_configure_enable_and_clear(tmp_path, monkeypatch):
-    from extension.siril import software
+    from astrophoto_software.siril import software
 
     data = tmp_path / "data"
     cli = tmp_path / "siril-cli.exe"
@@ -81,7 +81,7 @@ def test_siril_extension_configure_enable_and_clear(tmp_path, monkeypatch):
 
 
 def test_reconnecting_enabled_siril_recovers_preview_after_reopen(tmp_path, monkeypatch):
-    from extension.siril import software
+    from astrophoto_software.siril import software
 
     data = tmp_path / "data"
     old_cli = tmp_path / "old" / "siril-cli.exe"
@@ -280,8 +280,8 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, tmp_path):
 def test_formal_output_feeds_downstream_previews_before_and_after_collection(tmp_path, monkeypatch):
     from shutil import copyfile
 
-    from extension.siril import previews, processing
-    from extension.siril.commands import COMMANDS
+    from astrophoto_software.siril import previews, processing
+    from astrophoto_software.siril.commands import COMMANDS
 
     bundle = SirilBundle()
     runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"), processing_bundle=bundle)

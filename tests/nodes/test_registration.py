@@ -144,8 +144,8 @@ def test_v3_registration_and_definition(extension):
     native = {node_id for node_id in by_id if not node_id.startswith("AstroPhotoSiril")}
     assert native == {"AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
                       "AstroPhotoExtractFiles", "AstroPhotoCollectResult"}
-    from extension.siril.command_presentation import PRESENTATION, SEQUENCE_VARIANTS
-    from extension.siril.commands import COMMANDS, catalogue
+    from astrophoto_software.siril.command_presentation import PRESENTATION, SEQUENCE_VARIANTS
+    from astrophoto_software.siril.commands import COMMANDS, catalogue
 
     from scripts.node_locales import sync
 

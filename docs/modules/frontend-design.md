@@ -102,7 +102,7 @@
 
 宿主深浅主题由调色板切换，组件只引用语义 token。不写死色值，不引入第二套调色板，不为单个组件新建颜色族。
 
-AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-surface`、`--ap-border` 指向上述宿主 token，见[主题作用域](../../frontend/src/styles/theme.css)。映射关系变化时同步本节。
+AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-surface`、`--ap-border` 指向上述宿主 token，见[主题作用域](../../src/frontend/src/styles/theme.css)。映射关系变化时同步本节。
 
 ## 状态与焦点
 
@@ -117,7 +117,7 @@ AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-su
 
 ## 项目作用域控件类
 
-宿主设计系统没有对应组件、又必须保留原生元素语义的控件，用下列五个项目类。它们只在 [theme.css](../../frontend/src/styles/theme.css) 定义，feature CSS 只能引用，不得重复定义。
+宿主设计系统没有对应组件、又必须保留原生元素语义的控件，用下列五个项目类。它们只在 [theme.css](../../src/frontend/src/styles/theme.css) 定义，feature CSS 只能引用，不得重复定义。
 
 | 类 | 用途 | 关键取值 |
 | --- | --- | --- |
@@ -152,11 +152,11 @@ AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-su
 
 ## 与宿主基线的现状差距
 
-第四轮整改（[前端界面按宿主基线整改](../../.agents/features/completed/feature/2026-12-08_前端界面按宿主基线整改/log.md)）已统一控件、页头、间距与圆角取值，并删除豁免类与死样式。下列项仍在，由 `pnpm -C frontend check:design` 的基线记录，数字不得上升：
+第四轮整改（[前端界面按宿主基线整改](../../.agents/features/completed/feature/2026-12-08_前端界面按宿主基线整改/log.md)）已统一控件、页头、间距与圆角取值，并删除豁免类与死样式。下列项仍在，由 `pnpm -C src/frontend check:design` 的基线记录，数字不得上升：
 
 | 项 | 现状 | 影响 |
 | --- | --- | --- |
-| 基础字体 | `frontend/src/styles/theme.css` 仍为 `13px/1.5 system-ui, sans-serif` | 与 Inter、14px 正文档不一致，字形与宿主不同 |
+| 基础字体 | `src/frontend/src/styles/theme.css` 仍为 `13px/1.5 system-ui, sans-serif` | 与 Inter、14px 正文档不一致，字形与宿主不同 |
 | 阶位外间距 | `equipment.css`、`theme.css` 的节点预览区与 `assets.css` 尚有 5/6/7/10/14px 间距，共 72 处、19 组基线 | 局部密度靠目测 |
 | 硬编码色值 | `assets.css`、`nodeErrors.css`、`inspector.css`、`nodePreview.css`、`cropRegion.css` 仍有字面量颜色（基线内） | 主题派生值不统一 |
 
@@ -164,8 +164,8 @@ AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-su
 
 | 范围 | 入口 |
 | --- | --- |
-| 项目主题作用域 | `frontend/src/styles/theme.css` |
-| 项目作用域样式 | `frontend/src/shared/`、`frontend/src/features/*/`、`extension/siril/frontend/*.css` |
+| 项目主题作用域 | `src/frontend/src/styles/theme.css` |
+| 项目作用域样式 | `src/frontend/src/shared/`、`src/frontend/src/features/*/`、`src/astrophoto_software/siril/frontend/*.css` |
 | 宿主 token 与字体 | `reference/ComfyUI_frontend/packages/design-system/src/css/style.css`、`_palette.css`、`fonts.css` |
 | 宿主控件类名 | `reference/ComfyUI_frontend/src/components/ui/`、`src/components/common/FormItem.vue`、`src/platform/settings/components/` |
 

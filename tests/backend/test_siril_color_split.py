@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import color_split
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import color_split
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_color_split_publishes_all_components_and_preserves_previous_set(tmp_path, monkeypatch):

@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril.nodes import edge_preserving
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import edge_preserving
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_epf_command_validates_and_quotes_guidance():

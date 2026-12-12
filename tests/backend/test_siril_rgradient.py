@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import rgradient
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import rgradient
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_gradient_numeric_values_accept_negative_and_reject_nonfinite():
@@ -46,10 +46,10 @@ def test_real_gradient_preview_matches_formal_for_both_row_orders(tmp_path, orde
     from astrophoto.assets.fits import inspect_fits
     from astrophoto.core.config import DEFAULT_PREVIEW_LONGEST_EDGE
     from astrophoto.app import AstroPhotoRuntime
-    from extension.siril.bundle import SirilBundle
-    from extension.siril.commands import AUTOSTRETCH
-    from extension.siril.previews import PreviewJob
-    from extension.siril.processing import stretch
+    from astrophoto_software.siril.bundle import SirilBundle
+    from astrophoto_software.siril.commands import AUTOSTRETCH
+    from astrophoto_software.siril.previews import PreviewJob
+    from astrophoto_software.siril.processing import stretch
 
     cli = os.getenv('ASTROPHOTO_SIRIL_TEST_CLI')
     if not cli:

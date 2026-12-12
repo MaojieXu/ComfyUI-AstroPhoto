@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from astrophoto.core.errors import StorageError
-from extension.siril import processing
+from astrophoto_software.siril import processing
 
 
 def test_run_script_raises_a_bounded_message_and_keeps_the_log_out_of_it(monkeypatch, tmp_path):

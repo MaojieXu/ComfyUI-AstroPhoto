@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import psf_generation
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import psf_generation
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_psf_commands_apply_only_relevant_parameters_and_enforce_kernel_size():

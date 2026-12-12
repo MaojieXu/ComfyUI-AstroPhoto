@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import unsharp
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import unsharp
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_unsharp_command_preserves_zero_and_negative_amount():

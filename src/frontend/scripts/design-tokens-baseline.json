@@ -1,0 +1,21 @@
+{
+  "src/astrophoto_software/siril/frontend/cropRegion.css|border-radius": 1,
+  "src/astrophoto_software/siril/frontend/cropRegion.css|literal-color": 1,
+  "src/astrophoto_software/siril/frontend/cropRegion.css|spacing": 2,
+  "src/frontend/src/features/assets/CatalogProjects.vue|literal-color": 1,
+  "src/frontend/src/features/assets/CatalogProjects.vue|spacing": 1,
+  "src/frontend/src/features/assets/assets.css|literal-color": 9,
+  "src/frontend/src/features/assets/assets.css|spacing": 1,
+  "src/frontend/src/features/equipment/components/equipment.css|rem-em": 8,
+  "src/frontend/src/features/equipment/components/equipment.css|spacing": 14,
+  "src/frontend/src/features/nodes/errors/nodeErrors.css|literal-color": 2,
+  "src/frontend/src/features/nodes/errors/nodeErrors.css|rem-em": 1,
+  "src/frontend/src/features/storage/StorageLifecyclePanel.vue|rem-em": 1,
+  "src/frontend/src/node_components/preview/imagePreview.css|literal-color": 1,
+  "src/frontend/src/node_components/preview/inspector.css|literal-color": 4,
+  "src/frontend/src/node_components/preview/nodePreview.css|literal-color": 2,
+  "src/frontend/src/shared/detail-accordion.css|spacing": 1,
+  "src/frontend/src/styles/theme.css|literal-color": 10,
+  "src/frontend/src/styles/theme.css|rem-em": 3,
+  "src/frontend/src/styles/theme.css|spacing": 9
+}

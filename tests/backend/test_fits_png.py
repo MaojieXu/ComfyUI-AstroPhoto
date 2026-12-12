@@ -7,7 +7,7 @@ from PIL import Image
 import pytest
 
 from astrophoto.assets.fits import inspect_fits, render_png
-from extension.siril.processing import prepare_fits
+from astrophoto_software.siril.processing import prepare_fits
 
 
 @pytest.mark.parametrize(("shape", "dtype", "header"), [

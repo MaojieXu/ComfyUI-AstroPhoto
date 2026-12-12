@@ -1,8 +1,8 @@
 import pytest
 
-from extension.siril._dependencies import errors
-from extension.siril.nodes.green_reduction import SCNR_DIAGNOSTICS, green_reduction_command
-from extension.siril.processing import run_script
+from astrophoto_software.siril._dependencies import errors
+from astrophoto_software.siril.nodes.green_reduction import SCNR_DIAGNOSTICS, green_reduction_command
+from astrophoto_software.siril.processing import run_script
 
 
 @pytest.mark.parametrize(("method", "amount", "preserve", "expected"), [
@@ -22,11 +22,11 @@ def test_green_reduction_rejects_invalid_mask_strength():
 
 
 def test_only_expected_scnr_diagnostic_is_allowed(tmp_path, monkeypatch):
-    monkeypatch.setattr("extension.siril.processing.run_cli", lambda *_args, **_kwargs: SCNR_DIAGNOSTICS[0])
+    monkeypatch.setattr("astrophoto_software.siril.processing.run_cli", lambda *_args, **_kwargs: SCNR_DIAGNOSTICS[0])
     run_script(tmp_path / "siril", tmp_path, tmp_path, ("rmgreen 2 1",), lambda: None,
                expected_diagnostics=SCNR_DIAGNOSTICS)
     (tmp_path / "siril.config").unlink()
-    monkeypatch.setattr("extension.siril.processing.run_cli", lambda *_args, **_kwargs: SCNR_DIAGNOSTICS[0] + "\nerror: different failure")
+    monkeypatch.setattr("astrophoto_software.siril.processing.run_cli", lambda *_args, **_kwargs: SCNR_DIAGNOSTICS[0] + "\nerror: different failure")
     with pytest.raises(errors.StorageError):
         run_script(tmp_path / "siril", tmp_path, tmp_path, ("rmgreen 2 1",), lambda: None,
                    expected_diagnostics=SCNR_DIAGNOSTICS)

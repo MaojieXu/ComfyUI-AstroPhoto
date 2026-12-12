@@ -26,7 +26,7 @@ def _leaves(value, prefix=""):
 def _public_messages(locale):
     messages = {}
     for name in ("sidebar.json", "assets.json", "mcp.json"):
-        path = ROOT / "frontend/src/i18n/locales" / locale / name
+        path = ROOT / "src/frontend/src/i18n/locales" / locale / name
         messages.update(_leaves(json.loads(path.read_text(encoding="utf-8"))))
     messages.update(_leaves(json.loads((ROOT / "locales" / locale / "main.json").read_text(encoding="utf-8"))))
     return messages
@@ -34,7 +34,7 @@ def _public_messages(locale):
 
 def _siril_messages(locale):
     messages = _public_messages(locale)
-    siril = json.loads((ROOT / "extension/siril/frontend/locales" / locale / "siril.json").read_text(encoding="utf-8"))
+    siril = json.loads((ROOT / "src/astrophoto_software/siril/frontend/locales" / locale / "siril.json").read_text(encoding="utf-8"))
     messages.update({f"siril.{key}": value for key, value in _leaves(siril).items() if not key.startswith("errors.")})
     messages.update({f"errors.{key}": value for key, value in siril.get("errors", {}).items()})
     return messages
@@ -57,7 +57,7 @@ def _check(used, messages, label):
 
 
 def test_public_frontend_literal_keys_use_public_dictionaries_only():
-    used = _used("frontend/src")
+    used = _used("src/frontend/src")
     assert "actions.refresh" in used
     assert not any(key.startswith("siril.") for key in used)
     for locale in LOCALES:
@@ -65,7 +65,7 @@ def test_public_frontend_literal_keys_use_public_dictionaries_only():
 
 
 def test_siril_bundle_literal_keys_resolve_with_its_dictionary():
-    used = _used("extension/siril/frontend")
+    used = _used("src/astrophoto_software/siril/frontend")
     assert "siril.purpose" in used and "states.unknown" in used
     for locale in LOCALES:
         _check(used, _siril_messages(locale), f"Siril {locale}")

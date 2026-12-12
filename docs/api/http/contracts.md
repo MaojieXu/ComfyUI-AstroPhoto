@@ -76,7 +76,7 @@
 
 ## 导入、素材记录和文件
 
-子帧组导入接收帧类型、校准状态和拍摄参数，其他素材类型每次导入一个文件。`kind=image_result` 默认登记图像结果，选用 `asset_type=master_frame` 时按 `master_type` 登记主帧用途。校准用途关联当前主帧记录。[分类素材实现](../../../astrophoto/assets/catalog/)
+子帧组导入接收帧类型、校准状态和拍摄参数，其他素材类型每次导入一个文件。`kind=image_result` 默认登记图像结果，选用 `asset_type=master_frame` 时按 `master_type` 登记主帧用途。校准用途关联当前主帧记录。[分类素材实现](../../../src/astrophoto/assets/catalog/)
 
 
 Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。服务端使用它登记操作及短任务号，随后才提交后台调度；同一 UUID 与相同输入对应同一作业。回包中断时可按 UUID 到原宿主查询。调度被拒时返回 `503 IMPORT_SCHEDULING_FAILED`，`error.details` 包含已登记的 `operation_id` 和 `task`；服务尽力把该错误写入任务状态，若状态写入也失败仍返回任务标识并记录日志。宿主下次启动时核对未结束的导入，核对成功的未调度任务转为 `cancelled / IMPORT_SESSION_ENDED`；核对失败报告 `RECOVERY_REQUIRED`。MCP 本地的任务来源登记失败时，可明确指定原宿主查询。
@@ -107,7 +107,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 直传作业 ID 与创建它的 `preview_id` 相同；`group_id` 可为 null，`binding_error` 为 null 或包含错误码及主帧 ID 的对象。条目 ID 和序号在作业内唯一，状态为 `pending`、`copied` 或 `failed`；失败条目有错误码，其他状态的 `error` 为 null，`last_modified_ms` 可缺省。
 
-[素材与文件规则](../../modules/assets.md) · [直传实现](../../../astrophoto/assets/direct_imports/) · [直传测试](../../../tests/integration/test_direct_import.py) · [素材测试](../../../tests/integration/test_photography_library.py)
+[素材与文件规则](../../modules/assets.md) · [直传实现](../../../src/astrophoto/assets/direct_imports/) · [直传测试](../../../tests/integration/test_direct_import.py) · [素材测试](../../../tests/integration/test_photography_library.py)
 
 ## 素材目录、校准与项目
 
@@ -172,7 +172,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `PATCH /catalog/projects/{id}/nodes/{node_id}` | 改名或移动节点，自引用或循环返回 `INVALID_LIBRARY_REFERENCE`。 |
 | `DELETE /catalog/projects/{id}/nodes/{node_id}` | 删除节点并返回受影响的后代数量。删除文件夹会移除其子树。 |
 
-[分类目录实现](../../../astrophoto/assets/catalog/) · [项目实现](../../../astrophoto/assets/projects/) · [项目调用链测试](../../../tests/integration/test_library_mcp.py)
+[分类目录实现](../../../src/astrophoto/assets/catalog/) · [项目实现](../../../src/astrophoto/assets/projects/) · [项目调用链测试](../../../tests/integration/test_library_mcp.py)
 ## 在线画布
 
 以下路由使用 `/astrophoto/v1` 前缀，仅支持单用户回环直连。页面 WebSocket 需要同源 Origin，Agent HTTP 使用 `X-AstroPhoto-Agent: 1`，自动发现模式携带已绑定的宿主实例标识。

@@ -8,8 +8,8 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import platesolving
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import platesolving
+from astrophoto_software.siril._dependencies import errors
 
 
 def wcs_header():

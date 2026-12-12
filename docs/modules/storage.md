@@ -16,7 +16,7 @@
 
 处理临时目录恢复时，活动租约、不安全路径、已消失的目录及身份不匹配的标记会被跳过；标记读取、其他路径检查和清理的访问错误向发起新租约的调用方传播。
 
-安装扩展后启动 ComfyUI，扩展在 V3 `on_load` 注册路由。用户打开 AstroPhoto 面板时，前端先查询状态，再按需发起 `POST /astrophoto/v1/storage/open`。开库请求立即返回，后台创建或打开数据目录；面板按生命周期状态低频查询轻量 `/storage/lifecycle`（初始化中较快，就绪和等待用户处理时较慢），页面隐藏时暂停，重新显示或用户操作时立即刷新；失败后后台每 30 秒尝试。开库失败只发送一次宿主通知，自动重试同一问题不重复；错误码不变但原因或可执行的恢复动作变化时更新该通知内容，不另增通知；错误原因、诊断编号与符合条件的恢复入口从该通知的对话框打开，关闭通知后侧栏不提供重新打开该详情的入口。初始化中断时先核对既有文件，不覆盖无法确认归属的数据。数据根顶层存在声明之外的项时拒绝开库并报 `TARGET_NOT_EMPTY`，最近错误的 `details` 给出 `path` 和按名称排序、最多 100 个 `entries`；拒绝发生在接管之前，现场内容保留。已有库数据库缺失时保留素材与配置；开库失败通知的诊断对话在等待用户处理且后端确认可恢复时提供选择原数据库入口，后端以 SQLite 一致性快照复制并核对身份，原文件保留。缺失设置仅在身份及工作区证据充分时自动补建，无法找回的设置使用默认值；首次创建和恢复通知保留至用户确认。其他工作区离线时保留登记并报告状态。MCP 查询开库状态，并在未就绪时按生命周期阶段返回下一步提示。参见[存储生命周期](../../astrophoto/storage/lifecycle.py)。
+安装扩展后启动 ComfyUI，扩展在 V3 `on_load` 注册路由。用户打开 AstroPhoto 面板时，前端先查询状态，再按需发起 `POST /astrophoto/v1/storage/open`。开库请求立即返回，后台创建或打开数据目录；面板按生命周期状态低频查询轻量 `/storage/lifecycle`（初始化中较快，就绪和等待用户处理时较慢），页面隐藏时暂停，重新显示或用户操作时立即刷新；失败后后台每 30 秒尝试。开库失败只发送一次宿主通知，自动重试同一问题不重复；错误码不变但原因或可执行的恢复动作变化时更新该通知内容，不另增通知；错误原因、诊断编号与符合条件的恢复入口从该通知的对话框打开，关闭通知后侧栏不提供重新打开该详情的入口。初始化中断时先核对既有文件，不覆盖无法确认归属的数据。数据根顶层存在声明之外的项时拒绝开库并报 `TARGET_NOT_EMPTY`，最近错误的 `details` 给出 `path` 和按名称排序、最多 100 个 `entries`；拒绝发生在接管之前，现场内容保留。已有库数据库缺失时保留素材与配置；开库失败通知的诊断对话在等待用户处理且后端确认可恢复时提供选择原数据库入口，后端以 SQLite 一致性快照复制并核对身份，原文件保留。缺失设置仅在身份及工作区证据充分时自动补建，无法找回的设置使用默认值；首次创建和恢复通知保留至用户确认。其他工作区离线时保留登记并报告状态。MCP 查询开库状态，并在未就绪时按生命周期阶段返回下一步提示。参见[存储生命周期](../../src/astrophoto/storage/lifecycle.py)。
 
 ### 生命周期状态
 
@@ -91,7 +91,7 @@ AstroPhoto 侧栏底部显示导入任务，可展开或收起，完成的记录
 
 任务完整详情用于恢复、回查、重试和清理；摘要用于长期识别任务，两者不是同一生命周期。成功任务的逐文件详情保留 30 天，失败或部分成功任务保留 90 天；到期后只清理逐文件详情，保留任务行及摘要，摘要不自动删除。面板中的「清除」只影响当前浏览器会话的显示，不删除持久摘要。
 
-可自动精简的条件是：任务已进入终态、不是 `committed`/`paused`，没有待重试项、目标清理、绑定/项目错误或未确认结果，并已超过对应期限。`committed` 的清理、暂停的直传、可重试的失败/部分任务、`RECOVERY_REQUIRED`、`EXPORT_COMMIT_UNCERTAIN` 和 `SIRIL_RESULT_UNCONFIRMED` 永不自动精简。清理只移除 `plan`/`request`/`receipt` 中的逐文件路径、错误条目和逐帧明细，以及直传的 `direct_import_entry` 行；不改动受管文件、素材、项目或校准关系。终态时间写在 `receipt.finished_ns`/直传 `data.finished_ns`，缺失的旧记录保守跳过。清理在开库就绪后后台执行，失败只记录诊断，不阻止开库。 [历史清理](../../astrophoto/storage/history.py) · [任务操作契约](../api/http/contracts.md#状态与存储)
+可自动精简的条件是：任务已进入终态、不是 `committed`/`paused`，没有待重试项、目标清理、绑定/项目错误或未确认结果，并已超过对应期限。`committed` 的清理、暂停的直传、可重试的失败/部分任务、`RECOVERY_REQUIRED`、`EXPORT_COMMIT_UNCERTAIN` 和 `SIRIL_RESULT_UNCONFIRMED` 永不自动精简。清理只移除 `plan`/`request`/`receipt` 中的逐文件路径、错误条目和逐帧明细，以及直传的 `direct_import_entry` 行；不改动受管文件、素材、项目或校准关系。终态时间写在 `receipt.finished_ns`/直传 `data.finished_ns`，缺失的旧记录保守跳过。清理在开库就绪后后台执行，失败只记录诊断，不阻止开库。 [历史清理](../../src/astrophoto/storage/history.py) · [任务操作契约](../api/http/contracts.md#状态与存储)
 
 新增存储位置时，可输入绝对路径或使用文件夹选择弹窗。弹窗通过受信本机的 `GET /astrophoto/v1/storage/directories` 浏览 ComfyUI 宿主本地目录，支持磁盘入口及面包屑；进入目录后可新建空文件夹并选择它。选择后将路径填入表单；登记时仍执行工作区路径和身份校验。弹窗显示的是运行 ComfyUI 的计算机上的目录。
 浏览时过滤不安全的路径条目；其他存储错误向调用方传播，不作为成功的目录清单返回。
@@ -112,7 +112,7 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 
 ### 数据根内协调
 
-开库默认使用用户目录 `~/.astrophoto/`；设置 `ASTROPHOTO_DATA_HOME` 可改用其他根，供同机并行宿主各自持有独立数据根。根登记 `config/roots.json` 核对实例和路径，`config/root-catalog.lock`、`config/<实例 ID>.lock` 和 `runtime/locks/host.lock` 协调独占开库。归属证据不一致时报告错误并保留现场。MCP 通过宿主公开 HTTP 获取路径。 [根目录协调实现](../../astrophoto/storage/data_root.py)
+开库默认使用用户目录 `~/.src/astrophoto/`；设置 `ASTROPHOTO_DATA_HOME` 可改用其他根，供同机并行宿主各自持有独立数据根。根登记 `config/roots.json` 核对实例和路径，`config/root-catalog.lock`、`config/<实例 ID>.lock` 和 `runtime/locks/host.lock` 协调独占开库。归属证据不一致时报告错误并保留现场。MCP 通过宿主公开 HTTP 获取路径。 [根目录协调实现](../../src/astrophoto/storage/data_root.py)
 
 | 登记文件 | 位置 | 记录 | 写入时机 |
 | --- | --- | --- | --- |
@@ -142,9 +142,9 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 | `runtime/` | 首建 `locks/` 供宿主和存储操作协调，`logs/` 保存宿主、MCP 与 Siril 日志。存储初始化时由 Cache 所有者登记 `runtime/cache/` 的归属；节点结果位于 `runtime/cache/<工作流身份>/<完整节点执行身份>/`，显式结果令牌位于 `runtime/cache/explicit/<令牌>/`。预览与处理子目录按需建立。宿主提供的会话 Cache 使用其 temp 目录。 |
 | `extensions/` | 首次启用软件扩展时按需创建，重新开库时保留。目录内由各扩展管理自己的日志、设置和资源。 |
 
-固定目录由 `astrophoto/storage/layout.py` 的 `DirectorySpec`/`ComponentSpec` 声明：每个目录有唯一所有者、相对路径、创建时机（开库、组件启用或存储重建）和生命周期类别。导入或组合声明不产生 I/O；开库按声明创建开库阶段目录并校验路径冲突，动态的工作流、节点和工作区路径仍由各自所有者解析。一个阶段的目录准备完成后，再复查该阶段的必需目录；先前检查过或本次创建的目录在此期间消失时报 `STORAGE_INITIALIZATION_FAILED` 并附 `path`，保留已创建内容，由现有生命周期自动重试。允许缺失的目录（如离线工作区的 `storage/`）不参与该复查，也不会被重新创建。
+固定目录由 `src/astrophoto/storage/layout.py` 的 `DirectorySpec`/`ComponentSpec` 声明：每个目录有唯一所有者、相对路径、创建时机（开库、组件启用或存储重建）和生命周期类别。导入或组合声明不产生 I/O；开库按声明创建开库阶段目录并校验路径冲突，动态的工作流、节点和工作区路径仍由各自所有者解析。一个阶段的目录准备完成后，再复查该阶段的必需目录；先前检查过或本次创建的目录在此期间消失时报 `STORAGE_INITIALIZATION_FAILED` 并附 `path`，保留已创建内容，由现有生命周期自动重试。允许缺失的目录（如离线工作区的 `storage/`）不参与该复查，也不会被重新创建。
 
-`init` 核对活动实例的配置、绑定的数据库、有效锁目录和所有启用工作区，包括当前默认工作区。按数据库登记路径核对目录标记和已登记文件，已有位置记录或本会话读到的身份与当前目录冲突时返回错误。缺少单独的位置记录时仍可凭有效的登记和标记核对。开库在发布就绪前用同一核对确认默认工作区的位置记录；记录与数据库登记目录冲突时进入等待用户处理的恢复状态，保留位置记录、目录标记、素材文件和登记路径，不发布就绪服务。`init` 仅在归属明确、无缺失登记文件并且相关工作区没有在途操作依赖时补齐空的必需子目录，再复核实际布局。外置盘离线时保留登记，恢复原卷后可重试。 [位置检查](../../astrophoto/storage/locations.py) · [在线核对](../../astrophoto/storage/runtime.py)
+`init` 核对活动实例的配置、绑定的数据库、有效锁目录和所有启用工作区，包括当前默认工作区。按数据库登记路径核对目录标记和已登记文件，已有位置记录或本会话读到的身份与当前目录冲突时返回错误。缺少单独的位置记录时仍可凭有效的登记和标记核对。开库在发布就绪前用同一核对确认默认工作区的位置记录；记录与数据库登记目录冲突时进入等待用户处理的恢复状态，保留位置记录、目录标记、素材文件和登记路径，不发布就绪服务。`init` 仅在归属明确、无缺失登记文件并且相关工作区没有在途操作依赖时补齐空的必需子目录，再复核实际布局。外置盘离线时保留登记，恢复原卷后可重试。 [位置检查](../../src/astrophoto/storage/locations.py) · [在线核对](../../src/astrophoto/storage/runtime.py)
 
 缓存限额出厂默认值为 200 GiB。用户在「设置 → 配置」调整缓存限额，输入有效数值后按 Enter 或移出输入框即保存；保存失败时显示错误。整库数据固定在当前用户目录下，旧数据根搬迁登记指向其他目录时开库报告 `RECOVERY_REQUIRED`，保留源和目标文件。外部素材位置仍可在同一设置页登记和管理。
 
@@ -175,7 +175,7 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 
 | 范围 | 入口 |
 | --- | --- |
-| 业务模块 | `astrophoto/storage/{lifecycle,data_root,locations,runtime,operations,history,capacity}.py` |
+| 业务模块 | `src/astrophoto/storage/{lifecycle,data_root,locations,runtime,operations,history,capacity}.py` |
 | 测试 | `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py`、`tests/integration/test_storage_init.py`、`tests/integration/test_direct_import.py` |
-| 前端 | `frontend/src/features/storage/`、`frontend/src/features/tasks/` |
+| 前端 | `src/frontend/src/features/storage/`、`src/frontend/src/features/tasks/` |
 | 相关 Skill | [http-develop](../../.agents/skills/http-develop/SKILL.md) |

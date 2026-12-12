@@ -29,7 +29,7 @@
 
 「设置 → 配置 → 预览设置」可以保存默认预览尺寸。原图、1/2、1/4、1/8 和 1/16 分别按该比例缩放宽和高。节点采用默认值，直到用户为该节点选择单独的倍率。
 
-`astrophoto/workflow/node_definition.py` 提供 `NodeDefinition`、`Input`、`Output` 和 `Preview`。扩展在节点中声明端口、处理函数和画布控件，宿主装配 V3 节点，`frontend/src/node_components/` 按声明挂载。Core 的文件预览声明描述来源、关联端口与缓存。声明 `preview=Preview.output("image")` 后，节点可作为执行终点。ComfyUI 保存该 `IMAGE` 输出的临时预览，原输出仍可传给下游。
+`src/astrophoto/workflow/node_definition.py` 提供 `NodeDefinition`、`Input`、`Output` 和 `Preview`。扩展在节点中声明端口、处理函数和画布控件，宿主装配 V3 节点，`src/frontend/src/node_components/` 按声明挂载。Core 的文件预览声明描述来源、关联端口与缓存。声明 `preview=Preview.output("image")` 后，节点可作为执行终点。ComfyUI 保存该 `IMAGE` 输出的临时预览，原输出仍可传给下游。
 
 - `Preview.files(...)` 为 Core 声明文件来源、关联端口、源缓存与详情窗口。缓存按被查看的文件分条：`preview/input/<端口>/<摘要>/image.fit`，单端口保留最近 8 张；导入文件、导入文件夹与提取文件的预览都走这条缓存。
 - 汇集文件与提取文件不再自带"开始复制"按钮：两个节点注册为 ComfyUI 输出节点，运行使用宿主自身的执行入口；缺少可用上游路径时由节点执行报错。
@@ -50,7 +50,7 @@
 - `previews/` 保存界面预览。`working-*` 存放本次处理的临时内容，准备完毕后发布整套结果。调用方负责串行发布并阻止过期任务提交。
 - 汇集文件与提取文件成功后替换该节点的当前结果。AutoStretch 在 `versions/` 下为队列保留已交付的结果版本。节点移除时撤销结果作用域，进行中的任务不能再发布；正常关闭及启动时清理节点缓存。输入来源节点只解析原文件。缓存路径在当前运行会话内有效。
 
-机器可读节点输入与输出以 [Core 注册表](../../extension/core/nodes/registry.py) 和 [Siril 注册表](../../extension/siril/registry.py) 所加载的 V3 Schema 为准。测试见 `tests/nodes/`、`tests/integration/` 和 `frontend/tests/host/`。测试替身不能代替真实宿主执行验证。
+机器可读节点输入与输出以 [Core 注册表](../../src/astrophoto_plugin/nodes/registry.py) 和 [Siril 注册表](../../src/astrophoto_software/siril/registry.py) 所加载的 V3 Schema 为准。测试见 `tests/nodes/`、`tests/integration/` 和 `frontend/tests/host/`。测试替身不能代替真实宿主执行验证。
 
 ## 画布与工作流操作
 
@@ -75,7 +75,7 @@ MCP 和前端经宿主公开能力操作工作流文件、在线画布和队列�
 
 | 范围 | 入口 |
 | --- | --- |
-| 业务模块 | `astrophoto/workflow/`、`astrophoto/host/{canvas_bridge,canvas_run,workflow_files}.py` |
+| 业务模块 | `src/astrophoto/workflow/`、`src/astrophoto/host/{canvas_bridge,canvas_run,workflow_files}.py` |
 | 测试 | `tests/integration/test_canvas_api.py`、`frontend/tests/host/canvas.test.ts`、`frontend/tests/host/workflowActions.test.ts`、`mcp/tests/domains/workflow/` |
-| 前端 | `frontend/src/host/`、`frontend/src/features/nodes/` |
+| 前端 | `src/frontend/src/host/`、`src/frontend/src/features/nodes/` |
 | 相关 Skill | [mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |

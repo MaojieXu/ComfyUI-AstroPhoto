@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from extension.siril.nodes import gaussian_blur as gaussian
+from astrophoto_software.siril.nodes import gaussian_blur as gaussian
 
 
 def test_sigma_domain():

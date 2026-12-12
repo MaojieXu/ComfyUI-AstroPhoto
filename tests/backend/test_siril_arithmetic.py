@@ -8,9 +8,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import processing
-from extension.siril.nodes import arithmetic
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import processing
+from astrophoto_software.siril.nodes import arithmetic
+from astrophoto_software.siril._dependencies import errors
 
 
 def setup_runtime(tmp_path):

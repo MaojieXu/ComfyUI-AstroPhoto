@@ -8,7 +8,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import pixel_limits, pixel_thresholds, region_fill, replace_nonpositive
+from astrophoto_software.siril.nodes import pixel_limits, pixel_thresholds, region_fill, replace_nonpositive
 
 
 @pytest.mark.parametrize("module,invoke", [

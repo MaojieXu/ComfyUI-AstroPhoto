@@ -426,7 +426,7 @@ def test_initialize_closes_bundle_and_workers_if_recovery_fails(tmp_path, monkey
     from astrophoto.database.manager import DatabaseManager
     from astrophoto.database.models import StorageOperation
     from astrophoto.storage.operations import Operations
-    from extension.siril.bundle import SirilBundle
+    from astrophoto_software.siril.bundle import SirilBundle
 
     root = tmp_path / "data"
     original = AstroPhotoRuntime.initialize(root, {})

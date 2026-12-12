@@ -7,9 +7,11 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from extension.siril.registry import NODE_DEFINITIONS
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from astrophoto_software.siril.registry import NODE_DEFINITIONS
 BACKEND = {
     "grey_flat": "grey_flat",
     "fix_xtrans": "special_calibration",

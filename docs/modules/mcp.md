@@ -10,7 +10,7 @@ Extension `on_load` 在宿主进程内启动 HTTP 监听，默认地址为 `http
 
 启动失败只记录状态，不阻止其他 Extension 功能加载；错误码区分 `HOST_NOT_LOCAL`（宿主不是受支持的本机直连配置）、`DEPENDENCY_MISSING`、`CODE_MISSING`、`PORT_IN_USE`、`START_FAILED` 和 `SERVER_STOPPED`。`GET /astrophoto/v1/mcp` 报告状态，`POST /astrophoto/v1/mcp/retry` 重试。侧栏“连接 AI”提供客户端配置复制和已登记名称；故障通过宿主通知提供详情与重试。真实宿主界面仍待用户验收，客户端配置兼容性仍待实测。
 
-监听只接受直接本机请求：对端地址与 `Host` 主机名必须是回环地址，`Host` 带用户信息或路径即拒绝；跨源 `Origin`、`Forwarded`、`X-Forwarded-*` 以及非 `same-origin` 的 `Sec-Fetch-Site` 被拒绝（同源 `Origin` 接受）。实现见 [security.py](../../astrophoto/api/security.py)。
+监听只接受直接本机请求：对端地址与 `Host` 主机名必须是回环地址，`Host` 带用户信息或路径即拒绝；跨源 `Origin`、`Forwarded`、`X-Forwarded-*` 以及非 `same-origin` 的 `Sec-Fetch-Site` 被拒绝（同源 `Origin` 接受）。实现见 [security.py](../../src/astrophoto/api/security.py)。
 
 Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或卸载后重启宿主生效。MCP 服务状态与素材库就绪状态分别展示，不互相代替。
 
@@ -40,7 +40,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 构件清单、从解压构件导入及部分回环 HTTP 会话行为已通过自动化测试；它们不能替代真实 ComfyUI 宿主、Manager 安装或用户预览。Codex、Pi、DeepSeek Harness、OpenCode 和腾讯 WorkBuddy 的各自 HTTP 配置、连接、断开和角色兼容尚需逐项实测。
 
-服务端实现以 `astrophoto/host/mcp_runtime.py`、`mcp/src/astrophoto_mcp/server.py` 和 `runtime/connections.py` 为准。
+服务端实现以 `src/astrophoto/host/mcp_runtime.py`、`mcp/src/astrophoto_mcp/server.py` 和 `runtime/connections.py` 为准。
 
 ## 产品 Skills
 
@@ -62,6 +62,6 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 | 范围 | 入口 |
 | --- | --- |
 | 业务模块 | `mcp/src/astrophoto_mcp/{server.py,protocol/,api/,operations/,tools/,runtime/}` |
-| 运行时装配 | `astrophoto/host/mcp_runtime.py`、`astrophoto/api/security.py` |
+| 运行时装配 | `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/api/security.py` |
 | 测试 | `mcp/tests/`、`tests/packaging/test_mcp_boundary.py`、`tests/packaging/test_contents.py` |
 | 相关 Skill | [mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |

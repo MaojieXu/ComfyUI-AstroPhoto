@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from extension.siril.nodes import spcc
+from astrophoto_software.siril.nodes import spcc
 
 
 def references():

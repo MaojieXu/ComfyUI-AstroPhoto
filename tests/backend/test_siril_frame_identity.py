@@ -9,9 +9,9 @@ from astropy.io import fits
 
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import background, bad_pixels, merge_cfa, split_cfa
-from extension.siril.frame_identity import MANIFEST, group_planes, read_manifest, write_manifest
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import background, bad_pixels, merge_cfa, split_cfa
+from astrophoto_software.siril.frame_identity import MANIFEST, group_planes, read_manifest, write_manifest
 
 
 def test_four_branches_match_identity_and_detect_missing_members(tmp_path):
@@ -257,7 +257,7 @@ def test_safe_consumers_opt_in_only_for_identified_mono_planes(tmp_path, monkeyp
 
 
 def test_staged_plane_must_still_match_its_verified_digest(tmp_path):
-    from extension.siril.frame_identity import Plane, copy_verified, digest
+    from astrophoto_software.siril.frame_identity import Plane, copy_verified, digest
 
     source = tmp_path / "plane.fit"
     source.write_bytes(b"first frame bytes")

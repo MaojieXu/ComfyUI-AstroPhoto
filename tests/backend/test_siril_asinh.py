@@ -8,9 +8,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import processing
-from extension.siril.nodes import asinh
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import processing
+from astrophoto_software.siril.nodes import asinh
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_asinh_command_and_invalid_values():

@@ -13,7 +13,7 @@ from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.system.startup_log import StartupLog
-from extension.siril.bundle import SirilBundle
+from astrophoto_software.siril.bundle import SirilBundle
 
 BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}

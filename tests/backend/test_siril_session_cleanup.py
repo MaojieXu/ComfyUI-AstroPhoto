@@ -1,4 +1,4 @@
-from extension.siril import session
+from astrophoto_software.siril import session
 
 
 def test_staged_input_removal_retries_windows_sharing_conflict(tmp_path, monkeypatch):

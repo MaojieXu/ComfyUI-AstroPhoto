@@ -7,9 +7,9 @@ import numpy as np
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, stretch_common
-from extension.siril.nodes import modasinh
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch, stretch_common
+from astrophoto_software.siril.nodes import modasinh
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_command_variants_and_invalid_combinations():

@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import synthstar
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import synthstar
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_synthstar_requires_positive_detection_and_starmask_metadata(tmp_path, monkeypatch):

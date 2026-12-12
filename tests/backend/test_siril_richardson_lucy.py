@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import richardson_lucy as rl
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import richardson_lucy as rl
 
 
 def test_command_modes_and_inactive_values():
@@ -77,7 +77,7 @@ def test_nonfinite_output_is_rejected(tmp_path):
 
 def test_real_siril_explicit_psf_sizes_match_same_session_reference(tmp_path, monkeypatch):
     from pathlib import Path
-    from extension.siril.processing import run_script
+    from astrophoto_software.siril.processing import run_script
 
     cli = Path("C:/Program Files/Siril/bin/siril-cli.exe")
     if not cli.is_file():
@@ -121,8 +121,8 @@ def test_real_siril_explicit_psf_sizes_match_same_session_reference(tmp_path, mo
 
 def test_real_siril_managed_timeout_releases_work_directory(tmp_path):
     from pathlib import Path
-    from extension.siril.processing import run_script
-    from extension.siril.cli import SirilTemporaryDirectory
+    from astrophoto_software.siril.processing import run_script
+    from astrophoto_software.siril.cli import SirilTemporaryDirectory
 
     cli = Path("C:/Program Files/Siril/bin/siril-cli.exe")
     if not cli.is_file():
@@ -142,8 +142,8 @@ def test_real_siril_managed_timeout_releases_work_directory(tmp_path):
 def test_real_siril_managed_cancellation_releases_work_directory(tmp_path):
     import time
     from pathlib import Path
-    from extension.siril.processing import run_script
-    from extension.siril.cli import SirilTemporaryDirectory
+    from astrophoto_software.siril.processing import run_script
+    from astrophoto_software.siril.cli import SirilTemporaryDirectory
 
     cli = Path("C:/Program Files/Siril/bin/siril-cli.exe")
     if not cli.is_file():

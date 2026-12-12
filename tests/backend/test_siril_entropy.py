@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import entropy
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import entropy
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_entropy_parsing_accepts_zero_and_rejects_ambiguous_logs():

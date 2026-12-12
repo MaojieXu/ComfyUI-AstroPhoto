@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import midtones
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import midtones
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_mtf_command_and_boundaries():

@@ -7,9 +7,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import wiener
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import wiener
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_wiener_command_and_psf_required_for_batch():

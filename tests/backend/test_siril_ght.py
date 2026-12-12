@@ -8,9 +8,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import processing, stretch_common
-from extension.siril.nodes import ght
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import processing, stretch_common
+from astrophoto_software.siril.nodes import ght
+from astrophoto_software.siril._dependencies import errors
 
 VALUES = dict(direction="forward", strength=1., shape=0., shadows=.1, pivot=.3, highlights=.8,
               color="independent", channels="all", clip="rgbblend")

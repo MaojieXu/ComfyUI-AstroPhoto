@@ -52,8 +52,8 @@ description: 设计、实现或验收 AstroPhoto 的用户可见前端；样式�
 - 样式限定在项目作用域内，沿用宿主语义 token；不注入设计系统全局样式，不覆盖宿主全局 token。
 - 优先使用组件属性（`variant`、`size`）表达尺寸与角色；需要覆写时写 `ap-*` 作用域类并取基线页数值。
 - 传给组件的尺寸工具类只有在宿主构建 CSS 中存在同名类时才生效，新增前先核对。
-- 节点控件参考 [fileWidgets.tsx](../../../frontend/src/node_components/fileWidgets.tsx)、[mountWidget.ts](../../../frontend/src/host/mountWidget.ts) 和 [domWidgetMounts.ts](../../../frontend/src/host/domWidgetMounts.ts)；挂载时同时处理卸载、监听器、请求和资源释放。
-- 单选参考 [ComfySingleSelect.tsx](../../../frontend/src/shared/ComfySingleSelect.tsx)；通知参考 [notify.ts](../../../frontend/src/host/notify.ts)。只在相关场景复用，先核对参数和限制。
+- 节点控件参考 [fileWidgets.tsx](../../../src/frontend/src/node_components/fileWidgets.tsx)、[mountWidget.ts](../../../src/frontend/src/host/mountWidget.ts) 和 [domWidgetMounts.ts](../../../src/frontend/src/host/domWidgetMounts.ts)；挂载时同时处理卸载、监听器、请求和资源释放。
+- 单选参考 [ComfySingleSelect.tsx](../../../src/frontend/src/shared/ComfySingleSelect.tsx)；通知参考 [notify.ts](../../../src/frontend/src/host/notify.ts)。只在相关场景复用，先核对参数和限制。
 
 ## 交付必答四问
 
@@ -68,14 +68,14 @@ description: 设计、实现或验收 AstroPhoto 的用户可见前端；样式�
 
 ## 构建、文案与验证
 
-前端开发先检查当前工作树是否已有监听构建：有则复用，否则启动 `pnpm -C frontend watch`，确认构建成功；监听产物已更新时不重复 `build`。启动、重启与端口约定见[开发与验证](../../../docs/development.md)。
+前端开发先检查当前工作树是否已有监听构建：有则复用，否则启动 `pnpm -C src/frontend watch`，确认构建成功；监听产物已更新时不重复 `build`。启动、重启与端口约定见[开发与验证](../../../docs/development.md)。
 
 构建期校验界面文案：缺中文、占位符不一致、中文直接复制英文、或源码里的字面 `t()` 键未定义时，`watch` 与 `build` 直接失败并列出条目。只改文案无需另跑测试；节点与分类文案走 `scripts/siril_locales.py` 与 pytest，前端运行时从宿主 `/api/i18n` 读取，不内嵌副本。规则见[前端模块](../../../docs/modules/frontend.md#长内容与多语言)。
 
 ```powershell
-pnpm -C frontend typecheck
-pnpm -C frontend exec vitest run tests/components/SourceSync.test.ts
-pnpm -C frontend check:design
+pnpm -C src/frontend typecheck
+pnpm -C src/frontend exec vitest run tests/components/SourceSync.test.ts
+pnpm -C src/frontend check:design
 ```
 
 `check:design` 扫描项目作用域 CSS（含 `.vue` 内 scoped 样式）的档位外字号、圆角、间距、`rem`/`em` 尺寸、硬编码色值、`ap-native-*` 豁免类与全局元素选择器。不进构建，改样式后手动跑一次；基线在 `frontend/scripts/design-tokens-baseline.json`，低于基线时下调数字，新增超标即失败。

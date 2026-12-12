@@ -14,8 +14,8 @@ from PIL import Image
 
 from astrophoto.app import AstroPhotoRuntime
 from astrophoto.workflow.canvas.routes import canvas_routes
-from extension.siril import previews
-from extension.siril.bundle import SirilBundle
+from astrophoto_software.siril import previews
+from astrophoto_software.siril.bundle import SirilBundle
 
 
 def test_workflow_concurrent_create_publishes_only_one_complete_file(tmp_path):

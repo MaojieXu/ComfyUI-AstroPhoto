@@ -10,9 +10,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import light_curve
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import light_curve
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_photometry_options_are_conditional():

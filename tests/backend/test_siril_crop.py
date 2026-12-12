@@ -9,8 +9,8 @@ from astropy.io import fits
 
 from astrophoto.core.errors import StorageError
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import processing
-from extension.siril.nodes import cropping
+from astrophoto_software.siril import processing
+from astrophoto_software.siril.nodes import cropping
 
 
 def write_frame(path, width, height):
@@ -65,7 +65,7 @@ def test_crop_preview_returns_original_size_and_selected_frame(tmp_path, monkeyp
 
     from PIL import Image
 
-    from extension.siril import preview_routes
+    from astrophoto_software.siril import preview_routes
 
     write_frame(tmp_path / "first.fit", 100, 80)
     write_frame(tmp_path / "second.fit", 120, 90)

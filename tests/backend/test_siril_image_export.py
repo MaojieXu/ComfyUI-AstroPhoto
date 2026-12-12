@@ -9,8 +9,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import image_export
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import image_export
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_export_command_format_options_and_inactive_values():

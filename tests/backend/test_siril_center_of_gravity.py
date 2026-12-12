@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import center_of_gravity as center
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import center_of_gravity as center
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_parse_center_requires_one_finite_in_bounds_result():

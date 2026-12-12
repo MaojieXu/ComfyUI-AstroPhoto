@@ -6,8 +6,8 @@ import time
 import psutil
 import pytest
 
-from extension.siril import process_tree
-from extension.siril.process_tree import run_process_tree
+from astrophoto_software.siril import process_tree
+from astrophoto_software.siril.process_tree import run_process_tree
 
 
 def test_process_tree_normal_and_start_failure(tmp_path):
@@ -70,7 +70,7 @@ def test_kill_on_close_reaps_child_tree_when_owner_exits(tmp_path):
     script.write_text(
         "import os, sys\nfrom pathlib import Path\n"
         f"sys.path.insert(0, {project!r})\n"
-        "from extension.siril.process_tree import run_process_tree\n"
+        "from astrophoto_software.siril.process_tree import run_process_tree\n"
         "with Path('job.log').open('wb') as log:\n"
         f"    run_process_tree([sys.executable, '-c', {target!r}], cwd=Path.cwd(), env=os.environ.copy(),\n"
         "                     log=log, checkpoint=lambda: None, kill_on_close=True)\n",

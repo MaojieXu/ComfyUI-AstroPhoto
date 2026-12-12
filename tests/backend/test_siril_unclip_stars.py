@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import unclip_stars
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import unclip_stars
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_detection_accepts_zero_saturated_and_rejects_incomplete_rgb():

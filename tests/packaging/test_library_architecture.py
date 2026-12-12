@@ -7,11 +7,8 @@ import inspect
 from pathlib import Path
 from types import SimpleNamespace
 
-from astrophoto.api.routes import route_specs
-
-
 ROOT = Path(__file__).resolve().parents[2]
-DOMAINS = (ROOT / "astrophoto/assets", ROOT / "astrophoto/equipment")
+DOMAINS = (ROOT / "src/astrophoto/assets", ROOT / "src/astrophoto/equipment")
 
 
 def domain_files(pattern="*.py"):
@@ -37,6 +34,8 @@ def imported_names(path, node):
 
 
 def test_registered_library_handlers_have_no_database_dependency():
+    from astrophoto.api.routes import route_specs
+
     routes = route_specs(SimpleNamespace(processing_bundle=None))
     paths = set()
     for spec in routes:

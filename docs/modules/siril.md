@@ -4,7 +4,7 @@
 
 ## 软件与进程集成边界
 
-`extension/siril/command_table.py` 提供 Siril 1.4.5 命令表及目标版本。`software.py` 管理 CLI 的发现、配置和验证状态，`cli.py` 负责验证可执行文件身份和运行受控进程；`commands.py`、`session.py`、`processing.py` 管理受控会话及正式处理，`previews.py` 管理候选作业；Bundle 挂接 `nodes/` 中的 V3 节点、HTTP 路由及界面。实际可执行能力取决于本机二进制及构建。
+`src/astrophoto_software/siril/command_table.py` 提供 Siril 1.4.5 命令表及目标版本。`software.py` 管理 CLI 的发现、配置和验证状态，`cli.py` 负责验证可执行文件身份和运行受控进程；`commands.py`、`session.py`、`processing.py` 管理受控会话及正式处理，`previews.py` 管理候选作业；Bundle 挂接 `nodes/` 中的 V3 节点、HTTP 路由及界面。实际可执行能力取决于本机二进制及构建。
 
 后端只调用已验证的可执行路径和已定义的操作，验证参数并使用隔离工作副本；不接受 Agent 提供的任意 shell 命令。候选使用 Cache 租约，正式处理在 Workspace 验证和发布，原始文件不以写模式打开。
 
@@ -20,7 +20,7 @@ Siril 版本或文件身份变化后，服务按新配置准备工作进程；�
 
 调用取消、超时或检查失败时，适配器尝试终止并回收子进程；清理失败保留原错误并记录诊断，没有原错误时清理失败继续传播。进程终止失败不等于进程已退出；跨平台强杀后的进程树清理不能从模拟测试推断。已发布结果的恢复标记清理失败时保留结果及待清理状态，不为清理而重做处理。
 
-版本判定在 `astrophoto/host/compatibility.py`：宿主与前端的兼容窗口按半开区间 `[下界, 上界)` 比较，`range` 只报告下界；Siril 组件要求探测版本恰为 `1.4.5`，其他版本由 `software.py` 报 `SIRIL_VERSION_MISMATCH`。声明范围与状态语义见[诊断模块](diagnostics.md#版本与支持范围)。
+版本判定在 `src/astrophoto/host/compatibility.py`：宿主与前端的兼容窗口按半开区间 `[下界, 上界)` 比较，`range` 只报告下界；Siril 组件要求探测版本恰为 `1.4.5`，其他版本由 `software.py` 报 `SIRIL_VERSION_MISMATCH`。声明范围与状态语义见[诊断模块](diagnostics.md#版本与支持范围)。
 
 官方参考：[Siril 1.4.5 发布与源码](https://siril.org/download/2026-10-28-siril-1-4-5/)。软件由用户独立安装，验证按[开发指南](../development.md#测试分层与验证责任)区分替身和真实 CLI。
 
@@ -30,7 +30,7 @@ Siril 命令参考官方 1.4.5 发布包；已公开节点及端口见[节点清
 
 在「AstroPhoto → 节点 → Siril」和 ComfyUI 原生节点库按双语分类浏览。搜索支持业务名称与相关命令名。更新 Python 节点后应重启 ComfyUI，再刷新浏览器。
 
-公开节点由 [Siril 注册表](../../extension/siril/registry.py) 声明。宿主装配、HTTP 节点目录和翻译生成共用该登记。节点的输入、参数及结果由各业务模块定义。
+公开节点由 [Siril 注册表](../../src/astrophoto_software/siril/registry.py) 声明。宿主装配、HTTP 节点目录和翻译生成共用该登记。节点的输入、参数及结果由各业务模块定义。
 
 | 处理阶段 | 功能分组与节点数 |
 | --- | --- |
@@ -66,7 +66,7 @@ Siril 图像结果可请求只读自动拉伸预览：预览使用独立临时�
 
 AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节点；停用或未就绪时同时从目录、搜索和收藏视图隐藏，已保存的收藏不删除。进入节点页或刷新时重新读取状态；读取失败时提示并保留上次确认的可见性，尚无确认状态时隐藏相关节点。
 
-1. 在 AstroPhoto → 设置 → 软件管理 → Siril 验证并保存 CLI。可自动检测后选择候选，也可指定宿主上的程序。验证通过后返回软件管理，打开「启用」开关。首次启用初始化 `~/.astrophoto/extensions/siril/` 下的 `logs/`、`settings/` 和 `resources/`。关闭后保留已保存的工作流节点及扩展目录。清除配置会同时关闭 Siril，正在处理时提示稍后重试。
+1. 在 AstroPhoto → 设置 → 软件管理 → Siril 验证并保存 CLI。可自动检测后选择候选，也可指定宿主上的程序。验证通过后返回软件管理，打开「启用」开关。首次启用初始化 `~/.src/astrophoto/extensions/siril/` 下的 `logs/`、`settings/` 和 `resources/`。关闭后保留已保存的工作流节点及扩展目录。清除配置会同时关闭 Siril，正在处理时提示稍后重试。
 2. 在画布加入文件来源，选择已登记的单帧 FITS 或浏览选择本地文件，并把输出文件路径连接到 Siril · AutoStretch 的输入文件路径。自动拉伸、高斯模糊和负片接收 `.fit`、`.fits` 或 `.fts` 图像，输出结果文件路径。默认 Shadows clip 为 −2.8 σ、Target background 为 0.25，RGB 联动开启。
 3. 展开节点预览或打开图像对比窗口后，修改输入或参数会自动刷新预览。连续调整时，短暂停下后提交最后一组有效参数，并在等待期间保留上一张画面。两处都关闭时停止自动刷新，重新打开工作流时节点预览默认收起。节点工具栏提供预览开关、图像对比和参数重置。图像对比窗口支持左右并排、滑动分割、单图切换、同步平移和缩放。可在右侧直接编辑当前画布节点的参数，也可拖动分隔线调整图像区宽度以及分析区和参数区的高度。若 WCS 或方向不足以确认一致，滑动分割禁用。
 
@@ -84,7 +84,7 @@ AstroPhoto 节点目录只在 Siril 已启用且状态就绪时显示 Siril 节�
 
 参考帧策略包括默认、手动和自动：手动策略依据 Siril 转换报告与序列记录定位文件后调用 `setref`；自动策略通过 `register -2pass` 计算配准并用 `seqapplyreg` 导出，两个阶段分别核对数量。普通结果也保留输出序列。输入与转换帧无法可靠映射或结果无法核对时不发布结果。
 
-图像处理节点可复用 `frontend/src/node_components/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
+图像处理节点可复用 `src/frontend/src/node_components/preview/` 下的工具栏和图像对比组件，通过参数区插槽提供对应编辑控件。AutoStretch 将修改写回 ComfyUI 节点 Widget。节点使用宿主 `addDOMWidget` 挂载，工具栏采用 ComfyUI Frontend v1.59.1 `ImagePreview.vue` 的图标按钮和可访问命名方式，图像分割交互沿用现有 `VideoCompareSlider.vue` 适配。
 4. 预览就绪后更新节点当前结果。运行 ComfyUI 队列时，若输入版本、参数和 Siril 未变化，节点复用同一份 FITS；否则生成新结果再交给下游。工作流保存输入、参数和连线。
 
 自动拉伸使用[节点结果目录](workflow.md#节点结果目录)，在节点作用域的 `versions/<版本>` 下发布 FITS 和 PNG。正式队列可以复用全分辨率且符合当前输入与参数的候选结果。交付给队列的版本保留到作用域清理，已被当前队列借用的版本保留到队列结束。下游处理和导出通过 `IMAGE_PATH` 接收结果文件绝对路径，结果入库不再依赖 `ASTROPHOTO_FORMAL_RESULT`，直接接收上游提供的文件或文件夹路径。
@@ -105,12 +105,12 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 
 | 文件 | 职责和实际取舍 |
 |---|---|
-| `extension/siril/software.py`、`cli.py`、`process_tree.py` | 管理发现和软件配置，验证 CLI 文件身份，执行命令并回收进程。 |
-| `extension/siril/processing.py`、`previews.py` | 独立正式 FITS 与候选 PNG 生命周期。 |
-| `extension/siril/bundle.py`、`registry.py`、`node.py`、`nodes/` | 装配 Siril 服务，注册 V3 节点并定义科学路径端口。 |
-| `extension/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
-| `astrophoto/assets/fits.py`、`astrophoto/workflow/preview/`、`extension/core/nodes/`、`astrophoto/host/scientific_node.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
-| `extension/siril/frontend/`、`frontend/src/node_components/` | Bundle 提供软件设置、参数与候选界面。公共前端按节点声明提供共享控件。 |
+| `src/astrophoto_software/siril/software.py`、`cli.py`、`process_tree.py` | 管理发现和软件配置，验证 CLI 文件身份，执行命令并回收进程。 |
+| `src/astrophoto_software/siril/processing.py`、`previews.py` | 独立正式 FITS 与候选 PNG 生命周期。 |
+| `src/astrophoto_software/siril/bundle.py`、`registry.py`、`node.py`、`nodes/` | 装配 Siril 服务，注册 V3 节点并定义科学路径端口。 |
+| `src/astrophoto_software/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
+| `src/astrophoto/assets/fits.py`、`src/astrophoto/workflow/preview/`、`src/astrophoto_plugin/nodes/`、`src/astrophoto/host/scientific_node.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
+| `src/astrophoto_software/siril/frontend/`、`src/frontend/src/node_components/` | Bundle 提供软件设置、参数与候选界面。公共前端按节点声明提供共享控件。 |
 | `tests/backend/test_siril.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` | 后端、真实 HTTP、Vue Widget 交互和 ComfyUI 端到端证据。 |
 
 路径端口复用 ComfyUI Backend 0.46.0 V3 的 `io.Custom` 和 `NodeOutput`。宿主将上游输出值直接交给下游，AstroPhoto 为 `IMAGE_PATH` 定义路径校验。UI 复用 Frontend 1.59.6 的 `registerExtension`、`nodeCreated`、`addDOMWidget`、`onWidgetChanged` 和 `fetchApi`，并沿用宿主主题与本地化。生命周期对齐官方 `uploadAudio.ts` 和 `previewAny.ts`。滑动分割的指针和键盘交互适配官方 `VideoCompareSlider.vue`。Siril 执行沿用 AstroPhoto 的受控目录及官方 CLI。
@@ -169,6 +169,6 @@ Siril 命令会话的结果已发布但恢复标记清理失败时，结果路�
 
 | 范围 | 入口 |
 | --- | --- |
-| 业务模块 | `extension/siril/{software,cli,commands,session,processing,previews}.py`、`extension/siril/nodes/` |
-| 注册与命令表 | `extension/siril/registry.py`、`extension/siril/command_table.py`、`extension/siril/command_presentation.py` |
+| 业务模块 | `src/astrophoto_software/siril/{software,cli,commands,session,processing,previews}.py`、`src/astrophoto_software/siril/nodes/` |
+| 注册与命令表 | `src/astrophoto_software/siril/registry.py`、`src/astrophoto_software/siril/command_table.py`、`src/astrophoto_software/siril/command_presentation.py` |
 | 测试 | `tests/backend/test_siril*.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` |

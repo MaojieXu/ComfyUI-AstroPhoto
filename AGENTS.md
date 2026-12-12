@@ -34,7 +34,7 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩
 ## Python 开发
 
 - Python 支持范围为 3.12，依赖及开发工具以 `pyproject.toml`、`uv.lock` 和现有代码为准；在项目独立 uv 环境中开发和测试，不向 ComfyUI 宿主同步整套开发依赖。
-- 按 `astrophoto/` 的领域与服务职责组织业务逻辑；HTTP、节点及 MCP 入口负责各自的协议适配，不把领域规则散落到适配层。修改前核对 `docs/architecture.md` 和实际调用链。
+- 按 `src/astrophoto/` 的领域与服务职责组织业务逻辑；HTTP、节点及 MCP 入口负责各自的协议适配，不把领域规则散落到适配层。修改前核对 `docs/architecture.md` 和实际调用链。
 - 输入边界遵循现有 Pydantic 模型及接口契约；不要把 Python 类型标注当作运行时校验。异常由有上下文和恢复能力的层处理，其他层传播异常并释放自己持有的资源。
 - 遵循 `pyproject.toml` 的 Ruff 配置和项目现有测试方式。pytest 的覆盖范围按「Feature 测试阶段」执行，分别记录替身、集成和真实宿主验证范围。
 - 异步与任务机制按实际操作生命周期使用；短请求或同步查询不要仅为了统一形式包装为长任务。调用外部软件时使用项目适配器和明确参数，不执行 Agent 提供的任意 shell 命令。
@@ -93,21 +93,21 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩
 
 ```sh
 uv sync --frozen
-pnpm -C frontend install --frozen-lockfile
-pnpm -C frontend build
-pnpm -C frontend watch
+pnpm -C src/frontend install --frozen-lockfile
+pnpm -C src/frontend build
+pnpm -C src/frontend watch
 uv run pytest tests/nodes tests/backend
 uv run pytest mcp/tests
 uv run pytest tests/integration -m "not host"
-pnpm -C frontend typecheck
-pnpm -C frontend lint
-uv run ruff check astrophoto extension nodes mcp/src mcp/tests scripts tests __init__.py
+pnpm -C src/frontend typecheck
+pnpm -C src/frontend lint
+uv run ruff check src mcp/src mcp/tests scripts tests __init__.py
 uv run pytest tests/packaging/test_document_navigation.py
 ```
 
 - MCP 测试与其他扩展测试共用根 pytest 配置和同一个开发环境；更多安装、单项测试、发行和宿主命令见 `docs/development.md`；不能仅凭命令列表断言环境已满足前提。
 - Python 检查使用 Ruff 和 pytest，前端检查使用 lint、typecheck 和组件测试，测试范围按当前阶段执行。前端 `build` 用于生成产物，不代替类型检查或 lint；需要构建产物的验证先确认产物已更新。
-- 前端开发默认使用 `pnpm -C frontend watch`，自动更新 `js/main.js` 和 `js/assets/main.css`。启动前检查是否已有适用于当前工作树的监听进程，已有则复用，没有则启动；确认首次构建和本次变更构建成功，失败时报告错误。监听构建成功后无需重复运行 `build`；页面未自动更新时，构建完成后刷新浏览器。发布或任务要求验证独立构建产物时执行 `pnpm -C frontend build`。
+- 前端开发默认使用 `pnpm -C src/frontend watch`，自动更新 `js/main.js` 和 `js/assets/main.css`。启动前检查是否已有适用于当前工作树的监听进程，已有则复用，没有则启动；确认首次构建和本次变更构建成功，失败时报告错误。监听构建成功后无需重复运行 `build`；页面未自动更新时，构建完成后刷新浏览器。发布或任务要求验证独立构建产物时执行 `pnpm -C src/frontend build`。
 - Ruff、lint 和类型检查保留完整输出，不只查看末尾；提交前修复相关检查中的错误和警告，无法完成时报告原因及未覆盖范围。
 - 修改或新增测试后运行相关测试，迭代至通过；区分源码检查、模拟环境、真实宿主及用户预览，不将未执行或未覆盖标记为通过。
 - Python 开发测试使用独立 uv 工作区；ComfyUI 宿主使用独立环境，只安装宿主及扩展运行依赖，不向宿主同步整个 workspace。

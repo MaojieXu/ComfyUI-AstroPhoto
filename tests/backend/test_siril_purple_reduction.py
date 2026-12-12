@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import purple_reduction
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import purple_reduction
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_purple_command_uses_supported_cli_option_and_rejects_nonfinite():

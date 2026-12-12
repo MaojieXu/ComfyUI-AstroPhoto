@@ -37,11 +37,11 @@ uv run pytest tests/packaging/test_api_inventory.py -q
 
 ## 私有实例前缀
 
-启用 MCP 时，除 `mcp` 分组和 `/canvas/socket` 外的路由（含 `status`）还会在 `/astrophoto-instance/{uuid}/astrophoto/v1/**` 上再注册一份，前缀每次运行随机生成。宿主内嵌的 MCP 经该前缀访问所属宿主，请求须带 `X-AstroPhoto-Agent: 1` 和单值 `X-AstroPhoto-Runtime-ID`，不满足时返回 403。浏览器和外部 Agent 只用 `/astrophoto/v1`；镜像路由随运行时产生，不进入清单和生成页。前缀见 [bootstrap.py](../../astrophoto/host/bootstrap.py)，镜像注册与身份校验见 [routes.py](../../astrophoto/api/routes.py)。
+启用 MCP 时，除 `mcp` 分组和 `/canvas/socket` 外的路由（含 `status`）还会在 `/astrophoto-instance/{uuid}/astrophoto/v1/**` 上再注册一份，前缀每次运行随机生成。宿主内嵌的 MCP 经该前缀访问所属宿主，请求须带 `X-AstroPhoto-Agent: 1` 和单值 `X-AstroPhoto-Runtime-ID`，不满足时返回 403。浏览器和外部 Agent 只用 `/astrophoto/v1`；镜像路由随运行时产生，不进入清单和生成页。前缀见 [bootstrap.py](../../src/astrophoto/host/bootstrap.py)，镜像注册与身份校验见 [routes.py](../../src/astrophoto/api/routes.py)。
 
 ## HTTP 通用约定
 
-扩展路由前缀为 `/astrophoto/v1`。设备、素材与存储各自使用请求授权策略，共同依赖受信本机部署、回环请求及 Host、Origin、转发头检查；部分操作还限定浏览器或本机 Agent 身份。设置 `X-AstroPhoto-Instance-ID` 时，实例身份不一致返回 `TARGET_INSTANCE_MISMATCH`。实现见 [security.py](../../astrophoto/api/security.py)。
+扩展路由前缀为 `/astrophoto/v1`。设备、素材与存储各自使用请求授权策略，共同依赖受信本机部署、回环请求及 Host、Origin、转发头检查；部分操作还限定浏览器或本机 Agent 身份。设置 `X-AstroPhoto-Instance-ID` 时，实例身份不一致返回 `TARGET_INSTANCE_MISMATCH`。实现见 [security.py](../../src/astrophoto/api/security.py)。
 
 通用处理器限量读取 JSON 正文，默认上限 65536 字节；宿主路径导入及预检上限 512 KiB，浏览器直传预检上限 16 MiB，上传流发送原始字节。JSON 结果含 `request_id`，204 返回 `X-Request-ID`。错误响应为 `{"error": {...}, "request_id": ...}`：`error.code` 是稳定错误码，`error.message` 是短英文诊断（取自 `str(exc)`，未提供时等于错误码），`error.details` 只在领域给出结构化细节时出现。
 

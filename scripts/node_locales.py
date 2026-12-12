@@ -2,13 +2,17 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
-from extension.siril.command_presentation import GROUPS
-from extension.siril.registry import NODE_DEFINITIONS as SIRIL_DEFINITIONS
-
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from astrophoto_plugin.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+from astrophoto_software.siril.command_presentation import GROUPS
+from astrophoto_software.siril.registry import NODE_DEFINITIONS as SIRIL_DEFINITIONS
+
 LOCALES = ROOT / "locales/zh"
 
 

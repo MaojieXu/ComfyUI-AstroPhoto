@@ -8,7 +8,7 @@
 
 1. **宿主原生能力**。节点参数优先原生 Widget，界面优先宿主已有交互（侧栏、对话框、通知、设置页布局）。
 2. **已安装设计系统公开组件**。`@comfyorg/design-system` 1.2.0 的公开导出；可用性以包内 `dist` 与 `package.json` 的 `exports` 为准。
-3. **项目适配包装**。宿主组件缺一项必要能力时，在 `frontend/src/shared/` 或 `frontend/src/vendor/comfyui/` 包装或复制，并登记来源版本与差异。
+3. **项目适配包装**。宿主组件缺一项必要能力时，在 `src/frontend/src/shared/` 或 `src/frontend/src/vendor/comfyui/` 包装或复制，并登记来源版本与差异。
 4. **自建实现**。仅限下文例外清单；新增例外需在本文登记成立条件。
 
 ## 按控件的判定要点
@@ -54,8 +54,8 @@
 
 | 例外 | 原因 | 成立条件 |
 | --- | --- | --- |
-| `frontend/src/vendor/comfyui/single-select`、`select` | 已安装包 1.2.0 的 `SelectOption` 只有 `name`/`value`，缺少单项 `disabled` 与内容类覆写，设备历史数据需要禁用不可选设备 | 上游导出该能力后删除复制的实现 |
-| `frontend/src/shared/DetailAccordion.tsx` | 用 Reka Collapsible 管理展开与 ARIA，并保持折叠后内容挂载 | 设计系统 Accordion 支持保持挂载后可替换 |
+| `src/frontend/src/vendor/comfyui/single-select`、`select` | 已安装包 1.2.0 的 `SelectOption` 只有 `name`/`value`，缺少单项 `disabled` 与内容类覆写，设备历史数据需要禁用不可选设备 | 上游导出该能力后删除复制的实现 |
+| `src/frontend/src/shared/DetailAccordion.tsx` | 用 Reka Collapsible 管理展开与 ARIA，并保持折叠后内容挂载 | 设计系统 Accordion 支持保持挂载后可替换 |
 | 项目树行交互 | 行同时承载拖放、书签、拖入画布，设计系统 `TreeItem` 无对应插槽与键盘语义 | 宿主提供等效能力后复核 |
 | 图标 | 语义在 Lucide 集中无等价物 | 新图标先找等价物，保留项登记在图标检查中 |
 
@@ -63,7 +63,7 @@
 
 ## 禁止
 
-- 在 `frontend/src/`、`extension/siril/frontend/` 内自行实现与宿主重复的按钮、输入、下拉、菜单、对话框。
+- 在 `src/frontend/src/`、`src/astrophoto_software/siril/frontend/` 内自行实现与宿主重复的按钮、输入、下拉、菜单、对话框。
 - 从宿主内部路径导入组件；只能使用设计系统包的公开导出，或用 vendored 副本并登记来源。
 - 把设计系统的全局样式注入宿主，或覆盖宿主全局 token。
 - 为单个组件新增颜色 token、字号档位或圆角值。

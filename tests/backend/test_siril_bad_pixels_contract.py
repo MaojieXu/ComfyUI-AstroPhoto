@@ -7,9 +7,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch, processing
-from extension.siril.nodes import bad_pixels
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch, processing
+from astrophoto_software.siril.nodes import bad_pixels
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_cfa_mode_requires_bayer_single_channel(tmp_path):

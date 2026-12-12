@@ -22,8 +22,7 @@ async def read_preview(response):
 def test_average_node_registers_executes_and_exposes_one_line_preview(extension, monkeypatch):
     from comfy_api import latest
 
-    package = extension.module.__name__
-    components = import_module(f"{package}.astrophoto.workflow.node_definition")
+    components = import_module("astrophoto.workflow.node_definition")
 
     class Output:
         def __init__(self, *args, ui=None, expand=None):
@@ -65,10 +64,9 @@ def test_average_node_registers_executes_and_exposes_one_line_preview(extension,
 
 
 def test_display_preview_loads_fits_and_returns_original_coordinates(extension, tmp_path):
-    package = extension.module.__name__
-    api = import_module(f"{package}.astrophoto.api.routes")
-    boot = import_module(f"{package}.astrophoto.host.bootstrap")
-    components = import_module(f"{package}.astrophoto.workflow.node_definition")
+    api = import_module("astrophoto.api.routes")
+    boot = import_module("astrophoto.host.bootstrap")
+    components = import_module("astrophoto.workflow.node_definition")
     declaration = components.NodeDefinition(
         node_id="SelectRegion",
         inputs=(components.Input("frame", "IMAGE_PATH"), components.Input("region", "String"),
@@ -126,10 +124,9 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
 
 
 def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tmp_path, monkeypatch):
-    package = extension.module.__name__
-    api = import_module(f"{package}.astrophoto.api.routes")
-    boot = import_module(f"{package}.astrophoto.host.bootstrap")
-    source_node = import_module(f"{package}.extension.core.nodes.file_source").FILE_SOURCE
+    api = import_module("astrophoto.api.routes")
+    boot = import_module("astrophoto.host.bootstrap")
+    source_node = import_module("astrophoto_plugin.nodes.file_source").FILE_SOURCE
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
     runtime.trusted_local = True
     runtime.previews = {source_node.node_id: source_node}
@@ -228,9 +225,9 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
 
 
 def test_folder_preview_caches_each_viewed_image_and_keeps_the_last_eight(extension, monkeypatch):
-    api = import_module(f"{extension.module.__name__}.astrophoto.api.routes")
-    boot = import_module(f"{extension.module.__name__}.astrophoto.host.bootstrap")
-    folder_node = import_module(f"{extension.module.__name__}.extension.core.nodes.folder_source").FOLDER_SOURCE
+    api = import_module("astrophoto.api.routes")
+    boot = import_module("astrophoto.host.bootstrap")
+    folder_node = import_module("astrophoto_plugin.nodes.folder_source").FOLDER_SOURCE
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", extension.home / "data"))
     runtime.trusted_local = True
     runtime.previews = {folder_node.node_id: folder_node}
@@ -287,9 +284,9 @@ def test_folder_preview_caches_each_viewed_image_and_keeps_the_last_eight(extens
         runtime.lifecycle.close()
 
 def test_extract_files_reuses_its_per_file_preview_cache(extension, monkeypatch):
-    api = import_module(f"{extension.module.__name__}.astrophoto.api.routes")
-    boot = import_module(f"{extension.module.__name__}.astrophoto.host.bootstrap")
-    extract = import_module(f"{extension.module.__name__}.extension.core.nodes.extract_files").EXTRACT_FILES
+    api = import_module("astrophoto.api.routes")
+    boot = import_module("astrophoto.host.bootstrap")
+    extract = import_module("astrophoto_plugin.nodes.extract_files").EXTRACT_FILES
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", extension.home / "data2"))
     runtime.trusted_local = True
     runtime.previews = {extract.node_id: extract}

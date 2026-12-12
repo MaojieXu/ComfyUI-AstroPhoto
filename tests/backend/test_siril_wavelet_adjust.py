@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril.nodes import wavelet_adjust
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import wavelet_adjust
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_wavelet_command_contract_and_temp_path_bytes():

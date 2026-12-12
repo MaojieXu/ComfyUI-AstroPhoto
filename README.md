@@ -30,8 +30,8 @@ cd custom_nodes
 git -c core.longpaths=true clone --branch main https://github.com/MaojieXu/ComfyUI-AstroPhoto.git ComfyUI_AstroPhoto
 cd ComfyUI_AstroPhoto
 uv pip install --python ..\..\.venv -r requirements.txt
-pnpm -C frontend install --frozen-lockfile
-pnpm -C frontend build
+pnpm -C src/frontend install --frozen-lockfile
+pnpm -C src/frontend build
 New-Item -ItemType Directory -Force .artifact\dev-home | Out-Null
 ```
 

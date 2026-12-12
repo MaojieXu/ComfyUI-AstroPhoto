@@ -8,7 +8,7 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import region_fill
+from astrophoto_software.siril.nodes import region_fill
 
 
 def test_fill_modes_ignore_inactive_region_and_enforce_bitdepth():

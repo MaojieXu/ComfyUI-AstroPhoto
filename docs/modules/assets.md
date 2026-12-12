@@ -102,8 +102,8 @@
 
 | 范围 | 入口 |
 | --- | --- |
-| 业务模块 | `astrophoto/assets/{imports,direct_imports,library,catalog,projects,groups}/` |
-| 路由与模型 | `astrophoto/assets/*/routes.py`、`schemas.py` |
+| 业务模块 | `src/astrophoto/assets/{imports,direct_imports,library,catalog,projects,groups}/` |
+| 路由与模型 | `src/astrophoto/assets/*/routes.py`、`schemas.py` |
 | 测试 | `tests/integration/test_photography_library.py`、`test_direct_import.py`、`test_catalog_pagination.py`、`test_unified_asset_removal.py`、`tests/backend/test_projects.py`、`tests/backend/test_managed_rename.py` |
-| 前端 | `frontend/src/features/assets/` |
+| 前端 | `src/frontend/src/features/assets/` |
 | 相关 Skill | [http-develop](../../.agents/skills/http-develop/SKILL.md)、[mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from extension.siril.nodes import pixel_limits
+from astrophoto_software.siril.nodes import pixel_limits
 
 
 def test_limit_modes():

@@ -7,8 +7,8 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import auto_ghs
-from extension.siril._dependencies import errors
+from astrophoto_software.siril.nodes import auto_ghs
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_autoghs_command_mapping_and_validation():

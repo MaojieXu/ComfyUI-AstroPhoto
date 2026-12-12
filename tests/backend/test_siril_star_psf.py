@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril.nodes import star_psf_measurement as psf
+from astrophoto_software.siril.nodes import star_psf_measurement as psf
 
 
 def test_parse_reports_actual_unit_and_rejects_missing_or_flat_fit():

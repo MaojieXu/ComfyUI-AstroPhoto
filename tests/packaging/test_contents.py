@@ -1,4 +1,3 @@
-from pathlib import Path
 import shutil
 import zipfile
 import subprocess
@@ -27,10 +26,12 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
     assert not any(name.startswith("测试数据/") for name in registry_files())
 
 
-@pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "mcp/tests/leaked.py", "astrophoto/databases/assets.db", "astrophoto/.astrophoto/config/settings.json"])
+@pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "mcp/tests/leaked.py", "src/leaked.py",
+                                  "src/astrophoto/databases/assets.db", "src/frontend/src/leaked.py",
+                                  "src/astrophoto/.astrophoto/config/settings.json"])
 def test_registry_archive(tmp_path, leak, shared_registry):
     files = registry_files()
-    assert not any(Path(name).parts[0] in {"reference", "frontend", "tests", "benchmark"} for name in files)
+    assert not any(name.startswith(("reference/", "src/frontend/", "tests/", "benchmark/")) for name in files)
     archive = tmp_path / "registry.zip"
     shutil.copy2(shared_registry, archive)
     names = check_registry(archive, check_versions())
@@ -65,6 +66,7 @@ from aiohttp.web import RouteTableDef
 
 installed = Path(sys.argv[1])
 sys.path.insert(0, str(installed))
+sys.path.insert(0, str(installed / "src"))
 sys.path.insert(0, str(installed / "mcp" / "src"))
 original_version = importlib.metadata.version
 def reject_old_distribution(name):
@@ -102,57 +104,55 @@ def test_built_frontend_external_urls_preserve_proxy_prefix():
         assert urljoin("http://comfy.test/proxy/extensions/ComfyUI_AstroPhoto/main.js", url).startswith("http://comfy.test/proxy/scripts/")
 
 
-# Pi review supplement: CASE-01 01-B and CASE-08 08-A. The migration added an
-# `extension/` package to the Registry and moved Siril into it, so the release
-# filter and the public/bundle direction need a regression check.
+# The Registry ships the source tree under `src/`, so the release filter and the
+# public/bundle direction need a regression check.
 
 
 def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path, shared_registry):
-    from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
-    from extension.siril.registry import NODE_DEFINITIONS
+    from astrophoto_plugin.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+    from astrophoto_software.siril.registry import NODE_DEFINITIONS
 
     files = registry_files()
-    assert "extension/__init__.py" in files
-    shipped = {name for name in files if name.startswith("extension/")}
+    assert "src/__init__.py" in files
+    shipped = {name for name in files if name.startswith(("src/astrophoto_plugin/", "src/astrophoto_software/"))}
     expected = {
-        "extension/__init__.py",
-        "extension/core/__init__.py",
-        "extension/core/bundle.py",
-        "extension/core/_dependencies.py",
-        "extension/core/nodes/__init__.py",
-        "extension/core/nodes/registry.py",
-        "extension/siril/__init__.py",
-        "extension/siril/_dependencies.py",
-        "extension/siril/bundle.py",
-        "extension/siril/command_table.py",
-        "extension/siril/command_presentation.py",
-        "extension/siril/commands.py",
-        "extension/siril/node.py",
-        "extension/siril/node_definition.py",
-        "extension/siril/registry.py",
-        "extension/siril/previews.py",
-        "extension/siril/processing.py",
-        "extension/siril/routes.py",
-        "extension/siril/software.py",
-        "extension/siril/cli.py",
-        "extension/siril/schemas.py",
-        "extension/siril/preview_routes.py",
-        "extension/siril/nodes/__init__.py",
+        "src/astrophoto_plugin/__init__.py",
+        "src/astrophoto_plugin/__init__.py",
+        "src/astrophoto_plugin/bundle.py",
+        "src/astrophoto_plugin/_dependencies.py",
+        "src/astrophoto_plugin/nodes/__init__.py",
+        "src/astrophoto_plugin/nodes/registry.py",
+        "src/astrophoto_software/siril/__init__.py",
+        "src/astrophoto_software/siril/_dependencies.py",
+        "src/astrophoto_software/siril/bundle.py",
+        "src/astrophoto_software/siril/command_table.py",
+        "src/astrophoto_software/siril/command_presentation.py",
+        "src/astrophoto_software/siril/commands.py",
+        "src/astrophoto_software/siril/node.py",
+        "src/astrophoto_software/siril/node_definition.py",
+        "src/astrophoto_software/siril/registry.py",
+        "src/astrophoto_software/siril/previews.py",
+        "src/astrophoto_software/siril/processing.py",
+        "src/astrophoto_software/siril/routes.py",
+        "src/astrophoto_software/siril/software.py",
+        "src/astrophoto_software/siril/cli.py",
+        "src/astrophoto_software/siril/schemas.py",
+        "src/astrophoto_software/siril/preview_routes.py",
+        "src/astrophoto_software/siril/nodes/__init__.py",
     }
-    expected.update(definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
-    expected.update(definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
+    expected.update("src/" + definition.load.__module__.replace(".", "/") + ".py" for definition in NODE_DEFINITIONS)
+    expected.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
     assert expected <= shipped
     assert {
-        "astrophoto/workflow/node_definition.py",
-        "astrophoto/workflow/preview/definition.py",
-        "astrophoto/host/scientific_node.py",
+        "src/astrophoto/workflow/node_definition.py",
+        "src/astrophoto/workflow/preview/definition.py",
+        "src/astrophoto/host/scientific_node.py",
     }.issubset(files)
-    for filename in shipped - {name for name in expected if not name.startswith("extension/siril/")}:
-        assert filename.startswith("extension/siril/"), filename
-        module = filename.removeprefix("extension/siril/")
+    for filename in shipped - {name for name in expected if not name.startswith("src/astrophoto_software/siril/")}:
+        assert filename.startswith("src/astrophoto_software/siril/"), filename
+        module = filename.removeprefix("src/astrophoto_software/siril/")
         assert ("/" not in module or module.startswith("nodes/") and module.count("/") == 1) and module.endswith(".py") and not module.rsplit("/", 1)[-1].startswith("test_"), filename
-    assert not [name for name in files if name.startswith("extension/siril/frontend")]
-    assert not [name for name in files if name.startswith("extension/node_components/frontend")]
+    assert not [name for name in files if name.startswith("src/astrophoto_software/siril/frontend")]
 
     archive = tmp_path / "registry.zip"
     shutil.copy2(shared_registry, archive)
@@ -160,7 +160,7 @@ def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path,
     assert expected <= names
     assert not any(name.startswith("nodes/") for name in names)
     with zipfile.ZipFile(archive, "a") as package:
-        package.writestr("extension/siril/frontend/AutoStretch.tsx", "")
+        package.writestr("src/astrophoto_software/siril/frontend/AutoStretch.tsx", "")
     with pytest.raises(ValueError, match="Unexpected Registry content"):
         check_registry(archive, check_versions())
 

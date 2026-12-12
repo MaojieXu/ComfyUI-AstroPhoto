@@ -7,10 +7,10 @@ import numpy as np
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import resampling
-from extension.siril.nodes.resampling import resample_command
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import resampling
+from astrophoto_software.siril.nodes.resampling import resample_command
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_resampling_commands_preserve_mode_and_clamp_contract():

@@ -23,9 +23,8 @@ def test_siril_bundle_routes_are_listed_only_when_registered(extension):
 
     from aiohttp.web import RouteTableDef
 
-    package = extension.module.__name__
-    bundle_module = import_module(f"{package}.extension.siril.bundle")
-    host_registry = import_module(f"{package}.astrophoto.api.routes")
+    bundle_module = import_module("astrophoto_software.siril.bundle")
+    host_registry = import_module("astrophoto.api.routes")
     base = {(row.method, row.path) for row in registered_routes()}
     host_routes = RouteTableDef()
     host_registry.register_routes(host_routes, SimpleNamespace(processing_bundle=bundle_module.SirilBundle()))

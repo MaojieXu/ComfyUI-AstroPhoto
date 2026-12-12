@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from extension.siril import memory_preview, preview_worker
+from astrophoto_software.siril import memory_preview, preview_worker
 
 
 def test_worker_reuses_only_bounded_display_mappings(monkeypatch):

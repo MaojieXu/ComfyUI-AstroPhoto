@@ -7,9 +7,9 @@ import pytest
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import star_separation
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import star_separation
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_starnet_commands_reject_invalid_stride():

@@ -6,15 +6,15 @@
 
 | 路径 | 开发入口 |
 | --- | --- |
-| `__init__.py`、`nodes/` | V3 扩展入口；`nodes/` 声明科学数据节点 Schema 并交给宿主执行 |
-| `astrophoto/host/` | 宿主运行时装配、处理 Bundle 接口、事件和宿主适配 |
-| `astrophoto/core/`、`astrophoto/api/`、`astrophoto/system/` | 核心配置与错误、公共 HTTP 注册和分发、宿主状态与日志 |
-| `astrophoto/storage/`、`astrophoto/database/` | 数据根、工作区、缓存和迁移；SQLite 模型、连接及 Schema 版本 |
-| `astrophoto/assets/`、`astrophoto/equipment/` | 素材、设备与组合的 HTTP 声明、Pydantic 模型、业务操作、查询和持久写入，另含 FITS 元数据及设备快照 |
-| `astrophoto/workflow/` | 在线画布用例、工作流检查、执行输入和节点预览 |
-| `extension/frontend-entry.ts`、`extension/siril/` | Vite 统一入口；Siril 命令、处理会话、节点和路由，Bundle 界面位于 `extension/siril/frontend/` |
-| `frontend/src/` | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
-| `frontend/tests/`、`frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
+| `__init__.py`、`src/` | V3 扩展入口：把 `src/` 注入导入路径后装配业务与 Bundle；`src/astrophoto_plugin/` 声明内置科学数据节点 Schema 并交给宿主执行 |
+| `src/astrophoto/host/` | 宿主运行时装配、处理 Bundle 接口、事件和宿主适配 |
+| `src/astrophoto/core/`、`src/astrophoto/api/`、`src/astrophoto/system/` | 核心配置与错误、公共 HTTP 注册和分发、宿主状态与日志 |
+| `src/astrophoto/storage/`、`src/astrophoto/database/` | 数据根、工作区、缓存和迁移；SQLite 模型、连接及 Schema 版本 |
+| `src/astrophoto/assets/`、`src/astrophoto/equipment/` | 素材、设备与组合的 HTTP 声明、Pydantic 模型、业务操作、查询和持久写入，另含 FITS 元数据及设备快照 |
+| `src/astrophoto/workflow/` | 在线画布用例、工作流检查、执行输入和节点预览 |
+| `src/frontend/frontend-entry.ts`、`src/astrophoto_software/siril/` | Vite 统一入口；Siril 命令、处理会话、节点和路由，Bundle 界面位于 `src/astrophoto_software/siril/frontend/` |
+| `src/frontend/src/` | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
+| `src/frontend/tests/`、`src/frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
 | `js/`、`locales/` | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译 |
 | `mcp/src/astrophoto_mcp/`、`mcp/tests/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 会话与任务来源 |
 | `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界 |
@@ -60,7 +60,7 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 
 后台启动日常宿主时使用 [启动脚本](../scripts/start_astrophoto_dev_host.ps1)。脚本先检查 8188，端口已占用时报告监听地址和进程并退出，需另行核实实例与数据根；端口空闲时启动并最多等待 120 秒，直到 ComfyUI 状态接口响应。需要排查启动失败时，使用上方的前台命令查看输出。扩展结构化日志保存在数据根中。
 
-前端 `watch` 的产物 `js/` 立即生效，刷新浏览器即可；`astrophoto/`、`extension/`、`nodes/` 的 Python 代码、节点注册和依赖变化必须重启宿主。只刷新浏览器会让新前端配上旧后端，表现为接口字段或响应格式与文档不符（例如预览返回旧格式）。重启前核对监听 `8188` 的进程与数据根，停止该进程后用启动脚本重新拉起。
+前端 `watch` 的产物 `js/` 立即生效，刷新浏览器即可；`src/astrophoto/`、`extension/`、`nodes/` 的 Python 代码、节点注册和依赖变化必须重启宿主。只刷新浏览器会让新前端配上旧后端，表现为接口字段或响应格式与文档不符（例如预览返回旧格式）。重启前核对监听 `8188` 的进程与数据根，停止该进程后用启动脚本重新拉起。
 
 ## 常用命令
 
@@ -70,18 +70,18 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 uv sync --frozen
 uv run python --version
 uv lock --check
-uv run ruff check astrophoto extension mcp/src mcp/tests scripts tests __init__.py
-pnpm -C frontend install --frozen-lockfile
-pnpm -C frontend exec playwright install chromium
-pnpm -C frontend typecheck
-pnpm -C frontend lint
-pnpm -C frontend test
-pnpm -C frontend build
-pnpm -C frontend check:build
-pnpm -C frontend check:proxy
+uv run ruff check src mcp/src mcp/tests scripts tests __init__.py
+pnpm -C src/frontend install --frozen-lockfile
+pnpm -C src/frontend exec playwright install chromium
+pnpm -C src/frontend typecheck
+pnpm -C src/frontend lint
+pnpm -C src/frontend test
+pnpm -C src/frontend build
+pnpm -C src/frontend check:build
+pnpm -C src/frontend check:proxy
 ```
 
-`build` 生成 `js/main.js` 和 `js/assets/main.css`；前端开发默认运行 `pnpm -C frontend watch`（`vite build --watch`）。启动前检查是否已有适用于当前工作树的监听进程：有则复用，没有则启动一个，确认首次构建和本次变更的构建成功；监听构建成功后不重复 `build`。只需单项组件测试时用 `pnpm -C frontend exec vitest run tests/components/<file>`，避免重复构建。发布或任务要求验证独立构建产物时才执行 `build`。
+`build` 生成 `js/main.js` 和 `js/assets/main.css`；前端开发默认运行 `pnpm -C src/frontend watch`（`vite build --watch`）。启动前检查是否已有适用于当前工作树的监听进程：有则复用，没有则启动一个，确认首次构建和本次变更的构建成功；监听构建成功后不重复 `build`。只需单项组件测试时用 `pnpm -C src/frontend exec vitest run tests/components/<file>`，避免重复构建。发布或任务要求验证独立构建产物时才执行 `build`。
 
 ## 测试分层与验证责任
 
@@ -175,8 +175,8 @@ $env:COMFYUI_TEST_URL = 'http://127.0.0.1:8188'
 uv run pytest tests/integration -m host
 $env:ASTROPHOTO_BASELINE_WORKFLOW = (Resolve-Path '.artifact/frontend-migration/baseline/workflow.json').Path
 $env:ASTROPHOTO_MIGRATION_EVIDENCE = (Resolve-Path '.artifact/frontend-migration').Path
-pnpm -C frontend test:host
-pnpm -C frontend test:host --nodes-2
+pnpm -C src/frontend test:host
+pnpm -C src/frontend test:host --nodes-2
 ```
 
 `test:host` 使用真实浏览器检查侧栏、画布和工作流，脚本位于 `frontend/tests/host/`。
@@ -188,18 +188,18 @@ pnpm -C frontend test:host --nodes-2
 | 变更 | 首先阅读 | 实际落点 |
 | --- | --- | --- |
 | HTTP 业务能力 | [http-develop](../.agents/skills/http-develop/SKILL.md)、[接口参考](api/README.md)、[架构总览](architecture.md) | `RouteSpec`、领域 `routes.py`、`dispatch.py`；修改后重新生成清单与参考页 |
-| 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
+| 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `src/frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
 | ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
-| Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `extension/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
+| Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
 | MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `mcp/src/astrophoto_mcp/tools/`，只经宿主和扩展公开 HTTP；重新生成工具参考 |
 
 节点错误详情、任务面板、诊断对话框和通知属于用户可见前端，布局、控件和文案由主 Agent 按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 与 [AGENTS.md 的用户可见前端改动流程](../AGENTS.md#用户可见前端改动)处理，不把设计判断委派给子代理。
 
 ### 跨边界检查
 
-- **错误与文案。** 新增和改动的错误路径说明实际操作、阶段、安全证据及可用编号。领域使用 `StorageError(code)`，生产码登记在 `astrophoto/core/error_catalog.py`，共享与 Siril 文案统一为 `errors.<CODE>` 并维护中英文。响应码或词条缺失时使用已有的协议现象和业务上下文。通用兜底已在首版诊断切换中清理。 [错误契约](modules/diagnostics.md#错误契约)
+- **错误与文案。** 新增和改动的错误路径说明实际操作、阶段、安全证据及可用编号。领域使用 `StorageError(code)`，生产码登记在 `src/astrophoto/core/error_catalog.py`，共享与 Siril 文案统一为 `errors.<CODE>` 并维护中英文。响应码或词条缺失时使用已有的协议现象和业务上下文。通用兜底已在首版诊断切换中清理。 [错误契约](modules/diagnostics.md#错误契约)
 - **双语。** 新增 `t('literal')` 时同时检查公共字典和适用的 Bundle 字典；新词条中英文非空且键对称。动态键（如 `t('storage.phases.' + phase)`、`errorText(t, code)`）不能靠静态扫描证明完整，必须由组件测试、状态矩阵或真实宿主预览覆盖。节点参数、枚举和显示名使用 `LocalizedText`/注册表生成，不在前端硬编码一套节点翻译。语言切换后重新读取，不缓存某一语言下的最终文案。
-- **结构化日志。** 以宿主 `astrophoto.system.runlog` 为唯一事件入口，事件名、来源、阶段、结果、原因码和属性白名单登记在 `astrophoto/system/log_events.py`。只记录允许的安全字段，成功高频轮询沿用 `RouteSpec.quiet`。内置 MCP 通过 `event_sink` 回调把事件交给宿主，独立装配不写文件。 [结构化日志](modules/diagnostics.md#结构化日志)
+- **结构化日志。** 以宿主 `astrophoto.system.runlog` 为唯一事件入口，事件名、来源、阶段、结果、原因码和属性白名单登记在 `src/astrophoto/system/log_events.py`。只记录允许的安全字段，成功高频轮询沿用 `RouteSpec.quiet`。内置 MCP 通过 `event_sink` 回调把事件交给宿主，独立装配不写文件。 [结构化日志](modules/diagnostics.md#结构化日志)
 - **通知、局部反馈与去重。** 成功 4 秒、警告 8 秒、需要用户处理的错误持续到关闭，`info` 默认 4 秒；只有持续进度或待确认的 `info` 可用 `Infinity` 且必须由拥有者清除。同任务/页面同错误只保留一条，成功清除同任务旧错误，同一条件由多个控件报告时合并。普通表单保存优先原处反馈；后台任务、跨页面操作和不可逆操作才发成功通知。Agent 导入只在任务面板已打开并观察到该任务时通知成功。错误详情先给可执行动作，没有真实重试时不伪造重试按钮。
 - **长任务、进度、取消与历史。** 只有实际异步、可恢复或需要回查的操作才建模为任务；同步查询和短请求不要套任务框架。进度只来自服务端回执的 `processed/total` 或明确阶段；只有后端提供真实取消能力时才显示取消，`cancel_requested` 不等于终态。任务面板、业务页局部进度和持久摘要读同一回执，清除面板展示不删除持久摘要。成功详情 30 天、失败/部分成功 90 天；需恢复、重试、清理或结果未确认的任务不精简，规则见[存储模块](modules/storage.md#任务历史与精简)。
 - **诊断与隐私。** 导出包含日志安全投影及已保存的外部工具原始输出；界面提示原文可能包含路径和文件名。报告覆盖完整关联运行和时间上下文，服务端先用临时文件完成归档再下载，不人为限制 ZIP 大小或事件条数。ComfyUI 自带 “Show report” 是另一项功能，扩展不能控制或宣称其已脱敏。
@@ -207,23 +207,23 @@ pnpm -C frontend test:host --nodes-2
 
 ### 现有例子
 
-- **新增用户可见错误。** 例如 Siril 在执行叠加时退出且返回码为 1，使用已登记的 `SIRIL_RUN_FAILED`，附实际命令阶段、退出码和运行编号。节点首屏可显示「Siril 叠加在命令执行阶段中止，退出码为 1」，在详情展示编号及安全证据。为错误码、中英文、节点短消息和实际调用方补测试，覆盖无匹配词条与意外异常路径。入口：[错误目录](../astrophoto/core/error_catalog.py)、[节点包装](../astrophoto/workflow/node_definition.py)、[错误文案](../frontend/src/i18n/errorText.ts)、[词条测试](../tests/packaging/test_error_catalog_translations.py)。
-- **新增长任务。** 持久任务拥有 `operation_id`、`phase`、`receipt.processed/total`、`created_ns`、`finished_ns`、`cancel_requested`，失败保留 `error.code`，部分完成用真实计数。后端只声明真实具备的能力，前端 `canCancelTask`/重试/继续入口按回执显示。入口：[任务面板](../frontend/src/features/tasks/TaskPanel.vue)、[任务状态](../frontend/src/features/tasks/taskState.ts)、[操作调度](../astrophoto/storage/operations.py)、[历史精简](../astrophoto/storage/history.py)。
+- **新增用户可见错误。** 例如 Siril 在执行叠加时退出且返回码为 1，使用已登记的 `SIRIL_RUN_FAILED`，附实际命令阶段、退出码和运行编号。节点首屏可显示「Siril 叠加在命令执行阶段中止，退出码为 1」，在详情展示编号及安全证据。为错误码、中英文、节点短消息和实际调用方补测试，覆盖无匹配词条与意外异常路径。入口：[错误目录](../src/astrophoto/core/error_catalog.py)、[节点包装](../src/astrophoto/workflow/node_definition.py)、[错误文案](../src/frontend/src/i18n/errorText.ts)、[词条测试](../tests/packaging/test_error_catalog_translations.py)。
+- **新增长任务。** 持久任务拥有 `operation_id`、`phase`、`receipt.processed/total`、`created_ns`、`finished_ns`、`cancel_requested`，失败保留 `error.code`，部分完成用真实计数。后端只声明真实具备的能力，前端 `canCancelTask`/重试/继续入口按回执显示。入口：[任务面板](../src/frontend/src/features/tasks/TaskPanel.vue)、[任务状态](../src/frontend/src/features/tasks/taskState.ts)、[操作调度](../src/astrophoto/storage/operations.py)、[历史精简](../src/astrophoto/storage/history.py)。
 - **首版诊断接入示例。** Core「结果入库」节点用执行编号记录来源验证结果，创建任务时原子保留来源，收到任务号记录已受理。后台按实际回执报告失败阶段、失败码和任务号。节点与任务通知沿原渠道出现，点详情按编号读取安全证据。 [Core 五节点适配](../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/log.md#4-完整适配实例core-五个公用节点)
 
 ### 门禁与人工审查
 
 ```sh
-uv run ruff check astrophoto extension mcp/src mcp/tests scripts tests __init__.py
+uv run ruff check src mcp/src mcp/tests scripts tests __init__.py
 uv run pytest tests/nodes tests/backend
 uv run pytest tests/integration -m "not host"
 uv run pytest tests/packaging
 uv run pytest mcp/tests
-pnpm -C frontend typecheck
-pnpm -C frontend lint
-pnpm -C frontend test
-pnpm -C frontend check:build
-pnpm -C frontend check:proxy
+pnpm -C src/frontend typecheck
+pnpm -C src/frontend lint
+pnpm -C src/frontend test
+pnpm -C src/frontend check:build
+pnpm -C src/frontend check:proxy
 ```
 
 自动门禁的边界：`test_frontend_translation_keys.py` 只校验字面量键；`test_mcp_boundary.py` 证明 `mcp/src` 不导入 `astrophoto`/`extension`，不证明运行时没有绕过；`test_error_catalog_translations.py` 覆盖登记的生产码和旧命名空间；`tests/backend/test_error_catalog.py` 扫描字面量 `StorageError("...")` 首参；`tests/backend/test_runlog.py` 证明当前白名单行为，不证明所有新字段都被人工归类。
@@ -236,7 +236,7 @@ pnpm -C frontend check:proxy
 
 ## 节点接口
 
-公共声明入口为 `astrophoto/workflow/node_definition.py`，共享画布控件在 `frontend/src/node_components/`。Core 节点分别在 `extension/core/nodes/` 声明，由该目录的注册表和 `extension/core/bundle.py` 交给宿主。Siril 的清单位于 `extension/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/completed/refactor/2026-12-06_节点接口单轨迁移/log.md)。
+公共声明入口为 `src/astrophoto/workflow/node_definition.py`，共享画布控件在 `src/frontend/src/node_components/`。Core 节点分别在 `src/astrophoto_plugin/nodes/` 声明，由该目录的注册表和 `src/astrophoto_plugin/bundle.py` 交给宿主。Siril 的清单位于 `src/astrophoto_software/siril/registry.py`，目前 `asinh.py` 和 `autostretch.py` 使用公共 V3 声明，其余节点由 Siril 的注册表装配。迁移方向见[节点接口单轨迁移](../.agents/features/completed/refactor/2026-12-06_节点接口单轨迁移/log.md)。
 
 `NodeDefinition` 将节点 ID、分组、中英文名称和说明、输入输出、参数、预览配置与 Python `backend` 放在一处。`Input`、`Output` 使用 V3 类型名或自定义类型，`LocalizedText` 提供英文与中文；声明生成 V3 Schema 和中文节点翻译。普通后端接收声明的输入和参数；单输出直接返回值，多输出按顺序返回元组。需要宿主上下文的节点可声明 `with_node_context=True`，由后端接收节点类，并可返回原生 `NodeOutput`。目前自动同步中文资源的脚本只消费 Siril 注册表，其他能力模块的声明尚未接入该流程。
 
@@ -248,12 +248,12 @@ pnpm -C frontend check:proxy
 uv run python scripts/release.py sync 0.0.1
 uv lock
 uv run python scripts/release.py check --tag v0.0.1
-pnpm -C frontend build
+pnpm -C src/frontend build
 uv run python scripts/release.py registry
 uv run python scripts/release.py artifacts --registry dist/registry.zip
 ```
 
-发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含 `mcp/src/astrophoto_mcp/` 运行源码和产品 Skill、根入口、`nodes/`、`astrophoto/`、Siril Python 运行文件、JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
+发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含 `mcp/src/astrophoto_mcp/` 运行源码和产品 Skill、根入口、`nodes/`、`src/astrophoto/`、Siril Python 运行文件、JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
 
 `.comfyignore` 排除 MCP 测试及项目元数据、前端源码、开发工具、测试、用户数据、数据库、日志和临时文件。构建从 Git 跟踪文件及未忽略的新文件中筛选，复制到临时目录后调用 comfy-cli 的 `zip_files` 打包，不修改用户的 Git index；`release.py` 验证必要文件、版本、依赖和排除边界，见[清单测试](../tests/packaging/test_contents.py)。不要在源码 checkout 根直接执行 `comfy node publish`，应发布经检查的暂存构件。
 
@@ -263,6 +263,6 @@ Registry 包包含科学节点、Astropy/Pillow 依赖声明、共享 JS/CSS 及
 
 ## 数据根
 
-开发验证从独立的 V1 Data Root 初始化。数据根固定为当前用户目录的 `~/.astrophoto/`，产品不提供自定义根；测试与开发宿主通过重定向 `HOME`/`USERPROFILE` 获得隔离数据根。遇到开发期数据库，按[存储模块](modules/storage.md#v1-数据与接口)换用新的隔离用户目录。
+开发验证从独立的 V1 Data Root 初始化。数据根固定为当前用户目录的 `~/.src/astrophoto/`，产品不提供自定义根；测试与开发宿主通过重定向 `HOME`/`USERPROFILE` 获得隔离数据根。遇到开发期数据库，按[存储模块](modules/storage.md#v1-数据与接口)换用新的隔离用户目录。
 
 宿主在 V3 `on_load` 注册路由，通过状态接口可观察数据目录未打开。使用隔离空根打开侧栏，开库成功后核对 `config/`、`database/assets.db`、`storage/{objects,.staging}/` 和 `runtime/{cache,logs,locks}/`；保留已有目录，另选空根验证首次创建。扩展侧的初始化测试入口为 `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` 和 `tests/integration/test_storage_init.py`。

@@ -17,8 +17,8 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
 STABLE_SEMVER = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 
 
@@ -74,36 +74,36 @@ def registry_files(root: Path = ROOT) -> list[str]:
 
 
 def check_registry(path: Path, version: str) -> list[str]:
-    from extension.core.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+    from astrophoto_plugin.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
 
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         required = {"__init__.py",
-                    "astrophoto/host/bootstrap.py", "astrophoto/api/routes.py", "astrophoto/system/status.py",
-                     "astrophoto/core/config.py", "astrophoto/core/paths.py", "astrophoto/core/errors.py",
-                    "astrophoto/database/manager.py", "astrophoto/database/models.py",
-                    "astrophoto/api/contract.py", "astrophoto/assets/library/locations.py",
-                    "astrophoto/assets/library/managed_delete.py", "astrophoto/assets/library/managed_rename.py",
-                    "astrophoto/assets/groups/queries.py", "astrophoto/assets/groups/writes.py",
-                    "astrophoto/storage/import_planner.py", "astrophoto/database/catalog_models.py",
-                    "astrophoto/database/library_models.py", "astrophoto/database/equipment_models.py",
-                    "astrophoto/equipment/snapshots.py",
-                    "astrophoto/storage/runtime.py",
-                    "astrophoto/assets/library/workspace_delete.py",
-                    "astrophoto/assets/fits.py", "astrophoto/assets/library/fits_routes.py",
-                    "astrophoto/workflow/preview/routes.py", "astrophoto/host/bundles.py",
-                    "extension/__init__.py", "extension/siril/__init__.py",
-                    "extension/core/__init__.py", "extension/core/bundle.py", "extension/core/_dependencies.py",
-                    "extension/core/nodes/__init__.py", "extension/core/nodes/registry.py",
-                    "astrophoto/host/scientific_node.py", "astrophoto/workflow/node_definition.py",
-                    "astrophoto/workflow/preview/definition.py",
-                    "extension/siril/_dependencies.py", "extension/siril/bundle.py", "extension/siril/node.py",
-                    "extension/siril/routes.py", "extension/siril/processing.py", "extension/siril/previews.py",
-                    "extension/siril/resident_preview.py", "extension/siril/memory_preview.py", "extension/siril/preview_worker.py",
-                    "extension/siril/software.py", "extension/siril/commands.py", "extension/siril/command_table.py",
-                    "extension/siril/session.py", "extension/siril/command_presentation.py",
-                    "extension/siril/cli.py", "extension/siril/schemas.py", "extension/siril/preview_routes.py",
-                    "extension/siril/nodes/__init__.py",
+                    "src/astrophoto/host/bootstrap.py", "src/astrophoto/api/routes.py", "src/astrophoto/system/status.py",
+                     "src/astrophoto/core/config.py", "src/astrophoto/core/paths.py", "src/astrophoto/core/errors.py",
+                    "src/astrophoto/database/manager.py", "src/astrophoto/database/models.py",
+                    "src/astrophoto/api/contract.py", "src/astrophoto/assets/library/locations.py",
+                    "src/astrophoto/assets/library/managed_delete.py", "src/astrophoto/assets/library/managed_rename.py",
+                    "src/astrophoto/assets/groups/queries.py", "src/astrophoto/assets/groups/writes.py",
+                    "src/astrophoto/storage/import_planner.py", "src/astrophoto/database/catalog_models.py",
+                    "src/astrophoto/database/library_models.py", "src/astrophoto/database/equipment_models.py",
+                    "src/astrophoto/equipment/snapshots.py",
+                    "src/astrophoto/storage/runtime.py",
+                    "src/astrophoto/assets/library/workspace_delete.py",
+                    "src/astrophoto/assets/fits.py", "src/astrophoto/assets/library/fits_routes.py",
+                    "src/astrophoto/workflow/preview/routes.py", "src/astrophoto/host/bundles.py",
+                    "src/__init__.py", "src/astrophoto_software/siril/__init__.py",
+                    "src/astrophoto_plugin/__init__.py", "src/astrophoto_plugin/bundle.py", "src/astrophoto_plugin/_dependencies.py",
+                    "src/astrophoto_plugin/nodes/__init__.py", "src/astrophoto_plugin/nodes/registry.py",
+                    "src/astrophoto/host/scientific_node.py", "src/astrophoto/workflow/node_definition.py",
+                    "src/astrophoto/workflow/preview/definition.py",
+                    "src/astrophoto_software/siril/_dependencies.py", "src/astrophoto_software/siril/bundle.py", "src/astrophoto_software/siril/node.py",
+                    "src/astrophoto_software/siril/routes.py", "src/astrophoto_software/siril/processing.py", "src/astrophoto_software/siril/previews.py",
+                    "src/astrophoto_software/siril/resident_preview.py", "src/astrophoto_software/siril/memory_preview.py", "src/astrophoto_software/siril/preview_worker.py",
+                    "src/astrophoto_software/siril/software.py", "src/astrophoto_software/siril/commands.py", "src/astrophoto_software/siril/command_table.py",
+                    "src/astrophoto_software/siril/session.py", "src/astrophoto_software/siril/command_presentation.py",
+                    "src/astrophoto_software/siril/cli.py", "src/astrophoto_software/siril/schemas.py", "src/astrophoto_software/siril/preview_routes.py",
+                    "src/astrophoto_software/siril/nodes/__init__.py",
                     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
                     "locales/zh/nodeDefs.json",
                     "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
@@ -111,13 +111,14 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md"}
         library_modules = ("assets/imports", "assets/direct_imports", "assets/library", "assets/catalog",
                            "assets/projects", "equipment/devices", "equipment/trains")
-        required.update(f"astrophoto/{module}/routes.py" for module in library_modules)
-        required.update(definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
+        required.update(f"src/astrophoto/{module}/routes.py" for module in library_modules)
+        required.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
         if not required.issubset(names):
             raise ValueError(f"Missing Registry files: {required - set(names)}")
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
             raise ValueError("Registry must ship exactly one AstroPhoto JavaScript entry")
-        allowed_roots = {"astrophoto", "extension", "js", "locales", "mcp"}
+        allowed_roots = {"src", "js", "locales", "mcp"}
+        shipped_sources = {"astrophoto", "astrophoto_plugin", "astrophoto_software"}
         allowed_files = {"__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
         for name in names:
             parts = Path(name).parts
@@ -126,13 +127,10 @@ def check_registry(path: Path, version: str) -> list[str]:
             suffix = Path(name).suffix
             if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if parts[0] == "mcp" else set()))
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
-                    or (parts[0] == "astrophoto" and suffix != ".py")
+                    or (parts[0] == "src" and name != "src/__init__.py"
+                        and not (len(parts) > 2 and parts[1] in shipped_sources and suffix == ".py"))
                     or (parts[0] == "mcp" and not (name.startswith("mcp/src/astrophoto_mcp/") and
                         (suffix == ".py" or name.startswith("mcp/src/astrophoto_mcp/skills/"))))
-                    or (parts[0] == "extension" and name != "extension/__init__.py"
-                        and not (suffix == ".py" and (
-                            parts[1:2] in {("core",), ("siril",)}
-                            and (len(parts) == 3 or len(parts) == 4 and parts[2] == "nodes"))))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]

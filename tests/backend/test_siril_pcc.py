@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from extension.siril.nodes import pcc
+from astrophoto_software.siril.nodes import pcc
 
 
 def test_pcc_argument_modes():

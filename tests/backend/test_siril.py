@@ -21,11 +21,11 @@ from astrophoto.storage.config import load_storage_settings
 from astrophoto.core.errors import StorageError
 from astrophoto.database.models import Asset, AssetLocation
 from astrophoto.app import AstroPhotoRuntime
-from extension.siril import cli as siril_cli
-from extension.siril import processing, software
-from extension.siril.nodes import bad_pixels, calibration, xtrans
-from extension.siril.bundle import SirilBundle
-from extension.siril.processing import formal_run, parameters, recover_runs
+from astrophoto_software.siril import cli as siril_cli
+from astrophoto_software.siril import processing, software
+from astrophoto_software.siril.nodes import bad_pixels, calibration, xtrans
+from astrophoto_software.siril.bundle import SirilBundle
+from astrophoto_software.siril.processing import formal_run, parameters, recover_runs
 
 PARAMS = {"shadowsclip": -2.8, "targetbg": 0.25, "linked": True}
 
@@ -57,8 +57,8 @@ def test_parallel_preview_png_matches_interleaved_and_releases_fits(tmp_path, ro
 
 @pytest.mark.parametrize("floating", [False, True])
 def test_satu_real_adjustment_and_preview(storage, bundle, tmp_path, floating):
-    from extension.siril.previews import PreviewJob
-    from extension.siril.nodes.saturation import adjust_saturation, saturation_command
+    from astrophoto_software.siril.previews import PreviewJob
+    from astrophoto_software.siril.nodes.saturation import adjust_saturation, saturation_command
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -138,7 +138,7 @@ def test_satu_real_adjustment_and_preview(storage, bundle, tmp_path, floating):
 def test_merge_cfa_real_round_trip(storage, bundle, tmp_path, order, pattern, floating):
     import shutil
 
-    from extension.siril.nodes.merge_cfa import CHOOSE_PATTERN, reconstruct
+    from astrophoto_software.siril.nodes.merge_cfa import CHOOSE_PATTERN, reconstruct
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -197,7 +197,7 @@ def test_merge_cfa_real_round_trip(storage, bundle, tmp_path, order, pattern, fl
 def test_icc_real_fits_round_trip(storage, bundle, tmp_path, monkeypatch):
     from PIL import ImageCms
 
-    from extension.siril.nodes import icc
+    from astrophoto_software.siril.nodes import icc
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -261,8 +261,8 @@ def test_icc_real_fits_round_trip(storage, bundle, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("mode", "reference"), [("Drizzle", "Default"), ("Interpolation", "Manual")])
 def test_real_cli_registered_frames_stack_without_rebuilding_sequence(storage, bundle, tmp_path, mode, reference):
-    from extension.siril.nodes.registration import RegistrationOptions, register_folder
-    from extension.siril.nodes.stacking import StackOptions, stack_folder
+    from astrophoto_software.siril.nodes.registration import RegistrationOptions, register_folder
+    from astrophoto_software.siril.nodes.stacking import StackOptions, stack_folder
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -298,7 +298,7 @@ def test_real_cli_registered_frames_stack_without_rebuilding_sequence(storage, b
 @pytest.mark.parametrize("normalization", ["addscale", "default", "none"])
 def test_stacking_publishes_requested_maps(storage, tmp_path, monkeypatch, maps, normalization):
     from types import SimpleNamespace
-    from extension.siril.nodes import stacking
+    from astrophoto_software.siril.nodes import stacking
 
     source = tmp_path / "frames"
     source.mkdir()
@@ -337,8 +337,8 @@ def test_stacking_publishes_requested_maps(storage, tmp_path, monkeypatch, maps,
 
 
 def test_real_cli_stacking_publishes_readable_separate_rejection_maps(storage, bundle, tmp_path):
-    from extension.siril.previews import PreviewJob
-    from extension.siril.nodes.stacking import StackOptions, stack_folder
+    from astrophoto_software.siril.previews import PreviewJob
+    from astrophoto_software.siril.nodes.stacking import StackOptions, stack_folder
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -395,7 +395,7 @@ def test_calibration_options_map_to_siril(storage, tmp_path, monkeypatch):
     assert " -all" not in command and " -fitseq" not in command
     assert source.read_bytes() == b"source"
 
-    from extension.siril import batch
+    from astrophoto_software.siril import batch
 
     def run_batch(_cli, work, _script_dir, commands, _checkpoint, **_options):
         calls.extend(commands)
@@ -443,7 +443,7 @@ def test_bad_pixel_results_use_current_node_scope(storage, tmp_path, monkeypatch
                                image_type="Normal", cold_sigma=3.0, hot_sigma=3.0)
     assert np.all(fits.getdata(result) == 2)
 
-    from extension.siril import batch
+    from astrophoto_software.siril import batch
 
     def convert(*_args):
         frame = tmp_path / "converted.fit"
@@ -471,7 +471,7 @@ def test_bad_pixel_results_use_current_node_scope(storage, tmp_path, monkeypatch
 def test_registration_partial_result_publishes_only_verified_frames(storage, tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
     from uuid import uuid4
-    from extension.siril.nodes import registration
+    from astrophoto_software.siril.nodes import registration
 
     source = tmp_path / "images"
     source.mkdir()
@@ -508,7 +508,7 @@ def test_registration_partial_result_publishes_only_verified_frames(storage, tmp
 def test_registration_rejects_missing_drizzle_weights(storage, tmp_path, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
-    from extension.siril.nodes import registration
+    from astrophoto_software.siril.nodes import registration
 
     source = tmp_path / "images"
     source.mkdir()
@@ -534,7 +534,7 @@ def test_registration_rejects_missing_drizzle_weights(storage, tmp_path, monkeyp
 @pytest.mark.parametrize("reference_mode", ["Manual", "Automatic"])
 def test_registration_reference_modes(storage, tmp_path, monkeypatch, reference_mode):
     from types import SimpleNamespace
-    from extension.siril.nodes import registration
+    from astrophoto_software.siril.nodes import registration
 
     source = tmp_path / "images"
     source.mkdir()
@@ -597,7 +597,7 @@ def test_binxy_maps_options_and_publishes(storage, tmp_path, monkeypatch, summed
 @pytest.mark.parametrize(("direction", "command"), [("vertical", "mirrorx"), ("horizontal", "mirrory")])
 def test_flip_image_maps_direction_and_preserves_source(storage, tmp_path, monkeypatch, direction, command):
     from types import SimpleNamespace
-    from extension.siril.nodes.flip import flip_image
+    from astrophoto_software.siril.nodes.flip import flip_image
 
     source = tmp_path / "input.fit"
     source.write_bytes(b"source")
@@ -627,7 +627,7 @@ def test_flip_image_maps_direction_and_preserves_source(storage, tmp_path, monke
 ])
 def test_rotate_image_maps_parameters_and_preserves_source(storage, tmp_path, monkeypatch, angle, expand, interpolation, clamp, expected):
     from types import SimpleNamespace
-    from extension.siril.nodes.rotate import rotate_image
+    from astrophoto_software.siril.nodes.rotate import rotate_image
 
     source = tmp_path / "input.fit"
     source.write_bytes(b"source")
@@ -846,7 +846,7 @@ def storage(tmp_path, sample, bundle):
 def test_reduced_preview_reuses_float_input_but_queue_stretches_original(storage, bundle, sample, monkeypatch):
     from contextlib import ExitStack
     from io import BytesIO
-    from extension.siril import previews
+    from astrophoto_software.siril import previews
 
     prepared_factors = []
     processed_inputs = []
@@ -939,8 +939,8 @@ def test_integer_preview_input_keeps_blank_pixels_missing(tmp_path):
 
 
 def test_linear_match_preview_checks_reference_revision(storage, bundle, sample, tmp_path):
-    from extension.siril.nodes.linear_matching import linear_match_command
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.nodes.linear_matching import linear_match_command
+    from astrophoto_software.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -962,8 +962,8 @@ def test_linear_match_preview_checks_reference_revision(storage, bundle, sample,
 
 
 def test_guided_preview_rejects_incompatible_reference(storage, bundle, sample, tmp_path):
-    from extension.siril.nodes.edge_preserving import epf_command
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.nodes.edge_preserving import epf_command
+    from astrophoto_software.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -983,8 +983,8 @@ def test_guided_preview_rejects_incompatible_reference(storage, bundle, sample, 
 
 def test_preview_cleans_processing_workspace_before_publication(storage, bundle, sample, monkeypatch):
     from contextlib import contextmanager
-    from extension.siril import previews
-    from extension.siril.nodes.flip import flip_command
+    from astrophoto_software.siril import previews
+    from astrophoto_software.siril.nodes.flip import flip_command
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1015,7 +1015,7 @@ def test_preview_cleans_processing_workspace_before_publication(storage, bundle,
 
 
 def test_fill_preview_uses_rectangle_and_input_bit_depth(storage, bundle, sample):
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1030,7 +1030,7 @@ def test_fill_preview_uses_rectangle_and_input_bit_depth(storage, bundle, sample
 
 
 def test_rl_preview_uses_psf_snapshot_and_invalidates_on_change(storage, bundle, sample, tmp_path):
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1052,8 +1052,8 @@ def test_rl_preview_uses_psf_snapshot_and_invalidates_on_change(storage, bundle,
 
 @pytest.mark.parametrize("operation,parameters", [("sb", {"alpha": 3000.0, "iters": 1}), ("wiener", {"alpha": 500.0})])
 def test_deconvolution_preview_uses_actual_psf_size(storage, bundle, sample, tmp_path, operation, parameters, monkeypatch):
-    from extension.siril import previews
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril import previews
+    from astrophoto_software.siril.previews import PreviewJob
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1092,7 +1092,7 @@ def test_fits_inspection_validates_precision_metadata_and_truncation(sample):
 
 
 def test_preview_rejects_source_replaced_before_worker_starts(storage, bundle, sample, monkeypatch):
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     expected = inspect_fits(sample)[0].revision
     fits.writeto(sample, np.ones((70, 90), dtype=np.float32), overwrite=True)
@@ -1108,7 +1108,7 @@ def test_preview_rejects_source_replaced_before_worker_starts(storage, bundle, s
 def test_display_only_preview_does_not_publish_or_modify_result(storage, bundle, sample, monkeypatch):
     import shutil
 
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     original = sample.read_bytes()
     owner = str(uuid4())
@@ -1120,7 +1120,7 @@ def test_display_only_preview_does_not_publish_or_modify_result(storage, bundle,
         shutil.copyfile(path, output)
         return output, None
 
-    monkeypatch.setattr("extension.siril.previews.stretch", fake_stretch)
+    monkeypatch.setattr("astrophoto_software.siril.previews.stretch", fake_stretch)
     job = PreviewJob(str(uuid4()), owner, str(sample), PARAMS, display_only=True)
     bundle.previews.jobs[job.id] = job
     bundle.previews._run(job)
@@ -1138,9 +1138,9 @@ def test_display_only_preview_does_not_publish_or_modify_result(storage, bundle,
     ],
 )
 def test_real_cli_geometry_preserves_source_and_preview_scope(storage, bundle, tmp_path, operation, expected):
-    from extension.siril.nodes.flip import flip_command, flip_image
-    from extension.siril.previews import PreviewJob
-    from extension.siril.nodes.rotate import rotate_command, rotate_image
+    from astrophoto_software.siril.nodes.flip import flip_command, flip_image
+    from astrophoto_software.siril.previews import PreviewJob
+    from astrophoto_software.siril.nodes.rotate import rotate_command, rotate_image
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1176,7 +1176,7 @@ def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sam
     import shutil
     from io import BytesIO
 
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     original = sample.read_bytes()
     owner = str(uuid4())
@@ -1184,7 +1184,7 @@ def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sam
     formal = scope.output(scope.root, "image_result", "result.fit")
     formal.parent.mkdir(parents=True)
     formal.write_bytes(b"formal result")
-    monkeypatch.setattr("extension.siril.previews.script_target", lambda _runtime, _software, checkpoint: ("siril-cli", checkpoint))
+    monkeypatch.setattr("astrophoto_software.siril.previews.script_target", lambda _runtime, _software, checkpoint: ("siril-cli", checkpoint))
     monkeypatch.setattr(bundle.software, "current", lambda: {})
     stretched = []
 
@@ -1198,8 +1198,8 @@ def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sam
         shutil.copyfile(sample, script_dir / "result.fit")
         return ""
 
-    monkeypatch.setattr("extension.siril.previews.run_script", run)
-    monkeypatch.setattr("extension.siril.previews.stretch", render)
+    monkeypatch.setattr("astrophoto_software.siril.previews.run_script", run)
+    monkeypatch.setattr("astrophoto_software.siril.previews.stretch", render)
     job = PreviewJob(str(uuid4()), owner, str(sample), {}, display_only=True, operation=operation, input_factor=4)
     bundle.previews.jobs[job.id] = job
     bundle.previews._run(job)
@@ -1214,12 +1214,12 @@ def test_geometry_candidate_preview_does_not_publish_result(storage, bundle, sam
 
 
 def test_preview_worker_reports_internal_error_and_logs_diagnostic(storage, bundle, sample, monkeypatch, caplog):
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     def fail(_root):
         raise RuntimeError("private failure detail")
 
-    monkeypatch.setattr("extension.siril.previews.storage_config.load_storage_settings", fail)
+    monkeypatch.setattr("astrophoto_software.siril.previews.storage_config.load_storage_settings", fail)
     job = PreviewJob(str(uuid4()), str(uuid4()), str(sample), PARAMS)
     bundle.previews._run(job)
     assert job.state == "failed"
@@ -1229,12 +1229,12 @@ def test_preview_worker_reports_internal_error_and_logs_diagnostic(storage, bund
 
 
 def test_preview_worker_preserves_expected_storage_error(storage, bundle, sample, monkeypatch, caplog):
-    from extension.siril.previews import PreviewJob
+    from astrophoto_software.siril.previews import PreviewJob
 
     def fail(_root):
         raise StorageError("RECOVERY_REQUIRED")
 
-    monkeypatch.setattr("extension.siril.previews.storage_config.load_storage_settings", fail)
+    monkeypatch.setattr("astrophoto_software.siril.previews.storage_config.load_storage_settings", fail)
     job = PreviewJob(str(uuid4()), str(uuid4()), str(sample), PARAMS)
     bundle.previews._run(job)
     assert job.state == "failed"
@@ -1336,7 +1336,7 @@ def test_pilot_preview_uses_shared_display_statistics_without_resampling_process
     storage, bundle, sample, monkeypatch, pilot,
 ):
     from astrophoto.workflow.preview.stretch import render_preview_png
-    from extension.siril import previews
+    from astrophoto_software.siril import previews
 
     source = sample.parent / "rgb-float.fit"
     rng = np.random.default_rng(17)
@@ -1400,7 +1400,7 @@ def test_pilot_preview_uses_shared_display_statistics_without_resampling_process
 
 
 def test_current_result_reused_by_queue_without_replacing_its_output(storage, bundle, sample, monkeypatch):
-    from extension.siril import previews
+    from astrophoto_software.siril import previews
 
     calls = []
 
@@ -1436,7 +1436,7 @@ def test_current_result_reused_by_queue_without_replacing_its_output(storage, bu
 
 
 def test_autostretch_reuses_one_recent_result_until_the_source_or_result_changes(storage, bundle, sample, monkeypatch):
-    from extension.siril import previews
+    from astrophoto_software.siril import previews
 
     calls = []
 
@@ -1484,7 +1484,7 @@ def test_autostretch_reuses_one_recent_result_until_the_source_or_result_changes
 def test_latest_autostretch_request_wins_when_old_worker_finishes_last(storage, bundle, sample, monkeypatch, queue_waiting):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
-    from extension.siril import previews
+    from astrophoto_software.siril import previews
 
     started, release = Event(), Event()
 
@@ -1534,8 +1534,8 @@ def test_cli_provenance_rejects_changed_or_replaced_input(storage, bundle, sampl
 
     from astrophoto.workflow.preview.inspection import NodeTuning
     from astrophoto.storage.manager import fingerprint, source_stat
-    from extension.siril.commands import COMMANDS
-    from extension.siril.session import _stage, make_step
+    from astrophoto_software.siril.commands import COMMANDS
+    from astrophoto_software.siril.session import _stage, make_step
 
     tuning = NodeTuning(SimpleNamespace(storage=storage, processing_bundle=bundle))
     sources = {}
@@ -1822,8 +1822,8 @@ def test_real_cli_direct_path_and_chained_output(storage, bundle, sample):
 
 
 def test_generic_siril_arguments_are_tokens_not_script_lines():
-    from extension.siril.commands import COMMANDS
-    from extension.siril.session import make_step
+    from astrophoto_software.siril.commands import COMMANDS
+    from astrophoto_software.siril.session import make_step
 
     command = COMMANDS["profile"]
     step = make_step(command, '["-from=1,1", "-to=3,3", "-title=Two words"]', "", "", "")
@@ -1835,8 +1835,8 @@ def test_generic_siril_arguments_are_tokens_not_script_lines():
 
 
 def test_real_cli_shared_path_commands(storage, bundle, tmp_path):
-    from extension.siril.commands import COMMANDS
-    from extension.siril.session import execute_session, make_step
+    from astrophoto_software.siril.commands import COMMANDS
+    from astrophoto_software.siril.session import execute_session, make_step
 
     cli = os.getenv("ASTROPHOTO_SIRIL_TEST_CLI")
     if not cli:
@@ -1882,7 +1882,7 @@ def test_real_cli_shared_path_commands(storage, bundle, tmp_path):
 
 @pytest.mark.parametrize("failure", [PermissionError, RuntimeError])
 def test_siril_session_marker_cleanup_failure_is_diagnosed_and_retryable(tmp_path, monkeypatch, caplog, failure):
-    from extension.siril.session import _clear_pending
+    from astrophoto_software.siril.session import _clear_pending
 
     marker = tmp_path / "_astrophoto_pending.json"
     marker.write_text("{}", encoding="utf-8")
@@ -1907,7 +1907,7 @@ def test_formal_result_survives_failure_after_registration_commit(storage, bundl
     import shutil
     from sqlalchemy import select
     from astrophoto.database.library_models import FormalOutput
-    from extension.siril import processing
+    from astrophoto_software.siril import processing
 
     monkeypatch.setattr(bundle.software, "current", lambda: {"path": "unused", "fingerprint": [1], "verified_at": "now"})
 
@@ -1933,7 +1933,7 @@ def test_formal_result_survives_failure_after_registration_commit(storage, bundl
 
 def test_siril_session_reports_cleanup_failure_without_losing_published_results(storage, monkeypatch):
     from types import SimpleNamespace
-    from extension.siril import session
+    from astrophoto_software.siril import session
 
     fake_software = SimpleNamespace(current=lambda: {"path": str(storage.root / "siril-cli"), "fingerprint": [1]})
     monkeypatch.setattr(session, "executable", lambda _path: (None, [1]))

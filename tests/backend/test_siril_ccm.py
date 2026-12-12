@@ -7,9 +7,9 @@ import numpy as np
 from astropy.io import fits
 
 from astrophoto.storage.node_results import NodeResultStore
-from extension.siril import batch
-from extension.siril.nodes import ccm
-from extension.siril._dependencies import errors
+from astrophoto_software.siril import batch
+from astrophoto_software.siril.nodes import ccm
+from astrophoto_software.siril._dependencies import errors
 
 
 def test_ccm_command_uses_row_major_values_and_explicit_gamma_before_prefix():

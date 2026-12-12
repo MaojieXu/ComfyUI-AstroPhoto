@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from astrophoto.database.manager import DatabaseManager, SCHEMA_REVISION
 from astrophoto.equipment.devices.schemas import CreateDevice
 from astrophoto.equipment.devices.service import EquipmentService

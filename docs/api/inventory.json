@@ -16,7 +16,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.OperationId"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 202
       },
       {
@@ -34,7 +34,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.PreviewResult"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 200
       },
       {
@@ -51,7 +51,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.ImportStatus"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 200
       },
       {
@@ -68,7 +68,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.ImportStatus"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 200
       },
       {
@@ -85,7 +85,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.ImportStatus"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 202
       },
       {
@@ -102,7 +102,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.AssetPath"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 200
       }
     ],
@@ -111,49 +111,49 @@
         "handler": "socket",
         "method": "GET",
         "path": "/canvas/socket",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 101
       },
       {
         "handler": "agent",
         "method": "GET",
         "path": "/canvas/sessions",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "POST",
         "path": "/canvas/commands",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "GET",
         "path": "/canvas/commands/{id}",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "POST",
         "path": "/canvas/node/{action}",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "create_workflow",
         "method": "POST",
         "path": "/canvas/workflows",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 200
       },
       {
         "handler": "agent",
         "method": "GET",
         "path": "/canvas/outputs/{id}",
-        "source": "astrophoto/workflow/canvas/routes.py",
+        "source": "src/astrophoto/workflow/canvas/routes.py",
         "status": 200
       }
     ],
@@ -172,7 +172,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.routes.list_projects.response%20GET%20~1catalog~1projects"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 200
       },
       {
@@ -190,7 +190,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.ProjectRecord"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 201
       },
       {
@@ -210,7 +210,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.ProjectView"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 200
       },
       {
@@ -231,7 +231,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.ProjectRecord"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 200
       },
       {
@@ -252,7 +252,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.Removal"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 200
       },
       {
@@ -273,7 +273,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.Nodes"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 201
       },
       {
@@ -294,7 +294,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.ProjectNode"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 201
       },
       {
@@ -315,7 +315,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.Nodes"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 201
       },
       {
@@ -336,7 +336,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.ProjectNode"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 200
       },
       {
@@ -357,7 +357,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.projects.schemas.Removal"
           }
         },
-        "source": "astrophoto/assets/projects/routes.py",
+        "source": "src/astrophoto/assets/projects/routes.py",
         "status": 200
       },
       {
@@ -378,7 +378,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.routes.inspect_folder.response%20POST%20~1catalog~1source-folder"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -398,7 +398,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.MemberPage"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -415,7 +415,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.SubframeFile"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -432,7 +432,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -453,7 +453,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.CatalogTask"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 202
       },
       {
@@ -474,7 +474,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -495,7 +495,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.CatalogPage"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -513,7 +513,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.Comparisons"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -531,7 +531,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.BatchBindingResult"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -552,7 +552,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.Comparisons"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -569,7 +569,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.MasterList"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -586,7 +586,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.Unlinked"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -607,7 +607,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -624,7 +624,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -644,7 +644,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.CatalogPage"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -664,7 +664,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.CatalogResource"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -685,7 +685,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.CatalogResource"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       },
       {
@@ -706,7 +706,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
-        "source": "astrophoto/assets/catalog/routes.py",
+        "source": "src/astrophoto/assets/catalog/routes.py",
         "status": 200
       }
     ],
@@ -718,7 +718,7 @@
         "path": "/diagnostics/session-log",
         "request_body": "none",
         "schemas": {},
-        "source": "astrophoto/system/routes.py",
+        "source": "src/astrophoto/system/routes.py",
         "status": 200
       },
       {
@@ -736,7 +736,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.FrontendReportResponse"
           }
         },
-        "source": "astrophoto/system/routes.py",
+        "source": "src/astrophoto/system/routes.py",
         "status": 202
       },
       {
@@ -751,7 +751,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
           }
         },
-        "source": "astrophoto/system/routes.py",
+        "source": "src/astrophoto/system/routes.py",
         "status": 204
       },
       {
@@ -766,7 +766,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.Empty"
           }
         },
-        "source": "astrophoto/system/routes.py",
+        "source": "src/astrophoto/system/routes.py",
         "status": 204
       },
       {
@@ -784,7 +784,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.NotificationReportResponse"
           }
         },
-        "source": "astrophoto/system/routes.py",
+        "source": "src/astrophoto/system/routes.py",
         "status": 202
       }
     ],
@@ -804,7 +804,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.direct_imports.schemas.PreviewResponse"
           }
         },
-        "source": "astrophoto/assets/direct_imports/routes.py",
+        "source": "src/astrophoto/assets/direct_imports/routes.py",
         "status": 200
       },
       {
@@ -822,7 +822,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.direct_imports.schemas.JobResponse"
           }
         },
-        "source": "astrophoto/assets/direct_imports/routes.py",
+        "source": "src/astrophoto/assets/direct_imports/routes.py",
         "status": 201
       },
       {
@@ -839,7 +839,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.direct_imports.schemas.JobResponse"
           }
         },
-        "source": "astrophoto/assets/direct_imports/routes.py",
+        "source": "src/astrophoto/assets/direct_imports/routes.py",
         "status": 200
       },
       {
@@ -860,7 +860,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.direct_imports.schemas.JobResponse"
           }
         },
-        "source": "astrophoto/assets/direct_imports/routes.py",
+        "source": "src/astrophoto/assets/direct_imports/routes.py",
         "status": 200
       },
       {
@@ -880,7 +880,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.direct_imports.schemas.FileReceipt"
           }
         },
-        "source": "astrophoto/assets/direct_imports/routes.py",
+        "source": "src/astrophoto/assets/direct_imports/routes.py",
         "status": 200
       }
     ],
@@ -900,7 +900,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
           }
         },
-        "source": "astrophoto/equipment/devices/routes.py",
+        "source": "src/astrophoto/equipment/devices/routes.py",
         "status": 200
       },
       {
@@ -917,7 +917,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.schemas.DeletionImpact"
           }
         },
-        "source": "astrophoto/equipment/devices/routes.py",
+        "source": "src/astrophoto/equipment/devices/routes.py",
         "status": 200
       },
       {
@@ -934,7 +934,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DevicePage"
           }
         },
-        "source": "astrophoto/equipment/devices/routes.py",
+        "source": "src/astrophoto/equipment/devices/routes.py",
         "status": 200
       },
       {
@@ -951,7 +951,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
           }
         },
-        "source": "astrophoto/equipment/devices/routes.py",
+        "source": "src/astrophoto/equipment/devices/routes.py",
         "status": 200
       },
       {
@@ -969,7 +969,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
           }
         },
-        "source": "astrophoto/equipment/devices/routes.py",
+        "source": "src/astrophoto/equipment/devices/routes.py",
         "status": 201
       },
       {
@@ -987,7 +987,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
           }
         },
-        "source": "astrophoto/equipment/devices/routes.py",
+        "source": "src/astrophoto/equipment/devices/routes.py",
         "status": 204
       },
       {
@@ -1005,7 +1005,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
           }
         },
-        "source": "astrophoto/equipment/trains/routes.py",
+        "source": "src/astrophoto/equipment/trains/routes.py",
         "status": 200
       },
       {
@@ -1022,7 +1022,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.schemas.DeletionImpact"
           }
         },
-        "source": "astrophoto/equipment/trains/routes.py",
+        "source": "src/astrophoto/equipment/trains/routes.py",
         "status": 200
       },
       {
@@ -1039,7 +1039,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainPage"
           }
         },
-        "source": "astrophoto/equipment/trains/routes.py",
+        "source": "src/astrophoto/equipment/trains/routes.py",
         "status": 200
       },
       {
@@ -1057,7 +1057,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
           }
         },
-        "source": "astrophoto/equipment/trains/routes.py",
+        "source": "src/astrophoto/equipment/trains/routes.py",
         "status": 201
       },
       {
@@ -1074,7 +1074,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
           }
         },
-        "source": "astrophoto/equipment/trains/routes.py",
+        "source": "src/astrophoto/equipment/trains/routes.py",
         "status": 200
       },
       {
@@ -1092,7 +1092,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
           }
         },
-        "source": "astrophoto/equipment/trains/routes.py",
+        "source": "src/astrophoto/equipment/trains/routes.py",
         "status": 204
       }
     ],
@@ -1113,7 +1113,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.CatalogTask"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 202
       },
       {
@@ -1131,7 +1131,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.ImportStatus"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 200
       },
       {
@@ -1153,7 +1153,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.OperationId"
           }
         },
-        "source": "astrophoto/assets/imports/routes.py",
+        "source": "src/astrophoto/assets/imports/routes.py",
         "status": 202
       },
       {
@@ -1170,7 +1170,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.fits_routes.FitsPage"
           }
         },
-        "source": "astrophoto/assets/library/fits_routes.py",
+        "source": "src/astrophoto/assets/library/fits_routes.py",
         "status": 200
       },
       {
@@ -1188,7 +1188,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.named.SubframesResult"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1206,7 +1206,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.imports.schemas.CatalogTask"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 202
       },
       {
@@ -1224,7 +1224,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.named.UpdateResult"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1242,7 +1242,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1260,7 +1260,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1278,7 +1278,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.resolution.ResolveResult"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1295,7 +1295,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.schemas.AssetPage"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1312,7 +1312,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.schemas.AssetRecord"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1329,7 +1329,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.schemas.ImportGroupPage"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1347,7 +1347,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.schemas.AssetRecord"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 201
       },
       {
@@ -1368,7 +1368,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.schemas.AssetRecord"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1385,7 +1385,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionImpact"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       },
       {
@@ -1406,7 +1406,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.assets.library.managed_schemas.DeletionReceipt"
           }
         },
-        "source": "astrophoto/assets/library/routes.py",
+        "source": "src/astrophoto/assets/library/routes.py",
         "status": 200
       }
     ],
@@ -1418,7 +1418,7 @@
         "path": "/mcp",
         "request_body": "none",
         "schemas": {},
-        "source": "astrophoto/host/mcp_runtime.py",
+        "source": "src/astrophoto/host/mcp_runtime.py",
         "status": 200
       },
       {
@@ -1428,7 +1428,7 @@
         "path": "/mcp/retry",
         "request_body": "none",
         "schemas": {},
-        "source": "astrophoto/host/mcp_runtime.py",
+        "source": "src/astrophoto/host/mcp_runtime.py",
         "status": 200
       }
     ],
@@ -1441,10 +1441,10 @@
         "request_body": "none",
         "schemas": {
           "response": {
-            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+            "$ref": "#/http_schemas/models/serialization.astrophoto_software.siril.schemas.SoftwareStatus"
           }
         },
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
@@ -1455,10 +1455,10 @@
         "request_body": "none",
         "schemas": {
           "response": {
-            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareDiscovery"
+            "$ref": "#/http_schemas/models/serialization.astrophoto_software.siril.schemas.SoftwareDiscovery"
           }
         },
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
@@ -1470,13 +1470,13 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.extension.siril.schemas.SoftwarePath"
+            "$ref": "#/http_schemas/models/validation.astrophoto_software.siril.schemas.SoftwarePath"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+            "$ref": "#/http_schemas/models/serialization.astrophoto_software.siril.schemas.SoftwareStatus"
           }
         },
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
@@ -1487,10 +1487,10 @@
         "request_body": "none",
         "schemas": {
           "response": {
-            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+            "$ref": "#/http_schemas/models/serialization.astrophoto_software.siril.schemas.SoftwareStatus"
           }
         },
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
@@ -1502,13 +1502,13 @@
         "request_body": "json",
         "schemas": {
           "body": {
-            "$ref": "#/http_schemas/models/validation.extension.siril.schemas.SoftwareEnabled"
+            "$ref": "#/http_schemas/models/validation.astrophoto_software.siril.schemas.SoftwareEnabled"
           },
           "response": {
-            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.SoftwareStatus"
+            "$ref": "#/http_schemas/models/serialization.astrophoto_software.siril.schemas.SoftwareStatus"
           }
         },
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
@@ -1519,73 +1519,73 @@
         "request_body": "none",
         "schemas": {
           "response": {
-            "$ref": "#/http_schemas/models/serialization.extension.siril.schemas.CommandCatalogue"
+            "$ref": "#/http_schemas/models/serialization.astrophoto_software.siril.schemas.CommandCatalogue"
           }
         },
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
         "handler": "spcc_references",
         "method": "GET",
         "path": "/siril/spcc-references",
-        "source": "extension/siril/routes.py",
+        "source": "src/astrophoto_software/siril/routes.py",
         "status": 200
       },
       {
         "handler": "crop_preview",
         "method": "POST",
         "path": "/siril/crop-preview",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "start_result_preview",
         "method": "POST",
         "path": "/siril/result-preview",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 202
       },
       {
         "handler": "start_single_image_preview",
         "method": "POST",
         "path": "/siril/single-image-preview/{kind}",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 202
       },
       {
         "handler": "start_preview",
         "method": "POST",
         "path": "/previews/siril/{command_id}",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 202
       },
       {
         "handler": "preview_status",
         "method": "GET",
         "path": "/previews/jobs/{id}",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "cancel_preview",
         "method": "POST",
         "path": "/previews/jobs/{id}/cancel",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "validate_preview",
         "method": "GET",
         "path": "/previews/jobs/{id}/validate",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 200
       },
       {
         "handler": "image",
         "method": "GET",
         "path": "/previews/jobs/{id}/{side}",
-        "source": "extension/siril/preview_routes.py",
+        "source": "src/astrophoto_software/siril/preview_routes.py",
         "status": 200
       }
     ],
@@ -1601,7 +1601,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.system.schemas.SystemStatus"
           }
         },
-        "source": "astrophoto/system/routes.py",
+        "source": "src/astrophoto/system/routes.py",
         "status": 200
       }
     ],
@@ -1617,7 +1617,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1631,7 +1631,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1650,7 +1650,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1669,7 +1669,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 202
       },
       {
@@ -1688,7 +1688,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageStatus"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 202
       },
       {
@@ -1707,7 +1707,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.NoticeAcknowledged"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1721,7 +1721,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.OperationList"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1739,7 +1739,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageLayoutReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1757,7 +1757,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.StorageSettings"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1775,7 +1775,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.Updated"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1793,7 +1793,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 201
       },
       {
@@ -1810,7 +1810,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.DirectoryListing"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1829,7 +1829,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.PathReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 201
       },
       {
@@ -1846,7 +1846,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.PathReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1865,7 +1865,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.routes.native_picker.response%20POST%20~1storage~1native-picker"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1886,7 +1886,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1908,7 +1908,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationRemovalImpact"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1930,7 +1930,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationRemoval"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1947,7 +1947,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.LocationReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1968,7 +1968,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.VolumeStatus"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       },
       {
@@ -1986,7 +1986,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.storage.schemas.CacheClearReceipt"
           }
         },
-        "source": "astrophoto/storage/routes.py",
+        "source": "src/astrophoto/storage/routes.py",
         "status": 200
       }
     ],
@@ -1995,21 +1995,21 @@
         "handler": "_handle",
         "method": "GET",
         "path": "/workflow/status",
-        "source": "astrophoto/workflow/execution/routes.py",
+        "source": "src/astrophoto/workflow/execution/routes.py",
         "status": 200
       },
       {
         "handler": "_handle",
         "method": "POST",
         "path": "/workflow/jobs/{id}/cancel",
-        "source": "astrophoto/workflow/execution/routes.py",
+        "source": "src/astrophoto/workflow/execution/routes.py",
         "status": 200
       },
       {
         "handler": "_handle",
         "method": "GET",
         "path": "/workflow/artifacts/{id}",
-        "source": "astrophoto/workflow/execution/routes.py",
+        "source": "src/astrophoto/workflow/execution/routes.py",
         "status": 200
       }
     ],
@@ -2025,7 +2025,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.routes.NodeWidgets"
           }
         },
-        "source": "astrophoto/workflow/preview/routes.py",
+        "source": "src/astrophoto/workflow/preview/routes.py",
         "status": 200
       },
       {
@@ -2040,7 +2040,7 @@
             "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.routes.FitsPreviewInput"
           }
         },
-        "source": "astrophoto/workflow/preview/routes.py",
+        "source": "src/astrophoto/workflow/preview/routes.py",
         "status": 200
       },
       {
@@ -2054,7 +2054,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.schemas.PreviewSettings"
           }
         },
-        "source": "astrophoto/workflow/preview/routes.py",
+        "source": "src/astrophoto/workflow/preview/routes.py",
         "status": 200
       },
       {
@@ -2072,7 +2072,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.schemas.PreviewSettings"
           }
         },
-        "source": "astrophoto/workflow/preview/routes.py",
+        "source": "src/astrophoto/workflow/preview/routes.py",
         "status": 200
       },
       {
@@ -2089,7 +2089,7 @@
             "$ref": "#/http_schemas/models/serialization.astrophoto.api.contract.Empty"
           }
         },
-        "source": "astrophoto/workflow/preview/routes.py",
+        "source": "src/astrophoto/workflow/preview/routes.py",
         "status": 200
       }
     ]
@@ -17372,13 +17372,13 @@
       "serialization.astrophoto.workflow.preview.schemas.PreviewSettings": {
         "$ref": "#/http_schemas/$defs/PreviewSettings"
       },
-      "serialization.extension.siril.schemas.CommandCatalogue": {
+      "serialization.astrophoto_software.siril.schemas.CommandCatalogue": {
         "$ref": "#/http_schemas/$defs/CommandCatalogue"
       },
-      "serialization.extension.siril.schemas.SoftwareDiscovery": {
+      "serialization.astrophoto_software.siril.schemas.SoftwareDiscovery": {
         "$ref": "#/http_schemas/$defs/SoftwareDiscovery"
       },
-      "serialization.extension.siril.schemas.SoftwareStatus": {
+      "serialization.astrophoto_software.siril.schemas.SoftwareStatus": {
         "$ref": "#/http_schemas/$defs/SoftwareStatus"
       },
       "validation.astrophoto.api.contract.Empty": {
@@ -17630,10 +17630,10 @@
       "validation.astrophoto.workflow.preview.schemas.UpdatePreviewSettings": {
         "$ref": "#/http_schemas/$defs/UpdatePreviewSettings"
       },
-      "validation.extension.siril.schemas.SoftwareEnabled": {
+      "validation.astrophoto_software.siril.schemas.SoftwareEnabled": {
         "$ref": "#/http_schemas/$defs/SoftwareEnabled"
       },
-      "validation.extension.siril.schemas.SoftwarePath": {
+      "validation.astrophoto_software.siril.schemas.SoftwarePath": {
         "$ref": "#/http_schemas/$defs/SoftwarePath"
       }
     }
