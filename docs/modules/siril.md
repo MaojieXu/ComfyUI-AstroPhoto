@@ -111,7 +111,6 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 | `src/astrophoto_software/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
 | `src/astrophoto/assets/fits.py`、`src/astrophoto/workflow/preview/`、`src/astrophoto/nodes/`、`src/astrophoto/host/scientific_node.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
 | `src/astrophoto_software/siril/frontend/`、`src/frontend/src/node_components/` | Bundle 提供软件设置、参数与候选界面。公共前端按节点声明提供共享控件。 |
-| `src/astrophoto_software/siril/tests/`、`src/frontend/tests/components/ScientificNodes.test.ts`、`src/frontend/tests/host/siril-host.mjs` | 后端、真实 HTTP、Vue Widget 交互和 ComfyUI 端到端证据。 |
 
 路径端口复用 ComfyUI Backend 0.46.0 V3 的 `io.Custom` 和 `NodeOutput`。宿主将上游输出值直接交给下游，AstroPhoto 为 `IMAGE_PATH` 定义路径校验。UI 复用 Frontend 1.59.6 的 `registerExtension`、`nodeCreated`、`addDOMWidget`、`onWidgetChanged` 和 `fetchApi`，并沿用宿主主题与本地化。生命周期对齐官方 `uploadAudio.ts` 和 `previewAny.ts`。滑动分割的指针和键盘交互适配官方 `VideoCompareSlider.vue`。Siril 执行沿用 AstroPhoto 的受控目录及官方 CLI。
 
@@ -171,4 +170,4 @@ Siril 命令会话的结果已发布但恢复标记清理失败时，结果路�
 | --- | --- |
 | 业务模块 | `src/astrophoto_software/siril/{software,cli,commands,session,processing,previews}.py`、`src/astrophoto_software/siril/nodes/` |
 | 注册与命令表 | `src/astrophoto_software/siril/registry.py`、`src/astrophoto_software/siril/command_table.py`、`src/astrophoto_software/siril/command_presentation.py` |
-| 测试 | `src/astrophoto_software/siril/tests/`、`src/frontend/tests/components/ScientificNodes.test.ts`、`src/frontend/tests/host/siril-host.mjs` |
+| 测试 | [Siril 测试说明](../../src/astrophoto_software/siril/tests/README.md)；前端见 `src/frontend/tests/components/ScientificNodes.test.ts` 与 [前端测试说明](../../src/frontend/tests/README.md) |

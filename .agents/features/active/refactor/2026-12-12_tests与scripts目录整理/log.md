@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-- 状态：**实施中，S1–S3 已完成，S4 未开始**。D1–D7 保持有效。
+- 状态：**实施中，S1–S4 已完成，S5 未开始**。D1–D7 保持有效。
 - 目标与范围：整理测试、文档与脚本归属，保留现有覆盖和保留脚本的行为。D6 明确退役的入口除外。
-- 当前进度：S1（共享宿主替身）、S2（迁移 Siril 测试并同步收集、CI 与发行边界）、S3（迁移测试工具与数据）已完成并提交。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
+- 当前进度：S1–S3 已完成并提交；S4（合并测试文档）已完成，全量 1582 passed / 59 skipped，唯一失败来自并行工作的未跟踪 Feature 记录。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
 - [审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。流程缺口已在两份计划中修订。实施前按总览建立同环境基线。
 - 当前无新增方向性决策。测试范围、产品架构或 D1–D7 如需变更，先交用户决定。
 - 并行工作提示：工作树存在另一个未跟踪的 Feature 目录 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/`，非本次范围，未读取、未暂存。
@@ -134,6 +134,11 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12｜移动｜`scripts/test_performance_report.py`｜S3：到 `tests/tools/performance_report.py`，去掉 `test_` 前缀。
 - 2026-12-12｜移动｜`scripts/pi_shell_probe/`｜S3：到 `.agents/evidence/pi-mcp-probe/`。
 - 2026-12-12｜修改｜`tests/integration/test_photography_library.py`、`docs/development.md`｜S3：改为 `tests/assets` 路径注入与新命令。
+- 2026-12-12｜修改｜`docs/development.md`｜S4：分层章节只留分层表、落点规则、门控开关、共享 fixture 与工程脚本表；命令合并到「常用命令」；素材表降级为案例索引；补 `tests/host/node_components_smoke.py` 入口。
+- 2026-12-12｜新增｜`src/astrophoto_software/siril/tests/README.md`、`src/frontend/tests/README.md`｜S4：包内测试文档。
+- 2026-12-12｜修改｜`docs/README.md`、`docs/modules/{siril,nodes,workflow,assets,equipment,storage,frontend}.md`｜S4：去掉文件名清单，指向模块测试行与包内 README；删除 `siril.md` 重复证据行。
+- 2026-12-12｜修改｜`AGENTS.md`｜S4：命令块收敛为常用门禁并指向开发指南。
+- 2026-12-12｜修改｜`tests/packaging/test_document_navigation.py`｜S4：把两份包内 README 纳入出链检查。
 
 ## 关键变化
 以下按时间保留历史记录。早期数量、候选和推断以最新审计及修订方案为准。
@@ -164,3 +169,6 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12：S3 只改了一处 pytest 的脚本导入（`tests/integration/test_photography_library.py` 的 `syspath_prepend` 与 `make_tasks` 来源）。其余六处 `from scripts.*`（`test_api_inventory.py:12,116,141`、`test_contents.py:12`、`test_versions.py:5`、`tests/nodes/test_registration.py:150`）仍指向未移动的工程脚本，保持不变并通过。
 - 2026-12-12：S3 验证：资产脚本生成 71 个合成文件并通过校验；两个脚本的 `--help` 可启动；性能工具对两棵树各跑一次，分别命中 `src/astrophoto_software/siril/tests/units/test_siril_session_cleanup.py` 与 `tests/packaging/test_document_navigation.py`，状态 ok；工具的文件清单一共 170 个，与 pytest 收集到的 170 个文件完全一致（双向差集为空）。全量 1582 passed / 59 skipped，另有 1 项失败仍是并行工作的未跟踪 Feature 记录所致。
 - 2026-12-12：S3 未验证项：`import_library_test_assets.py --execute` 与 `seed_equipment_fixture.py` 的真实写库路径需要在已核实的隔离宿主与数据根上进行，本轮只验证了启动、导入与 `--help`。
+- 2026-12-12：S4 完成。`docs/development.md` 的测试章节改为「分层表 + 落点规则 + 门控开关 + 共享 fixture + 工程脚本表 + 案例索引」，四处门禁命令副本合并为一处（`## 常用命令`），`AGENTS.md` 只保留常用门禁并指向该节。新增 `src/astrophoto_software/siril/tests/README.md`（运行方式、接缝、环境变量、快照维护、未覆盖项）与 `src/frontend/tests/README.md`（Vitest 与 8 个 `.mjs` 宿主脚本、逐脚本环境变量与副作用、与根 `tests/host/` 的消歧）。两份 README 纳入 `test_document_navigation.py` 的出链检查。
+- 2026-12-12：S4 同步的引用：`docs/README.md` 第三列去掉测试文件名改为模块测试行链接；`docs/modules/siril.md` 删除与测试行重复的证据行；`assets`、`equipment`、`storage`、`workflow` 四处“自动化覆盖见下方测试入口”统一指向开发指南的分层章节；`docs/modules/frontend.md` 只留索引；`.agents/skills/comfy-frontend/references/host-routes.md` 的 `siril_locales.py` 标签更正为 `node_locales.py`。`docs/development.md` 的仓库布局与路由观察器命令同步到两棵测试树。
+- 2026-12-12：S4 验收场景 1（新增测试落点唯一）：按落点规则逐条代入「Siril 会话超时」「设备删除影响」「MCP 分页」，分别落入 `siril/tests/units/`、`tests/integration/test_equipment_api.py`、`tests/mcp/`，各自只有一种结论，且规则本身不要求再读第二个文件。场景 2（脚本归属可见）：根 `scripts/` 五个脚本在 `docs/development.md` 都有命令与用途行，`api_inventory.py` 与 `render_api_reference.py` 另在 `docs/api/README.md` 有完整命令；`tests/assets/` 与 `tests/tools/performance_report.py` 有入口；`pi_shell_probe` 已移出可执行目录。

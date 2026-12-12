@@ -17,8 +17,8 @@
 | `src/frontend/tests/`、`src/frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
 | `js/`、`locales/` | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译 |
 | `src/astrophoto/mcp/`、`tests/mcp/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 会话与任务来源 |
-| `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界 |
-| `pyproject.toml`、`scripts/`、`.github/workflows/` | 版本源与 uv 项目，发行、安装验证和 Siril 翻译脚本，CI 与发布流程 |
+| `tests/`、`src/astrophoto_software/siril/tests/` | 根 `tests/` 放项目级、跨组件与发行边界测试；每个 software 在自己的目录内放行为测试，共享宿主替身在 `tests/support/` |
+| `pyproject.toml`、`scripts/`、`tests/assets/`、`.github/workflows/` | 版本源与 uv 项目；常用工程脚本；测试数据工具；CI 与发布流程 |
 | `docs/`、`.agents/` | 长期文档与开发 Agent 资料；Feature 生命周期见 [feature-lifespan](../.agents/skills/feature-lifespan/SKILL.md) |
 
 ## 环境基准
@@ -79,6 +79,12 @@ pnpm -C src/frontend test
 pnpm -C src/frontend build
 pnpm -C src/frontend check:build
 pnpm -C src/frontend check:proxy
+uv run pytest
+uv run pytest tests/nodes tests/backend src/astrophoto_software/siril/tests/units src/astrophoto_software/siril/tests/nodes
+uv run pytest tests/integration src/astrophoto_software/siril/tests/integration -m "not host"
+uv run pytest tests/packaging
+uv run pytest tests/mcp
+uv run pytest src/astrophoto_software/siril/tests
 ```
 
 `build` 生成 `js/main.js` 和 `js/assets/main.css`；前端开发默认运行 `pnpm -C src/frontend watch`（`vite build --watch`）。启动前检查是否已有适用于当前工作树的监听进程：有则复用，没有则启动一个，确认首次构建和本次变更的构建成功；监听构建成功后不重复 `build`。只需单项组件测试时用 `pnpm -C src/frontend exec vitest run tests/components/<file>`，避免重复构建。发布或任务要求验证独立构建产物时才执行 `build`。
@@ -89,26 +95,40 @@ pnpm -C src/frontend check:proxy
 
 | 层次 | 入口 | 可以证明 | 不能单独证明 |
 | --- | --- | --- | --- |
-| 单元 | `tests/nodes/`、`tests/backend/`、`tests/mcp/` | 节点 Schema、领域规则、失败和资源责任；MCP 使用内存 Client 和 HTTPX 替身 | 实际宿主、网络及外部软件行为 |
-| HTTP 集成 | `tests/integration/` 非 host | aiohttp 路由、真实请求解析、状态与数据库/文件副作用 | ComfyUI 实际加载或真实跨进程部署 |
-| 浏览器组件 | `src/frontend/tests/` | Vue 交互、请求失败、组件状态及部分真实构建加载 | 不同宿主版本或真实处理结果 |
-| 真实宿主 / 外部软件 | `tests/integration/` 的 host 标记、`src/frontend/tests/host/` | 指定版本和环境中的注册、工作流、UI 或 CLI 行为 | 其他版本、平台和未执行场景 |
+| 单元 | `tests/nodes/`、`tests/backend/`、`tests/mcp/`、`src/astrophoto_software/siril/tests/units/`、`src/astrophoto_software/siril/tests/nodes/` | 节点 Schema、领域规则、失败和资源责任；MCP 使用内存 Client 和 HTTPX 替身 | 实际宿主、网络及外部软件行为 |
+| HTTP 集成 | `tests/integration/` 非 host、`src/astrophoto_software/siril/tests/integration/` | aiohttp 路由、真实请求解析、状态与数据库/文件副作用 | ComfyUI 实际加载或真实跨进程部署 |
+| 浏览器组件 | `src/frontend/tests/` 的 `*.test.ts` | Vue 交互、请求失败、组件状态及部分真实构建加载 | 不同宿主版本或真实处理结果 |
+| 真实宿主 / 外部软件 | `tests/integration/` 的 host 标记、`tests/host/node_components_smoke.py`、`src/frontend/tests/host/*.mjs` | 指定版本和环境中的注册、工作流、UI 或 CLI 行为 | 其他版本、平台和未执行场景 |
 | 打包和契约 | `tests/packaging/`、`scripts/api_inventory.py` | 发行构件内容与版本、MCP 与 Extension 的导入边界、文档入口与归档日志、HTTP 注册与 MCP 声明 Schema 的快照 | 全字段业务语义或实际目标环境运行 |
 
-```sh
-uv run pytest tests/nodes tests/backend
-uv run pytest tests/integration -m "not host"
-uv run pytest tests/packaging
-uv run pytest tests/mcp
-```
+**落点规则。** 新增测试按下列顺序判定一次，不需要再读其他文件：
 
-节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 `NodeOutput`，使用覆盖宿主 API 的窄 test double（`tests/conftest.py`）。Core 测试验证路径/配置和导入无写入副作用。MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP，与其他测试共用根 pytest 配置和同一个开发环境。根 pytest 默认收集 nodes/backend/integration/packaging/mcp，真实 host 测试默认 skip，不扫描 `reference/`。
+1. 只描述单个 software 的行为 → `src/astrophoto_software/<name>/tests/`；Siril 的运行方式、环境变量与快照维护见 [Siril 测试说明](../src/astrophoto_software/siril/tests/README.md)。
+2. 业务核心调用 software 的接缝，或删除该 software 后断言仍成立 → 根 `tests/`，例：`tests/backend/test_fits_png.py`、`tests/backend/test_storage_init.py`、`tests/integration/test_canvas_api.py`、`tests/integration/test_preview_result_routes.py`。
+3. 跨组件真实 HTTP → `tests/integration/`；发行边界、文档导航与 API 清单 → `tests/packaging/`。
+4. 前端组件与宿主适配 → `src/frontend/tests/`；真实宿主脚本 → `src/frontend/tests/host/`，命令与前置见 [前端测试说明](../src/frontend/tests/README.md)。
 
-契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
+**门控开关。** `host` marker 默认跳过，设置 `COMFYUI_TEST_URL` 后运行。环境变量：`COMFYUI_TEST_URL`、`ASTROPHOTO_SIRIL_TEST_CLI`、`ASTROPHOTO_SIRIL_TEST_FITS`、`ASTROPHOTO_SIRIL_EVIDENCE`、`ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_TEST_BACKUP_VOLUME`、`ASTROPHOTO_BASELINE_WORKFLOW`、`ASTROPHOTO_MIGRATION_EVIDENCE`；前端宿主脚本另有 `ASTROPHOTO_TEST_*`，逐项见前端测试说明。未设置时相应用例 skip，原因写在 `-rs` 输出中；skip 不等于通过。
 
-### 素材库与设备库测试入口
+**共享 fixture 与夹具。** 两棵 Python 测试树共用 `tests/support/host_doubles.py` 的 `extension` 与 `source_path`，两个 `conftest.py` 各写一行导入；MCP 日志隔离由 `tests/mcp/conftest.py` 管理；前端环境在 `src/frontend/tests/setup.ts` 与 `src/frontend/tests/host/fixtures.ts`；Siril Schema 快照在 `src/astrophoto_software/siril/tests/fixtures/siril_schema.json`；合成素材与设备夹具的生成、校验和导入脚本在 `tests/assets/`。夹具就近放置，不建集中 data 根。
 
-先按方法和路径在[接口参考](api/README.md)定位实现，再按下表选取行为测试；每行可独立运行 `uv run pytest -q <文件或节点>`。
+**工程脚本。** 根 `scripts/` 只放常用工程脚本，每个都有文档入口：
+
+| 脚本 | 命令 | 用途 |
+| --- | --- | --- |
+| `release.py` | `uv run python scripts/release.py check`、`registry`、`artifacts` | 版本、必要文件与发行包边界 |
+| `api_inventory.py` | `uv run python -m scripts.api_inventory --output docs/api/inventory.json` | 生成注册表与 MCP 工具清单，见 [接口参考](api/README.md) |
+| `render_api_reference.py` | `uv run python scripts/render_api_reference.py --output build/api-reference` | 由清单渲染参考页 |
+| `node_locales.py` | `uv run python scripts/node_locales.py --check` | 节点中文词条同步校验 |
+| `start_astrophoto_dev_host.ps1` | `powershell -File scripts/start_astrophoto_dev_host.ps1` | 后台启动开发宿主 |
+
+测试数据工具迁到 `tests/assets/`（生成、校验、导入合成素材与设备夹具），逐文件耗时与内存报告用 `uv run python tests/tools/performance_report.py --top 20`，一次性调查证据在 `.agents/evidence/`。
+
+根 pytest 按 `testpaths` 收集两棵测试树；真实 host 测试默认 skip，不扫描 `reference/`。契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
+
+### 案例索引
+
+先按方法或路径在[接口参考](api/README.md)定位实现，再按下表选取行为测试；每行可独立运行 `uv run pytest -q <文件或节点>`。
 
 | 修改内容 | 测试入口 | 主要断言 |
 | --- | --- | --- |
@@ -126,7 +146,7 @@ uv run pytest tests/mcp
 审计完整 HTTP 覆盖时，在隔离集成测试上启用[路由观察器](../tests/library_http_report.py)，报告按方法和实际匹配的路由模板列出已通过用例观察到的成功响应：
 
 ```sh
-uv run pytest tests/integration -m "not host" -p tests.library_http_report --library-http-report .artifact/library-http-report.json
+uv run pytest tests/integration src/astrophoto_software/siril/tests/integration -m "not host" -p tests.library_http_report --library-http-report .artifact/library-http-report.json
 ```
 
 显式传入 `--library-http-report` 会检查全部目标路由，遗漏任何一条成功路径时返回非零。CI 的非宿主集成步骤启用同一观察器，并按 Python 版本上传覆盖报告。
@@ -179,7 +199,9 @@ pnpm -C src/frontend test:host
 pnpm -C src/frontend test:host --nodes-2
 ```
 
-`test:host` 使用真实浏览器检查侧栏、画布和工作流，脚本位于 `src/frontend/tests/host/`。
+`test:host` 使用真实浏览器检查侧栏、画布和工作流，脚本位于 `src/frontend/tests/host/`。前端的其余宿主脚本（`siril-host.mjs`、`siril-presentation.mjs`、`assets-host.mjs`、`equipment-host.mjs`、`storage-host.mjs`、`canvas-bridge.mjs`、`review-fixes.mjs`）用 `node src/frontend/tests/host/<文件>.mjs` 直接运行。
+
+节点声明还要在已安装 ComfyUI 的宿主环境中交给真实 prompt executor 执行一次：以宿主 Python 从仓库根运行 `python tests/host/node_components_smoke.py`。它不在 `testpaths` 内，成功时输出一行说明；证明的是声明可被宿主执行并发布 64x64 预览，不替代浏览器或真实 Siril 验证。
 
 ## 新增或修改功能
 
@@ -213,18 +235,7 @@ pnpm -C src/frontend test:host --nodes-2
 
 ### 门禁与人工审查
 
-```sh
-uv run ruff check src tests scripts __init__.py
-uv run pytest tests/nodes tests/backend
-uv run pytest tests/integration -m "not host"
-uv run pytest tests/packaging
-uv run pytest tests/mcp
-pnpm -C src/frontend typecheck
-pnpm -C src/frontend lint
-pnpm -C src/frontend test
-pnpm -C src/frontend check:build
-pnpm -C src/frontend check:proxy
-```
+完整门禁命令见上方「常用命令」；CI 分组与本地一致。
 
 自动门禁的边界：`test_frontend_translation_keys.py` 只校验字面量键；`test_library_architecture.py` 只证明 MCP 不直接用 SQLite/SQLAlchemy，不证明运行时没有绕过业务层；`test_error_catalog_translations.py` 覆盖登记的生产码和旧命名空间；`tests/backend/test_error_catalog.py` 扫描字面量 `StorageError("...")` 首参；`tests/backend/test_runlog.py` 证明当前白名单行为，不证明所有新字段都被人工归类。
 

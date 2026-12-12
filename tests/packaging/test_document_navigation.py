@@ -21,6 +21,8 @@ def test_maintained_markdown_links_resolve():
     maintained = sorted((ROOT / 'docs').rglob('*.md'))
     maintained.extend(sorted((ROOT / '.agents/skills').rglob('*.md')))
     maintained.extend(sorted((FEATURE_ROOT / 'active').rglob('*.md')))
+    maintained.append(ROOT / 'src/astrophoto_software/siril/tests/README.md')
+    maintained.append(ROOT / 'src/frontend/tests/README.md')
     for source in (*ENTRYPOINTS, *maintained):
         assert source.is_file(), source
         for link in re.findall(r'\]\(([^)]+)\)', source.read_text(encoding='utf-8-sig')):

@@ -47,7 +47,7 @@
 | 节点目录树、书签与键盘 | `src/components/common/TreeExplorerV2.vue`、`src/components/sidebar/tabs/nodeLibrary/NodeBookmarkTreeExplorer.vue` | [NodeTree.tsx](../../../../src/frontend/src/features/nodes/NodeTree.tsx) |
 | 自动补全、异步搜索与输入法 | `src/components/searchbox/v2/NodeSearchInput.vue`、`src/components/ui/select/useSelectSearch.ts` | [SearchField.tsx](../../../../src/frontend/src/shared/SearchField.tsx)；虚拟呈现不等于服务端分页 |
 | 工作流保存、未保存状态与撤销 | 宿主内部 `src/components/widgetHistory/WidgetHistoryButtons.vue` 仅作行为参考 | [workflowActions.ts](../../../../src/frontend/src/host/workflowActions.ts)、[canvasBridge.ts](../../../../src/frontend/src/host/canvasBridge.ts)；不直接导入内部 store |
-| 静态节点翻译与语言切换 | [src/locales/README.md](../../../../reference/ComfyUI_frontend/src/locales/README.md)、`src/core/graph/nodeDef/ComfyNodeDefImpl.ts` | [nodeDefinitions.ts](../../../../src/frontend/src/i18n/nodeDefinitions.ts)、[siril_locales.py](../../../../scripts/node_locales.py) |
+| 静态节点翻译与语言切换 | [src/locales/README.md](../../../../reference/ComfyUI_frontend/src/locales/README.md)、`src/core/graph/nodeDef/ComfyNodeDefImpl.ts` | [nodeDefinitions.ts](../../../../src/frontend/src/i18n/nodeDefinitions.ts)、[node_locales.py](../../../../scripts/node_locales.py) |
 
 查看目标宿主版本源码：
 
