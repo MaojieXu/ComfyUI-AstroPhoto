@@ -50,7 +50,7 @@ def test_invoke_rejects_another_instance(host):
             await services.equipment.resolve("11111111-1111-4111-8111-111111111111", "equipment", "Camera")
         assert failure.value.code == "TARGET_INSTANCE_MISMATCH"
         assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
-            "authorize_runtime_binding", "runtime_binding_rejected")
+            "check_instance", "workspace_identity_mismatch")
 
     asyncio.run(exercise())
 
@@ -98,7 +98,7 @@ def test_invoke_normalizes_shared_failures(host):
     asyncio.run(exercise())
 
 
-def test_invoke_keeps_the_declared_output_and_extra_keys(host):
+def test_invoke_keeps_only_the_declared_output(host):
     services = HostServices(host, URL)
     instance = host.storage.workspaces.instance_id
 
@@ -108,7 +108,7 @@ def test_invoke_keeps_the_declared_output_and_extra_keys(host):
     async def exercise():
         result = await services._invoke(instance, work, response_model=DeviceDetail)
         assert isinstance(result, dict) and "usage_summary" in result
-        assert result["name"] == "Camera" and result["extra_field"] is True
+        assert result["name"] == "Camera" and "extra_field" not in result
 
     asyncio.run(exercise())
 

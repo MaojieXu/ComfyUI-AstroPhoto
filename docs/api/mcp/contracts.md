@@ -26,28 +26,22 @@
 通过 `list_category_tools` 查询 `equipment` 分类，获取设备与设备组合的全部十个工具。
 
 设备摘要含名称、设备类型、产品名、备注和时间。组合摘要含名称、备注及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话、实例和原查询；新协议使用随机能力句柄绑定实例和原查询，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效和目标实例变化。
-名称解析时，详情 ID 和设备类型必须与列表命中项一致；名称在读取期间变化返回 `VERSION_CONFLICT`，不继续操作其他对象。设备或组合创建提交后回执无法按 `DeviceDetail`/`TrainDetail` 读取时返回 `CREATE_UNCONFIRMED`，并按提示用 `equipment_get`/`equipment_group_get` 按名回查原目标，不自动重试。
-设备名称解析自动遍历分页时拒绝重复游标，包括跨多个页面的循环，返回 `INVALID_RESPONSE`。
-设备或组合按名称读取、更新和删除，以及组合成员解析与创建使用同一宿主实例；实例变化时停止后续请求。
+十个工具都调用当前宿主注入的设备业务服务。缺少注入返回 `HOST_NOT_BOUND`，未开库返回 `INSTANCE_UNAVAILABLE`。每次调用在租约内核对存储实例，不回退 HTTP。
 
-设备分页响应的 `items`、`total`、`next` 由后端 `DevicePage`/`TrainPage` 模型校验存在与类型；后端作为产出方保证 `total` 为非负整数、`next` 为非空字符串或 null。MCP 只做投影与续页句柄替换，不叠加独立的跨字段校验；类型不符时返回 `INVALID_RESPONSE`。
+创建时技术参数与后端使用相同的严格类型，布尔值不能作为数值。提交阶段发生异常或无法确认回执时返回 `CREATE_UNCONFIRMED`，在原实例用 `equipment_get` 或 `equipment_group_get` 按名核对，不自动重试。删除预检先核对规范名称、目标 ID 和影响回执，再签发确认码。结果未确认时仅回查原 ID，回查失败仍保留 `DELETION_UNCONFIRMED`。
 
-MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的请求数据报告为 `INVALID_REQUEST`；网络和超时按传输错误报告，发送过程中的其他内部异常不归责为输入错误。成功响应不是有效 JSON 或设备数据时返回 `INVALID_RESPONSE`。
-
-设备组合响应必须包含摘要中的 `camera`、`primary_optics`、`accessories`、`filters` 和 `others`，以及对应的成员 ID 字段。字段由后端 `TrainRecord` 模型校验：缺失或类型无效返回 `INVALID_RESPONSE`；单选 ID 和名称可为 null，多选 ID 与名称由后端写入规则约束。
-
-设备和组合更新响应的 `changed`、`cleared` 按更新前后实际可见值计算；未提供字段不改变，`notes: null` 清空备注，组合的单成员 `null` 与列表 `[]` 分别清空对应成员和列表。
+设备和组合分页要求总数不小于当前页记录数，下一页游标为非空字符串或 null。组合摘要与成员 ID 的单选状态、多选数量须一致，多选 ID 不重复。异常读回执返回 `INVALID_RESPONSE`。
 
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
-| `equipment_list` | 查询文本、设备类型、排序和分页，返回设备页 | 查询 `GET /equipment`。 |
-| `equipment_get` | `name`，返回设备摘要 | 依名称查询设备。目标为启动 MCP 的同一实例时经宿主注入的只读服务直接查询，否则走公开 HTTP；两种路径返回同一投影，错误码一致。 |
-| `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | `POST /equipment`。创建新条目，重名返回校验错误。 |
+| `equipment_list` | 查询文本、设备类型、排序和分页，返回设备页 | 调用设备分页服务。 |
+| `equipment_get` | `name`，返回设备摘要 | 按名称直接解析设备。 |
+| `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | 创建设备，重名返回校验错误。 |
 | `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
 | `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |
-| `equipment_group_list` | 查询、排序、分页，返回组合页 | 查询 `GET /optical-trains`。 |
+| `equipment_group_list` | 查询、排序、分页，返回组合页 | 调用组合分页服务。 |
 | `equipment_group_get` | `name`，返回组合摘要 | 查找指定名称的现有组合。 |
-| `equipment_group_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用 `POST /optical-trains`，允许不完整组合。 |
+| `equipment_group_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用组合创建服务，允许不完整组合。 |
 | `equipment_group_deletion_impact` | 名称 | 查询组合删除影响。 |
 | `equipment_group_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除。名称继续被占用，保留历史设备信息。 |
 

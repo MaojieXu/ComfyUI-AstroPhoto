@@ -3,7 +3,7 @@
 import asyncio
 
 from ...api.contract import dump_output
-from ...core.errors import StorageError, classify_failure, evidence_for
+from ...core.errors import FailureEvidence, StorageError, WriteUnconfirmed, classify_failure, commit_started, evidence_for
 from .equipment import EquipmentCalls
 
 
@@ -24,17 +24,33 @@ class HostServices:
         return {"base_url": self._base_url, "registered": bool(self._runtime.node_registered()), **binding}
 
     async def _invoke(self, instance_id, work, *, response_model):
-        """Run one storage-bound read inside the lease and normalize its declared output."""
+        """Run one storage-bound operation inside the lease and normalize its declared output."""
 
         def run():
+            token = commit_started.set(False)
+            try:
+                return invoke()
+            except Exception as exc:
+                if not commit_started.get():
+                    raise
+                evidence = exc.diagnostic if isinstance(exc, StorageError) else None
+                raise WriteUnconfirmed("WRITE_UNCONFIRMED", diagnostic=evidence or FailureEvidence(
+                    "validate_receipt", "operation_receipt_missing")) from exc
+            finally:
+                commit_started.reset(token)
+
+        def invoke():
             # The lease belongs to the worker, so cancelling the await cannot release it early.
             with self._runtime.lifecycle.storage_request() as storage:
                 if storage is None:
                     raise StorageError(self._runtime.storage_error or "STORAGE_NOT_OPEN")
                 if instance_id != storage.workspaces.instance_id:
-                    raise StorageError("TARGET_INSTANCE_MISMATCH")
+                    raise StorageError("TARGET_INSTANCE_MISMATCH", diagnostic=FailureEvidence(
+                        "check_instance", "workspace_identity_mismatch"))
                 result = work(storage)
-                return None if response_model is None else dump_output(response_model, result)
+                if response_model is None:
+                    return None
+                return dump_output(response_model, result, declared_only=True)
 
         try:
             return await asyncio.to_thread(run)

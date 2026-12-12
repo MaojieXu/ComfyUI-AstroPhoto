@@ -3,7 +3,7 @@
 from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from ....core.errors import StorageError
+from ....core.errors import StorageError, WriteUnconfirmed
 from ...api.equipment.views import page_view, train_view
 from ...protocol.binding import target_binding
 from ...protocol.naming import key
@@ -58,8 +58,13 @@ async def create_group(services, *, name, notes, camera, primary_optics, accesso
     body = {'name': name, 'notes': notes, **member_fields(values)}
     try:
         item = await services.equipment.create(target[1], "train", body)
+    except WriteUnconfirmed as exc:
+        raise unconfirmed_create("train", name, "equipment_group_get") from exc
     except StorageError as exc:
         raise failure(exc, "train", "create") from exc
     except ValidationError as exc:
         raise unconfirmed_create("train", name, "equipment_group_get") from exc
-    return train_view(item)
+    try:
+        return train_view(item)
+    except Exception as exc:
+        raise unconfirmed_create("train", name, "equipment_group_get") from exc

@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator
+from pydantic import AfterValidator, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from ..api.contract import CanonicalId, InputModel, OutputModel, QueryModel
@@ -68,7 +68,42 @@ class DeleteConfirmation(InputModel):
     token: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
+class EquipmentPage(OutputModel):
+    total: int = Field(ge=0)
+    next: Annotated[str, Field(min_length=1, max_length=4096)] | None
+
+    @model_validator(mode="after")
+    def validate_count(self):
+        if self.total < len(self.items):
+            raise ValueError("Page size exceeds total")
+        return self
+
+
+class ImpactTrain(OutputModel):
+    id: CanonicalId
+    name: str
+    row_version: int = Field(gt=0)
+
+
+class ImpactAsset(OutputModel):
+    id: CanonicalId
+    kind: str
+    name: str
+    revision: int = Field(gt=0)
+
+
+class ImpactAttribute(OutputModel):
+    asset_id: CanonicalId
+    revision: int = Field(gt=0)
+
+
+class ImpactReferences(OutputModel):
+    trains: list[ImpactTrain]
+    assets: list[ImpactAsset]
+    attributes: list[ImpactAttribute]
+
+
 class DeletionImpact(OutputModel):
     target: dict
-    references: dict
-    token: str
+    references: ImpactReferences
+    token: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]

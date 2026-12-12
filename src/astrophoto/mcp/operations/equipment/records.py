@@ -3,7 +3,7 @@
 from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
-from ....core.errors import StorageError
+from ....core.errors import StorageError, WriteUnconfirmed
 from ...api.equipment.views import device_view, page_view
 from ...protocol.binding import target_binding
 from ...protocol.naming import key
@@ -51,8 +51,13 @@ async def create_equipment(services, *, equipment_type, name, product_name, note
             **(technical_fields.model_dump(exclude_unset=True) if technical_fields else {})}
     try:
         item = await services.equipment.create(target[1], "equipment", body)
+    except WriteUnconfirmed as exc:
+        raise unconfirmed_create("equipment", name, "equipment_get") from exc
     except StorageError as exc:
         raise failure(exc, "equipment", "create") from exc
     except ValidationError as exc:
         raise unconfirmed_create("equipment", name, "equipment_get") from exc
-    return device_view(item)
+    try:
+        return device_view(item)
+    except Exception as exc:
+        raise unconfirmed_create("equipment", name, "equipment_get") from exc

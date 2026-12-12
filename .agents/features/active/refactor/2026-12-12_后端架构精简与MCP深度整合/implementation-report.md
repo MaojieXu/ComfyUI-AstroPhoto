@@ -12,7 +12,7 @@
 | Step 00 | `26a352407ae87ce7d6ebe88432cf3d77e9aa2fa7` — `Add the MCP direct-service baseline and gates` |
 | Step 01 | `f932989faf5a736eccf45400bded18af252c1b3c` — `Call the equipment service directly from MCP` |
 | Step 02 | `1ca1636e4e11682c57679b9b2b3c1e06748e8058` — `Move equipment and group tools to the business service` |
-| 最终 HEAD | `1ca1636`（3 个本 Feature 提交，未推送） |
+| Step 02 代码 HEAD | `1ca1636`（3 个本 Feature 提交，未推送） |
 
 工作树残留：`.agents/features/paused/refactor/2026-12-11_节点接口与扩展注册层重设计/log.md` 的删除与 4 个并行 Feature 目录未跟踪，均不属于本 Feature；`js/main.js`、`js/assets/main.css` 仅有行尾差异，未提交。
 
@@ -24,7 +24,15 @@
 | 01 | `HostServices`/`EquipmentCalls`、`protocol/binding.py`、`classify_failure`/`evidence_for`/`dump_output`；`equipment_get` 直连 | 全量 1604 passed / 59 skipped | 3 轮（`effe4f8d`、`0d682b79`、`6435da89`） | 首轮 P1：直连丢失 `stage`/`reason_code`，已由 `evidence_for` 修复 |
 | 02 | 设备与组合 10 个工具直连；删除 `mcp/api/equipment/{client,models}.py`；P-9 未确认语义 | 全量 1585 passed / 59 skipped | 2 轮（`88e8715d`、`3fbeb191`） | 第 2 轮 P1：`get_group` 误报 `CREATE_UNCONFIRMED`，已恢复读路径语义并补集成用例 |
 
-累计迁移工具 10 / 59。真实宿主 8188 在 Step 01 重启并确认加载工作树；8765 调 `equipment_get` 返回 `INSTANCE_UNAVAILABLE: Open the AstroPhoto panel in ComfyUI.`，随后 `/storage` 仍 `not_open`，证明不自动开库（I-010 待用户开面板后补验成功路径）。
+累计迁移工具 10 / 59。交接提交 `04db4489` 后完成 CR-01–07 修复及独立复核。修复轮 pytest 1588 通过、59 跳过、1 条既有 Astropy 警告。HTTP 观察器 68/68。原始逐步结果保留在上表。
+
+### 实机验收
+
+2026-12-12，8188 与 8765 使用同一开发宿主及隔离数据根。未开库时设备查询返回 INSTANCE_UNAVAILABLE。用户打开面板后状态为 ready。
+
+1. MCP 创建「MCP 验收相机 01」（ASI2600MM Pro，黑白，3.76 μm）和「MCP 验收组合 01」。两项列表查询各命中一条，详情双向关联正确。8188 的两个 resolve 接口回读参数和关联 ID 一致。用户确认前端可见。
+2. 用户明确授权删除。先检查组合影响，无引用后确认删除，回查 TRAIN_NOT_FOUND。再重新检查相机影响，无引用后确认删除，回查 EQUIPMENT_NOT_FOUND。两项列表均返回零条，用户确认前端已消失。
+3. 十个设备工具均已实机调用。出站拦截、跨实例拒绝及异常回执由隔离自动化测试覆盖。
 
 ## 3. 未完成步骤
 
@@ -40,7 +48,7 @@ Step 03–09 未开始。按计划顺序：
 | 08 | 工作流 12 个工具（59 个逐一核销） | 未开始 |
 | 09 | 清理内部传输、发行与阶段复核 | 未开始 |
 
-恢复方式：读取 `issues.md` 的“当前恢复点”，从 BEFORE=`1ca1636` 起按 `step-03.md` §1–§5 执行；闭环模式（实现 → 测试 → 全量验证 → 独立审查 → 修复复核 → 记录 → 单次提交）与 Step 00–02 相同。每步必须先读计划、把 `MIGRATED_THROUGH` 更新到本步编号、并把旧用例删除与新增承载点写进该步 `evidence/implementation/step-NN.md` §4。
+恢复方式：读取 `issues.md` 的“当前恢复点”，核对交接提交 `04db4489` 与后续修复后，以最新 HEAD 为 BEFORE按 `step-03.md` §1–§5 执行；闭环模式（实现 → 测试 → 全量验证 → 独立审查 → 修复复核 → 记录 → 单次提交）与 Step 00–02 相同。每步必须先读计划、把 `MIGRATED_THROUGH` 更新到本步编号、并把旧用例删除与新增承载点写进该步 `evidence/implementation/step-NN.md` §4。
 
 ## 4. 遗留事项
 
@@ -49,10 +57,10 @@ Step 03–09 未开始。按计划顺序：
 | I-004 | 每步提交前必须更新 `MIGRATED_THROUGH` | 门禁可能空转 |
 | I-005 | Step 05 删除 `task_origins.py` 时同时改 `LEASE_ALLOWED` 与 `test_library_architecture.py` | 两处豁免重复 |
 | I-008 | 静态门禁只覆盖直接引用 | 间接回退由各步运行时出站拦截覆盖 |
-| I-010 | 真实宿主开库后的直连成功路径未实机验证 | 集成测试覆盖；待用户开面板补验 |
+| I-010 | 实机验收完成 | 已关闭 |
 | I-011 | `library_client` 给 storage 挂测试专用 `host_runtime` | 仅测试用，Step 09 评估 |
-| I-012 | 实例不匹配的 `runlog` `outcome` 可能与迁移前不同 | 只影响事件分类，不影响用户文案 |
-| I-013 | Step 02 删除 33 项旧客户端用例、新增 14 项 | 承载点已逐项记录，Step 09 复核 |
+| I-012 | 存储错配诊断已对齐 | 已关闭 |
+| I-013 | Step 02 删除 33 项旧客户端用例、新增 14 项 | 原报告统计未证实，净减 19，见 issues.md 最新复核 |
 
 ## 5. 证据位置
 

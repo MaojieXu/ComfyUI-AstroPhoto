@@ -2,12 +2,12 @@
 
 from typing import Annotated
 
-from pydantic import AfterValidator, Field, MISSING
+from pydantic import AfterValidator, Field, MISSING, model_validator
 from pydantic_core import PydanticCustomError
 
 from ...api.contract import CanonicalId, InputModel, OutputModel
 from ..devices.schemas import DeviceRecord
-from ..schemas import ListQuery, Name, Notes
+from ..schemas import EquipmentPage, ListQuery, Name, Notes
 
 
 def _distinct_members(ids: list[str]) -> list[str]:
@@ -69,22 +69,31 @@ class TrainRecord(OutputModel):
     camera_id: CanonicalId | None
     primary_optics_id: CanonicalId | None
     accessory_id: CanonicalId | None
-    filter_ids: list[CanonicalId]
-    other_ids: list[CanonicalId]
+    filter_ids: MemberIds
+    other_ids: MemberIds
     row_version: int
     created_at_utc: str
     updated_at_utc: str
     summary: TrainSummary
+
+    @model_validator(mode="after")
+    def validate_summary(self):
+        summary = self.summary
+        if ((self.camera_id is None) != (summary.camera is None)
+                or (self.primary_optics_id is None) != (summary.primary_optics is None)
+                or len(summary.accessories) != int(self.accessory_id is not None)
+                or len(summary.filters) != len(self.filter_ids)
+                or len(summary.others) != len(self.other_ids)):
+            raise ValueError("Train members disagree with summary")
+        return self
 
 
 class TrainDetail(TrainRecord):
     components: list[DeviceRecord]
 
 
-class TrainPage(OutputModel):
+class TrainPage(EquipmentPage):
     items: list[TrainRecord]
-    total: int
-    next: str | None
 
 
 class UpdateTrainByName(InputModel):

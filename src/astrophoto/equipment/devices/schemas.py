@@ -1,43 +1,23 @@
 """Single-device HTTP inputs and projections."""
 
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import Field, FiniteFloat, MISSING, model_validator
+from pydantic import Field, MISSING, model_validator
 
 from ...api.contract import CanonicalId, InputModel, NonNegative, Number, OutputModel, Text
-from ..schemas import EquipmentKind, ListQuery, Name, Notes
+from ...core.equipment_fields import DeviceText, Positive, PositiveInt, TechnicalFields
+from ..schemas import EquipmentKind, EquipmentPage, ListQuery, Name, Notes
 
 
 class DeviceQuery(ListQuery):
     kind: EquipmentKind | None = Field(default=None, alias="type")
 
 
-Positive = Annotated[FiniteFloat, Field(gt=0)]
-PositiveInt = Annotated[int, Field(gt=0)]
-DeviceText = Annotated[str, Field(min_length=1, max_length=120)]
-
-
-class CreateDevice(InputModel):
+class CreateDevice(TechnicalFields, InputModel):
     equipment_type: EquipmentKind
     name: Name
     product_name: Name
     notes: Notes | None = None
-    sensor_model: DeviceText | None = None
-    pixel_size_um: Positive | None = None
-    sensor_width_mm: Positive | None = None
-    sensor_height_mm: Positive | None = None
-    resolution_width_px: PositiveInt | None = None
-    resolution_height_px: PositiveInt | None = None
-    sensor_color: Literal["color", "mono"] | None = None
-    aperture_mm: Positive | None = None
-    focal_length_mm: Positive | None = None
-    accessory_type: DeviceText | None = None
-    magnification: Positive | None = None
-    back_focus_mm: Positive | None = None
-    filter_type: DeviceText | None = None
-    center_wavelength_nm: Positive | None = None
-    bandwidth_nm: Positive | None = None
-    filter_size: DeviceText | None = None
 
 
 class PatchDevice(InputModel):
@@ -104,10 +84,8 @@ class DeviceDetail(DeviceRecord):
     usage_summary: list[TrainReference]
 
 
-class DevicePage(OutputModel):
+class DevicePage(EquipmentPage):
     items: list[DeviceRecord]
-    total: int
-    next: str | None
 
 
 class CaptureFields(InputModel):

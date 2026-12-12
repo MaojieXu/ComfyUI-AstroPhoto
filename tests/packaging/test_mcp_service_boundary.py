@@ -23,11 +23,12 @@ BUSINESS_PACKAGES = (
 # Pure configuration and value types the protocol layer may import directly.
 ALLOWED_MCP_IMPORTS = frozenset({
     "astrophoto.core.config",
+    "astrophoto.core.equipment_fields",
     "astrophoto.core.error_catalog",
     "astrophoto.core.errors",
 })
 ENTRY_POINTS = frozenset({"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"})
-CLIENT_BINDINGS = frozenset({"client", "api"})
+CLIENT_BINDINGS = frozenset({"client", "api", "transport", "PublicHTTP", "HTTPSession", "httpx"})
 LEASE_CALLS = frozenset({"storage_request", "run_in_executor", "to_thread", "commit", "rollback"})
 LEASE_ALLOWED = frozenset({
     ("runtime/task_origins.py", "sqlite3"),
@@ -132,12 +133,25 @@ def tool_bodies(files):
     bodies = {}
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        helpers = {item.name: item for item in tree.body
+                   if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        aliases = {item.asname: item.name for stmt in ast.walk(tree)
+                   if isinstance(stmt, (ast.ImportFrom, ast.Import)) for item in stmt.names if item.asname}
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef) or not node.name.startswith("register_"):
                 continue
             for inner in node.body:
                 if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    names = {item.id for item in ast.walk(inner) if isinstance(item, ast.Name)}
+                    names = set()
+                    pending = [inner]
+                    while pending:
+                        for item in ast.walk(pending.pop()):
+                            if not isinstance(item, ast.Name) or item.id in names:
+                                continue
+                            names.add(item.id)
+                            names.add(aliases.get(item.id, item.id))
+                            if item.id in helpers:
+                                pending.append(helpers[item.id])
                     bodies[inner.name] = (path, inner.lineno, names)
     return bodies
 
@@ -172,11 +186,15 @@ def lease_violations(files, *, allowed=LEASE_ALLOWED):
                 continue
             if (key, module.split(".")[0]) not in allowed:
                 problems.append(f"{display(path)}:{line} imports {module}")
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        aliases = {item.asname: item.name for stmt in ast.walk(tree) if isinstance(stmt, ast.ImportFrom)
+                   for item in stmt.names if item.asname}
+        for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             function = node.func
             called = function.attr if isinstance(function, ast.Attribute) else getattr(function, "id", None)
+            called = aliases.get(called, called)
             if called in LEASE_CALLS and (key, called) not in allowed:
                 problems.append(f"{display(path)}:{node.lineno} calls {called}()")
             elif called == "session" and any(keyword.arg == "transaction" for keyword in node.keywords):
@@ -293,7 +311,19 @@ def test_the_gates_reject_a_violation(case, tmp_path):
         assert problems and "not_a_tool" in problems[0]
 
 
+def test_indirect_client_and_aliased_worker_are_rejected(tmp_path):
+    source = tmp_path / "indirect.py"
+    source.write_text(
+        "from asyncio import to_thread as submit\n"
+        "import httpx as web\n"
+        "async def fetch(): return await submit(web.get, 'equipment')\n"
+        "def register_equipment(server):\n"
+        "    async def equipment_get(): return await fetch()\n", encoding="utf-8")
+    assert client_violations(tool_bodies([source]), {"equipment_get"})
+    assert lease_violations([source])
+
+
 def test_the_import_gate_accepts_the_real_tree():
     problems = import_violations(python_files())
     assert problems == []
-    assert len(python_files()) > 50
+    assert MCP_ROOT / "server.py" in python_files()

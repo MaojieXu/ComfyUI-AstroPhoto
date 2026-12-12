@@ -2,6 +2,7 @@
 
 import errno
 import sqlite3
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from filelock import Timeout
@@ -34,6 +35,14 @@ class StorageError(Exception):
         self.details = details
         self.diagnostic = diagnostic
         super().__init__(message or code)
+
+
+# Set by a direct call, advanced by the transaction owner before COMMIT.
+commit_started: ContextVar[bool | None] = ContextVar("commit_started", default=None)
+
+
+class WriteUnconfirmed(StorageError):
+    """A write reached COMMIT but no reliable receipt could be delivered."""
 
 
 def classify_failure(exc: BaseException) -> StorageError | None:

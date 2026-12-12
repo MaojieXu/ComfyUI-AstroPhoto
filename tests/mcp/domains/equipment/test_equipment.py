@@ -85,11 +85,12 @@ def test_equipment_create_sends_the_technical_fields(host_services):
         "pixel_size_um": 3.76})]
 
 
-def test_equipment_deletion_rechecks_the_original_target_after_an_unconfirmed_write(host_services):
-    from astrophoto.core.errors import FailureEvidence, StorageError
+@pytest.mark.parametrize("wrong_target", [False, True])
+def test_equipment_deletion_rechecks_the_original_target_after_an_unconfirmed_write(host_services, wrong_target):
+    from astrophoto.core.errors import FailureEvidence, WriteUnconfirmed
 
     services = host_services(EQUIPMENT, impact=IMPACT,
-                             failures={"delete": StorageError(
+                             failures={"delete": WriteUnconfirmed(
                                  "DATABASE_INVALID",
                                  diagnostic=FailureEvidence("execute_database_query", "read_failed"))})
 
@@ -99,11 +100,14 @@ def test_equipment_deletion_rechecks_the_original_target_after_an_unconfirmed_wr
         async with Client(server) as client:
             preview = (await client.call_tool("equipment_deletion_impact", {"name": "Camera"})).data
             assert preview["confirmation"]
+            if wrong_target:
+                services.impact_result = {**IMPACT, "target": {**EQUIPMENT, "id": FILTER_ID}}
             result = await client.call_tool("equipment_delete", {
                 "name": "Camera", "confirmation": preview["confirmation"], "confirmed": True,
             }, raise_on_error=False)
             assert result.is_error and "DELETION_UNCONFIRMED" in result.content[0].text
-            assert "the original target still exists" in result.content[0].text
+            expected = "could not be verified" if wrong_target else "the original target still exists"
+            assert expected in result.content[0].text
 
     asyncio.run(exercise())
     assert services.calls == [("resolve", HOST_INSTANCE, "equipment", "Camera"),
@@ -191,6 +195,10 @@ def test_nondirect_host_keeps_the_offline_tool_faces(business_tools):
     async def exercise():
         async with Client(create_server(HOST_URL)) as client:
             assert EXPECTED <= {tool.name for tool in await business_tools(client)}
+        async with Client(create_server("http://localhost:8188")) as client:
+            assert EXPECTED <= {tool.name for tool in await business_tools(client)}
+        async with Client(create_server("http://192.0.2.1")) as client:
+            assert not await business_tools(client)
         async with Client(create_server(HOST_URL + "/proxy")) as client:
             assert {tool.name for tool in await business_tools(client)} == set()
 
@@ -234,7 +242,7 @@ def test_equipment_get_reports_the_instance_evidence(host_services):
 
     services = host_services(failure=StorageError(
         "TARGET_INSTANCE_MISMATCH",
-        diagnostic=FailureEvidence("authorize_runtime_binding", "runtime_binding_rejected")))
+        diagnostic=FailureEvidence("check_instance", "workspace_identity_mismatch")))
     events = []
 
     async def exercise():
@@ -245,10 +253,10 @@ def test_equipment_get_reports_the_instance_evidence(host_services):
 
     text = asyncio.run(exercise())
     assert text.startswith("TARGET_INSTANCE_MISMATCH:")
-    assert "stage=authorize_runtime_binding" in text and "reason_code=runtime_binding_rejected" in text
+    assert "stage=check_instance" in text and "reason_code=workspace_identity_mismatch" in text
     recorded = [event for event in events if event["attrs"].get("tool_name") == "equipment_get"]
     assert recorded[-1]["error_code"] == "TARGET_INSTANCE_MISMATCH"
-    assert recorded[-1]["stage"] == "authorize_runtime_binding"
+    assert recorded[-1]["stage"] == "check_instance"
 
 
 def test_a_committed_create_with_a_bad_receipt_is_reported_as_unconfirmed(host_services):

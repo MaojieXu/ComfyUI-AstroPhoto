@@ -17,7 +17,7 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.dialects.sqlite import dialect
 
 from ..core.config import sync_directory
-from ..core.errors import FailureEvidence, StorageError
+from ..core.errors import FailureEvidence, StorageError, commit_started
 from ..core.paths import rename_noreplace
 from ..core.paths import checked_path
 from ..assets import change_log as asset_change_log
@@ -211,6 +211,8 @@ class DatabaseManager:
                 if transaction is not None:
                     session.connection().exec_driver_sql("BEGIN IMMEDIATE" if transaction == "write" else "BEGIN")
                 yield session
+                if transaction == "write" and commit_started.get() is False:
+                    commit_started.set(True)
             change_log.publish(session)
             asset_change_log.publish(session)
             if session.info.get("library_changed") and self.on_library_changed is not None:

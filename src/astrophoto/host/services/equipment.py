@@ -7,6 +7,15 @@ from ...equipment.http_errors import validation_error
 from ...equipment.schemas import DeleteConfirmation, DeletionImpact, NameLookup
 from ...equipment.trains.schemas import CreateTrain, TrainDetail, TrainPage, TrainQuery
 
+
+class DeviceImpact(DeletionImpact):
+    target: DeviceDetail
+
+
+class TrainImpact(DeletionImpact):
+    target: TrainDetail
+
+
 DETAIL = {"equipment": DeviceDetail, "train": TrainDetail}
 PAGE = {"equipment": DevicePage, "train": TrainPage}
 
@@ -35,7 +44,7 @@ class EquipmentCalls:
     async def impact(self, instance_id, kind, record_id):
         """Describe the current deletion impact of one device or group."""
         return await self.services._invoke(instance_id, lambda storage: _impact(storage, kind, record_id),
-                                           response_model=DeletionImpact)
+                                           response_model=DeviceImpact if kind == "equipment" else TrainImpact)
 
     async def delete(self, instance_id, kind, record_id, token):
         """Delete one device or group with the token its impact issued."""

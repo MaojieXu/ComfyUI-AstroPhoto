@@ -7,9 +7,9 @@
   - 方向一：在「源码收归 src」与「`equipment_get` 后端直连试点」的基础上，把 MCP 的业务职责收归后端，使 MCP 最终只保留一层协议驱动层。
   - 方向二：精简 `src/astrophoto/` 内部结构，降低职责过小的文件、重复封装与跨文件跳转带来的认知成本。
 - 当前进度：首轮探查和 Pi 的 Step 00–09 初稿已完成。三路独立静态复核后修订共享服务、任务来源、写后恢复、画布与队列、测试和验收条件。保留原始探查稿供追溯。第一阶段实施已按 R10 启动，从 Step 00 起逐步闭环，进度与问题在 [issues.md](issues.md)。
-- 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00、01 已提交（`26a3524`、`f932989`），Step 02 实现与自动化验证完成，当前处于审查与提交阶段，进度见 [issues.md](issues.md)。
-- 方案 A 已确认，保持一次提交，必要时人工核对。见[恢复规则](plan-02-development-index.md#8-已确认范围与恢复规则)。本阶段没有待确认的产品选项，等待实施指令。
-- 实施交接见 [Pi Agent 实施指南](guide_prompt-implementation.md)。用户将启动指令交给 Pi，由 Pi 实现、测试、调用独立 Subagent 审查并逐步提交。用户收到全部交付后转给 Codex，按父子提交逐步核验并做整体 Code Review。本轮只准备交接材料。
+- 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00、01 已提交（`26a3524`、`f932989`），Step 02 已提交（`1ca1636e`），交接记录已提交（`04db4489`），前三步已完成修复和实机验收，进度见 [issues.md](issues.md)。
+- 方案 A 已确认，保持一次提交，必要时人工核对。见[恢复规则](plan-02-development-index.md#8-已确认范围与恢复规则)。本阶段没有待确认的产品选项。
+- 实施交接见 [Pi Agent 实施指南](guide_prompt-implementation.md)。用户将启动指令交给 Pi，由 Pi 实现、测试、调用独立 Subagent 审查并逐步提交。用户收到全部交付后转给 Codex，按父子提交逐步核验并做整体 Code Review。本轮处理前三步审查发现。
 - 计划口径：59 个业务工具 + 4 个发现入口；每步以一次本地提交结束，Step 09 完成阶段验收。详细计划本身不包含实施授权。
 
 ## 当前需求
@@ -126,6 +126,12 @@
 
 ## 影响文件
 
+- 2026-12-12｜新增｜`src/astrophoto/core/equipment_fields.py`｜设备创建和 MCP 共用的严格技术字段。
+- 2026-12-12｜修改｜`src/astrophoto/api/contract.py`、`src/astrophoto/core/errors.py`、`src/astrophoto/database/manager.py`、`src/astrophoto/equipment/devices/schemas.py`、`src/astrophoto/equipment/schemas.py`、`src/astrophoto/equipment/trains/schemas.py`、`src/astrophoto/host/services/__init__.py`、`src/astrophoto/host/services/equipment.py`、`src/astrophoto/mcp/api/equipment/views.py`、`src/astrophoto/mcp/api/errors.py`、`src/astrophoto/mcp/operations/equipment/deletion.py`、`src/astrophoto/mcp/operations/equipment/groups.py`、`src/astrophoto/mcp/operations/equipment/records.py`、`src/astrophoto/mcp/runtime/runlog.py`、`src/astrophoto/mcp/tools/schemas/equipment.py`｜删除身份、回执、诊断和共享契约。
+- 2026-12-12｜修改｜`tests/integration/test_direct_services.py`、`tests/integration/test_equipment_direct.py`、`tests/mcp/domains/equipment/test_equipment.py`、`tests/packaging/test_mcp_service_boundary.py`｜回归测试和架构门禁。
+- 2026-12-12｜修改｜`docs/api/inventory.json`、`docs/api/mcp/contracts.md`｜工具清单和设备契约。
+- 2026-12-12｜修改｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/implementation-report.md`、`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/issues.md`、`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/log.md`｜修正交接进度及复核证据。
+
 - 2026-12-12｜新增｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/log.md`｜建立 Feature 记录。
 - 2026-12-12｜新增｜同目录 `evidence/report-01-mcp-layering.md`｜MCP 内部分层与冗余（292 行）。
 - 2026-12-12｜新增｜同目录 `evidence/report-02-mcp-backend-mapping.md`｜MCP 工具 → HTTP → 服务映射与直连可行性（284 行）。
@@ -186,6 +192,10 @@
 - 2026-12-12｜修改｜`AGENTS.md`、`.agents/skills/mcp-develop/SKILL.md`、`.agents/skills/feature-lifespan/SKILL.md`、`docs/modules/mcp.md`｜写入本 Feature 的 R8 适用范围、Feature 级逐 Step 闭环例外与新门禁位置。
 
 ## 关键变化
+
+- 2026-12-12｜Step 01–02 实机补验完成，用户确认测试相机、组合在前端出现并在授权删除后消失。见[实机验收](implementation-report.md#实机验收)。
+
+- 2026-12-12｜处理 CR-01–07。首次独立复核提出两项补充，已修正，复核及新增断言复核通过。详见 [问题记录](issues.md)。Step 03 尚未开始。
 
 - 2026-12-12：Step 00 实施。基线实测与 `49e3b5ba` 一致（252 后端文件、69 MCP 文件、127 路由、59 业务工具 + 4 入口、1643 收集项）。全量套件为 1584 passed / 59 skipped（加门禁后 1597 passed，增量 13 项）；四个分组命令合计 1589 passed 是因为 6 个 Siril 集成项被两组重复计入，不代表测试增加。新增 `tests/packaging/test_mcp_service_boundary.py`（13 项），把导入边界、已迁移工具的旧 HTTP 客户端、MCP 自有租约与线程、工具登记与迁移计划一致性固化为门禁。首轮审查发现注册门禁实际只看到 4 个入口（`CategoryDisclosure` 过滤）而空转、文档把 Step 01 才成立的行为写成现行契约、以及本 Feature 的 `log.md` 跨 Feature 链接指向未入库目录。已改为经 `list_category_tools` 取 59 个业务名并断言集合相等，文档改为标注“Step 01 起”，6 个文件的跨 Feature 链接改为纯文字路径，并补齐 8 组反例。同步 `AGENTS.md`、MCP Skill、Feature 生命周期 Skill 和 `docs/modules/mcp.md` 的 R8 适用范围。真实宿主 8188 与 MCP 8765 仅做只读握手与状态核对（产物 `.artifact/mcp-integration/00/handshake.json`），未执行写入，也未重启宿主（本步无后端改动）。
 

@@ -1,10 +1,8 @@
 """Agent-facing equipment projections."""
 
-TECHNICAL_FIELDS = (
-    'sensor_model', 'pixel_size_um', 'sensor_width_mm', 'sensor_height_mm', 'resolution_width_px',
-    'resolution_height_px', 'sensor_color', 'aperture_mm', 'focal_length_mm', 'accessory_type',
-    'magnification', 'back_focus_mm', 'filter_type', 'center_wavelength_nm', 'bandwidth_nm', 'filter_size',
-)
+from ....core.equipment_fields import TechnicalFields
+
+TECHNICAL_FIELDS = tuple(TechnicalFields.model_fields)
 
 
 def device_view(item):

@@ -228,7 +228,9 @@ class ToolRunLog(Middleware):
             cause = exc.__cause__
             if isinstance(cause, StorageError) and (evidence := cause.diagnostic) is not None:
                 category = spec_for(cause.code).category
-                outcome = "rejected" if category in {"input", "not_found"} else "failed"
+                outcome = "rejected" if category in {"input", "not_found", "conflict"} else "failed"
+                if code.endswith("_UNCONFIRMED"):
+                    outcome = "unconfirmed"
                 fields.update(outcome=outcome, stage=evidence.stage, reason_code=evidence.reason_code,
                               error_code=code, failure_role="primary")
             elif isinstance(exc, ImportOutcomeUnknown) or code.endswith("_UNCONFIRMED") or code == "IMPORT_RECEIPT_INVALID":

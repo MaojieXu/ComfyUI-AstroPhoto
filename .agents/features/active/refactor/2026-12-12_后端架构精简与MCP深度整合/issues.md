@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `1ca1636e4e11682c57679b9b2b3c1e06748e8058`（Step 02） |
+| 最后核实的提交 | `04db4489`（交接），代码基线 `1ca1636e`。本轮修复与验收随同一提交交付，Step 03 取其实际 SHA。 |
 | 当前 Step 与阶段 | 03 · 未开始（00–02 已提交） |
 | 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）已提交；证据见 `.artifact/mcp-integration/00..02/` 与 `evidence/implementation/step-0{0,1,2}.md` |
-| 待处理编号 | I-004、I-005、I-008 |
-| 正在运行的命令、工作目录与结果位置 | 无；最新结果在 `.artifact/mcp-integration/02/` |
-| 下一项具体操作 | 读取 `step-03.md`，按 Step 00–02 的闭环模式实施存储/持久任务/诊断收拢（公共能力步），先记录 BEFORE=`1ca1636` |
+| 待处理编号 | I-004、I-005、I-008、I-011、I-013，另见下方复核 |
+| 正在运行的命令、工作目录与结果位置 | 无。修复轮根目录全量 pytest 1588 通过、59 跳过、1 条既有 Astropy 警告。HTTP 观察器 68/68，见 `.artifact/cr-final-http.json`。Ruff 通过。 |
+| 下一项具体操作 | 读取 `step-03.md`，按 Step 00–02 的闭环模式实施存储/持久任务/诊断收拢（公共能力步），先核对记录提交 `04db4489` 及后续修复，使用实际最新 HEAD 作为 BEFORE |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -22,7 +22,7 @@
 | Step | 状态 | BEFORE | 测试和证据位置 | 独立审查与复核 | 提交或定位方式 | 问题编号 |
 | --- | --- | --- | --- | --- | --- | --- |
 | [00](step-00.md) | 已提交 | `49e3b5ba` | `.artifact/mcp-integration/00/`、`evidence/step-00-baseline.md` | 2 轮（f57b0152、a5f2867b），结论 OK with notes | `26a3524` | I-001–I-008 |
-| [01](step-01.md) | 待提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | `f932989` | I-004、I-009、I-010、I-011、I-012 |
+| [01](step-01.md) | 已提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | `f932989` | I-004、I-009、I-010、I-011、I-012 |
 | [02](step-02.md) | 已提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | `1ca1636` | I-013 |
 | [03](step-03.md) | 未开始 | — | — | — | — | — |
 | [04](step-04.md) | 未开始 | — | — | — | — | — |
@@ -45,14 +45,21 @@
 | I-005 | 00 | P2 | MCP 的 SQLite 豁免在两处重复登记：新门禁 `LEASE_ALLOWED` 与 `tests/packaging/test_library_architecture.py:97-113`。Step 05 删除 `task_origins.py` 时若只改一处，新门禁会因许可指向已不存在的路径而继续通过，旧门禁会因 `allowed.is_file()` 而失败 | Step 05 的删除清单必须同时列出两处；在此之前不改动 | 待处理 | Step 05 实施时逐项核对 |
 | I-006 | 00 | P2 | 基线算术错误：首版把四个分组命令的 1589 passed 当成全量套件结果。全量套件实际为 1584 passed / 59 skipped / 1643 collected（由 `after.txt` 1597 − 13 新门禁反推）；分组合计 1649 是因为 6 个 Siril 集成项被两组重复计入 | 已更正基线文档 §3 与 log 关键变化；后续步骤核对收集数统一用全量口径 1643/1584 | 已关闭 | `evidence/step-00-baseline.md` §3；`collect-before.txt`、`after.txt` |
 | I-009 | 01 | P2 | Step 00 提交漏了 `evidence/implementation/step-00.md`（指南要求在提交内）。另：Step 01 首轮重启宿主时直接 `Start-Process`，未设置 `USERPROFILE`，宿主把 `data_home` 解析为用户家目录 `C:\Users\Administrator\.astrophoto`，隔离开发数据根未生效 | Step 00 报告已在本步补记，不追加提交改历史。宿主已停止，改用 `scripts/start_astrophoto_dev_host.ps1` 重启，`data_home` 恢复为 `.artifact/dev-home/.astrophoto`；已验证家目录未创建 `.astrophoto`。后续重启一律走该脚本 | 已关闭 | `.artifact/mcp-integration/01/host-mcp.json`；每步重启前先看脚本头注释 |
-| I-010 | 01 | P2 | 真实宿主开库后的 `equipment_get` 成功路径未在实机验证：无人值守期间不代用户打开 AstroPhoto 面板，宿主按契约保持 `not_open` | 失败路径已在 8765 实测（`INSTANCE_UNAVAILABLE` + 无自动开库）；成功路径由 `tests/integration/test_equipment_api.py` 的真实 runtime + aiohttp + 零 HTTP 拦截覆盖。待用户打开面板后可复验 | 待人工验证 | `evidence/implementation/step-01.md` §2；用户下次开面板时补验 |
+| I-010 | 01 | P2 | 开库后实机补验 | 10 个设备工具实测，用户确认新增和删除可见 | 已关闭 | [验收记录](implementation-report.md#实机验收) |
 | I-011 | 01 | P2 | `tests/integration/test_photography_library.py` 的 `library_client` 给 `AstroPhotoRuntime` 挂了测试专用 `host_runtime` 属性，生产类没有该属性；审查指出它不属于生产契约 | 影响面仅该用例，`library_client` 每次新建运行时、无跨用例泄漏；Step 09 收口时评估是否改为单独的宿主 fixture | 待处理 | `tests/integration/test_photography_library.py:1000-1006` |
-| I-012 | 01 | P2 | 直连路径的 `TARGET_INSTANCE_MISMATCH` 在 `mcp.tool` 事件中 `outcome` 可能记为 `failed`，迁移前 HTTP 路径记为 `rejected`；错误码与阶段已由 P1-1 修复 | Step 02 引入写操作时连同 P-9 一并核对 `runlog` 的分类；不影响当前只读工具的正确性 | 待处理 | `src/astrophoto/mcp/runtime/runlog.py:226-245`；Step 02 测试补断言 |
-| I-013 | 02 | P2 | 旧 HTTP 客户端删除后，本步删除了 33 个收集项（旧 DTO/传输用例），净新增 11 项直连与绑定用例；断言总数仍下降 22 项，需在报告中逐项列出承载点，避免被误读为“放松测试” | 已在 `evidence/implementation/step-02.md` §4 列出删除与新增承载点；全量 1582 passed / 59 skipped，无失败或跳过变化。审查确认删除项均只覆盖已删除的旧客户端代码 | 已关闭 | 本步报告 §4；Step 09 复核时对照 |
-| I-008 | 00 | P2 | `step-00.md` §4.2 的「间接重导出」与「迁移链经间接客户端回退」两个反例没有实现：静态门禁只看已迁移工具函数体内的 `client/api/local_lookup` 直接引用，若工具把调用委托给持有客户端的 helper，静态检查会漏报 | 该洞由每步的运行时出站拦截（`step-01.md` §4 的零内部 HTTP 断言）覆盖；静态门禁明确只保证直接引用。不加检测代码，避免 AST 数据流推断的误报 | 待处理 | 每步实现零 HTTP 断言时对照；Step 09 收口复核 |
+| I-012 | 01 | P2 | 存储错配误归为运行时授权失败 | 对齐 HTTP 的 check_instance 和 workspace_identity_mismatch，记录 rejected | 已关闭 | test_bound_tools_keep_identity_receipts_and_validation |
+| I-013 | 02 | P2 | Step 02 实际 1585 通过、59 跳过。JUnit 标识少 55、新增 36，含改名与参数编号变化，净减 19 | 不能据此认定旧测试完全承接。补测分页、成员与身份校验 | 待复核 | Step 09 复核 |
+| I-008 | 00 | P2 | 间接调用可能绕过门禁 | 已补同模块 helper、导入别名反例和十个设备工具出站拦截。静态分析不保证覆盖跨模块动态调用 | 处理中 | 后续各步继续验证实际出站 |
 | I-007 | 00 | P1 | 本 Feature 的 `log.md`、`decision-list.md`、`plan-01`、`proposal-02`、`step-07`、`step-08` 含指向并行未入库 Feature 目录的相对链接；本地因文件存在而通过导航测试，干净检出后会断链 | 6 个文件的 12 处跨 Feature 链接改为纯文字路径（`` `../…/log.md` ``），不依赖未入库目录；对应 Feature 入库后可恢复链接 | 已关闭 | `tests/packaging/test_document_navigation.py`；本步提交的干净检出 |
 
 状态可选“处理中、已修复待复核、已关闭、待人工验证、待用户决策、暂时阻塞”。未处理项不因上下文切换、完成提交或跨步而消失。
+
+## Step 00–02 独立复核
+
+- CR-01 删除预检核对名称、目标 ID、引用与令牌。回查只认原始 ID。CR-02 数据库事务进入提交阶段后无法交付可靠回执时保留未确认，不自动重发。
+- CR-03 技术字段改用严格共享模型。CR-04 恢复分页、组合约束。CR-05 区分未确认、存储错配与运行时授权失败。
+- CR-06 详见 I-008。CR-07 更正恢复记录，以当前 Git 为准。历史 Step 02 最后一轮 BLOCK 后缺少当时的独立复核凭据，本轮复核独立记录，不回填历史结论。
+- 复核者 cr_review 要求删除后核对回查 ID、HTTP 测试使用平铺字段。两处已修，复核通过。设备定向、MCP 设备和门禁合计 50 项通过。开发宿主 8188 已重启，8765 发现 10 个设备工具及更新后的数值约束，未开库时读取按预期拒绝。随后完成开库验证，见 I-010。
 
 ## 问题详情模板
 

@@ -7715,6 +7715,8 @@
           "next": {
             "anyOf": [
               {
+                "maxLength": 4096,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -7724,14 +7726,15 @@
             "title": "Next"
           },
           "total": {
+            "minimum": 0,
             "title": "Total",
             "type": "integer"
           }
         },
         "required": [
-          "items",
           "total",
-          "next"
+          "next",
+          "items"
         ],
         "title": "DevicePage",
         "type": "object"
@@ -9884,6 +9887,126 @@
           "impact_token"
         ],
         "title": "Impact",
+        "type": "object"
+      },
+      "ImpactAsset": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "revision"
+        ],
+        "title": "ImpactAsset",
+        "type": "object"
+      },
+      "ImpactAttribute": {
+        "additionalProperties": true,
+        "properties": {
+          "asset_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asset_id",
+          "revision"
+        ],
+        "title": "ImpactAttribute",
+        "type": "object"
+      },
+      "ImpactReferences": {
+        "additionalProperties": true,
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/ImpactAsset"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "attributes": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/ImpactAttribute"
+            },
+            "title": "Attributes",
+            "type": "array"
+          },
+          "trains": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/ImpactTrain"
+            },
+            "title": "Trains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trains",
+          "assets",
+          "attributes"
+        ],
+        "title": "ImpactReferences",
+        "type": "object"
+      },
+      "ImpactTrain": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "row_version": {
+            "exclusiveMinimum": 0,
+            "title": "Row Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "row_version"
+        ],
+        "title": "ImpactTrain",
         "type": "object"
       },
       "ImportErrorEntry": {
@@ -15613,8 +15736,10 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Filter Ids",
-            "type": "array"
+            "type": "array",
+            "uniqueItems": true
           },
           "id": {
             "format": "uuid",
@@ -15647,8 +15772,10 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Other Ids",
-            "type": "array"
+            "type": "array",
+            "uniqueItems": true
           },
           "primary_optics_id": {
             "anyOf": [
@@ -15708,6 +15835,8 @@
           "next": {
             "anyOf": [
               {
+                "maxLength": 4096,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -15717,14 +15846,15 @@
             "title": "Next"
           },
           "total": {
+            "minimum": 0,
             "title": "Total",
             "type": "integer"
           }
         },
         "required": [
-          "items",
           "total",
-          "next"
+          "next",
+          "items"
         ],
         "title": "TrainPage",
         "type": "object"
@@ -15838,8 +15968,10 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Filter Ids",
-            "type": "array"
+            "type": "array",
+            "uniqueItems": true
           },
           "id": {
             "format": "uuid",
@@ -15872,8 +16004,10 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Other Ids",
-            "type": "array"
+            "type": "array",
+            "uniqueItems": true
           },
           "primary_optics_id": {
             "anyOf": [
@@ -17048,9 +17182,7 @@
         "additionalProperties": true,
         "properties": {
           "references": {
-            "additionalProperties": true,
-            "title": "References",
-            "type": "object"
+            "$ref": "#/http_schemas/$defs/ImpactReferences"
           },
           "target": {
             "additionalProperties": true,
@@ -17058,6 +17190,7 @@
             "type": "object"
           },
           "token": {
+            "pattern": "^[0-9a-f]{64}$",
             "title": "Token",
             "type": "string"
           }
@@ -18553,11 +18686,13 @@
                 "anyOf": [
                   {
                     "additionalProperties": false,
-                    "description": "Optional equipment specifications; null clears a field on update.",
+                    "description": "Optional technical specifications shared by device creation and MCP.",
                     "properties": {
                       "accessory_type": {
                         "anyOf": [
                           {
+                            "maxLength": 120,
+                            "minLength": 1,
                             "type": "string"
                           },
                           {
@@ -18569,6 +18704,7 @@
                       "aperture_mm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18580,6 +18716,7 @@
                       "back_focus_mm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18591,6 +18728,7 @@
                       "bandwidth_nm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18602,6 +18740,7 @@
                       "center_wavelength_nm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18613,6 +18752,8 @@
                       "filter_size": {
                         "anyOf": [
                           {
+                            "maxLength": 120,
+                            "minLength": 1,
                             "type": "string"
                           },
                           {
@@ -18624,6 +18765,8 @@
                       "filter_type": {
                         "anyOf": [
                           {
+                            "maxLength": 120,
+                            "minLength": 1,
                             "type": "string"
                           },
                           {
@@ -18635,6 +18778,7 @@
                       "focal_length_mm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18646,6 +18790,7 @@
                       "magnification": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18657,6 +18802,7 @@
                       "pixel_size_um": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18668,6 +18814,7 @@
                       "resolution_height_px": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "integer"
                           },
                           {
@@ -18679,6 +18826,7 @@
                       "resolution_width_px": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "integer"
                           },
                           {
@@ -18705,6 +18853,7 @@
                       "sensor_height_mm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
@@ -18716,6 +18865,8 @@
                       "sensor_model": {
                         "anyOf": [
                           {
+                            "maxLength": 120,
+                            "minLength": 1,
                             "type": "string"
                           },
                           {
@@ -18727,6 +18878,7 @@
                       "sensor_width_mm": {
                         "anyOf": [
                           {
+                            "exclusiveMinimum": 0,
                             "type": "number"
                           },
                           {
