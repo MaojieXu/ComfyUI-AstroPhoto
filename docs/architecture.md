@@ -13,7 +13,7 @@ AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。Comf
 | 业务后端 | `src/astrophoto/api/` 提供统一注册、授权和分发。业务声明随 `system/`、`storage/`、`assets/`、`equipment/`、`workflow/` 组织，采用 Pydantic v2 实现结构化 HTTP 契约；业务数据由 SQLAlchemy 写入 SQLite |
 | 处理 Bundle | `src/astrophoto_software/siril/`：Siril 软件适配、受控命令、预览和正式处理，科学节点位于 `src/astrophoto_software/siril/nodes/` |
 | 浏览器 | `src/frontend/frontend-entry.ts`、`src/frontend/src/`：Vue、Vue I18n、宿主侧栏、Widget 和业务界面；请求基础层与功能客户端分开，Vite 生成 `js/` 构件 |
-| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按公开 HTTP 客户端、运行时、工具和 Skill 分工 |
+| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按公开 HTTP 客户端、运行时、工具和 Skill 分工；`equipment_get` 在同实例经宿主注入的只读服务查询 |
 
 MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版本；打包边界见 [开发指南](development.md#发行与安装)。
 

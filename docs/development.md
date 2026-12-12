@@ -191,7 +191,7 @@ pnpm -C src/frontend test:host --nodes-2
 | 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `src/frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
 | ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
 | Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
-| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，只经宿主和扩展公开 HTTP；重新生成工具参考 |
+| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，默认只经宿主和扩展公开 HTTP；同实例 `equipment_get` 经注入的只读服务，见 [MCP 模块](modules/mcp.md#同实例只读服务例外) |
 
 节点错误详情、任务面板、诊断对话框和通知属于用户可见前端，布局、控件和文案由主 Agent 按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 与 [AGENTS.md 的用户可见前端改动流程](../AGENTS.md#用户可见前端改动)处理，不把设计判断委派给子代理。
 

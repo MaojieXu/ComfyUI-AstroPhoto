@@ -41,7 +41,8 @@ approval. Canvas edits never submit a workflow to the queue."""
 
 def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None,
                   connections: ConnectionRegistry | None = None, host_instance_id: str | None = None,
-                  route_prefix=None, event_sink: McpEventSink | None = None) -> FastMCP:
+                  route_prefix=None, event_sink: McpEventSink | None = None,
+                  equipment_lookup=None) -> FastMCP:
     disclosure = CategoryDisclosure()
     http = HTTPSession(transport, host_instance_id=host_instance_id, route_prefix=route_prefix)
     runlog = RunLog(event_sink)
@@ -63,7 +64,7 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     origins = TaskOrigins(url, transport, http) if host_instance_id is not None else None
     if direct_url(url):
         equipment = EquipmentAPI(url, transport, session=http)
-        register_equipment(server, equipment)
+        register_equipment(server, equipment, equipment_lookup)
         register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins)
         register_projects(server, ProjectAPI(url, transport, session=http))
         canvas = CanvasClient(url, transport, session=http)
@@ -78,8 +79,9 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     return server
 
 
-def create_http_app(host_url: str, host_instance_id: str, connections: ConnectionRegistry, *, route_prefix, event_sink=None):
+def create_http_app(host_url: str, host_instance_id: str, connections: ConnectionRegistry, *, route_prefix,
+                    event_sink=None, equipment_lookup=None):
     """Create a stateful HTTP endpoint bound to the host that started it."""
     server = create_server(host_url, connections=connections, host_instance_id=host_instance_id,
-                           route_prefix=route_prefix, event_sink=event_sink)
+                           route_prefix=route_prefix, event_sink=event_sink, equipment_lookup=equipment_lookup)
     return SessionObserver(server.http_app(path="/mcp", stateless_http=False), connections)

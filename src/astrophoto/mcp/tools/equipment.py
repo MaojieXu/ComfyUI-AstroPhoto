@@ -9,7 +9,7 @@ from .schemas.equipment import Kind, Name, Notes, Ordering, ProductName, Query, 
 from .schemas.shared import Limit
 
 
-def register_equipment(server: FastMCP, client):
+def register_equipment(server: FastMCP, client, local_lookup=None):
     @server.tool(annotations=READ)
     async def equipment_list(query: Query | MISSING = UNSET, equipment_type: Kind | None | MISSING = UNSET,
                              sort_by: Ordering | MISSING = UNSET,
@@ -22,7 +22,7 @@ def register_equipment(server: FastMCP, client):
     @server.tool(annotations=READ)
     async def equipment_get(name: Name) -> dict:
         """Get one equipment item and equipment group references by its unique name."""
-        return await records.get_equipment(client, name=name)
+        return await records.get_equipment(client, name=name, local=local_lookup)
 
     @server.tool(annotations=READ)
     async def equipment_deletion_impact(name: Name, *, ctx: Context) -> dict:

@@ -18,7 +18,7 @@ from .bootstrap import Runtime, bootstrap
 from .bundles import ProcessingBundle
 from .compatibility import payload as compatibility_payload
 from .events import bind_library_events
-from .mcp_runtime import MCP_PORT, McpRuntime, make_event_sink
+from .mcp_runtime import MCP_PORT, McpRuntime, equipment_lookup, make_event_sink
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,8 @@ class AstroPhotoExtension(ComfyExtension):
                                  on_started=lambda: runtime.runlog.record(
                                      "mcp.started", "finished", outcome="succeeded", source="mcp.server",
                                      attrs={"port": MCP_PORT}),
-                                 route_prefix=runtime.mcp_route_prefix + "/")
+                                 route_prefix=runtime.mcp_route_prefix + "/",
+                                 equipment_lookup=equipment_lookup(runtime))
         caching = ComfyAPI().caching
         provider = prompt_result_cache_provider(caching.CacheProvider)
         await caching.register_provider(provider)

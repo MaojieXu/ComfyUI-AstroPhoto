@@ -86,11 +86,24 @@ class LocalOnly:
         await self.app(scope, receive, send)
 
 
+def equipment_lookup(runtime):
+    """Read one device by name from this host's live storage, as the MCP equipment_get source."""
+
+    async def lookup(instance_id, name):
+        storage = runtime.storage
+        if storage is None or instance_id != storage.workspaces.instance_id:
+            return None
+        return await asyncio.to_thread(storage.equipment.resolve_name, name)
+
+    return lookup
+
+
 class McpRuntime:
     def __init__(self, host_url, host_instance_id, *, allowed=True, event_sink=None, route_prefix=None,
-                 on_started: Callable[[], bool] | None = None):
+                 on_started: Callable[[], bool] | None = None, equipment_lookup=None):
         self.host_url = host_url
         self.host_instance_id = host_instance_id
+        self.equipment_lookup = equipment_lookup
         self.allowed = allowed
         self.event_sink = event_sink
         self._on_started = on_started
@@ -154,7 +167,8 @@ class McpRuntime:
                 stage = "create_application"
                 self.connections = ConnectionRegistry()
                 app = create_http_app(self.host_url, self.host_instance_id, self.connections,
-                                      route_prefix=self.route_prefix, event_sink=self._application_event)
+                                      route_prefix=self.route_prefix, event_sink=self._application_event,
+                                      equipment_lookup=self.equipment_lookup)
                 stage = "bind_listener"
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

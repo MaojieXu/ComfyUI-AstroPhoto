@@ -22,7 +22,11 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
 
-服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 与业务核心同在 `src/astrophoto/` 包内，素材、设备、项目、画布和工作流能力目前仍经扩展的公开 HTTP API 取得，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)。唯一自动门禁是 `tests/packaging/test_library_architecture.py` 对 MCP 直接使用 SQLite/SQLAlchemy 的限制，其余导入边界靠评审。
+服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 与业务核心同在 `src/astrophoto/` 包内，除下述例外仍经扩展的公开 HTTP API 取得能力，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)。唯一自动门禁是 `tests/packaging/test_library_architecture.py` 对 MCP 直接使用 SQLite/SQLAlchemy 的限制，其余导入边界靠评审。
+
+## 同实例只读服务例外
+
+`equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的窄查询能力调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/mcp_runtime.py` 的 `equipment_lookup`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，只有该工具的注册处收到它。约束：查询按 `storage.workspaces.instance_id` 绑定，实例不匹配即回退 HTTP；每次调用读当前 `runtime.storage`，库关闭或重开后不会复用旧服务；领域失败按原错误码返回，不转查其他实例；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖该等价性与零 HTTP 调用。
 
 ## 连接与会话
 

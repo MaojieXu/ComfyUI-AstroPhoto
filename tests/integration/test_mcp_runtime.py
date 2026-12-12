@@ -4,7 +4,9 @@ import asyncio
 import socket
 
 import httpx
+import pytest
 
+from astrophoto.core.errors import StorageError
 from astrophoto.host import mcp_runtime
 
 
@@ -293,3 +295,41 @@ def test_private_rejection_records_one_primary_event_per_route(tmp_path):
             runtime.runlog.close()
 
     asyncio.run(exercise())
+
+
+def test_equipment_lookup_follows_one_live_storage_instance(tmp_path):
+    """Same-name devices in two instances stay separate, and a closed storage stops answering."""
+    from astrophoto.core.config import AppConfig
+    from astrophoto.equipment.devices.schemas import CreateDevice
+    from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+    from astrophoto.host.mcp_runtime import equipment_lookup
+
+    first = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "first"))
+    second = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "second"))
+    try:
+        initialize_storage_runtime(first)
+        initialize_storage_runtime(second)
+        first.storage.equipment.create_equipment(
+            CreateDevice(equipment_type="camera", name="Camera", product_name="First model"))
+        second.storage.equipment.create_equipment(
+            CreateDevice(equipment_type="camera", name="Camera", product_name="Second model"))
+        lookup = equipment_lookup(first)
+        first_id = first.storage.workspaces.instance_id
+        second_id = second.storage.workspaces.instance_id
+        assert first_id != second_id
+
+        async def exercise():
+            assert (await lookup(first_id, "Camera"))["product_name"] == "First model"
+            assert await lookup(second_id, "Camera") is None
+            return await lookup(first_id, "Missing")
+
+        with pytest.raises(StorageError) as failure:
+            asyncio.run(exercise())
+        assert failure.value.code == "EQUIPMENT_NOT_FOUND"
+
+        first.lifecycle.close()
+        assert first.storage is None
+        assert asyncio.run(lookup(first_id, "Camera")) is None
+    finally:
+        first.lifecycle.close()
+        second.lifecycle.close()

@@ -3,11 +3,12 @@ import json
 
 import httpx
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
 from astrophoto.mcp.api.equipment.client import EquipmentAPI
 from astrophoto.mcp.server import create_server
+from astrophoto.mcp.tools.equipment import register_equipment
 
 
 URL = "http://127.0.0.1:8188"
@@ -218,3 +219,92 @@ def test_validation_reasons_filter_untrusted_fields(monkeypatch):
             assert unsafe_detail not in text
 
     asyncio.run(exercise())
+
+
+def test_equipment_get_reads_through_the_injected_host_service(monkeypatch):
+    """A same-instance read goes through the bound service and never calls the HTTP resolve route."""
+    calls = []
+
+    async def target(_client):
+        return [URL, ID]
+
+    async def local(instance_id, name):
+        calls.append((instance_id, name))
+        return {**EQUIPMENT, "pixel_size_um": 3.76}
+
+    monkeypatch.setattr("astrophoto.mcp.api.status.target_binding", target)
+
+    def unexpected(request):
+        pytest.fail(f"equipment_get must not reach HTTP: {request.method} {request.url}")
+
+    server = FastMCP("test")
+    register_equipment(server, EquipmentAPI(URL, httpx.MockTransport(unexpected)), local)
+
+    async def exercise():
+        async with Client(server) as client:
+            return (await client.call_tool("equipment_get", {"name": "camera"})).data
+
+    item = asyncio.run(exercise())
+    assert item["name"] == "Camera" and item["pixel_size_um"] == 3.76
+    assert item["equipment_groups"] == []
+    assert calls == [(ID, "camera")]
+
+
+def test_equipment_get_falls_back_to_http_when_the_bound_service_declines(monkeypatch):
+    """Another instance, or no local service, keeps the existing HTTP resolve path."""
+    calls = []
+    requests = []
+
+    async def target(_client):
+        return [URL, ID]
+
+    async def local(instance_id, name):
+        calls.append((instance_id, name))
+        return None
+
+    monkeypatch.setattr("astrophoto.mcp.api.status.target_binding", target)
+
+    def host(request):
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json=EQUIPMENT)
+
+    server = FastMCP("test")
+    register_equipment(server, EquipmentAPI(URL, httpx.MockTransport(host)), local)
+
+    async def exercise():
+        async with Client(server) as client:
+            return (await client.call_tool("equipment_get", {"name": "Camera"})).data
+
+    item = asyncio.run(exercise())
+    assert item["name"] == "Camera"
+    assert calls == [(ID, "Camera")]
+    assert requests == [("POST", "/astrophoto/v1/equipment/resolve")]
+
+
+def test_equipment_get_does_not_retry_locally_after_a_domain_failure(monkeypatch):
+    """A local domain error is reported as-is instead of silently querying another instance over HTTP."""
+    requests = []
+
+    async def target(_client):
+        return [URL, ID]
+
+    async def local(_instance_id, _name):
+        from astrophoto.core.errors import StorageError
+        raise StorageError("EQUIPMENT_NOT_FOUND")
+
+    monkeypatch.setattr("astrophoto.mcp.api.status.target_binding", target)
+
+    def host(request):
+        requests.append(request.url.path)
+        return httpx.Response(200, json=EQUIPMENT)
+
+    server = FastMCP("test")
+    register_equipment(server, EquipmentAPI(URL, httpx.MockTransport(host)), local)
+
+    async def exercise():
+        async with Client(server) as client:
+            await client.call_tool("equipment_get", {"name": "Camera"})
+
+    with pytest.raises(ToolError, match="EQUIPMENT_NOT_FOUND"):
+        asyncio.run(exercise())
+    assert requests == []

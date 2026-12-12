@@ -41,7 +41,7 @@ MCP 设备及通用宿主客户端在构造 HTTP 请求时将无法序列化的�
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
 | `equipment_list` | 查询文本、设备类型、排序和分页，返回设备页 | 查询 `GET /equipment`。 |
-| `equipment_get` | `name`，返回设备摘要 | 依名称查询设备。 |
+| `equipment_get` | `name`，返回设备摘要 | 依名称查询设备。目标为启动 MCP 的同一实例时经宿主注入的只读服务直接查询，否则走公开 HTTP；两种路径返回同一投影，错误码一致。 |
 | `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | `POST /equipment`。创建新条目，重名返回校验错误。 |
 | `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
 | `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |

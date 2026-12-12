@@ -20,7 +20,7 @@
 | 0 | 基线与分支 | 已提交 | pending | pytest 收集 1255；nodes+backend 836 passed 57 skipped；packaging 33 passed；mcp 377 passed；integration 327 passed 1 skipped（exit=1，既有缺覆盖 `POST /catalog/calibration-candidates`）；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy 通过；`release.py check` 通过（0.0.1） |
 | 1 | Python、前端与路径消费者同迁 | 已提交 | pending | pytest nodes+backend+packaging 871 passed 57 skipped；integration 327 passed 1 skipped；mcp 377 passed；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy/check:design 通过；`release.py check` 与 `registry` 通过 |
 | 2 | MCP、测试及配套文档迁移 | 已提交 | pending | collect 1633（基线 1255 + tests/mcp 377 + 新增 SQLite 断言 1）；pytest nodes+backend+packaging+mcp 1247 passed 57 skipped；integration 327 passed 1 skipped；ruff 通过；`release.py check` 与 `registry` 通过；真实宿主握手与工具发现未执行 |
-| 3 | equipment_get 同实例直连试点 | 未开始 | — | — |
+| 3 | equipment_get 同实例直连试点 | 已提交 | pending | 目标三组 73 passed；tests/mcp 380 passed；ruff 通过；真实宿主验收未执行（待用户） |
 | 4 | 发行与文档收口 | 未开始 | — | — |
 
 状态取值：未开始 / 验证中 / 已提交 / 已回退。验证结果必须写实际用例数与结果，未执行写"未执行"。
@@ -98,3 +98,8 @@
 - 2026-12-11：Step 2 实施。`mcp/src/astrophoto_mcp/`→`src/astrophoto/mcp/`、`mcp/tests/`→`tests/mcp/`，删除 `mcp/README.md`（连接与测试入口并入 `docs/modules/mcp.md`）与 `tests/packaging/test_mcp_boundary.py`（SQLite 所有权断言迁入 `test_library_architecture.py`）。`host/mcp_runtime.py` 删除 `mcp/src` 的 `sys.path` 注入并改用 `astrophoto.mcp`；`src/astrophoto/mcp/__init__.py` 改为复用 `astrophoto.core.config.load_config().version`。
 - 2026-12-11：Step 2 与计划不符并已修正两处。(1) `tests/packaging/test_contents.py` 的安装件冒烟脚本原先把 `installed/mcp/src` 加入 `sys.path`，迁移后多余，仅保留 `installed/src`。(2) `scripts/test_performance_report.py` 的 `tests` 与 `tests/mcp` 会重复扫描，去掉后者。
 - 2026-12-11：Step 2 验证。`pyproject.toml` 的 `pythonpath` 改为 `["src", "."]`、Ruff `src` 改为 `["src", "tests"]`、`testpaths` 增加 `tests/mcp`、`norecursedirs` 去掉已不存在的 `mcp`；`-p mcp` 保留（解析到已安装的 PyPI `mcp` 包，非插件）。`.comfyignore` 删除 `mcp/*` 阶梯，`release.py` 的路径校验改为允许 `src/astrophoto/mcp/skills/` 的非 `.py` 文件并对 MCP 子树豁免 `runtime` 私有目录。
+- 2026-12-11：Step 3 实施（S2 试点）。`host/mcp_runtime.py` 新增 `equipment_lookup(runtime)`：按 `storage.workspaces.instance_id` 绑定实例，每次调用读当前 `runtime.storage`，经 `asyncio.to_thread` 调 `EquipmentService.resolve_name`，库未就绪或实例不符返回 `None`；`McpRuntime` 增加 `equipment_lookup` 并传给 `create_http_app`。`mcp/` 侧 `create_server`/`create_http_app` 增加同名参数，只有 `register_equipment` → `equipment_get` 收到；`records.get_equipment` 增加 `local` 参数，命中时复用 `device_view` 投影，`StorageError` 原样转 `ToolError` 且不回退 HTTP。
+- 2026-12-11：Step 3 与计划不符并已修正两处。(1) `equipment_lookup` 不能放在 `host/extension.py`：该模块在导入期需要 `comfy_api`，集成测试无宿主替身时无法导入；已移到 `host/mcp_runtime.py`（同样拥有 `create_http_app` 调用点）。(2) 组合成员在 HTTP 契约里是 `camera_name` 而非 `camera`，测试按 wire 字段修正。
+- 2026-12-11：Step 3 测试。`tests/mcp/domains/equipment/test_equipment.py` 增三条：同实例经注入服务且零 HTTP、注入服务拒绝时回退 HTTP 且本地只调一次、本地领域失败不重试 HTTP。`tests/integration/test_equipment_api.py` 增一条：与 HTTP `/equipment/resolve` 经 `device_view` 的投影逐字段相等、组合引用一致、错误码一致、读取前后 `updated_at_utc` 不变。`tests/integration/test_mcp_runtime.py` 增一条：两个实例同名设备互不可见、关闭存储后 lookup 返回 `None`。
+- 2026-12-11：Step 3 文档更新：`AGENTS.md`、`docs/architecture.md`、`docs/development.md`、`docs/modules/mcp.md`（新增「同实例只读服务例外」）、`docs/api/mcp/contracts.md`、`.agents/skills/mcp-develop/SKILL.md` 写清只读、实例绑定、生命周期、权限与错误契约。
+- 2026-12-11：Step 3 未覆盖：真实宿主验收（目标 8188 实例、数据根、MCP 查询与 HTTP 投影核对、观察到的调用路径）未执行，等用户在真实宿主确认；自动化已证明零设备详情 HTTP 请求。

@@ -1,9 +1,12 @@
 """Equipment records: listing, reads, and edits."""
 
+from fastmcp.exceptions import ToolError
 
+from ....core.errors import StorageError
 from ...api import status
 from ...api.equipment.client import listing, resolve
 from ...api.equipment.views import device_view, page_view
+from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, save_page
 
 
@@ -22,8 +25,18 @@ async def list_equipment(client, ctx, *, query, equipment_type, sort_by, continu
     return await save_page(ctx, 'equipment_list', target, {}, args, result)
 
 
-async def get_equipment(client, *, name):
+async def get_equipment(client, *, name, local=None):
+    """Read one device by name, preferring the bound host service when it shares this process."""
     target = await status.target_binding(client)
+    if local is not None:
+        try:
+            item = await local(target[1], name)
+        except StorageError as exc:
+            raise ToolError(f"{exc.code}: AstroPhoto local equipment resolve") from exc
+        if item is not None:
+            if key(item["name"]) != key(name):
+                raise ToolError("INVALID_RESPONSE: equipment resolve returned a different name")
+            return device_view(item)
     return device_view(await resolve(client, 'equipment', name,
                                      expected_instance=target[1]))
 

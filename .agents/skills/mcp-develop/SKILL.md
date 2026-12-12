@@ -18,7 +18,7 @@ description: 开发和审查 AstroPhoto 内置 MCP 工具；通过宿主和扩�
 
 ## 边界
 
-- MCP 位于 `src/astrophoto/mcp/`，与业务核心同包。默认只使用宿主/扩展的公开 HTTP 和自身协议数据；不得直接读写业务 SQLite/SQLAlchemy（`tests/packaging/test_library_architecture.py` 会阻断）。需要进程内调用业务服务时先确认 Feature 记录中的授权范围，不要自行扩大。
+- MCP 位于 `src/astrophoto/mcp/`，与业务核心同包。默认只使用宿主/扩展的公开 HTTP 和自身协议数据；不得直接读写业务 SQLite/SQLAlchemy（`tests/packaging/test_library_architecture.py` 会阻断）。当前唯一获准的进程内调用是同实例 `equipment_get`：只读、绑定实例身份、每次调用取当前就绪服务、失败不转查其他实例。新增类似能力前先取得用户许可并更新契约文档，不要自行扩大。
 - 不在 MCP 中实现一套独立的业务规则；校验在 HTTP 边界和领域层，MCP 只做协议适配和编排。
 - 用户可撤销/危险的画布、素材或项目操作必须提供真实确认和回查，不在 MCP 中直接提交不可逆动作。
 - 当前真实客户端兼容性需记录版本和实际结果；未验证的客户端保留“未验证”，不写成已支持。

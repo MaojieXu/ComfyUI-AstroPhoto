@@ -386,3 +386,48 @@ def test_equipment_route_conflict_has_no_partial_registration(tmp_path):
     with pytest.raises(RuntimeError, match="/equipment"):
         register_routes(routes, runtime)
     assert len(routes) == 1
+
+
+def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp_path):
+    """The in-process read returns exactly the projection the HTTP resolve route produces."""
+    from fastmcp import Client
+    from fastmcp.exceptions import ToolError
+
+    from astrophoto.host.mcp_runtime import equipment_lookup
+    from astrophoto.mcp.api.equipment.views import device_view
+    from astrophoto.mcp.server import create_server
+
+    async def exercise():
+        async with equipment_client(tmp_path) as (browser, runtime):
+            runtime.trusted_local = True
+            url = f"http://127.0.0.1:{browser.server.port}"
+            created = await browser.post(EQUIPMENT, headers=BROWSER, json={
+                "equipment_type": "camera", "name": "Camera", "product_name": "Model camera",
+                "notes": "North", "pixel_size_um": 3.76})
+            assert created.status == 201, await created.text()
+            assert (await browser.post(TRAINS, headers=BROWSER, json={
+                "name": "Group", "camera_name": "Camera"})).status == 201
+            before = {item["id"]: item["updated_at_utc"]
+                      for item in (await (await browser.get(EQUIPMENT, headers=BROWSER)).json())["items"]}
+
+            over_http = await (await browser.post(EQUIPMENT + "/resolve", headers=BROWSER,
+                                                  json={"name": "Camera"})).json()
+            async with Client(create_server(url, equipment_lookup=equipment_lookup(runtime)),
+                              mode="legacy") as agent:
+                local = (await agent.call_tool("equipment_get", {"name": "Camera"})).data
+                assert local == device_view(over_http)
+                assert local["equipment_groups"] == ["Group"]
+
+                for name in ("Missing", ""):
+                    with pytest.raises(ToolError) as http_failure:
+                        async with Client(create_server(url), mode="legacy") as remote:
+                            await remote.call_tool("equipment_get", {"name": name})
+                    with pytest.raises(ToolError) as local_failure:
+                        await agent.call_tool("equipment_get", {"name": name})
+                    assert str(http_failure.value).split(":")[0] == str(local_failure.value).split(":")[0]
+
+            after = {item["id"]: item["updated_at_utc"]
+                     for item in (await (await browser.get(EQUIPMENT, headers=BROWSER)).json())["items"]}
+            assert after == before, "reading a device by name must not write anything"
+
+    asyncio.run(exercise())
