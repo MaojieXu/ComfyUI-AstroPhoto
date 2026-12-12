@@ -23,7 +23,7 @@ from fastmcp.server.middleware import Middleware
 
 from ...core.error_catalog import spec_for
 from ...core.errors import StorageError
-from ..api.errors import HostResponseError, HostTransportError, ImportOutcomeUnknown
+from ..api.errors import HostResponseError, HostTransportError, ImportOutcomeUnknown, ImportTaskError
 
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 SAFE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -142,14 +142,6 @@ def _host_failure(status, code, evidence, request_id):
     }
 
 
-def record_operation(operation_id):
-    """Associate the tool call with a validated task receipt without logging the receipt again."""
-    _, ids = _call_ids()
-    operation = valid_id(operation_id)
-    if operation is not None:
-        ids["operation_id"] = operation
-
-
 def _receipt_outcome(data):
     """Map a public tool receipt to the business outcome it reports."""
     states = [data.get("state"), data.get("status")]
@@ -232,10 +224,13 @@ class ToolRunLog(Middleware):
         except ToolError as exc:
             code = error_code(exc)
             cause = exc.__cause__
+            if isinstance(exc, ImportTaskError):
+                ids["operation_id"] = valid_id(exc.operation_id)
             if isinstance(cause, StorageError) and (evidence := cause.diagnostic) is not None:
                 category = spec_for(cause.code).category
                 outcome = "rejected" if category in {"input", "not_found", "conflict"} else "failed"
-                if code.endswith("_UNCONFIRMED") or (cause.details or {}).get("catalog_state") == "unconfirmed":
+                if (isinstance(exc, ImportOutcomeUnknown) or code.endswith("_UNCONFIRMED")
+                        or (cause.details or {}).get("catalog_state") == "unconfirmed"):
                     outcome = "unconfirmed"
                 fields.update(outcome=outcome, stage=evidence.stage, reason_code=evidence.reason_code,
                               error_code=code, failure_role="primary")
@@ -302,6 +297,14 @@ class ToolRunLog(Middleware):
                           reason_code="validate_input" if isinstance(exc, ValidationError) else "tool_not_registered",
                           error_code="INVALID_REQUEST" if isinstance(exc, ValidationError) else "MCP_TOOL_NOT_REGISTERED",
                           failure_role="primary")
+            raise
+        except ImportTaskError as exc:
+            ids["operation_id"] = valid_id(exc.operation_id)
+            unknown = isinstance(exc, ImportOutcomeUnknown)
+            fields.update(outcome="unconfirmed" if unknown else "failed",
+                          stage="validate_receipt" if unknown else "submit_import",
+                          reason_code="operation_receipt_missing" if unknown else "write_failed",
+                          error_code=error_code(exc), failure_role="propagated")
             raise
         except Exception as exc:
             if name == "call_tool" and isinstance(exc, ToolError) and error_code(exc) == "UNKNOWN_TOOL":

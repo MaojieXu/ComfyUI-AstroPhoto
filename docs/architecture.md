@@ -4,7 +4,7 @@
 
 ## 组成与技术栈
 
-AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。ComfyUI 持有工作流、画布、节点注册与执行、队列、用户设置和模型路径。扩展在宿主 PromptServer 上注册 aiohttp 路由，业务后端按领域组织。AstroPhoto 前端和 MCP 调用同一套扩展业务 HTTP API，也分别通过公开宿主能力操作画布和队列。
+AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。ComfyUI 持有工作流、画布、节点注册与执行、队列、用户设置和模型路径。扩展在宿主 PromptServer 上注册 aiohttp 路由，业务后端按领域组织。AstroPhoto 前端通过 HTTP 调用扩展业务服务。内置 MCP 的设备与素材工具经宿主注入的公开业务服务直连，其余工具继续使用公开 HTTP 接口。
 
 | 组成 | 实际入口与作用 |
 | --- | --- |
@@ -13,7 +13,7 @@ AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。Comf
 | 业务后端 | `src/astrophoto/api/` 提供统一注册、授权和分发。业务声明随 `system/`、`storage/`、`assets/`、`equipment/`、`workflow/` 组织，采用 Pydantic v2 实现结构化 HTTP 契约；业务数据由 SQLAlchemy 写入 SQLite |
 | 处理 Bundle | `src/astrophoto_software/siril/`：Siril 软件适配、受控命令、预览和正式处理，科学节点位于 `src/astrophoto_software/siril/nodes/` |
 | 浏览器 | `src/frontend/frontend-entry.ts`、`src/frontend/src/`：Vue、Vue I18n、宿主侧栏、Widget 和业务界面；请求基础层与功能客户端分开，Vite 生成 `js/` 构件 |
-| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按公开 HTTP 客户端、运行时、工具和 Skill 分工；已迁移工具经宿主注入的 `HostServices` 调用业务服务，当前为 `equipment` 域 10 个工具 |
+| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按公开 HTTP 客户端、运行时、工具和 Skill 分工；已迁移工具经宿主注入的 `HostServices` 调用业务服务，当前覆盖 `equipment` 与 `library` 两域共 26 个工具 |
 
 MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版本；打包边界见 [开发指南](development.md#发行与安装)。
 
@@ -23,7 +23,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 2. 用户打开 AstroPhoto 面板时，前端查询状态，需要时调用 `POST /astrophoto/v1/storage/open`。存储生命周期负责首次创建或打开已有数据目录；数据根固定为当前用户目录的 `~/.src/astrophoto/`，产品不再读取 `ASTROPHOTO_HOME`。外部素材位置仍可独立登记和移除。扩展维护配置、`database/assets.db`、工作区和运行时文件，受管大文件和缓存存放在文件系统中。规则见[存储模块](modules/storage.md)。
 3. 数据目录就绪后，前端和 MCP 通过共用业务 API 导入素材、管理设备和项目。浏览器上传文件，MCP 提供宿主已可访问的文件路径；业务服务维护受管副本、项目引用和校准关系，保留导入原件。见[素材模块](modules/assets.md)和[设备模块](modules/equipment.md)。
 4. 工作流来源节点解析文件或素材并以 `IMAGE_PATH` 传递绝对路径，处理节点读取文件并输出结果路径。候选使用 Cache，正式结果写入 Workspace；只有显式收录才登记素材。见[工作流模块](modules/workflow.md)和 [Siril 模块](modules/siril.md)。
-5. Agent 通过本机 HTTP 连接 MCP；MCP 绑定启动它的 ComfyUI 宿主，经公开 HTTP API 查询状态和发起业务操作。启用 MCP 时宿主为每个运行时生成随机实例前缀，业务路由额外以 `/astrophoto-instance/{uuid}/astrophoto/v1/**` 注册一份镜像，内嵌 MCP 经该前缀并携带实例身份头访问，与浏览器入口分开，从而不会连到其他运行时。在线画布命令通过后端转发给浏览器，工作流由 ComfyUI 队列执行。见 [MCP 模块](modules/mcp.md)和 [MCP 契约](api/mcp/contracts.md)。
+5. Agent 通过本机 HTTP 连接 MCP；MCP 绑定启动它的 ComfyUI 宿主，直连工具在业务租约内核对存储实例。启用 MCP 时宿主为每个运行时生成随机实例前缀，业务路由额外以 `/astrophoto-instance/{uuid}/astrophoto/v1/**` 注册一份镜像，仍使用扩展 HTTP 的 MCP 工具经该前缀并携带实例身份头访问，与浏览器入口分开，从而不会连到其他运行时。在线画布命令通过后端转发给浏览器，工作流由 ComfyUI 队列执行。见 [MCP 模块](modules/mcp.md)和 [MCP 契约](api/mcp/contracts.md)。
 
 ## 模块职责与依赖方向
 
@@ -46,7 +46,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 | 公共节点组件 | `src/astrophoto/workflow/` 提供声明和预览服务，`src/astrophoto/host/` 提供节点宿主适配，`src/frontend/src/node_components/` 按声明挂载控件 | Core 与处理扩展 |
 | `src/astrophoto_software/siril` | 已知软件和命令探测、受控 CLI 会话、候选及正式处理；持有进程、临时目录和结果发布责任 | Siril 节点、路由、预览和前端 Bundle |
 | `src/frontend/src/` | 宿主适配、界面局部状态、请求和交互；前端负责发起开库，开库结果与业务状态由服务端 API 提供 | 宿主浏览器与用户 |
-| `src/astrophoto/mcp/` | Agent 协议、目标发现与固定、工具及独立任务来源记录。`protocol/` 持有分页、会话、目标绑定和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具 | 外部 MCP 客户端 |
+| `src/astrophoto/mcp/` | Agent 协议、目标发现与固定、工具定义。`protocol/` 持有分页、会话、目标绑定和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具 | 外部 MCP 客户端 |
 
 ### 素材与设备的调用边界
 
@@ -61,7 +61,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 - 宿主持有工作流、队列和画布；前端镜像及 MCP 回执不是工作流事实源。在线命令结果不确定时先按命令及目标查询，不能假设未执行。
 - 扩展业务服务持有 `database/assets.db`、配置和工作区登记；存储拥有受管文件与会话 Cache 的生命周期；导入来源原文件由外部所有者持有。
 - 项目是对素材的逻辑引用；设备和滤镜快照是已登记素材的历史事实，不随设备变化改写。业务规则和不变量由各模块页定义。
-- MCP `tasks.sqlite3` 只保存自动发现模式下的导入任务来源，不能当作扩展业务库。浏览器页面临时状态和可重建缓存不能代替后端持久状态。
+- MCP 不保存自己的业务副本或索引：导入任务及来源由业务库的 `StorageOperation` 与 `catalog_task` 记录持有，查询按提交前固定的存储实例和完整操作号进行。浏览器页面临时状态和可重建缓存不能代替后端持久状态。
 
 ## 校验、异常与资源责任
 
@@ -123,7 +123,8 @@ flowchart TB
     browser -->|宿主 API| hostapi
     browser -->|查询、发起开库及业务调用| extapi
     mcp -->|公开 HTTP API| hostapi
-    mcp -->|查询状态及业务调用| extapi
+    mcp -->|未迁移工具| extapi
+    mcp -->|设备与素材经 HostServices| services
     extapi -.->|在线画布命令及回执| browser
     services --> db[(SQLite 业务数据)]
     services --> files[数据根<br/>配置、工作区与缓存]

@@ -1,107 +1,74 @@
+"""Recovery of an import whose receipt never reached the client."""
+
 import asyncio
 
-from fastmcp import Client
+import pytest
+from fastmcp.exceptions import ToolError
+
+from astrophoto.core.errors import StorageError, WriteUnconfirmed
+from astrophoto.mcp.api.errors import ImportOutcomeUnknown
+from astrophoto.mcp.operations.library import imports
+from tests.mcp.support import HOST_INSTANCE, HostServicesDouble, ImportCalls
+
+INSTANCE = HOST_INSTANCE
+OTHER_INSTANCE = "22222222-2222-4222-8222-222222222222"
+OPERATION = "12345678-1234-4123-8123-123456789abc"
 
 
+def completed(**receipt):
+    return {"operation_id": OPERATION, "kind": "import", "phase": "completed", "status": "completed",
+            "receipt": {"total": 1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": [], **receipt},
+            "cancel_requested": False, "error": None}
 
-def test_import_unknown_receipt_recovers_only_from_original_storage(tmp_path):
-    import httpx
-    import pytest
-    from astrophoto.mcp.server import create_server
+def test_a_lost_receipt_keeps_one_credential_and_never_resubmits():
+    imports_stub = ImportCalls({"status": lambda source, operation: {
+        **completed(), "operation_id": operation}}, failures={
+        "submit": WriteUnconfirmed("IMPORT_OUTCOME_UNKNOWN", details={"operation_id": OPERATION})})
+    services = HostServicesDouble(imports=imports_stub)
 
-    operation = []
-    current = ['first']
-    root = tmp_path / 'root'
-    root.mkdir()
+    async def exercise():
+        with pytest.raises(ImportOutcomeUnknown, match="IMPORT_OUTCOME_UNKNOWN") as error:
+            await imports.import_asset(services, asset_type="video", name="Clip", source_paths=["/data/clip.mp4"],
+                                       notes=None, equipment=None, frame_type=None, calibration_state=None,
+                                       master_type=None, capture=None, project_name=None, project_folder="/")
+        submitted = imports_stub.calls[0][2]
+        task = imports.encode_task(INSTANCE, submitted)
+        status = await imports.import_status(services, task=task)
+        with pytest.raises(ToolError, match="INVALID_TASK"):
+            await imports.import_status(services, task=imports.task_number(submitted))
+        return str(error.value), task, status
 
-    def respond(request):
-        if request.url.path == '/astrophoto/v1/status':
-            return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-                'runtime': {'routes_registered': True}, 'data_home': str(root),
-                'storage_instance_id': current[0], 'storage': {'status': 'ready'}}, headers={'X-AstroPhoto-Runtime-ID': 'host'})
-        if request.url.path.endswith('/catalog-import'):
-            import json
-            operation.append(json.loads(request.content)['operation_id'])
-            raise httpx.ReadTimeout('lost', request=request)
-        if request.url.path.endswith('/IMP-' + operation[0].replace('-', '')[:8].upper()):
-            pytest.fail('short task ID could resolve to a different import')
-        if request.url.path.endswith('/' + operation[0]):
-            return httpx.Response(200, json={'operation_id': operation[0], 'phase': 'queued', 'status': 'queued', 'receipt': {}}, headers={'X-AstroPhoto-Runtime-ID': 'host'})
-        return httpx.Response(404)
-
-    async def run():
-        server = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond), host_instance_id='host')
-        async with Client(server, mode='legacy') as client:
-            with pytest.raises(Exception, match='IMPORT_OUTCOME_UNKNOWN'):
-                await client.call_tool('library_import', {'asset_type': 'video', 'name': 'Video', 'source_paths': ['C:/test.avi']})
-            assert (await client.call_tool('library_import_status', {'task': operation[0]})).data['task'] == operation[0]
-            alias = 'IMP-' + operation[0].replace('-', '')[:8].upper()
-            assert (await client.call_tool('library_import_status', {'task': alias})).data['task'] == alias
-            current[0] = 'replacement'
-            with pytest.raises(Exception, match='TASK_ORIGIN_UNAVAILABLE'):
-                await client.call_tool('library_import_status', {'task': operation[0]})
-    asyncio.run(run())
+    message, task, status = asyncio.run(exercise())
+    assert f"task='{task}'" in message and "before retrying" in message
+    assert status["task"] == task and status["status"] == "completed"
+    assert [call[0] for call in imports_stub.calls] == ["submit", "status"]
 
 
-def test_import_status_resolves_task_from_host_when_origin_record_is_missing(tmp_path):
-    import httpx
-    from astrophoto.mcp.runtime import task_origins
-    from astrophoto.mcp.server import create_server
+def test_a_foreign_credential_is_refused_without_querying_that_task():
+    calls = []
 
-    previous, current = tmp_path / 'previous', tmp_path / 'current'
-    current.mkdir()
-    operation = '12345678-1234-4234-8234-123456789abc'
-    task = 'IMP-12345678'
-    task_origins.record_operation(previous, operation, task, 'storage')
-    assert task_origins.query_origin(current, task) is None
-    seen = []
+    class Bound(ImportCalls):
+        async def status(self, source_instance_id, operation_id):
+            calls.append((source_instance_id, operation_id))
+            raise StorageError("TARGET_INSTANCE_MISMATCH")
 
-    def respond(request):
-        seen.append((request.method, request.url.path, request.headers.get('X-AstroPhoto-Instance-ID')))
-        if request.url.path == '/astrophoto/v1/status':
-            return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-                'runtime': {'routes_registered': True}, 'data_home': str(current),
-                'storage_instance_id': 'storage', 'storage': {'status': 'ready'}},
-                headers={'X-AstroPhoto-Runtime-ID': 'host'})
-        return httpx.Response(200, json={'operation_id': operation, 'phase': 'importing', 'status': 'running',
-                                         'receipt': {'copied': 2}}, headers={'X-AstroPhoto-Runtime-ID': 'host'})
+    services = HostServicesDouble(imports=Bound())
 
-    async def run():
-        server = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond), host_instance_id='host')
-        async with Client(server, mode='legacy') as client:
-            result = (await client.call_tool('library_import_status', {'task': task})).data
-            assert result['task'] == task and result['imported'] == 2
-    asyncio.run(run())
-    assert seen == [('GET', '/astrophoto/v1/status', None),
-                    ('GET', '/astrophoto/v1/library/catalog-import/' + task, 'storage')]
+    async def exercise():
+        with pytest.raises(ToolError, match="TARGET_INSTANCE_MISMATCH"):
+            await imports.import_status(services, task=f"v1.{OTHER_INSTANCE}.{OPERATION}")
+
+    asyncio.run(exercise())
+    assert calls == [(OTHER_INSTANCE, OPERATION)]
+    assert OTHER_INSTANCE != services.instance_id
 
 
-def test_import_origin_is_recorded_before_submission_and_collision_fails(tmp_path):
-    import httpx
-    import pytest
-    from astrophoto.mcp.runtime import task_origins
-    from astrophoto.mcp.server import create_server
+def test_a_status_query_does_not_run_against_an_unavailable_library():
+    imports_stub = ImportCalls({"status": completed()})
 
-    root = tmp_path / 'data'
-    root.mkdir()
-    operation = '12345678-1234-4234-8234-123456789abc'
-    task_origins.record_operation(root, operation, 'IMP-12345678', 'old')
-    with pytest.raises(Exception, match='TASK_ORIGIN_STORAGE_ERROR'):
-        task_origins.record_operation(root, '12345678-0000-4000-8000-000000000000', 'IMP-12345678', 'new')
-    assert task_origins.query_origin(root, 'IMP-12345678') == ('old', operation)
+    async def exercise(services):
+        with pytest.raises(ToolError, match="INSTANCE_UNAVAILABLE"):
+            await imports.import_status(services, task=f"v1.{INSTANCE}.{OPERATION}")
 
-    def respond(request):
-        if request.url.path == '/astrophoto/v1/status':
-            return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-                'runtime': {'routes_registered': True}, 'data_home': str(root),
-                'storage_instance_id': 'storage', 'storage': {'status': 'ready'}}, headers={'X-AstroPhoto-Runtime-ID': 'host'})
-        pytest.fail('submission must not be sent when origin persistence fails')
-
-    async def run():
-        server = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond), host_instance_id='host')
-        from unittest.mock import patch
-        with patch.object(task_origins, 'record_operation', side_effect=OSError('unavailable')):
-            async with Client(server, mode='legacy') as client:
-                with pytest.raises(Exception):
-                    await client.call_tool('library_import', {'asset_type': 'video', 'name': 'Video', 'source_paths': ['C:/test.avi']})
-    asyncio.run(run())
+    asyncio.run(exercise(HostServicesDouble(imports=imports_stub, phase="waiting_user")))
+    assert imports_stub.calls == []

@@ -63,7 +63,7 @@ def test_batch_calibration_previews_confirms_and_reports_partial_failure(monkeyp
     monkeypatch.setattr(confirmations, 'get_state', get_state)
     monkeypatch.setattr(pagination, 'get_state', get_state)
     server = Server()
-    register_library(server, None, None, HostServicesDouble(library=library))
+    register_library(server, HostServicesDouble(library=library))
     tool = server.tools['library_batch_calibration']
 
     async def exercise():
@@ -115,7 +115,7 @@ def test_single_collection_multi_master_confirmation_uses_backend_token(monkeypa
     monkeypatch.setattr(pagination, 'get_state', get_state)
     monkeypatch.setattr(library_calibration, 'comparison_view', lambda fields, *_args: fields)
     server = Server()
-    register_library(server, None, None, HostServicesDouble(library=library))
+    register_library(server, HostServicesDouble(library=library))
     tool = server.tools['library_bind_calibration']
     async def exercise():
         args = {'collection_name': 'lights', 'master_names': ['dark', 'flat'], 'ctx': object()}
@@ -150,7 +150,7 @@ def test_import_calibration_candidates_forward_draft_without_writes(monkeypatch)
         'total': 1, 'next': None}})
     monkeypatch.setattr(library_calibration, 'public', lambda _item: {'name': 'Bias'})
     server = Server()
-    register_library(server, None, None, HostServicesDouble(library=library))
+    register_library(server, HostServicesDouble(library=library))
     async def exercise():
         result = await server.tools['library_find_import_calibration'](
             frame_type='light', capture=CaptureParameters(gain=12), ctx=object())
@@ -212,7 +212,7 @@ def test_calibration_output_failure_distinguishes_preview_from_submission(monkey
     monkeypatch.setattr('astrophoto.mcp.operations.library.calibration.comparison_view',
                         lambda fields, *_args: fields)
     server = Server()
-    register_library(server, None, None, HostServicesDouble(library=library))
+    register_library(server, HostServicesDouble(library=library))
     tool = server.tools['library_batch_calibration']
 
     async def exercise():

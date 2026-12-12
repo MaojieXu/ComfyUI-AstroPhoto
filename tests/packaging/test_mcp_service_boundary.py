@@ -32,10 +32,8 @@ ALLOWED_MCP_IMPORTS = frozenset({
 ENTRY_POINTS = frozenset({"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"})
 CLIENT_BINDINGS = frozenset({"client", "api", "transport", "PublicHTTP", "HTTPSession", "httpx"})
 LEASE_CALLS = frozenset({"storage_request", "run_in_executor", "to_thread", "commit", "rollback"})
-LEASE_ALLOWED = frozenset({
-    ("runtime/task_origins.py", "sqlite3"),
-    ("runtime/task_origins.py", "to_thread"),
-})
+# Every business call belongs to the injected host service; MCP owns no index, lease or worker.
+LEASE_ALLOWED = frozenset()
 
 # Layers whose imports must stay below the business domains they serve.
 LAYER_RULES = (
@@ -75,7 +73,7 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "04"
+MIGRATED_THROUGH = "05"
 
 
 def display(path):
@@ -208,7 +206,7 @@ def lease_violations(files, *, allowed=LEASE_ALLOWED):
         except ValueError:
             key = path.as_posix()
         for line, module in module_imports(path):
-            if module != "sqlite3" and not module.startswith("sqlalchemy"):
+            if module.partition(".")[0] not in {"sqlite3", "sqlalchemy"}:
                 continue
             if (key, module.split(".")[0]) not in allowed:
                 problems.append(f"{display(path)}:{line} imports {module}")
@@ -374,6 +372,12 @@ def test_the_gates_reject_a_violation(case, tmp_path):
     else:
         problems = registry_violations({"equipment_get"}, TOOL_STEP, {"not_a_tool"})
         assert problems and "not_a_tool" in problems[0]
+
+
+def test_sqlite_submodule_import_is_rejected(tmp_path):
+    source = tmp_path / "index.py"
+    source.write_text("from sqlite3.dbapi2 import connect\n", encoding="utf-8")
+    assert any("imports sqlite3.dbapi2" in problem for problem in lease_violations([source]))
 
 
 def test_indirect_client_and_aliased_worker_are_rejected(tmp_path):

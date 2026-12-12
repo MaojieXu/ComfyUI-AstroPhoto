@@ -19,7 +19,6 @@ from astrophoto.system.startup_log import StartupLog
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto.mcp.server import create_server
-from astrophoto.mcp.api.library.client import LibraryClient
 from astrophoto.mcp.api.projects.client import ProjectAPI
 
 
@@ -90,19 +89,21 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
             await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
             })
-            from astrophoto.mcp.api.library.client import LibraryAPI
+            from astrophoto.core.errors import StorageError
 
+            url = f"http://127.0.0.1:{client.server.port}"
+            services = HostServices(storage.host_runtime, url)
             seen = []
-            async def reject_submit(self, method, route, *, body=None, result, expected_instance=None):
-                seen.append((route, expected_instance))
-                raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-            monkeypatch.setattr(LibraryAPI, "import_request", reject_submit)
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+            async def reject_append(instance_id, operation_id, collection_name, sources):
+                seen.append((instance_id, collection_name, sources))
+                raise StorageError("TARGET_INSTANCE_MISMATCH")
+            monkeypatch.setattr(services.imports, "append", reject_append)
+            async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("library_add_subframes", {
                     "collection_name": "Lights", "source_paths": [str(source.parent)],
                 }, raise_on_error=False)
                 assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert seen == [("named/append", storage.workspaces.instance_id)]
+            assert seen == [(storage.workspaces.instance_id, "Lights", [str(source.parent)])]
             assert source.read_bytes() == b"original"
     asyncio.run(exercise())
 
@@ -150,14 +151,17 @@ def test_asset_import_submits_names_to_original_instance(tmp_path, monkeypatch):
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
             })
             seen = []
-            async def reject_submit(self, sources, config, *, project=None, expected_instance=None, origins=None):
+            url = f"http://127.0.0.1:{client.server.port}"
+            services = HostServices(storage.host_runtime, url)
+            async def reject_submit(instance_id, operation_id, sources, catalog, project):
                 assert sources == [str(source)]
-                assert config == {"kind": "image_result", "asset_type": "master_frame", "name": "Master",
+                assert catalog == {"kind": "image_result", "asset_type": "master_frame", "name": "Master",
                                   "master_type": "dark", "camera": "Capture test camera", "filter_state": "unknown"}
-                seen.append(expected_instance)
-                raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
-            monkeypatch.setattr(LibraryClient, "submit", reject_submit)
-            async with Client(create_server(f"http://127.0.0.1:{client.server.port}"), mode="legacy") as agent:
+                assert project is None
+                seen.append(instance_id)
+                raise StorageError("TARGET_INSTANCE_MISMATCH")
+            monkeypatch.setattr(services.imports, "submit", reject_submit)
+            async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("library_import", {
                     "asset_type": "master_frame", "name": "Master", "source_paths": [str(source)],
                     "master_type": "dark", "equipment": {"camera": "Capture test camera", "filter_state": "unknown"},
@@ -262,7 +266,7 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
 
 def test_import_failure_limit_matches_mcp_completed_receipt():
     from astrophoto.assets.imports.service import AssetImportService, COUNTS
-    from astrophoto.mcp.api.library.client import LibraryAPI
+    from astrophoto.mcp.api.library import models
 
     service = object.__new__(AssetImportService)
     service.ops = SimpleNamespace(advance=lambda *_args, **_kwargs: None)
@@ -272,15 +276,10 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
     receipt = service._record("operation", receipt, "copied")
     assert receipt["failed"] == 101 and len(receipt["errors"]) == 100
     operation = "12345678-1234-4123-8123-123456789abc"
-
-    async def exercise():
-        api = LibraryAPI("http://127.0.0.1:8188", httpx.MockTransport(lambda _request: httpx.Response(200, json={
-            "operation_id": operation, "phase": "completed", "status": "partial", "receipt": receipt,
-        })))
-        result = await api.import_request("GET", "catalog-import/" + operation, result="operation_status")
-        assert result["receipt"]["failed"] == 101 and len(result["receipt"]["errors"]) == 100
-        assert result["receipt"]["errors"][0]["reason_code"] == "source_file_not_found"
-    asyncio.run(exercise())
+    status = models.ImportStatus.model_validate({
+        "operation_id": operation, "phase": "completed", "status": "partial", "receipt": receipt})
+    assert status.receipt.failed == 101 and len(status.receipt.errors) == 100
+    assert status.receipt.errors[0].reason_code == "source_file_not_found"
 
 
 def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
@@ -319,7 +318,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
                 return (await agent.call_tool(tool, args)).data
 
             async def finish(result, expected='completed'):
-                assert result['task'].startswith('IMP-')
+                assert result['task'].startswith('v1.')
                 with anyio.fail_after(15):
                     while True:
                         state = await call('library_import_status', task=result['task'])
@@ -512,15 +511,14 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
     restarted = bootstrap(lambda: True, AppConfig('ComfyUI_AstroPhoto', '0.0.1', root))
     initialize_storage_runtime(restarted)
     restarted.trusted_local = True
-    routes2 = web.RouteTableDef()
-    register_routes(routes2, restarted)
-    app2 = web.Application()
-    app2.add_routes(routes2)
 
     async def verify_after_restart():
-        async with TestClient(TestServer(app2)) as browser, Client(create_server(f'http://127.0.0.1:{browser.server.port}')) as agent:
+        url = 'http://127.0.0.1:8188'
+        services = HostServices(restarted, url)
+        async with Client(create_server(url, services=services)) as agent:
             result = (await agent.call_tool('library_import_status', {'task': task})).data
             assert result['status'] == 'completed' and result['asset']['name'] == 'Lights'
+            assert result['task'] == task
     try:
         asyncio.run(verify_after_restart())
     finally:

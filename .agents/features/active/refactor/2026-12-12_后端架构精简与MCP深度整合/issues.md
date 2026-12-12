@@ -1,18 +1,18 @@
 # Pi 执行进度与问题记录
 
-本文件是 [无人值守实施指南](guide_prompt-implementation.md#无人值守执行)的唯一问题清单。由 Pi 主 Agent 更新，独立审查者只读。每次启动、恢复上下文、切换 Step、提交前和最终交付前都要重读。初始状态仅表示交接准备完成。
+本文件记录恢复点与问题。Pi 读取当前状态，交付时只写逐步报告。Codex 在验收时维护审查结论。见[单步实施指南](guide_prompt-implementation.md)。
 
 ## 当前恢复点
 
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `fa47eae5dfe596c854186bb80cac43e855546bf5`（Step 04） |
-| 当前 Step 与阶段 | 05 · 未开始（00–04 已提交） |
+| 最后核实的提交 | `5b80ba2d6c0e5a3f8708b9c1da20dbb3d2876e73`（Step 04 修复与验收） |
+| 当前 Step 与阶段 | 05 · 已提交（00–04 已提交） |
 | 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）、03（`111d8de7`）已提交；Step 04 已提交（`fa47eae5`）；证据见 `.artifact/mcp-integration/00..04/` 与 `evidence/implementation/step-NN.md` |
-| 待处理编号 | I-004、I-005、I-008、I-011、I-013、I-014、I-018、I-019 |
-| 正在运行的命令、工作目录与结果位置 | Step 04 修复轮证据见本步实施报告的补充复核。 |
-| 下一项具体操作 | Step 04 复核修复提交后以最新 HEAD 作为 Step 05 的 BEFORE。 |
+| 待处理编号 | I-004、I-008、I-011、I-013、I-014、I-018、I-019 |
+| 正在运行的命令、工作目录与结果位置 | Step 05 证据位于 `.artifact/mcp-integration/05/codex/` 和 [复审记录](evidence/implementation/step-05-review.md)。 |
+| 下一项具体操作 | Step 05 已完成。Step 06 见单步实施指南。 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -26,7 +26,7 @@
 | [02](step-02.md) | 已提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | `1ca1636` | I-013 |
 | [03](step-03.md) | 已提交 | `76060a71` | `.artifact/mcp-integration/03/`、`evidence/implementation/step-03.md` | 1 轮（211e22aa），OK with notes，无 P0/P1，6 条 P2 已处置或记录 | `111d8de7` | I-014、I-015 |
 | [04](step-04.md) | 已提交 | `2a3a028e` | `.artifact/mcp-integration/04/`、`evidence/implementation/step-04.md` | 首轮 3 路（e7c6a988 / 8bce0f99 / 049b6986）+ 复核 2 路（9af8d365 / 06ce314f）；2 个 BLOCK 的 P1 已修，复核 OK with notes | `fa47eae5` | I-016、I-017、I-018、I-019 |
-| [05](step-05.md) | 未开始 | — | — | — | — | — |
+| [05](step-05.md) | 已提交 | `5b80ba2d` | [实施](evidence/implementation/step-05.md)、[复核与验收](evidence/implementation/step-05-review.md) | 两路独立审查及复核通过，用户确认前端验收通过 | 本记录所在提交 | I-005 |
 | [06](step-06.md) | 未开始 | — | — | — | — | — |
 | [07](step-07.md) | 未开始 | — | — | — | — | — |
 | [08](step-08.md) | 未开始 | — | — | — | — | — |
@@ -42,7 +42,7 @@
 | I-002 | 00 | P1 | 只跑 `tests/integration` 时 HTTP 观察器为 67/68，缺 `GET /fits/assets`，其消费者在 Siril 集成树。按矩阵漏跑会使后续步骤误报路由覆盖下降 | 统一使用矩阵完整命令：同时跑 `tests/integration` 与 `src/astrophoto_software/siril/tests/integration`；本步复测 68/68 | 已关闭 | `evidence/step-00-baseline.md` §3；每步按该命令执行 |
 | I-003 | 00 | P2 | 门禁检查器最初假设所有扫描路径都在仓库内（`relative_to`），反例使用 `tmp_path` 时崩溃，导致反例无法证明检查器有效 | 统一用 `display()` 与 `module_imports()` 的容错分支；反例组 8 组通过 | 已关闭 | `tests/packaging/test_mcp_service_boundary.py`；Step 01–08 扩展门禁时重跑 |
 | I-004 | 00 | P1 | 门禁的迁移进度由 `MIGRATED_THROUGH` 常量决定；若某步迁移工具后未同步该常量，旧客户端检查会继续扫空集合而看似通过 | 每步提交前必须把 `MIGRATED_THROUGH` 改为本步编号并核对 `MIGRATION_PROGRESS` 累计数；审查清单固定检查该项。Step 00 已验证：模拟 `01`/`02`/`04` 时分别报 1/10/23 个真实违规 | 处理中 | `evidence/step-00-baseline.md` §6；每步审查时复查 |
-| I-005 | 00 | P2 | MCP 的 SQLite 豁免在两处重复登记：新门禁 `LEASE_ALLOWED` 与 `tests/packaging/test_library_architecture.py:97-113`。Step 05 删除 `task_origins.py` 时若只改一处，新门禁会因许可指向已不存在的路径而继续通过，旧门禁会因 `allowed.is_file()` 而失败 | Step 05 的删除清单必须同时列出两处；在此之前不改动 | 待处理 | Step 05 实施时逐项核对 |
+| I-005 | 00 | P2 | MCP 私有 SQLite 索引的许可在两处登记 | 已删除索引实现和两项许可，两个门禁均增加 SQLite 子模块反例 | 已关闭 | [Step 05 复核](evidence/implementation/step-05-review.md) |
 | I-006 | 00 | P2 | 基线算术错误：首版把四个分组命令的 1589 passed 当成全量套件结果。全量套件实际为 1584 passed / 59 skipped / 1643 collected（由 `after.txt` 1597 − 13 新门禁反推）；分组合计 1649 是因为 6 个 Siril 集成项被两组重复计入 | 已更正基线文档 §3 与 log 关键变化；后续步骤核对收集数统一用全量口径 1643/1584 | 已关闭 | `evidence/step-00-baseline.md` §3；`collect-before.txt`、`after.txt` |
 | I-009 | 01 | P2 | Step 00 提交漏了 `evidence/implementation/step-00.md`（指南要求在提交内）。另：Step 01 首轮重启宿主时直接 `Start-Process`，未设置 `USERPROFILE`，宿主把 `data_home` 解析为用户家目录 `C:\Users\Administrator\.astrophoto`，隔离开发数据根未生效 | Step 00 报告已在本步补记，不追加提交改历史。宿主已停止，改用 `scripts/start_astrophoto_dev_host.ps1` 重启，`data_home` 恢复为 `.artifact/dev-home/.astrophoto`；已验证家目录未创建 `.astrophoto`。后续重启一律走该脚本 | 已关闭 | `.artifact/mcp-integration/01/host-mcp.json`；每步重启前先看脚本头注释 |
 | I-010 | 01 | P2 | 开库后实机补验 | 10 个设备工具实测，用户确认新增和删除可见 | 已关闭 | [验收记录](implementation-report.md#实机验收) |

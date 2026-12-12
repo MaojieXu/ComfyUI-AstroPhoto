@@ -10,14 +10,12 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 from . import __version__
 from .api.canvas import CanvasClient
 from .api.http import HTTPSession
-from .api.library.client import LibraryAPI, LibraryClient
 from .api.projects.client import ProjectAPI
 from .api.workflow import WorkflowClient
 from .config import direct_url, resolve_comfy_url
 from .discovery import CategoryDisclosure, register_discovery
 from .runtime.connections import ConnectionMiddleware, ConnectionRegistry, SessionObserver
 from .runtime.runlog import McpEventSink, RunLog, ToolRunLog
-from .runtime.task_origins import TaskOrigins
 from .tools.canvas import register_canvas_tools
 from .tools.equipment import register_equipment
 from .tools.library import register_library
@@ -60,10 +58,9 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     server.local_provider.add_transform(disclosure)
     register_discovery(server, disclosure)
     url = resolve_comfy_url(base_url)
-    origins = TaskOrigins(url, transport, http) if host_instance_id is not None else None
     if direct_url(url):
         register_equipment(server, services)
-        register_library(server, LibraryClient(LibraryAPI(url, transport, session=http)), origins, services)
+        register_library(server, services)
         register_projects(server, ProjectAPI(url, transport, session=http))
         canvas = CanvasClient(url, transport, session=http)
         register_canvas_tools(server, canvas, connections)

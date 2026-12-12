@@ -19938,7 +19938,7 @@
             "destructiveHint": false,
             "openWorldHint": false
           },
-          "description": "Copy files or folders into managed storage and import one asset.\n\nExample: asset_type='subframe_collection', name='M31 Light',\nsource_paths=['D:/Astro/M31/Light'], frame_type='light'.\nPaths refer to the ComfyUI host. Do not guess missing capture values.\nFor a collection or master, omitted binning defaults to '1'.",
+          "description": "Copy files or folders into managed storage and import one asset.\n\nExample: asset_type='subframe_collection', name='M31 Light',\nsource_paths=['D:/Astro/M31/Light'], frame_type='light'.\nPaths refer to the ComfyUI host. Do not guess missing capture values.\nFor a collection or master, omitted binning defaults to '1'.\n\nThe call submits once and returns a `task` credential naming the accepting\nstorage and the full operation UUID; keep it and use it with\nlibrary_import_status. Never resubmit after a timeout, a lost response or an\nunconfirmed result: check the task first, and if no credential was received,\nask the user to compare the task list and imported assets on the original instance.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -20244,12 +20244,12 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Get the progress and result of an import or subframe append.",
+          "description": "Get the progress and result of an import or subframe append.\n\nPass the complete `task` credential returned by the submission, which names the\naccepting storage and the full operation UUID. A short task number, a bare\noperation UUID or another storage's credential is refused instead of guessed.\nA finished task whose history was compacted reports only the retained counts.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
               "task": {
-                "description": "Short task number or the operation UUID from an unconfirmed import result.",
+                "description": "Complete task credential returned by library_import or library_add_subframes.",
                 "type": "string"
               }
             },
@@ -20264,7 +20264,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/library/imports.py",
-          "source_line": 45,
+          "source_line": 51,
           "title": "Library Import Status"
         },
         {
@@ -20277,7 +20277,7 @@
             "destructiveHint": false,
             "openWorldHint": false
           },
-          "description": "Add files from one folder to an existing collection without changing its capture parameters.",
+          "description": "Add files from one folder to an existing collection without changing its capture parameters.\n\nThe call submits once and returns a `task` credential for library_import_status.\nNever resubmit after a timeout, a lost response or an unconfirmed result.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -20311,7 +20311,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/library/imports.py",
-          "source_line": 54,
+          "source_line": 65,
           "title": "Library Add Subframes"
         },
         {

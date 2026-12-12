@@ -1,10 +1,8 @@
 # Pi Agent 交接入口
 
-## 当前任务 · 第一阶段无人值守实施
+## 当前任务 · 单步实施
 
-从 [issues.md](issues.md) 读取恢复点和未关闭项。依照[无人值守执行规则](guide_prompt-implementation.md#无人值守执行)连续推进，问题即时记录，最后汇总。
-
-收到用户启动指令后，按 [Pi Agent 实施指南](guide_prompt-implementation.md) 依序完成 Step 00–09。Pi 主 Agent 负责实现、测试、调用独立 Subagent 审查、复测与逐步本地提交。全部交付后，用户将材料转给 Codex 逐步复核。
+阅读 [Feature 日志](log.md)、[进度](issues.md) 和 [单步实施指南](guide_prompt-implementation.md)。只完成用户指定 Step 的实现和测试代码，运行一次全量 pytest，记录结果并停止。Code Review 由 Codex 接手，Pi 不提交、不继续下一步。
 
 以下保留已完成的规划任务书。其权限和交付限制仅适用于当时的计划编写阶段。
 

@@ -1,5 +1,7 @@
 # Step 07 · 接入现有画布与节点观测能力
 
+> 自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
+
 - 依赖：[Step 06](step-06.md)。工具：`canvas_list_sessions`、`canvas_get`、`canvas_find_nodes`、`node_search`、`node_describe`、`canvas_apply`、`canvas_command_status`、`canvas_list_subgraphs`、`canvas_open_subgraph`（9 个）+ `node_inspect`、`node_compare`（2 个）。
 - 本步引入画布所有者的归属调整，Step 08 直接复用。
 - 初稿 `ff95a297`，复核 `49e3b5ba`。证据见 [report-s08](evidence/plan/report-s08-workflow.md) 与 `evidence/plan/report-s07-canvas-nodes.md`。

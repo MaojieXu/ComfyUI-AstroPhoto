@@ -191,17 +191,17 @@ def test_catalog_errors_exclude_untrusted_message():
 
 def test_host_client_distinguishes_invalid_json_from_transport_defect():
     from fastmcp.exceptions import ToolError
-    from astrophoto.mcp.api.library.client import LibraryAPI
+    from astrophoto.mcp.api.http import PublicHTTP
 
     def fail(_request):
         raise TypeError("transport defect")
 
     async def run():
-        api = LibraryAPI("http://127.0.0.1:8188", httpx.MockTransport(fail))
+        api = PublicHTTP("http://127.0.0.1:8188", httpx.MockTransport(fail))
         with pytest.raises(ToolError, match="INVALID_REQUEST"):
-            await api.library_request("POST", "resolve", body={"invalid": object()})
+            await api.request_object("POST", "equipment", body={"invalid": object()})
         with pytest.raises(TypeError, match="transport defect"):
-            await api.library_request("POST", "resolve", body={})
+            await api.request_object("POST", "equipment", body={})
     asyncio.run(run())
 
 
@@ -220,7 +220,7 @@ def test_library_list_forwards_combined_project_and_unknown_filters():
             return register
     library = LibraryCalls({"list_assets": {"items": [], "total": 0, "next": None}})
     server = Server()
-    register_library(server, None, None, HostServicesDouble(library=library))
+    register_library(server, HostServicesDouble(library=library))
     async def exercise():
         result = await server.tools['library_list'](asset_type='subframe_collection', project_name='M31',
             camera='Camera', unknown=['gain', 'filter'], capture=CaptureParameters(exposure_seconds=120), ctx=object())

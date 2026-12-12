@@ -17,6 +17,7 @@ from ...storage.initializer import marker_matches
 from ...storage.import_planner import (
     check_destination, disk_name_key, managed_destination, validate_managed_path_length,
 )
+from ...storage.locations import TERMINAL
 from ...storage.manager import fingerprint, publish_object, remove_stage, source_stat, stage_copy
 from ...storage.operations import write_operation
 from ...storage.paths import checked_path, ensure_local_volume, overlaps, safe_join_workspace, system_roots
@@ -82,9 +83,9 @@ class AssetImportService:
         return self._submit_catalog({"sources": sources, "append_collection_id": collection_id,
                                      "allow_duplicate": False}, operation_id=operation_id)
 
-    def append_named_subframes(self, collection_name, sources, *, operation_id=None):
+    def append_named_subframes(self, collection_name, sources, *, operation_id=None, origin="browser"):
         return self._submit_catalog({"sources": sources, "append_collection_name": collection_name,
-                                     "allow_duplicate": False}, operation_id=operation_id)
+                                     "origin": origin, "allow_duplicate": False}, operation_id=operation_id)
 
     def _submit_catalog(self, selection, *, operation_id):
         key = operation_id or str(uuid4())
@@ -97,12 +98,15 @@ class AssetImportService:
         operation = self.ops.get(operation_id, "import")
         if not (operation.request.get("catalog") or operation.request.get("append_collection_id")
                 or operation.request.get("append_collection_name")):
-            raise StorageError("OPERATION_NOT_FOUND",
-                               diagnostic=FailureEvidence("resolve_import_job", "lookup_missing"))
+            # Compaction keeps only the finished summary, so its short-task alias proves the task kind.
+            if operation.phase not in TERMINAL or self.ops.catalog_task_reference(operation_id) is None:
+                raise StorageError("OPERATION_NOT_FOUND",
+                                   diagnostic=FailureEvidence("resolve_import_job", "lookup_missing"))
+            return {**self.ops.status_from_row(operation), "compacted": True}
         if not isinstance(operation.plan.get("catalog"), dict) or not operation.plan["catalog"]:
             raise StorageError("RECOVERY_REQUIRED", "Import plan is missing catalog data",
                                diagnostic=FailureEvidence("resolve_import_job", "read_failed"))
-        return self.ops.status(operation_id, "import")
+        return self.ops.status_from_row(operation)
 
     def validate_selected_source_path(self, value):
         path = checked_path(value)

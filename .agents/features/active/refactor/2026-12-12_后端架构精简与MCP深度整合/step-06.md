@@ -1,5 +1,7 @@
 # Step 06 · 完成项目树与引用业务
 
+> 自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
+
 - 依赖：[Step 05](step-05.md)。工具：`project_list`、`project_get`、`project_create`、`project_update`、`project_delete`、`project_create_folders`、`project_add_assets`、`project_update_node`、`project_remove_node`、`project_impact`（10 个）。
 - 本步完成后，36 个管理工具全部走公开业务服务；MCP 侧不再有管理类 HTTP 客户端。
 - 初稿 `ff95a297`，复核 `49e3b5ba`。链路行号取自 [report-s06](evidence/plan/report-s06-projects.md)（已与源码抽查核对）；Step 00 复核一次。

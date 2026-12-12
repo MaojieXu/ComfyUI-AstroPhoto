@@ -36,7 +36,9 @@ def catalog_import(storage, call):
 
 
 def catalog_status(storage, call):
-    return storage.imports.catalog_status(call.path.id)
+    status = storage.imports.catalog_status(call.path.id)
+    status.pop("compacted", None)
+    return status
 
 
 def retry_remaining(storage, call):

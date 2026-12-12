@@ -5,6 +5,7 @@ import asyncio
 from ...api.contract import dump_output
 from ...core.errors import FailureEvidence, StorageError, WriteUnconfirmed, classify_failure, commit_started, evidence_for
 from .equipment import EquipmentCalls
+from .imports import ImportCalls
 from .library import LibraryCalls
 
 
@@ -15,6 +16,7 @@ class HostServices:
         self._runtime = runtime
         self._base_url = base_url
         self.equipment = EquipmentCalls(self)
+        self.imports = ImportCalls(self)
         self.library = LibraryCalls(self)
 
     async def binding(self):

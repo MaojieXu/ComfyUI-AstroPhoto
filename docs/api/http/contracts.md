@@ -79,7 +79,7 @@
 子帧组导入接收帧类型、校准状态和拍摄参数，其他素材类型每次导入一个文件。`kind=image_result` 默认登记图像结果，选用 `asset_type=master_frame` 时按 `master_type` 登记主帧用途。校准用途关联当前主帧记录。[分类素材实现](../../../src/astrophoto/assets/catalog/)
 
 
-Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。服务端使用它登记操作及短任务号，随后才提交后台调度；同一 UUID 与相同输入对应同一作业。回包中断时可按 UUID 到原宿主查询。调度被拒时返回 `503 IMPORT_SCHEDULING_FAILED`，`error.details` 包含已登记的 `operation_id` 和 `task`；服务尽力把该错误写入任务状态，若状态写入也失败仍返回任务标识并记录日志。宿主下次启动时核对未结束的导入，核对成功的未调度任务转为 `cancelled / IMPORT_SESSION_ENDED`；核对失败报告 `RECOVERY_REQUIRED`。MCP 本地的任务来源登记失败时，可明确指定原宿主查询。
+Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。服务端使用它登记操作及短任务号，随后才提交后台调度；同一 UUID 与相同输入对应同一作业。回包中断时可按 UUID 到原宿主查询。调度被拒时返回 `503 IMPORT_SCHEDULING_FAILED`，`error.details` 包含已登记的 `operation_id` 和 `task`；服务尽力把该错误写入任务状态，若状态写入也失败仍返回任务标识并记录日志。宿主下次启动时核对未结束的导入，核对成功的未调度任务转为 `cancelled / IMPORT_SESSION_ENDED`；核对失败报告 `RECOVERY_REQUIRED`。
 
 | 操作 | 使用条件、结果与副作用 |
 | --- | --- |

@@ -165,8 +165,21 @@ class Operations:
                                    diagnostic=FailureEvidence("resolve_task_reference", "read_failed"))
             return operation_id
 
+    def catalog_task_reference(self, operation_id):
+        """Return the short task that names one catalog operation, or None when no intact alias does."""
+        task = "IMP-" + operation_id.replace("-", "")[:8].upper()
+        try:
+            return task if self.resolve_catalog_task(task) == operation_id else None
+        except StorageError as exc:
+            if exc.code == "OPERATION_NOT_FOUND":
+                return None
+            raise
+
     def status(self, operation_id, kind):
-        row = self.get(operation_id, kind)
+        return self.status_from_row(self.get(operation_id, kind))
+
+    def status_from_row(self, row):
+        """Project the same task snapshot used to verify its catalog identity."""
         receipt = {key: value for key, value in row.receipt.items() if not key.startswith("_")}
         if row.kind == "import" and row.phase in TERMINAL:
             receipt["retryable"] = len(self.runtime.imports.retryable(row))

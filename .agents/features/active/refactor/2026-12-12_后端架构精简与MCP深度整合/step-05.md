@@ -1,5 +1,7 @@
 # Step 05 · 一次交付导入、追加和来源凭据
 
+> 自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
+
 - 依赖：[Step 04](step-04.md)（素材能力）与 [Step 03](step-03.md)（持久任务）。工具：`library_import`、`library_add_subframes`、`library_import_status`（3 个）。
 - 本步后累计迁移 26 个工具。项目 10 个仍用 HTTP，Step 06 后才达到 36。取消 MCP 自有任务库。
 - 初稿 `ff95a297`，复核 `49e3b5ba`。链路与风险见 [report-s05](evidence/plan/report-s05-imports-credentials.md)。

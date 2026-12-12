@@ -16,7 +16,7 @@
 | `src/frontend/src/` | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
 | `src/frontend/tests/`、`src/frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
 | `js/`、`locales/` | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译 |
-| `src/astrophoto/mcp/`、`tests/mcp/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 会话与任务来源 |
+| `src/astrophoto/mcp/`、`tests/mcp/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 连接与会话 |
 | `tests/`、`src/astrophoto_software/siril/tests/` | 根 `tests/` 放项目级、跨组件与发行边界测试；每个 software 在自己的目录内放行为测试，共享宿主替身在 `tests/support/` |
 | `pyproject.toml`、`scripts/`、`tests/assets/`、`.github/workflows/` | 版本源与 uv 项目；常用工程脚本；测试数据工具；CI 与发布流程 |
 | `docs/`、`.agents/` | 长期文档与开发 Agent 资料；Feature 生命周期见 [feature-lifespan](../.agents/skills/feature-lifespan/SKILL.md) |
@@ -231,7 +231,7 @@ try {
 | 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `src/frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
 | ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
 | Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
-| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，默认只经宿主和扩展公开 HTTP；已迁移的 `equipment` 域工具经宿主注入的 `HostServices`，见 [MCP 模块](modules/mcp.md#同实例只读服务例外) |
+| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，默认只经宿主和扩展公开 HTTP；已迁移的 `equipment` 和 `library` 域工具经宿主注入的 `HostServices`，见 [MCP 模块](modules/mcp.md#同实例只读服务例外) |
 
 节点错误详情、任务面板、诊断对话框和通知属于用户可见前端，布局、控件和文案由主 Agent 按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 与 [AGENTS.md 的用户可见前端改动流程](../AGENTS.md#用户可见前端改动)处理，不把设计判断委派给子代理。
 

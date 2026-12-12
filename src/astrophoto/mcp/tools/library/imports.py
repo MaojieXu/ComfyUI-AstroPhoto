@@ -8,7 +8,7 @@ from ..schemas.library import (AssetType, CalibrationState, CaptureParameters, E
 from ..schemas.shared import LogicalPath, Name, Notes
 
 
-def register_library_import_tools(server: FastMCP, client, origins=None):
+def register_library_import_tools(server: FastMCP, services):
     @server.tool(annotations=WRITE)
     async def library_import(asset_type: AssetType, name: Name, source_paths: Sources, notes: Notes | None = None,
                              equipment: EquipmentBinding | None = None, frame_type: FrameType | None = None,
@@ -21,6 +21,12 @@ def register_library_import_tools(server: FastMCP, client, origins=None):
         source_paths=['D:/Astro/M31/Light'], frame_type='light'.
         Paths refer to the ComfyUI host. Do not guess missing capture values.
         For a collection or master, omitted binning defaults to '1'.
+
+        The call submits once and returns a `task` credential naming the accepting
+        storage and the full operation UUID; keep it and use it with
+        library_import_status. Never resubmit after a timeout, a lost response or an
+        unconfirmed result: check the task first, and if no credential was received,
+        ask the user to compare the task list and imported assets on the original instance.
 
         Args:
             asset_type: Type of the asset to import.
@@ -35,7 +41,7 @@ def register_library_import_tools(server: FastMCP, client, origins=None):
             project_name: Optional project receiving a reference to the imported asset.
             project_folder: Logical folder within that project, defaulting to its root.
         """
-        return await imports.import_asset(client, origins, asset_type=asset_type, name=name,
+        return await imports.import_asset(services, asset_type=asset_type, name=name,
                                           source_paths=source_paths, notes=notes, equipment=equipment,
                                           frame_type=frame_type, calibration_state=calibration_state,
                                           master_type=master_type,
@@ -45,18 +51,26 @@ def register_library_import_tools(server: FastMCP, client, origins=None):
     async def library_import_status(task: str) -> dict:
         """Get the progress and result of an import or subframe append.
 
+        Pass the complete `task` credential returned by the submission, which names the
+        accepting storage and the full operation UUID. A short task number, a bare
+        operation UUID or another storage's credential is refused instead of guessed.
+        A finished task whose history was compacted reports only the retained counts.
+
         Args:
-            task: Short task number or the operation UUID from an unconfirmed import result.
+            task: Complete task credential returned by library_import or library_add_subframes.
         """
-        return await imports.import_status(client, origins, task=task)
+        return await imports.import_status(services, task=task)
 
     @server.tool(annotations=WRITE)
     async def library_add_subframes(collection_name: Name, source_paths: Sources) -> dict:
         """Add files from one folder to an existing collection without changing its capture parameters.
 
+        The call submits once and returns a `task` credential for library_import_status.
+        Never resubmit after a timeout, a lost response or an unconfirmed result.
+
         Args:
             collection_name: Unique name of the existing subframe collection.
             source_paths: One host folder containing the subframes to add.
         """
-        return await imports.add_subframes(client, origins, collection_name=collection_name,
+        return await imports.add_subframes(services, collection_name=collection_name,
                                            source_paths=source_paths)

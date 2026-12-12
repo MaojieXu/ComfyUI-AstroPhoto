@@ -166,7 +166,7 @@
 
 ### library-import
 
-先在隔离来源目录放入临时视频。保存返回的 `task` 并查询作业。
+先在隔离来源目录放入临时视频。保存返回的 `task` 凭据，用它查询同一作业；不要重复提交。
 
 ```json
 {"asset_type":"video","name":"Demo Video","source_paths":["C:/astrophoto-demo/inputs/video.ser"]}
@@ -174,15 +174,15 @@
 
 ### library-import-status
 
-用隔离导入实际返回的任务号替换示意值。检查 `status`，完成后用 `library_get` 回读。
+用隔离导入实际返回的 `task` 凭据替换示意值；短号、裸操作 UUID 和其他存储的凭据会被拒绝。检查 `status`，完成后用 `library_get` 回读。
 
 ```json
-{"task":"IMP-0123ABCD"}
+{"task":"v1.01234567-89ab-4cde-8f01-23456789abcd.01234567-89ab-4cde-8f01-23456789abcd"}
 ```
 
 ### library-add-subframes
 
-准备临时子帧组和未登记的临时帧。轮询 `library_import_status`，再查看组成员。
+准备临时子帧组和未登记的临时帧。用返回的 `task` 凭据轮询 `library_import_status`，再查看组成员；不要重复追加。
 
 ```json
 {"collection_name":"Demo Lights","source_paths":["C:/astrophoto-demo/inputs/next.fit"]}

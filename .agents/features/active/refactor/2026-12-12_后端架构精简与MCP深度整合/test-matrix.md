@@ -1,6 +1,6 @@
 # 第一阶段测试矩阵
 
-- 初稿 `ff95a297`，复核 `49e3b5ba`。下表的测试函数数按 `def test_` 和 `async def test_` 静态统计，历史收集量另见[逐文件基线](test-baseline.md)。各步测试尚未实施。数量用于核查，不能代替测试内容和收集证据。
+- 初稿 `ff95a297`，复核 `49e3b5ba`。下表的测试函数数按 `def test_` 和 `async def test_` 静态统计，历史收集量另见[逐文件基线](test-baseline.md)。数量用于核查，不能代替测试内容和收集证据。
 - 收集配置：`pyproject.toml` `[tool.pytest.ini_options]`，testpaths 6 条、`markers = ["host"]`、`addopts = "--import-mode=importlib --confcutdir=tests -p mcp"`、`pythonpath = ["src", "."]`。
 - 详细探查证据：[report-s09](evidence/plan/report-s09-test-matrix.md)。
 
@@ -203,7 +203,7 @@ pnpm -C src/frontend check:design
 
 ## 4. 验证前提
 
-1. 每步记录命令、收集数、结果、跳过原因和重跑差异。无人值守期间，按[实施指南](guide_prompt-implementation.md#无人值守执行)将用户明确允许延后的人工或外部验收单列为待补验，写入 [issues.md](issues.md)。失败、意外漏收、必要断言缺失、关键场景跳过均阻止提交。基线中的环境跳过不计通过。任何测试替换列出旧 nodeid、原断言和新承载点。
+1. 自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。
 2. 有后端变更时核对并重启指定 8188。用独立测试数据，确认目标工作树已加载。按步记录真实 MCP、HTTP、浏览器或宿主验证。默认跳过的 host 测试不能替代实机证据。没有前端操作授权时，由用户完成需要确认的界面操作。
-3. 测试通过 → 未参与实现的 Subagent 独立审查 → 处理发现 → 复测与复核 → 记录 → 按明确路径提交一次，成功才进入下一步。09 另做阶段整体复核，不推送、不发布、不自动归档。
+3. Codex 负责定向检查、实机验证、代码审查及后续复核。Step 09 另做全阶段审查。
 4. 协议注册 59 项、自动化实调 59 项、真实宿主关键链、公开 HTTP 观察器和完整路由清单分别记录分母。任何未执行的检查标明环境与缺口。

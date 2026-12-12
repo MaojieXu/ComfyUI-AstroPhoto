@@ -90,12 +90,17 @@ def test_writes_use_the_callers_transaction():
     assert not violations, "\n".join(violations)
 
 
-def test_only_the_mcp_owned_task_index_uses_sqlite():
-    """The MCP side may record its own task origins, not read the business database."""
-    mcp = ROOT / "src/astrophoto/mcp"
-    allowed = mcp / "runtime/task_origins.py"
-    assert allowed.is_file()
-    for path in mcp.rglob("*.py"):
+def sqlite_imports(paths):
+    """Report sqlite or SQLAlchemy imports in the given modules, naming each module once."""
+    problems = []
+    paths = list(paths)
+    if not paths:
+        return ["no MCP module was scanned"]
+    for path in paths:
+        try:
+            name = path.relative_to(ROOT)
+        except ValueError:
+            name = path.name
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 names = [item.name for item in node.names]
@@ -103,6 +108,17 @@ def test_only_the_mcp_owned_task_index_uses_sqlite():
                 names = [node.module]
             else:
                 continue
-            for name in names:
-                if name == "sqlite3" or name.startswith("sqlalchemy"):
-                    assert path == allowed, f"{path.relative_to(ROOT)}: {name}"
+            for module in names:
+                if module.partition(".")[0] in {"sqlite3", "sqlalchemy"}:
+                    problems.append(f"{name}:{node.lineno} imports {module}")
+    return problems
+
+
+def test_the_mcp_layer_keeps_no_database_of_its_own(tmp_path):
+    """Import tasks are persisted by the business library; MCP must not reopen an index."""
+    mcp = ROOT / "src/astrophoto/mcp"
+    modules = sorted(path for path in mcp.rglob("*.py") if "__pycache__" not in path.parts)
+    assert modules and sqlite_imports(modules) == []
+    counter = tmp_path / "index.py"
+    counter.write_text("from sqlalchemy import select\nfrom sqlite3.dbapi2 import connect\n", encoding="utf-8")
+    assert sqlite_imports([counter]) == ["index.py:1 imports sqlalchemy", "index.py:2 imports sqlite3.dbapi2"]

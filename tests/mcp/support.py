@@ -55,11 +55,36 @@ class LibraryCalls:
         return await self._call("delete_named", instance_id, request)
 
 
+class ImportCalls:
+    """Stand in for the injected import services and record what a tool asks for."""
+
+    def __init__(self, results=None, *, failures=None):
+        self.results = results or {}
+        self.failures = failures or {}
+        self.calls = []
+
+    async def _call(self, action, *args):
+        self.calls.append((action, *args))
+        if action in self.failures:
+            raise self.failures[action]
+        result = self.results.get(action)
+        return deepcopy(result(*args) if callable(result) else result)
+
+    async def submit(self, instance_id, operation_id, sources, catalog, project):
+        return await self._call("submit", instance_id, operation_id, sources, catalog, project)
+
+    async def append(self, instance_id, operation_id, collection_name, sources):
+        return await self._call("append", instance_id, operation_id, collection_name, sources)
+
+    async def status(self, source_instance_id, operation_id):
+        return await self._call("status", source_instance_id, operation_id)
+
+
 class HostServicesDouble:
     """Stand in for the host-injected services and record what a tool asks for."""
 
     def __init__(self, item=None, *, failure=None, failures=None, registered=True, phase="ready",
-                 instance_id=HOST_INSTANCE, page=None, impact=None, token="a" * 64, library=None):
+                 instance_id=HOST_INSTANCE, page=None, impact=None, token="a" * 64, library=None, imports=None):
         self.item = item
         self.failures = {action: failure for action in
                          ("binding", "page", "resolve", "create", "impact", "delete")} if failure else {}
@@ -74,6 +99,7 @@ class HostServicesDouble:
         self.calls = []
         self.equipment = self
         self.library = library if library is not None else LibraryCalls()
+        self.imports = imports if imports is not None else ImportCalls()
 
     async def binding(self):
         return {"base_url": HOST_URL, "registered": self.registered, "phase": self.phase,

@@ -58,9 +58,9 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 删除及影响预检从名称解析、影响查询到删除请求均固定原宿主实例；实例变化时拒绝沿用确认，不能混用不同实例的数据。
 追加子帧在解析组名之前绑定宿主实例，并对后续提交沿用该实例；实例变化时不向新实例提交追加请求。
 素材更新在解析素材、来源组和设备名称之前绑定宿主实例；设备分页、详情读取与最终写入都使用同一实例身份。
-素材导入在解析来源组和设备前绑定宿主实例，并在提交时携带同一身份；已受理任务的来源登记与未知结果处理仍按导入回执契约执行。
+素材导入在解析来源组和设备前绑定宿主实例，并在提交时携带同一身份；提交前固定在凭据中的来源实例用于回查，不随当前实例改变。
 素材详情、校准候选、绑定和解除操作在名称解析前绑定实例，关联读取及写入沿用该身份；目标变化时不混合不同实例的数据。
-十三个素材工具都调用当前宿主注入的素材业务服务，缺少注入返回 `HOST_NOT_BOUND`，未开库返回 `INSTANCE_UNAVAILABLE`。每次调用在租约内核对存储实例，输入经与 HTTP 相同的 Pydantic 契约校验，输出经同一响应模型归一，不回退 HTTP。未迁移的导入、追加与任务状态查询仍走公开 HTTP。更新、删除和校准提交在提交阶段发生异常或无法读回执时分别返回 `UPDATE_UNCONFIRMED`、`DELETION_UNCONFIRMED` 和 `CALIBRATION_UNCONFIRMED`；此时只能回查原实例的原目标，不自动重复写入。带 `catalog_state=unconfirmed` 的文件删除仍返回原错误码并附已删除文件清单；整组删除部分完成时返回 `MANAGED_FILE_DELETE_FAILED` 并附 `removed_asset_ids`、`remaining_asset_ids`；`cleanup_pending` 表示目录提交已完成但清理未结束。这三种情况都要求先回查原实例的原目标，不自动重复删除。
+十六个素材工具都调用当前宿主注入的素材业务服务，缺少注入返回 `HOST_NOT_BOUND`，未开库返回 `INSTANCE_UNAVAILABLE`。每次调用在租约内核对存储实例，输入经与 HTTP 相同的 Pydantic 契约校验，输出经同一响应模型归一，不回退 HTTP。导入、追加与任务回查同样只看凭据中的来源实例。更新、删除和校准提交在提交阶段发生异常或无法读回执时分别返回 `UPDATE_UNCONFIRMED`、`DELETION_UNCONFIRMED` 和 `CALIBRATION_UNCONFIRMED`；此时只能回查原实例的原目标，不自动重复写入。带 `catalog_state=unconfirmed` 的文件删除仍返回原错误码并附已删除文件清单；整组删除部分完成时返回 `MANAGED_FILE_DELETE_FAILED` 并附 `removed_asset_ids`、`remaining_asset_ids`；`cleanup_pending` 表示目录提交已完成但清理未结束。这三种情况都要求先回查原实例的原目标，不自动重复删除。
 
 `library_list` 的相机名称由后端解析为当前设备身份，再匹配素材历史快照；设备改名后使用当前名称筛选，旧历史名称不再单独匹配。
 摘要中的拍摄数值必须为有限数字，分箱和读出模式必须为字符串；明确的 null 保留为未知，字段未提供时不虚构数值。
@@ -73,15 +73,16 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 素材文件的 `file_path` 由后端按宿主文件系统解析；后端无法给出该路径时，MCP 不以工作区相对路径或其他字段猜测绝对路径。非空 `file_path` 必须是宿主绝对路径，格式错误返回 `INVALID_RESPONSE`；MCP 可以运行在与宿主不同的操作系统，按 Windows 或 POSIX 绝对路径格式识别。文件夹检查返回的 `relative_path` 则始终相对所检查的文件夹，两者不能互换。
 
-导入返回 `IMPORT_SCHEDULING_FAILED` 时，错误中的 `task` 与 `operation_id` 标识已经持久登记的任务，不应直接重复提交。应使用任务号在所属宿主查询。任务状态与恢复行为见 [HTTP 契约](../http/contracts.md#导入素材记录和文件)。
+导入、追加与任务回查都调用当前宿主注入的导入业务服务。每次提交只发一次，成功回执返回 `task`（凭据）、`task_number`（短号，仅供显示）、`operation_id` 和 `status=queued`。凭据形如 `v1.<存储实例 UUID>.<操作 UUID>`，由提交前固定的存储实例和本次操作号组成；它只用于定位查询，不授予权限，也不含本机路径。同一数据根重启后仍可用同一凭据回查，不同数据根的凭据被拒绝。
 
-导入已受理但 MCP 本地来源登记失败时，`TASK_ORIGIN_STORAGE_ERROR` 包含已受理任务号；应指定原宿主查询状态后再决定是否重试。
-来源登记发生未预期的内部异常时，MCP 记录诊断并返回 `INTERNAL_ERROR` 与任务号；调度本身已失败时同时保留 `IMPORT_SCHEDULING_FAILED`。
+`library_import_status` 只接受完整凭据。裸操作 UUID、`IMP-…` 短号、其他版本或格式损坏的值返回 `INVALID_TASK`，不会按当前实例猜测来源。凭据来源与当前存储实例不符时返回 `TARGET_INSTANCE_MISMATCH`，并在查询该任务之前拒绝，不转查其他实例。
 
-导入或追加的回包中断、受理回执不完整或与请求不符时，MCP 返回 `IMPORT_OUTCOME_UNKNOWN`，附上提交前生成的操作 UUID。调用 `library_import_status` 可按 UUID 回查。短任务号与操作 UUID 的前八位必须一致，状态响应必须对应所查询的任务。
+导入或追加返回 `IMPORT_SCHEDULING_FAILED` 时，任务已持久登记但未调度；错误中保留 `operation_id`、短号与可回查的完整凭据，不应重复提交。任务状态与恢复行为见 [HTTP 契约](../http/contracts.md#导入素材记录和文件)。
+
+回执无法确认或无法核实是否登记时返回 `IMPORT_OUTCOME_UNKNOWN` 并附同一完整凭据，只能用该凭据回查原实例，不自动重发。暂时查不到任务不能证明提交失败。首次响应完全丢失、客户端没有取得凭据时，不猜测任务、不按短号或裸 UUID 查询、不重新提交。请用户回到原实例的任务面板，按提交时间、目标素材或集合以及实际导入结果人工核对。证据不足时保持“结果未确认”。
 
 导入状态响应的阶段必须为 `queued`、`preparing`、`importing`、`publishing`、`completed`、`failed` 或 `cancelled`；缺失或其他值返回 `INVALID_RESPONSE`，不会作为任务状态转发。
-已完成导入的回执必须包含非负整数计数 `total`、`processed`、`copied`、`skipped`、`failed`；处理数须等于总数和三种结果计数之和。不完整或矛盾的回执返回 `INVALID_RESPONSE`。
+已完成导入的回执必须包含非负整数计数 `total`、`processed`、`copied`、`skipped`、`failed`；处理数须等于总数和三种结果计数之和。历史压缩后的终态只保留这些计数：此时不再要求 `errors`，但一旦出现仍须与失败数及 100 条上限一致。不完整或矛盾的回执返回 `INVALID_RESPONSE`。
 回执的 `errors` 最多记录前 100 个失败条目，数量须与失败数及该上限一致，条目序号有效且不重复；不一致时同样返回 `INVALID_RESPONSE`。
 
 素材已导入但校准绑定失败时，`library_import_status` 的 `status` 为 `partial`，`binding_error.code` 给出绑定错误；已导入数量仍按实际回执返回，不表示需要重新导入。
@@ -94,9 +95,9 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | `library_get` | 唯一素材 `name`，返回详情，组附校准主帧 | `library.resolution.resolve`：查询名称、类型详情和适用绑定。 |
 | `library_list_subframes` | `collection_name`、分页，返回按顺序排列的 `file_name,file_path,size_bytes` | `library.named.subframes`，与 `POST /library/named/subframes` 同一结果。 |
 | `library_inspect_folder` | 宿主绝对路径及分页，返回 `folder_path,items,returned,has_more,continue_with`，条目为 `relative_path` | `catalog.service.inspect_folder`。只列授权文件名，使用短续读编号翻页。 |
-| `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,status` | 调用 `POST /library/catalog-import`。复制到受管存储并保留来源文件。非组只接收一个文件。 |
-| `library_import_status` | `IMP-…` 任务号或操作 UUID，返回 `task,status,phase,imported` 和可用的计数、错误、素材摘要 | `GET /library/catalog-import/{id}`，`id` 接受操作 UUID 或 `IMP-…` 短任务号。作业已归属某实例时回到该实例查询。 |
-| `library_add_subframes` | `collection_name,source_paths`，返回 `task,status,collection_name` | 解析组后 `POST /catalog/subframe_collection/{id}/files`。保留现有拍摄数据和成员顺序。 |
+| `library_import` | 类型、名称、来源路径、可选项目路径和登记信息，返回 `task,task_number,operation_id,status` | 调用 `storage.imports.import_catalog`（`origin="agent"`）。复制到受管存储并保留来源文件。非组只接收一个文件。每次调用只提交一次。 |
+| `library_import_status` | 完整 `task` 凭据，返回 `task,task_number,operation_id,status,phase,imported` 和可用的计数、错误、素材摘要 | `storage.imports.catalog_status`：在租约内先核对凭据来源，再按完整操作号读取任务；压缩后的终态只返回留存摘要。 |
+| `library_add_subframes` | `collection_name,source_paths`，返回 `task,task_number,operation_id,status,collection_name` | `storage.imports.append_named_subframes`：解析组后追加，保留现有拍摄数据和成员顺序。每次调用只提交一次。 |
 | `library_update` | 名称和本次编辑的字段，返回更新摘要 | `library.named.update`，与 `POST /library/named/update` 同一回执。受管改名会同步磁盘目录。 |
 | `library_remove` | `name,confirmation?,confirmed?` | `library.named.delete`：删除素材或整组登记、关联及受管文件，保留外部原件。有关联时须先获得用户明确同意并提交短确认编号。`cleanup_pending` 表示删除已提交但清理未完成。 |
 | `library_remove_subframe` | `collection_name,file_path?/file_name?,confirmation?,confirmed?` | 与 `library_remove` 共用 `library.named.delete`，以文件选择器限定目标；有歧义时需完整路径。删除受管副本并保留外部原件；有关联时须先获得用户明确同意。 |
@@ -107,7 +108,7 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 | `library_find_import_calibration` | 拟导入组的帧类型和设备，设备使用相机名称或组合名称 | `catalog.service.import_calibration_candidates`：在创建素材前按相机或组合查找候选，支持分页。 |
 | `library_deletion_impact` | `name,file_path?/file_name?` | `library.named.impact`：查询项目、校准、来源及文件影响。有关联时 Agent 先向用户说明并获得同意，再在删除时提交短确认编号和 `confirmed: true`。后端仍校验影响版本与文件保护；短编号本身不能证明用户同意。新协议确认句柄为随机能力凭据，绑定目标、对象和期限，不代表调用者身份。Tool 结果不返回原始 `impact_revision`，调用方只提交短确认编号。 |
 
-导入受理后的 `queued` 表示已取得有效任务回执，不表示导入完成。短任务号由持久任务服务解析；任务号不存在返回 `OPERATION_NOT_FOUND`，别名记录损坏、与操作身份不符或对应操作缺失返回 `RECOVERY_REQUIRED`。本地来源索引没有记录时不报未知任务，改由宿主持久状态解析，并在状态请求中携带已核验的存储实例身份；记录属于其他实例时返回 `TASK_ORIGIN_UNAVAILABLE`。状态查询中的计数如已出现，必须是非负整数；逐项错误只返回条目序号和错误码，任务错误只返回错误码。完成状态的计数与错误条目须相互一致，畸形回执返回 `INVALID_RESPONSE`。素材摘要一旦出现，其身份、名称和类型须完整有效；尚未产生摘要时可以省略。
+导入受理后的 `queued` 表示已取得有效任务回执，不表示导入完成。短任务号由持久任务服务解析；任务号不存在返回 `OPERATION_NOT_FOUND`，别名记录损坏、与操作身份不符或对应操作缺失返回 `RECOVERY_REQUIRED`。状态查询中的计数如已出现，必须是非负整数；逐项错误只返回条目序号和错误码，任务错误只返回错误码。完成状态的计数须相互一致，畸形回执返回 `INVALID_RESPONSE`。任务历史压缩后只返回留存计数，不再包含逐项错误和素材摘要；此时后端以短任务别名与完整操作号证明归属，无法证明的终态任务返回 `OPERATION_NOT_FOUND`，未结束任务缺少计划数据仍返回 `RECOVERY_REQUIRED`。素材摘要一旦出现，其身份、名称和类型须完整有效；尚未产生摘要时可以省略。
 
 [素材工具测试](../../../tests/mcp/domains/library/) · [HTTP 导入与文件操作](../http/contracts.md) · [联调及文件保护测试](../../../tests/integration/test_photography_library.py)
 

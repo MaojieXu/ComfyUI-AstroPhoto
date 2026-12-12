@@ -50,6 +50,7 @@ class ImportReceipt(HTTPModel):
 
 
 class ImportStatus(HTTPModel):
+    compacted: bool = False
     operation_id: CanonicalID
     phase: Phase
     status: ImportState
@@ -59,11 +60,17 @@ class ImportStatus(HTTPModel):
     @model_validator(mode="after")
     def completed_receipts_report_all_entries(self):
         receipt = self.receipt
-        if self.phase == "completed":
-            fields = {"total", "processed", "copied", "skipped", "failed", "errors"}
-            if (not fields <= receipt.model_fields_set or receipt.processed != receipt.total
-                    or receipt.copied + receipt.skipped + receipt.failed != receipt.processed
-                    or len(receipt.errors) != min(receipt.failed, 100)):
-                raise ValueError("inconsistent completed import receipt")
+        if self.phase != "completed":
+            return self
+        fields = {"total", "processed", "copied", "skipped", "failed"}
+        if (not fields <= receipt.model_fields_set or receipt.processed != receipt.total
+                or receipt.copied + receipt.skipped + receipt.failed != receipt.processed):
+            raise ValueError("inconsistent completed import receipt")
+        # Compaction keeps only the counts, so a retained summary must not claim per-entry details.
+        if self.compacted:
+            if receipt.model_fields_set - fields:
+                raise ValueError("unexpected details in compacted import receipt")
+        elif receipt.errors is MISSING or len(receipt.errors) != min(receipt.failed, 100):
+            raise ValueError("inconsistent completed import receipt")
         return self
 

@@ -1,5 +1,7 @@
 # Step 09 · 清理内部传输并完成阶段验收
 
+> 自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
+
 - 依赖：[Step 08](step-08.md)。工具：全量复核（59 个逐一核销）。
 - 目标：删除「只为 MCP 内部 HTTP 存在」的机制，交付第一阶段的最终清单、对照与验证证据。不发布、不归档。
 - 范围为实施 Step 00 之前的 HEAD 到本步拟提交差异。审查时包含新增文件，提交后用实际哈希复核。
@@ -116,7 +118,7 @@
 3. 复核 `protocol/binding.py` 的消费者。仅删除已完成替换的内部 HTTP 实现与前缀传递。
 4. 同步 `scripts/release.py` 白名单与 inventory；重生成文档。
 5. 全量测试 + 真实宿主冒烟 + 发行验证（不发布）。
-6. 独立审查第一阶段起止差异；写 `implementation-report.md`。
+6. Codex 独立审查第一阶段起止差异；写 `implementation-report.md`。
 
 ### 5.2 验证命令
 
@@ -155,7 +157,7 @@ uv run python scripts/release.py artifacts --registry dist/registry.zip
 
 ### 5.4 停止条件与回退
 
-- 停止：任何删除项仍有消费者、公开准入异常、HTTP 漏覆盖、构件缺失或已执行的必要检查失败。外部实机条件缺失按[无人值守规则](guide_prompt-implementation.md#无人值守执行)登记待补验，最终报告分列工程结果和未验收项。
+- 停止：任何删除项仍有消费者、公开准入异常、HTTP 漏覆盖、构件缺失或已执行的必要检查失败。外部实机条件缺失按[验收分工](guide_prompt-implementation.md#当前分工)登记待补验，最终报告分列工程结果和未验收项。
 - 回退应恢复本步完整配套的注册、装配、协议、清单、门禁和文档。核对 Step 08 的服务仍可独立运行，不得单独恢复旧镜像或开启隐式回退。
 
 ### 5.5 提交

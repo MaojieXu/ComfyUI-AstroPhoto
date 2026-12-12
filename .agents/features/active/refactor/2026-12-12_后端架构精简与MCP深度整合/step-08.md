@@ -1,5 +1,7 @@
 # Step 08 · 迁移现有 Workflow 操作与执行
 
+> 自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
+
 - 依赖：[Step 07](step-07.md)（画布所有者已提升到 runtime、`HostServices.canvas` 已可用）。工具：`workflow_list`、`workflow_get`、`workflow_new`、`workflow_open`、`workflow_save`、`workflow_rename`、`workflow_delete`、`workflow_import`、`workflow_run`、`workflow_status`、`workflow_cancel`、`artifact_get`（12 个）。
 - 本步完成后 59 个业务工具逐一核销。
 - 初稿 `ff95a297`，复核 `49e3b5ba`。证据见 [report-s08](evidence/plan/report-s08-workflow.md)。

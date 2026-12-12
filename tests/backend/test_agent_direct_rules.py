@@ -62,12 +62,30 @@ def test_agent_import_status_distinguishes_missing_plan_data(plan, payload, expe
     from astrophoto.assets.imports.service import AssetImportService
 
     operation_id = str(uuid4())
-    operation = SimpleNamespace(plan=plan, request=payload)
+    operation = SimpleNamespace(plan=plan, request=payload, phase="importing")
     imports = AssetImportService.__new__(AssetImportService)
-    imports.ops = SimpleNamespace(get=lambda *_args: operation)
+    imports.ops = SimpleNamespace(get=lambda *_args: operation, catalog_task_reference=lambda *_args: None)
     with pytest.raises(StorageError) as error:
         imports.catalog_status(operation_id)
     assert error.value.code == expected
+
+
+def test_a_compacted_catalog_task_is_readable_only_through_its_alias():
+    from types import SimpleNamespace
+    from astrophoto.assets.imports.service import AssetImportService
+
+    operation_id = str(uuid4())
+    operation = SimpleNamespace(phase="completed", request={"workspace_id": "w"}, plan={"workspace_id": "w"})
+    status = {"operation_id": operation_id, "phase": "completed", "status": "completed", "receipt": {"total": 1}}
+    aliases = {operation_id: "IMP-" + operation_id.replace("-", "")[:8].upper()}
+    imports = AssetImportService.__new__(AssetImportService)
+    imports.ops = SimpleNamespace(get=lambda *_args: operation, catalog_task_reference=aliases.get,
+                                  status_from_row=lambda row: status)
+    assert imports.catalog_status(operation_id) == {**status, "compacted": True}
+    aliases.clear()
+    with pytest.raises(StorageError) as error:
+        imports.catalog_status(operation_id)
+    assert error.value.code == "OPERATION_NOT_FOUND"
 
 
 def test_ordinary_master_requires_an_explicit_purpose():
