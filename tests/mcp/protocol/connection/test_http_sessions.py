@@ -73,7 +73,7 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
             self.calls.append(('delete_named', instance_id, request))
             assert request['expected_id'] == '12345678-1234-4123-8123-123456789abc'
             deleted.append(instance_id)
-            return {'deleted': True}
+            return {'deleted': True, 'id': request['expected_id']}
 
     class Bound(HostServicesDouble):
         async def binding(self):

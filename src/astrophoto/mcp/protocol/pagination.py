@@ -81,6 +81,8 @@ def prepare_query(params, limit, cursor, scope):
 
 
 def page_with_cursor(response, scope):
+    if response.get("next") == "":
+        raise ToolError("INVALID_RESPONSE: empty continuation cursor")
     result = {key: value for key, value in response.items() if key != "next"}
     result["next_cursor"] = cursor_token(response["next"], scope) if response["next"] else None
     return result

@@ -153,6 +153,12 @@ def record_operation(operation_id):
 def _receipt_outcome(data):
     """Map a public tool receipt to the business outcome it reports."""
     states = [data.get("state"), data.get("status")]
+    errors = 0
+    if data.get("action") in ("bind", "unbind") and data.get("status") in ("preview", "submitted"):
+        items = data.get("items") or []
+        errors = sum(item.get("error") is not None for item in items)
+        if errors:
+            states.append("failed" if errors == len(items) else "partial")
     for item in data.get("items") or ():
         if isinstance(item, dict):
             states.append(item.get("status") or item.get("state"))
@@ -166,7 +172,7 @@ def _receipt_outcome(data):
     if outcome == "unconfirmed":
         return outcome, {"stage": "validate_receipt", "reason_code": "operation_receipt_missing",
                          "error_code": "OPERATION_UNCONFIRMED", "failure_role": "primary"}
-    reason = "receipt_items_failed" if outcome == "partial" else "tool_handler_exception"
+    reason = "receipt_items_failed" if errors or outcome == "partial" else "tool_handler_exception"
     return outcome, {"stage": "execute_tool", "reason_code": reason,
                      "error_code": "MCP_TOOL_EXECUTION_FAILED", "failure_role": "primary"}
 

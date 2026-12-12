@@ -131,9 +131,7 @@ MIGRATED_CALLS = [
 ]
 
 
-def test_migrated_library_tools_never_reach_the_host_http_api():
-    from tests.mcp.support import HostServicesDouble
-
+def test_unbound_library_tools_refuse_without_http():
     requests = []
 
     def deny(request):
@@ -142,9 +140,10 @@ def test_migrated_library_tools_never_reach_the_host_http_api():
 
     async def exercise():
         server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(deny),
-                               services=HostServicesDouble())
+                               services=None)
         async with Client(server) as client:
             for tool, args in MIGRATED_CALLS:
-                await client.call_tool(tool, args, raise_on_error=False)
+                result = await client.call_tool(tool, args, raise_on_error=False)
+                assert result.is_error and "HOST_NOT_BOUND" in result.content[0].text
     asyncio.run(exercise())
     assert requests == []

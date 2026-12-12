@@ -121,4 +121,14 @@
 - 新增：`src/astrophoto/host/services/library.py`、`tests/integration/test_library_direct.py`
 - 修改：`host/services/__init__.py`、`mcp/server.py`、`mcp/tools/library/*`（5）、`mcp/operations/library/*`（5）、`mcp/api/library/{client,errors}.py`、`tests/mcp/**`（8）、`tests/integration/{test_catalog_pagination,test_library_mcp,test_photography_library,test_unified_asset_removal}.py`、`tests/packaging/test_mcp_service_boundary.py`、`docs/modules/mcp.md`、`docs/api/mcp/contracts.md`
 - 提交信息：`Move library and calibration tools to the business service`
-- 真实宿主：8188（PID 41036，数据根 `.artifact/dev-home/.astrophoto`，实例 `df038655-…`）经 8765 MCP 完成 36 次调用，0 错误：导入两个测试素材（`library_import` + `library_import_status`，均 `completed`）→ `library_list`/`library_get`/`library_update`/`library_list_subframes`/`library_inspect_folder`/`library_find_calibration`/`library_find_import_calibration` → 绑定、解绑与批量校准各 preview + confirm → 子帧影响与删除 → 两个素材的影响与删除 → 设备与组合清理。结束状态 `library_list(query="Step04 probe")` 为空。产物 `.artifact/mcp-integration/04/{live-report.json,live-assets/}`；测试素材由 `make_assets.py` 生成，删除只经确认契约，外部原件保留在 `live-assets/` 下。测试相机与组合为软删除，名称仍占用为开发库残留（见 `issues.md`）。
+- 真实宿主：8188（PID 41036，数据根 `.artifact/dev-home/.astrophoto`，实例 `df038655-…`）经 8765 MCP 留存 35 条 calls 记录，0 错误：导入两个测试素材（`library_import` + `library_import_status`，均 `completed`）→ `library_list`/`library_get`/`library_update`/`library_list_subframes`/`library_inspect_folder`/`library_find_calibration`/`library_find_import_calibration` → 绑定、解绑与批量校准各 preview + confirm → 子帧影响与删除 → 两个素材的影响与删除 → 设备与组合清理。结束状态 `library_list(query="Step04 probe")` 为空。产物 `.artifact/mcp-integration/04/{live-report.json,live-assets/}`；测试素材由 `make_assets.py` 生成，删除只经确认契约，外部原件保留在 `live-assets/` 下。测试相机与组合为软删除，名称仍占用为开发库残留（见 `issues.md`）。
+
+## 补充复核
+
+基于 fa47eae5 处理六项审查发现。原提交包含 33 项修改和 3 个新增路径。上文为原交付历史，本节更新验收结论。
+
+- 拍摄字段拒绝布尔值及数字字符串。素材、子帧及校准分页拒绝空游标。改名结果未知时提示核实新旧名称，绑定结果未知时用 library_get 回读实际关联。
+- 单组和批量校准成功项核对预检身份，删除回执核对原对象或成员。提交后投影异常按未确认处理。批量部分失败与全部失败分别记录 partial 和 failed。
+- test_library_direct.py 新增真实调用、回执故障、跨数据根与提交后恢复三组测试。13 个业务工具调用必须成功并断言具体结果及零 HTTP。原 test_contracts.py 负责未绑定时拒绝与不回退。I-016 和 I-017 复核通过。
+- 全量 pytest 1623 通过、59 跳过、1 条既有 Astropy 警告，HTTP 观察器 68/68。产物为 `.artifact/cr04-results.xml` 和 `.artifact/cr04-http.json`。全量启动后修正全部失败的日志原因并补断言，最终状态另跑日志等 18 项及素材等 188 项通过，Ruff 通过。独立审查者 review04fix 首轮无阻塞，指出日志原因问题，修正后增量复核通过。
+- 8188 开发宿主重启，8765 查询确认布尔值被拒绝，未开库时正常请求返回 INSTANCE_UNAVAILABLE。完整写入在隔离临时库验证，本轮没有在真实宿主重做写入或重跑前端。

@@ -1,6 +1,7 @@
 """Calibration candidate lookup and binding state machines."""
 
 import re
+from contextlib import contextmanager
 
 from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
@@ -114,44 +115,52 @@ async def calibration_action(ctx, services, *, collection_names, master_name, ac
         except ValidationError as exc:
             raise (unexpected_output('calibration outcome') if preview_mode
                    else calibration_unconfirmed(body['collection_names'])) from exc
-        items = result.get('items') if isinstance(result, dict) else None
-        if (not isinstance(items, list) or len(items) != len(collection_names)
-                or any(not isinstance(item, dict) for item in items)
-                or [item.get('collection_name') for item in items] != collection_names):
-            raise ToolError('INVALID_RESPONSE: calibration outcome may be unknown; inspect the collections')
-        for item in items:
-            if item.get('error') is not None:
-                if not isinstance(item['error'], str) or not ERROR_CODE.fullmatch(item['error']):
-                    raise ToolError('INVALID_RESPONSE: invalid calibration error')
-                continue
-            try:
-                canonical_id(item.get('collection_id'))
-            except ToolError:
-                raise ToolError('INVALID_RESPONSE: invalid calibration collection identity') from None
-            if preview_mode and (not isinstance(item.get('confirmation_token'), str) or not item['confirmation_token']):
-                raise ToolError('INVALID_RESPONSE: missing calibration confirmation token')
-            if action == 'bind':
-                comparison = item.get('comparison')
-                if (not isinstance(comparison, dict) or not isinstance(comparison.get('id'), str)
-                        or not isinstance(comparison.get('name'), str)
-                        or key(comparison['name']) != key(master_name)
-                        or not isinstance(comparison.get('warnings'), list)
-                        or any(not isinstance(w, str) for w in comparison['warnings'])):
-                    raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
+        with receipt_check(preview_mode, collection_names):
+            items = result.get('items') if isinstance(result, dict) else None
+            if (not isinstance(items, list) or len(items) != len(collection_names)
+                    or any(not isinstance(item, dict) for item in items)
+                    or [item.get('collection_name') for item in items] != collection_names):
+                raise ToolError('INVALID_RESPONSE: calibration outcome may be unknown; inspect the collections')
+            for item in items:
+                if item.get('error') is not None:
+                    if not isinstance(item['error'], str) or not ERROR_CODE.fullmatch(item['error']):
+                        raise ToolError('INVALID_RESPONSE: invalid calibration error')
+                    continue
                 try:
-                    canonical_id(comparison['id'])
+                    canonical_id(item.get('collection_id'))
                 except ToolError:
-                    raise ToolError('INVALID_RESPONSE: invalid calibration master identity') from None
-                if comparison.get('previous_master_name') is not None and not isinstance(comparison['previous_master_name'], str):
-                    raise ToolError('INVALID_RESPONSE: invalid previous calibration master')
-                if comparison.get('previous_master_id') is not None:
+                    raise ToolError('INVALID_RESPONSE: invalid calibration collection identity') from None
+                if preview_mode and (not isinstance(item.get('confirmation_token'), str) or not item['confirmation_token']):
+                    raise ToolError('INVALID_RESPONSE: missing calibration confirmation token')
+                if action == 'bind':
+                    comparison = item.get('comparison')
+                    if (not isinstance(comparison, dict) or not isinstance(comparison.get('id'), str)
+                            or not isinstance(comparison.get('name'), str)
+                            or key(comparison['name']) != key(master_name)
+                            or not isinstance(comparison.get('warnings'), list)
+                            or any(not isinstance(w, str) for w in comparison['warnings'])):
+                        raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
                     try:
-                        canonical_id(comparison['previous_master_id'])
+                        canonical_id(comparison['id'])
                     except ToolError:
-                        raise ToolError('INVALID_RESPONSE: invalid previous calibration master') from None
-                comparison_view(comparison.get('fields'))
-            elif type(item.get('bound')) is not bool:
-                raise ToolError('INVALID_RESPONSE: invalid calibration binding state')
+                        raise ToolError('INVALID_RESPONSE: invalid calibration master identity') from None
+                    if comparison.get('previous_master_name') is not None and not isinstance(comparison['previous_master_name'], str):
+                        raise ToolError('INVALID_RESPONSE: invalid previous calibration master')
+                    if comparison.get('previous_master_id') is not None:
+                        try:
+                            canonical_id(comparison['previous_master_id'])
+                        except ToolError:
+                            raise ToolError('INVALID_RESPONSE: invalid previous calibration master') from None
+                    comparison_view(comparison.get('fields'))
+                elif type(item.get('bound')) is not bool:
+                    raise ToolError('INVALID_RESPONSE: invalid calibration binding state')
+            if not preview_mode:
+                for old, current in zip(record["items"], items, strict=True):
+                    if current.get("error") is not None:
+                        continue
+                    if (old.get("error") is not None or old["collection_id"] != current["collection_id"]
+                            or action == "bind" and old["comparison"]["id"] != current["comparison"]["id"]):
+                        raise unexpected_output("calibration target")
         return items
 
     record = await confirm(ctx, 'calibration', 'preview calibration', confirmation, confirmed, target,
@@ -167,20 +176,21 @@ async def calibration_action(ctx, services, *, collection_names, master_name, ac
                   if item.get('error') is None}
         items = await request(False, tokens)
         status_name = 'submitted'
-    output = []
-    for item in items:
-        result = {'collection_name': item['collection_name'], 'error': item.get('error')}
-        if item.get('comparison') is not None:
-            comp = item['comparison']
-            result['comparison'] = {'name': comp['name'], 'fields': comparison_view(comp['fields']),
-                                    'previous_master_name': comp.get('previous_master_name'),
-                                    'bias_exposure_seconds': comp.get('bias_exposure_seconds'),
-                                    'warnings': comp['warnings']}
-        if item.get('bound') is not None:
-            result['bound'] = item['bound']
-        output.append(result)
-    return {'status': status_name, 'action': action, 'master_name': master_name, 'items': output,
-            **({'confirmation': code} if status_name == 'preview' else {})}
+    with receipt_check(record is None, collection_names):
+        output = []
+        for item in items:
+            result = {'collection_name': item['collection_name'], 'error': item.get('error')}
+            if item.get('comparison') is not None:
+                comp = item['comparison']
+                result['comparison'] = {'name': comp['name'], 'fields': comparison_view(comp['fields']),
+                                        'previous_master_name': comp.get('previous_master_name'),
+                                        'bias_exposure_seconds': comp.get('bias_exposure_seconds'),
+                                        'warnings': comp['warnings']}
+            if item.get('bound') is not None:
+                result['bound'] = item['bound']
+            output.append(result)
+        return {'status': status_name, 'action': action, 'master_name': master_name, 'items': output,
+                **({'confirmation': code} if status_name == 'preview' else {})}
 
 
 async def bind_calibration(ctx, services, *, collection_name, master_names, confirmation, confirmed):
@@ -201,24 +211,31 @@ async def bind_calibration(ctx, services, *, collection_name, master_names, conf
         except ValidationError as exc:
             raise (unexpected_output('calibration outcome') if preview_mode
                    else calibration_unconfirmed([collection_name])) from exc
-        items = response.get('items') if isinstance(response, dict) else None
-        if (not isinstance(items, list) or len(items) != len(master_names)
-                or any(not isinstance(item, dict) or not isinstance(item.get('name'), str) for item in items)
-                or {key(item['name']) for item in items} != {key(name) for name in master_names}):
-            raise ToolError('INVALID_RESPONSE: calibration outcome may be unknown; inspect the collection')
-        try:
-            canonical_id(response.get('collection_id'))
+        with receipt_check(preview_mode, [collection_name]):
+            items = response.get('items') if isinstance(response, dict) else None
+            if (not isinstance(items, list) or len(items) != len(master_names)
+                    or any(not isinstance(item, dict) or not isinstance(item.get('name'), str) for item in items)
+                    or {key(item['name']) for item in items} != {key(name) for name in master_names}):
+                raise ToolError('INVALID_RESPONSE: calibration outcome may be unknown; inspect the collection')
+            try:
+                canonical_id(response.get('collection_id'))
+                for item in items:
+                    canonical_id(item.get('id'))
+            except ToolError:
+                raise ToolError('INVALID_RESPONSE: invalid calibration identity') from None
+            if preview_mode and (not isinstance(response.get('confirmation_token'), str) or not response['confirmation_token']):
+                raise ToolError('INVALID_RESPONSE: missing calibration confirmation token')
             for item in items:
-                canonical_id(item.get('id'))
-        except ToolError:
-            raise ToolError('INVALID_RESPONSE: invalid calibration identity') from None
-        if preview_mode and (not isinstance(response.get('confirmation_token'), str) or not response['confirmation_token']):
-            raise ToolError('INVALID_RESPONSE: missing calibration confirmation token')
-        for item in items:
-            if (not isinstance(item.get('warnings'), list) or any(not isinstance(w, str) for w in item['warnings'])
-                    or (item.get('previous_master_name') is not None and not isinstance(item['previous_master_name'], str))):
-                raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
-            comparison_view(item.get('fields'))
+                if (not isinstance(item.get('warnings'), list) or any(not isinstance(w, str) for w in item['warnings'])
+                        or (item.get('previous_master_name') is not None and not isinstance(item['previous_master_name'], str))):
+                    raise ToolError('INVALID_RESPONSE: invalid calibration comparison')
+                comparison_view(item.get('fields'))
+            if not preview_mode:
+                original = record["preview"]
+                if (response["collection_id"] != original["collection_id"]
+                        or {key(i["name"]): i["id"] for i in items}
+                        != {key(i["name"]): i["id"] for i in original["items"]}):
+                    raise unexpected_output("calibration target")
         return response
 
     record = await confirm(ctx, 'calibration-single', 'preview calibration', confirmation, confirmed, target,
@@ -229,18 +246,28 @@ async def bind_calibration(ctx, services, *, collection_name, master_names, conf
         status_name = 'preview'
     else:
         result = await request(False, record['preview']['confirmation_token'])
-        if result['collection_id'] != record['preview']['collection_id']:
-            raise ToolError('INVALID_RESPONSE: calibration result identifies a different collection')
         status_name = 'submitted'
-    return {'status': status_name, 'collection_name': collection_name, 'items': [
-        {'name': item['name'], 'fields': comparison_view(item['fields']),
-         'previous_master_name': item.get('previous_master_name'),
-         'bias_exposure_seconds': item.get('bias_exposure_seconds'), 'warnings': item['warnings']}
-        for item in result['items']], **({'confirmation': code} if status_name == 'preview' else {})}
+    with receipt_check(record is None, [collection_name]):
+        return {'status': status_name, 'collection_name': collection_name, 'items': [
+            {'name': item['name'], 'fields': comparison_view(item['fields']),
+             'previous_master_name': item.get('previous_master_name'),
+             'bias_exposure_seconds': item.get('bias_exposure_seconds'), 'warnings': item['warnings']}
+            for item in result['items']], **({'confirmation': code} if status_name == 'preview' else {})}
+
+
+@contextmanager
+def receipt_check(preview_mode, names):
+    """Invalid previews are read failures. Invalid write receipts need reconciliation."""
+    try:
+        yield
+    except (ToolError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        if preview_mode:
+            raise unexpected_output("calibration preview") from exc
+        raise calibration_unconfirmed(names) from exc
 
 
 def calibration_unconfirmed(collection_names):
     """Return the tool error for a binding change whose receipt could not be confirmed."""
     names = ', '.join(collection_names)
     return ToolError(f'CALIBRATION_UNCONFIRMED: bindings of {names} may have changed; '
-                     f'inspect the original collections with library_find_calibration before retrying')
+                     f'check each original collection with library_get on the original instance before retrying')

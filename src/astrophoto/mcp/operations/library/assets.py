@@ -96,21 +96,27 @@ async def update_asset(services, *, name, new_name, notes, equipment, frame_type
         raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
     try:
         result = await services.library.update_asset(target[1], {'name': name, 'patch': changes})
-    except WriteUnconfirmed as exc:
-        raise update_unconfirmed(name) from exc
+    except (WriteUnconfirmed, ValidationError) as exc:
+        raise update_unconfirmed(name, changes.get("name")) from exc
     except StorageError as exc:
         raise failure(exc) from exc
-    except ValidationError as exc:
-        raise update_unconfirmed(name) from exc
-    if not isinstance(result.get('updated_fields'), list) or not isinstance(result.get('cleared_fields'), list):
-        raise unexpected_output('update receipt')
-    updated = public(result.get('resource'))
-    updated['updated_fields'] = result['updated_fields']
-    updated['cleared_fields'] = result['cleared_fields']
-    return updated
+    try:
+        updated = public(result["resource"])
+        if (key(updated["name"]) != key(changes.get("name", name))
+                or not isinstance(result.get("updated_fields"), list)
+                or not isinstance(result.get("cleared_fields"), list)):
+            raise unexpected_output("update receipt")
+        updated["updated_fields"] = result["updated_fields"]
+        updated["cleared_fields"] = result["cleared_fields"]
+        return updated
+    except (ToolError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise update_unconfirmed(name, changes.get("name")) from exc
 
 
-def update_unconfirmed(name):
-    """Return the tool error for an update that may have committed without a readable receipt."""
-    return ToolError(f'UPDATE_UNCONFIRMED: the asset may have changed as {name}; '
-                     f'call library_get(name={name!r}) before retrying')
+def update_unconfirmed(name, new_name):
+    """Check both names after a potentially committed rename."""
+    checks = f"library_get(name={name!r})"
+    if new_name and new_name != name:
+        checks += f" and library_get(name={new_name!r})"
+    return ToolError(f"UPDATE_UNCONFIRMED: check {checks} on the original instance; "
+                     "do not retry until the original asset is identified")

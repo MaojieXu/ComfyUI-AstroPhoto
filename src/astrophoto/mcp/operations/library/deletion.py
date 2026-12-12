@@ -54,7 +54,7 @@ async def named_delete(ctx: Context, services, *, name, file_path, file_name, co
         body.update(expected_id=record['asset'], expected_member_id=record['member'],
                     impact_revision=record['revision'])
     try:
-        return await services.library.delete_named(target[1], body)
+        result = await services.library.delete_named(target[1], body)
     except WriteUnconfirmed as exc:
         if exc.details and ("catalog_state" in exc.details or "remaining_asset_ids" in exc.details):
             raise failure(exc) from exc
@@ -63,6 +63,9 @@ async def named_delete(ctx: Context, services, *, name, file_path, file_name, co
         raise failure(exc) from exc
     except ValidationError as exc:
         raise deletion_unconfirmed(name, file_name, file_path) from exc
+    if record is not None and result.get("id") != (record["member"] or record["asset"]):
+        raise deletion_unconfirmed(name, file_name, file_path)
+    return result
 
 
 async def remove(ctx: Context, services, *, name, confirmation, confirmed):
@@ -82,7 +85,7 @@ async def remove_subframe(ctx: Context, services, *, collection_name, file_path,
 def deletion_unconfirmed(name, file_name, file_path=None):
     """Return the tool error for a deletion whose catalogue commit could not be confirmed."""
     if file_name is not None or file_path is not None:
-        target = f"{name}/{file_name}"
+        target = f"{name}/{file_name}" if file_name else f"a selected subframe in {name}"
         check = f"library_list_subframes(collection_name={name!r})"
     else:
         target = name

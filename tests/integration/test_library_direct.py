@@ -2,11 +2,18 @@
 
 import asyncio
 from threading import Event
+from contextlib import asynccontextmanager
+from unittest.mock import patch
+
+import httpx
 
 import pytest
 from fastmcp import Client
 
-from astrophoto.core.errors import StorageError, WriteUnconfirmed
+from astrophoto import change_log
+from astrophoto.assets.catalog import service as catalog
+from astrophoto.assets.library import named
+from astrophoto.core.errors import StorageError, WriteUnconfirmed, commit_started
 from astrophoto.host.services import HostServices
 from astrophoto.mcp.server import create_server
 from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
@@ -49,6 +56,157 @@ async def sample(client, tmp_path):
     await import_items(client, sources=[str(dark)], catalog={
         "kind": "calibration_master", "name": "Dark", "master_type": "dark", "camera_id": camera_id})
     return lights, camera_id
+
+
+@asynccontextmanager
+async def live_tools(root):
+    async with library_client(root) as (client, storage):
+        await sample(client, root)
+        services, _ = bound(client, storage)
+        requests, events = [], []
+
+        def deny(request):
+            requests.append(request.url.path)
+            raise AssertionError("unexpected HTTP")
+
+        url = f"http://127.0.0.1:{client.server.port}"
+        server = create_server(url, services=services, transport=httpx.MockTransport(deny), event_sink=events.append)
+        async with Client(server) as agent:
+            async def call(tool, expected=None, **args):
+                result = await agent.call_tool("call_tool", {"name": "library_" + tool, "arguments": args},
+                                               raise_on_error=False)
+                if expected is None:
+                    assert not result.is_error, result.content
+                    return result.data
+                assert result.is_error and expected in result.content[0].text, result.content
+                return result.content[0].text
+
+            yield call, events, services, client
+        assert requests == []
+
+
+def test_all_direct_calls_and_partial_batch(tmp_path):
+    async def exercise():
+        async with live_tools(tmp_path) as (call, events, _, client):
+            first = await call("list", limit=1)
+            assert (await call("list", continue_with=first["continue_with"]))["returned"] == 1
+            assert (await call("inspect_folder", folder_path=str(tmp_path / "lights")))["total"] == 1
+            assert (await call("list_subframes", collection_name="Lights"))["total"] == 1
+            assert (await call("find_calibration", collection_name="Lights"))["total"] == 1
+            assert (await call("find_import_calibration", frame_type="light",
+                               equipment={"camera": "Capture test camera"}))["total"] == 1
+            await request(client, "POST", "/library/named/update", 422, {"name": "Lights", "patch": {"gain": True}})
+            for invalid in (True, "1"):
+                await call("update", "gain", name="Lights", capture={"gain": invalid})
+            assert (await call("get", name="Lights"))["capture"]["gain"] is None
+            assert (await call("update", name="Lights", capture={"gain": 2}))["capture"]["gain"] == 2
+
+            async def submit(tool, **args):
+                preview = await call(tool, **args)
+                result = await call(tool, **args, confirmation=preview["confirmation"], confirmed=True)
+                assert result["status"] == "submitted"
+                return result
+
+            await submit("bind_calibration", collection_name="Lights", master_names=["Dark"])
+            await submit("unbind_calibration", collection_name="Lights", master_name="Dark")
+            for names, outcome in [(["Lights", "Missing"], "partial"), (["Missing"], "failed")]:
+                receipt = await submit("batch_calibration", collection_names=names, master_name="Dark", action="bind")
+                assert receipt["items"][-1]["error"] == "LIBRARY_RECORD_NOT_FOUND"
+                logged = [e for e in events if e["attrs"].get("tool_name") == "library_batch_calibration"]
+                assert logged[-1]["outcome"] == outcome
+                assert logged[-1]["reason_code"] == "receipt_items_failed"
+            assert (await call("get", name="Lights"))["calibration_masters"][0]["name"] == "Dark"
+            for selector, tool, args in [
+                ({"name": "Lights", "file_name": "light.fit"}, "remove_subframe",
+                 {"collection_name": "Lights", "file_name": "light.fit"}),
+                ({"name": "Dark"}, "remove", {"name": "Dark"}),
+            ]:
+                p = await call("deletion_impact", **selector)
+                assert (await call(tool, **args, confirmation=p["confirmation"], confirmed=True))["removed"]
+
+    asyncio.run(exercise())
+
+
+def test_write_receipt_faults_and_empty_cursor(tmp_path):
+    async def exercise():
+        async with live_tools(tmp_path) as (call, events, _, client):
+            with patch.object(catalog, "list_resources", return_value={"items": [], "total": 7, "next": ""}):
+                await call("list", "INVALID_RESPONSE")
+            original = named.update
+
+            def broken(*args):
+                result = original(*args)
+                result["resource"]["revision"] = 0
+                return result
+
+            with patch.object(named, "update", side_effect=broken) as update:
+                message = await call("update", "UPDATE_UNCONFIRMED", name="Lights", new_name="NewLights")
+                assert "NewLights" in message and "name='Lights'" in message
+                assert update.call_count == 1
+            assert (await call("get", name="NewLights"))["name"] == "NewLights"
+
+            for tool, owner, method, args in [
+                ("bind_calibration", catalog, "named_binding", dict(collection_name="NewLights", master_names=["Dark"])),
+                ("batch_calibration", catalog, "batch_bindings",
+                 dict(collection_names=["NewLights"], master_name="Dark", action="unbind")),
+            ]:
+                preview = await call(tool, **args)
+                real = getattr(owner, method)
+
+                def mismatch(*values, **kwargs):
+                    result = real(*values, **kwargs)
+                    if method == "named_binding":
+                        result["items"] = []
+                    else:
+                        result["items"][0]["collection_id"] = "00000000-0000-4000-8000-000000000000"
+                    return result
+
+                with patch.object(owner, method, side_effect=mismatch) as write:
+                    text = await call(tool, "CALIBRATION_UNCONFIRMED", **args,
+                                      confirmation=preview["confirmation"], confirmed=True)
+                    assert "library_get" in text and write.call_count == 1
+                linked = (await call("get", name="NewLights"))["calibration_masters"]
+                assert bool(linked) == (tool == "bind_calibration")
+
+            remove = named.delete
+
+            def bad_id(*args):
+                return {**remove(*args), "id": "00000000-0000-4000-8000-000000000000"}
+
+            p = await call("deletion_impact", name="NewLights", file_name="light.fit")
+            with patch.object(named, "delete", side_effect=bad_id):
+                await call("remove_subframe", "DELETION_UNCONFIRMED", collection_name="NewLights",
+                           file_name="light.fit", confirmation=p["confirmation"], confirmed=True)
+            assert (await call("list_subframes", collection_name="NewLights"))["total"] == 0
+            assert sum(e["outcome"] == "unconfirmed" for e in events) >= 4
+
+    asyncio.run(exercise())
+
+
+def test_replacement_library_and_post_commit_recovery(tmp_path):
+    async def exercise():
+        async with live_tools(tmp_path / "a") as (call, _, services, client), live_tools(tmp_path / "b") as other:
+            page = await call("list", limit=1)
+            preview = await call("deletion_impact", name="Lights")
+            with patch.object(services, "_runtime", other[2]._runtime):
+                await call("list", "CONTINUATION_EXPIRED", continue_with=page["continue_with"])
+                await call("remove", "CONFIRMATION_EXPIRED", name="Lights",
+                           confirmation=preview["confirmation"], confirmed=True)
+                assert (await call("get", name="Lights"))["name"] == "Lights"
+            publish = change_log.publish
+
+            def fail_after(session):
+                if commit_started.get():
+                    raise StorageError("RECOVERY_REQUIRED", details={"path": "private-secret"})
+                publish(session)
+
+            with patch.object(change_log, "publish", side_effect=fail_after):
+                message = await call("remove", "RECOVERY_REQUIRED", name="Lights",
+                                     confirmation=preview["confirmation"], confirmed=True)
+                assert "catalog_state=unconfirmed" in message and "private-secret" not in message
+                assert preview["asset_ids"][0] in message
+
+    asyncio.run(exercise())
 
 
 def test_reads_match_the_http_projection(tmp_path):
@@ -101,10 +259,17 @@ def test_writes_match_the_http_receipts(tmp_path):
             await sample(client, tmp_path)
             services, _ = bound(client, storage)
             instance = storage.workspaces.instance_id
-            direct = await services.library.update_asset(instance, {"name": "Dark", "patch": {"notes": "direct"}})
-            over_http = plain(await request(client, "POST", "/library/named/update", 200,
-                                             {"name": "Dark", "patch": {"notes": "direct"}}))
-            assert plain(direct) == over_http
+            body = {"name": "Dark", "patch": {"notes": "direct"}}
+            before = (await services.library.resolve(instance, {"name": "Dark"}))["resource"]
+            direct = await services.library.update_asset(instance, body)
+            assert direct["resource"]["notes"] == "direct"
+            assert direct["resource"]["revision"] == before["revision"] + 1
+            restored = await request(client, "POST", "/library/named/update", 200,
+                                     {"name": "Dark", "patch": {"notes": before["notes"]}})
+            assert restored["resource"]["notes"] == before["notes"]
+            over_http = await request(client, "POST", "/library/named/update", 200, body)
+            assert over_http["resource"]["revision"] == restored["resource"]["revision"] + 1
+            assert plain(direct) == plain(over_http)
             assert direct["updated_fields"] == ["notes"] and direct["cleared_fields"] == []
             direct = await services.library.bind_calibration_by_name(instance, {
                 "collection_name": "Lights", "master_names": ["Dark"], "preview": True})

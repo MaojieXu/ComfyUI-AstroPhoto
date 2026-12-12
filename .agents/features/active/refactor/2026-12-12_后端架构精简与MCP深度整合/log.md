@@ -126,6 +126,9 @@
 
 ## 影响文件
 
+- 2026-12-12｜修改｜`src/astrophoto/mcp/operations/library/assets.py`、`src/astrophoto/mcp/operations/library/calibration.py`、`src/astrophoto/mcp/operations/library/deletion.py`、`src/astrophoto/mcp/protocol/pagination.py`、`src/astrophoto/mcp/runtime/runlog.py`、`src/astrophoto/mcp/tools/schemas/library.py`、`docs/api/mcp/contracts.md`｜Step 04 输入、回执和日志修复。
+- 2026-12-12｜修改｜`tests/integration/test_library_direct.py`、`tests/mcp/domains/library/test_contracts.py`、`tests/mcp/protocol/connection/test_http_sessions.py`、本 Feature 的 `issues.md`、`log.md`、`evidence/implementation/step-04.md`｜回归测试与验收记录。
+
 - 2026-12-12｜新增｜`src/astrophoto/core/equipment_fields.py`｜设备创建和 MCP 共用的严格技术字段。
 - 2026-12-12｜修改｜`src/astrophoto/api/contract.py`、`src/astrophoto/core/errors.py`、`src/astrophoto/database/manager.py`、`src/astrophoto/equipment/devices/schemas.py`、`src/astrophoto/equipment/schemas.py`、`src/astrophoto/equipment/trains/schemas.py`、`src/astrophoto/host/services/__init__.py`、`src/astrophoto/host/services/equipment.py`、`src/astrophoto/mcp/api/equipment/views.py`、`src/astrophoto/mcp/api/errors.py`、`src/astrophoto/mcp/operations/equipment/deletion.py`、`src/astrophoto/mcp/operations/equipment/groups.py`、`src/astrophoto/mcp/operations/equipment/records.py`、`src/astrophoto/mcp/runtime/runlog.py`、`src/astrophoto/mcp/tools/schemas/equipment.py`｜删除身份、回执、诊断和共享契约。
 - 2026-12-12｜修改｜`tests/integration/test_direct_services.py`、`tests/integration/test_equipment_direct.py`、`tests/mcp/domains/equipment/test_equipment.py`、`tests/packaging/test_mcp_service_boundary.py`｜回归测试和架构门禁。
@@ -192,6 +195,8 @@
 - 2026-12-12｜修改｜`AGENTS.md`、`.agents/skills/mcp-develop/SKILL.md`、`.agents/skills/feature-lifespan/SKILL.md`、`docs/modules/mcp.md`｜写入本 Feature 的 R8 适用范围、Feature 级逐 Step 闭环例外与新门禁位置。
 
 ## 关键变化
+
+- 2026-12-12｜Step 04 补充复核。严格校验拍摄数值和游标，写后核对目标身份，区分未确认和部分失败。见[补充复核](evidence/implementation/step-04.md#补充复核)。
 
 - 2026-12-12：Step 04 实施。13 个 `library_*` 工具改经 `HostServices.library` 调用 `catalog.service.list_resources`（素材列表与已绑定校准候选）、`library.resolution.resolve`、`library.named`（更新、子帧、删除影响、删除）、`catalog.service.inspect_folder`、`import_calibration_candidates`、`named_binding` 与 `batch_bindings`；`library_list` 固定走 catalog 资源投影而非文件记录列表，两个校准候选查询分测。新增 `host/services/library.py`（11 个方法，统一 `_invoke` 租约、实例与 `response_model` 归一）与 `tests/integration/test_library_direct.py`；`deletion_binding` 与 `target_binding(client.api)` 的 HTTP 探测删除，改用 `protocol.binding.target_binding(services)`；`catalog_error` 抽出 `catalog_failure`，直连复用同一字段白名单；删除 `LibraryClient` 的 `call`/`named_request`/`page`/`resolve`/`update` 与 `LibraryAPI` 的 `catalog_request`/`status_payload`/`page_error`/`prefix`，保留导入所需方法。`MIGRATED_THROUGH` 改为 `"04"`（累计 23 / 59）。三路独立审查（`e7c6a988` OK with notes、`8bce0f99` BLOCK、`049b6986` BLOCK）：P1 为提交后的 `StorageError` 被折成 `WriteUnconfirmed` 而丢失原码与 `catalog_state`/`deleted_files`/`removed_asset_ids`/`remaining_asset_ids`/`cleanup_pending`，已改为保留 code/details 并按领域回执渲染，同时补三条直连提交点用例；另修校准预览误报未确认、删除文案去路径、query 校验位置标签、预览与关库竞争、分页等价、实例转发断言、`validate_page` 覆盖与三条 `INSTANCE_UNAVAILABLE` 文案承接。全量 1620 passed / 59 skipped（收集 1661 → 1679），HTTP 68/68，Ruff 与前端检查通过。真实宿主 8188 重启后经 8765 完成 36 次 MCP 调用（0 错误），覆盖导入、列表、详情、更新、子帧、文件夹、两个候选查询、绑定/解绑/批量预览与提交、子帧与素材删除，测试数据已清理。
 - 2026-12-12｜修改 `tests/backend/test_change_log.py`、`tests/backend/test_operation_scheduler.py`，补齐混合事务与重试上下文测试。Step 03 独立复核和实机补验通过，见[补充复核](evidence/implementation/step-03.md#补充复核)。
