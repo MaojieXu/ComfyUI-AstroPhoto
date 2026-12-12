@@ -15,8 +15,8 @@ async def exercise() -> None:
     from server import PromptServer
 
     root = Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(root.parent))
-    components = importlib.import_module(f"{root.name}.astrophoto.workflow.node_definition")
+    sys.path.insert(0, str(root / "src"))
+    components = importlib.import_module("astrophoto.workflow.node_definition")
 
     def average_images(a, b, c):
         return (a + b + c) / 3

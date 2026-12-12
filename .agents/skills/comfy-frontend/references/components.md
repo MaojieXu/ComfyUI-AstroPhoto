@@ -2,7 +2,7 @@
 
 按需求查宿主组件包目录、宿主源码和项目实例。选型规则（何时用哪个、能否自建）见[前端组件选型](../../../../docs/modules/frontend-components.md)；本页只负责定位。
 
-已安装包为 `@comfyorg/design-system` 1.2.0，组件目录在 `frontend/node_modules/@comfyorg/design-system/dist/`。是否可导入以该包的 `package.json` 的 `exports` 和 `dist/*.vue.d.ts` 为准；参考仓库默认分支可能比宿主新，只用于理解行为。
+已安装包为 `@comfyorg/design-system` 1.2.0，组件目录在 `src/frontend/node_modules/@comfyorg/design-system/dist/`。是否可导入以该包的 `package.json` 的 `exports` 和 `dist/*.vue.d.ts` 为准；参考仓库默认分支可能比宿主新，只用于理解行为。
 
 官方组件总入口：[ComfyUI Frontend 官方仓库](https://github.com/Comfy-Org/ComfyUI_frontend) 的 `packages/design-system`，以及 `reference/ComfyUI_frontend/src/components/ui/`。
 
@@ -42,7 +42,7 @@
 ## 核对命令
 
 ```powershell
-Get-ChildItem frontend/node_modules/@comfyorg/design-system/dist/<目录>
+Get-ChildItem src/frontend/node_modules/@comfyorg/design-system/dist/<目录>
 rg -n "@comfyorg/design-system/(button|dialog|tooltip)" frontend/src src/astrophoto_software/siril/frontend
 git -C reference/ComfyUI_frontend show v1.59.6:src/components/ui/menu/menuStyles.ts
 ```

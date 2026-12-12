@@ -75,7 +75,7 @@
 已安装包为准，参考源码只用于理解行为；参考仓库默认分支可能比宿主更新。
 
 ```powershell
-Get-ChildItem frontend/node_modules/@comfyorg/design-system/dist/<目录>
-Select-String -Path frontend/node_modules/@comfyorg/design-system/package.json -Pattern 'exports'
+Get-ChildItem src/frontend/node_modules/@comfyorg/design-system/dist/<目录>
+Select-String -Path src/frontend/node_modules/@comfyorg/design-system/package.json -Pattern 'exports'
 git -C reference/ComfyUI_frontend show v1.59.6:packages/design-system/src/button.variants.ts
 ```

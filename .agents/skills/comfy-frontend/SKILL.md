@@ -78,7 +78,7 @@ pnpm -C src/frontend exec vitest run tests/components/SourceSync.test.ts
 pnpm -C src/frontend check:design
 ```
 
-`check:design` 扫描项目作用域 CSS（含 `.vue` 内 scoped 样式）的档位外字号、圆角、间距、`rem`/`em` 尺寸、硬编码色值、`ap-native-*` 豁免类与全局元素选择器。不进构建，改样式后手动跑一次；基线在 `frontend/scripts/design-tokens-baseline.json`，低于基线时下调数字，新增超标即失败。
+`check:design` 扫描项目作用域 CSS（含 `.vue` 内 scoped 样式）的档位外字号、圆角、间距、`rem`/`em` 尺寸、硬编码色值、`ap-native-*` 豁免类与全局元素选择器。不进构建，改样式后手动跑一次；基线在 `src/frontend/scripts/design-tokens-baseline.json`，低于基线时下调数字，新增超标即失败。
 
 按改动选择必要检查，路径替换为相关文件。Python 节点或后端改动按仓库规则安全重启目标宿主。
 

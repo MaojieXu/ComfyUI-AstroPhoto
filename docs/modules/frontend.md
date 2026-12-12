@@ -77,4 +77,4 @@
 | 业务界面 | `src/frontend/src/features/`、`src/astrophoto_software/siril/frontend/` |
 | 宿主适配 | `src/frontend/src/host/`、`src/frontend/frontend-entry.ts` |
 | 主题与共用组件 | `src/frontend/src/styles/theme.css`、`src/frontend/src/shared/`、`src/frontend/src/vendor/comfyui/` |
-| 测试 | `frontend/tests/components/`、`frontend/tests/host/`、`pnpm -C src/frontend typecheck`、`lint`、`test`、`check:build`、`check:proxy` |
+| 测试 | `src/frontend/tests/components/`、`src/frontend/tests/host/`、`pnpm -C src/frontend typecheck`、`lint`、`test`、`check:build`、`check:proxy` |

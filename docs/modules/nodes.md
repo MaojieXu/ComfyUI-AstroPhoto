@@ -177,4 +177,4 @@
 | 范围 | 入口 |
 | --- | --- |
 | 注册表 | `src/astrophoto/nodes/registry.py`、`src/astrophoto_software/siril/registry.py`、`src/astrophoto_software/siril/command_presentation.py` |
-| 测试 | `tests/nodes/test_registration.py`、`tests/nodes/`、`frontend/tests/components/ScientificNodes.test.ts` |
+| 测试 | `tests/nodes/test_registration.py`、`tests/nodes/`、`src/frontend/tests/components/ScientificNodes.test.ts` |

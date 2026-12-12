@@ -87,7 +87,7 @@ def main():
         pnpm = shutil.which("pnpm")
         if pnpm is None:
             parser.error("pnpm is required to check this node's frontend")
-        run(pnpm, "-C", "frontend", "exec", "vitest", "run", *frontend)
+        run(pnpm, "-C", "src/frontend", "exec", "vitest", "run", *frontend)
 
 
 if __name__ == "__main__":

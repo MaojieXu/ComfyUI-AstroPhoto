@@ -91,8 +91,8 @@ pnpm -C src/frontend check:proxy
 | --- | --- | --- | --- |
 | 单元 | `tests/nodes/`、`tests/backend/`、`tests/mcp/` | 节点 Schema、领域规则、失败和资源责任；MCP 使用内存 Client 和 HTTPX 替身 | 实际宿主、网络及外部软件行为 |
 | HTTP 集成 | `tests/integration/` 非 host | aiohttp 路由、真实请求解析、状态与数据库/文件副作用 | ComfyUI 实际加载或真实跨进程部署 |
-| 浏览器组件 | `frontend/tests/` | Vue 交互、请求失败、组件状态及部分真实构建加载 | 不同宿主版本或真实处理结果 |
-| 真实宿主 / 外部软件 | `tests/integration/` 的 host 标记、`frontend/tests/host/` | 指定版本和环境中的注册、工作流、UI 或 CLI 行为 | 其他版本、平台和未执行场景 |
+| 浏览器组件 | `src/frontend/tests/` | Vue 交互、请求失败、组件状态及部分真实构建加载 | 不同宿主版本或真实处理结果 |
+| 真实宿主 / 外部软件 | `tests/integration/` 的 host 标记、`src/frontend/tests/host/` | 指定版本和环境中的注册、工作流、UI 或 CLI 行为 | 其他版本、平台和未执行场景 |
 | 打包和契约 | `tests/packaging/`、`scripts/api_inventory.py` | 发行构件内容与版本、MCP 与 Extension 的导入边界、文档入口与归档日志、HTTP 注册与 MCP 声明 Schema 的快照 | 全字段业务语义或实际目标环境运行 |
 
 ```sh
@@ -102,7 +102,7 @@ uv run pytest tests/packaging
 uv run pytest tests/mcp
 ```
 
-节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 `NodeOutput`，使用覆盖宿主 API 的窄 test double（`tests/conftest.py`）。Core 测试验证路径/配置和导入无写入副作用。MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP，与其他测试共用根 pytest 配置和同一个开发环境。根 pytest 默认收集 nodes/backend/integration/packaging，真实 host 测试默认 skip，不扫描 `reference/` 或 MCP 的测试。
+节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 `NodeOutput`，使用覆盖宿主 API 的窄 test double（`tests/conftest.py`）。Core 测试验证路径/配置和导入无写入副作用。MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP，与其他测试共用根 pytest 配置和同一个开发环境。根 pytest 默认收集 nodes/backend/integration/packaging/mcp，真实 host 测试默认 skip，不扫描 `reference/`。
 
 契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
 
@@ -179,7 +179,7 @@ pnpm -C src/frontend test:host
 pnpm -C src/frontend test:host --nodes-2
 ```
 
-`test:host` 使用真实浏览器检查侧栏、画布和工作流，脚本位于 `frontend/tests/host/`。
+`test:host` 使用真实浏览器检查侧栏、画布和工作流，脚本位于 `src/frontend/tests/host/`。
 
 ## 新增或修改功能
 

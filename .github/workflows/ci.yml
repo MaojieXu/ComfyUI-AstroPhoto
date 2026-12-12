@@ -25,14 +25,14 @@ jobs:
           version: '0.13.8'
           python-version: '3.12'
       - run: uv sync --frozen
-      - run: pnpm --dir frontend install --frozen-lockfile
-      - run: pnpm -C frontend typecheck
-      - run: pnpm -C frontend lint
-      - run: pnpm --dir frontend exec playwright install --with-deps chromium
+      - run: pnpm --dir src/frontend install --frozen-lockfile
+      - run: pnpm -C src/frontend typecheck
+      - run: pnpm -C src/frontend lint
+      - run: pnpm --dir src/frontend exec playwright install --with-deps chromium
       - name: Frontend (Vitest Chromium)
-        run: pnpm -C frontend test
-      - run: pnpm -C frontend check:build
-      - run: pnpm -C frontend check:proxy
+        run: pnpm -C src/frontend test
+      - run: pnpm -C src/frontend check:build
+      - run: pnpm -C src/frontend check:proxy
       - run: uv run ruff check src tests scripts __init__.py
       - name: Extension unit tests (host API doubles)
         run: uv run pytest tests/nodes tests/backend

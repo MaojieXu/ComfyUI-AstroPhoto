@@ -7,7 +7,7 @@ from astrophoto.core.error_catalog import ERRORS, spec_for
 def _literal_codes():
     root = Path(__file__).resolve().parents[2]
     found = set()
-    for name in ("astrophoto", "extension", "nodes"):
+    for name in ("src/astrophoto", "src/astrophoto_software"):
         for path in (root / name).rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
