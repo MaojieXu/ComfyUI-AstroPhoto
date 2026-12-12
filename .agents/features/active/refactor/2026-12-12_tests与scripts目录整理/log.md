@@ -4,9 +4,9 @@
 
 - 状态：**已建立，需求待确认，未实施**。尚未改动任何文件。
 - 目标与范围：整理仓库根 `tests/` 与 `scripts/` 两个目录的组织方式——落点规则、分层边界、共享设施归属、退役项处置。不改变任何测试的覆盖内容，不改变脚本的实际行为。
-- 当前进度：现状盘点完成（见「方案与决策」的现状基线），整理方案未开始。
-- 剩余工作：确认 Q1–Q7 后，先定落点规则，再按规则移动/合并/删除，最后同步文档入口与门禁。
-- 待决定事项：见「方案与决策」的 Q1–Q7。
+- 当前进度：完成 9 路只读探查（当前 `tests/`、`scripts/`、前端、引用面、测试文档 + 4 个参考项目），方案设计已交付于 [plan-01](plan-01-tests-scripts-organization.md)。整理未开始。
+- 剩余工作：确认 plan-01 的 D1–D7 后，按迁移清单分步实施（先解耦 fixture，再移 software tests，再移脚本，最后收口文档与门禁）。
+- 待决定事项：见 plan-01 第 7 节 D1–D7（software tests 是否在 `src/` 内、根 tests 命名、`test_siril_api.py` 归属、`test_siril.py` 拆分方式、共享 fixture 实现、零调用方脚本处置、包内测试文档）。
 
 ## 当前需求
 
@@ -119,3 +119,7 @@
 
 - 2026-12-12：用户要求新建 Feature，负责 `tests/` 与 `scripts/` 两个目录的相关整理。按创建前检索流程核对 `.agents/features/paused/`（仅「节点接口与扩展注册层重设计」，与本需求无重叠）与已完成的迁移 Feature、调研 Feature，确认本次承接其 Q6「tests 镜像结构另开 Feature」与 `AGENTS.md`「暂缓的测试组织」条目。
 - 2026-12-12：现状盘点完成并写入基线，发现三类问题：分层判据不统一（`tests/mcp` 按对象结构分、其余按测试种类分）、`tests/backend` 99 个文件扁平且与源码无对应关系、`scripts/` 三个零引用脚本与一个调查证据目录混在可执行位置。整理方向与处置事项列为 Q1–Q7，未实施任何改动。
+- 2026-12-12：9 路只读探查完成。参考项目实际为 5 个克隆，其中 comfy-cli、comfy-mcp、ComfyUI_frontend、deepseek-harness/pi 与本题相关；前三个是 ComfyUI 生态官方项目，后两个提供「每组件自带 tests/」的两种聚合方式（根配置 glob vs 根 projects 清单）。
+- 2026-12-12：方案已交付 [plan-01](plan-01-tests-scripts-organization.md)，包含当前问题（8 条带证据）、4 项目对比、目标结构、职责边界、迁移清单、运行验证、D1–D7 待决定方向。关键结论：`tests/backend/test_siril.py`（1 966 行）是唯一需要人工判定拆分边界的文件；`tests/nodes/siril_schema.json` 被前端 `.mjs` 直接读取，移动时会静默 ENOENT；`scripts/import_library_test_assets.py` 与 `seed_equipment_fixture.py` 必须成对移动；`scripts/` 已被 5 处 pytest 直接 import，移动即崩。
+- 2026-12-12：修正前期基线两处偏差。`tests/host/` 实际只有 1 个 `.py`（此前记为 15 个 `.mjs`/`.ts`，那是 `src/frontend/tests/host/`）；`seed_equipment_fixture.py` **有**调用方（被 `import_library_test_assets.py:22` 裸导入），`render_api_reference.py` 被 `tests/packaging/test_api_inventory.py:116,141` 导入，两者不属于零引用项。
+- 2026-12-12：未实施任何移动。探查未运行参考项目的测试或 CI；`--confcutdir=tests` 对 `src/**/tests/conftest.py` 的发现行为、`test_siril.py` 的逐用例归属均待实施阶段核实。
