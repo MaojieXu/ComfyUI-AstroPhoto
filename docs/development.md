@@ -103,12 +103,15 @@ uv run pytest src/astrophoto_software/siril/tests
 
 **落点规则。** 新增测试按下列顺序判定一次，不需要再读其他文件：
 
-1. 只描述单个 software 的行为 → `src/astrophoto_software/<name>/tests/`；Siril 的运行方式、环境变量与快照维护见 [Siril 测试说明](../src/astrophoto_software/siril/tests/README.md)。
-2. 业务核心调用 software 的接缝，或删除该 software 后断言仍成立 → 根 `tests/`，例：`tests/backend/test_fits_png.py`、`tests/backend/test_storage_init.py`、`tests/integration/test_canvas_api.py`、`tests/integration/test_preview_result_routes.py`。
-3. 跨组件真实 HTTP → `tests/integration/`；发行边界、文档导航与 API 清单 → `tests/packaging/`。
-4. 前端组件与宿主适配 → `src/frontend/tests/`；真实宿主脚本 → `src/frontend/tests/host/`，命令与前置见 [前端测试说明](../src/frontend/tests/README.md)。
+1. 先按运行工具区分。Vitest 的 `*.test.ts` 一律放 `src/frontend/tests/`，包括 Siril 控件与预览客户端。真实浏览器脚本放 `src/frontend/tests/host/*.mjs`。后续规则只适用于 Python。
+2. 独立的 ComfyUI 执行器冒烟脚本放 `tests/host/`。发行、文档、架构边界与 API 清单检查放 `tests/packaging/`。
+3. 单个软件自身的 Python 行为放 `src/astrophoto_software/<name>/tests/`。例如 Siril 会话超时放 `units/`，节点声明放 `nodes/`，软件专属 HTTP 路由放 `integration/`。见 [Siril 测试说明](../src/astrophoto_software/siril/tests/README.md)。
+4. 跨组件集成、业务 HTTP 和 pytest 的真实宿主场景放 `tests/integration/`，例如设备删除影响查询。MCP 经真实业务 HTTP 的联调也归这里。
+5. MCP 工具、协议和运行时自身的测试放 `tests/mcp/`，例如用替身验证分页续查。项目节点声明与注册放 `tests/nodes/`。其余项目级后端单元测试放 `tests/backend/`，包括核心与软件间的适配，如 `test_fits_png.py`。
 
-**门控开关。** `host` marker 默认跳过，设置 `COMFYUI_TEST_URL` 后运行。环境变量：`COMFYUI_TEST_URL`、`ASTROPHOTO_SIRIL_TEST_CLI`、`ASTROPHOTO_SIRIL_TEST_FITS`、`ASTROPHOTO_SIRIL_EVIDENCE`、`ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_TEST_BACKUP_VOLUME`、`ASTROPHOTO_BASELINE_WORKFLOW`、`ASTROPHOTO_MIGRATION_EVIDENCE`；前端宿主脚本另有 `ASTROPHOTO_TEST_*`，逐项见前端测试说明。未设置时相应用例 skip，原因写在 `-rs` 输出中；skip 不等于通过。
+**环境条件。** pytest 使用 `-rs` 查看跳过原因。真实宿主用例检查 `COMFYUI_TEST_URL`，跨盘与备份用例分别检查 `ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_TEST_BACKUP_VOLUME`。部分 Siril 测试直接探测 Windows 安装路径，未设置 `ASTROPHOTO_SIRIL_TEST_CLI` 也可能运行，见 [CLI 条件](../src/astrophoto_software/siril/tests/README.md#环境变量)。
+
+Node 宿主脚本缺少必填参数会报错退出。运行前按[前端测试说明](../src/frontend/tests/README.md#真实宿主脚本)核对必填值、可选模式、写入范围和清理条件。
 
 **共享 fixture 与夹具。** 两棵 Python 测试树共用 `tests/support/host_doubles.py` 的 `extension` 与 `source_path`，两个 `conftest.py` 各写一行导入；MCP 日志隔离由 `tests/mcp/conftest.py` 管理；前端环境在 `src/frontend/tests/setup.ts` 与 `src/frontend/tests/host/fixtures.ts`；Siril Schema 快照在 `src/astrophoto_software/siril/tests/fixtures/siril_schema.json`；合成素材与设备夹具的生成、校验和导入脚本在 `tests/assets/`。夹具就近放置，不建集中 data 根。
 
@@ -136,6 +139,7 @@ uv run pytest src/astrophoto_software/siril/tests
 | 文件登记、宿主导入和设备快照 | `tests/integration/test_photography_library.py` | 来源与受管副本、任务回读、当前关联和绑定快照 |
 | 浏览器直传 | `tests/integration/test_direct_import.py` | 上传真实字节，取消、重试、重启恢复及已提交但回执失败时的数据库与磁盘状态 |
 | 分类与分页 | `tests/integration/test_catalog_pagination.py` | 列表顺序、变更后的游标、主帧候选及下一页 |
+| 导入前校准候选 | `tests/integration/test_calibration_ownership.py` | POST 查询按相机筛选、分页、保留已选主帧，拒绝同时按 ID 和名称选择 |
 | 项目树、逻辑引用和校准绑定 | `tests/integration/test_photography_library.py::test_typed_catalog_import_calibration_and_project_tree` | 类型化导入、校准和项目查询共用实际素材登记 |
 | 受管文件协调 | `tests/backend/test_managed_rename.py` | 临时工作区改名、登记核对与中断点恢复 |
 | 公共分派与依赖边界 | `tests/integration/test_http_dispatch.py`、`tests/packaging/test_library_architecture.py` | 分派行为；已注册处理器、业务模块与持久写入的依赖 |
@@ -201,7 +205,21 @@ pnpm -C src/frontend test:host --nodes-2
 
 `test:host` 使用真实浏览器检查侧栏、画布和工作流，脚本位于 `src/frontend/tests/host/`。前端的其余宿主脚本（`siril-host.mjs`、`siril-presentation.mjs`、`assets-host.mjs`、`equipment-host.mjs`、`storage-host.mjs`、`canvas-bridge.mjs`、`review-fixes.mjs`）用 `node src/frontend/tests/host/<文件>.mjs` 直接运行。
 
-节点声明还要在已安装 ComfyUI 的宿主环境中交给真实 prompt executor 执行一次：以宿主 Python 从仓库根运行 `python tests/host/node_components_smoke.py`。它不在 `testpaths` 内，成功时输出一行说明；证明的是声明可被宿主执行并发布 64x64 预览，不替代浏览器或真实 Siril 验证。
+节点声明另用真实 ComfyUI 执行器验证。按上文的 `custom_nodes/ComfyUI_AstroPhoto` 布局，从扩展仓库根运行以下 PowerShell 命令。若宿主另行安装，将 `$comfyRoot` 指向包含 `main.py` 和 `comfy/` 的源码根，使用配套的宿主 Python。
+
+```powershell
+$comfyRoot = (Resolve-Path '..\..').Path
+$previousPath = $env:PYTHONPATH
+try {
+    $env:PYTHONPATH = $comfyRoot
+    & (Join-Path $comfyRoot '.venv\Scripts\python.exe') tests/host/node_components_smoke.py --cpu
+    if ($LASTEXITCODE -ne 0) { throw "Node smoke test exited with $LASTEXITCODE" }
+} finally {
+    $env:PYTHONPATH = $previousPath
+}
+```
+
+脚本独立于 pytest，在临时目录检查平均节点输出的 64×64 RGB 预览及像素值。浏览器交互与真实 Siril 处理需分别验证。
 
 ## 新增或修改功能
 

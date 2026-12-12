@@ -14,10 +14,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(scope="session", autouse=True)
 def source_path():
-    """Expose the source root to child processes started by the suite."""
+    """Keep one leading source root even when both test trees register this fixture."""
     src = str(ROOT / "src")
     previous = os.environ.get("PYTHONPATH")
-    os.environ["PYTHONPATH"] = src if not previous else os.pathsep.join([src, previous])
+    paths = previous.split(os.pathsep) if previous else []
+    os.environ["PYTHONPATH"] = os.pathsep.join([src, *(path for path in paths if path != src)])
     try:
         yield
     finally:

@@ -2,18 +2,19 @@
 
 ## 当前状态
 
-- 状态：**S1–S5 全部完成，全量验证通过，独立审查完成并已修正其发现，等待用户验收**。D1–D7 保持有效。
+- 状态：**S1–S5 已提交，第二轮修正已复测并完成独立复核，保留 active 等待验收**。D1–D7 保持有效。
 - 目标与范围：整理测试、文档与脚本归属，保留现有覆盖和保留脚本的行为。D6 明确退役的入口除外。
-- 当前进度：S1–S5 全部完成并提交。干净检出 `b75d2141` 实测全量 1583 passed / 59 skipped、Ruff 通过、`tests/packaging` 36 项通过；当前工作树另有 1 项失败来自并行工作的未跟踪 Feature 记录，与该迁移无关。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
-- [审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。流程缺口已在两份计划中修订。实施前按总览建立同环境基线。
+- 当前进度：`9ec3ec40` 收集 1640 项，`ff95a297` 收集 1642 项，原有用例均能对应。第二轮修正新增 1 项校准候选 HTTP 测试，合计 1643 项，1584 通过、59 跳过，HTTP 覆盖 68/68。
+- [方案审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。实施后的第二轮审查对照 `9ec3ec40..ff95a297`。
 - 当前无新增方向性决策。测试范围、产品架构或 D1–D7 如需变更，先交用户决定。
-- 并行工作提示：工作树存在另一个未跟踪的 Feature 目录 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/`，非本次范围，未读取、未暂存。
+- 并行工作提示：其他 Feature 的未跟踪文档和暂缓记录移位不属于本次变更。
 
 ## 当前需求
 
 - R1（2026-12-12 用户提出）：整理 `tests/` 的组织，使新增测试有唯一明确落点、共享设施不重复、层次边界可见。
 - R2（2026-12-12 用户提出）：整理 `scripts/` 的组织，使每个脚本的职责、入口与调用方清晰，未被任何入口使用的脚本有明确处置。
 - R3：新增一个测试文件时，不必先读多份文档即可判断它属于哪一层；新增一个脚本时，能按同一规则判断它该放哪里、由谁调用。
+- R4（2026-12-12 用户确认）：修复第二轮审查的 2 项 P1、6 项 P2，补齐既有校准候选 HTTP 成功路径，不放宽覆盖要求。
 - 约束：整理不得降低现有覆盖，不得让人工验证入口（真实宿主脚本、发行检查）失效；`uv run pytest`、Ruff、CI 的现有命令要么保持不变，要么同步更新。
 
 ## 方案与决策
@@ -89,22 +90,27 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 前置：整理规则已写入 `docs/development.md` 的测试分层章节。
 - 操作与输入：给出一组新增测试的描述（例如"Siril 会话超时"、"设备删除影响"、"MCP 分页"），按规则判断落点。
 - 预期结果：同一描述只有一种落点结论；规则不需要引用第二个文件才能判定。
-- 当前验证状态：未执行，待 S4。
+- 当前验证状态：已核对。Siril 会话超时归软件 `units/`，Siril 前端控件归 Vitest，设备删除影响查询归 `tests/integration/`，MCP 分页替身归 `tests/mcp/`。
 
 ### 场景 2：脚本归属与调用方可见（关联 R2、R3）
 
 - 前置：`scripts/` 的每个脚本在文档中有入口，或有明确的删除记录。
 - 操作与输入：从 `docs/development.md` 出发，找任一脚本的可执行命令。
 - 预期结果：每个保留脚本都能从文档找到调用方式；零引用脚本不再存在，或被显式标注为内部工具并给出调用场景。
-- 当前验证状态：未执行。
+- 当前验证状态：已核对五个工程脚本及迁出的工具入口。宿主 Python 配合 ComfyUI 源码根和 `--cpu` 实测生成 64×64 RGB 预览。8 个浏览器脚本的参数、写入和清理按源码核对，未连接真实浏览器宿主执行。
 
 ### 场景 3：整理不降低覆盖（关联 R1、R2）
 
 - 前置：所有移动、合并、删除完成。
 - 操作与输入：`uv run pytest`、`uv run ruff check src tests scripts __init__.py`、`tests/packaging` 全组、CI 命令。
 - 预期结果：所有原用例及断言均有对应，运行结果和跳过原因无未解释变化。注册拆分和泄漏样本各增 1 项，按审计基线预期 1642 项。
-- 当前验证状态：`9ec3ec40` 实测 1640 项收集、1581 passed / 59 skipped、Ruff 通过；非 host 集成 331 项待 S2 复核。S1 前后一致。
-- 本轮文档验证：`tests/packaging/test_document_navigation.py` 4 项通过，`git diff --check` 通过。迁移验收尚未执行。
+- 当前验证状态：迁移基线 1581 通过、59 跳过。`ff95a297` 复测 1583 通过、59 跳过。逐项映射无缺失，注册拆分前后 67 条断言一致。R4 增加一项后，全量 1584 通过、59 跳过，含打包组 36 项通过。
+
+### 场景 4：复核审查修复和 HTTP 覆盖（关联 R4）
+
+- 前置与操作：用隔离库创建两台相机的主帧，以第一台相机的组合发起 `POST /catalog/calibration-candidates`，每页一条。再提交互斥的 ID 与名称选择器。运行 CI 非宿主集成组及 HTTP 观察器。
+- 预期与实测：查询返回 200，跨两页只返回同相机的两条候选，已选项仍在，冲突输入返回 422。331 通过、1 跳过、1 排除，68/68，退出码 0。报告位于 `.artifact/tests-layout/review/http.json`。
+- 配置复测：两棵测试树正反顺序各 8 项通过，检查每项的 `PYTHONPATH` 只有一个仓库 `src` 且结束恢复。系统 mypy 1.10.0 对 64 个 Siril 测试模块应用豁免，93 个生产模块未应用。
 
 ## 影响文件
 
@@ -140,6 +146,10 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12｜修改｜`AGENTS.md`｜S4：命令块收敛为常用门禁并指向开发指南。
 - 2026-12-12｜修改｜`tests/packaging/test_document_navigation.py`｜S4：把两份包内 README 纳入出链检查。
 - 2026-12-12｜修改｜本文件｜S5：记录端到端验证结果、偏差与未验证项。
+
+- 2026-12-12｜修改｜`docs/development.md`、`src/frontend/tests/README.md`、`src/astrophoto_software/siril/tests/README.md`｜P1-01/02、P2-03/04/05，修正宿主命令、脚本副作用、测试分工和环境条件。
+- 2026-12-12｜修改｜`pyproject.toml`、`tests/support/host_doubles.py`｜P2-01/02，匹配实际模块名、避免重复注入源码路径。
+- 2026-12-12｜修改｜`tests/integration/test_calibration_ownership.py`、`.agents/features/active/refactor/2026-12-12_tests与scripts目录整理/log.md`｜补校准候选 HTTP 测试和 P2-06 验收状态。
 
 ## 关键变化
 以下按时间保留历史记录。早期数量、候选和推断以最新审计及修订方案为准。
@@ -182,3 +192,6 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12：独立审查（只读）结论 OK with notes：7 项检查通过、1 项因审查方无 shell 无法读取已提交区间而未能验证提交边界（由主 Agent 用 `git show --stat` 逐提交核对，各提交只含本阶段文件与本 Feature 记录）。无 P0/P1。审查无法独立复核「拆分前后 67 = 67 断言」，该项已由主 Agent 用旧 blob 的 assert 集合比对完成。
 - 2026-12-12：审查发现 3 处新增文档的事实错误并已修正。一、`siril/tests/README.md` 把 `ASTROPHOTO_SIRIL_ASTROMETRY` 列为测试跳过门控，实际是宿主生产配置（`session.py:116`），测试用 monkeypatch 注入（`test_siril_platesolving.py:52,59`）；二、同文件把 `ASTROPHOTO_TEST_ENV` 说成隔离开关，实际只是子进程环境白名单用例里的字面样例；三、`frontend/tests/README.md` 笼统写「拒绝非 localhost」，实际 `storage-host.mjs:9` 与 `assets-host.mjs:11` 只接受 `127.0.0.1`，已在总述与表格标注。
 - 2026-12-12：同时修正审查指出的既有失效引用 `.agents/skills/comfy-frontend/SKILL.md:73` 的 `scripts/siril_locales.py` → `scripts/node_locales.py`（本次未改动该行，属顺手修正的同路径错误）。
+- 2026-12-12：用户批准全部第二轮修正和 HTTP 缺口修复。复测时另一活动 Feature 的分步文档未写完，导航检查首次失败。待并行工作补全链接后，在同一工作树执行 `uv run --frozen pytest -q --tb=short -p no:cacheprovider --junitxml=.artifact/tests-layout/review/results.xml`，1584 通过、59 跳过，另有一条 Astropy 日期转换警告。非宿主 HTTP 集成组使用 CI 的路由观察器，新增 POST 命中 200，退出码 0，未改观察器和 CI 判据。
+- 2026-12-12：Ruff、前端 typecheck、lint、Vitest（51 文件、424 项）、check:build、check:proxy、check:design 通过。前端使用现有产物和常规用户环境中的 Chromium。宿主执行器平均节点冒烟通过。未执行 8 个真实浏览器宿主脚本、完整 Siril CLI 矩阵、跨盘与备份卷实测、真实写库脚本、远程 CI 或 Registry 安装。部分固定安装路径的 Siril 用例实际运行，未设置 CLI 变量不代表全部跳过。
+- 2026-12-12：两位独立审查者复核测试配置、HTTP 用例和文档。按反馈补充 `canvas-bridge.mjs --node-discovery-only` 清空画布、创建草稿、修改节点与连线的行为，以及完整模式验证已完成任务不可取消，复核通过。mypy 仅核对测试规则作用范围和样例，未将全库类型检查列为通过。

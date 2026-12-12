@@ -1,6 +1,8 @@
 """Exercise import and calibration ownership against an isolated database."""
 
+import asyncio
 from io import BytesIO
+from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
@@ -11,6 +13,7 @@ from astrophoto.assets.direct_imports.schemas import PreviewRequest
 from astrophoto.core.errors import StorageError
 from astrophoto.equipment.devices.schemas import CreateDevice
 from astrophoto.equipment.trains.schemas import CreateTrain
+from tests.integration.test_photography_library import capture_equipment, library_client, request
 
 
 @pytest.fixture
@@ -32,6 +35,36 @@ def upload(runtime, fields):
     entry = job["entries"][0]
     assert runtime.direct_imports.put(job["id"], entry["id"], 3, BytesIO(b"fit").read)["status"] == "copied"
     return job.get("group_id") or entry["id"]
+
+
+def test_import_candidates_http_filters_by_camera_and_pages_before_binding(tmp_path):
+    """List eligible masters for a draft light collection through the import form's API."""
+    async def exercise():
+        async with library_client(tmp_path) as (browser, storage):
+            camera, train = await capture_equipment(browser)
+            other = await request(browser, "POST", "/equipment", 201, {
+                "name": "Other camera", "equipment_type": "camera", "product_name": "Fixture",
+            })
+            dark = {"kind": "calibration_master", "master_type": "dark", "camera_id": camera}
+            first = upload(storage, {**dark, "name": "Dark A"})
+            second = upload(storage, {**dark, "name": "Dark B"})
+            upload(storage, {**dark, "name": "Dark C", "camera_id": other["id"]})
+
+            route = "/catalog/calibration-candidates"
+            body = {"frame_type": "light", "equipment_train_id": train, "selected_master_ids": [first]}
+            page = await request(browser, "POST", route + "?limit=1", 200, body)
+            assert page["total"] == 2 and page["next"]
+            item, = page["items"]
+            assert (item["id"], item["name"], item["master_type"]) == (first, "Dark A", "dark")
+            query = urlencode({"limit": 1, "after": page["next"]})
+            last = await request(browser, "POST", route + "?" + query, 200, body)
+            assert [row["id"] for row in last["items"]] == [second]
+            assert last["total"] == 2 and last["next"] is None
+
+            invalid = await request(browser, "POST", route, 422, {**body, "selected_master_names": ["Dark A"]})
+            assert invalid["error"]["code"] == "INVALID_REQUEST"
+
+    asyncio.run(exercise())
 
 
 def test_candidates_follow_historical_identity_and_allow_rebinding(runtime):

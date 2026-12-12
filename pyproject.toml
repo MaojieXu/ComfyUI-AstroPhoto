@@ -82,7 +82,7 @@ disable_error_code = "attr-defined"
 
 [[tool.mypy.overrides]]
 # Software tests keep the same exemptions as the project-level tests.
-module = "astrophoto_software.*.tests.*"
+module = "*.astrophoto_software.*.tests.*"
 allow_untyped_defs = true
 disable_error_code = "attr-defined"
 

@@ -1,6 +1,11 @@
 # Siril 测试说明
 
-`src/astrophoto_software/siril/tests/` 只放 Siril 软件自身的行为测试：命令生成、进程树、会话清理、节点声明与 Schema。业务核心如何调用 Siril 的接缝测试留在根 `tests/`，例如 `tests/backend/test_fits_png.py`、`tests/integration/test_canvas_api.py`；这些断言在删除 Siril 后仍然成立。
+`src/astrophoto_software/siril/tests/` 负责 Siril 的 Python 行为测试，包括命令生成、进程树、会话清理、节点声明与 Schema。Siril 前端组件与客户端测试统一放在 `src/frontend/tests/`。
+
+## 与项目测试的分工
+
+- 核心与 Siril 的交互仍在根 `tests/` 验证。例如 `tests/backend/test_fits_png.py` 使用 Siril 的 FITS 预处理，`tests/integration/test_canvas_api.py` 导入 `SirilBundle` 和预览模块。这些测试依赖 Siril 源码。
+- 迁移时保留两个整文件例外。`integration/test_siril_api.py` 也验证未装配 Siril 时的路由边界（D3）。`units/test_siril.py` 保留输入解析、FITS 检查和存储配置相关的项目级断言（D4）。单跑根 `tests/` 不覆盖这些断言。
 
 ## 目录
 
@@ -29,15 +34,17 @@ uv run pytest src/astrophoto_software/siril/tests/units/test_siril_process_tree.
 
 | 变量 | 作用 | 未设置时 |
 | --- | --- | --- |
-| `ASTROPHOTO_SIRIL_TEST_CLI` | 指向官方 Siril 1.4.5 可执行文件，启用真实 CLI 用例 | 相应用例 skip，原因写在 `-rs` 输出 |
-| `ASTROPHOTO_SIRIL_TEST_FITS` | 前端 `siril-host.mjs` 使用的真实 FITS | 由该脚本报错 |
-| `ASTROPHOTO_SIRIL_EVIDENCE` | 前端 `siril-host.mjs` 的证据输出目录 | 由该脚本报错 |
+| `ASTROPHOTO_SIRIL_TEST_CLI` | 为读取该变量的 pytest 用例和前端完整验证指定 Siril 1.4.5 可执行文件 | 依赖该变量的 pytest 用例跳过，前端完整模式报错 |
+| `ASTROPHOTO_SIRIL_TEST_FITS` | 前端 `siril-host.mjs` 完整模式使用的真实 FITS | 完整模式报错 |
+| `ASTROPHOTO_SIRIL_EVIDENCE` | 前端 `siril-host.mjs` 完整模式的证据目录和测试工作区父目录 | 完整模式报错 |
 
-解板插件的路径由宿主生产环境变量 `ASTROPHOTO_SIRIL_ASTROMETRY` 配置（见 `session.py`），相关测试用 `monkeypatch` 注入，不因未设置而跳过。真实 CLI 用例会产生子进程与磁盘写入，运行前确认指向的二进制与工作目录，不要把生产数据根或正式处理目录指给它。
+另有用例直接检查 `C:/Program Files/Siril/bin/siril-cli.exe`，例如 `units/test_siril_region_fill.py` 和 `units/test_siril_richardson_lucy.py`。文件存在时，即使没有设置 CLI 环境变量也会启动真实程序。运行前核对安装路径，使用隔离环境。通过 `-v -rs` 区分实际执行与跳过的用例。
+
+前端 `--registration-only` 模式只需 `COMFYUI_TEST_URL`。解板插件的路径由宿主生产环境变量 `ASTROPHOTO_SIRIL_ASTROMETRY` 配置，相关测试用 `monkeypatch` 注入。
 
 ## 快照维护
 
-`fixtures/siril_schema.json` 被三处 Python 测试（`nodes/test_background.py`、`nodes/test_rgb_composition.py`、`nodes/test_siril_registration.py`）和两个前端宿主脚本（`src/frontend/tests/host/siril-host.mjs`、`siril-presentation.mjs`）按 `__file__` 相对路径读取。修改节点端口后同时更新快照与 `locales/zh/nodeDefs.json`；前端脚本不在 pytest 内，路径写错只会在实际运行那两个脚本时报 ENOENT。
+Python 节点测试 `test_background.py`、`test_rgb_composition.py`、`test_siril_registration.py` 依据 `__file__` 读取 `fixtures/siril_schema.json`。前端宿主脚本 `siril-host.mjs` 和 `siril-presentation.mjs` 依据 `import.meta.url` 读取同一份快照。修改节点端口后同步快照与 `locales/zh/nodeDefs.json`，并单独核对两条前端路径。
 
 ## 未覆盖
 
