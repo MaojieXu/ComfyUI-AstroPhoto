@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-- 状态：**已建立，需求待确认，未实施**。尚未改动任何文件。
+- 状态：**方案已定稿，等待独立审计**。D1–D7 已确认，迁移分 5 个阶段但尚未开始；未改动任何业务代码、测试或脚本。
 - 目标与范围：整理仓库根 `tests/` 与 `scripts/` 两个目录的组织方式——落点规则、分层边界、共享设施归属、退役项处置。不改变任何测试的覆盖内容，不改变脚本的实际行为。
-- 当前进度：完成 9 路只读探查（当前 `tests/`、`scripts/`、前端、引用面、测试文档 + 4 个参考项目），方案设计已交付于 [plan-01](plan-01-tests-scripts-organization.md)。整理未开始。
-- 剩余工作：按 [plan-02](plan-02-migration-overview.md) 的 S1–S5 分阶段实施，每阶段独立验证与提交。
-- 待决定事项：无。D1–D7 已全部确认（见「方案与决策」）。
+- 当前进度：完成 9 路只读探查（当前 `tests/`、`scripts/`、前端、引用面、测试文档 + 4 个参考项目）；方案见 [plan-01](plan-01-tests-scripts-organization.md)，迁移编排见 [plan-02](plan-02-migration-overview.md)，探查原稿见 [evidence/](evidence/README.md)，审计任务见 [guide_prompt](guide_prompt.md)。整理未开始。
+- 剩余工作：等审计报告 `audit-01-plan-review.md` 出来后，按用户决定处理发现，再按 [plan-02](plan-02-migration-overview.md) 的 S1–S5 分阶段实施。
+- 待决定事项：无方向性待定项。审计发现的问题待用户决定修复或延期。
 
 ## 当前需求
 
@@ -125,7 +125,13 @@ D5 的两个技术前提已用 `.artifact/fixture-probe` 探针实测（已清�
 ## 影响文件
 
 - 2026-12-12｜新增｜`.agents/features/active/refactor/2026-12-12_tests与scripts目录整理/log.md`｜建立本 Feature 记录。
-- 暂无其他变更。
+- 2026-12-12｜新增｜同目录 `plan-01-tests-scripts-organization.md`｜方案正文（当前问题、参考项目对比、目标结构、职责边界、迁移清单、运行验证、D1–D7）。
+- 2026-12-12｜新增｜同目录 `plan-02-migration-overview.md`｜迁移总览（S1–S5 阶段、判据、验证命令、静默失败点、回滚单位、提交序列）。
+- 2026-12-12｜新增｜同目录 `evidence/report-01..09`｜9 份探查报告原稿（comfy-cli、comfy-mcp、ComfyUI_frontend、两个 monorepo、当前 tests、当前 scripts、前端测试、引用面、测试文档）。
+- 2026-12-12｜新增｜同目录 `evidence/README.md`｜证据索引与已知偏差说明。
+- 2026-12-12｜新增｜同目录 `guide_prompt.md`｜审计交接任务说明与核对清单。
+- 2026-12-12｜修改｜同目录 `plan-01-tests-scripts-organization.md`｜把 7 处 `pytest_plugins` 表述改为 `from tests.support.host_doubles import extension`，并补实测依据。
+- 暂无业务代码、测试或脚本变更。
 
 ## 关键变化
 
@@ -137,3 +143,7 @@ D5 的两个技术前提已用 `.artifact/fixture-probe` 探针实测（已清�
 - 2026-12-12：未实施任何移动。探查未运行参考项目的测试或 CI；`--confcutdir=tests` 对 `src/**/tests/conftest.py` 的发现行为、`test_siril.py` 的逐用例归属均待实施阶段核实。
 - 2026-12-12：D1–D7 全部确认。新增 [plan-02](plan-02-migration-overview.md) 迁移总览：5 个阶段（S1 解耦 fixture → S2 迁 software tests → S3 迁测试脚本与数据 → S4 文档收口 → S5 端到端收口），每阶段含判据、验证命令、必查的静默失败点、回滚单位与提交信息。S2 中唯一需要人工判断边界的是 `tests/nodes/test_registration.py`：主体为项目节点注册与 Schema 快照，仅 `:147-176` 属 Siril，因此拆出该段落入 software tests，原文件保留。
 - 2026-12-12：plan-02 记录的三个静默失败点（pytest 全绿也发现不了）：前端 `.mjs` 读快照的相对路径改错只在 `pnpm test:siril-host` 报 ENOENT；`.comfyignore` 漏排会让 `release.py registry` 因 `README.md` 报 `Unexpected Registry content`；`testpaths` 漏加会让 software tests 不被 `uv run pytest` 收集但单独跑仍通过。
+- 2026-12-12：把 9 份探查报告原稿落盘到 `evidence/`（`report-01` 至 `report-09`），并写 `evidence/README.md` 标明知情边界：报告由子 Agent 独立完成、未经逐条复核；未运行参考项目的测试或 CI；`test_siril.py` 只抽样核对 6 处；`--confcutdir` 行为由主 Agent 的临时探针单独验证但探针已删除。
+- 2026-12-12：落盘时把报告内「右方括号紧跟左圆括号」的形态统一拆开（插入一个空格）。原因是 `tests/packaging/test_document_navigation.py` 用 `re.findall(r'\]\(([^)]+)\)', ...)` 扫描 `.agents/features/active` 下全部 Markdown，会把证据引用语法当成真实链接并因目标不存在而失败。
+- 2026-12-12：写审计交接说明 [guide_prompt](guide_prompt.md)，含 14 条核对清单（事实核验 4 条、清单完整性 2 条、决策一致性 3 条、验证充分性 3 条、项目规则一致性 2 条）。交付物为同目录 `audit-01-plan-review.md`，按 P0/P1/P2 分级，每条须给 `文件:行` 证据。
+- 2026-12-12：自查发现方案自身一处技术错误并已修正。plan-01 原写"共享 fixture 通过 `pytest_plugins = ["tests.support.host_doubles"]` 复用"，但 `pytest_plugins` 只允许在 rootdir 顶层 conftest 声明，在 `tests/conftest.py` 与 `src/**/tests/conftest.py` 里都会失效。已改为两处 conftest 各写 `from tests.support.host_doubles import extension`，并把探针实测结论（import 可注册、`--confcutdir` 不阻止同目录 conftest、`src/**/tests/` 必须带 `__init__.py`）写进 §4。

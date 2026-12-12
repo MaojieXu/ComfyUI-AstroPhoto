@@ -84,7 +84,7 @@
 ```
 ComfyUI_AstroPhoto/
 ├── tests/                                  # 只放项目级与跨 software
-│   ├── conftest.py                         # 保留：pytest_plugins 转发到 support/
+│   ├── conftest.py                         # 保留：import 转发到 support/
 │   ├── support/                            # 新增：共享 fixture 与替身（可被 software tests import）
 │   │   ├── host_doubles.py                 # 从 tests/conftest.py 抽出 extension fixture
 │   │   └── __init__.py
@@ -101,7 +101,7 @@ ComfyUI_AstroPhoto/
 │   │   └── siril/
 │   │       ├── tests/                      # 新增：Siril 自己的测试
 │   │       │   ├── README.md               # Siril 测试文档（如何跑、环境变量、覆盖范围）
-│   │       │   ├── conftest.py             # 通过 pytest_plugins 复用 tests/support
+│   │       │   ├── conftest.py             # 通过 import 复用 tests/support
 │   │       │   ├── fixtures/               # 就近夹具（含 siril_schema.json）
 │   │       │   ├── nodes/                  # 节点契约（原 tests/nodes 的 Siril 部分）
 │   │       │   ├── units/                  # 原 tests/backend/test_siril*.py
@@ -131,7 +131,7 @@ ComfyUI_AstroPhoto/
 
 - `src/astrophoto_software/siril/tests/` 在 `src/` 内，因此**必须**加入发行排除（`.comfyignore`）与 `testpaths`，并确认 `release.py::check_registry` 的 `suffix != ".py"` 规则不会因目录内的 `README.md` 而失败（排除后不进 zip，规则不触发）。
 - 前端测试文档放在包内（`src/frontend/tests/README.md`），`docs/modules/frontend.md:73-80` 只保留入口索引并链接过去，避免两处维护。
-- `tests/support/` 是共享 fixture 的落点：software tests 通过 `pytest_plugins = ["tests.support.host_doubles"]` 复用，不复制代码，也不把根 conftest 拖进 `src/`。
+- `tests/support/` 是共享 fixture 的落点：两棵树的 `conftest.py` 各写一行 `from tests.support.host_doubles import extension  # noqa: F401` 即可。**不要用 `pytest_plugins`**——它只允许在 rootdir 的顶层 conftest 声明，在 `tests/conftest.py` 或 `src/**/tests/conftest.py` 里会被 pytest 拒绝。此写法已用探针实测：`src/**/tests/conftest.py` 里 import 的 fixture 能正常注册，且 `--confcutdir=tests` 不阻止同目录 conftest 加载；但 `src/**/tests/` 必须带 `__init__.py`，否则报 `ImportPathMismatchError: ('tests.conftest', ...)`。
 
 ---
 
@@ -139,7 +139,7 @@ ComfyUI_AstroPhoto/
 
 | 测试类型 | 位置 | 判据 | 共享设施 |
 | --- | --- | --- | --- |
-| 单个 software 的行为 | `src/astrophoto_software/<name>/tests/` | 文件在删除该 software 后应当一起消失 | 自己的 `conftest.py`（`pytest_plugins` 指向 `tests/support`）+ 自己的 `fixtures/` |
+| 单个 software 的行为 | `src/astrophoto_software/<name>/tests/` | 文件在删除该 software 后应当一起消失 | 自己的 `conftest.py`（从 `tests/support` import fixture）+ 自己的 `fixtures/` |
 | 单个 software 的节点契约 | 同上，`tests/nodes/` 子目录 | 断言对象是该 software 的 `NODE_DEFINITIONS` / Schema | 同上 + 该 software 的 `fixtures/siril_schema.json` |
 | 跨 software 集成 | 根 `tests/integration/` | 同时加载 ≥2 个 bundle，或断言"新增软件不改动已有软件" | 根 `tests/support/` |
 | 宿主集成（真实 ComfyUI） | 根 `tests/integration/`（`-m host`）+ `tests/host/`（手工脚本） | 需要真实宿主进程或 ComfyUI API | 环境变量门控 |
@@ -179,9 +179,9 @@ ComfyUI_AstroPhoto/
 | From | To | 原因 |
 | --- | --- | --- |
 | `tests/conftest.py:27-132` 的 `extension` fixture 实现 | `tests/support/host_doubles.py` | 让 software tests 可复用而不把根 conftest 拖进 `src/` |
-| `tests/conftest.py` | 保留，改为 `pytest_plugins = ["tests.support.host_doubles"]` + `source_path` fixture | 根路径仍是项目级默认 |
+| `tests/conftest.py` | 保留，改为 `from tests.support.host_doubles import extension  # noqa: F401` + `source_path` fixture | 根路径仍是项目级默认 |
 | `tests/mcp/conftest.py:6-9` | 保留 | MCP 专属，文档补一句即可 |
-| 新增 `src/astrophoto_software/siril/tests/conftest.py` | — | `pytest_plugins` 复用 support；Siril 专属 fixture 放这里 |
+| 新增 `src/astrophoto_software/siril/tests/conftest.py` | — | `from tests.support.host_doubles import extension`；Siril 专属 fixture 放这里；目录需带 `__init__.py` |
 
 ### 5.3 脚本与测试工具
 
@@ -316,7 +316,7 @@ uv run python tests/assets/verify_library_test_assets.py .artifact/test-assets
 
 **D5 共享 fixture 的实现方式。**
 
-- 选项 A：`tests/support/` 模块 + `pytest_plugins`（本方案采用）。
+- 选项 A：`tests/support/` 模块 + 两处 conftest 各写一行 import（本方案采用）。
 - 选项 B：software tests 复制一份精简 fixture。
 - 建议：**A**。B 会在新增第二个 software 时立刻复制第三份。
 
