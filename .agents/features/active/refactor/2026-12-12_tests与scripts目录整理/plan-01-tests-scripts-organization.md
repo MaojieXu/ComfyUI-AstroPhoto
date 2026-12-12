@@ -1,6 +1,6 @@
 # 测试、测试文档与脚本组织方案
 
-依据：2026-12-12 的 9 路只读探查（当前 `tests/`、`scripts/`、前端、引用面、测试文档）+ 4 个参考项目（`reference/` 下实际 5 个克隆，其中 4 个与本题相关）的源码与配置核对。本文件只给方案，未移动或修改任何业务代码、测试和脚本。
+执行依据为 [已确认决策](log.md)、本文件第 5 节与 [迁移总览](plan-02-migration-overview.md)。源码行号对应 `dabc71a6`。参考项目和探查原稿仅作背景。
 
 用户已确定的三条方向：
 
@@ -16,7 +16,7 @@
 
 | 位置 | 规模 | 实际职责 |
 | --- | --- | --- |
-| `tests/nodes/` | 8 py / 658 行 | V3 节点 Schema 与注册。**混装**：`test_node_definition.py`、`test_sources.py`、`test_extract_failures.py`、`test_cfa_extraction.py`、`test_resampling_registration.py` 测项目节点层；`test_background.py`、`test_rgb_composition.py`、`test_registration.py:147-176` 主测 Siril |
+| `tests/nodes/` | 8 py | 4 个 Siril 专属文件，1 个混合注册文件，3 个项目文件，见 §5.1 |
 | `tests/backend/` | 99 py / 14 462 行 | 扁平后端单元与契约。其中 `test_siril*.py` 57 个属 software |
 | `tests/integration/` | 24 py / 9 869 行 | aiohttp 真路由 + 临时 Data Root 的跨组件测试；含唯一 `-m host` 用例 |
 | `tests/packaging/` | 8 py / 710 行 | 发行边界、文档导航、API 清单 |
@@ -29,27 +29,27 @@
 
 ### 1.2 具体问题与依据
 
-**P1-1 `tests/backend/test_siril.py`（1 966 行）把两层断言焊在同一文件。** 同一文件内既有项目层断言（`test_direct_local_fits_path:804` 测 `astrophoto.assets.library.locations.resolve_input`、`test_fits_inspection_validates_precision_metadata_and_truncation:1083`、`test_config_rejects_incompatible_version:1587` 测 `astrophoto.storage.config`），又有 software 层（`test_discover_windows_program_files_case:764`、`test_windows_runner_isolates_siril_from_msys_environment:1692`、`test_siril_session_reports_cleanup_failure:1934`）。这是"software 测试独立"最硬的一处阻断。
+**P1-1 `tests/backend/test_siril.py`（1 966 行）把两层断言焊在同一文件。** 同一文件内既有项目层断言（`test_direct_local_fits_path:804` 测 `astrophoto.assets.library.locations.resolve_input`、`test_fits_inspection_validates_precision_metadata_and_truncation:1083`、`test_config_rejects_incompatible_version:1587` 测 `astrophoto.storage.config`），又有 software 层（`test_discover_windows_program_files_case:764`、`test_windows_runner_isolates_siril_from_msys_environment:1692`、`test_siril_session_reports_cleanup_failure:1934`）。D4 已接受整文件移动的代价。
 
-**P1-2 software 测试的归属在目录上完全不可见。** 57 个 `test_siril*.py` 与 42 个项目测试混在同一扁平目录；其中 16 个是纯 software（不 import 任何 `astrophoto.*`，如 `test_siril_session_cleanup.py` 只 import `astrophoto_software.siril.session`），41 个仅借 `astrophoto.storage.node_results.NodeResultStore`（37 处）与 `astrophoto.core.errors.StorageError`（4 处）作为替身载体。按用户方向 1，后 41 个的归属仍是 software，不是项目。
+**P1-2 归属与导入不能画等号。** AST 遍历全部 57 个文件（含局部导入），15 个不直接导入 `astrophoto.*`，37 个仅导入 `storage.node_results`，1 个仅导入 `core.errors`，2 个同时导入这两处，另有 `test_siril.py` 与 `test_siril_rgradient.py:46-48` 使用更多模块。`test_siril_edge_preserving.py:37` 也导入 `NodeResultStore`。移动集合按 D4 的文件名确定。
 
-**P1-3 共享 fixture 让 software 测试离不开根 conftest。** `tests/conftest.py:27-132` 的 `extension` fixture 负责注入六套宿主替身并加载根 `__init__.py`；`tests/nodes/test_background.py:24`、`test_registration.py`、`test_rgb_composition.py` 都依赖它。software 测试移走时若不先解耦，会连带把根 conftest 拖进 `src/`。
+**P1-3 两棵树都需要宿主替身与子进程路径。** 见 `tests/conftest.py:12-27,114-132`。Siril 节点和 `tests/integration/test_siril_api.py:222,349` 用 `extension`，`tests/backend/test_siril_process_tree.py:57-79` 的独立解释器需要找到 `src`。
 
 **P1-4 快照被两棵树以相对路径直读。** `tests/nodes/siril_schema.json` 被 `tests/nodes/test_background.py:32`、`test_registration.py:173`、`test_rgb_composition.py:23`（`extension.root / "tests/nodes/siril_schema.json"`）与 `src/frontend/tests/host/siril-host.mjs:11`、`siril-presentation.mjs:8`（`new URL('../../../../tests/nodes/siril_schema.json')`）读取。移动快照会静默 ENOENT，且前端侧不受 pytest 覆盖。
 
 **P2-1 项目级测试反向伸手进 software，但它们是接缝不是 software 测试。** `tests/backend/test_fits_png.py:10`（`astrophoto_software.siril.processing.prepare_fits`）、`tests/backend/test_storage_init.py:429`（`SirilBundle`）、`tests/integration/test_canvas_api.py:17-18`、`tests/integration/test_preview_result_routes.py:16`。这四处应保留在根，但需要一条显式规则把它们与 software 自己的测试区分开。
 
-**P2-2 `tests/host/` 无归属。** 只在 `tests/host/node_components_smoke.py`，不在 `testpaths`，文档中零处提及（`docs/` 里 5 处 `tests/host` 全部指 `src/frontend/tests/host/`）。它与 `src/frontend/tests/host/` 只是目录名撞名，无代码关系（前者是 Python 节点执行冒烟，后者是浏览器脚本）。
+**P2-2 `tests/host/` 无归属。** 只在 `tests/host/node_components_smoke.py`，不在 `testpaths`，开发指南缺少入口（`docs/` 里的 `tests/host` 全部指 `src/frontend/tests/host/`）。它与 `src/frontend/tests/host/` 只是目录名撞名，无代码关系（前者是 Python 节点执行冒烟，后者是浏览器脚本）。
 
-**P2-3 前端测试与文档已基本自治，但缺一处声明。** `src/frontend/vitest.config.mts:25-32` 已自管 `include`、`setupFiles`、browser mode；`package.json:26-36` 有 7 条测试相关命令。问题是 `tsconfig.json:27` 的 `exclude` 含 `tests`，测试文件不做类型检查；`pnpm test` 隐含一次 `vite build`，与 `docs/development.md:84` 建议的 `exec vitest run` 并存，未说明关系。
+**P2-3 前端测试与文档已基本自治，但缺一处声明。** `src/frontend/vitest.config.mts:25-32` 已自管 `include`、`setupFiles`、browser mode；`package.json:26-36` 有 `test`、4 条 `test:*` 及构建检查。问题是 `tsconfig.json:27` 的 `exclude` 含 `tests`，测试文件不做类型检查；`pnpm test` 隐含一次 `vite build`，与 `docs/development.md:84` 建议的 `exec vitest run` 并存，开发指南已说明定向运行可避免重复构建，包内 README 需承接。
 
 **P2-4 测试文档重复与矛盾。** 门禁命令有 4 份（`AGENTS.md:96-105`、`docs/development.md:69-82`、`:98-103`、`:216-227`），其中同一文件内两处近乎逐行重复；业务测试入口有 3 份（`docs/README.md:9-17`、各 `docs/modules/*.md` 测试行、`docs/development.md:113-122`）。矛盾：`AGENTS.md:96-105` 的前端命令**没有** `test`，而 `docs/development.md:222-226` 要求 `test`/`check:build`/`check:proxy`；`docs/development.md:105` 只提 `tests/conftest.py`，但实际有第二个 autouse conftest `tests/mcp/conftest.py:6-9`。
 
-**P2-5 测试环境门控与 fixture 无文档。** 实际存在 `ASTROPHOTO_SIRIL_TEST_CLI`（10 文件 58 处）、`ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_MIGRATION_EVIDENCE`、`ASTROPHOTO_BASELINE_WORKFLOW`、`COMFYUI_TEST_URL`，文档只覆盖后两个；`tests/nodes/siril_schema.json`、`scripts/seed_equipment_fixture.py`、`src/frontend/tests/host/fixtures.ts` 等夹具零处说明。
+**P2-5 测试环境门控与 fixture 无文档。** 实际存在 `ASTROPHOTO_SIRIL_TEST_CLI`（10 文件 54 行）、`ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_MIGRATION_EVIDENCE`、`ASTROPHOTO_BASELINE_WORKFLOW`、`COMFYUI_TEST_URL`，`docs/development.md:174-177` 覆盖后三个，另缺 `ASTROPHOTO_TEST_BACKUP_VOLUME`；`tests/nodes/siril_schema.json`、`scripts/seed_equipment_fixture.py`、`src/frontend/tests/host/fixtures.ts` 等夹具零处说明。
 
-**P2-6 `scripts/` 五类混装，三个零调用方。** 发行（`release.py`）、派生（`api_inventory`/`render_api_reference`/`node_locales`）、测试资产（`generate`/`verify`/`import` + `seed_equipment_fixture`）、开发环境（`start_astrophoto_dev_host.ps1`）、调查证据（`pi_shell_probe/`）。零调用方：`check_node.py`（94 行，纯 tests 路径拼装的单节点跑测入口）、`test_performance_report.py`（130 行，文件名以 `test_` 开头，只因 `testpaths` 限定才未被收集）、`pi_shell_probe/`。
+**P2-6 `scripts/` 混装，两个脚本和一组探查材料无现行引用。** 发行（`release.py`）、派生（`api_inventory`/`render_api_reference`/`node_locales`）、测试资产（`generate`/`verify`/`import` + `seed_equipment_fixture`）、开发环境（`start_astrophoto_dev_host.ps1`）、调查证据（`pi_shell_probe/`）。零调用方：`check_node.py`（94 行，组合 locale、pytest 与前端检查的单节点入口）、`test_performance_report.py`（130 行，文件名以 `test_` 开头，只因 `testpaths` 限定才未被收集）、`pi_shell_probe/`。
 
-**P2-7 `scripts/` 已是测试的被测面。** 5 处 pytest 直接 import：`tests/packaging/test_api_inventory.py:12`（`from scripts.api_inventory import ...`）、`:116/:141`（`from scripts import render_api_reference`）、`tests/packaging/test_contents.py:12`、`tests/packaging/test_versions.py:5`（`from scripts.release import ...`）、`tests/nodes/test_registration.py:150`（`from scripts.node_locales import sync`）、`tests/integration/test_photography_library.py:1478`（`from scripts.import_library_test_assets import make_tasks`）。移动任何脚本都要同步这批 import 与 `pythonpath=["."]` 的命名空间包形态。
+**P2-7 `scripts/` 已是测试的被测面。** 5 个文件共 7 处 pytest 直接 import：`tests/packaging/test_api_inventory.py:12`（`from scripts.api_inventory import ...`）、`:116/:141`（`from scripts import render_api_reference`）、`tests/packaging/test_contents.py:12`、`tests/packaging/test_versions.py:5`（`from scripts.release import ...`）、`tests/nodes/test_registration.py:150`（`from scripts.node_locales import sync`）、`tests/integration/test_photography_library.py:1478`（`from scripts.import_library_test_assets import make_tasks`）。只有最后一处跟随脚本迁移。
 
 **P2-8 `scripts/` 内部裸导入约束。** `scripts/import_library_test_assets.py:22` 用 `from seed_equipment_fixture import ...`，隐含要求两者同目录且该目录在 `sys.path`（测试里靠 `monkeypatch.syspath_prepend`）。这两个文件必须成对移动。
 
@@ -86,7 +86,7 @@ ComfyUI_AstroPhoto/
 ├── tests/                                  # 只放项目级与跨 software
 │   ├── conftest.py                         # 保留：import 转发到 support/
 │   ├── support/                            # 新增：共享 fixture 与替身（可被 software tests import）
-│   │   ├── host_doubles.py                 # 从 tests/conftest.py 抽出 extension fixture
+│   │   ├── host_doubles.py                 # extension 与 source_path
 │   │   └── __init__.py
 │   ├── library_http_report.py              # 保留（-p tests.library_http_report）
 │   ├── nodes/                              # 项目节点声明与 Schema（移出 Siril 专属用例）
@@ -100,6 +100,7 @@ ComfyUI_AstroPhoto/
 │   ├── astrophoto_software/
 │   │   └── siril/
 │   │       ├── tests/                      # 新增：Siril 自己的测试
+│   │       │   ├── __init__.py              # 避免 conftest 模块重名
 │   │       │   ├── README.md               # Siril 测试文档（如何跑、环境变量、覆盖范围）
 │   │       │   ├── conftest.py             # 通过 import 复用 tests/support
 │   │       │   ├── fixtures/               # 就近夹具（含 siril_schema.json）
@@ -124,14 +125,14 @@ ComfyUI_AstroPhoto/
 │   ├── import_library_test_assets.py
 │   └── seed_equipment_fixture.py
 └── tests/tools/                            # 新增：测试执行工具
-    └── test_performance_report.py
+    └── performance_report.py
 ```
 
 说明：
 
-- `src/astrophoto_software/siril/tests/` 在 `src/` 内，因此**必须**加入发行排除（`.comfyignore`）与 `testpaths`，并确认 `release.py::check_registry` 的 `suffix != ".py"` 规则不会因目录内的 `README.md` 而失败（排除后不进 zip，规则不触发）。
+- `testpaths` 显式加入 Siril 测试。`.comfyignore:17` 的 `tests/` 已匹配嵌套目录，另在归档校验中拒绝被手工塞入的测试源码。
 - 前端测试文档放在包内（`src/frontend/tests/README.md`），`docs/modules/frontend.md:73-80` 只保留入口索引并链接过去，避免两处维护。
-- `tests/support/` 是共享 fixture 的落点：两棵树的 `conftest.py` 各写一行 `from tests.support.host_doubles import extension  # noqa: F401` 即可。**不要用 `pytest_plugins`**——它只允许在 rootdir 的顶层 conftest 声明，在 `tests/conftest.py` 或 `src/**/tests/conftest.py` 里会被 pytest 拒绝。此写法已用探针实测：`src/**/tests/conftest.py` 里 import 的 fixture 能正常注册，且 `--confcutdir=tests` 不阻止同目录 conftest 加载；但 `src/**/tests/` 必须带 `__init__.py`，否则报 `ImportPathMismatchError: ('tests.conftest', ...)`。
+- 两边 `conftest.py` 各用 `from tests.support.host_doubles import extension, source_path  # noqa: F401`。禁用非顶层 `pytest_plugins` 声明。保留 `--confcutdir=tests`，通过独立运行验证作用域。
 
 ---
 
@@ -153,7 +154,7 @@ ComfyUI_AstroPhoto/
 **共享 fixture 的组织规则**
 
 1. 只有被 **≥2 个 software** 或 **software + 项目级** 同时使用的才进 `tests/support/`；单 software 专用的一律放该 software 的 `tests/conftest.py`。
-2. `tests/support/` 内的模块不得 import 任何具体 software，只 import `src/astrophoto/**` 与标准库——否则共享层会反向依赖组件。
+2. `tests/support/` 可用标准库、已有测试依赖（pytest、aiohttp）和项目公共入口，不直接导入具体 software。
 3. 夹具数据就近放置（`Path(__file__).parent / "fixtures"`），**不建集中 data 根**；唯一的例外是 `docs/api/inventory.json`，它是产品产物不是测试夹具。
 4. 每个 fixture 的 docstring 写"不这么做会出现什么真实故障"，这是 comfy-cli 那套三层 autouse conftest 唯一能维护下来的原因。
 
@@ -165,12 +166,11 @@ ComfyUI_AstroPhoto/
 
 | From | To | 原因 |
 | --- | --- | --- |
-| `tests/backend/test_siril_background_statistics.py`、`test_siril_edge_preserving.py`、`test_siril_gaussian_blur.py`、`test_siril_green_reduction.py`、`test_siril_linear_match.py`、`test_siril_median_filter.py`、`test_siril_memory_preview.py`、`test_siril_pcc.py`、`test_siril_pixel_limits.py`、`test_siril_pixel_thresholds.py`、`test_siril_preview_references.py`、`test_siril_process_tree.py`、`test_siril_replace_nonpositive.py`、`test_siril_session_cleanup.py`、`test_siril_spcc.py`、`test_siril_wavelet_adjust.py`（16 个纯 software） | `src/astrophoto_software/siril/tests/units/` | 不 import 任何 `astrophoto.*`，归属清楚 |
-| `tests/backend/` 其余 `test_siril_*.py`（约 41 个，含 `test_siril.py` 的 software 部分） | 同上 | 仅借 `NodeResultStore`/`StorageError` 作替身载体，断言对象是 software 行为 |
-| `tests/backend/test_siril.py` | **拆分**：software 断言 → `.../tests/units/`；项目层断言（`resolve_input`、`inspect_fits`、`storage.config` 相关）→ 新建 `tests/backend/test_siril_integration_points.py` | 单文件 1 966 行混两层，是本次唯一需要人工判断边界的地方 |
-| `tests/integration/test_siril_api.py` | `src/astrophoto_software/siril/tests/integration/` | 测 `SirilBundle` 的 HTTP 路由，属 software 自己的用例；若判定为"路由表接缝"则留根（见 Q3） |
-| `tests/nodes/test_background.py`、`test_rgb_composition.py`、`test_registration.py:147-176` 的 Siril 段 | `src/astrophoto_software/siril/tests/nodes/` | 断言对象是 Siril 节点声明 |
-| `tests/nodes/siril_schema.json` | `src/astrophoto_software/siril/tests/fixtures/siril_schema.json` | 是 Siril 的 Schema 快照；必须同步改 5 处读取点（见 5.4） |
+| `tests/backend/test_siril*.py` | `units/` | 57 个文件原名整体移动，含无下划线的 `test_siril.py`。其中路径解析、FITS 检查、存储配置等项目断言随迁，后续纯化需另立范围并逐用例核对。 |
+| `tests/integration/test_siril_api.py` | `integration/` | 全部 6 项随迁。根单跑失去无软件状态、两条 HTTP 404 与实际通用节点执行证明。保留根包装层路由表检查，CI 的 HTTP 观察器同时运行两处 integration。 |
+| `tests/nodes/` 下的 `test_background.py`、`test_rgb_composition.py`、`test_cfa_extraction.py`、`test_resampling_registration.py` | `nodes/`，原名 | 后两者直接断言 Siril 专属节点 ID 与 Schema。 |
+| `tests/nodes/test_registration.py` | 根保留并拆出 `nodes/test_siril_registration.py` | 迁移 35–135 的三个函数（含装饰器）和 147–239 的 Siril 逻辑。保留全注册表检查、Core 与前端产物。共享初始化与 sync 归属见 S2。 |
+| `tests/nodes/siril_schema.json` | `fixtures/siril_schema.json` | 文件内容不变，三处 Python 和两处 JS 同步。 |
 
 **保留在根 `tests/` 的接缝测试**（不改位置）：`tests/backend/test_fits_png.py`、`tests/backend/test_storage_init.py`、`tests/integration/test_canvas_api.py`、`tests/integration/test_preview_result_routes.py`。它们从项目侧验证"业务核心如何调用 software"，属跨层契约。
 
@@ -178,10 +178,8 @@ ComfyUI_AstroPhoto/
 
 | From | To | 原因 |
 | --- | --- | --- |
-| `tests/conftest.py:27-132` 的 `extension` fixture 实现 | `tests/support/host_doubles.py` | 让 software tests 可复用而不把根 conftest 拖进 `src/` |
-| `tests/conftest.py` | 保留，改为 `from tests.support.host_doubles import extension  # noqa: F401` + `source_path` fixture | 根路径仍是项目级默认 |
-| `tests/mcp/conftest.py:6-9` | 保留 | MCP 专属，文档补一句即可 |
-| 新增 `src/astrophoto_software/siril/tests/conftest.py` | — | `from tests.support.host_doubles import extension`；Siril 专属 fixture 放这里；目录需带 `__init__.py` |
+| `tests/conftest.py:12-末尾` | `tests/support/host_doubles.py` | 两个 fixture 连同导入和清理逻辑，根改为 `parents[2]`。新增空 `tests/support/__init__.py`。 |
+| `tests/conftest.py` 与新增的 `src/astrophoto_software/siril/tests/conftest.py` | 两边显式导入两个 fixture | Siril tests 加空 `__init__.py`。MCP 专属 conftest 原地保留。 |
 
 ### 5.3 脚本与测试工具
 
@@ -192,7 +190,7 @@ ComfyUI_AstroPhoto/
 | `scripts/import_library_test_assets.py` | `tests/assets/` | 测试数据导入；与 `seed_equipment_fixture.py` 成对 |
 | `scripts/seed_equipment_fixture.py` | `tests/assets/` | 被上一个文件裸 import，必须同目录 |
 | `scripts/test_performance_report.py` | `tests/tools/` | 测试执行工具；同时改名去掉 `test_` 前缀（当前是收集陷阱） |
-| `scripts/check_node.py` | **删除** | 零调用方；功能已被 pytest 选择器覆盖（`-k`/节点文件） |
+| `scripts/check_node.py` | **删除** | D6。无仓库内活跃调用。单节点组合入口随之退役，文档列出 locale、pytest 与前端验证替代步骤。 |
 | `scripts/pi_shell_probe/` | `.agents/evidence/pi-mcp-probe/` | 一次性调查证据，不属于可执行脚本 |
 | `scripts/release.py`、`api_inventory.py`、`render_api_reference.py`、`node_locales.py`、`start_astrophoto_dev_host.ps1` | 保留 | 有活跃入口（CI、docs、pytest import） |
 
@@ -202,20 +200,20 @@ ComfyUI_AstroPhoto/
 | --- | --- |
 | `pyproject.toml:56-62` `testpaths` | 增加 `src/astrophoto_software/siril/tests` |
 | `pyproject.toml:64` `addopts` | `--confcutdir=tests` 需核对对 `src/**/tests/` 的 conftest 发现行为；必要时去掉该参数或改为 rootdir |
-| `pyproject.toml:66` `norecursedirs` | `frontend` → `src/frontend`（陈旧项），并确认不误伤 software tests |
+| `pyproject.toml:66,76-80` | 保留按目录名匹配的 `frontend`，检查 mypy 实际模块名，若不再匹配 `tests.*`，仅给测试模块补原有豁免，不放宽生产代码。 |
 | `pyproject.toml:85` `[tool.ruff] src` | 保持 `["src", "tests"]` 即可（software tests 已在 `src` 下） |
-| `.comfyignore` | 新增 `src/astrophoto_software/*/tests/`；同步 `tests/assets/`、`tests/tools/` 已被 `tests/` 规则覆盖 |
-| `scripts/release.py::check_registry` | 排除生效后无需改规则；补一条断言确认 `.../tests/` 不进 zip |
+| `.comfyignore:17`、`scripts/release.py:123-135` | 复用已有排除。对 ZIP 成员按路径段拒绝 software tests，保留 required 及现有拒绝项。 |
+| `tests/backend/test_error_catalog.py:10-12` | 生产错误码扫描跳过 software 下的测试子树，核对生产扫描文件集合未缩小。 |
 | `tests/packaging/test_contents.py:29,35` | 泄漏样本与 `"tests/"` 前缀断言补 software tests 路径 |
-| `tests/nodes/test_background.py:32`、`test_registration.py:173`、`test_rgb_composition.py:23` | 快照路径改为 software tests 内的新位置（或改为相对 `conftest` 提供的常量） |
+| `tests/nodes/test_background.py:32`、`test_registration.py:173`、`test_rgb_composition.py:23` | 快照路径改为 software tests 内的新位置（按 S2 从 `__file__` 定位） |
 | `src/frontend/tests/host/siril-host.mjs:11`、`siril-presentation.mjs:8` | `../../../../tests/nodes/siril_schema.json` → 新位置 |
-| `tests/packaging/test_api_inventory.py:12,116,141`、`test_contents.py:12`、`test_versions.py:5`、`tests/nodes/test_registration.py:150`、`tests/integration/test_photography_library.py:1478` | `from scripts.X` → `from tests.assets.X`（或 `tests.tools.X`） |
-| `scripts/import_library_test_assets.py:22` | `from seed_equipment_fixture import` 随同目录移动后保持裸导入，或改为 `from tests.assets.seed_equipment_fixture import` 并去掉 `syspath_prepend` |
-| `.github/workflows/ci.yml:36,38,42-44,53,55,56,58,61,62` | `scripts/release.py` 路径不变；`pytest` 目录参数改为包含 software tests 的新入口；`-p tests.library_http_report` 不变 |
+| `tests/integration/test_photography_library.py:1477-1478` | `syspath_prepend` 指向 `tests/assets`，改用 `from tests.assets.import_library_test_assets import make_tasks`，其余 6 处 scripts 导入不变。 |
+| `scripts/import_library_test_assets.py:22`、`seed_equipment_fixture.py:13`、`test_performance_report.py:16-25` | 保留同目录裸导入。后两者改根路径，性能工具扫描两棵树。同步文件内示例。 |
+| `.github/workflows/ci.yml:36-62` | 单元任务加 Siril units 和 nodes。集成任务加 Siril integration，保留插件和报告文件。逐组对照默认收集，见 S2。 |
 | `docs/development.md:99-102,129,175,218-221` | 命令改为新入口；补 software tests 命令 |
 | `docs/development.md:162-164` | 三条测试资产命令改为 `tests/assets/*` |
-| `docs/development.md:61`、`docs/api/README.md:14,31-33`、`docs/README.md:77,84` | 脚本路径与相对链接同步 |
-| `docs/` 16 条 + `.agents/skills/http-develop/` 4 条测试相对链接 | 改为新路径（`test_document_navigation.py` 会校验） |
+| `docs/modules/nodes.md:3,180`、`workflow.md:53` | 指明根注册测试与 Siril 测试各自职责。检查 docs/api、skills 和脚本链接的实际目标，未移动的保持原样。 |
+| `tests/packaging/test_document_navigation.py:19-24` | S4 把两个包内 README 纳入维护范围，校验页内出链。 |
 | `AGENTS.md:96-105` | 与 `docs/development.md` 合并为单一命令块，或改为指向该节 |
 
 ### 5.5 测试文档的合并与保留
@@ -260,83 +258,10 @@ uv run python tests/assets/generate_library_test_assets.py .artifact/test-assets
 uv run python tests/assets/verify_library_test_assets.py .artifact/test-assets
 ```
 
-### 6.2 配置与 CI 调整
+### 6.2 执行与验证
 
-1. `pyproject.toml`：`testpaths` 增加 software tests；核对 `--confcutdir`；`norecursedirs` 修 `frontend`。
-2. `.comfyignore`：排除 `src/astrophoto_software/*/tests/`。
-3. `ci.yml`：岗位划分保持不变（单元 / 集成 / packaging / mcp / 前端），只在单元岗位加一条 software tests 命令；新增断言"归档不含 `tests/` 与 `src/**/tests/`"。
-4. `docs/development.md`：命令块改为新入口；补 fixture 与环境变量清单。
-5. `AGENTS.md`：命令改为引用 `docs/development.md`，消除与它的范围分歧。
+按 [迁移总览](plan-02-migration-overview.md) 顺序执行。以基线逐项对照 nodeid、结果、跳过原因、断言与 CI 分组。真实宿主验收单独留证。参考项目测试和 CI 未验证。
 
-### 6.3 如何确认没有遗漏、重复收集或改变验证范围
+## 7. 决策状态
 
-1. **收集清单比对**（迁移前后各跑一次）：
-   ```sh
-   uv run pytest --collect-only -q | sort > .artifact/collect-before.txt
-   uv run pytest --collect-only -q | sort > .artifact/collect-after.txt
-   diff .artifact/collect-before.txt .artifact/collect-after.txt
-   ```
-   允许的差异只有**路径前缀变化**（`tests/backend/test_siril_x.py` → `src/astrophoto_software/siril/tests/units/test_siril_x.py`）。任何行数增减都必须能逐条解释。
-2. **用例数与跳过数**：迁移前基线 `1581 passed / 59 skipped`；迁移后应完全一致，除非有明确记录的删除项（`check_node.py` 无对应用例，不影响）。
-3. **重复收集检测**：`uv run pytest --collect-only -q | sort | uniq -d` 必须为空（software tests 与根 tests 若同名同路径会在此暴露）。
-4. **范围未缩小**：对每个 `-m`/环境变量门控跑一次，确认 skip 原因与迁移前一致（`ASTROPHOTO_SIRIL_TEST_CLI` 缺失时仍是 skip 而非 fail）。
-5. **发行未混入**：`uv run python scripts/release.py registry` + 解压检查不含 `tests/`、`src/**/tests/`；`tests/packaging/test_contents.py` 补对应断言。
-6. **文档导航**：`uv run pytest tests/packaging/test_document_navigation.py`。
-7. **Ruff**：`uv run ruff check src tests scripts __init__.py`。
-
----
-
-## 7. 待你决定的方向
-
-以下影响长期结构或产品架构，需要你拍板；常规文件归属与实现细节我已在上面自行判断。
-
-**D1 software tests 放在 `src/` 内还是根 `tests/` 下。**
-
-- 选项 A：`src/astrophoto_software/siril/tests/`（本方案采用）。字面满足"每个 software 内部拥有自己的 tests/"；代价是测试进入源码树，需要发行排除，且 `src/` 的语义从"运行时源码"变成"组件包（含测试）"。
-- 选项 B：`tests/software/siril/`。仍满足"不纳入项目根 tests/ 的默认收集"（通过独立 `testpaths` 与目录隔离），但不进发行包，`src/` 语义不变；代价是"独立存放"体现在根测试树的子树而不是组件内部。
-- 建议：**A**，因为用户方向 1 明确写的是"每个 software 在内部拥有自己的 tests/"，B 会让"组件自治"打折扣。若你更看重 `src/` 纯净，选 B，迁移量相同。
-
-**D2 根 `tests/` 的目录命名是否改造。**
-
-- 选项 A：保持不变（`nodes/backend/integration/mcp/packaging`），只把 software 用例移走。
-- 选项 B：改为按被测对象（`tests/astrophoto/{assets,equipment,storage,...}`），与 `src/astrophoto` 镜像。
-- 建议：**A 先做、B 暂缓**。本次的核心是"组件自治"，根 `tests/` 的命名与 software 迁移正交；一次动两件事会让收集清单无法逐条解释。B 可作为后续独立 Feature。
-
-**D3 `tests/integration/test_siril_api.py` 的归属。**
-
-- 选项 A：随 software 走（测 `SirilBundle` 的路由）。
-- 选项 B：留根（它是"业务核心路由表 × software bundle"的接缝）。
-- 建议：**B**。它加载 `astrophoto.api.routes` 并断言整张路由表，删掉 software 后这个文件仍有意义（断言"没有 software 时不注册 Siril 路由"）。若你希望 software 完全自洽，选 A 并把接缝断言拆出一条留在根。
-
-**D4 `tests/backend/test_siril.py` 的拆分方式。**
-
-- 选项 A：按断言对象拆成两个文件（software 一份、项目层一份）。
-- 选项 B：整个文件随 software 走，项目层断言另写新文件。
-- 建议：**A**。B 会丢失"项目层如何调用 software"的成对证据。
-
-**D5 共享 fixture 的实现方式。**
-
-- 选项 A：`tests/support/` 模块 + 两处 conftest 各写一行 import（本方案采用）。
-- 选项 B：software tests 复制一份精简 fixture。
-- 建议：**A**。B 会在新增第二个 software 时立刻复制第三份。
-
-**D6 `check_node.py`、`test_performance_report.py`、`pi_shell_probe/` 的处置。**
-
-- 选项 A：按本方案——删除 `check_node.py`、`test_performance_report.py` 移入 `tests/tools/`、`pi_shell_probe/` 移入 `.agents/evidence/`。
-- 选项 B：全部保留在 `scripts/`，只补文档入口。
-- 建议：**A**。三者当前都无调用方，保留只会让"scripts/ 存放常用工程脚本"这条方向继续被稀释。若你想保留 `check_node.py` 的单节点快跑能力，可以改为 `tests/tools/check_node.py` 并补一条 docs 入口。
-
-**D7 测试文档是否允许放在包内（`src/**/tests/README.md`）。**
-
-- 选项 A：允许，项目 `docs/` 只留索引与边界规则（本方案采用）。
-- 选项 B：全部集中在 `docs/`，包内不放文档。
-- 建议：**A**。用户方向 1 与 2 都要求组件拥有自己的测试文档；集中式会让 `docs/` 继续承担它已经在承担的重复（第 1.2 节 P2-4）。
-
----
-
-## 附：本次探查的未覆盖项
-
-- 未实际运行任何参考项目的测试或 CI（结论来自配置与脚本文本）。
-- 9 路探查中的 `scripts/` 盘点在接近结束时出现一次 bash 调用超时告警，其结论已用独立 `find`/`grep` 复核，未发现与报告冲突。
-- `tests/backend/test_siril.py` 1966 行的逐用例归类只做了抽样（项目层 3 处、software 层 3 处已核实），拆分时需逐用例确认。
-- `--confcutdir=tests` 对 `src/**/tests/conftest.py` 的实际发现行为未实测，属实现阶段第一件要验证的事。
+D1–D7 以 [Feature 日志](log.md) 为准。保持根目录命名和现有业务边界，不引入源码逐文件镜像或第二份 fixture。审计依据与未验证项见 [审计报告](audit-01-plan-review.md)。
