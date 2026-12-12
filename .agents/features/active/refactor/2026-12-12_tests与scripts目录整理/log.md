@@ -5,8 +5,8 @@
 - 状态：**已建立，需求待确认，未实施**。尚未改动任何文件。
 - 目标与范围：整理仓库根 `tests/` 与 `scripts/` 两个目录的组织方式——落点规则、分层边界、共享设施归属、退役项处置。不改变任何测试的覆盖内容，不改变脚本的实际行为。
 - 当前进度：完成 9 路只读探查（当前 `tests/`、`scripts/`、前端、引用面、测试文档 + 4 个参考项目），方案设计已交付于 [plan-01](plan-01-tests-scripts-organization.md)。整理未开始。
-- 剩余工作：确认 plan-01 的 D1–D7 后，按迁移清单分步实施（先解耦 fixture，再移 software tests，再移脚本，最后收口文档与门禁）。
-- 待决定事项：见 plan-01 第 7 节 D1–D7（software tests 是否在 `src/` 内、根 tests 命名、`test_siril_api.py` 归属、`test_siril.py` 拆分方式、共享 fixture 实现、零调用方脚本处置、包内测试文档）。
+- 剩余工作：按 [plan-02](plan-02-migration-overview.md) 的 S1–S5 分阶段实施，每阶段独立验证与提交。
+- 待决定事项：无。D1–D7 已全部确认（见「方案与决策」）。
 
 ## 当前需求
 
@@ -87,6 +87,18 @@
 - Q6：`check_node.py`、`seed_equipment_fixture.py`、`test_performance_report.py` 三个零引用脚本：删除、补文档入口，还是移入 `.agents/` 作为开发工具？
 - Q7：`scripts/pi_shell_probe/` 是否移出 `scripts/`（候选：`.agents/` 下的调查证据、或对应 Feature 的 `evidence/`）？
 
+### 已确认的决策（2026-12-12）
+
+- D1：software tests 放在 `src/astrophoto_software/<software>/tests/`，不放在根 `tests/` 的子树。
+- D2：根 `tests/` 保持 `nodes/backend/integration/mcp/packaging` 命名，本次不改镜像结构。
+- D3：`tests/integration/test_siril_api.py` 移入 software tests，不留在根。代价是"没有软件时不注册 Siril 路由"这条断言随文件一起离开根。
+- D4：`test_siril*` 整体移动，不拆分 `test_siril.py`。其内 3 处项目层断言（`resolve_input`、`inspect_fits`、`storage.config`）随文件进入 software tests；将来要纯化可再拆。
+- D5：共享 fixture 抽到 `tests/support/host_doubles.py`，两棵树的 `conftest.py` 用 `from tests.support.host_doubles import extension` 引入；不复制第二份。
+- D6：删除 `scripts/check_node.py`；`test_performance_report.py` 移入 `tests/tools/` 并去掉 `test_` 前缀；`scripts/pi_shell_probe/` 移入 `.agents/evidence/pi-mcp-probe/`。
+- D7：允许包内测试文档（`src/astrophoto_software/siril/tests/README.md`、`src/frontend/tests/README.md`），`docs/` 只留索引与边界规则。
+
+D5 的两个技术前提已用 `.artifact/fixture-probe` 探针实测（已清理）：`src/**/tests/conftest.py` 里 `from tests.support... import` 可注册 fixture，`--confcutdir=tests` 不阻止同目录 conftest 加载；`src/**/tests/` 缺 `__init__.py` 会报 `ImportPathMismatchError: ('tests.conftest', ...)`。
+
 ## 验收场景
 
 ### S1：新增测试的落点唯一（关联 R1）
@@ -123,3 +135,5 @@
 - 2026-12-12：方案已交付 [plan-01](plan-01-tests-scripts-organization.md)，包含当前问题（8 条带证据）、4 项目对比、目标结构、职责边界、迁移清单、运行验证、D1–D7 待决定方向。关键结论：`tests/backend/test_siril.py`（1 966 行）是唯一需要人工判定拆分边界的文件；`tests/nodes/siril_schema.json` 被前端 `.mjs` 直接读取，移动时会静默 ENOENT；`scripts/import_library_test_assets.py` 与 `seed_equipment_fixture.py` 必须成对移动；`scripts/` 已被 5 处 pytest 直接 import，移动即崩。
 - 2026-12-12：修正前期基线两处偏差。`tests/host/` 实际只有 1 个 `.py`（此前记为 15 个 `.mjs`/`.ts`，那是 `src/frontend/tests/host/`）；`seed_equipment_fixture.py` **有**调用方（被 `import_library_test_assets.py:22` 裸导入），`render_api_reference.py` 被 `tests/packaging/test_api_inventory.py:116,141` 导入，两者不属于零引用项。
 - 2026-12-12：未实施任何移动。探查未运行参考项目的测试或 CI；`--confcutdir=tests` 对 `src/**/tests/conftest.py` 的发现行为、`test_siril.py` 的逐用例归属均待实施阶段核实。
+- 2026-12-12：D1–D7 全部确认。新增 [plan-02](plan-02-migration-overview.md) 迁移总览：5 个阶段（S1 解耦 fixture → S2 迁 software tests → S3 迁测试脚本与数据 → S4 文档收口 → S5 端到端收口），每阶段含判据、验证命令、必查的静默失败点、回滚单位与提交信息。S2 中唯一需要人工判断边界的是 `tests/nodes/test_registration.py`：主体为项目节点注册与 Schema 快照，仅 `:147-176` 属 Siril，因此拆出该段落入 software tests，原文件保留。
+- 2026-12-12：plan-02 记录的三个静默失败点（pytest 全绿也发现不了）：前端 `.mjs` 读快照的相对路径改错只在 `pnpm test:siril-host` 报 ENOENT；`.comfyignore` 漏排会让 `release.py registry` 因 `README.md` 报 `Unexpected Registry content`；`testpaths` 漏加会让 software tests 不被 `uv run pytest` 收集但单独跑仍通过。
