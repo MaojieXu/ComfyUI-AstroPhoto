@@ -80,11 +80,55 @@ class ImportCalls:
         return await self._call("status", source_instance_id, operation_id)
 
 
+class ProjectCalls:
+    """Stand in for the injected project services and record what a tool asks for."""
+
+    WRITES = frozenset({"project_create", "project_update", "project_add_folders", "project_add_references",
+                        "project_update_node", "project_remove"})
+
+    def __init__(self, results=None, *, failures=None):
+        self.results = results or {}
+        self.failures = failures or {}
+        self.calls = []
+
+    async def _call(self, action, *args):
+        self.calls.append((action, *args))
+        if action in self.failures:
+            raise self.failures[action]
+        result = self.results.get(action)
+        return deepcopy(result(*args) if callable(result) else result)
+
+    def writes(self):
+        return [call for call in self.calls if call[0] in self.WRITES]
+
+    async def project_read(self, instance_id, query, *, project_id=None):
+        return await self._call("project_read", instance_id, query, project_id)
+
+    async def project_create(self, instance_id, body):
+        return await self._call("project_create", instance_id, body)
+
+    async def project_update(self, instance_id, project_id, body):
+        return await self._call("project_update", instance_id, project_id, body)
+
+    async def project_add_folders(self, instance_id, project_id, body):
+        return await self._call("project_add_folders", instance_id, project_id, body)
+
+    async def project_add_references(self, instance_id, project_id, body):
+        return await self._call("project_add_references", instance_id, project_id, body)
+
+    async def project_update_node(self, instance_id, project_id, node_id, body):
+        return await self._call("project_update_node", instance_id, project_id, node_id, body)
+
+    async def project_remove(self, instance_id, project_id, node_id, expected_impact):
+        return await self._call("project_remove", instance_id, project_id, node_id, expected_impact)
+
+
 class HostServicesDouble:
     """Stand in for the host-injected services and record what a tool asks for."""
 
     def __init__(self, item=None, *, failure=None, failures=None, registered=True, phase="ready",
-                 instance_id=HOST_INSTANCE, page=None, impact=None, token="a" * 64, library=None, imports=None):
+                 instance_id=HOST_INSTANCE, page=None, impact=None, token="a" * 64, library=None, imports=None,
+                 projects=None):
         self.item = item
         self.failures = {action: failure for action in
                          ("binding", "page", "resolve", "create", "impact", "delete")} if failure else {}
@@ -100,6 +144,7 @@ class HostServicesDouble:
         self.equipment = self
         self.library = library if library is not None else LibraryCalls()
         self.imports = imports if imports is not None else ImportCalls()
+        self.projects = projects if projects is not None else ProjectCalls()
 
     async def binding(self):
         return {"base_url": HOST_URL, "registered": self.registered, "phase": self.phase,

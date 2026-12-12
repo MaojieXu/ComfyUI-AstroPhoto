@@ -1,1 +1,1 @@
-"""Project API client and logical-path projections."""
+"""Project and logical-node projections."""

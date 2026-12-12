@@ -272,10 +272,10 @@
 
 ### project-delete
 
-只使用专门创建的临时项目。先用 `project_impact` 查看当前数量，删除后核对项目列表和原素材登记。
+只使用专门创建的临时项目。不带确认句柄的调用返回 `CONFIRMATION_REQUIRED`；先用 `project_impact` 查看当前数量，再用返回的 `confirmation` 并显式同意，删除后核对项目列表和原素材登记。
 
 ```json
-{"project_name":"Demo Project"}
+{"project_name":"Demo Project","confirmation":"<project_impact 返回的确认句柄>","confirmed":true}
 ```
 
 ### project-create-folders
@@ -304,10 +304,10 @@
 
 ### project-remove-node
 
-只移除临时引用。用 `project_get` 查看父文件夹，用 `library_get` 验证素材仍登记。
+只移除临时引用。先对该路径调用 `project_impact` 取得确认句柄，再提交句柄并显式同意；缺少句柄返回 `CONFIRMATION_REQUIRED`。用 `project_get` 查看父文件夹，用 `library_get` 验证素材仍登记。
 
 ```json
-{"project_name":"Demo Project","path":"/Raw/Demo Clip"}
+{"project_name":"Demo Project","path":"/Raw/Demo Clip","confirmation":"<project_impact 返回的确认句柄>","confirmed":true}
 ```
 
 ### project-impact

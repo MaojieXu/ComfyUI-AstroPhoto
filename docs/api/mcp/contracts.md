@@ -120,12 +120,12 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 项目条目名称和返回的父路径须符合项目逻辑路径的分段规则；空段、`.`、`..`、分隔符和控制字符不会被拼成可用路径。
 项目列表中的素材引用必须包含非空素材名称，且引用类型与素材类型一致；图像结果引用可指向普通图像结果或主帧。
 项目分页中的项目身份必须与名称解析结果一致；读取期间名称变化返回 `REVISION_CONFLICT`，身份错配返回 `INVALID_RESPONSE`。
-项目或条目删除已发出但发生网络中断、超时、服务端 5xx，或回执缺失、身份错配或计数无效时返回 `PROJECT_REMOVE_UNCONFIRMED`；删除可能已完成，应先检查原项目状态再决定是否重试。
-项目创建时若网络中断、超时、服务端返回 5xx 或成功回执无法确认，返回 `PROJECT_CREATE_UNCONFIRMED`；项目可能已创建，重试前应先查询原宿主。明确的业务拒绝仍按原错误返回。
-项目文件夹批量创建在请求发出后遇到网络中断、超时、服务端 5xx 或无效回执时返回 `PROJECT_FOLDERS_UNCONFIRMED`；应先检查原项目目录再决定是否重试。成功回执的 `created` 包括新建的中间目录，已有目录不计入；明确的业务拒绝仍按原错误返回。
-项目批量添加素材在提交后遇到网络中断、超时、服务端 5xx 或回执与提交的素材和别名不符时返回 `PROJECT_REFERENCES_UNCONFIRMED`；应先检查原项目，再决定是否重试。提交前查询失败和明确的业务拒绝仍按原错误返回。
-项目更新已发出后，若网络中断、超时、服务端 5xx 或回执无法确认身份、版本及提交字段，返回 `PROJECT_UPDATE_UNCONFIRMED`；应查询原项目后再决定是否重试。版本冲突等明确拒绝保留原错误。
-项目条目重命名或移动先解析目标文件夹，提交目标父目录 ID，更新后核对条目、版本、名称和目标父目录。提交后响应无法确认时返回 `PROJECT_NODE_UPDATE_UNCONFIRMED`，应先检查原项目；明确业务拒绝保留原错误。
+项目工具经宿主注入的 `HostServices.projects` 调用公开业务服务，不再经内部 HTTP；实例在提交前固定，工作线程持有存储租约并复核实例身份，实例变化返回 `TARGET_INSTANCE_MISMATCH`。项目创建同样先绑定实例再写入。
+写事务提交后若回执缺失、身份错配或计数无效，返回对应的 `PROJECT_CREATE_UNCONFIRMED`、`PROJECT_UPDATE_UNCONFIRMED`、`PROJECT_FOLDERS_UNCONFIRMED`、`PROJECT_REFERENCES_UNCONFIRMED`、`PROJECT_NODE_UPDATE_UNCONFIRMED` 或 `PROJECT_REMOVE_UNCONFIRMED`；写入可能已完成，应先检查原项目再决定是否重试，工具不会自动重发。明确的业务拒绝、修订冲突和提交前失败仍按原错误返回。
+项目文件夹批量创建成功回执的 `created` 包括新建的中间目录，已有目录不计入；遇冲突整批回滚。
+项目批量添加素材核对回执与提交的素材和别名；任一无效时整体回滚并保留逐项失败记录。
+项目更新核对回执身份的修订号与提交字段；条目重命名或移动先解析目标文件夹，提交目标父目录 ID，更新后核对条目、版本、名称和目标父目录。
+删除项目或节点必须先用 `project_impact` 取得确认句柄：缺少句柄返回 `CONFIRMATION_REQUIRED`，有句柄但未显式同意返回 `USER_CONFIRMATION_REQUIRED`，句柄过期或与检查时的项目、路径不符返回 `CONFIRMATION_EXPIRED`。删除提交时始终使用检查时得到的影响令牌，影响变化返回 `REVISION_CONFLICT`，不会自动刷新令牌。
 读取项目素材引用时，后续素材详情必须与引用的资源 ID 一致；名称或类型在读取期间变化时返回 `REVISION_CONFLICT`，不返回混合结果。
 按路径解析的项目节点还必须包含非空节点 ID；素材引用节点必须包含资源 ID 和有效素材类型，缺失时拒绝响应。
 
@@ -135,16 +135,16 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 | 工具 | 输入和结果 | 请求链及副作用 |
 | --- | --- | --- |
-| `project_list` | 查询文本、排序、分页，返回项目页 | `GET /catalog/projects`。 |
-| `project_get` | 项目名、可选路径、递归和分页，返回项目、节点、分页或单项素材 | 通过项目查询用例按名称与路径读取，并核对分页目标身份。 |
-| `project_create` | `name,notes?`，返回创建的项目摘要 | `POST /catalog/projects`，重名失败。 |
-| `project_update` | 项目名与本次编辑的字段，返回更新摘要 | 名称解析后 PATCH 项目。 |
-| `project_delete` | 项目名称及确认句柄 | 先查询影响并取得用户确认，再删除项目；目录登记和文件保留。 |
-| `project_create_folders` | 项目名和逻辑路径数组，返回 `project_name,paths,created` | POST 项目文件夹批处理，遇冲突事务回滚。 |
-| `project_add_assets` | 项目名、目标文件夹、素材名称/别名数组，返回逻辑引用 | 解析名称后 POST 项目引用。任一无效时整体回滚。 |
-| `project_update_node` | 项目名、节点路径、新名称或目标父路径，返回更新节点 | 查项目和节点后 PATCH。只更新逻辑树。 |
-| `project_remove_node` | 项目名、非根节点路径及确认句柄 | 先查询影响并取得用户确认，再删除节点及其后代引用，素材保留。 |
-| `project_impact` | 项目名和可选路径，返回影响及确认句柄 | GET 项目详情的 `view=impact`，只读当前数量。 |
+| `project_list` | 查询文本、排序、分页，返回项目页 | `service.read_projects`：按查询分页列出项目。 |
+| `project_get` | 项目名、可选路径、递归和分页，返回项目、节点、分页或单项素材 | `service.read_projects`／`service.read_project`：按名称与路径读取，并核对分页目标身份。 |
+| `project_create` | `name,notes?`，返回创建的项目摘要 | `service.save_project`：先绑定实例再创建，重名失败。 |
+| `project_update` | 项目名与本次编辑的字段，返回更新摘要 | `service.read_projects` 取摘要后 `service.save_project`，提交读取到的修订号。 |
+| `project_delete` | 项目名称及确认句柄 | 先 `project_impact` 查看影响并取得用户确认，再 `service.remove` 提交原影响令牌；项目结构与引用删除，素材登记和文件保留。 |
+| `project_create_folders` | 项目名和逻辑路径数组，返回 `project_name,paths,created` | `service.add_folders`：批量建目录，遇冲突事务回滚。 |
+| `project_add_assets` | 项目名、目标文件夹、素材名称/别名数组，返回逻辑引用 | `service.add_references`：按名称解析素材后添加引用。任一无效时整体回滚。 |
+| `project_update_node` | 项目名、节点路径、新名称或目标父路径，返回更新节点 | 读取项目与节点后 `service.save_node` 提交修订号与目标父目录 ID。只更新逻辑树。 |
+| `project_remove_node` | 项目名、非根节点路径及确认句柄 | 先 `project_impact` 查看影响并取得用户确认，再 `service.remove` 删除节点及其后代引用，素材保留。 |
+| `project_impact` | 项目名和可选路径，返回影响及确认句柄 | `service.read_project(view="impact")`：只读当前数量并发放确认句柄。 |
 
 [项目工具](../../../src/astrophoto/mcp/tools/projects.py) · [项目链路测试](../../../tests/integration/test_library_mcp.py)
 ## 在线画布

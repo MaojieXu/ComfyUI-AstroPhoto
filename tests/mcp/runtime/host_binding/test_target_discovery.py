@@ -1,15 +1,21 @@
+"""Target discovery for the host address a migrated tool was bound to.
+
+Every business tool now reads the instance from the injected host service, so the HTTP
+discovery helper is exercised directly instead of through a tool.
+"""
+
 import asyncio
 
 import httpx
 import pytest
-from fastmcp import Client
+from fastmcp.exceptions import ToolError
 
-from astrophoto.mcp.server import create_server
+from astrophoto.mcp.api.http import PublicHTTP
+from astrophoto.mcp.api.status import target_binding
 
 
 @pytest.mark.parametrize("phase", ["waiting_retry", "waiting_user"])
-def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
-    monkeypatch.delenv("COMFYUI_URL", raising=False)
+def test_waiting_storage_is_reported_without_opening(phase):
     requests = []
 
     def respond(request):
@@ -26,17 +32,15 @@ def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
         return httpx.Response(200, json={"system": {}})
 
     async def run():
-        url = "http://127.0.0.1:8188"
-        async with Client(create_server(url, transport=httpx.MockTransport(respond)), mode="legacy") as client:
-            with pytest.raises(Exception, match="INSTANCE_UNAVAILABLE") as failure:
-                await client.call_tool("project_list", {})
-            if phase == "waiting_retry":
-                assert "retries opening the library automatically" in str(failure.value)
-                assert "panel" not in str(failure.value)
-            else:
-                assert "Open the AstroPhoto panel" in str(failure.value)
-            assert all(method == "GET" for method, _ in requests)
-            assert all(path != "/astrophoto/v1/storage/open" for _, path in requests)
+        with pytest.raises(ToolError, match="INSTANCE_UNAVAILABLE") as failure:
+            await target_binding(PublicHTTP("http://127.0.0.1:8188", httpx.MockTransport(respond)))
+        if phase == "waiting_retry":
+            assert "retries opening the library automatically" in str(failure.value)
+            assert "panel" not in str(failure.value)
+        else:
+            assert "Open the AstroPhoto panel" in str(failure.value)
+        assert all(method == "GET" for method, _ in requests)
+        assert all(path != "/astrophoto/v1/storage/open" for _, path in requests)
 
     asyncio.run(run())
 
@@ -46,10 +50,7 @@ def test_waiting_storage_is_reported_without_opening(monkeypatch, phase):
     ("invalid-status", "did not report a valid AstroPhoto status"),
     ("unknown-library", "library status is unknown"),
 ])
-def test_project_tools_keep_the_unknown_host_messages(monkeypatch, case, message):
-    """The project tools still bind over HTTP, so their discovery messages stay reachable."""
-    monkeypatch.delenv("COMFYUI_URL", raising=False)
-
+def test_target_discovery_keeps_the_unknown_host_messages(case, message):
     def respond(request):
         if case == "unreachable":
             raise httpx.ConnectError("offline", request=request)
@@ -59,12 +60,10 @@ def test_project_tools_keep_the_unknown_host_messages(monkeypatch, case, message
                                          "runtime": {"routes_registered": True}})
 
     async def run():
-        url = "http://127.0.0.1:8188"
-        async with Client(create_server(url, transport=httpx.MockTransport(respond)), mode="legacy") as client:
-            result = await client.call_tool("project_list", {}, raise_on_error=False)
-            assert result.is_error
-            text = result.content[0].text
-            assert "INSTANCE_UNAVAILABLE" in text and message in text
-            assert "panel" not in text.lower()
+        with pytest.raises(ToolError, match="INSTANCE_UNAVAILABLE") as failure:
+            await target_binding(PublicHTTP("http://127.0.0.1:8188", httpx.MockTransport(respond)))
+        text = str(failure.value)
+        assert message in text
+        assert "panel" not in text.lower()
 
     asyncio.run(run())

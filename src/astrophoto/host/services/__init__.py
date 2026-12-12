@@ -7,6 +7,7 @@ from ...core.errors import FailureEvidence, StorageError, WriteUnconfirmed, clas
 from .equipment import EquipmentCalls
 from .imports import ImportCalls
 from .library import LibraryCalls
+from .projects import ProjectCalls
 
 
 class HostServices:
@@ -18,6 +19,7 @@ class HostServices:
         self.equipment = EquipmentCalls(self)
         self.imports = ImportCalls(self)
         self.library = LibraryCalls(self)
+        self.projects = ProjectCalls(self)
 
     async def binding(self):
         """Return the host address, registration state and live storage identity."""

@@ -70,10 +70,9 @@ def test_all_eight_tool_schemas_use_short_continuation():
     ('project_list', {'limit': 1}, {}),
     ('project_get', {'project_name': 'M31', 'limit': 1}, {'project_name': 'M31'}),
 ])
-def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
-    from astrophoto.mcp.operations.projects import tree as project_tree
-    from astrophoto.mcp.api.projects.client import ProjectAPI
-    from tests.mcp.support import HostServicesDouble
+def test_each_listing_uses_short_continuation(tool, first, repeat):
+    from astrophoto.core.errors import StorageError
+    from tests.mcp.support import HostServicesDouble, ProjectCalls
 
     COLLECTION = 'abcdef01-1234-4123-8123-123456789abc'
     FIRST_ID = '12345678-1234-4123-8123-123456789abc'
@@ -117,45 +116,30 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
                                'comparison': {'iso': {'status': 'unknown', 'actual': None, 'expected': None}}}],
                     'collection_id': COLLECTION, 'total': 2, 'next': None if after else SECOND_ID}
 
-    async def page(self, route, params, cursor, limit, *, body=None, expected_instance=None):
-        assert expected_instance == 'instance-1'
-        name = 'first' if cursor is None else 'second'
-        resource_id = FIRST_ID if cursor is None else SECOND_ID
-        items = ([{'name': name, 'id': resource_id, 'revision': 1}] if route == 'projects'
-                 else [{'name': name, 'kind': 'folder'}])
-        result = {'items': items, 'next_cursor': 'backend-cursor' if cursor is None else None}
-        if route.startswith('projects/'):
-            result['project'] = {'id': project_id[0], 'name': 'M31', 'revision': 1}
-        return result
-
-    async def project_call(self, method, route, *, params=None, body=None, expected_instance=None):
-        assert method == 'GET' and route == 'projects' and expected_instance == 'instance-1'
-        if 'expected_project_id' in params and params['expected_project_id'] != project_id[0]:
-            raise ToolError('REVISION_CONFLICT: replaced project')
-        after = params.get('after')
-        return {'project': {'id': project_id[0], 'name': 'M31', 'revision': 1},
-                'target': None, 'items': [{'name': 'second' if after else 'first', 'kind': 'folder'}],
-                'next': None if after else SECOND_ID}
-
     project_id = [COLLECTION]
-    async def project_record(client, name, expected_instance=None):
-        assert expected_instance == 'instance-1'
-        return {'id': project_id[0], 'name': name, 'revision': 1}
 
-    async def probe(url, transport=None, *, session=None):
-        return True, SimpleNamespace(has_library=True, storage_instance_id='instance-1')
+    def project_read(instance_id, query, by_id):
+        assert instance_id == 'instance-1'
+        after = query.get('after')
+        if 'path' not in query:
+            return {'items': [{'name': 'second' if after else 'first', 'id': SECOND_ID if after else FIRST_ID,
+                               'revision': 1, 'notes': None, 'created_at_utc': 'created',
+                               'updated_at_utc': 'updated'}],
+                    'total': 2, 'next': None if after else SECOND_ID}
+        if 'expected_project_id' in query and query['expected_project_id'] != project_id[0]:
+            raise StorageError('REVISION_CONFLICT')
+        return {'project': {'id': project_id[0], 'name': 'M31', 'revision': 1}, 'target': None,
+                'items': [{'project_id': project_id[0], 'parent_id': None,
+                           'name': 'second' if after else 'first', 'kind': 'folder'}],
+                'total': 2, 'next': None if after else SECOND_ID}
 
-    monkeypatch.setattr(ProjectAPI, 'page', page)
-    monkeypatch.setattr(ProjectAPI, 'call', project_call)
-    monkeypatch.setattr(project_tree, 'project_record', project_record)
-    monkeypatch.setattr('astrophoto.mcp.api.status.inspect_host', probe)
-    library = Library()
+    library, projects = Library(), ProjectCalls({'project_read': project_read})
 
     async def run():
         def unexpected_request(request):
             pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
 
-        services = HostServicesDouble(instance_id='instance-1', phase='ready', library=library)
+        services = HostServicesDouble(instance_id='instance-1', phase='ready', library=library, projects=projects)
         async with Client(create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(unexpected_request),
                                         services=services), mode='legacy') as client:
             first_page = (await client.call_tool(tool, first)).data
@@ -171,8 +155,8 @@ def test_each_listing_uses_short_continuation(monkeypatch, tool, first, repeat):
             wrong = await client.call_tool(tool, {**repeat, 'continue_with': first_page['continue_with'], 'limit': 50}, raise_on_error=False)
             assert wrong.is_error
     asyncio.run(run())
-    if tool.startswith('library_'):
-        assert {call[1] for call in library.calls} == {'instance-1'}
+    calls = library.calls if tool.startswith('library_') else projects.calls
+    assert calls and {call[1] for call in calls} == {'instance-1'}
 
 
 def test_same_address_new_instance_cannot_resume():

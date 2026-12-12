@@ -73,7 +73,7 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "05"
+MIGRATED_THROUGH = "06"
 
 
 def display(path):

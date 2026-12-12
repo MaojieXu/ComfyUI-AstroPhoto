@@ -284,3 +284,25 @@ def test_project_paths_resolve_to_the_project_tree(tmp_path):
             detail = await request(client, "GET", project_path + "?path=/Result&view=children&limit=bad", 200)
             assert detail["resource"]["id"] == result["id"]
     asyncio.run(exercise())
+
+
+def test_project_update_route_keeps_revisions_and_error_stages(tmp_path):
+    """The project update route stays covered on its own now that MCP writes through the service."""
+    async def exercise():
+        async with library_client(tmp_path) as (client, _):
+            project = await request(client, "POST", "/catalog/projects", 201, {"name": "M31", "notes": "original"})
+            path = "/catalog/projects/" + project["id"]
+            updated = await request(client, "PATCH", path, 200, {"revision": project["revision"], "notes": "changed"})
+            assert updated["id"] == project["id"] and updated["revision"] == project["revision"] + 1
+            assert updated["notes"] == "changed"
+            cleared = await request(client, "PATCH", path, 200, {"revision": updated["revision"], "notes": None})
+            assert cleared["notes"] is None and cleared["revision"] == updated["revision"] + 1
+            stale = await request(client, "PATCH", path, 409, {"revision": project["revision"], "notes": "stale"})
+            assert stale["error"]["code"] == "REVISION_CONFLICT"
+            assert (stale["error"]["stage"], stale["error"]["reason_code"]) == ("update_project", "revision_mismatch")
+            unrevisioned = await request(client, "PATCH", path, 200, {"name": "M31 Renamed"})
+            assert unrevisioned["name"] == "M31 Renamed" and unrevisioned["revision"] == cleared["revision"] + 1
+            renamed = unrevisioned
+            assert (await request(client, "GET", path + "?view=summary", 200))["project"]["name"] == "M31 Renamed"
+            assert renamed["name"] == "M31 Renamed"
+    asyncio.run(exercise())

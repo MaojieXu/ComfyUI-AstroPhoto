@@ -2,73 +2,85 @@
 
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
+from pydantic import ValidationError
 
-from ...api import status
-from ...api.errors import write_result_unconfirmed
+from ....core.errors import StorageError, WriteUnconfirmed
+from ...protocol.binding import target_binding
 from ...protocol.confirmations import confirm, preview
+from ...protocol.errors import confirmation_required, user_confirmation_required
+from . import failure, unconfirmed, unexpected_output
 from .tree import node_record, project_record
 
 
-async def impact(client, project, path, expected_instance):
-    result = await client.call('GET', f"projects/{project['id']}",
-                               params={"path": path, "view": "impact"}, expected_instance=expected_instance)
+async def impact(services, project, path, instance_id):
+    try:
+        result = await services.projects.project_read(instance_id, {"path": path, "view": "impact"},
+                                                     project_id=project['id'])
+    except StorageError as exc:
+        raise failure(exc) from exc
+    except ValidationError as exc:
+        raise unexpected_output('project deletion impact') from exc
     return {"project_name": project["name"], "path": path, **result}
 
 
-async def remove(client, project, path, expected_instance, expected_impact):
-    route = f"projects/{project['id']}"
+async def remove(services, project, path, instance_id, expected_impact, *, counts):
     removed_id = project['id']
+    node_id = None
     if path != "/":
-        row = await node_record(client, project, path, expected_instance)
-        route += f"/nodes/{row['id']}"
-        removed_id = row['id']
+        row = await node_record(services, project, path, instance_id)
+        node_id = removed_id = row['id']
     try:
-        result = await client.call('DELETE', route, body={"expected_impact": expected_impact},
-                                   expected_instance=expected_instance)
-    except ToolError as exc:
-        if not write_result_unconfirmed(exc):
-            raise
-        raise ToolError("PROJECT_REMOVE_UNCONFIRMED: deletion may have completed; inspect the original project before retrying") from exc
+        result = await services.projects.project_remove(instance_id, project['id'], node_id, expected_impact)
+    except WriteUnconfirmed as exc:
+        raise unconfirmed('PROJECT_REMOVE_UNCONFIRMED', 'deletion') from exc
+    except StorageError as exc:
+        raise failure(exc) from exc
     if (not isinstance(result, dict) or result.get("id") != removed_id or result.get("deleted") is not True
-            or any(type(result.get(key)) is not int or result[key] < 0
+            or result.get("impact_token") != expected_impact
+            or any(type(result.get(key)) is not int or result[key] != counts[key]
                    for key in ("affected_folders", "affected_references"))):
-        raise ToolError("PROJECT_REMOVE_UNCONFIRMED: deletion may have completed; inspect the original project before retrying")
+        raise unconfirmed('PROJECT_REMOVE_UNCONFIRMED', 'deletion')
     return {"status": "removed", "project_name": project["name"], "path": path,
             "affected_folders": result["affected_folders"], "affected_references": result["affected_references"]}
 
 
-async def project_impact(ctx: Context, client, *, project_name, path):
-    target = await status.target_binding(client)
-    project = await project_record(client, project_name, target[1])
-    result = await impact(client, project, path, target[1])
+async def project_impact(ctx: Context, services, *, project_name, path):
+    target = await target_binding(services)
+    project = await project_record(services, project_name, target[1])
+    result = await impact(services, project, path, target[1])
     token = result.pop('impact_token', None)
     if (not isinstance(token, str) or not token
             or any(type(result.get(key)) is not int or result[key] < 0
                    for key in ('affected_folders', 'affected_references'))):
-        raise ToolError('INVALID_RESPONSE: invalid project deletion impact')
+        raise unexpected_output('project deletion impact')
     code = await preview(ctx, 'project-deletion', target,
-                         {'project_id': project['id'], 'path': path}, impact_token=token)
+                         {'project_id': project['id'], 'path': path}, impact_token=token,
+                         counts={k: result[k] for k in ("affected_folders", "affected_references")})
     return {**result, 'confirmation': code}
 
 
-async def _confirmed(ctx, client, *, project_name, confirmation, confirmed, path):
-    target = await status.target_binding(client)
-    project = await project_record(client, project_name, target[1])
+async def _confirmed(ctx, services, *, project_name, confirmation, confirmed, path):
+    target = await target_binding(services)
+    project = await project_record(services, project_name, target[1])
+    if not confirmation:
+        raise confirmation_required('inspect project impact first')
+    if not confirmed:
+        raise user_confirmation_required()
     record = await confirm(ctx, 'project-deletion', 'inspect project impact', confirmation, confirmed, target,
                            {'project_id': project['id'], 'path': path},
                            expired_action='inspect impact and obtain approval')
-    return project, target, record['impact_token']
+    return project, target, record
 
 
-async def delete_project(ctx: Context, client, *, project_name, confirmation, confirmed):
-    project, target, token = await _confirmed(ctx, client, project_name=project_name, confirmation=confirmation,
+async def delete_project(ctx: Context, services, *, project_name, confirmation, confirmed):
+    project, target, record = await _confirmed(ctx, services, project_name=project_name, confirmation=confirmation,
                                               confirmed=confirmed, path='/')
-    return await remove(client, project, '/', target[1], token)
+    return await remove(services, project, '/', target[1], record['impact_token'], counts=record['counts'])
 
 
-async def remove_node(ctx: Context, client, *, project_name, path, confirmation, confirmed):
+async def remove_node(ctx: Context, services, *, project_name, path, confirmation, confirmed):
     if path == '/':
         raise ToolError('INVALID_PATH: use project_delete to remove the project')
-    project, target, token = await _confirmed(ctx, client, project_name=project_name, confirmation=confirmation,
+    project, target, record = await _confirmed(ctx, services, project_name=project_name, confirmation=confirmation,
                                               confirmed=confirmed, path=path)
-    return await remove(client, project, path, target[1], token)
+    return await remove(services, project, path, target[1], record['impact_token'], counts=record['counts'])

@@ -10,7 +10,6 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 from . import __version__
 from .api.canvas import CanvasClient
 from .api.http import HTTPSession
-from .api.projects.client import ProjectAPI
 from .api.workflow import WorkflowClient
 from .config import direct_url, resolve_comfy_url
 from .discovery import CategoryDisclosure, register_discovery
@@ -61,7 +60,7 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     if direct_url(url):
         register_equipment(server, services)
         register_library(server, services)
-        register_projects(server, ProjectAPI(url, transport, session=http))
+        register_projects(server, services)
         canvas = CanvasClient(url, transport, session=http)
         register_canvas_tools(server, canvas, connections)
         register_workflow_tools(server, WorkflowClient(canvas))

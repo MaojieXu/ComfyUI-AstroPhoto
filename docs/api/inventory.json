@@ -21319,7 +21319,7 @@
             "destructiveHint": true,
             "openWorldHint": false
           },
-          "description": "Remove a project after inspecting impact and obtaining explicit user approval.",
+          "description": "Remove a project after inspecting impact and obtaining explicit user approval.\n\nCall project_impact first: a deletion without its confirmation handle is refused.\nProject structure and references are removed; library records and files are kept.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -21402,7 +21402,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/projects.py",
-          "source_line": 50,
+          "source_line": 54,
           "title": "Project Create Folders"
         },
         {
@@ -21478,7 +21478,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/projects.py",
-          "source_line": 60,
+          "source_line": 64,
           "title": "Project Add Assets"
         },
         {
@@ -21546,7 +21546,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/projects.py",
-          "source_line": 71,
+          "source_line": 75,
           "title": "Project Update Node"
         },
         {
@@ -21559,7 +21559,7 @@
             "destructiveHint": true,
             "openWorldHint": false
           },
-          "description": "Remove a logical node after inspecting impact and obtaining explicit user approval.",
+          "description": "Remove a logical node after inspecting impact and obtaining explicit user approval.\n\nCall project_impact first: a removal without its confirmation handle is refused.\nThe node and its project references are removed; library records and files are kept.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -21602,7 +21602,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/projects.py",
-          "source_line": 82,
+          "source_line": 86,
           "title": "Project Remove Node"
         },
         {
@@ -21643,7 +21643,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/projects.py",
-          "source_line": 89,
+          "source_line": 97,
           "title": "Project Impact"
         }
       ],

@@ -30,6 +30,6 @@ Discover device and group tools in the `equipment` category.
 
 - Use `project_list` and `project_get` to locate the project and destination. Project paths are logical paths such as `/Raw/Lights`; they represent folders within the project. Use `project_create`, `project_update`, and `project_create_folders` to manage project structure.
 - Resolve each asset in the library before calling `project_add_assets` with the project name, folder path, and asset names. Use `project_update_node` to rename or move a node.
-- Use `project_remove_node` for a folder or reference and `project_delete` for the whole project. Project deletion removes project structure and references while preserving the library records and disk files. Use `project_impact` when the user asks what a removal would affect.
+- Use `project_remove_node` for a folder or reference and `project_delete` for the whole project. Both require the `confirmation` handle from `project_impact` and explicit user approval; a removal without the handle is refused. Project deletion removes project structure and references while preserving the library records and disk files. Use `project_impact` when the user asks what a removal would affect.
 
 Read back the relevant asset, device, group, or project after a change. For removals, verify absence in the corresponding list or lookup. Report the target and what the tool confirmed, including any unresolved or partial outcomes.
