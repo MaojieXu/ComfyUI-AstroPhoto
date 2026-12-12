@@ -149,6 +149,8 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 [项目工具](../../../src/astrophoto/mcp/tools/projects.py) · [项目链路测试](../../../tests/integration/test_library_mcp.py)
 ## 在线画布
 
+`canvas_apply` 的成功回执必须匹配目标、修订号格式和每个有序编辑步骤。回执损坏时返回 `unconfirmed` 和 `INVALID_RESPONSE`，应按原命令号回查并核对画布，禁止自动重发。即使调用者已取消等待，票据有效期内到达的成功回执仍会在修订变化时记录一次修改。
+
 | 工具 | 输入和结果 |
 | --- | --- |
 | `canvas_list_sessions` | 列出在线页面、当前工作流和图范围。 |
@@ -206,7 +208,7 @@ MCP 核对提交回执的 `command_id`、状态和任务 ID；已确认任务的
 
 ## 单节点调参
 
-自动拉伸通过 `node_inspect` 返回节点参数、输入引用和当前计算状态。使用 `canvas_apply` 的 `set_parameters` 编辑该节点，画布会按当前参数更新结果。用 `node_inspect` 查询 `missing`、`queued`、`running`、`ready`、`failed` 或 `cancelled` 状态。就绪时返回当前版本 ID。用 `node_compare` 读取原图及可用的当前结果。保存工作流使用 `workflow_save`。
+自动拉伸通过 `node_inspect` 返回节点参数、输入引用和当前计算状态。使用 `canvas_apply` 的 `set_parameters` 编辑该节点，画布会按当前参数更新结果。用 `node_inspect` 查询 `missing`、`queued`、`running`、`ready`、`failed` 或 `cancelled` 状态。就绪时返回当前版本 ID。用 `node_compare` 读取原图及可用的当前结果。引用过期、被淘汰或目标不匹配时返回 `INPUT_REFERENCE_EXPIRED`，需重新检查节点。来源变化与读取失败分别保留实际错误码。保存工作流使用 `workflow_save`。
 
 比较工具以 PNG 返回全图或局部。全图最长边最多 1024 像素。中心及四角取 512×512 原始像素区域，小图按实际尺寸取值。输入变更使旧的输入引用失效。未就绪时比较只返回输入图像。
 

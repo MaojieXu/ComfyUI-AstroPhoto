@@ -8,17 +8,16 @@ from astrophoto.mcp.runtime.connections import ConnectionRegistry
 from astrophoto.mcp.server import create_http_app
 
 
-def test_http_connections_track_canvas_changes_and_remove_confirmed_disconnect(monkeypatch):
+def test_http_connections_track_canvas_changes_and_remove_confirmed_disconnect():
     from uuid import uuid4
-    from astrophoto.mcp.api.canvas import CanvasClient
+    from tests.mcp.support import HOST_INSTANCE, HOST_URL, canvas_services
 
-    async def dispatch(_self, _session, _payload, _command):
-        return {'state': 'completed', 'revision': str(uuid4())}
-
-    monkeypatch.setattr(CanvasClient, 'dispatch', dispatch)
     async def run():
         registry = ConnectionRegistry()
-        app = create_http_app('http://127.0.0.1:8188', 'host-id', registry, route_prefix='/astrophoto-instance/test/')
+        page, target = str(uuid4()), str(uuid4())
+        services = canvas_services(page, [{'state': 'completed', 'revision': str(uuid4())}])
+        app = create_http_app(HOST_URL, HOST_INSTANCE, registry, route_prefix='/astrophoto-instance/test/',
+                              services=services)
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         sock.listen()
@@ -34,7 +33,6 @@ def test_http_connections_track_canvas_changes_and_remove_confirmed_disconnect(m
             async with Client(f'http://127.0.0.1:{port}/mcp', mode='legacy') as a:
                 async with Client(f'http://127.0.0.1:{port}/mcp', mode='legacy'):
                     assert len(registry.snapshot()) == 2
-                    page, target = str(uuid4()), str(uuid4())
                     await a.call_tool('call_tool', {'name': 'canvas_apply', 'arguments': {
                         'session_id': page, 'target_id': target, 'expected_revision': str(uuid4()),
                         'command_id': str(uuid4()), 'commands': [{'action': 'add_node', 'node_type': 'Example'}],

@@ -1,6 +1,7 @@
 """Shared constants and doubles for the MCP tool tests."""
 
 from copy import deepcopy
+from types import SimpleNamespace
 
 HOST_URL = "http://127.0.0.1:8188"
 HOST_INSTANCE = "11111111-1111-4111-8111-111111111111"
@@ -123,12 +124,38 @@ class ProjectCalls:
         return await self._call("project_remove", instance_id, project_id, node_id, expected_impact)
 
 
+def canvas_services(session, outcomes):
+    """Run an actual canvas edit service against a scripted browser page."""
+    from astrophoto.host.canvas_bridge import CanvasBridge
+    from astrophoto.host.services.canvas import CanvasCalls
+    from astrophoto.workflow.canvas.service import CanvasBroker
+
+    broker = CanvasBroker(CanvasBridge())
+    runtime = SimpleNamespace(runtime_instance_id=HOST_INSTANCE, trusted_local=True, routes_registered=True,
+                              node_registered=lambda: True, canvas=broker)
+    replies = iter(outcomes)
+
+    class Page:
+        closed = False
+
+        async def send_json(self, data):
+            assert data["action"] == "apply"
+            reply = {"target_id": data["target_id"], **next(replies)}
+            if reply["state"] == "completed":
+                reply["results"] = [{"index": 0, "action": "add_node", "node_id": 1}]
+            broker.finish(session, data["command_id"], reply)
+
+    broker.bridge.pages[session] = Page()
+    broker.bridge.scoped_node_pages.add(session)
+    return HostServicesDouble(canvas=CanvasCalls(runtime))
+
+
 class HostServicesDouble:
     """Stand in for the host-injected services and record what a tool asks for."""
 
     def __init__(self, item=None, *, failure=None, failures=None, registered=True, phase="ready",
                  instance_id=HOST_INSTANCE, page=None, impact=None, token="a" * 64, library=None, imports=None,
-                 projects=None):
+                 projects=None, canvas=None):
         self.item = item
         self.failures = {action: failure for action in
                          ("binding", "page", "resolve", "create", "impact", "delete")} if failure else {}
@@ -145,6 +172,7 @@ class HostServicesDouble:
         self.library = library if library is not None else LibraryCalls()
         self.imports = imports if imports is not None else ImportCalls()
         self.projects = projects if projects is not None else ProjectCalls()
+        self.canvas = canvas
 
     async def binding(self):
         return {"base_url": HOST_URL, "registered": self.registered, "phase": self.phase,

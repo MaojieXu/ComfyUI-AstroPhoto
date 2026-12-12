@@ -1,0 +1,277 @@
+"""Exercise bound MCP tools against the same live WebSocket and tickets as the public routes."""
+
+import asyncio
+import base64
+import json
+from contextlib import asynccontextmanager
+from io import BytesIO
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import numpy as np
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from astropy.io import fits
+from fastmcp import Client
+from PIL import Image
+
+from astrophoto.core.config import AppConfig
+from astrophoto.core.errors import StorageError
+from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+from astrophoto.host.services import HostServices
+from astrophoto.mcp.runtime.connections import ConnectionRegistry
+from astrophoto.mcp.server import create_server
+from astrophoto.workflow.canvas.routes import canvas_routes
+
+BASE = "/astrophoto/v1/canvas"
+AGENT = {"X-AstroPhoto-Agent": "1"}
+URL = "http://127.0.0.1:8188"
+
+
+def _host(root):
+    runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", root))
+    runtime.trusted_local = True
+    runtime.routes_registered = True
+    return runtime
+
+
+@asynccontextmanager
+async def _agent(runtime, registry=None):
+    requests = []
+
+    def forbid(request):
+        requests.append(request.url)
+        raise AssertionError("Canvas tools cannot fall back to HTTP")
+
+    services = HostServices(runtime, URL)
+    server = create_server(URL, transport=httpx.MockTransport(forbid), connections=registry,
+                           host_instance_id=runtime.runtime_instance_id, services=services)
+    async with Client(server) as agent:
+        async def invoke(name, **args):
+            return await agent.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False)
+
+        yield invoke
+    assert requests == []
+
+
+@asynccontextmanager
+async def _page(runtime):
+    app = web.Application()
+    for spec in canvas_routes(runtime):
+        app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
+    async with TestClient(TestServer(app)) as http:
+        origin = {"Origin": str(http.make_url("/").origin())}
+        async with http.ws_connect(BASE + "/socket?scoped_nodes=2", headers=origin) as page:
+            session = (await page.receive_json())["session_id"]
+            yield http, page, session
+
+
+async def _reply(page, operation, action, **fields):
+    pending = asyncio.create_task(operation)
+    try:
+        message = await page.receive_json(timeout=3)
+        assert message["action"] == action
+        await page.send_json({"command_id": message["command_id"], "state": "completed", **fields})
+        return await pending
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+def test_canvas_tools_use_live_page_without_open_library_http_or_queue(tmp_path):
+    """A page owns the selected graph and edits only produce a single apply command."""
+    runtime = _host(tmp_path)
+    registry = ConnectionRegistry()
+
+    async def run():
+        async with _agent(runtime, registry) as call, _page(runtime) as (http, page, session):
+            target = str(uuid4())
+            revision = str(uuid4())
+            scope = {"session_id": session, "target_id": target}
+            summary = await _reply(page, call("canvas_list_sessions"), "inspect", target_id=target)
+            assert summary.data["sessions"][0]["session_id"] == session
+            graph = await _reply(page, call("canvas_get", **scope), "inspect", target_id=target, revision=revision)
+            assert graph.data["revision"] == revision
+            found = await _reply(page, call("canvas_find_nodes", **scope, node_id=1), "find", nodes=[{"id": 1}])
+            assert found.data["nodes"] == [{"id": 1}]
+            item = {"node_type": "Example", "title": "Example", "category": "Common",
+                    "source": "custom_nodes.AstroPhoto", "addable": True}
+            search = await _reply(page, call("node_search", session_id=session, query="Ex"), "node_search",
+                                  items=[item], count=1, next_cursor=None)
+            assert search.data["items"] == [item]
+            description = await _reply(page, call("node_describe", session_id=session, node_type="Example"),
+                                       "node_describe", **item)
+            assert description.data["node_type"] == "Example"
+
+            command = str(uuid4())
+            edit = {"action": "set_parameters", "node_id": 1, "values": {"linked": True}}
+            update = dict(**scope, command_id=command, commands=[edit], expected_revision=revision)
+            applied = await _reply(page, call("canvas_apply", **update), "apply", target_id=target,
+                                   revision=str(uuid4()), results=[{"index": 0, **edit}])
+            assert applied.data["command_id"] == command
+            assert registry.canvas_changes() == [scope]
+            assert (await call("canvas_command_status", command_id=command)).data == applied.data
+            stored = await http.get(BASE + "/commands/" + command, headers=AGENT)
+            assert stored.status == 200 and await stored.json() == applied.data
+            assert (await call("canvas_apply", **update)).data == applied.data
+
+            graphs = await _reply(page, call("canvas_list_subgraphs", **scope), "canvas_list_subgraphs",
+                                  graphs=[{"graph_id": "root"}])
+            assert graphs.data["graphs"] == [{"graph_id": "root"}]
+            request, new_target = str(uuid4()), str(uuid4())
+            opened = await _reply(page, call("canvas_open_subgraph", **scope, graph_id="root", request_id=request),
+                                  "canvas_open_subgraph", target_id=new_target, revision=str(uuid4()))
+            assert opened.data["target_id"] == new_target and opened.data["command_id"] == request
+            actions = [ticket.payload["action"] for ticket in runtime.canvas.commands.values()]
+            assert actions == ["inspect", "inspect", "find", "node_search", "node_describe", "apply",
+                               "canvas_list_subgraphs", "canvas_open_subgraph"]
+            assert runtime.storage is None
+
+    asyncio.run(run())
+
+
+def test_http_ticket_shared_with_mcp_and_isolated_on_restart(tmp_path):
+    """Repeated registration preserves all three owners and a fresh runtime shares none."""
+    runtime = _host(tmp_path)
+    command = str(uuid4())
+
+    async def run():
+        async with _page(runtime) as (http, page, session), _agent(runtime) as call:
+            envelope = {"session_id": session, "command_id": command, "payload": {"action": "inspect"}}
+            post = http.post(BASE + "/commands", json=envelope, headers=AGENT)
+            response = await _reply(page, post, "inspect", nodes=[1])
+            assert response.status == 200
+            owners = runtime.canvas, runtime.node_tuning, runtime.workflow_execution
+            runtime.workflow_execution.cancelled_pending[(None, command)] = None
+            canvas_routes(runtime)
+            assert runtime.canvas is owners[0] and runtime.node_tuning is owners[1]
+            assert runtime.workflow_execution is owners[2]
+            assert (await call("canvas_command_status", command_id=command)).data == await response.json()
+            other = _host(tmp_path)
+            canvas_routes(other)
+            assert other.canvas is not owners[0] and other.node_tuning is not owners[1]
+            assert other.workflow_execution is not owners[2] and not other.workflow_execution.cancelled_pending
+            async with _agent(other) as restart:
+                unknown = await restart("canvas_command_status", command_id=command)
+                assert unknown.is_error and "CANVAS_COMMAND_UNKNOWN" in unknown.content[0].text
+                assert (await restart("canvas_list_sessions")).data["sessions"] == []
+
+    asyncio.run(run())
+
+
+def test_node_tools_return_real_png_and_reuse_input_across_transports(tmp_path):
+    """Compare a synthetic FITS through both transports using a real browser socket substitute."""
+    runtime = _host(tmp_path / "library")
+    source = tmp_path / "input.fit"
+    fits.writeto(source, np.arange(512, dtype=np.float32).reshape(16, 32) / 512)
+    initialize_storage_runtime(runtime)
+    job = SimpleNamespace(id=str(uuid4()), state="ready", result={"aligned": False})
+    current = BytesIO()
+    Image.new("L", (32, 16), 123).save(current, format="PNG")
+
+    def render(job_id, view):
+        assert job_id == job.id and view == "full"
+        return {"width": 32, "height": 16}, current.getvalue()
+
+    previews = SimpleNamespace(current_job=lambda *_: job, current_view=render)
+    runtime.processing_bundle = SimpleNamespace(previews=previews)
+
+    async def run():
+        async with _agent(runtime) as call, _page(runtime) as (http, page, session):
+            node = dict(session_id=session, target_id=str(uuid4()), node_id=4)
+            fields = dict(node_id=4, target_id=node["target_id"], private_source=str(source),
+                          private_result_scope=str(uuid4()), preview_capability=True, parameters={"linked": True})
+            inspected = await _reply(page, call("node_inspect", **node), "node_inspect", **fields)
+            assert inspected.data["current_result"]["result_id"] == job.id
+            assert "private_source" not in inspected.data
+            selection = {**node, "input_ref": inspected.data["input_ref"]}
+            comparison = await _reply(page, call("node_compare", **selection), "node_inspect", **fields)
+            post = http.post(BASE + "/node/compare", headers=AGENT, json=selection)
+            response = await _reply(page, post, "node_inspect", **fields)
+            assert response.status == 200
+            reference = await response.json()
+            assert comparison.structured_content["result_id"] == reference["result_id"] == job.id
+            assert [part.text for part in comparison.content if part.type == "text"] == ["input", "current"]
+            images = [part for part in comparison.content if part.type == "image"]
+            assert len(images) == 2
+            for image, expected in zip(images, reference["images"], strict=True):
+                assert image.mime_type == "image/png" and image.data == expected["data"]
+                with Image.open(BytesIO(base64.b64decode(image.data))) as png:
+                    assert png.size == (32, 16)
+                    png.verify()
+            assert all("data" not in item for item in comparison.structured_content["images"])
+            partial = await _reply(page, call("node_compare", **selection, view="tl"), "node_inspect", **fields)
+            assert partial.is_error and "PREVIEW_UNALIGNED_USE_FULL" in partial.content[0].text
+
+    try:
+        asyncio.run(run())
+    finally:
+        runtime.storage.close()
+
+
+def test_offline_and_invalid_commands_do_not_fall_back_or_allocate_tickets(tmp_path):
+    """Offline and invalid requests preserve failure identities without a loopback retry."""
+    runtime = _host(tmp_path)
+    runtime.workflow_root = tmp_path
+    canvas_routes(runtime)
+
+    async def run():
+        session, target, command = (str(uuid4()) for _ in range(3))
+        scope = {"session_id": session, "target_id": target}
+        async with _agent(runtime) as call:
+            for name, args in [
+                ("canvas_get", {}), ("canvas_find_nodes", scope),
+                ("node_search", {"session_id": session, "query": ""}),
+                ("node_describe", {"session_id": session, "node_type": "Example"}),
+                ("canvas_apply", dict(**scope, expected_revision=str(uuid4()), command_id=command,
+                                      commands=[{"action": "remove_node", "node_id": 1}])),
+                ("canvas_list_subgraphs", scope),
+                ("canvas_open_subgraph", dict(**scope, graph_id="root", request_id=command)),
+                ("node_inspect", dict(**scope, node_id=1)),
+            ]:
+                failure = await call(name, **args)
+                assert failure.is_error and "CANVAS_UNAVAILABLE" in failure.content[0].text, name
+            assert (await call("canvas_list_sessions")).data["sessions"] == []
+            failure = await call("node_compare", **scope, node_id=1, input_ref=str(uuid4()))
+            assert failure.is_error and "INPUT_REFERENCE_EXPIRED" in failure.content[0].text
+            failure = await call("canvas_command_status", command_id=command)
+            assert failure.is_error and "CANVAS_COMMAND_UNKNOWN" in failure.content[0].text
+        services = HostServices(runtime, URL)
+        with pytest.raises(StorageError, match="STORAGE_UNAVAILABLE"):
+            await services.canvas.output(str(uuid4()))
+        with pytest.raises(StorageError, match="INVALID_REQUEST"):
+            await services.canvas.output("not-an-id")
+        with pytest.raises(StorageError, match="INVALID_WORKFLOW_PATH"):
+            await services.canvas.dispatch(session, {"action": "workflow_get", "path": "../bad.json"}, command)
+        assert not runtime.canvas.commands
+
+    asyncio.run(run())
+
+
+def test_workflow_selection_and_dispatch_still_use_http():
+    """The remaining Workflow client can select an implicit page before dispatch."""
+    session = str(uuid4())
+    actions = []
+
+    def respond(request):
+        if request.method == "GET":
+            assert request.url.path == BASE + "/sessions"
+            actions.append("sessions")
+            return httpx.Response(200, json={"sessions": [session]})
+        assert request.url.path == BASE + "/commands"
+        body = json.loads(request.content)
+        assert body["session_id"] == session
+        actions.append(body["payload"]["action"])
+        return httpx.Response(200, json={"session_id": session, "command_id": body["command_id"],
+                                         "state": "completed", "items": [], "next_cursor": None})
+
+    async def run():
+        async with Client(create_server(URL, transport=httpx.MockTransport(respond))) as agent:
+            result = await agent.call_tool("call_tool", {"name": "workflow_list", "arguments": {}})
+            assert result.data["items"] == []
+            assert actions == ["sessions", "inspect", "workflow_list"]
+
+    asyncio.run(run())

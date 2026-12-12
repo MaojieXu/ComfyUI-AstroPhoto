@@ -4,23 +4,24 @@ from uuid import uuid4
 import pytest
 from fastmcp.exceptions import ToolError
 
-from astrophoto.mcp.api.canvas import CanvasClient
+from astrophoto.mcp.api import canvas
 
 
-class API(CanvasClient):
+class API:
     def __init__(self, sessions, results):
-        self.sessions = sessions
+        self.pages = sessions
         self.results = results
 
-    async def request(self, method, path, *, body=None):
-        if path == "sessions":
-            return {"sessions": self.sessions}
-        assert method == "POST" and path == "commands"
-        return {"command_id": body["command_id"], **self.results[body["session_id"]]}
+    async def sessions(self):
+        return {"sessions": self.pages}
+
+    async def dispatch(self, session_id, payload, command_id):
+        assert payload["action"] in {"inspect", "node_search"}
+        return {"command_id": command_id, **self.results[session_id]}
 
 
 def select(sessions, results):
-    return asyncio.run(API(sessions, results).select(None))
+    return asyncio.run(canvas.select(API(sessions, results), None))
 
 
 def test_selection_does_not_hide_uncertain_or_failed_pages():
@@ -58,8 +59,10 @@ def test_node_search_rejects_unpaginated_or_inconsistent_browser_receipts():
     for fields in ({}, {"count": 2, "next_cursor": None}, {"count": 11, "items": [item] * 11, "next_cursor": None},
                    {"next_cursor": "unexpected"}):
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
-            asyncio.run(API([session], {session: {**receipt, **fields}}).search_nodes(session, "", 10, None))
-    result = asyncio.run(API([session], {session: {**receipt, "next_cursor": None}}).search_nodes(session, "", 10, None))
+            api = API([session], {session: {**receipt, **fields}})
+            asyncio.run(canvas.search_nodes(api, session, "", 10, None))
+    api = API([session], {session: {**receipt, "next_cursor": None}})
+    result = asyncio.run(canvas.search_nodes(api, session, "", 10, None))
     assert result["items"] == [item]
 
 
@@ -67,22 +70,19 @@ def test_recent_canvas_changes_record_only_confirmed_commands():
     from fastmcp import Client, FastMCP
     from astrophoto.mcp.runtime.connections import ConnectionRegistry
     from astrophoto.mcp.tools.canvas import register_canvas_tools
+    from tests.mcp.support import canvas_services
 
     session, target, revision = (str(uuid4()) for _ in range(3))
-    outcomes = iter([
+    outcomes = [
         {"state": "rejected", "error": "GRAPH_CONFLICT"},
         {"state": "completed", "revision": revision},
         {"state": "completed", "revision": str(uuid4())},
-    ])
-
-    class Canvas:
-        async def dispatch(self, *_args):
-            return next(outcomes)
+    ]
 
     async def run():
         registry = ConnectionRegistry()
         server = FastMCP("test")
-        register_canvas_tools(server, Canvas(), registry)
+        register_canvas_tools(server, canvas_services(session, outcomes), registry)
         async with Client(server, mode="legacy") as client:
             args = {"session_id": session, "target_id": target, "expected_revision": revision,
                     "commands": [{"action": "add_node", "node_type": "Example"}]}

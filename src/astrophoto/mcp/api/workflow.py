@@ -5,6 +5,7 @@ from typing import Literal
 from fastmcp.exceptions import ToolError
 from pydantic import StrictBool, StrictStr, ValidationError
 
+from .canvas import dispatch
 from .contracts import CanonicalID, HTTPModel, Nonempty
 from .http import PublicHTTP
 
@@ -61,11 +62,9 @@ class WorkflowClient(PublicHTTP):
         self.canvas = canvas
 
     async def action(self, name, session_id=None, request_id=None, **fields):
-        return await self.canvas.dispatch(
-            await self.canvas.select(session_id),
-            {"action": name, **{key: value for key, value in fields.items() if value is not None}},
-            request_id,
-        )
+        return await dispatch(self.canvas, await self.canvas.select(session_id),
+                              {"action": name, **{key: value for key, value in fields.items() if value is not None}},
+                              request_id)
 
     async def run(self, session_id, target_id, expected_revision, request_id):
         result = await self.action("workflow_run", session_id, request_id, target_id=str(target_id),

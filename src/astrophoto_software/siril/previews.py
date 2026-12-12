@@ -347,8 +347,7 @@ class PreviewService:
             job = self._job(job_id)
             if self.current.get(job.owner) is not job or job.state != "ready" or job.output is None:
                 raise errors.StorageError("CURRENT_RESULT_UNAVAILABLE")
-            revision = tuple(manager.fingerprint(manager.source_stat(job.output)))
-            return fits.agent_views(job.output, revision, (view,))[view]
+            return fits.agent_views(job.output, job.preview_revisions["output"], (view,))[view]
 
     def start(self, owner, asset, values, formal=None, *, command=AUTOSTRETCH,
               expected_revision=None, display_only=False, operation=None, queue=False, input_factor=1,

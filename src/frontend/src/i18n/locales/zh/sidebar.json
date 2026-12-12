@@ -128,6 +128,8 @@
     "CACHE_LIMIT_EXCEEDED": "已达到缓存限额。",
     "CAMERA_MISMATCH": "所选校准帧来自不同相机。",
     "CANVAS_UNAVAILABLE": "当前 ComfyUI 画布只读或不可用。",
+    "HOST_NOT_BOUND": "MCP 未绑定到可用的本地 ComfyUI 实例，请检查扩展注册状态。",
+    "SOURCE_UNAVAILABLE": "比较节点图像时无法读取源文件，请检查文件路径和读取权限。",
     "GRAPH_ADD_FAILED": "ComfyUI 无法将节点添加到当前画布。",
     "INVALID_DRAG": "拖放的节点与所选节点不一致，请重新拖放。",
     "INVALID_POSITION": "ComfyUI 无法确定此节点的有效位置。",

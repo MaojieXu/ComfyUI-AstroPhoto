@@ -119,28 +119,35 @@ class NodeTuning:
                 summary["current_result_error"] = job.result["error"]
         return summary
 
-    async def validate_input(self, ref, target):
+    def _input(self, ref, target):
         value = self.inputs.get(ref)
         if value is None or value.expires <= monotonic() or value.target != target:
-            raise StorageError("INPUT_REFERENCE_EXPIRED")
-        if await asyncio.to_thread(self._read_source, value.source) != value.revision:
-            raise StorageError("SOURCE_CHANGED")
+            raise StorageError("INPUT_REFERENCE_EXPIRED",
+                               diagnostic=FailureEvidence("resolve_preview_input", "input_reference_expired"))
         return value
 
     async def compare(self, request, live):
-        current = await live(request)
-        if current.get("input_ref") != request["input_ref"]:
-            raise StorageError("SOURCE_CHANGED")
+        """Compare the bound source and current result without changing the reference's target."""
         target = (request["session_id"], request["target_id"], request["node_id"])
-        value = await self.validate_input(request["input_ref"], target)
+        ref = request["input_ref"]
+        # Live inspection may refresh or evict references while the page replies.
+        self._input(ref, target)
+        current = await live(request)
+        value = self._input(ref, target)
+        if current.get("input_state") == "unavailable":
+            raise StorageError(current["input_error"],
+                               diagnostic=FailureEvidence(current["stage"], current["reason_code"]))
+        if current.get("input_ref") != ref:
+            raise StorageError("SOURCE_CHANGED", diagnostic=FailureEvidence("compare_canvas_inputs", "source_changed"))
         view = request.get("view", "full")
         if view not in fits.VIEWS:
             raise StorageError("INVALID_REQUEST")
         result = current.get("current_result")
         if result and not result["aligned"] and view != "full":
             raise StorageError("PREVIEW_UNALIGNED_USE_FULL")
-        before = await asyncio.to_thread(render_view, self._path(value.source), DisplayRequest(), view,
-                                         expected=value.revision)
+        # Path resolution queries the library. render_view verifies the source before and after reading.
+        before = await asyncio.to_thread(lambda: render_view(
+            self._path(value.source), DisplayRequest(), view, expected=value.revision))
         images = [("input", before)]
         if result:
             after = await asyncio.to_thread(self.service.current_view, result["result_id"], view)

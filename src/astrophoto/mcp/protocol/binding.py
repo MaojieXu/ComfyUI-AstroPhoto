@@ -30,6 +30,14 @@ async def target_binding(services):
     raise ToolError(f"INSTANCE_UNAVAILABLE: {unavailable_reason(snapshot['registered'], snapshot['phase'])}")
 
 
+def canvas_binding(services):
+    """Return the canvas capability this host shares with its own MCP listener."""
+    if services is None or services.canvas is None:
+        raise ToolError("HOST_NOT_BOUND: this host does not share canvas control with MCP; "
+                        "run ComfyUI locally with a single user and open a workflow page")
+    return services.canvas
+
+
 def unavailable_reason(registered, phase):
     """Explain why a bound host cannot serve business calls, keeping the existing wording."""
     if not registered:

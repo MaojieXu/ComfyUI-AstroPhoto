@@ -17796,7 +17796,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 71,
+          "source_line": 74,
           "title": "Canvas List Sessions"
         },
         {
@@ -17846,7 +17846,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 76,
+          "source_line": 79,
           "title": "Canvas Get"
         },
         {
@@ -17913,7 +17913,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 83,
+          "source_line": 87,
           "title": "Canvas Find Nodes"
         },
         {
@@ -17978,7 +17978,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 95,
+          "source_line": 100,
           "title": "Node Search"
         },
         {
@@ -18023,7 +18023,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 105,
+          "source_line": 110,
           "title": "Node Describe"
         },
         {
@@ -18366,7 +18366,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 110,
+          "source_line": 117,
           "title": "Canvas Apply"
         },
         {
@@ -18399,7 +18399,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 125,
+          "source_line": 132,
           "title": "Canvas Command Status"
         },
         {
@@ -18437,7 +18437,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 130,
+          "source_line": 137,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -18481,7 +18481,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 135,
+          "source_line": 143,
           "title": "Canvas Open Subgraph"
         }
       ],
@@ -21032,7 +21032,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 15,
+          "source_line": 17,
           "title": "Node Inspect"
         },
         {
@@ -21088,7 +21088,7 @@
           },
           "name": "node_compare",
           "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 20,
+          "source_line": 23,
           "title": "Node Compare"
         }
       ],

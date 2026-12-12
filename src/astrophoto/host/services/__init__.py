@@ -4,6 +4,7 @@ import asyncio
 
 from ...api.contract import dump_output
 from ...core.errors import FailureEvidence, StorageError, WriteUnconfirmed, classify_failure, commit_started, evidence_for
+from .canvas import CanvasCalls
 from .equipment import EquipmentCalls
 from .imports import ImportCalls
 from .library import LibraryCalls
@@ -16,6 +17,8 @@ class HostServices:
     def __init__(self, runtime, base_url):
         self._runtime = runtime
         self._base_url = base_url
+        # Canvas control stays with a trusted local host whose own listener is the only caller.
+        self.canvas = CanvasCalls(runtime) if runtime.trusted_local else None
         self.equipment = EquipmentCalls(self)
         self.imports = ImportCalls(self)
         self.library = LibraryCalls(self)

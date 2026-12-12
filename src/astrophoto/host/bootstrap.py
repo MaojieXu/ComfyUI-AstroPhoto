@@ -19,7 +19,10 @@ from ..system.startup_log import StartupLog
 if TYPE_CHECKING:
     from .bundles import ProcessingBundle
     from ..app import AstroPhotoRuntime
+    from ..workflow.canvas.service import CanvasBroker
+    from ..workflow.execution.service import WorkflowExecution
     from ..workflow.node_definition import NodeDefinition
+    from ..workflow.preview.inspection import NodeTuning
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +40,10 @@ class Runtime:
     processing_bundle: ProcessingBundle | None = None
     previews: dict[str, NodeDefinition] = field(default_factory=dict)
     workflow_root: Path | None = None
+    # Canvas objects belong to this runtime: its routes and its Agent services share one set.
+    canvas: CanvasBroker | None = None
+    node_tuning: NodeTuning | None = None
+    workflow_execution: WorkflowExecution | None = None
     runlog: RunLog = field(default_factory=RunLog)
     startup_log: StartupLog | None = None
 

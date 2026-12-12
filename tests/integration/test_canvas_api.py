@@ -197,13 +197,18 @@ def test_scoped_node_commands_require_current_browser_capability():
                     assert (await result.json())["error"]["code"] == "CANVAS_REFRESH_REQUIRED"
                 for page, session, payload in (
                     (current_page, current, {"action": "node_search", "query": ""}),
-                    (old_page, old, {"action": "apply", "commands": [{"action": "remove_node", "node_id": 1}]}),
+                    (old_page, old, {"action": "apply", "target_id": str(uuid4()), "expected_revision": str(uuid4()),
+                                     "commands": [{"action": "remove_node", "node_id": 1}]}),
                 ):
                     pending = asyncio.create_task(post(session, payload))
                     command = await page.receive_json(timeout=2)
                     assert command["action"] == payload["action"]
                     assert command.get("commands") == payload.get("commands")
-                    await page.send_json({"command_id": command["command_id"], "state": "completed"})
+                    reply = {"command_id": command["command_id"], "state": "completed"}
+                    if command["action"] == "apply":
+                        reply.update(target_id=command["target_id"], revision=str(uuid4()),
+                                     results=[{"index": 0, "action": "remove_node"}])
+                    await page.send_json(reply)
                     assert (await (await pending).json())["state"] == "completed"
 
     asyncio.run(run())
@@ -399,7 +404,8 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
                                 "values": {"targetbg": .4}}]
                             parameters.update(targetbg=.4)
                             bundle.previews.start(scope, str(source), dict(parameters))
-                            result["applied"] = True
+                            result.update(applied=True, target_id=target["target_id"], revision=str(uuid4()),
+                                          results=[{"index": 0, **message["commands"][0]}])
                         await page.send_json(result)
 
                 relay = asyncio.create_task(browser())

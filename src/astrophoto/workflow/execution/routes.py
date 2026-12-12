@@ -86,7 +86,10 @@ async def _handle(request, *, runtime, service, action):
 
 
 def workflow_routes(runtime, canvas):
-    dispatch = partial(_handle, runtime=runtime, service=WorkflowExecution(canvas))
+    execution = getattr(runtime, "workflow_execution", None)
+    if execution is None:
+        execution = runtime.workflow_execution = WorkflowExecution(canvas)
+    dispatch = partial(_handle, runtime=runtime, service=execution)
     policy = {"group": "workflow", "auth": "library", "typed": False, "native": True, "requires_storage": False}
     return [
         RouteSpec("GET", "/workflow/status", partial(dispatch, action="status"), **policy),

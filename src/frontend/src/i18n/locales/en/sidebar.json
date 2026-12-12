@@ -128,6 +128,8 @@
     "CACHE_LIMIT_EXCEEDED": "The configured cache limit was reached.",
     "CAMERA_MISMATCH": "The selected calibration frames were captured with a different camera.",
     "CANVAS_UNAVAILABLE": "The active ComfyUI canvas is read-only or unavailable.",
+    "HOST_NOT_BOUND": "MCP is not bound to an available local ComfyUI instance. Check the extension registration.",
+    "SOURCE_UNAVAILABLE": "The source file could not be read for node comparison. Check its path and read permissions.",
     "GRAPH_ADD_FAILED": "ComfyUI could not insert the node into the active canvas.",
     "INVALID_DRAG": "The node being dragged did not match the selected node. Start the drag again.",
     "INVALID_POSITION": "ComfyUI could not determine a valid position for this node.",
