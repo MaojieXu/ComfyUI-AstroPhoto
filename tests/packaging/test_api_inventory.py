@@ -7,7 +7,7 @@ from urllib.parse import unquote
 from fastmcp import Client
 from jsonschema import Draft202012Validator
 
-from astrophoto_mcp.server import create_server
+from astrophoto.mcp.server import create_server
 
 from scripts.api_inventory import BASE, ROOT, http_inventory, registered_routes, schemas
 

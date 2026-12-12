@@ -228,8 +228,8 @@ def test_private_host_route_requires_both_instance_token_and_runtime_identity(tm
             response = await client.get(path, headers=identity)
             assert response.status == 200
             assert response.headers["X-AstroPhoto-Runtime-ID"] == runtime.runtime_instance_id
-            from astrophoto_mcp.api.status import inspect_host
-            from astrophoto_mcp.api.http import HTTPSession
+            from astrophoto.mcp.api.status import inspect_host
+            from astrophoto.mcp.api.http import HTTPSession
             session = HTTPSession(host_instance_id=runtime.runtime_instance_id,
                                   route_prefix=runtime.mcp_route_prefix + "/")
             alive, host = await inspect_host(str(client.make_url("/")), session=session)

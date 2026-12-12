@@ -16,12 +16,11 @@ from fastmcp import Client
 from pydantic import TypeAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
-for _package_root in (ROOT / "src", ROOT / "mcp" / "src"):
-    if str(_package_root) not in sys.path:
-        sys.path.insert(0, str(_package_root))
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
 
 from astrophoto.api.routes import BASE, register_routes
-from astrophoto_mcp.server import create_server
+from astrophoto.mcp.server import create_server
 from astrophoto_software.siril.bundle import SirilBundle
 
 
@@ -98,7 +97,7 @@ def http_inventory():
 async def schemas():
     modes = {'local': 'http://127.0.0.1:8188'}
     definitions = {}
-    for source in sorted((ROOT / 'mcp/src/astrophoto_mcp/tools').rglob('*.py')):
+    for source in sorted((ROOT / 'src/astrophoto/mcp/tools').rglob('*.py')):
         for node in ast.walk(ast.parse(source.read_text(encoding='utf-8'))):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 definitions[node.name] = {'source': source.relative_to(ROOT).as_posix(), 'source_line': node.lineno}

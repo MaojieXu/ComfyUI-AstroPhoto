@@ -58,11 +58,12 @@ testpaths = [
     "tests/packaging",
     "tests/backend",
     "tests/integration",
+    "tests/mcp",
 ]
 markers = ["host: requires a real running ComfyUI host; opt in with COMFYUI_TEST_URL"]
 addopts = "--import-mode=importlib --confcutdir=tests -p mcp"
-pythonpath = ["src", ".", "mcp/src"]
-norecursedirs = ["reference", "frontend", "mcp", ".venv", "dist"]
+pythonpath = ["src", "."]
+norecursedirs = ["reference", "frontend", ".venv", "dist"]
 
 [tool.mypy]
 files = "."
@@ -81,7 +82,7 @@ disable_error_code = "attr-defined"
 [tool.ruff]
 # extend-exclude = ["static", "ci/templates"]
 line-length = 140
-src = ["src", "mcp/src", "tests"]
+src = ["src", "tests"]
 target-version = "py312"
 extend-exclude = ["reference", ".agents", ".codegraph"]
 

@@ -26,7 +26,7 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
     assert not any(name.startswith("测试数据/") for name in registry_files())
 
 
-@pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "mcp/tests/leaked.py", "src/leaked.py",
+@pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "tests/mcp/leaked.py", "src/leaked.py",
                                   "src/astrophoto/databases/assets.db", "src/frontend/src/leaked.py",
                                   "src/astrophoto/.astrophoto/config/settings.json"])
 def test_registry_archive(tmp_path, leak, shared_registry):
@@ -35,8 +35,8 @@ def test_registry_archive(tmp_path, leak, shared_registry):
     archive = tmp_path / "registry.zip"
     shutil.copy2(shared_registry, archive)
     names = check_registry(archive, check_versions())
-    assert "mcp/src/astrophoto_mcp/server.py" in names
-    assert "mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md" in names
+    assert "src/astrophoto/mcp/server.py" in names
+    assert "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md" in names
     assert "locales/zh/main.json" in names
     with zipfile.ZipFile(archive, "a") as package:
         package.writestr(leak, "")
@@ -67,20 +67,19 @@ from aiohttp.web import RouteTableDef
 installed = Path(sys.argv[1])
 sys.path.insert(0, str(installed))
 sys.path.insert(0, str(installed / "src"))
-sys.path.insert(0, str(installed / "mcp" / "src"))
 original_version = importlib.metadata.version
 def reject_old_distribution(name):
     if name == "astrophoto-mcp":
         raise importlib.metadata.PackageNotFoundError(name)
     return original_version(name)
 importlib.metadata.version = reject_old_distribution
-import astrophoto_mcp.server
-assert astrophoto_mcp.__version__ == __import__("tomllib").loads((installed / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-assert Path(astrophoto_mcp.server.__file__).is_relative_to(installed)
+import astrophoto.mcp.server
+assert astrophoto.mcp.__version__ == __import__("tomllib").loads((installed / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+assert Path(astrophoto.mcp.server.__file__).is_relative_to(installed)
 
 # Construct the shipped HTTP app without independent package metadata.
-from astrophoto_mcp.runtime.connections import ConnectionRegistry
-assert astrophoto_mcp.server.create_http_app("http://127.0.0.1:8188", "test-host", ConnectionRegistry(), route_prefix="/astrophoto-instance/test-host/")
+from astrophoto.mcp.runtime.connections import ConnectionRegistry
+assert astrophoto.mcp.server.create_http_app("http://127.0.0.1:8188", "test-host", ConnectionRegistry(), route_prefix="/astrophoto-instance/test-host/")
 from astrophoto.api import routes
 from astrophoto.storage import runtime
 

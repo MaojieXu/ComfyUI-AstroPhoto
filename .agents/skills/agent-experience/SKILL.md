@@ -5,7 +5,7 @@ description: 编写或修改面向模型的接口时使用，包括 MCP 工具�
 
 # 模型侧接口设计
 
-约束对象是模型读到的内容，不是给人看的文档。本项目三处模型侧接口：`mcp/src/astrophoto_mcp/tools/`（工具定义）、`mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md`（随包交付的管理 Skill）、`.agents/skills/`（开发 Agent 的 Skill）。
+约束对象是模型读到的内容，不是给人看的文档。本项目三处模型侧接口：`src/astrophoto/mcp/tools/`（工具定义）、`src/astrophoto/mcp/skills/astrophoto-management/SKILL.md`（随包交付的管理 Skill）、`.agents/skills/`（开发 Agent 的 Skill）。
 
 ## 上下文与发现
 

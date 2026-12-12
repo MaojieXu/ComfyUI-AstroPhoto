@@ -396,7 +396,7 @@ def test_unscheduled_import_is_reconciled_on_next_storage_start(tmp_path, monkey
 
 def test_mcp_local_equipment_and_catalog_without_tokens(tmp_path, monkeypatch):
     from fastmcp import Client
-    from astrophoto_mcp.server import create_server
+    from astrophoto.mcp.server import create_server
 
     async def exercise():
         async with library_client(tmp_path) as (client, _):
@@ -433,7 +433,7 @@ def test_bound_mcp_request_cannot_write_to_replacement_instance(tmp_path):
 @pytest.mark.parametrize("external_workspace", [False, True])
 def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, external_workspace):
     from fastmcp import Client
-    from astrophoto_mcp.server import create_server
+    from astrophoto.mcp.server import create_server
 
     source = tmp_path / 'source.fit'
     source.write_bytes(b'original')
@@ -561,7 +561,7 @@ def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_pat
 def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
     from fastmcp import Client
 
-    from astrophoto_mcp.server import create_server
+    from astrophoto.mcp.server import create_server
 
     source = tmp_path / "legacy.fit"
     source.write_bytes(b"original")

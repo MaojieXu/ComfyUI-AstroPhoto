@@ -17,9 +17,9 @@ from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.system.startup_log import StartupLog
 from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
-from astrophoto_mcp.server import create_server
-from astrophoto_mcp.api.library.client import LibraryClient
-from astrophoto_mcp.api.projects.client import ProjectAPI
+from astrophoto.mcp.server import create_server
+from astrophoto.mcp.api.library.client import LibraryClient
+from astrophoto.mcp.api.projects.client import ProjectAPI
 
 
 def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeypatch):
@@ -88,7 +88,7 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
             await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
             })
-            from astrophoto_mcp.api.library.client import LibraryAPI
+            from astrophoto.mcp.api.library.client import LibraryAPI
 
             seen = []
             async def reject_submit(self, method, route, *, body=None, result, expected_instance=None):
@@ -259,7 +259,7 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
 
 def test_import_failure_limit_matches_mcp_completed_receipt():
     from astrophoto.assets.imports.service import AssetImportService, COUNTS
-    from astrophoto_mcp.api.library.client import LibraryAPI
+    from astrophoto.mcp.api.library.client import LibraryAPI
 
     service = object.__new__(AssetImportService)
     service.ops = SimpleNamespace(advance=lambda *_args, **_kwargs: None)

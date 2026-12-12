@@ -107,8 +107,8 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
                     "locales/zh/nodeDefs.json",
                     "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
-                    "mcp/src/astrophoto_mcp/__init__.py", "mcp/src/astrophoto_mcp/server.py",
-                    "mcp/src/astrophoto_mcp/skills/astrophoto-management/SKILL.md"}
+                    "src/astrophoto/mcp/__init__.py", "src/astrophoto/mcp/server.py",
+                    "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md"}
         library_modules = ("assets/imports", "assets/direct_imports", "assets/library", "assets/catalog",
                            "assets/projects", "equipment/devices", "equipment/trains")
         required.update(f"src/astrophoto/{module}/routes.py" for module in library_modules)
@@ -117,7 +117,7 @@ def check_registry(path: Path, version: str) -> list[str]:
             raise ValueError(f"Missing Registry files: {required - set(names)}")
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
             raise ValueError("Registry must ship exactly one AstroPhoto JavaScript entry")
-        allowed_roots = {"src", "js", "locales", "mcp"}
+        allowed_roots = {"src", "js", "locales"}
         shipped_sources = {"astrophoto", "astrophoto_plugin", "astrophoto_software"}
         allowed_files = {"__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
         for name in names:
@@ -125,12 +125,12 @@ def check_registry(path: Path, version: str) -> list[str]:
             prohibited = {".pyc", ".db", ".sqlite", ".sqlite3", ".log", ".tmp"}
             private = {".astrophoto", "databases", "runtime", ".staging", "objects", "outputs", "backups"}
             suffix = Path(name).suffix
-            if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if parts[0] == "mcp" else set()))
+            mcp_source = parts[:3] == ("src", "astrophoto", "mcp")
+            shipped = parts[0] == "src" and len(parts) > 2 and parts[1] in shipped_sources
+            if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if mcp_source else set()))
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
-                    or (parts[0] == "src" and name != "src/__init__.py"
-                        and not (len(parts) > 2 and parts[1] in shipped_sources and suffix == ".py"))
-                    or (parts[0] == "mcp" and not (name.startswith("mcp/src/astrophoto_mcp/") and
-                        (suffix == ".py" or name.startswith("mcp/src/astrophoto_mcp/skills/"))))
+                    or (parts[0] == "src" and not shipped and name != "src/__init__.py")
+                    or (shipped and suffix != ".py" and not (mcp_source and name.startswith("src/astrophoto/mcp/skills/")))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]

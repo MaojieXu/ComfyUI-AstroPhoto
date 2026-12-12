@@ -22,7 +22,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
 
-服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 不导入 `astrophoto` 或 `extension`，素材、设备、项目、画布和工作流能力都经公开 HTTP API 取得，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)，该边界由 `tests/packaging/test_mcp_boundary.py` 检查。
+服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 与业务核心同在 `src/astrophoto/` 包内，素材、设备、项目、画布和工作流能力目前仍经扩展的公开 HTTP API 取得，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)。唯一自动门禁是 `tests/packaging/test_library_architecture.py` 对 MCP 直接使用 SQLite/SQLAlchemy 的限制，其余导入边界靠评审。
 
 ## 连接与会话
 
@@ -40,7 +40,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 构件清单、从解压构件导入及部分回环 HTTP 会话行为已通过自动化测试；它们不能替代真实 ComfyUI 宿主、Manager 安装或用户预览。Codex、Pi、DeepSeek Harness、OpenCode 和腾讯 WorkBuddy 的各自 HTTP 配置、连接、断开和角色兼容尚需逐项实测。
 
-服务端实现以 `src/astrophoto/host/mcp_runtime.py`、`mcp/src/astrophoto_mcp/server.py` 和 `runtime/connections.py` 为准。
+服务端实现以 `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/mcp/server.py` 和 `runtime/connections.py` 为准。
 
 ## 产品 Skills
 
@@ -61,7 +61,9 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 | 范围 | 入口 |
 | --- | --- |
-| 业务模块 | `mcp/src/astrophoto_mcp/{server.py,protocol/,api/,operations/,tools/,runtime/}` |
+| 业务模块 | `src/astrophoto/mcp/{server.py,protocol/,api/,operations/,tools/,runtime/}` |
 | 运行时装配 | `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/api/security.py` |
-| 测试 | `mcp/tests/`、`tests/packaging/test_mcp_boundary.py`、`tests/packaging/test_contents.py` |
+| 测试 | `tests/mcp/`、`tests/packaging/test_library_architecture.py`、`tests/packaging/test_contents.py` |
 | 相关 Skill | [mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |
+
+MCP 测试与其他扩展测试共用根 pytest 配置和同一个开发环境，从仓库根执行 `uv run pytest tests/mcp` 运行回归；真实宿主与具体 Agent 客户端仍需单独验证，见[开发指南](../development.md)。

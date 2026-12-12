@@ -90,7 +90,7 @@ Siril 软件管理使用 `siril.software` 记录搜索及配置操作的终态�
 | --- | --- |
 | 后端与节点 | 使用 `astrophoto.system.runlog.record` 或已有上下文中的 `RunLog.record`。事件类型、来源和允许的属性在 `src/astrophoto/system/log_events.py` 中登记。 |
 | 前端 | 通过 `src/frontend/src/api/failureReporting.ts` 上报独立的浏览器失败。宿主节点错误缺少结构化证据时，详情入口仍可用 `notificationReporting.ts` 记录浏览器的观察。页面每次初始化上报一次。 |
-| 内置 MCP | 通过 `astrophoto_mcp.runtime.runlog.RunLog` 和现有工具、HTTP 中间件发出事件，由宿主注入的 sink 写入同一文件。 |
+| 内置 MCP | 通过 `astrophoto.mcp.runtime.runlog.RunLog` 和现有工具、HTTP 中间件发出事件，由宿主注入的 sink 写入同一文件。 |
 
 例如后端在已装配的运行时记录启动结果，可调用 `runlog.record("backend.started", "finished", outcome="succeeded", source="host.lifecycle")`。新增事件先核对事件注册和属性白名单，再在掌握操作事实的位置记录结果。
 
@@ -144,7 +144,7 @@ AstroPhoto 错误通知显示具体原因，详情呈现已有的错误事实、
 | 范围 | 入口 |
 | --- | --- |
 | 错误目录 | `src/astrophoto/core/error_catalog.py`、`src/astrophoto/api/errors.py` |
-| 日志 | `src/astrophoto/system/{log_events,startup_log,runlog}.py`、`mcp/src/astrophoto_mcp/runtime/runlog.py` |
+| 日志 | `src/astrophoto/system/{log_events,startup_log,runlog}.py`、`src/astrophoto/mcp/runtime/runlog.py` |
 | 前端上报与会话日志下载 | `src/astrophoto/system/{diagnostics,schemas,routes}.py`、`src/frontend/src/api/{failureReporting,notificationReporting,diagnostics}.ts`、`src/frontend/src/features/diagnostics/` |
 | 兼容性 | `src/astrophoto/host/compatibility.py`、`src/astrophoto/system/status.py` |
-| 测试 | `tests/backend/test_runlog.py`、`tests/backend/test_error_catalog.py`、`tests/integration/test_diagnostics.py`、`mcp/tests/runtime/logging/`、`tests/packaging/test_error_catalog_translations.py` |
+| 测试 | `tests/backend/test_runlog.py`、`tests/backend/test_error_catalog.py`、`tests/integration/test_diagnostics.py`、`tests/mcp/runtime/logging/`、`tests/packaging/test_error_catalog_translations.py` |

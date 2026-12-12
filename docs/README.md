@@ -13,7 +13,7 @@
 | 修改 Siril 处理、预览或结果收录 | [Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/`；`tests/backend/test_siril*.py`、`tests/integration/test_siril_api.py` |
 | 修改前端界面、宿主适配或交互 | [前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md)、[组件选型](modules/frontend-components.md) | `src/frontend/src/`；方案先确认，按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 复核 |
 | 修改错误码、日志、诊断或版本提示 | [诊断模块](modules/diagnostics.md) | `src/astrophoto/core/error_catalog.py`、`src/astrophoto/system/`；`tests/backend/test_runlog.py`、`tests/integration/test_diagnostics.py` |
-| 修改 MCP 工具、部署或 Skills | [MCP 模块](modules/mcp.md)、[MCP 契约](api/mcp/contracts.md) | `mcp/src/astrophoto_mcp/`；`mcp/tests/`、`tests/packaging/test_mcp_boundary.py` |
+| 修改 MCP 工具、部署或 Skills | [MCP 模块](modules/mcp.md)、[MCP 契约](api/mcp/contracts.md) | `src/astrophoto/mcp/`；`tests/mcp/`、`tests/packaging/test_library_architecture.py` |
 | 新增或修改 HTTP 业务接口 | [接口参考](api/README.md)、[HTTP 契约](api/http/contracts.md) | `src/astrophoto/api/`、各领域 `routes.py`；`tests/integration/`、`tests/packaging/test_api_inventory.py` |
 | 新增或修改功能、评估规则与验收 | [开发指南](development.md#新增或修改功能) | 选择入口、跨边界检查与门禁 |
 | 准备发行、安装或验证环境 | [开发指南](development.md) | `scripts/release.py`、`tests/packaging/` |

@@ -285,7 +285,7 @@ def test_equipment_errors_state_the_stage_and_reason_that_observed_them(tmp_path
 def test_equipment_mcp_crud_and_chat_deletion_against_public_http(tmp_path, monkeypatch):
     from fastmcp import Client
 
-    from astrophoto_mcp.server import create_server
+    from astrophoto.mcp.server import create_server
 
 
     async def exercise():

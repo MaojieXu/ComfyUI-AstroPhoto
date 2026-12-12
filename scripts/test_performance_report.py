@@ -19,7 +19,7 @@ SUMMARY = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)")
 
 
 def test_files(only: str | None) -> list[Path]:
-    files = sorted((ROOT / "tests").rglob("test_*.py")) + sorted((ROOT / "mcp/tests").rglob("test_*.py"))
+    files = sorted((ROOT / "tests").rglob("test_*.py"))
     if only:
         files = [path for path in files if only in path.as_posix()]
     return files

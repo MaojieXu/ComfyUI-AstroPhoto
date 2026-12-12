@@ -9,7 +9,7 @@ from fastmcp import Client
 import uvicorn
 
 from astrophoto.assets.library import writes as library_writes
-from astrophoto_mcp.server import create_server
+from astrophoto.mcp.server import create_server
 from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
 
 
@@ -160,7 +160,7 @@ def test_subframe_filename_must_be_unique(tmp_path):
 
 def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, monkeypatch):
     from fastmcp.exceptions import ToolError
-    from astrophoto_mcp.api.library.client import LibraryClient
+    from astrophoto.mcp.api.library.client import LibraryClient
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
@@ -222,7 +222,7 @@ def test_library_remove_respects_file_ownership(tmp_path):
 
 
 def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
-    from astrophoto_mcp.api.library.client import LibraryAPI
+    from astrophoto.mcp.api.library.client import LibraryAPI
 
     source = tmp_path / "impact.fit"
     source.write_bytes(b"original")

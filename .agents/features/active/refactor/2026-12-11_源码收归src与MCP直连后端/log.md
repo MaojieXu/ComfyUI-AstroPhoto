@@ -19,7 +19,7 @@
 | --- | --- | --- | --- | --- |
 | 0 | 基线与分支 | 已提交 | pending | pytest 收集 1255；nodes+backend 836 passed 57 skipped；packaging 33 passed；mcp 377 passed；integration 327 passed 1 skipped（exit=1，既有缺覆盖 `POST /catalog/calibration-candidates`）；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy 通过；`release.py check` 通过（0.0.1） |
 | 1 | Python、前端与路径消费者同迁 | 已提交 | pending | pytest nodes+backend+packaging 871 passed 57 skipped；integration 327 passed 1 skipped；mcp 377 passed；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy/check:design 通过；`release.py check` 与 `registry` 通过 |
-| 2 | MCP、测试及配套文档迁移 | 未开始 | — | — |
+| 2 | MCP、测试及配套文档迁移 | 已提交 | pending | collect 1633（基线 1255 + tests/mcp 377 + 新增 SQLite 断言 1）；pytest nodes+backend+packaging+mcp 1247 passed 57 skipped；integration 327 passed 1 skipped；ruff 通过；`release.py check` 与 `registry` 通过；真实宿主握手与工具发现未执行 |
 | 3 | equipment_get 同实例直连试点 | 未开始 | — | — |
 | 4 | 发行与文档收口 | 未开始 | — | — |
 
@@ -95,3 +95,6 @@
 - 2026-12-11：Step 1 与计划不符并已修正四处。(1) `tests/conftest.py` 不再清理任何源码包：合并为单一模块身份后，清理 `astrophoto*` 会让测试模块级导入与 fixture 重新加载得到两代模块，`isinstance(definition, RouteSpec)` 失效、monkeypatch 打在旧代上；改为只清理宿主包名 `astrophoto_extension_test.*`，并新增 session 级 `PYTHONPATH` 指向 `src`，使子进程能导入 `astrophoto`。(2) `scripts/{api_inventory,check_node,node_locales,release,seed_equipment_fixture}.py` 与 `benchmark/performance/preview_half.py` 需自行注入 `src`（`api_inventory` 暂连 `mcp/src`，Step 2 删除）。(3) `src/frontend/package.json` 的 lint 目标去掉 `src/astrophoto_plugin`（该目录只有 `.py`，ESLint 会因"全部文件被忽略"报错）。(4) `release.py::check_registry` 的路径校验按 `src/` 三段结构重写，新增拒绝 `src/leaked.py` 这类未归属包的文件，`tests/packaging/test_contents.py` 同步补两条注入用例。
 - 2026-12-11：Step 1 前端验证两次失败的原因与结论。首次 `vitest` 失败 98 条主要是缓存未建立时的并发超时，另有 `Localization.test.ts` 的 `../../../locales/` 少一层（应为 `../../../../locales/`）、7 个测试文件的 `extension/siril/frontend` 未改、两个 `tests/host/*.mjs` 的 `siril_schema.json` 少一层。全部修正后重跑 51 文件 424 测试全过。
 - 2026-12-11：Step 1 重新生成 `docs/api/inventory.json`（HTTP 127 条、MCP 59 条），`source` 字段与 `$ref` 模块路径更新为 `src/` 布局。`pnpm -C src/frontend test` 重建的 `js/main.js` 与 `js/assets/main.css` 一并提交，包含 Step 0 记录的既有前端差异。
+- 2026-12-11：Step 2 实施。`mcp/src/astrophoto_mcp/`→`src/astrophoto/mcp/`、`mcp/tests/`→`tests/mcp/`，删除 `mcp/README.md`（连接与测试入口并入 `docs/modules/mcp.md`）与 `tests/packaging/test_mcp_boundary.py`（SQLite 所有权断言迁入 `test_library_architecture.py`）。`host/mcp_runtime.py` 删除 `mcp/src` 的 `sys.path` 注入并改用 `astrophoto.mcp`；`src/astrophoto/mcp/__init__.py` 改为复用 `astrophoto.core.config.load_config().version`。
+- 2026-12-11：Step 2 与计划不符并已修正两处。(1) `tests/packaging/test_contents.py` 的安装件冒烟脚本原先把 `installed/mcp/src` 加入 `sys.path`，迁移后多余，仅保留 `installed/src`。(2) `scripts/test_performance_report.py` 的 `tests` 与 `tests/mcp` 会重复扫描，去掉后者。
+- 2026-12-11：Step 2 验证。`pyproject.toml` 的 `pythonpath` 改为 `["src", "."]`、Ruff `src` 改为 `["src", "tests"]`、`testpaths` 增加 `tests/mcp`、`norecursedirs` 去掉已不存在的 `mcp`；`-p mcp` 保留（解析到已安装的 PyPI `mcp` 包，非插件）。`.comfyignore` 删除 `mcp/*` 阶梯，`release.py` 的路径校验改为允许 `src/astrophoto/mcp/skills/` 的非 `.py` 文件并对 MCP 子树豁免 `runtime` 私有目录。

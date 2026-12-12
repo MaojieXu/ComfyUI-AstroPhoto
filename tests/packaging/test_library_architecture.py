@@ -88,3 +88,21 @@ def test_writes_use_the_callers_transaction():
             if node.func.attr in {"session", "begin", "begin_nested", "commit", "rollback"}:
                 violations.append(f"{path}:{node.lineno} calls {ast.unparse(node.func)}")
     assert not violations, "\n".join(violations)
+
+
+def test_only_the_mcp_owned_task_index_uses_sqlite():
+    """The MCP side may record its own task origins, not read the business database."""
+    mcp = ROOT / "src/astrophoto/mcp"
+    allowed = mcp / "runtime/task_origins.py"
+    assert allowed.is_file()
+    for path in mcp.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [item.name for item in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                if name == "sqlite3" or name.startswith("sqlalchemy"):
+                    assert path == allowed, f"{path.relative_to(ROOT)}: {name}"

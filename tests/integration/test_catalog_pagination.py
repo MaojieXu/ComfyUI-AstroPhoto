@@ -15,7 +15,7 @@ from astrophoto.core.config import AppConfig
 from astrophoto.database.catalog_models import CalibrationBinding, CalibrationMaster, SubframeCollection
 from astrophoto.database.library_models import LibraryRecord
 from astrophoto.database.models import Asset, AssetLocation
-from astrophoto_mcp.server import create_server
+from astrophoto.mcp.server import create_server
 
 
 def date_record(resource_id):

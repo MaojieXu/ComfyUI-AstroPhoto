@@ -148,11 +148,8 @@ class McpRuntime:
             stage = "load_listener_dependencies"
             try:
                 import uvicorn
-                package_root = str(Path(__file__).resolve().parents[3] / "mcp" / "src")
-                if package_root not in sys.path:
-                    sys.path.insert(0, package_root)
-                from astrophoto_mcp.server import create_http_app
-                from astrophoto_mcp.runtime.connections import ConnectionRegistry
+                from astrophoto.mcp.server import create_http_app
+                from astrophoto.mcp.runtime.connections import ConnectionRegistry
 
                 stage = "create_application"
                 self.connections = ConnectionRegistry()
@@ -177,7 +174,7 @@ class McpRuntime:
                 code = "PORT_IN_USE" if isinstance(exc, OSError) and exc.errno in {98, 48, 10048} else "START_FAILED"
                 if isinstance(exc, (ImportError, ModuleNotFoundError)):
                     code = "DEPENDENCY_MISSING"
-                    if isinstance(exc, ModuleNotFoundError) and (exc.name or "").startswith("astrophoto_mcp"):
+                    if isinstance(exc, ModuleNotFoundError) and (exc.name or "").startswith("astrophoto.mcp"):
                         code = "CODE_MISSING"
                 reason = {"PORT_IN_USE": "mcp_port_in_use", "DEPENDENCY_MISSING": "mcp_dependency_missing",
                           "CODE_MISSING": "mcp_code_missing"}.get(code, "mcp_start_failed")

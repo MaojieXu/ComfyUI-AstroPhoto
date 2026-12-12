@@ -5,7 +5,7 @@ import re
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
-ENTRYPOINTS = (ROOT / 'README.md', ROOT / 'AGENTS.md', ROOT / 'mcp/README.md', ROOT / 'benchmark/README.md')
+ENTRYPOINTS = (ROOT / 'README.md', ROOT / 'AGENTS.md', ROOT / 'benchmark/README.md')
 FEATURE_ROOT = ROOT / '.agents/features'
 FEATURE_STATES = {'active', 'abandoned', 'completed', 'paused'}
 FEATURE_KINDS = {'feature', 'bugfix', 'refactor', 'research'}

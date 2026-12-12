@@ -16,7 +16,7 @@
 | `src/frontend/src/` | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
 | `src/frontend/tests/`、`src/frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
 | `js/`、`locales/` | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译 |
-| `mcp/src/astrophoto_mcp/`、`mcp/tests/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 会话与任务来源 |
+| `src/astrophoto/mcp/`、`tests/mcp/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 会话与任务来源 |
 | `tests/nodes/`、`tests/backend/`、`tests/integration/`、`tests/packaging/` | 节点、后端、跨组件与可选真实宿主、版本与发行边界 |
 | `pyproject.toml`、`scripts/`、`.github/workflows/` | 版本源与 uv 项目，发行、安装验证和 Siril 翻译脚本，CI 与发布流程 |
 | `docs/`、`.agents/` | 长期文档与开发 Agent 资料；Feature 生命周期见 [feature-lifespan](../.agents/skills/feature-lifespan/SKILL.md) |
@@ -70,7 +70,7 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 uv sync --frozen
 uv run python --version
 uv lock --check
-uv run ruff check src mcp/src mcp/tests scripts tests __init__.py
+uv run ruff check src tests scripts __init__.py
 pnpm -C src/frontend install --frozen-lockfile
 pnpm -C src/frontend exec playwright install chromium
 pnpm -C src/frontend typecheck
@@ -89,7 +89,7 @@ pnpm -C src/frontend check:proxy
 
 | 层次 | 入口 | 可以证明 | 不能单独证明 |
 | --- | --- | --- | --- |
-| 单元 | `tests/nodes/`、`tests/backend/`、`mcp/tests/` | 节点 Schema、领域规则、失败和资源责任；MCP 使用内存 Client 和 HTTPX 替身 | 实际宿主、网络及外部软件行为 |
+| 单元 | `tests/nodes/`、`tests/backend/`、`tests/mcp/` | 节点 Schema、领域规则、失败和资源责任；MCP 使用内存 Client 和 HTTPX 替身 | 实际宿主、网络及外部软件行为 |
 | HTTP 集成 | `tests/integration/` 非 host | aiohttp 路由、真实请求解析、状态与数据库/文件副作用 | ComfyUI 实际加载或真实跨进程部署 |
 | 浏览器组件 | `frontend/tests/` | Vue 交互、请求失败、组件状态及部分真实构建加载 | 不同宿主版本或真实处理结果 |
 | 真实宿主 / 外部软件 | `tests/integration/` 的 host 标记、`frontend/tests/host/` | 指定版本和环境中的注册、工作流、UI 或 CLI 行为 | 其他版本、平台和未执行场景 |
@@ -99,7 +99,7 @@ pnpm -C src/frontend check:proxy
 uv run pytest tests/nodes tests/backend
 uv run pytest tests/integration -m "not host"
 uv run pytest tests/packaging
-uv run pytest mcp/tests
+uv run pytest tests/mcp
 ```
 
 节点测试核验 V3 entrypoint、节点列表、Schema、输入校验和 `NodeOutput`，使用覆盖宿主 API 的窄 test double（`tests/conftest.py`）。Core 测试验证路径/配置和导入无写入副作用。MCP 测试使用进程内 Client、HTTPX MockTransport 及回环 HTTP，与其他测试共用根 pytest 配置和同一个开发环境。根 pytest 默认收集 nodes/backend/integration/packaging，真实 host 测试默认 skip，不扫描 `reference/` 或 MCP 的测试。
@@ -191,7 +191,7 @@ pnpm -C src/frontend test:host --nodes-2
 | 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `src/frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
 | ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
 | Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
-| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `mcp/src/astrophoto_mcp/tools/`，只经宿主和扩展公开 HTTP；重新生成工具参考 |
+| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，只经宿主和扩展公开 HTTP；重新生成工具参考 |
 
 节点错误详情、任务面板、诊断对话框和通知属于用户可见前端，布局、控件和文案由主 Agent 按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 与 [AGENTS.md 的用户可见前端改动流程](../AGENTS.md#用户可见前端改动)处理，不把设计判断委派给子代理。
 
@@ -214,11 +214,11 @@ pnpm -C src/frontend test:host --nodes-2
 ### 门禁与人工审查
 
 ```sh
-uv run ruff check src mcp/src mcp/tests scripts tests __init__.py
+uv run ruff check src tests scripts __init__.py
 uv run pytest tests/nodes tests/backend
 uv run pytest tests/integration -m "not host"
 uv run pytest tests/packaging
-uv run pytest mcp/tests
+uv run pytest tests/mcp
 pnpm -C src/frontend typecheck
 pnpm -C src/frontend lint
 pnpm -C src/frontend test
@@ -226,7 +226,7 @@ pnpm -C src/frontend check:build
 pnpm -C src/frontend check:proxy
 ```
 
-自动门禁的边界：`test_frontend_translation_keys.py` 只校验字面量键；`test_mcp_boundary.py` 证明 `mcp/src` 不导入 `astrophoto`/`extension`，不证明运行时没有绕过；`test_error_catalog_translations.py` 覆盖登记的生产码和旧命名空间；`tests/backend/test_error_catalog.py` 扫描字面量 `StorageError("...")` 首参；`tests/backend/test_runlog.py` 证明当前白名单行为，不证明所有新字段都被人工归类。
+自动门禁的边界：`test_frontend_translation_keys.py` 只校验字面量键；`test_library_architecture.py` 只证明 MCP 不直接用 SQLite/SQLAlchemy，不证明运行时没有绕过业务层；`test_error_catalog_translations.py` 覆盖登记的生产码和旧命名空间；`tests/backend/test_error_catalog.py` 扫描字面量 `StorageError("...")` 首参；`tests/backend/test_runlog.py` 证明当前白名单行为，不证明所有新字段都被人工归类。
 
 需要人工或真实环境验证的内容：通知时长、去重与窄布局（组件场景测试 + 用户预览）；动态翻译键和运行时错误码（状态矩阵 + 真实错误路径）；日志新增字段的敏感性（审查 + 诊断样本）；取消与进度是否真实（隔离集成 + 真实 Siril/任务）；真实宿主节点关联、Widget 布局与焦点（8188 预览）；MCP 客户端连接与角色（真实客户端）；支持的本机卷与统一诊断文件峰值（按 Feature 的独立容量场景验证）。
 
@@ -253,7 +253,7 @@ uv run python scripts/release.py registry
 uv run python scripts/release.py artifacts --registry dist/registry.zip
 ```
 
-发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含 `mcp/src/astrophoto_mcp/` 运行源码和产品 Skill、根入口、`nodes/`、`src/astrophoto/`、Siril Python 运行文件、JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
+发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含 `src/astrophoto/mcp/` 运行源码和产品 Skill、根入口、`nodes/`、`src/astrophoto/`、Siril Python 运行文件、JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
 
 `.comfyignore` 排除 MCP 测试及项目元数据、前端源码、开发工具、测试、用户数据、数据库、日志和临时文件。构建从 Git 跟踪文件及未忽略的新文件中筛选，复制到临时目录后调用 comfy-cli 的 `zip_files` 打包，不修改用户的 Git index；`release.py` 验证必要文件、版本、依赖和排除边界，见[清单测试](../tests/packaging/test_contents.py)。不要在源码 checkout 根直接执行 `comfy node publish`，应发布经检查的暂存构件。
 

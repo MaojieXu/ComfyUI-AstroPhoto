@@ -97,11 +97,11 @@ pnpm -C src/frontend install --frozen-lockfile
 pnpm -C src/frontend build
 pnpm -C src/frontend watch
 uv run pytest tests/nodes tests/backend
-uv run pytest mcp/tests
+uv run pytest tests/mcp
 uv run pytest tests/integration -m "not host"
 pnpm -C src/frontend typecheck
 pnpm -C src/frontend lint
-uv run ruff check src mcp/src mcp/tests scripts tests __init__.py
+uv run ruff check src tests scripts __init__.py
 uv run pytest tests/packaging/test_document_navigation.py
 ```
 

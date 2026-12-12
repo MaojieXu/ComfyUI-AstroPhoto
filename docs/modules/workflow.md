@@ -76,6 +76,6 @@ MCP 和前端经宿主公开能力操作工作流文件、在线画布和队列�
 | 范围 | 入口 |
 | --- | --- |
 | 业务模块 | `src/astrophoto/workflow/`、`src/astrophoto/host/{canvas_bridge,canvas_run,workflow_files}.py` |
-| 测试 | `tests/integration/test_canvas_api.py`、`frontend/tests/host/canvas.test.ts`、`frontend/tests/host/workflowActions.test.ts`、`mcp/tests/domains/workflow/` |
+| 测试 | `tests/integration/test_canvas_api.py`、`frontend/tests/host/canvas.test.ts`、`frontend/tests/host/workflowActions.test.ts`、`tests/mcp/domains/workflow/` |
 | 前端 | `src/frontend/src/host/`、`src/frontend/src/features/nodes/` |
 | 相关 Skill | [mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |
