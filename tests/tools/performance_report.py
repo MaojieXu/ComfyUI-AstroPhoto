@@ -13,13 +13,14 @@ from pathlib import Path
 
 import psutil
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_INTERVAL = 0.1
 SUMMARY = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)")
 
 
 def test_files(only: str | None) -> list[Path]:
-    files = sorted((ROOT / "tests").rglob("test_*.py"))
+    files = sorted([*(ROOT / "tests").rglob("test_*.py"),
+                    *(ROOT / "src/astrophoto_software").rglob("test_*.py")])
     if only:
         files = [path for path in files if only in path.as_posix()]
     return files

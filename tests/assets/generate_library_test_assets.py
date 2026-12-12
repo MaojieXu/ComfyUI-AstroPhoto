@@ -1,4 +1,4 @@
-"""Generate synthetic library fixtures: python scripts/generate_library_test_assets.py OUTPUT.
+"""Generate synthetic library fixtures: python tests/assets/generate_library_test_assets.py OUTPUT.
 
 Requires the project environment (numpy, astropy and imageio-ffmpeg). OUTPUT may
 be empty or a previously generated dataset with its complete manifest. Files

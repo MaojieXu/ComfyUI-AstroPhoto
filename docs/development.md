@@ -159,9 +159,9 @@ Start-Process -FilePath $comfyPython -WorkingDirectory $comfyHostRoot -ArgumentL
 Get-Content .artifact/frontend-preview/comfy-stderr.log -Tail 20
 curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/
 curl.exe --noproxy '*' -sS -o NUL -w '%{http_code}\n' --max-time 5 http://127.0.0.1:8188/extensions/ComfyUI_AstroPhoto/main.js
-.\.venv\Scripts\python.exe scripts/generate_library_test_assets.py .artifact/test-assets
-.\.venv\Scripts\python.exe scripts/verify_library_test_assets.py .artifact/test-assets
-.\.venv\Scripts\python.exe scripts/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-managed-import --seed-equipment --execute
+.\.venv\Scripts\python.exe tests/assets/generate_library_test_assets.py .artifact/test-assets
+.\.venv\Scripts\python.exe tests/assets/verify_library_test_assets.py .artifact/test-assets
+.\.venv\Scripts\python.exe tests/assets/import_library_test_assets.py .artifact/test-assets --data-root .artifact/frontend-preview/astrophoto-managed-import --seed-equipment --execute
 ```
 
 进程 ID、首页 HTTP、扩展资源和数据目录状态分别证明进程已创建、Web 服务可用、构建产物已加载和素材库已就绪；记录本轮实际验证到的层级。沙箱中看不到端口或进程不能证明宿主未运行，应在宿主环境核对监听进程、工作区及 HTTP 状态。

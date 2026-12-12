@@ -1474,8 +1474,8 @@ def test_unified_calibration_master_import_binding_and_edit(tmp_path):
 
 
 def test_fixture_import_plans_calibration_master_with_canonical_field(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
-    from scripts.import_library_test_assets import make_tasks
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tests" / "assets"))
+    from tests.assets.import_library_test_assets import make_tasks
 
     relative = "calibration-masters/Master_Dark_180s_Bin1_2600MM_gain100_-10C.fit"
     source = tmp_path / relative

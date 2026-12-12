@@ -1,7 +1,7 @@
 """Seed a reusable equipment fixture into an existing AstroPhoto database.
 
 Run with the project's host Python, from the repository root:
-  python scripts/seed_equipment_fixture.py --database PATH_TO_EXISTING_ASSETS_DB
+  python tests/assets/seed_equipment_fixture.py --database PATH_TO_EXISTING_ASSETS_DB
 The script never initializes or migrates a database and never overwrites records.
 """
 import argparse
@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from astrophoto.database.manager import DatabaseManager, SCHEMA_REVISION
 from astrophoto.equipment.devices.schemas import CreateDevice
 from astrophoto.equipment.devices.service import EquipmentService

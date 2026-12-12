@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-- 状态：**实施中，S1、S2 已完成，S3 未开始**。D1–D7 保持有效。
+- 状态：**实施中，S1–S3 已完成，S4 未开始**。D1–D7 保持有效。
 - 目标与范围：整理测试、文档与脚本归属，保留现有覆盖和保留脚本的行为。D6 明确退役的入口除外。
-- 当前进度：S1（共享宿主替身）、S2（迁移 Siril 测试并同步收集、CI 与发行边界）已完成并提交。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
+- 当前进度：S1（共享宿主替身）、S2（迁移 Siril 测试并同步收集、CI 与发行边界）、S3（迁移测试工具与数据）已完成并提交。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过；S2 后 1642 项、1583 passed / 59 skipped，原 1640 项全部有对应，仅新增注册拆分与泄漏样本各 1 项。
 - [审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。流程缺口已在两份计划中修订。实施前按总览建立同环境基线。
 - 当前无新增方向性决策。测试范围、产品架构或 D1–D7 如需变更，先交用户决定。
 - 并行工作提示：工作树存在另一个未跟踪的 Feature 目录 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/`，非本次范围，未读取、未暂存。
@@ -130,6 +130,10 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12｜删除｜`src/__init__.py`｜S2：包标记导致 pytest 导入祖先包时执行仓库根入口。
 - 2026-12-12｜修改｜`tests/backend/test_error_catalog.py`｜S2：生产扫描跳过软件测试子树，扫描集合仍为 345 个生产文件。
 - 2026-12-12｜修改｜`tests/nodes/*`、`src/frontend/tests/host/*.mjs`、`docs/{README.md,modules/*.md}`｜S2：快照路径与文档入口同步。
+- 2026-12-12｜移动｜`scripts/{generate,verify,import}_library_test_assets.py`、`scripts/seed_equipment_fixture.py`｜S3：到 `tests/assets/`，原名不变。
+- 2026-12-12｜移动｜`scripts/test_performance_report.py`｜S3：到 `tests/tools/performance_report.py`，去掉 `test_` 前缀。
+- 2026-12-12｜移动｜`scripts/pi_shell_probe/`｜S3：到 `.agents/evidence/pi-mcp-probe/`。
+- 2026-12-12｜修改｜`tests/integration/test_photography_library.py`、`docs/development.md`｜S3：改为 `tests/assets` 路径注入与新命令。
 
 ## 关键变化
 以下按时间保留历史记录。早期数量、候选和推断以最新审计及修订方案为准。
@@ -156,3 +160,7 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12：S2 发现并修复一个方案未覆盖的收集缺陷。`src/__init__.py` 使 pytest 把 `src` 当成祖先包，导入时按 `ComfyUI_AstroPhoto.src` 解析并执行仓库根 `__init__.py`，于是单独运行 `pytest src/astrophoto_software/siril/tests` 的 314 项全部在 setup 阶段因缺少 `comfy_api` 失败；全量运行能通过只是因为先前的用例已把 `astrophoto.host.extension` 留在 `sys.modules`。删除仅含 docstring 的 `src/__init__.py` 后，Siril 树独立运行 259 passed / 55 skipped，单文件在新进程 6 项通过。同步修改 `scripts/release.py` 的 required 集与 src 分支检查、`tests/packaging/test_contents.py` 的断言；发行包 356 个成员，不含任何测试目录，345 个生产 `.py` 全部在内。
 - 2026-12-12：S2 期间 `tests/packaging` 出现 1–2 项失败，原因是并行工作新增的未跟踪 Feature 记录（`active/refactor/2026-12-12_后端架构精简与MCP深度整合`、`active/research/2026-12-11_工作流管理架构探查`）缺链接或缺少必需章节，与该迁移无关；这些路径在基线 `9ec3ec40` 不存在，未暂存、未修改。
 - 2026-12-12：S2 未验证项：真实宿主上的 `siril-host.mjs` / `siril-presentation.mjs`（缺 `COMFYUI_TEST_URL`、`ASTROPHOTO_SIRIL_TEST_CLI`、FITS 与证据目录）。两个脚本的新快照 URL 已用 node 直接解析，命中同一文件、66 个键、内容哈希一致。
+- 2026-12-12：S3 完成。四个测试数据脚本移入 `tests/assets/`（`seed_equipment_fixture.py` 的根路径改为 `parents[2] / "src"`，两个用法串同步），`test_performance_report.py` 移入 `tests/tools/performance_report.py`（根路径 `parents[2]`，扫描 `tests/` 与 `src/astrophoto_software/` 两棵树），`pi_shell_probe/` 移入 `.agents/evidence/pi-mcp-probe/`。根 `scripts/` 只剩 `release.py`、`api_inventory.py`、`render_api_reference.py`、`node_locales.py`、`start_astrophoto_dev_host.ps1` 五个工程脚本。
+- 2026-12-12：S3 只改了一处 pytest 的脚本导入（`tests/integration/test_photography_library.py` 的 `syspath_prepend` 与 `make_tasks` 来源）。其余六处 `from scripts.*`（`test_api_inventory.py:12,116,141`、`test_contents.py:12`、`test_versions.py:5`、`tests/nodes/test_registration.py:150`）仍指向未移动的工程脚本，保持不变并通过。
+- 2026-12-12：S3 验证：资产脚本生成 71 个合成文件并通过校验；两个脚本的 `--help` 可启动；性能工具对两棵树各跑一次，分别命中 `src/astrophoto_software/siril/tests/units/test_siril_session_cleanup.py` 与 `tests/packaging/test_document_navigation.py`，状态 ok；工具的文件清单一共 170 个，与 pytest 收集到的 170 个文件完全一致（双向差集为空）。全量 1582 passed / 59 skipped，另有 1 项失败仍是并行工作的未跟踪 Feature 记录所致。
+- 2026-12-12：S3 未验证项：`import_library_test_assets.py --execute` 与 `seed_equipment_fixture.py` 的真实写库路径需要在已核实的隔离宿主与数据根上进行，本轮只验证了启动、导入与 `--help`。
