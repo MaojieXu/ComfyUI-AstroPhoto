@@ -10,7 +10,7 @@ from ...system import runlog
 from ..catalog.queries import view as catalog_view
 from ...database.catalog_models import AssetName, CATALOG_MODELS
 from ...core.clock import utc_now
-from .. import change_log
+from ... import change_log
 from ..catalog.rules import data, name_key, revision
 from ..pagination import filtered_page, page
 from . import queries, tree, writes

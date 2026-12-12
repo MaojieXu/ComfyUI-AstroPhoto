@@ -1,7 +1,7 @@
 """Device persistence mutations in the service's active write transaction."""
 
 from ...database.equipment_models import Equipment
-from .. import change_log
+from ... import change_log
 from ..queries import columns
 from ..writes import insert_record, now, revise_record
 from .schemas import CreateDevice
@@ -9,10 +9,10 @@ from .schemas import CreateDevice
 
 def create(session, body: CreateDevice):
     device = insert_record(session, Equipment, body.model_dump())
-    change_log.stage(session, "device", "create", after=columns(device))
+    change_log.stage_equipment(session, "device", "create", after=columns(device))
     return device
 
 
 def remove(session, device):
-    change_log.stage(session, "device", "delete", before=columns(device))
+    change_log.stage_equipment(session, "device", "delete", before=columns(device))
     revise_record(session, device, "EQUIPMENT_VERSION_CONFLICT", "delete_equipment", deleted_at_utc=now())

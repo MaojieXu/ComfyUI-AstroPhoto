@@ -4,7 +4,7 @@ from sqlalchemy import delete
 from time import time_ns
 
 from ...core.errors import FailureEvidence, StorageError
-from .. import change_log
+from ... import change_log
 from ...database.library_models import LibraryRecord
 from . import queries
 

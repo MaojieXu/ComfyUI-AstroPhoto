@@ -9,7 +9,7 @@ from ...core.errors import FailureEvidence, StorageError
 from ...system.runlog import record_item_failure
 from ...database.catalog_models import CATALOG_MODELS, CalibrationBinding, CalibrationMaster, SubframeCollection
 from ...database.models import StorageIdentity
-from .. import change_log
+from ... import change_log
 from ..library.managed_rename import catalog_edit
 from . import planning, queries, selections, writes
 from .rules import (

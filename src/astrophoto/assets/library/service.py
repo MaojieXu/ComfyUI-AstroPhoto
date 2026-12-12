@@ -9,7 +9,7 @@ from ...storage.workspace_state import FILE_UNAVAILABLE, UNAVAILABLE, coded
 from ..groups.queries import group_summaries
 from ..library_rules import identifier
 from ..pagination import page
-from .. import change_log
+from ... import change_log
 from . import queries, result_intake, writes
 
 

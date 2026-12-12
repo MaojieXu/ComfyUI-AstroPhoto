@@ -3,6 +3,8 @@
 import ast
 import asyncio
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,6 +36,12 @@ LEASE_ALLOWED = frozenset({
     ("runtime/task_origins.py", "sqlite3"),
     ("runtime/task_origins.py", "to_thread"),
 })
+
+# Layers whose imports must stay below the business domains they serve.
+LAYER_RULES = (
+    ("src/astrophoto/database", ("astrophoto.assets", "astrophoto.equipment", "astrophoto.nodes", "astrophoto.workflow")),
+    ("src/astrophoto/storage", ("astrophoto.system.operations",)),
+)
 
 TOOL_STEP = {
     "equipment_get": "01",
@@ -67,7 +75,7 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "02"
+MIGRATED_THROUGH = "03"
 
 
 def display(path):
@@ -126,6 +134,24 @@ def import_violations(files, *, business=BUSINESS_PACKAGES, allowed=ALLOWED_MCP_
             else:
                 problems.append(f"{display(path)}:{line} imports {module} outside the protocol allow list")
     return problems
+
+
+def layer_violations(files, forbidden, *, root=ROOT / "src"):
+    """Report an import that points from a lower layer back into a higher one."""
+    problems = []
+    files = list(files)
+    if not files:
+        return ["no module was scanned"]
+    for path in files:
+        for line, module in module_imports(path, root=root):
+            if any(module == name or module.startswith(name + ".") for name in forbidden):
+                problems.append(f"{display(path)}:{line} imports {module}")
+    return problems
+
+
+def layer_files(layer):
+    """Return every module of one package, so an empty scan cannot pass as a clean one."""
+    return sorted((ROOT / layer).rglob("*.py"))
 
 
 def tool_bodies(files):
@@ -242,6 +268,23 @@ def test_mcp_does_not_import_business_implementations():
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.parametrize("layer,forbidden", LAYER_RULES)
+def test_lower_layers_do_not_import_their_callers(layer, forbidden):
+    problems = layer_violations(layer_files(layer), forbidden)
+    assert not problems, "\n".join(problems)
+
+
+def test_the_database_layer_loads_no_business_module_in_a_clean_process():
+    script = (
+        "import sys; sys.path.insert(0, 'src'); import astrophoto.database.manager; "
+        "print('\\n'.join(sorted(name for name in sys.modules if name.startswith("
+        "('astrophoto.assets', 'astrophoto.equipment', 'astrophoto.nodes', 'astrophoto.workflow')))))"
+    )
+    result = subprocess.run([sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""
+
+
 def test_mcp_does_not_manage_leases_or_threads():
     problems = lease_violations(python_files())
     assert not problems, "\n".join(problems)
@@ -268,6 +311,7 @@ def test_registered_tools_match_the_migration_plan():
 
 @pytest.mark.parametrize("case", [
     "business_import", "unknown_import", "empty_scan", "client", "session", "commit", "lease_empty", "missing_tool",
+    "layer_business", "layer_moved_scheduler", "layer_empty", "layer_relative",
 ])
 def test_the_gates_reject_a_violation(case, tmp_path):
     if case in {"business_import", "unknown_import", "empty_scan"}:
@@ -280,6 +324,27 @@ def test_the_gates_reject_a_violation(case, tmp_path):
             source.write_text(f"from {module} import thing\n", encoding="utf-8")
             problems = import_violations([source])
             assert problems and module in problems[0]
+    elif case == "layer_business":
+        source = tmp_path / "manager.py"
+        source.write_text("from astrophoto.equipment.devices import writes\n", encoding="utf-8")
+        problems = layer_violations([source], LAYER_RULES[0][1])
+        assert problems and "astrophoto.equipment.devices" in problems[0]
+    elif case == "layer_moved_scheduler":
+        source = tmp_path / "operations.py"
+        source.write_text("from astrophoto.system.operations import OperationScheduler\n", encoding="utf-8")
+        problems = layer_violations([source], LAYER_RULES[1][1])
+        assert problems and "astrophoto.system.operations" in problems[0]
+    elif case == "layer_relative":
+        package = tmp_path / "src/astrophoto/database"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        source = package / "manager.py"
+        source.write_text("from ..equipment.devices import writes\n", encoding="utf-8")
+        problems = layer_violations([source], LAYER_RULES[0][1], root=tmp_path / "src")
+        assert problems and "astrophoto.equipment.devices" in problems[0], problems
+    elif case == "layer_empty":
+        assert layer_violations(layer_files("src/astrophoto/nowhere"), ("astrophoto.equipment",)) == [
+            "no module was scanned"]
     elif case == "client":
         source = tmp_path / "tool.py"
         source.write_text(

@@ -20,8 +20,7 @@ from ..core.config import sync_directory
 from ..core.errors import FailureEvidence, StorageError, commit_started
 from ..core.paths import rename_noreplace
 from ..core.paths import checked_path
-from ..assets import change_log as asset_change_log
-from ..equipment import change_log
+from .. import change_log
 from . import catalog_models, library_models  # noqa: F401 - register the asset schema
 from .equipment_models import TRIGGERS
 from .models import Base
@@ -214,7 +213,6 @@ class DatabaseManager:
                 if transaction == "write" and commit_started.get() is False:
                     commit_started.set(True)
             change_log.publish(session)
-            asset_change_log.publish(session)
             if session.info.get("library_changed") and self.on_library_changed is not None:
                 try:
                     self.on_library_changed()

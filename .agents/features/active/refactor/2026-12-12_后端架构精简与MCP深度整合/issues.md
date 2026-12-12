@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `04db4489`（交接），代码基线 `1ca1636e`。本轮修复与验收随同一提交交付，Step 03 取其实际 SHA。 |
-| 当前 Step 与阶段 | 03 · 未开始（00–02 已提交） |
-| 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）已提交；证据见 `.artifact/mcp-integration/00..02/` 与 `evidence/implementation/step-0{0,1,2}.md` |
-| 待处理编号 | I-004、I-005、I-008、I-011、I-013，另见下方复核 |
-| 正在运行的命令、工作目录与结果位置 | 无。修复轮根目录全量 pytest 1588 通过、59 跳过、1 条既有 Astropy 警告。HTTP 观察器 68/68，见 `.artifact/cr-final-http.json`。Ruff 通过。 |
-| 下一项具体操作 | 读取 `step-03.md`，按 Step 00–02 的闭环模式实施存储/持久任务/诊断收拢（公共能力步），先核对记录提交 `04db4489` 及后续修复，使用实际最新 HEAD 作为 BEFORE |
+| 最后核实的提交 | `76060a71`（Step 00–02 复核修复与本步 BEFORE）；本步提交 SHA 见提交后核对 |
+| 当前 Step 与阶段 | 03 · 待提交 |
+| 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）已提交；Step 03 实现、测试与审查完成；证据见 `.artifact/mcp-integration/00..03/` 与 `evidence/implementation/step-NN.md` |
+| 待处理编号 | I-004、I-005、I-008、I-011、I-013、I-014、I-015 |
+| 正在运行的命令、工作目录与结果位置 | 无。Step 03 全量 1601 通过、59 跳过、1 条既有 Astropy 警告；HTTP 68/68；Ruff 与前端检查通过。产物在 `.artifact/mcp-integration/03/`。 |
+| 下一项具体操作 | 提交 Step 03（`Consolidate storage, task and diagnostic ownership`）→ 核对 SHA → 进入 Step 04 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -24,7 +24,7 @@
 | [00](step-00.md) | 已提交 | `49e3b5ba` | `.artifact/mcp-integration/00/`、`evidence/step-00-baseline.md` | 2 轮（f57b0152、a5f2867b），结论 OK with notes | `26a3524` | I-001–I-008 |
 | [01](step-01.md) | 已提交 | `26a3524` | `.artifact/mcp-integration/01/`、`evidence/implementation/step-01.md` | 3 轮（effe4f8d、0d682b79、6435da89），结论 OK with notes，P1/P2 已处置 | `f932989` | I-004、I-009、I-010、I-011、I-012 |
 | [02](step-02.md) | 已提交 | `f932989` | `.artifact/mcp-integration/02/`、`evidence/implementation/step-02.md` | 2 轮（88e8715d、3fbeb191），第 2 轮 BLOCK 的 P1 已修并补测 | `1ca1636` | I-013 |
-| [03](step-03.md) | 未开始 | — | — | — | — | — |
+| [03](step-03.md) | 待提交 | `76060a71` | `.artifact/mcp-integration/03/`、`evidence/implementation/step-03.md` | 1 轮（211e22aa），OK with notes，无 P0/P1，6 条 P2 已处置或记录 | — | I-014、I-015 |
 | [04](step-04.md) | 未开始 | — | — | — | — | — |
 | [05](step-05.md) | 未开始 | — | — | — | — | — |
 | [06](step-06.md) | 未开始 | — | — | — | — | — |
@@ -49,6 +49,8 @@
 | I-011 | 01 | P2 | `tests/integration/test_photography_library.py` 的 `library_client` 给 `AstroPhotoRuntime` 挂了测试专用 `host_runtime` 属性，生产类没有该属性；审查指出它不属于生产契约 | 影响面仅该用例，`library_client` 每次新建运行时、无跨用例泄漏；Step 09 收口时评估是否改为单独的宿主 fixture | 待处理 | `tests/integration/test_photography_library.py:1000-1006` |
 | I-012 | 01 | P2 | 存储错配误归为运行时授权失败 | 对齐 HTTP 的 check_instance 和 workspace_identity_mismatch，记录 rejected | 已关闭 | test_bound_tools_keep_identity_receipts_and_validation |
 | I-013 | 02 | P2 | Step 02 实际 1585 通过、59 跳过。JUnit 标识少 55、新增 36，含改名与参数编号变化，净减 19 | 不能据此认定旧测试完全承接。补测分页、成员与身份校验 | 待复核 | Step 09 复核 |
+| I-014 | 03 | P2 | `src/astrophoto/change_log.py:46-47` 的 `preset` 分支随原样迁移带入，`EQUIPMENT_LOG_FIELDS["preset"]` 全仓无生产者，属死代码 | 本步按 step-03 §3.1“原样迁移”保留，不改语义；Step 09 收口时按删除死代码规则处理并复核 `entity["camera_id"]` 假设 | 待处理 | Step 03 审查 `211e22aa` P2-3；Step 09 收口 |
+| I-015 | 03 | P2 | step-03 §5.2 要求“导入一个小目录，检查任务排队与状态变化”，本步只在真实宿主验证了设备/组合事件，未跑真实导入 | 调度语义由 `tests/backend/test_operation_scheduler.py` 三项直接覆盖（在途去重、合并重投、关闭不重投）；导入链路实机核对留给 Step 05 的导入切换验收，届时补导入排队与状态变化证据 | 待人工验证 | Step 05 实施时补 |
 | I-008 | 00 | P2 | 间接调用可能绕过门禁 | 已补同模块 helper、导入别名反例和十个设备工具出站拦截。静态分析不保证覆盖跨模块动态调用 | 处理中 | 后续各步继续验证实际出站 |
 | I-007 | 00 | P1 | 本 Feature 的 `log.md`、`decision-list.md`、`plan-01`、`proposal-02`、`step-07`、`step-08` 含指向并行未入库 Feature 目录的相对链接；本地因文件存在而通过导航测试，干净检出后会断链 | 6 个文件的 12 处跨 Feature 链接改为纯文字路径（`` `../…/log.md` ``），不依赖未入库目录；对应 Feature 入库后可恢复链接 | 已关闭 | `tests/packaging/test_document_navigation.py`；本步提交的干净检出 |
 

@@ -34,9 +34,10 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 | ComfyUI 宿主 | 工作流文件、画布、节点注册与执行、队列、模型路径、宿主设置和通知；扩展只用公开接口 | Extension、浏览器适配器、MCP |
 | `__init__.py` 与 `src/astrophoto/host/` | 通过 V3 接口装配运行时、注册路由和提供节点。Bundle 声明可选节点、路由及生命周期；宿主适配器负责事件、画布连接和工作流文件 | ComfyUI、各领域、Siril Bundle |
 | `src/astrophoto/core/`、`src/astrophoto/system/` | 核心配置和错误类型归 core；宿主状态、能力与诊断记录归 system | Extension 入口、前端和 MCP |
-| `src/astrophoto/storage/` | 打开和关闭数据目录，维护工作区、容量、路径、缓存租约、作业记录；持有开库与重建的状态机、锁和失败清理。开库取得 `src/astrophoto/app.py` 的 `AstroPhotoRuntime`，业务服务的构造与恢复仍在组合根；存储不导入素材、设备模块 | 素材、节点、Siril、存储 HTTP |
+| `src/astrophoto/storage/` | 打开和关闭数据目录，维护工作区、容量、路径、缓存租约、作业记录；持有开库与重建的状态机、锁和失败清理。导入作业的状态机与调度器同文件，调度器不再单独成模块。开库取得 `src/astrophoto/app.py` 的 `AstroPhotoRuntime`，业务服务的构造与恢复仍在组合根；存储不导入素材、设备模块 | 素材、节点、Siril、存储 HTTP |
+| `src/astrophoto/change_log.py` | 各业务域在自有事务内暂存变更事实，提交后先发布设备变更事件，再按暂存顺序发布素材、项目与操作事件；不持有连接或业务规则 | 素材、设备、数据库会话 |
 | `src/astrophoto/app.py` | 装配业务服务与业务恢复：在存储运行时之上绑定素材、设备和导入服务，是唯一组合根 | 宿主装配、HTTP 注册、测试 |
-| `src/astrophoto/database` | 定义 SQLite 表、映射、索引和约束，提供连接与事务会话 | 存储、素材、设备 |
+| `src/astrophoto/database` | 定义 SQLite 表、映射、索引和约束，提供连接与事务会话；提交后调用同层 `src/astrophoto/change_log.py` 发布已暂存的业务变更事件，自身不导入业务域 | 存储、素材、设备 |
 | `src/astrophoto/assets` | 素材身份、位置、导入、项目、校准和关联。各业务模块提供公开接口，持有业务规则与事务；受管删除、改名和发布由能协调文件恢复的操作负责 | HTTP、科学来源节点、Siril 结果收录 |
 | `src/astrophoto/equipment` | 设备、设备组合、成员和快照。设备与组合分别提供 HTTP 声明和用例，维护成员类型、数量与引用一致性 | 设备 API、素材与校准 |
 | `src/astrophoto/api/` | 将业务声明挂载到宿主，检查授权、库就绪及请求体限额，解析边界输入，统一封装响应与错误 | 浏览器、MCP、其他公开 HTTP 消费者 |
