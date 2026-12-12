@@ -2,11 +2,12 @@
 
 ## 当前状态
 
-- 状态：**方案审计与流程修订已完成，尚未实施**。D1–D7 保持有效。
+- 状态：**实施中，S1 已完成，S2 未开始**。D1–D7 保持有效。
 - 目标与范围：整理测试、文档与脚本归属，保留现有覆盖和保留脚本的行为。D6 明确退役的入口除外。
-- 当前进度：完成 9 路只读探查（当前 `tests/`、`scripts/`、前端、引用面、测试文档 + 4 个参考项目）；方案见 [plan-01](plan-01-tests-scripts-organization.md)，迁移编排见 [plan-02](plan-02-migration-overview.md)，探查原稿见 [evidence/](evidence/README.md)，审计任务见 [guide_prompt](guide_prompt.md)。整理未开始。
+- 当前进度：S1（共享宿主替身）已完成并提交。基线在 `9ec3ec40` 实测：收集 1640 项、1581 passed / 59 skipped、Ruff 通过，与历史记录一致。S1 前后收集项、执行结果与跳过原因无差异。
 - [审计报告](audit-01-plan-review.md) 对照 `dabc71a6`。流程缺口已在两份计划中修订。实施前按总览建立同环境基线。
 - 当前无新增方向性决策。测试范围、产品架构或 D1–D7 如需变更，先交用户决定。
+- 并行工作提示：工作树存在另一个未跟踪的 Feature 目录 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/`，非本次范围，未读取、未暂存。
 
 ## 当前需求
 
@@ -102,7 +103,7 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 前置：所有移动、合并、删除完成。
 - 操作与输入：`uv run pytest`、`uv run ruff check src tests scripts __init__.py`、`tests/packaging` 全组、CI 命令。
 - 预期结果：所有原用例及断言均有对应，运行结果和跳过原因无未解释变化。注册拆分和泄漏样本各增 1 项，按审计基线预期 1642 项。
-- 当前验证状态：仅在 `dabc71a6` 核实 1640 项收集，非 host 集成选中 331 项。1581 passed / 59 skipped 来自上次归档，本次未重跑全量。
+- 当前验证状态：`9ec3ec40` 实测 1640 项收集、1581 passed / 59 skipped、Ruff 通过；非 host 集成 331 项待 S2 复核。S1 前后一致。
 - 本轮文档验证：`tests/packaging/test_document_navigation.py` 4 项通过，`git diff --check` 通过。迁移验收尚未执行。
 
 ## 影响文件
@@ -116,7 +117,9 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12｜修改｜同目录 `plan-01-tests-scripts-organization.md`｜把 7 处 `pytest_plugins` 表述改为 `from tests.support.host_doubles import extension`，并补实测依据。
 - 2026-12-12｜新增｜同目录 `audit-01-plan-review.md`｜原方案逐项核验、影响、修订与未验证范围。
 - 2026-12-12｜修改｜同目录 `plan-01-tests-scripts-organization.md`、`plan-02-migration-overview.md`、`log.md`｜统一决策、迁移范围、阶段依赖、CI 与验收。
-- 暂无业务代码、测试或脚本变更。
+- 2026-12-12｜新增｜`tests/support/__init__.py`、`tests/support/host_doubles.py`｜S1：`source_path`、`extension` 两个 fixture 的实现，仓库根改用 `parents[2]`。
+- 2026-12-12｜修改｜`tests/conftest.py`｜S1：改为从 `tests.support.host_doubles` 导入两个 fixture，不再保留实现。
+- 2026-12-12｜新增｜`src/astrophoto_software/siril/tests/__init__.py`、`src/astrophoto_software/siril/tests/conftest.py`｜S1：Siril 测试树骨架与显式 fixture 导入。
 
 ## 关键变化
 以下按时间保留历史记录。早期数量、候选和推断以最新审计及修订方案为准。
@@ -135,3 +138,5 @@ D5 原探针已清理。S1 保留软件测试包标记，S2 通过独立子进�
 - 2026-12-12：写审计交接说明 [guide_prompt](guide_prompt.md)，含 14 条核对清单（事实核验 4 条、清单完整性 2 条、决策一致性 3 条、验证充分性 3 条、项目规则一致性 2 条）。交付物为同目录 `audit-01-plan-review.md`，按 P0/P1/P2 分级，每条须给 `文件:行` 证据。
 - 2026-12-12：自查发现方案自身一处技术错误并已修正。plan-01 原写"共享 fixture 通过 `pytest_plugins = ["tests.support.host_doubles"]` 复用"，但 `pytest_plugins` 只允许在 rootdir 顶层 conftest 声明，在 `tests/conftest.py` 与 `src/**/tests/conftest.py` 里都会失效。已改为两处 conftest 各写 `from tests.support.host_doubles import extension`，并把探针实测结论（import 可注册、`--confcutdir` 不阻止同目录 conftest、`src/**/tests/` 必须带 `__init__.py`）写进 §4。
 - 2026-12-12：按用户要求直接修订流程和歧义，不变更 D1–D7。见 [审计报告](audit-01-plan-review.md)。原指南的只读限制适用于审计取证，后续授权只扩展到文档修订。
+- 2026-12-12：S1 建立基线并完成共享 fixture 抽取。基线留证在 `.artifact/tests-layout/before/`（收集、`-v -rs` 运行、JUnit XML、Ruff），S1 留证在 `.artifact/tests-layout/s1/`。两次均 1640 项收集、1581 passed / 59 skipped，XML 逐项结果一致。唯一 nodeid 差异是 `tests/backend/test_equipment_simple.py::test_invalid_persisted_train_references_require_recovery[camera_id-<uuid>]` 的参数 ID 含进程内随机 UUID，用例本身未变。`uv run pytest tests/nodes -q` 39 项通过；`uv run pytest --fixtures src/astrophoto_software/siril/tests` 显示两个 fixture 均来自 `tests/support/host_doubles.py`。
+- 2026-12-12：S1 未改动任何既有测试文件。空目录 `src/astrophoto_software/siril/tests/` 目前无用例，按计划在 S2 用真实用例独立验证 fixture 与子进程路径。
