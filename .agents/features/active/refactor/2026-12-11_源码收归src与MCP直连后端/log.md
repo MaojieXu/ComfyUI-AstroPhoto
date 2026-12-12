@@ -1,0 +1,92 @@
+# 源码收归 src 与 MCP 直连后端
+
+## 当前状态
+
+- 状态：活动（refactor），探查阶段。尚未修改任何业务代码。
+- 目标与范围：
+  - 需求 1：新建 `src/` 目录，把 `frontend/`、`astrophoto/`、`mcp/`、`extension/` 四个源码目录收进去，形成统一源码根。
+  - 需求 2：允许 MCP 直接调用后端业务模块（不再强制经 HTTP），也允许 MCP 只作为一层薄包装存在。
+- 前置记录：参考项目的结构与治理调研见 `.agents/features/active/research/2026-12-11_参考项目代码管理与结构组织调研/report-00-对比与治理建议.md`。
+- 当前进度：完成两轮只读探查。第一轮 6 路（源码布局、comfy-mcp 薄壳、进程内直连、MCP 对 HTTP 的依赖面、src 迁移影响面、frontend 构建影响）；第二轮 9 路（Python 包根与导入、extension 拆分、MCP 导入形态、文件级 From→To、前端配置、tests 合并、发布与 CI、docs 路径、.agents 导航）。汇总产物：`overview.md`（需求基线）、`migration-plan.md`（按 Step 的迁移工程文档）、`evidence/migration/report-01..09`。
+- 剩余工作：方案 B 已确认，后续按工程文档 Step 0–4 实施。
+- 待决定事项：Q1–Q6 与 S2 只读设备查询已确定。
+
+## 实施进度
+
+按 `migration-plan.md` 的 Step 顺序执行，每步验证通过后提交再进入下一步。
+
+| Step | 内容 | 状态 | 提交 | 验证结果 |
+| --- | --- | --- | --- | --- |
+| 0 | 基线与分支 | 已提交 | pending | pytest 收集 1255；nodes+backend 836 passed 57 skipped；packaging 33 passed；mcp 377 passed；integration 327 passed 1 skipped（exit=1，既有缺覆盖 `POST /catalog/calibration-candidates`）；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy 通过；`release.py check` 通过（0.0.1） |
+| 1 | Python、前端与路径消费者同迁 | 未开始 | — | — |
+| 2 | MCP、测试及配套文档迁移 | 未开始 | — | — |
+| 3 | equipment_get 同实例直连试点 | 未开始 | — | — |
+| 4 | 发行与文档收口 | 未开始 | — | — |
+
+状态取值：未开始 / 验证中 / 已提交 / 已回退。验证结果必须写实际用例数与结果，未执行写"未执行"。
+
+## 当前需求
+
+- R1：建立 `src/` 作为唯一源码根，收纳 `frontend/`、`astrophoto/`、`mcp/`、`extension/`。（用户已明确，2026-12-11）
+- R2：MCP 允许直接从 backend 取数据与能力，也允许 MCP 只是薄包装层。（用户已明确，2026-12-11）
+- R5：siril 部分本次**只移动位置**，不重构、不改名、不拆内部结构；其架构重设计延后。（用户已明确，2026-12-11）
+- 约束：ComfyUI 以 `custom_nodes/<目录>/__init__.py` 加载扩展，任何布局改动必须保持宿主加载、`WEB_DIRECTORY`、发行构件（`[tool.comfy] includes`、`.comfyignore`）可用。
+- 约束：本次只探查与设计；实施范围待用户选定后另行确认。
+
+## 方案与决策
+
+- 已确认的导向变更：原 `.agents/skills/mcp-develop/SKILL.md` 与 `tests/packaging/test_mcp_boundary.py` 强制 MCP 不导入 `astrophoto`/`extension`；R2 允许推翻该限制，但推翻方式（直接 import 业务模块 / 复用同一运行时对象 / 仅复用数据模型）待定。
+- 延期事项（siril 重设计）：内容——去掉「只允许一个 ProcessingBundle」的限制、把 `host/extension.py` 对具体 bundle 的硬编码 import 改成注册入口、按软件拆分目录并验证「新增软件不改动已有软件」；原因——用户明确本次只移动、未来重设计；承接项——尚无承接 Feature，待用户立项后建，本 Feature 只负责把耦合证据留在 `log.md` 的「关键变化」中。
+- siril 只移动：`src/extension/` 移动时不改名（Step 1），拆分 `plugin`/`software` 留到 Step 2。移动导致的最小改动是：两个 `_dependencies.py` 的双包根分支删除、`host/extension.py:11` 与 `extension/core/bundle.py:5` 改绝对导入、`siril/node.py:6-7` 与 `nodes/autostretch.py:78-81` 共 6 行四层/三层相对导入改绝对导入。**「siril 内部零改动」在第 1 轮探查后不成立**，已按 6 行 py + （若选 `src/web`）58 行 ts 计入计划。
+- 导入根决策：根 `__init__.py` 向 `sys.path` 注入 `src/`，跨包一律绝对导入。这是唯一不产生「同一文件两份模块身份」的方案；因此两个 `_dependencies.py` 的 `if __package__` 双分支可整体删除。
+- Step 划分：Step 0 基线与分支 → Step 1 astrophoto 与 extension 同批迁入 `src/` 并切换导入根（两者互为跨包相对导入，不能单独移动）→ Step 2 拆分 plugin/software → Step 3 MCP 与测试合并 → Step 4 前端 → Step 5 发布与 CI → Step 6 测试与文档收口。
+
+## 验收场景
+
+### S1：src 布局可用（关联 R1）
+
+- 前置：四个目录已移入 `src/`。
+- 预期结果：宿主能加载扩展（`custom_nodes/<目录>/__init__.py` 与 `WEB_DIRECTORY` 生效）、`uv run pytest` 各组通过、`pnpm -C src/frontend build` 产物仍进 `js/`、发行构件检查通过。
+- 当前验证状态：未执行。计划与验证命令见 `migration-plan.md` Step 1–6。
+
+### S1b：文件级迁移清单可执行（关联 R1）
+
+- 前置：`evidence/migration/report-04-move-python.md` 与 `report-05-move-web.md`。
+- 预期结果：每个 Step 的 From → To 与文件修改清单完整，无遗漏的调用方或配置。
+- 当前验证状态：已完成并经主 Agent 交叉核对；核对中推翻了三处早期判断（`pythonpath` 必须保留 `"."`、`mcp/__init__.py` 的 `parents[3]` 不需改、siril 内部并非零改动）。
+
+### S2：MCP 直连后端可用（关联 R2）
+
+- 前置：MCP 至少一条能力走进程内调用。
+- 预期结果：该能力不再依赖 HTTP 自调用即可工作；错误码、事务边界与资源生命周期有明确归属；未直连的能力仍可用。
+- 当前验证状态：未执行（探查阶段）。
+
+## 影响文件
+
+- 2026-12-11｜新增｜同目录 `log.md`｜建立 Feature 记录。
+- 2026-12-11｜新增｜同目录 `overview.md`｜需求总览 N1–N6 与结构约束 C1–C6。
+- 2026-12-11｜新增｜同目录 `migration-plan.md`｜按 Step 0–6 编排的迁移工程文档（取代 `plan-01-src-migration.md`）。
+- 2026-12-11｜新增｜同目录 `plan-01-src-migration.md`｜早期简版计划，已被 `migration-plan.md` 取代，保留作演进记录。
+- 2026-12-11｜新增｜同目录 `evidence/report-01..06`（第一轮）｜源码布局、comfy-mcp 薄壳、进程内直连、MCP 依赖面、src 迁移影响面、frontend 构建影响。
+- 2026-12-11｜新增｜同目录 `evidence/migration/report-01..09`（第二轮）｜Python 包根、extension 拆分、MCP 导入形态、文件级 From→To、前端配置、tests 合并、发布与 CI、docs 路径、.agents 导航。
+
+## 关键变化
+
+- 2026-12-11：用户提出需求 1（建 src 收纳四目录）与需求 2（MCP 允许直连后端或仅作薄包装），要求再次探查。据此新建本 Feature，并启动 6 路只读探查。
+- 2026-12-11：用户要求 siril 部分本次只移动、未来重设计。核对的耦合证据：`extension/` 中通用部分（`core/` + `core/nodes/`，10 文件 303 行）仅占 2%，siril 占 98%（26 文件 5,078 行 + 67 节点文件 9,115 行）；`astrophoto/host/extension.py:29-31` 的 `if len(extensions) > 1: raise ValueError("Only one processing extension is supported")` 说明「多软件解耦」只有契约没有实现；反向依赖仅 1 处硬编码（`host/extension.py:11` 从 `...extension.core.bundle` 导入）；正向依赖仅 4 个文件 20 处，收口在两个 `_dependencies.py`。结论：耦合的形态是「结构只有一种软件的形状」，不是「代码到处 import」。
+- 2026-12-11：已核对的现状约束：`pyproject.toml` 为 `[tool.uv] package = false`，靠 `[tool.pytest.ini_options] pythonpath = [".", "mcp/src"]` 导入；`norecursedirs` 排除 `frontend`、`mcp`；Ruff `src = ["nodes", "mcp/src", "tests"]`（`nodes` 为陈旧目录名）；根 `__init__.py` 以相对导入引用 `.astrophoto.host.extension` 与 `.extension.siril.bundle`，`WEB_DIRECTORY = "./js"`；`.comfyignore` 逐条裁剪 `frontend/`、`extension/*` 并保留 `extension/core/`；`scripts/release.py` 以 `Path(__file__).parents[1]` 作为仓库根。
+- 2026-12-11：用户要求深入探查后编写迁移工程文档，限定只探查与写文档，不建分支、不移文件、不改代码、不提交。按要求启动 9 路并行只读探查（源码与依赖 ×3、文件迁移 ×2、测试 ×2、文档 ×2），全部返回后由主 Agent 交叉核对。
+- 2026-12-11：交叉核对推翻三处早期判断。(1) `pythonpath` 不能只写 `["src"]`，必须 `["src", "."]`——7 处 `from scripts...` 与 `-p tests.library_http_report` 依赖根目录可导入；(2) `mcp/src/astrophoto_mcp/__init__.py` 的 `parents[3]` 移到 `src/astrophoto/mcp/__init__.py` 后仍指仓库根（实测 `parents` 链），无需改；(3) 「siril 内部零改动」不成立——`extension/siril/nodes/autostretch.py:78-81` 有四层相对导入、`siril/node.py:6-7` 有三层相对导入，在顶层包名下均越界，必须改绝对导入；若前端目录选 `src/web`，另有 58 行 ts 的目录段需替换。
+- 2026-12-11：Step 顺序确定为「astrophoto 与 extension 同批移动」——两者互为跨包相对导入（`host/extension.py:11` ↔ `core/bundle.py:5`），单独移动任一侧都会让 `...` 层级指向不存在的包。`src/extension/` 在 Step 1 保留原名，Step 2 才拆为 `src/plugin` 与 `src/software/siril`。
+- 2026-12-11：新增 `overview.md`（需求 N1–N6 与约束 C1–C6）与 `migration-plan.md`（Step 0–6 工程文档，含 6 个待决定问题 Q1–Q6）。`plan-01-src-migration.md` 作为演进记录保留，其结论以 `migration-plan.md` 为准。
+- 2026-12-11：用户决定 Q1=`src/frontend`（不是 `src/web`）、Q2=`mcp/README.md` 删除并入 `docs/modules/mcp.md`、Q3=删除 `test_mcp_boundary.py`、Q5=`mcp/__init__.py` 复用 `astrophoto.core.config`、Q6=测试镜像结构另开 Feature。`migration-plan.md` 已按此修订：`src/web` 全部改为 `src/frontend`，`software/siril/frontend/*.ts` 的 58 行引用因此零改动；`ENTRYPOINTS` 移除 `mcp/README.md`；`docs/development.md:226` 与 `mcp-develop/SKILL.md` 需改为"当前无 MCP 导入边界自动门禁"。
+- 2026-12-11：Q4 留待用户选择。实测当前 venv 与宿主 Python 环境均无 `plugin`/`software` 同名模块，`custom_nodes/` 下只有本项目；推荐保持顶层名并加启动断言（`importlib.util.find_spec` 检查占用，冲突时抛可诊断 `RuntimeError`）。
+- 2026-12-11：用户决定 Q4=`astrophoto_plugin` / `astrophoto_software`（唯一命名空间前缀）。`migration-plan.md` 已全文修订：结构图、Step 2 目录与导入、Step 4 的 tsconfig/eslint/package.json、Step 5 的 `.comfyignore` 与 `release.py` 分支、Step 6 的文档路径。目录名与包名一致，`siril/frontend` 上溯三层仍是 `src/`，因此 Q1 的 58 行零改动结论不变。前缀本身保证唯一性，不需要启动断言。
+- 2026-12-11：Q1–Q6 全部定案。最终结构：`src/{astrophoto, astrophoto_plugin, astrophoto_software/siril, frontend}` + 根 `tests/`、`js/`、`locales/`、`docs/`、`scripts/`。
+
+- 迁移计划审计：校正分步提交、测试隔离、前端与发行路径。S2 范围待用户决定，未实施迁移。
+
+- 用户确认方案 B。迁移工程文档已按 Step 0–4 排列，Step 3 以 equipment_get 按名读取为 S2 试点。本轮仅修订文档。
+- 2026-12-11：Step 0 完成。基线核对：Git 根即扩展目录，main 为 `105ae959`；原工作树保留 5 个未提交修改（`README.md`、`docs/development.md`、`js/main.js`、`js/assets/main.css`、`scripts/start_astrophoto_dev_host.ps1`）与另一个 `node-discovery` 工作树（detached `0cacc7e0`），均未触碰。在 `C:/Users/Administrator/Desktop/WorkSpace/worktrees/ComfyUI_AstroPhoto-rebuild` 从 main 创建 `feature/rebuild`，把 `refactor`、`research` 两个 Feature 目录带入新工作树，`uv sync --frozen` 与 `pnpm --dir frontend install --frozen-lockfile` 成功。
+- 2026-12-11：Step 0 基线结果与本机环境补齐。首次 `tests/packaging` 有 2 failed，均因工作树缺少被 gitignore 的本地资源：`reference/`（944 MB 参考仓库，`.gitignore:103`）与 `.agents/features/paused`（空目录，git 不跟踪）。用 junction 链接 `reference` 并创建 `paused` 空目录后 33 passed。两者属既有仓库缺陷，不在本次迁移范围；干净 checkout 与 CI 仍会缺这两项，需另开工作处理。
+- 2026-12-11：Step 0 既有失败记录。`uv run pytest tests/integration -m "not host" -p tests.library_http_report` 在干净 main 与 `feature/rebuild` 上同样报 `Library HTTP coverage: 67/68`，缺 `POST /catalog/calibration-candidates`，插件因此把退出码改为 1，尽管 327 passed、1 skipped。主工作树复现结果一致，确认与迁移无关。
