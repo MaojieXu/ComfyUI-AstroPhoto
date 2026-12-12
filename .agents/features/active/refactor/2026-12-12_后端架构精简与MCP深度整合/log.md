@@ -193,6 +193,8 @@
 
 ## 关键变化
 
+- 2026-12-12｜修改 `tests/backend/test_change_log.py`、`tests/backend/test_operation_scheduler.py`，补齐混合事务与重试上下文测试。Step 03 独立复核和实机补验通过，见[补充复核](evidence/implementation/step-03.md#补充复核)。
+
 - 2026-12-12｜Step 01–02 实机补验完成，用户确认测试相机、组合在前端出现并在授权删除后消失。见[实机验收](implementation-report.md#实机验收)。
 
 - 2026-12-12｜处理 CR-01–07。首次独立复核提出两项补充，已修正，复核及新增断言复核通过。详见 [问题记录](issues.md)。Step 03 尚未开始。

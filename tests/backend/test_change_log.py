@@ -1,5 +1,7 @@
 """Publish committed business change events once, in the documented order."""
 
+from contextlib import nullcontext
+
 import pytest
 
 from astrophoto import change_log
@@ -54,14 +56,28 @@ def test_equipment_changes_are_published_before_asset_events(runtime, events):
     assert asset["attrs"]["before"] == {"name": "a.fit"} and asset["attrs"]["after"] == {"name": "b.fit"}
 
 
-def test_a_rolled_back_transaction_publishes_nothing(runtime, events):
-    with pytest.raises(RuntimeError):
+@pytest.mark.parametrize("rollback", [False, True], ids=["commit", "rollback"])
+def test_mixed_transaction_publishes_after_commit_then_notifies(runtime, events, rollback):
+    runtime.db.on_library_changed = lambda: events.append(("notification", None, {}))
+    with pytest.raises(RuntimeError, match="forced rollback") if rollback else nullcontext():
         with runtime.db.session(transaction="write") as session:
+            session.add(Asset(id="A-1", name="a.fit", size_bytes=1, mtime_ns=1))
+            session.flush()
             change_log.queue(session, "project.change", "save_project", outcome="succeeded",
                              attrs={"action": "create", "entity_type": "project", "entity_id": "P-1"})
-            raise RuntimeError("rollback")
+            change_log.stage(session, "asset.change", "collect_output", action="create", entity_type="asset",
+                             entity_id="A-1", after={"name": "a.fit"})
+            device = dict.fromkeys(EQUIPMENT_LOG_FIELDS["device"])
+            device.update(id="D-1", name="Camera", equipment_type="camera", product_name="Model")
+            change_log.stage_equipment(session, "device", "create", after=device)
+            assert events == []
+            if rollback:
+                raise RuntimeError("forced rollback")
 
-    assert events == []
+    with runtime.db.session(transaction="read") as session:
+        assert (session.get(Asset, "A-1") is None) == rollback
+    expected = [] if rollback else ["equipment.change", "project.change", "asset.change", "notification"]
+    assert [event for event, _, _ in events] == expected
 
 
 def test_one_asset_write_publishes_exactly_one_event(runtime, events):

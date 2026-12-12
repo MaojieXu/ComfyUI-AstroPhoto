@@ -2,6 +2,7 @@
 
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from threading import Event
 
 from astrophoto.storage.operations import OperationScheduler
@@ -38,25 +39,33 @@ def test_a_running_operation_is_not_scheduled_twice():
 
 
 def test_a_retry_while_running_is_replayed_once_after_completion():
+    request = ContextVar("request", default=None)
     calls = []
     started = Event()
     release = Event()
 
     def run(operation_id):
-        calls.append(operation_id)
+        calls.append((operation_id, request.get()))
         if len(calls) == 1:
             started.set()
             release.wait(5)
 
     with ThreadPoolExecutor(2) as pool:
         scheduler = OperationScheduler(pool, run, Event())
-        scheduler.submit("op-1")
-        assert started.wait(5)
-        scheduler.submit("op-1", retry=True)
-        release.set()
+        token = request.set(0)
+        try:
+            scheduler.submit("op-1")
+            assert started.wait(5)
+            for index in range(1, 101):
+                request.set(index)
+                scheduler.submit("op-1", retry=True)
+            assert calls == [("op-1", 0)]
+        finally:
+            request.reset(token)
+            release.set()
         assert wait_for(lambda: len(calls) == 2 and not scheduler._scheduled)
 
-    assert calls == ["op-1", "op-1"]
+    assert calls == [("op-1", 0), ("op-1", 100)]
 
 
 def test_a_closing_scheduler_drops_the_pending_retry():
@@ -74,7 +83,8 @@ def test_a_closing_scheduler_drops_the_pending_retry():
         scheduler = OperationScheduler(pool, run, closing)
         scheduler.submit("op-1")
         assert started.wait(5)
-        scheduler.submit("op-1", retry=True)
+        for _ in range(100):
+            scheduler.submit("op-1", retry=True)
         closing.set()
         release.set()
         assert wait_for(lambda: not scheduler._scheduled)
