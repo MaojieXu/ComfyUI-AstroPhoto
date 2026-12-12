@@ -2,7 +2,7 @@
 
 ## 当前任务 · 单步实施
 
-阅读 [Feature 日志](log.md)、[进度](issues.md) 和 [单步实施指南](guide_prompt-implementation.md)。只完成用户指定 Step 的实现和测试代码，运行一次全量 pytest，记录结果并停止。Code Review 由 Codex 接手，Pi 不提交、不继续下一步。
+阅读 [Feature 日志](log.md)、[进度](issues.md) 和 [单步实施指南](guide_prompt-implementation.md)。只完成指定步骤的业务代码，聊天交接后停止。测试代码、全量回归和报告由 Codex 负责。Code Review 由 Codex 接手，Pi 不提交、不继续下一步。
 
 以下保留已完成的规划任务书。其权限和交付限制仅适用于当时的计划编写阶段。
 

@@ -1,17 +1,17 @@
 # Pi 执行进度与问题记录
 
-本文件记录恢复点与问题。Pi 读取当前状态，交付时只写逐步报告。Codex 在验收时维护审查结论。见[单步实施指南](guide_prompt-implementation.md)。
+本文件记录恢复点与问题。Pi 读取当前状态，交付时在聊天中简述改动。Codex 在验收时维护审查结论。见[单步实施指南](guide_prompt-implementation.md)。
 
 ## 当前恢复点
 
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | `5b80ba2d6c0e5a3f8708b9c1da20dbb3d2876e73`（Step 04 修复与验收） |
-| 当前 Step 与阶段 | 05 · 已提交（00–04 已提交） |
+| 最后核实的提交 | Step 06 `99e07734`，光变曲线测试修复 `a1cdfa98` |
+| 当前 Step 与阶段 | 06 · 已提交，下一步为 07 |
 | 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）、03（`111d8de7`）已提交；Step 04 已提交（`fa47eae5`）；证据见 `.artifact/mcp-integration/00..04/` 与 `evidence/implementation/step-NN.md` |
 | 待处理编号 | I-004、I-008、I-011、I-013、I-014、I-018、I-019 |
-| 正在运行的命令、工作目录与结果位置 | Step 05 证据位于 `.artifact/mcp-integration/05/codex/` 和 [复审记录](evidence/implementation/step-05-review.md)。 |
+| 结果位置 | `.artifact/mcp-integration/06/codex/final/` |
 | 下一项具体操作 | Step 05 已完成。Step 06 见单步实施指南。 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
@@ -27,7 +27,7 @@
 | [03](step-03.md) | 已提交 | `76060a71` | `.artifact/mcp-integration/03/`、`evidence/implementation/step-03.md` | 1 轮（211e22aa），OK with notes，无 P0/P1，6 条 P2 已处置或记录 | `111d8de7` | I-014、I-015 |
 | [04](step-04.md) | 已提交 | `2a3a028e` | `.artifact/mcp-integration/04/`、`evidence/implementation/step-04.md` | 首轮 3 路（e7c6a988 / 8bce0f99 / 049b6986）+ 复核 2 路（9af8d365 / 06ce314f）；2 个 BLOCK 的 P1 已修，复核 OK with notes | `fa47eae5` | I-016、I-017、I-018、I-019 |
 | [05](step-05.md) | 已提交 | `5b80ba2d` | [实施](evidence/implementation/step-05.md)、[复核与验收](evidence/implementation/step-05-review.md) | 两路独立审查及复核通过，用户确认前端验收通过 | 本记录所在提交 | I-005 |
-| [06](step-06.md) | 未开始 | — | — | — | — | — |
+| [06](step-06.md) | 已提交 | `c0dccf52` | [复核](evidence/implementation/step-06-review.md) | 自动化通过，真实宿主完整业务链待验 | `99e07734` | 待实机 |
 | [07](step-07.md) | 未开始 | — | — | — | — | — |
 | [08](step-08.md) | 未开始 | — | — | — | — | — |
 | [09](step-09.md) | 未开始 | — | — | — | — | — |

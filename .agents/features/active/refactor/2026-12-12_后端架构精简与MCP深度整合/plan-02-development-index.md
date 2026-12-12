@@ -126,7 +126,7 @@ Step 00 建立完整的「工具名 → 负责步骤」清单，分别核对本�
 | [08](step-08.md) | 07 | 工作流 12 个工具；59 个逐一核销 | 12 | `Move workflow execution tools to host services` |
 | [09](step-09.md) | 08 | 清理内部传输、发行与真实宿主验证 | 全量复核 | `Remove the MCP internal HTTP transport` |
 
-自 Step 05 起，Pi 只完成指定步骤的实现和测试代码，运行一次全量 pytest，写报告即停止。Codex 接手代码审查及后续验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。
+自 Step 07 起，Pi 只实现指定步骤的业务代码，完成后在聊天中交接。Codex 负责测试编写与适配、全量回归、修复复测、独立审查、文档和验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。
 
 ## 5. 工具归属核销表
 
