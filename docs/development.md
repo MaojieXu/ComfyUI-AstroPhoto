@@ -60,7 +60,7 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 
 后台启动日常宿主时使用 [启动脚本](../scripts/start_astrophoto_dev_host.ps1)。脚本先检查 8188，端口已占用时报告监听地址和进程并退出，需另行核实实例与数据根；端口空闲时启动并最多等待 120 秒，直到 ComfyUI 状态接口响应。需要排查启动失败时，使用上方的前台命令查看输出。扩展结构化日志保存在数据根中。
 
-前端 `watch` 的产物 `js/` 立即生效，刷新浏览器即可；`src/astrophoto/`、`extension/`、`nodes/` 的 Python 代码、节点注册和依赖变化必须重启宿主。只刷新浏览器会让新前端配上旧后端，表现为接口字段或响应格式与文档不符（例如预览返回旧格式）。重启前核对监听 `8188` 的进程与数据根，停止该进程后用启动脚本重新拉起。
+前端 `watch` 的产物 `js/` 立即生效，刷新浏览器即可；`src/` 下的 Python 代码、节点注册和依赖变化必须重启宿主。只刷新浏览器会让新前端配上旧后端，表现为接口字段或响应格式与文档不符（例如预览返回旧格式）。重启前核对监听 `8188` 的进程与数据根，停止该进程后用启动脚本重新拉起。
 
 ## 常用命令
 
@@ -253,7 +253,7 @@ uv run python scripts/release.py registry
 uv run python scripts/release.py artifacts --registry dist/registry.zip
 ```
 
-发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含 `src/astrophoto/mcp/` 运行源码和产品 Skill、根入口、`nodes/`、`src/astrophoto/`、Siril Python 运行文件、JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
+发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含根入口 `__init__.py`、`src/` 下 `astrophoto/`（业务核心与 MCP 运行源码及产品 Skill）、`astrophoto_plugin/`、`astrophoto_software/siril/` 的 Python 运行文件，以及 JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
 
 `.comfyignore` 排除 MCP 测试及项目元数据、前端源码、开发工具、测试、用户数据、数据库、日志和临时文件。构建从 Git 跟踪文件及未忽略的新文件中筛选，复制到临时目录后调用 comfy-cli 的 `zip_files` 打包，不修改用户的 Git index；`release.py` 验证必要文件、版本、依赖和排除边界，见[清单测试](../tests/packaging/test_contents.py)。不要在源码 checkout 根直接执行 `comfy node publish`，应发布经检查的暂存构件。
 

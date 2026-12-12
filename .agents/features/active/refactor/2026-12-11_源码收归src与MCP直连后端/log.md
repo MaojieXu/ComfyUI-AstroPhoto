@@ -17,11 +17,11 @@
 
 | Step | 内容 | 状态 | 提交 | 验证结果 |
 | --- | --- | --- | --- | --- |
-| 0 | 基线与分支 | 已提交 | pending | pytest 收集 1255；nodes+backend 836 passed 57 skipped；packaging 33 passed；mcp 377 passed；integration 327 passed 1 skipped（exit=1，既有缺覆盖 `POST /catalog/calibration-candidates`）；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy 通过；`release.py check` 通过（0.0.1） |
-| 1 | Python、前端与路径消费者同迁 | 已提交 | pending | pytest nodes+backend+packaging 871 passed 57 skipped；integration 327 passed 1 skipped；mcp 377 passed；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy/check:design 通过；`release.py check` 与 `registry` 通过 |
-| 2 | MCP、测试及配套文档迁移 | 已提交 | pending | collect 1633（基线 1255 + tests/mcp 377 + 新增 SQLite 断言 1）；pytest nodes+backend+packaging+mcp 1247 passed 57 skipped；integration 327 passed 1 skipped；ruff 通过；`release.py check` 与 `registry` 通过；真实宿主握手与工具发现未执行 |
-| 3 | equipment_get 同实例直连试点 | 已提交 | pending | 目标三组 73 passed；tests/mcp 380 passed；ruff 通过；真实宿主验收未执行（待用户） |
-| 4 | 发行与文档收口 | 未开始 | — | — |
+| 0 | 基线与分支 | 已提交 | 33d3edff | pytest 收集 1255；nodes+backend 836 passed 57 skipped；packaging 33 passed；mcp 377 passed；integration 327 passed 1 skipped（exit=1，既有缺覆盖 `POST /catalog/calibration-candidates`）；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy 通过；`release.py check` 通过（0.0.1） |
+| 1 | Python、前端与路径消费者同迁 | 已提交 | d154b966 | pytest nodes+backend+packaging 871 passed 57 skipped；integration 327 passed 1 skipped；mcp 377 passed；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy/check:design 通过；`release.py check` 与 `registry` 通过 |
+| 2 | MCP、测试及配套文档迁移 | 已提交 | b318764c | collect 1633（基线 1255 + tests/mcp 377 + 新增 SQLite 断言 1）；pytest nodes+backend+packaging+mcp 1247 passed 57 skipped；integration 327 passed 1 skipped；ruff 通过；`release.py check` 与 `registry` 通过；真实宿主握手与工具发现未执行 |
+| 3 | equipment_get 同实例直连试点 | 已提交 | 669ccf99 | 目标三组 73 passed；tests/mcp 380 passed；ruff 通过；真实宿主验收未执行（待用户） |
+| 4 | 发行与文档收口 | 已提交 | (本次提交) | 全量 pytest 1579 passed 59 skipped；ruff 通过；前端 typecheck/lint/check:build 通过（无前端改动，vitest 沿用 Step 1 结果）；`release.py check`、`registry`、`artifacts` 通过；inventory 重生成无差异；真实宿主验收未执行（待用户） |
 
 状态取值：未开始 / 验证中 / 已提交 / 已回退。验证结果必须写实际用例数与结果，未执行写"未执行"。
 
@@ -103,3 +103,7 @@
 - 2026-12-11：Step 3 测试。`tests/mcp/domains/equipment/test_equipment.py` 增三条：同实例经注入服务且零 HTTP、注入服务拒绝时回退 HTTP 且本地只调一次、本地领域失败不重试 HTTP。`tests/integration/test_equipment_api.py` 增一条：与 HTTP `/equipment/resolve` 经 `device_view` 的投影逐字段相等、组合引用一致、错误码一致、读取前后 `updated_at_utc` 不变。`tests/integration/test_mcp_runtime.py` 增一条：两个实例同名设备互不可见、关闭存储后 lookup 返回 `None`。
 - 2026-12-11：Step 3 文档更新：`AGENTS.md`、`docs/architecture.md`、`docs/development.md`、`docs/modules/mcp.md`（新增「同实例只读服务例外」）、`docs/api/mcp/contracts.md`、`.agents/skills/mcp-develop/SKILL.md` 写清只读、实例绑定、生命周期、权限与错误契约。
 - 2026-12-11：Step 3 未覆盖：真实宿主验收（目标 8188 实例、数据根、MCP 查询与 HTTP 投影核对、观察到的调用路径）未执行，等用户在真实宿主确认；自动化已证明零设备详情 HTTP 请求。
+- 2026-12-11：Step 4 收口。`release.py check`/`registry`/`artifacts --registry dist/registry.zip` 全部通过，归档 358 个文件，含 `src/__init__.py`、`src/astrophoto/mcp/skills/astrophoto-management/SKILL.md`、`src/astrophoto{,_plugin,_software}/**`、`js/main.js`、`js/assets/main.css`、`locales/**`。注入 `src/leaked.py`、`src/frontend/src/leaked.py`、`src/astrophoto/databases/assets.db`、`src/astrophoto/.astrophoto/config/settings.json` 均被 `Unexpected Registry content` 拒绝。
+- 2026-12-11：Step 4 全量验证。`uv run pytest` 1579 passed、59 skipped（= 基线 1573 + 新增 SQLite 门禁 1 + Step 3 新增 5）；`uv run pytest tests/integration -m "not host"` 327 passed、1 skipped；Ruff `src tests scripts __init__.py` 通过。前端本步无改动：typecheck、lint、check:build 通过，`js/` 相对 Step 1 提交无差异，vitest 51 文件 424 测试沿用 Step 1 结果。
+- 2026-12-11：Step 4 安装件同源。`tests/packaging/test_contents.py` 的解压冒烟证明宿主 `astrophoto.api.routes` 与 MCP `astrophoto.mcp.server` 均从归档的 `src/` 加载（`is_relative_to(installed)`）。Siril 模块依赖宿主 `comfy_api`，只核对文件在归档内与路径归属，不导入。
+- 2026-12-11：Step 4 未覆盖：真实宿主（8188）加载 `src/` 布局后的节点注册、`WEB_DIRECTORY` 资源加载、MCP 握手与 `equipment_get` 实际路径、前端界面预览，均需用户在真实宿主确认；本记录不将其视为通过。
