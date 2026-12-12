@@ -1,6 +1,6 @@
 """Copy selected files into a workflow-scoped result folder."""
 
-from .._dependencies import (
+from ._dependencies import (
     Input, Inspector, LocalizedText, NodeDefinition, Output, Preview,
     extract_failure_for_host, extract_files, extract_stage, result_scope,
 )

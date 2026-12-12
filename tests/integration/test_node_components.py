@@ -126,7 +126,7 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
 def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tmp_path, monkeypatch):
     api = import_module("astrophoto.api.routes")
     boot = import_module("astrophoto.host.bootstrap")
-    source_node = import_module("astrophoto_plugin.nodes.file_source").FILE_SOURCE
+    source_node = import_module("astrophoto.nodes.file_source").FILE_SOURCE
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
     runtime.trusted_local = True
     runtime.previews = {source_node.node_id: source_node}
@@ -227,7 +227,7 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
 def test_folder_preview_caches_each_viewed_image_and_keeps_the_last_eight(extension, monkeypatch):
     api = import_module("astrophoto.api.routes")
     boot = import_module("astrophoto.host.bootstrap")
-    folder_node = import_module("astrophoto_plugin.nodes.folder_source").FOLDER_SOURCE
+    folder_node = import_module("astrophoto.nodes.folder_source").FOLDER_SOURCE
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", extension.home / "data"))
     runtime.trusted_local = True
     runtime.previews = {folder_node.node_id: folder_node}
@@ -286,7 +286,7 @@ def test_folder_preview_caches_each_viewed_image_and_keeps_the_last_eight(extens
 def test_extract_files_reuses_its_per_file_preview_cache(extension, monkeypatch):
     api = import_module("astrophoto.api.routes")
     boot = import_module("astrophoto.host.bootstrap")
-    extract = import_module("astrophoto_plugin.nodes.extract_files").EXTRACT_FILES
+    extract = import_module("astrophoto.nodes.extract_files").EXTRACT_FILES
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", extension.home / "data2"))
     runtime.trusted_local = True
     runtime.previews = {extract.node_id: extract}

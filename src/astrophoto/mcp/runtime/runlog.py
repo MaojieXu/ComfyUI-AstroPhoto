@@ -21,6 +21,8 @@ from uuid import uuid4
 from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.middleware import Middleware
 
+from ...core.error_catalog import spec_for
+from ...core.errors import StorageError
 from ..api.errors import HostResponseError, HostTransportError, ImportOutcomeUnknown
 
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -223,7 +225,13 @@ class ToolRunLog(Middleware):
             raise
         except ToolError as exc:
             code = error_code(exc)
-            if isinstance(exc, ImportOutcomeUnknown) or code.endswith("_UNCONFIRMED") or code == "IMPORT_RECEIPT_INVALID":
+            cause = exc.__cause__
+            if isinstance(cause, StorageError) and (evidence := cause.diagnostic) is not None:
+                category = spec_for(cause.code).category
+                outcome = "rejected" if category in {"input", "not_found"} else "failed"
+                fields.update(outcome=outcome, stage=evidence.stage, reason_code=evidence.reason_code,
+                              error_code=code, failure_role="primary")
+            elif isinstance(exc, ImportOutcomeUnknown) or code.endswith("_UNCONFIRMED") or code == "IMPORT_RECEIPT_INVALID":
                 fields.update(outcome="unconfirmed", stage="validate_receipt",
                               reason_code="operation_receipt_missing", error_code=code,
                               failure_role="primary",

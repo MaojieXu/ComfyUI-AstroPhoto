@@ -28,7 +28,8 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
 
 @pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "tests/mcp/leaked.py", "src/leaked.py",
                                   "src/astrophoto/databases/assets.db", "src/frontend/src/leaked.py",
-                                  "src/astrophoto/.astrophoto/config/settings.json"])
+                                  "src/astrophoto/.astrophoto/config/settings.json",
+                                  "src/astrophoto_plugin/bundle.py"])
 def test_registry_archive(tmp_path, leak, shared_registry):
     files = registry_files()
     assert not any(name.startswith(("reference/", "src/frontend/", "tests/", "benchmark/")) for name in files)
@@ -108,19 +109,17 @@ def test_built_frontend_external_urls_preserve_proxy_prefix():
 
 
 def test_registry_archive_ships_core_siril_and_node_components_runtime(tmp_path, shared_registry):
-    from astrophoto_plugin.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+    from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
     from astrophoto_software.siril.registry import NODE_DEFINITIONS
 
     files = registry_files()
     assert "src/__init__.py" in files
-    shipped = {name for name in files if name.startswith(("src/astrophoto_plugin/", "src/astrophoto_software/"))}
+    shipped = {name for name in files if name.startswith(("src/astrophoto/nodes/", "src/astrophoto_software/"))}
     expected = {
-        "src/astrophoto_plugin/__init__.py",
-        "src/astrophoto_plugin/__init__.py",
-        "src/astrophoto_plugin/bundle.py",
-        "src/astrophoto_plugin/_dependencies.py",
-        "src/astrophoto_plugin/nodes/__init__.py",
-        "src/astrophoto_plugin/nodes/registry.py",
+        "src/astrophoto/nodes/__init__.py",
+        "src/astrophoto/nodes/bundle.py",
+        "src/astrophoto/nodes/_dependencies.py",
+        "src/astrophoto/nodes/registry.py",
         "src/astrophoto_software/siril/__init__.py",
         "src/astrophoto_software/siril/_dependencies.py",
         "src/astrophoto_software/siril/bundle.py",

@@ -74,7 +74,7 @@ def registry_files(root: Path = ROOT) -> list[str]:
 
 
 def check_registry(path: Path, version: str) -> list[str]:
-    from astrophoto_plugin.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+    from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
 
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -93,8 +93,8 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "src/astrophoto/assets/fits.py", "src/astrophoto/assets/library/fits_routes.py",
                     "src/astrophoto/workflow/preview/routes.py", "src/astrophoto/host/bundles.py",
                     "src/__init__.py", "src/astrophoto_software/siril/__init__.py",
-                    "src/astrophoto_plugin/__init__.py", "src/astrophoto_plugin/bundle.py", "src/astrophoto_plugin/_dependencies.py",
-                    "src/astrophoto_plugin/nodes/__init__.py", "src/astrophoto_plugin/nodes/registry.py",
+                    "src/astrophoto/nodes/__init__.py", "src/astrophoto/nodes/bundle.py",
+                    "src/astrophoto/nodes/_dependencies.py", "src/astrophoto/nodes/registry.py",
                     "src/astrophoto/host/scientific_node.py", "src/astrophoto/workflow/node_definition.py",
                     "src/astrophoto/workflow/preview/definition.py",
                     "src/astrophoto_software/siril/_dependencies.py", "src/astrophoto_software/siril/bundle.py", "src/astrophoto_software/siril/node.py",
@@ -118,7 +118,7 @@ def check_registry(path: Path, version: str) -> list[str]:
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
             raise ValueError("Registry must ship exactly one AstroPhoto JavaScript entry")
         allowed_roots = {"src", "js", "locales"}
-        shipped_sources = {"astrophoto", "astrophoto_plugin", "astrophoto_software"}
+        shipped_sources = {"astrophoto", "astrophoto_software"}
         allowed_files = {"__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
         for name in names:
             parts = Path(name).parts

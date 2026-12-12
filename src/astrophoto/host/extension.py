@@ -8,9 +8,9 @@ from time import monotonic
 
 from comfy_api.latest import ComfyAPI, ComfyExtension, io
 
-from astrophoto_plugin.bundle import node_types as core_node_types
 from ..api.routes import existing_runtime, register_routes
 from ..api.security import trusted_deployment
+from ..nodes.bundle import node_types as core_node_types
 from ..system.log_events import SLOW_HOST_STARTUP_MS
 from ..system.startup_log import StartupLog
 from ..workflow.results import prompt_result_cache_provider

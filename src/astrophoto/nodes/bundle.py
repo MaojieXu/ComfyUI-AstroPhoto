@@ -2,8 +2,8 @@
 
 from comfy_api.latest import io
 
-from astrophoto.host.scientific_node import ScientificNode
-from .nodes.registry import NODE_DEFINITIONS
+from ..host.scientific_node import ScientificNode
+from .registry import NODE_DEFINITIONS
 
 
 class _CoreNode(ScientificNode, io.ComfyNode):

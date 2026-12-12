@@ -1,6 +1,6 @@
 """Resolve a file source into a path for downstream nodes."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, core_failure_for_host, resolve_file
+from ._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Output, Preview, core_failure_for_host, resolve_file
 
 
 def _source_kind(source):

@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+from threading import Event
 
 import httpx
 import pytest
@@ -333,3 +334,52 @@ def test_equipment_lookup_follows_one_live_storage_instance(tmp_path):
     finally:
         first.lifecycle.close()
         second.lifecycle.close()
+
+
+def test_equipment_lookup_keeps_storage_open_until_the_read_finishes(tmp_path, monkeypatch):
+    from astrophoto.core.config import AppConfig
+    from astrophoto.equipment.devices.schemas import CreateDevice
+    from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
+
+    runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "storage"))
+    initialize_storage_runtime(runtime)
+    storage = runtime.storage
+    storage.equipment.create_equipment(CreateDevice(
+        equipment_type="camera", name="Camera", product_name="Model"))
+    resolve_name = storage.equipment.resolve_name
+    entered = Event()
+    release = Event()
+
+    def pause_read(name):
+        entered.set()
+        assert release.wait(10), "the test did not resume the equipment read"
+        return resolve_name(name)
+
+    monkeypatch.setattr(storage.equipment, "resolve_name", pause_read)
+    lookup = mcp_runtime.equipment_lookup(runtime)
+    instance_id = storage.workspaces.instance_id
+
+    async def exercise():
+        reading = asyncio.create_task(lookup(instance_id, "Camera"))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            closing = asyncio.create_task(asyncio.to_thread(runtime.lifecycle.close))
+            try:
+                async with asyncio.timeout(5):
+                    while runtime.lifecycle.phase == "ready":
+                        await asyncio.sleep(0)
+                assert runtime.lifecycle.phase == "closing"
+                assert not (await asyncio.wait({closing}, timeout=0.5))[0], "storage closed while the query was paused"
+            finally:
+                release.set()
+                await asyncio.gather(reading, closing)
+        finally:
+            release.set()
+            await reading
+        assert reading.result()["name"] == "Camera"
+        assert await lookup(instance_id, "Camera") is None
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()

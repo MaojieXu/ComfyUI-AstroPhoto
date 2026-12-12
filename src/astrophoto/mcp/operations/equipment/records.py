@@ -4,8 +4,9 @@ from fastmcp.exceptions import ToolError
 
 from ....core.errors import StorageError
 from ...api import status
-from ...api.equipment.client import listing, resolve
+from ...api.equipment.client import equipment_error_code, listing, resolve
 from ...api.equipment.views import device_view, page_view
+from ...api.errors import safe_fields
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, save_page
 
@@ -32,7 +33,12 @@ async def get_equipment(client, *, name, local=None):
         try:
             item = await local(target[1], name)
         except StorageError as exc:
-            raise ToolError(f"{exc.code}: AstroPhoto local equipment resolve") from exc
+            fields = safe_fields(exc.details)
+            code = equipment_error_code(exc.code, fields, "equipment")
+            suffix = "".join(f" {field}={reason}" for field, reason in sorted(fields.items()))
+            if (evidence := exc.diagnostic) is not None:
+                suffix += f" stage={evidence.stage} reason_code={evidence.reason_code}"
+            raise ToolError(f"{code}: Resolve equipment by name on the bound host{suffix}") from exc
         if item is not None:
             if key(item["name"]) != key(name):
                 raise ToolError("INVALID_RESPONSE: equipment resolve returned a different name")

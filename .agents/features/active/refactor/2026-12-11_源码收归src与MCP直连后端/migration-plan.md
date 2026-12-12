@@ -1,6 +1,6 @@
 # AstroPhoto 迁移工程文档
 
-交付范围为统一 src 布局，并用同实例的 `equipment_get(name)` 验证 MCP 进程内设备查询。该工具按设备唯一名称取详情，含设备组合引用。分页列表、组合查询及写操作沿用原调用路径。用户已选择方案 B；以下 Step 均为待实施。
+交付范围为统一 src 布局，并用同实例的 `equipment_get(name)` 验证 MCP 进程内设备查询。该工具按设备唯一名称取详情，含设备组合引用。分页列表、组合查询及写操作沿用原调用路径。用户已选择方案 B。以下 Step 0–4 为原迁移实施顺序，已提交。复核后补充修复了设备查询的存储租约与名称校验；内置节点最终落在 `src/astrophoto/nodes/`。实际结果见 [Feature 日志](log.md)。
 
 路径相对仓库根。逐文件清单见 [Python 映射](evidence/migration/report-04-move-python.md) 和 [前端映射](evidence/migration/report-05-move-web.md)，历史清单中的目标前缀以本文为准。每个 Step 完成后检查实际 diff、运行指定验证、记录环境、用例数、失败和未覆盖项，只提交该步文件。验证失败先修正本步。真实宿主、模拟宿主和用户界面验收分别记录。
 

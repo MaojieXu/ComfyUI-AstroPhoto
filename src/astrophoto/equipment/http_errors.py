@@ -1,6 +1,6 @@
 """Translate device and optical-train validation errors for their consumers."""
 
-from ..core.errors import StorageError
+from ..core.errors import FailureEvidence, StorageError
 
 
 def validation_error(exc, location):
@@ -12,7 +12,8 @@ def validation_error(exc, location):
     field = str(error["loc"][0]) if error["loc"] else "body"
     reason = {"missing": "required", "required": "required", "extra_forbidden": "unknown_field",
               "duplicate": "duplicate"}.get(error["type"], "invalid_value")
-    return StorageError("EQUIPMENT_VALIDATION_FAILED", details={"fields": {field: reason}})
+    return StorageError("EQUIPMENT_VALIDATION_FAILED", details={"fields": {field: reason}},
+                        diagnostic=FailureEvidence("validate_input", "validate_input"))
 
 
 INPUT_POLICY = {

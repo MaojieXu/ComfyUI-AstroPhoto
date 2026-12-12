@@ -8,11 +8,11 @@
 
 | 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
 | --- | --- | --- | --- | --- | --- |
-| 导入文件 | `AstroPhotoFileSource` | 选择素材或本地文件，将路径交给下游。 | 无连线输入 | 来源文件 `IMAGE_PATH` | [file_source.py](../../src/astrophoto_plugin/nodes/file_source.py) |
-| 导入文件夹 | `AstroPhotoFolderSource` | 选择本地文件夹，预览其中的图像并将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../src/astrophoto_plugin/nodes/folder_source.py) |
-| 汇集文件 | `AstroPhotoAggregate` | 将文件和所选目录第一层的文件复制到同一结果目录。 | 文件 `IMAGE_PATH`（可扩展），文件夹 `FOLDER_PATH`（可扩展） | 汇集结果文件夹 `FOLDER_PATH` | [aggregate.py](../../src/astrophoto_plugin/nodes/aggregate.py) |
-| 提取文件 | `AstroPhotoExtractFiles` | 从目录中选择并复制所需文件。 | 来源文件夹 `FOLDER_PATH` | 提取结果文件 `IMAGE_PATH`（仅选一项时），提取结果文件夹 `FOLDER_PATH` | [extract_files.py](../../src/astrophoto_plugin/nodes/extract_files.py) |
-| 结果入库 | `AstroPhotoCollectResult` | 将连接的文件按入库设置导入素材库。 | 文件路径 `IMAGE_PATH`，入库设置控件 | 无 | [collect_result.py](../../src/astrophoto_plugin/nodes/collect_result.py) |
+| 导入文件 | `AstroPhotoFileSource` | 选择素材或本地文件，将路径交给下游。 | 无连线输入 | 来源文件 `IMAGE_PATH` | [file_source.py](../../src/astrophoto/nodes/file_source.py) |
+| 导入文件夹 | `AstroPhotoFolderSource` | 选择本地文件夹，预览其中的图像并将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../src/astrophoto/nodes/folder_source.py) |
+| 汇集文件 | `AstroPhotoAggregate` | 将文件和所选目录第一层的文件复制到同一结果目录。 | 文件 `IMAGE_PATH`（可扩展），文件夹 `FOLDER_PATH`（可扩展） | 汇集结果文件夹 `FOLDER_PATH` | [aggregate.py](../../src/astrophoto/nodes/aggregate.py) |
+| 提取文件 | `AstroPhotoExtractFiles` | 从目录中选择并复制所需文件。 | 来源文件夹 `FOLDER_PATH` | 提取结果文件 `IMAGE_PATH`（仅选一项时），提取结果文件夹 `FOLDER_PATH` | [extract_files.py](../../src/astrophoto/nodes/extract_files.py) |
+| 结果入库 | `AstroPhotoCollectResult` | 将连接的文件按入库设置导入素材库。 | 文件路径 `IMAGE_PATH`，入库设置控件 | 无 | [collect_result.py](../../src/astrophoto/nodes/collect_result.py) |
 
 结果入库首次打开「编辑入库设置」时，先选择主帧或图像结果，再填写对应表单。已保存设置的节点直接打开原表单，可用「返回」重新选择类型。「应用」保存设置，运行节点时提交导入任务。
 
@@ -176,5 +176,5 @@
 
 | 范围 | 入口 |
 | --- | --- |
-| 注册表 | `src/astrophoto_plugin/nodes/registry.py`、`src/astrophoto_software/siril/registry.py`、`src/astrophoto_software/siril/command_presentation.py` |
+| 注册表 | `src/astrophoto/nodes/registry.py`、`src/astrophoto_software/siril/registry.py`、`src/astrophoto_software/siril/command_presentation.py` |
 | 测试 | `tests/nodes/test_registration.py`、`tests/nodes/`、`frontend/tests/components/ScientificNodes.test.ts` |

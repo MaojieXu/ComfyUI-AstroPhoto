@@ -2,13 +2,13 @@
 
 ## 当前状态
 
-- 状态：活动（refactor），探查阶段。尚未修改任何业务代码。
+- 状态：活动（refactor）。原五步迁移已提交；本轮修复只读设备试点的两处回归并合并内置节点包。
 - 目标与范围：
   - 需求 1：新建 `src/` 目录，把 `frontend/`、`astrophoto/`、`mcp/`、`extension/` 四个源码目录收进去，形成统一源码根。
   - 需求 2：允许 MCP 直接调用后端业务模块（不再强制经 HTTP），也允许 MCP 只作为一层薄包装存在。
 - 前置记录：参考项目的结构与治理调研见 `.agents/features/active/research/2026-12-11_参考项目代码管理与结构组织调研/report-00-对比与治理建议.md`。
 - 当前进度：完成两轮只读探查。第一轮 6 路（源码布局、comfy-mcp 薄壳、进程内直连、MCP 对 HTTP 的依赖面、src 迁移影响面、frontend 构建影响）；第二轮 9 路（Python 包根与导入、extension 拆分、MCP 导入形态、文件级 From→To、前端配置、tests 合并、发布与 CI、docs 路径、.agents 导航）。汇总产物：`overview.md`（需求基线）、`migration-plan.md`（按 Step 的迁移工程文档）、`evidence/migration/report-01..09`。
-- 剩余工作：方案 B 已确认，后续按工程文档 Step 0–4 实施。
+- 剩余工作：完成 8188 分支宿主及用户界面验收。本轮自动化结果见「关键变化」。
 - 待决定事项：Q1–Q6 与 S2 只读设备查询已确定。
 
 ## 实施进度
@@ -21,7 +21,7 @@
 | 1 | Python、前端与路径消费者同迁 | 已提交 | d154b966 | pytest nodes+backend+packaging 871 passed 57 skipped；integration 327 passed 1 skipped；mcp 377 passed；ruff 通过；前端 typecheck/lint 通过、vitest 51 文件 424 测试通过、check:build/check:proxy/check:design 通过；`release.py check` 与 `registry` 通过 |
 | 2 | MCP、测试及配套文档迁移 | 已提交 | b318764c | collect 1633（基线 1255 + tests/mcp 377 + 新增 SQLite 断言 1）；pytest nodes+backend+packaging+mcp 1247 passed 57 skipped；integration 327 passed 1 skipped；ruff 通过；`release.py check` 与 `registry` 通过；真实宿主握手与工具发现未执行 |
 | 3 | equipment_get 同实例直连试点 | 已提交 | 669ccf99 | 目标三组 73 passed；tests/mcp 380 passed；ruff 通过；真实宿主验收未执行（待用户） |
-| 4 | 发行与文档收口 | 已提交 | (本次提交) | 全量 pytest 1579 passed 59 skipped；ruff 通过；前端 typecheck/lint/check:build 通过（无前端改动，vitest 沿用 Step 1 结果）；`release.py check`、`registry`、`artifacts` 通过；inventory 重生成无差异；真实宿主验收未执行（待用户） |
+| 4 | 发行与文档收口 | 已提交 | a2108629 | 全量 pytest 1579 passed 59 skipped；ruff 通过；前端 typecheck/lint/check:build 通过（无前端改动，vitest 沿用 Step 1 结果）；`release.py check`、`registry`、`artifacts` 通过；inventory 重生成无差异；真实宿主验收未执行（待用户） |
 
 状态取值：未开始 / 验证中 / 已提交 / 已回退。验证结果必须写实际用例数与结果，未执行写"未执行"。
 
@@ -47,7 +47,7 @@
 
 - 前置：四个目录已移入 `src/`。
 - 预期结果：宿主能加载扩展（`custom_nodes/<目录>/__init__.py` 与 `WEB_DIRECTORY` 生效）、`uv run pytest` 各组通过、`pnpm -C src/frontend build` 产物仍进 `js/`、发行构件检查通过。
-- 当前验证状态：未执行。计划与验证命令见 `migration-plan.md` Step 1–6。
+- 当前验证状态：节点测试 39 条通过，Registry 含 `src/astrophoto/nodes/` 的九个 Python 模块；真机待验收。
 
 ### S1b：文件级迁移清单可执行（关联 R1）
 
@@ -59,7 +59,7 @@
 
 - 前置：MCP 至少一条能力走进程内调用。
 - 预期结果：该能力不再依赖 HTTP 自调用即可工作；错误码、事务边界与资源生命周期有明确归属；未直连的能力仍可用。
-- 当前验证状态：未执行（探查阶段）。
+- 当前验证状态：关库等待在途设备查询及名称校验一致性两条回归通过。真实宿主验收待执行。
 
 ## 影响文件
 
@@ -69,6 +69,24 @@
 - 2026-12-11｜新增｜同目录 `plan-01-src-migration.md`｜早期简版计划，已被 `migration-plan.md` 取代，保留作演进记录。
 - 2026-12-11｜新增｜同目录 `evidence/report-01..06`（第一轮）｜源码布局、comfy-mcp 薄壳、进程内直连、MCP 依赖面、src 迁移影响面、frontend 构建影响。
 - 2026-12-11｜新增｜同目录 `evidence/migration/report-01..09`（第二轮）｜Python 包根、extension 拆分、MCP 导入形态、文件级 From→To、前端配置、tests 合并、发布与 CI、docs 路径、.agents 导航。
+
+- 2026-12-11｜移动｜内置节点归入 `astrophoto.nodes`。
+  - `src/astrophoto_plugin/nodes/__init__.py` → `src/astrophoto/nodes/__init__.py`
+  - `src/astrophoto_plugin/nodes/registry.py` → `src/astrophoto/nodes/registry.py`
+  - `src/astrophoto_plugin/nodes/aggregate.py` → `src/astrophoto/nodes/aggregate.py`
+  - `src/astrophoto_plugin/nodes/collect_result.py` → `src/astrophoto/nodes/collect_result.py`
+  - `src/astrophoto_plugin/nodes/extract_files.py` → `src/astrophoto/nodes/extract_files.py`
+  - `src/astrophoto_plugin/nodes/file_source.py` → `src/astrophoto/nodes/file_source.py`
+  - `src/astrophoto_plugin/nodes/folder_source.py` → `src/astrophoto/nodes/folder_source.py`
+  - `src/astrophoto_plugin/bundle.py` → `src/astrophoto/nodes/bundle.py`
+  - `src/astrophoto_plugin/_dependencies.py` → `src/astrophoto/nodes/_dependencies.py`
+- 2026-12-11｜删除｜`src/astrophoto_plugin/__init__.py`｜旧顶层包标记。
+- 2026-12-11｜修改｜`src/astrophoto/host/extension.py`、`scripts/node_locales.py`、`scripts/release.py`｜更新内置节点入口、翻译生成和发行边界。
+- 2026-12-11｜修改｜`src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/equipment/http_errors.py`、`src/astrophoto/mcp/api/equipment/client.py`、`src/astrophoto/mcp/operations/equipment/records.py`、`src/astrophoto/mcp/runtime/runlog.py`｜持有存储租约，共用名称校验和错误映射，记录安全诊断。
+- 2026-12-11｜修改｜`src/frontend/eslint.config.mjs`、`src/frontend/tsconfig.json`｜移除旧包的扫描路径。
+- 2026-12-11｜修改｜`tests/integration/test_equipment_api.py`、`tests/integration/test_mcp_runtime.py`、`tests/integration/test_node_components.py`、`tests/nodes/test_sources.py`、`tests/packaging/test_contents.py`｜设备查询回归、节点引用和发行验证。
+- 2026-12-11｜修改｜`docs/README.md`、`docs/architecture.md`、`docs/development.md`、`docs/modules/mcp.md`、`docs/modules/nodes.md`、`docs/modules/siril.md`、`docs/modules/workflow.md`｜更新源码定位与设备直连契约。
+- 2026-12-11｜修改｜同目录 `migration-plan.md`、`log.md`｜补记实施后的目录调整及验证。
 
 ## 关键变化
 
@@ -107,3 +125,6 @@
 - 2026-12-11：Step 4 全量验证。`uv run pytest` 1579 passed、59 skipped（= 基线 1573 + 新增 SQLite 门禁 1 + Step 3 新增 5）；`uv run pytest tests/integration -m "not host"` 327 passed、1 skipped；Ruff `src tests scripts __init__.py` 通过。前端本步无改动：typecheck、lint、check:build 通过，`js/` 相对 Step 1 提交无差异，vitest 51 文件 424 测试沿用 Step 1 结果。
 - 2026-12-11：Step 4 安装件同源。`tests/packaging/test_contents.py` 的解压冒烟证明宿主 `astrophoto.api.routes` 与 MCP `astrophoto.mcp.server` 均从归档的 `src/` 加载（`is_relative_to(installed)`）。Siril 模块依赖宿主 `comfy_api`，只核对文件在归档内与路径归属，不导入。
 - 2026-12-11：Step 4 未覆盖：真实宿主（8188）加载 `src/` 布局后的节点注册、`WEB_DIRECTORY` 资源加载、MCP 握手与 `equipment_get` 实际路径、前端界面预览，均需用户在真实宿主确认；本记录不将其视为通过。
+
+- 2026-12-11：用户要求修复设备直连的关库竞态和名称校验差异，并将内置节点包并入 src/astrophoto。五个节点声明、注册表及宿主装配归入 src/astrophoto/nodes，跟进脚本、打包断言与文档路径。equipment_get 在工作线程内持有存储租约并复用 NameLookup 的名称校验与公开 MCP 错误映射。
+- 2026-12-11：本轮复测。定向设备回归 2 passed，节点 39 passed，Ruff、前端 typecheck/lint、node_locales --check 和 357 文件 Registry 构件验证通过。Windows 沙箱内全量 1565 passed、59 skipped、7 failed、9 errors，其中错误来自实际 Siril 子进程、文件链接权限及临时 Git 索引。沙箱外复跑七条非发行失败用例全部通过，发行组 35 passed 覆盖九条出错用例。8188 使用原工作树的数据根，迁移分支尚未在真实宿主验收。

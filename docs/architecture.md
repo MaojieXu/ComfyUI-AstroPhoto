@@ -8,7 +8,7 @@ AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。Comf
 
 | 组成 | 实际入口与作用 |
 | --- | --- |
-| Extension 与 Nodes | `__init__.py`、`src/astrophoto_plugin/`：ComfyExtension V3 入口和基础节点 |
+| Extension 与 Nodes | `__init__.py`、`src/astrophoto/nodes/`：ComfyExtension V3 入口和基础节点 |
 | 宿主运行时 | `src/astrophoto/host/`：V3 扩展装配、可选 Bundle 声明、扩展开关与资源生命周期、宿主事件和画布/工作流文件适配 |
 | 业务后端 | `src/astrophoto/api/` 提供统一注册、授权和分发。业务声明随 `system/`、`storage/`、`assets/`、`equipment/`、`workflow/` 组织，采用 Pydantic v2 实现结构化 HTTP 契约；业务数据由 SQLAlchemy 写入 SQLite |
 | 处理 Bundle | `src/astrophoto_software/siril/`：Siril 软件适配、受控命令、预览和正式处理，科学节点位于 `src/astrophoto_software/siril/nodes/` |
@@ -41,7 +41,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 | `src/astrophoto/equipment` | 设备、设备组合、成员和快照。设备与组合分别提供 HTTP 声明和用例，维护成员类型、数量与引用一致性 | 设备 API、素材与校准 |
 | `src/astrophoto/api/` | 将业务声明挂载到宿主，检查授权、库就绪及请求体限额，解析边界输入，统一封装响应与错误 | 浏览器、MCP、其他公开 HTTP 消费者 |
 | `src/astrophoto/workflow/` | 画布命令、回执、工作流文件命令检查，以及节点检查和科学处理输入；通过宿主适配器接入 ComfyUI | 通用节点、浏览器、MCP |
-| `src/astrophoto_plugin/` | 内置节点声明和注册入口，调用工作流服务解析路径、汇集、提取和收录结果 | ComfyUI 工作流 |
+| `src/astrophoto/nodes/` | 内置节点声明和注册入口，调用工作流服务解析路径、汇集、提取和收录结果 | ComfyUI 工作流 |
 | 公共节点组件 | `src/astrophoto/workflow/` 提供声明和预览服务，`src/astrophoto/host/` 提供节点宿主适配，`src/frontend/src/node_components/` 按声明挂载控件 | Core 与处理扩展 |
 | `src/astrophoto_software/siril` | 已知软件和命令探测、受控 CLI 会话、候选及正式处理；持有进程、临时目录和结果发布责任 | Siril 节点、路由、预览和前端 Bundle |
 | `src/frontend/src/` | 宿主适配、界面局部状态、请求和交互；前端负责发起开库，开库结果与业务状态由服务端 API 提供 | 宿主浏览器与用户 |

@@ -23,6 +23,6 @@
     },
     "types": ["vite/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "frontend-entry.ts", "../astrophoto_plugin/**/*.ts", "../astrophoto_plugin/**/*.tsx", "../astrophoto_plugin/**/*.vue", "../astrophoto_software/**/*.ts", "../astrophoto_software/**/*.tsx", "../astrophoto_software/**/*.vue"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "frontend-entry.ts", "../astrophoto_software/**/*.ts", "../astrophoto_software/**/*.tsx", "../astrophoto_software/**/*.vue"],
   "exclude": ["node_modules", "../../js", "tests"]
 }

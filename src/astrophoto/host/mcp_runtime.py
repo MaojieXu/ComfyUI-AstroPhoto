@@ -11,10 +11,13 @@ from ipaddress import ip_address
 from contextlib import nullcontext
 
 from aiohttp import web
+from pydantic import ValidationError
 
 from ..api.contract import RouteSpec
 from ..api.dispatch import note_native_failure
 from ..api.security import direct_local_request
+from ..equipment.http_errors import validation_error as equipment_validation_error
+from ..equipment.schemas import NameLookup
 
 logger = logging.getLogger(__name__)
 
@@ -89,11 +92,19 @@ class LocalOnly:
 def equipment_lookup(runtime):
     """Read one device by name from this host's live storage, as the MCP equipment_get source."""
 
-    async def lookup(instance_id, name):
-        storage = runtime.storage
-        if storage is None or instance_id != storage.workspaces.instance_id:
-            return None
-        return await asyncio.to_thread(storage.equipment.resolve_name, name)
+    def resolve(instance_id: str, name: str) -> dict | None:
+        # Hold the lease inside the worker so cancelling the await cannot release it early.
+        with runtime.lifecycle.storage_request() as storage:
+            if storage is None or instance_id != storage.workspaces.instance_id:
+                return None
+            try:
+                validated_name = NameLookup(name=name).name
+            except ValidationError as exc:
+                raise equipment_validation_error(exc, "body") from None
+            return storage.equipment.resolve_name(validated_name)
+
+    async def lookup(instance_id: str, name: str) -> dict | None:
+        return await asyncio.to_thread(resolve, instance_id, name)
 
     return lookup
 

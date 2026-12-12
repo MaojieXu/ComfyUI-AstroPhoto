@@ -26,7 +26,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 同实例只读服务例外
 
-`equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的窄查询能力调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/mcp_runtime.py` 的 `equipment_lookup`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，只有该工具的注册处收到它。约束：查询按 `storage.workspaces.instance_id` 绑定，实例不匹配即回退 HTTP；每次调用读当前 `runtime.storage`，库关闭或重开后不会复用旧服务；领域失败按原错误码返回，不转查其他实例；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖该等价性与零 HTTP 调用。
+`equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的窄查询能力调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/mcp_runtime.py` 的 `equipment_lookup`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，只有该工具的注册处收到它。约束：查询按 `storage.workspaces.instance_id` 绑定，实例不匹配即回退 HTTP；查询持有当前存储租约，关库和重置会等待读取结束；设备名与 HTTP 路径共用校验，错误保持同一 MCP 语义；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖该等价性与零 HTTP 调用。
 
 ## 连接与会话
 

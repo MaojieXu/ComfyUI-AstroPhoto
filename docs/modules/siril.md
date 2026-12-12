@@ -109,7 +109,7 @@ Windows 内存预览处理较大 FITS 时最多使用十二个逻辑处理器，
 | `src/astrophoto_software/siril/processing.py`、`previews.py` | 独立正式 FITS 与候选 PNG 生命周期。 |
 | `src/astrophoto_software/siril/bundle.py`、`registry.py`、`node.py`、`nodes/` | 装配 Siril 服务，注册 V3 节点并定义科学路径端口。 |
 | `src/astrophoto_software/siril/routes.py`、`preview_routes.py`、`schemas.py` | 管理软件配置与预览的 HTTP 路由和请求契约，复用宿主授权。 |
-| `src/astrophoto/assets/fits.py`、`src/astrophoto/workflow/preview/`、`src/astrophoto_plugin/nodes/`、`src/astrophoto/host/scientific_node.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
+| `src/astrophoto/assets/fits.py`、`src/astrophoto/workflow/preview/`、`src/astrophoto/nodes/`、`src/astrophoto/host/scientific_node.py` | 通用 FITS 读写、来源、预览配置和 `IMAGE_PATH`，与处理 Bundle 解耦。 |
 | `src/astrophoto_software/siril/frontend/`、`src/frontend/src/node_components/` | Bundle 提供软件设置、参数与候选界面。公共前端按节点声明提供共享控件。 |
 | `tests/backend/test_siril.py`、`tests/integration/test_siril_api.py`、`frontend/tests/components/ScientificNodes.test.ts`、`frontend/tests/host/siril-host.mjs` | 后端、真实 HTTP、Vue Widget 交互和 ComfyUI 端到端证据。 |
 

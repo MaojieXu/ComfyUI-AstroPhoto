@@ -11,6 +11,23 @@ from .models import EquipmentDetail, EquipmentRecord, Impact, Page, Records, Tra
 IMPACT_TARGETS = {"equipment_impact": EquipmentDetail, "train_impact": TrainRecord}
 
 
+def equipment_error_code(code: str | None, fields: dict[str, str], kind: str) -> str | None:
+    """Map equipment service errors to the public MCP codes."""
+    if code == "EQUIPMENT_VALIDATION_FAILED" and fields.get("name") == "duplicate":
+        return "NAME_ALREADY_EXISTS"
+    if fields.get("after") == "invalid_cursor":
+        return "INVALID_CURSOR"
+    if code in ("EQUIPMENT_VERSION_CONFLICT", "DRAFT_VERSION_CONFLICT", "REVISION_CONFLICT"):
+        return "VERSION_CONFLICT"
+    if kind == "train" and "missing_equipment" in fields.values():
+        return "NAME_NOT_FOUND"
+    if kind == "train" and "duplicate" in fields.values():
+        return "DUPLICATE_MEMBER"
+    if code == "EQUIPMENT_VALIDATION_FAILED":
+        return "INVALID_ARGUMENT"
+    return code
+
+
 class EquipmentAPI(PublicHTTP):
     async def get(self, path, kind, *, params=None, collection=False, paged=False, expected_instance=None):
         return await self.request("GET", path, kind, params=params, collection=collection, paged=paged,
@@ -22,20 +39,8 @@ class EquipmentAPI(PublicHTTP):
             response = await self._response(method, PREFIX + path, params=params, body=body,
                                             expected_instance=expected_instance)
         except HostResponseError as exc:
-            code = exc.code
             fields = exc.fields
-            if code == "EQUIPMENT_VALIDATION_FAILED" and fields.get("name") == "duplicate":
-                code = "NAME_ALREADY_EXISTS"
-            elif fields.get("after") == "invalid_cursor":
-                code = "INVALID_CURSOR"
-            elif code in ("EQUIPMENT_VERSION_CONFLICT", "DRAFT_VERSION_CONFLICT", "REVISION_CONFLICT"):
-                code = "VERSION_CONFLICT"
-            elif kind == "train" and "missing_equipment" in fields.values():
-                code = "NAME_NOT_FOUND"
-            elif kind == "train" and "duplicate" in fields.values():
-                code = "DUPLICATE_MEMBER"
-            elif code == "EQUIPMENT_VALIDATION_FAILED":
-                code = "INVALID_ARGUMENT"
+            code = equipment_error_code(exc.code, fields, kind)
             suffix = "".join(f" {name}={value}" for name, value in sorted(fields.items()))
             suffix += "".join(f" {name}={value}" for name, value in exc.evidence.items())
             if exc.request_id:

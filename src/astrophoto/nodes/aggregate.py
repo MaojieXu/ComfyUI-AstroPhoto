@@ -1,6 +1,6 @@
 """Collect inputs into a single workflow-scoped folder."""
 
-from .._dependencies import (
+from ._dependencies import (
     Input, Inspector, LocalizedText, NodeDefinition, Output, Port, Preview, collect_files, core_failure_for_host, result_scope,
 )
 

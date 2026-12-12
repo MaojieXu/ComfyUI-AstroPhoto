@@ -1,6 +1,6 @@
 """Collect a connected file in the asset library."""
 
-from .._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Preview, core_failure_for_host, import_source
+from ._dependencies import Input, Inspector, LocalizedText, NodeDefinition, Preview, core_failure_for_host, import_source
 
 
 def _catalog_kind(catalog):

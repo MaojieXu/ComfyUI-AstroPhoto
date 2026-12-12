@@ -412,19 +412,33 @@ def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp
 
             over_http = await (await browser.post(EQUIPMENT + "/resolve", headers=BROWSER,
                                                   json={"name": "Camera"})).json()
-            async with Client(create_server(url, equipment_lookup=equipment_lookup(runtime)),
+            events = []
+            async with Client(create_server(url, equipment_lookup=equipment_lookup(runtime), event_sink=events.append),
                               mode="legacy") as agent:
-                local = (await agent.call_tool("equipment_get", {"name": "Camera"})).data
+                local = (await agent.call_tool("equipment_get", {"name": "  Camera  "})).data
                 assert local == device_view(over_http)
                 assert local["equipment_groups"] == ["Group"]
 
-                for name in ("Missing", ""):
+                for name, reason in (("Missing", None), ("", None), ("   ", "required"), ("Camera\0", "invalid_value")):
                     with pytest.raises(ToolError) as http_failure:
                         async with Client(create_server(url), mode="legacy") as remote:
                             await remote.call_tool("equipment_get", {"name": name})
                     with pytest.raises(ToolError) as local_failure:
                         await agent.call_tool("equipment_get", {"name": name})
                     assert str(http_failure.value).split(":")[0] == str(local_failure.value).split(":")[0]
+                    if reason:
+                        for failure in (http_failure.value, local_failure.value):
+                            assert str(failure).startswith("INVALID_ARGUMENT:")
+                            assert f"name={reason}" in str(failure)
+
+            invalid_names = [event for event in events
+                             if event["attrs"].get("tool_name") == "equipment_get"
+                             and event["error_code"] == "INVALID_ARGUMENT"]
+            assert len(invalid_names) == 2
+            for event in invalid_names:
+                assert event["outcome"] == "rejected"
+                assert event["stage"] == event["reason_code"] == "validate_input"
+                assert event["ids"]["mcp_call_id"]
 
             after = {item["id"]: item["updated_at_utc"]
                      for item in (await (await browser.get(EQUIPMENT, headers=BROWSER)).json())["items"]}
