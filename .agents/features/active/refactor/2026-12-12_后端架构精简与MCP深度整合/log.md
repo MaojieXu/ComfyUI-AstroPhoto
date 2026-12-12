@@ -1,0 +1,207 @@
+# 后端架构精简与 MCP 深度整合
+
+## 当前状态
+
+- 状态：活动（refactor）。**探查与报告阶段已完成**，已确认 D1–D3、D14，负责三项重构的公共边界与协调。
+- 目标与范围：
+  - 方向一：在「源码收归 src」与「`equipment_get` 后端直连试点」的基础上，把 MCP 的业务职责收归后端，使 MCP 最终只保留一层协议驱动层。
+  - 方向二：精简 `src/astrophoto/` 内部结构，降低职责过小的文件、重复封装与跨文件跳转带来的认知成本。
+- 当前进度：首轮探查和 Pi 的 Step 00–09 初稿已完成。三路独立静态复核后修订共享服务、任务来源、写后恢复、画布与队列、测试和验收条件。保留原始探查稿供追溯。第一阶段实施已按 R10 启动，从 Step 00 起逐步闭环，进度与问题在 [issues.md](issues.md)。
+- 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00 已实现并完成两轮独立审查，当前处于验证与提交阶段，进度见 [issues.md](issues.md)。
+- 方案 A 已确认，保持一次提交，必要时人工核对。见[恢复规则](plan-02-development-index.md#8-已确认范围与恢复规则)。本阶段没有待确认的产品选项，等待实施指令。
+- 实施交接见 [Pi Agent 实施指南](guide_prompt-implementation.md)。用户将启动指令交给 Pi，由 Pi 实现、测试、调用独立 Subagent 审查并逐步提交。用户收到全部交付后转给 Codex，按父子提交逐步核验并做整体 Code Review。本轮只准备交接材料。
+- 计划口径：59 个业务工具 + 4 个发现入口；每步以一次本地提交结束，Step 09 完成阶段验收。详细计划本身不包含实施授权。
+
+## 当前需求
+
+- R1（用户已提出）：把 MCP 的业务职责收归后端，使 MCP 仅保留一层简单的协议驱动层。探查项：MCP 与后端的重复业务逻辑、参数模型、校验、数据转换与错误处理；可替换为进程内服务调用的 HTTP 请求；HTTP/MCP/ComfyUI 节点之间业务能力的共享方式；哪些职责移交后端、哪些必须独立保留；实例管理、任务追踪、跨实例查询、工作流操作的归属；可消除的中间层与依赖。
+- R2（用户已提出）：全面探查并精简 `src/astrophoto/`：过度拆分的目录/文件/流程；纯转发、重导出、包装、参数传递模块；单一调用方且无独立价值的辅助模块；不必要的抽象、工厂、注册、依赖注入、适配层；可统一的重复实现与数据模型；历史遗留冗余；同一业务能否集中组织；目录层级、命名与依赖方向是否符合实际业务。
+- R3（用户已提出）：重新审视历史架构决策，不预设既有设计合理；调研 `reference/` 下成熟项目的组织方式。
+- R4（用户已提出）：全部材料维护在本 Feature 目录下；重要结论提供 `path:line` 或调用关系；区分事实、推断、建议。
+- R5（用户已提出）：最多 10 个 Subagent 并行探查，各写独立报告；主 Agent 交叉核验后统一汇总。
+- R6（用户已提出）：架构方向、职责边界、未来扩展方式、产品能力取舍交用户选择；常规工程问题由主 Agent 给建议。
+- 约束 C1：降低认知、开发与长期维护成本。
+- 约束 C2：分层代表职责边界，不代表必须拆成多个文件；允许一个文件完整承载一项业务职责。
+- 约束 C3：不为未经确认的未来需求提前引入复杂架构；不为减少文件数量牺牲必要业务边界。
+- 约束 C4：当前无调用方不等于功能无价值。
+- 约束 C5：从项目最终合理形态出发思考。
+- 约束 C6：文件长度仅作为探查线索。
+
+- R7（用户已确认）第一阶段串行交付。每步实现后补齐并通过测试，由独立 Subagent 审查、修复复核，本步本地提交成功后才能进入下一步。主 Agent 负责详细计划，允许并行只读探查。
+- R8（用户已确认）本 Feature 允许 MCP 在绑定宿主内直接调用公开业务服务，覆盖原先仅允许同实例 `equipment_get` 的限制。R7 将测试和审查安排到每一步的闭环，覆盖默认集中到 Feature 末尾的时序。只适用于本 Feature，不取消最终整体复核。
+- R9（用户已确认）Pi 主 Agent 独立组织每步的实现、测试、Subagent 审查、复核及本地提交。提交前保留审查范围和验收证据，交付时列出真实 BASE、各步父提交及 SHA、最终 HEAD 与报告路径。后续由 Codex 独立核对每一步的实际代码、测试和交付证据。
+- R10（用户要求）Pi 连续推进 Step 00–09，不在步骤间等待用户。问题立即写入 [issues.md](issues.md)，持续记录处理结果和恢复点。按[无人值守执行规则](guide_prompt-implementation.md#无人值守执行)处理人工验收与待决事项，最后集中交接。自动化、独立审查和逐步本地提交保留。
+
+## 方案与决策
+
+### 当前决策与三项分工（2026-12-12）
+
+- D1 按业务组织模块，共用基础设施独立。以设备、素材导入等真实调用链判断边界，文件数仅为估算。
+- D2 HTTP 与 MCP 直接调用公开业务服务。MCP 不按 HTTP 方法和路径二次调度，不访问业务库。共享入口维护就绪、租约、实例、线程及异常语义。保留宿主和浏览器所需的公开通信。
+- D3 任务凭据携带来源实例，后端校验并回查，取消 MCP 独立的 `tasks.sqlite3`。错误实例拒绝查询。导入与追加均只提交一次。收到完整凭据后可安全回查，首次响应完全丢失且无凭据时由用户核对原实例，不自动重发。原 Q5 的降级方案未采纳。
+- D14 三项独立维护需求和验收。本记录协调公共服务、实例、任务、错误契约与依赖。每项后续单独编排迁移、测试与验收。
+  - Workflow 管理架构重构（`../2026-12-12_Workflow管理架构重构/log.md`） 负责 D4–D9，含目标画布、JSON 编辑、显式保存、执行与反馈流程。
+  - Core 声明式节点与 Preview 重构（`../2026-12-12_Core声明式节点与Preview重构/log.md`） 负责 D10–D13，统一承接节点声明、注册、Siril 迁移和预览计算。节点文件移动由该项统一评估。
+- 联合场景：Agent 修改前台目标的参数，Workflow 提交变更，Core 按需给出对应结果，MCP 返回本轮图片。三方按各自边界验证，未实测。
+
+### 历史记录检索（2026-12-12）
+
+- 初次检索时节点接口与扩展注册层重设计（`../2026-12-11_节点接口与扩展注册层重设计/log.md`）尚在暂缓区，后按 D14 恢复并交第三项承接。
+- tests与scripts目录整理（`../2026-12-12_tests与scripts目录整理/log.md`） 的最新修正已进入 `49e3b5ba`。沿用新测试落点及真实 HTTP 检查，不重组测试目录。
+- 直接前置：[源码收归 src 与 MCP 直连后端](../../../completed/refactor/2026-12-11_源码收归src与MCP直连后端/log.md)。本轮建立在 `src/` 单根布局与 `equipment_get` 同实例只读直连之上。
+- 需重新审视的既有决策：MCP 四层分工、HTTP 分层与事务门禁、业务能力不反向依赖宿主与 HTTP、`equipment_get` 作为唯一进程内例外。逐项见 [report-10](evidence/report-10-history-and-impact.md) §1（22 条决策表：仍约束 vs 可推翻）。
+- 后端调研沿用本记录。下列交付物均形成于 D1–D14 之前，冲突时以各项当前决策为准。
+
+### 交付物
+
+| 文件 | 内容 |
+| --- | --- |
+| [analysis-01-current-architecture.md](analysis-01-current-architecture.md) | 当前结构全景、依赖关系、4 条典型调用链、12 个问题（A1–A12）、6 条根因、交叉核验裁决（X1–X8）、文档漂移 |
+| [proposal-01-target-architecture.md](proposal-01-target-architecture.md) | 目标分层、MCP 目标形态（69 → 20）与 6 项最小职责、后端目标形态（252 → 179）、6 条可机械检查的依赖规则、调用链前后对比、抽象价值审计、影响面、B0–B6 分批建议、8 条风险 |
+| [proposal-02-file-consolidation.md](proposal-02-file-consolidation.md) | 逐文件 `PATH From → To` 的保留/合并/移动/删除清单，含理由、成本档与必须保留的 8 类边界 |
+| [decision-list.md](decision-list.md) | Q1–Q14 的选项、优缺点、推荐与影响面；另列 5 项需一并确认的边界 |
+| [evidence/README.md](evidence/README.md) | 10 份探查报告的索引、阅读顺序与可靠性说明 |
+| `evidence/report-01..10`（3 064 行） | 各域独立探查报告 |
+| [plan-02-development-index.md](plan-02-development-index.md) | 工程规则、Step 依赖、59 个工具归属、风险、审计修正与已确认范围 |
+| [step-00.md](step-00.md) … [step-09.md](step-09.md) | 十份逐步计划：业务行为、文件 From → To、函数设计、测试矩阵、独立交付（含提交边界与回退） |
+| [test-matrix.md](test-matrix.md)、[test-baseline.md](test-baseline.md) | 170 个脚本、1078 个测试定义、上轮实测 1643 个收集项，逐文件核对变更和测试命令 |
+| `evidence/plan/report-s01..s09.md` | 初稿探查证据。与现行代码不符时，以复核后的步骤和源码为准 |
+
+### 首轮探查结论与复核
+
+1. 【复核】59 个工具按功能分为 36 个管理工具、9 个画布工具、12 个工作流工具和 2 个节点检查与比较工具。请求次数因路径而异，`equipment_get` 已有本地查询分支。业务工具的直连障碍不是服务函数，而是 `api/dispatch.py` 里被 HTTP 包裹的运行时职责：存储租约、库就绪、实例绑定、I/O 异常归一、线程边界。
+2. 【事实】MCP 与后端的重复集中在**契约被抄三遍**：后端 Pydantic → `mcp/api/*/models.py` → `mcp/tools/schemas/*`；设备技术字段全仓 3 份、捕获参数 7 字段 5 处、错误拼装 4 份（`report-01`、`report-02`）。
+3. 【事实】镜像实例路由（`api/routes.py:92-97`）+ 私有准入（`:127-131`）+ 路径脱敏（`mcp/api/http.py:25-33`）的唯一消费者是 MCP 自己（`report-08`）；M-B 后整条机制可删。
+4. 【事实】`src/astrophoto/` 的拆分问题不在「文件多」而在**按文件划边界而非按职责/状态机划**：`storage` 的重置被切成 4 段、开库被切成 5 段；`assets/library` 一个职责 12 个模块；`system` 把 4 类职责压在一个包名（`report-05`、`report-03`、`report-07`）。
+5. 【事实】五件套（`queries/writes/service/routes/schemas`）**不是问题**：`writes` 强制 caller-owned session、`service` 持有事务，且有门禁保护。问题是它之上又叠了协调层与两套导入编排。
+6. 【已被 D1、D2 取代的首轮估算与方案】后端 **252 → 179** 个文件；MCP **69 → 20**；新增唯一抽象 `api/invoke.py`（传输无关的业务调用内核）与 `mcp/bridge.py`（唯一出站口）；依赖边界从「靠评审」改为 6 条可机械检查的规则。
+7. 【事实】成本结构：前端对后端 Python 零耦合；测试 712 条 import、107 个文件；docs 215 处源码路径；发行白名单 60+ 条逐文件。所以「域内同层合并」便宜，「改路由文件位置」与「MCP 重排」昂贵（`report-10` §5）。
+
+### 已确认的实施边界
+
+原 Q12 的风险由 Step 00 处理。绑定身份、未确认写入、契约和镜像准入以索引 P-1 至 P-10 为准。D3 保证带来源凭据可以回查。首次响应完全丢失时按方案 A 人工核对，不新增预取凭据的工具。
+
+## 验收场景
+
+### S1：探查覆盖完整（关联 R1、R2、R3）
+
+- 前置条件：全部探查返回，主 Agent 完成交叉核验。
+- 操作与输入：核对 `evidence/` 报告清单与 `src/astrophoto/`、`src/astrophoto/mcp/` 文件全集。
+- 预期结果：每个顶层业务域至少一份报告覆盖；文件总数可核对；未覆盖项显式列出。
+- 当前验证：**已执行（静态）**。10 份报告覆盖 `mcp`、`assets`、`equipment/core/database`、`storage`、`workflow/host/nodes`、`system` 与横切、MCP 特殊能力、参考项目、历史与影响面。文件总数被主 Agent 用 `find | wc -l` 复算：`mcp` 69、`assets` 56、`equipment` 23、`storage` 24，与报告一致。未覆盖项见 [analysis-01](analysis-01-current-architecture.md) §7。
+
+### S2：结论可追溯（关联 R4）
+
+- 前置条件：4 份汇总交付物完成。
+- 操作与输入：抽查每条主要结论是否带 `path:line` 或调用关系，且区分事实/推断/建议。
+- 预期结果：无来源结论数为 0；报告间分歧有裁决记录。
+- 当前验证：**已执行（静态）**。8 处报告分歧记录在 [analysis-01](analysis-01-current-architecture.md) §6（X1–X8），其中 X3、X5 由主 Agent 读码改判；X4、X6、X7 由主 Agent 实测确认（`spec_for('EQUIPMENT_UNAVAILABLE')` → 503；`rg 'api.comfy'` 仅 1 处测试引用；`rg -i zip src/` 无归档代码）。
+
+### S3：决策清单可执行（关联 R6）
+
+- 前置条件：决策清单完成。
+- 操作与输入：逐条核对每个决策项是否含可选项、优缺点、推荐与影响面。
+- 预期结果：用户可直接据清单选择方向。
+- 当前验证：**已执行（静态）**。Q1–Q14 均含选项/优缺点/推荐/影响面；另列 5 项需一并确认的边界（死代码删除、前端错误词表、真实宿主验收、与并行 Feature 的边界、节点双轨归属）。
+
+### S4：交付物引用与格式有效（关联 R4）
+
+- 前置条件：全部文件写完。
+- 操作与输入：`uv run pytest tests/packaging/test_document_navigation.py`；另用临时脚本检查本目录 6 个 md 文件的相对链接与锚点。
+- 预期结果：本 Feature 的 `log.md` 含 6 个固定章节；相对链接全部可解析。
+- 当前验证：**复测通过**。初次检查 6 个 md 的相对链接与锚点可解析，导航测试曾因 Workflow 调研日志缺少「关键变化」章节只通过 3 项。补齐后及本次增加交付提纲后分别复测，均 4 项通过。
+
+### S5：报告不改动业务源码（关联阶段边界）
+
+- 前置条件：全部探查完成。
+- 操作与输入：`git status --short` 核对本轮新增文件范围。
+- 预期结果：`src/`、`tests/`、`docs/` 无本 Feature 产生的改动；只有 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/**` 新增。
+- 当前验证：**已执行**。工作树中的 `src/`、`tests/`、`docs/`、`scripts/`、`.github/` 改动均来自并行 Feature（Siril 测试迁入 `src/astrophoto_software/siril/tests/`、`scripts/check_node.py` 删除、`docs/*` 调整）；本 Feature 只新增自身目录下 16 个文件（`log.md`、4 份汇总、`evidence/` 11 个）。
+
+### S6：公开业务入口与任务来源（关联 R1、R2）
+
+- 用 HTTP 和 MCP 查询同名设备，对比结果与失败语义。核对关闭存储和工作线程取消时租约仍有效，MCP 不回调自身 HTTP。
+- 在 A 实例提交导入，分别用 A、B 查询同一凭据。A 可回查，B 明确拒绝。分别模拟可返回凭据的未确认错误和无凭据的完全断线。前者只读回查，后者人工核对原实例任务及结果，两者均不得自动重提或生成 MCP 独立任务库。
+- 未执行。需服务测试、集成测试和真实宿主核验。
+
+## 影响文件
+
+- 2026-12-12｜新增｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/log.md`｜建立 Feature 记录。
+- 2026-12-12｜新增｜同目录 `evidence/report-01-mcp-layering.md`｜MCP 内部分层与冗余（292 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-02-mcp-backend-mapping.md`｜MCP 工具 → HTTP → 服务映射与直连可行性（284 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-03-assets-domain.md`｜assets 域结构（332 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-04-equipment-core-database.md`｜equipment / core / database（322 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-05-storage-domain.md`｜storage 域（331 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-06-workflow-host-nodes.md`｜workflow / host / nodes / api（372 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-07-cross-cutting.md`｜system 与横切重复（297 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-08-mcp-special-capabilities.md`｜MCP 特殊能力归属（355 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-09-reference-projects.md`｜参考项目组织调研（207 行）。
+- 2026-12-12｜新增｜同目录 `evidence/report-10-history-and-impact.md`｜历史决策与影响面（272 行）。
+- 2026-12-12｜新增｜同目录 `evidence/README.md`｜报告索引与可靠性说明。
+- 2026-12-12｜新增｜同目录 `analysis-01-current-architecture.md`｜架构分析报告。
+- 2026-12-12｜新增｜同目录 `proposal-01-target-architecture.md`｜重构建议报告。
+- 2026-12-12｜新增｜同目录 `proposal-02-file-consolidation.md`｜文件整合清单。
+- 2026-12-12｜新增｜同目录 `decision-list.md`｜决策清单。
+
+- 2026-12-12｜修改｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/log.md`、`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/decision-list.md`、`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/proposal-02-file-consolidation.md`｜区分当前决策与旧提案，修复恢复后的引用。
+
+- 2026-12-12｜新增｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/plan-01-delivery-steps.md`｜第一阶段交付提纲和逐步验收要求。
+- 2026-12-12｜新增｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/guide_prompt.md`｜Pi 详细开发计划任务书。
+- 2026-12-12｜修改｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/log.md`｜记录 R7、当前规划状态和交接入口。
+
+- 2026-12-12｜修改｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/log.md`、`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/plan-01-delivery-steps.md`、`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/guide_prompt.md`｜同步用户确认的 R7、R8 及适用范围。
+- 2026-12-12｜新增｜同目录 `plan-02-development-index.md`｜第一阶段计划索引与工程决定。
+- 2026-12-12｜新增｜同目录 `step-00.md` 至 `step-09.md`｜十份逐步计划。
+- 2026-12-12｜新增｜同目录 `test-matrix.md`｜测试矩阵与收集基线。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s01-tool-inventory.md`｜59 个业务工具与 4 个入口工具的初稿清单。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s02-equipment.md`｜设备与组合 10 个工具的业务链。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s03-storage-tasks-diagnostics.md`｜存储相位、租约、持久任务、通知与诊断归属。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s04-library.md`｜素材、子帧、校准 13 个工具的业务链。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s05-imports-credentials.md`｜导入、追加、任务凭据与未确认回执。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s06-projects.md`｜项目树与引用 10 个工具的业务链。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s07-canvas-nodes.md`｜画布 9 + 节点 2 个工具的通道与解耦点。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s08-workflow.md`｜工作流 12 个工具的执行所有权与回执语义。
+- 2026-12-12｜新增｜同目录 `evidence/plan/report-s09-test-matrix.md`｜测试树、收集规则、跳过条件、门禁与缺口。
+- 2026-12-12｜修改｜同目录 `decision-list.md`｜追加「本阶段新增裁决」R-1–R-11。
+- 2026-12-12｜修改｜同目录 `log.md`、`decision-list.md`、`plan-02-development-index.md`、`step-00.md` 至 `step-09.md`、`test-matrix.md`｜修正基线、服务形态、路由与投影、凭据、写入结果、所有者和独立交付条件。
+- 2026-12-12｜新增｜同目录 `test-baseline.md`｜完整测试文件路径、定义数、历史收集项、需复核的调用点。
+
+- 2026-12-12｜修改｜同目录 `log.md`、`decision-list.md`、`plan-01-delivery-steps.md`、`plan-02-development-index.md`、`step-05.md`、`test-matrix.md`｜同步单次提交和断线后的人工核对规则。
+
+- 2026-12-12｜新增｜同目录 `guide_prompt-implementation.md`｜Pi 实施、逐步审查与提交、最终交付及 Codex 复核要求。
+- 2026-12-12｜修改｜同目录 `guide_prompt.md`、`log.md`｜切换交接入口，保留原规划任务书并记录 R9。
+
+- 2026-12-12｜新增｜同目录 `issues.md`｜Pi 无人值守进度、问题记录与恢复点。
+- 2026-12-12｜修改｜同目录 `guide_prompt.md`、`guide_prompt-implementation.md`、`log.md`、`plan-01-delivery-steps.md`、`test-matrix.md`、`step-00.md`、`step-09.md`｜同步 R10 的连续执行、延期边界和最终交接方式。
+
+- 2026-12-12｜新增｜同目录 `evidence/step-00-baseline.md`｜Step 00 实测基线、样本 A–D 与门禁结果。
+- 2026-12-12｜新增｜`tests/packaging/test_mcp_service_boundary.py`｜MCP 导入、旧客户端、租约与线程、工具登记四类门禁及反例组。
+- 2026-12-12｜修改｜同目录 `test-matrix.md`、`step-07.md`、`step-08.md`、`decision-list.md`、`plan-01-delivery-steps.md`、`proposal-02-file-consolidation.md`｜回填 Step 00 门禁状态；把指向未入库并行 Feature 的相对链接改为纯文字路径。
+- 2026-12-12｜修改｜`AGENTS.md`、`.agents/skills/mcp-develop/SKILL.md`、`.agents/skills/feature-lifespan/SKILL.md`、`docs/modules/mcp.md`｜写入本 Feature 的 R8 适用范围、Feature 级逐 Step 闭环例外与新门禁位置。
+
+## 关键变化
+
+- 2026-12-12：Step 00 实施。基线实测与 `49e3b5ba` 一致（252 后端文件、69 MCP 文件、127 路由、59 业务工具 + 4 入口、1643 收集项）。全量套件为 1584 passed / 59 skipped（加门禁后 1597 passed，增量 13 项）；四个分组命令合计 1589 passed 是因为 6 个 Siril 集成项被两组重复计入，不代表测试增加。新增 `tests/packaging/test_mcp_service_boundary.py`（13 项），把导入边界、已迁移工具的旧 HTTP 客户端、MCP 自有租约与线程、工具登记与迁移计划一致性固化为门禁。首轮审查发现注册门禁实际只看到 4 个入口（`CategoryDisclosure` 过滤）而空转、文档把 Step 01 才成立的行为写成现行契约、以及本 Feature 的 `log.md` 跨 Feature 链接指向未入库目录。已改为经 `list_category_tools` 取 59 个业务名并断言集合相等，文档改为标注“Step 01 起”，6 个文件的跨 Feature 链接改为纯文字路径，并补齐 8 组反例。同步 `AGENTS.md`、MCP Skill、Feature 生命周期 Skill 和 `docs/modules/mcp.md` 的 R8 适用范围。真实宿主 8188 与 MCP 8765 仅做只读握手与状态核对（产物 `.artifact/mcp-integration/00/handshake.json`），未执行写入，也未重启宿主（本步无后端改动）。
+
+- 2026-12-12：用户要求创建本 Feature，负责后端架构精简与 MCP 深度整合的探查与报告。检索暂缓区后确认无重复需求，按 `refactor` 新建于活动区；用户明确本阶段只探查与写报告，不写工程计划、不改源码、不提交。
+- 2026-12-12：启动 10 路并行只读探查（MCP 分层 / MCP 后端映射 / assets / equipment-core-database / storage / workflow-host-nodes / 横切与 system / MCP 特殊能力 / 参考项目 / 历史与影响面），每路只被授权写自己的报告文件。全部返回，共 3 064 行。
+- 2026-12-12：交叉核验发现首轮任务书给出的文件数是估算值（mcp 66、assets ~43、equipment 19、storage 22），与实测（69 / 56 / 23 / 24）不符；以实测为准，报告数值经主 Agent `find | wc -l` 复算确认。
+- 2026-12-12：裁决 8 处分歧（[analysis-01](analysis-01-current-architecture.md) §6）。两处改判值得记录：X3「canvas/workflow 不能进程内」不成立——后端已拥有页面桥与票据，MCP 与后端同事件循环，真正的成本是原生处理器依赖 `web.Request`；X5「`reset.py` 是死代码」不成立——`reset_storage` 仅旧日志续跑可达，但 `require_idle`/`recovery_hints`/`reset_backup_status`/`committed_reset`/`complete_pending_reset` 被现行路径复用 7 处。
+- 2026-12-12：主 Agent 实测三处报告结论：`spec_for('EQUIPMENT_UNAVAILABLE')` 返回 503/unavailable（`INPUT` 那条是无效登记）；`rg 'api.comfy'` 仅命中 1 个测试；`rg -i zip src/` 无归档代码而 `docs/architecture.md:81` 仍称存在 ZIP 导出，属文档漂移。
+- 2026-12-12：4 份汇总交付物写完。文件整合清单给出 `252 → 179` 的逐文件 From→To；重构建议给出 MCP `69 → 20` 与唯一出站口 `bridge.py`、新增 `api/invoke.py`、6 条可机械检查的依赖规则。
+- 2026-12-12：验收 S4 部分通过。`test_document_navigation.py` 4 项中 3 项通过，失败项来自并行工作的 `.agents/features/active/research/2026-12-11_工作流管理架构探查/log.md` 缺「关键变化」章节；本 Feature 6 个 md 的相对链接与锚点经临时脚本检查全部可解析。
+- 2026-12-12：未执行项：未运行 `pytest tests/mcp`、`tests/backend`、`tests/integration`；未启动真实宿主；未做性能测量。本阶段为只读探查，所有可行性判断均为静态结论。
+- 2026-12-12 用户确认按业务组织、公开服务直连、实例凭据和三项分工。旧节点记录恢复后统一由第三项负责。
+- 2026-12-12 S4 复测通过。恢复节点记录、修复引用并补齐 Workflow 调研日志后，`uv run pytest tests/packaging/test_document_navigation.py -q` 4 项通过。旧路径仅保留在两条历史移动记录中。仅验证文档，未执行功能验收。
+- 2026-12-12 用户要求第一阶段拆分交付。形成 Step 00–09 建议及 Pi 任务书。每步的测试、独立审查与提交均为后续实施要求，当前未执行。
+- 2026-12-12 用户明确确认「允许公开业务服务直连，每个 Step 独立闭环」。两项无需重复确认。当前授权范围为规划，实施启动、推送和归档未授权。
+
+- 2026-12-12 按任务书完成第一阶段详细计划。9 路并行只读探查（工具清单、设备、存储/任务/诊断、素材、导入、项目、画布、工作流、测试与门禁）返回后交叉核验，裁决 8 处分歧：统一为 `host/services/` 包而非逐域注入工厂；Step 01 即取消「实例不符回退 HTTP」；`target_binding` 探测按步替换而非推到 Step 09；输出按 `response_model` 归一；纠正 s03 把 Step 01 写成已完成的行号漂移；顺手修 `project_delete` 缺确认的 `TypeError`；Step 07/08 的目标是「不经内部 HTTP」而非「不经浏览器」；门禁合并为一个文件。
+- 2026-12-12 核对到的事实基线（`ff95a297`）：`src/astrophoto` 252 个 `.py`；59 个业务工具 + 4 个入口工具（合计注册 63）；公开 HTTP 127 条分 13 组；6 条 testpaths / 170 个测试文件 / 1077 个测试函数；`create_server` 测试调用 69 处、`create_http_app` 4 处；22 个测试文件引用 `astrophoto.mcp.api`。与 plan-01 的 36 管理 + 23 宿主交互一致，无基线漂移。
+- 2026-12-12 计划期内发现的既有缺陷（已写入对应 Step）：`project_delete`/`project_remove_node` 缺 `confirmation` 时抛 `TypeError` 而非 `CONFIRMATION_REQUIRED`；`project_create` 是唯一没有实例绑定的写工具；MCP `Limit` 为 `int` 而 `ListQuery` 要求字符串；`DRAFT_VERSION_CONFLICT` 在源码无生产者；`mcp/api/projects/client.py` 无实例头传入；`discovery.py` 的 `diagnostics` 分类无对应工具；`mcp/api/comfy.py` 生产零入边。
+- 2026-12-12 未执行项：未运行任何 pytest/pnpm/ruff，未启动宿主，未写业务源码，未提交。计划中的数字为静态统计，测试矩阵的「状态」一律未填写通过。
+- 2026-12-12：复核 Pi 初稿。原 `catalog_task` 加列、按错误码推断提交、删除项目未确认分支、Step 07 提前删除画布客户端等建议已撤销。Step 05 后累计 26 项，06 后 36，07 后 47，08 后 59。公开 HTTP、浏览器与宿主原生队列保留。初稿结论按此更新，证据原文未改。
+- 2026-12-12：复核使用本地源码、公开清单和上一 Feature 的历史 JUnit 记录。170 个文件共 1078 个测试定义，历史收集 1643 项。历史 HTTP 观察为 5 组 68/68。本轮仅执行 Markdown 导航检查（4 项通过），未执行产品测试、性能测量或真实宿主验证。
+- 2026-12-12：用户选择 A。导入和追加均保持一次提交，凭据只在本次调用内生成。完全断线未取得凭据时，人工核对原实例，无法确认则保持未确认。该决定仅确定计划范围。
+- 2026-12-12：确定 Pi 负责第一阶段实施和逐步独立审查，Codex 收到用户转交的最终结果后复核十个提交及累计差异。增加实施指南，未启动 Step 00。
+- 2026-12-12：用户要求夜间无人值守执行并统一记录问题。明确每步独立闭环后自动继续、问题记录与断点恢复、最终一次性交接。尚未启动 Pi。

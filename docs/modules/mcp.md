@@ -22,11 +22,13 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
 
-服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 与业务核心同在 `src/astrophoto/` 包内，除下述例外仍经扩展的公开 HTTP API 取得能力，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)。唯一自动门禁是 `tests/packaging/test_library_architecture.py` 对 MCP 直接使用 SQLite/SQLAlchemy 的限制，其余导入边界靠评审。
+服务分四层：`tools/` 只声明工具，`operations/` 组合协议与 API 调用，`api/` 适配宿主和扩展的公开 HTTP 接口并校验回执，`protocol/` 持有分页、会话、目标绑定、确认、命名和错误码，唯一装配点是 `server.py`。MCP 与业务核心同在 `src/astrophoto/` 包内，除下述例外仍经扩展的公开 HTTP API 取得能力，不读业务数据库或宿主内部实现；依赖方向见[职责](../architecture.md)。自动门禁为 `tests/packaging/test_library_architecture.py`（MCP 直接使用 SQLite/SQLAlchemy）和 `tests/packaging/test_mcp_service_boundary.py`（业务实现导入、已迁移工具的旧 HTTP 客户端、MCP 自有租约与线程、工具登记与迁移计划一致性）。
 
 ## 同实例只读服务例外
 
-`equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的窄查询能力调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/mcp_runtime.py` 的 `equipment_lookup`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，只有该工具的注册处收到它。约束：查询按 `storage.workspaces.instance_id` 绑定，实例不匹配即回退 HTTP；查询持有当前存储租约，关库和重置会等待读取结束；设备名与 HTTP 路径共用校验，错误保持同一 MCP 语义；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖该等价性与零 HTTP 调用。
+本机直连的 `equipment_get` 在目标为启动 MCP 的同一实例时，经宿主注入的窄查询能力调用 `EquipmentService.resolve_name`，不经 HTTP。注入点在 `host/mcp_runtime.py` 的 `equipment_lookup`，由 `host/extension.py` 在组装 `McpRuntime` 时传入，只有该工具的注册处收到它。约束：查询按 `storage.workspaces.instance_id` 绑定；当前实现实例不匹配时回退一次公开 HTTP resolve，Step 01 起改为返回 `TARGET_INSTANCE_MISMATCH` 且不回退 HTTP；查询持有当前存储租约，关库和重置会等待读取结束；设备名与 HTTP 路径共用校验，错误保持同一 MCP 语义；只读，不写修订、绑定关系或变更事件。返回值与 HTTP `/equipment/resolve` 经同一 `device_view` 投影，`tests/integration/test_equipment_api.py` 与 `tests/mcp/domains/equipment/test_equipment.py` 覆盖该等价性与零 HTTP 调用。
+
+**迁移中的适用范围（仅限 `2026-12-12_后端架构精简与MCP深度整合`，见 R8）**：该 Feature 按 Step 把业务工具从“经公开 HTTP 二次调度”改为“调用宿主注入的公开业务服务”。已迁移工具使用 `HostServices`，保留实例校验、就绪检查、租约、确认与错误语义；未迁移工具仍走公开 HTTP。已迁移集合由 `tests/packaging/test_mcp_service_boundary.py` 的迁移计划表逐步扩大，最终为 59 个业务工具。该例外不适用于其他 Feature，也不允许访问宿主私有实现或业务数据库。
 
 ## 连接与会话
 
