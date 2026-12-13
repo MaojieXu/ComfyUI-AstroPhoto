@@ -320,12 +320,10 @@ def test_equipment_service_follows_one_live_storage_instance(tmp_path):
         assert first_id != second_id
 
         async def exercise():
-            assert (await services.equipment.resolve(first_id, "equipment", "Camera"))["product_name"] == "First model"
-            with pytest.raises(StorageError) as mismatch:
-                await services.equipment.resolve(second_id, "equipment", "Camera")
-            assert mismatch.value.code == "TARGET_INSTANCE_MISMATCH"
+            assert (await services.equipment.resolve("equipment", "Camera"))["product_name"] == "First model"
+            assert (await HostServices(second, "http://127.0.0.1:8188").equipment.resolve("equipment", "Camera"))["product_name"] == "Second model"
             with pytest.raises(StorageError) as missing:
-                await services.equipment.resolve(first_id, "equipment", "Missing")
+                await services.equipment.resolve("equipment", "Missing")
             assert missing.value.code == "EQUIPMENT_NOT_FOUND"
 
         asyncio.run(exercise())
@@ -333,7 +331,7 @@ def test_equipment_service_follows_one_live_storage_instance(tmp_path):
         first.lifecycle.close()
         assert first.storage is None
         with pytest.raises(StorageError):
-            asyncio.run(services.equipment.resolve(first_id, "equipment", "Camera"))
+            asyncio.run(services.equipment.resolve("equipment", "Camera"))
     finally:
         first.lifecycle.close()
         second.lifecycle.close()
@@ -361,10 +359,9 @@ def test_equipment_service_keeps_storage_open_until_the_read_finishes(tmp_path, 
 
     monkeypatch.setattr(storage.equipment, "resolve_name", pause_read)
     services = HostServices(runtime, "http://127.0.0.1:8188")
-    instance_id = storage.workspaces.instance_id
 
     async def exercise():
-        reading = asyncio.create_task(services.equipment.resolve(instance_id, "equipment", "Camera"))
+        reading = asyncio.create_task(services.equipment.resolve("equipment", "Camera"))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
             closing = asyncio.create_task(asyncio.to_thread(runtime.lifecycle.close))

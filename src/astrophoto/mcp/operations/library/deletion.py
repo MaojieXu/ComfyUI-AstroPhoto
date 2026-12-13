@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from ....core.errors import StorageError, WriteUnconfirmed
 from ...api.errors import canonical_id
-from ...protocol.binding import target_binding
+from ...protocol.binding import require_library
 from ...protocol.confirmations import confirm, preview
 from ...protocol.payloads import compact
 from . import failure, unexpected_output
@@ -15,10 +15,10 @@ from . import failure, unexpected_output
 async def deletion_impact(ctx: Context, services, *, name, file_path, file_name):
     if file_path is not None and file_name is not None:
         raise ToolError('INVALID_ARGUMENT: provide at most one file selector')
-    target = await target_binding(services)
+    require_library(services)
     selection = compact(name=name, file_path=file_path, file_name=file_name)
     try:
-        impact = await services.library.deletion_impact(target[1], selection)
+        impact = await services.library.deletion_impact(selection)
     except StorageError as exc:
         raise failure(exc) from exc
     except ValidationError as exc:
@@ -34,9 +34,7 @@ async def deletion_impact(ctx: Context, services, *, name, file_path, file_name)
         raise unexpected_output('deletion target') from None
     if (file_path is not None or file_name is not None) != (impact.get('member_id') is not None):
         raise unexpected_output('deletion target')
-    if target != await target_binding(services):
-        raise ToolError('INSTANCE_CHANGED: inspect deletion impact again')
-    code = await preview(ctx, 'deletion', target, {}, selection=selection, asset=impact['id'],
+    code = await preview(ctx, 'deletion', {}, selection=selection, asset=impact['id'],
                          member=impact.get('member_id'), revision=revision)
     public = {key: value for key, value in impact.items() if key != 'impact_revision'}
     return {**public, 'confirmation': code}
@@ -45,16 +43,16 @@ async def deletion_impact(ctx: Context, services, *, name, file_path, file_name)
 async def named_delete(ctx: Context, services, *, name, file_path, file_name, confirmation, confirmed):
     if file_path is not None and file_name is not None:
         raise ToolError('INVALID_ARGUMENT: provide at most one file selector')
-    target = await target_binding(services)
+    require_library(services)
     selection = compact(name=name, file_path=file_path, file_name=file_name)
-    record = await confirm(ctx, 'deletion', 'inspect deletion impact', confirmation, confirmed, target,
+    record = await confirm(ctx, 'deletion', 'inspect deletion impact', confirmation, confirmed,
                            {'selection': selection}, expired_action='inspect impact')
     body = dict(selection)
     if record is not None:
         body.update(expected_id=record['asset'], expected_member_id=record['member'],
                     impact_revision=record['revision'])
     try:
-        result = await services.library.delete_named(target[1], body)
+        result = await services.library.delete_named(body)
     except WriteUnconfirmed as exc:
         if exc.details and ("catalog_state" in exc.details or "remaining_asset_ids" in exc.details):
             raise failure(exc) from exc

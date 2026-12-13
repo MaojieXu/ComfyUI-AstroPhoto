@@ -15,74 +15,74 @@ class LibraryCalls:
     def __init__(self, services):
         self.services = services
 
-    async def list_assets(self, instance_id, filters):
+    async def list_assets(self, filters):
         """Return one page of library assets."""
         return await self.services._invoke(
-            instance_id, lambda storage: catalog_service.list_resources(
+            lambda storage: catalog_service.list_resources(
                 storage, "assets", _fields(catalog_schemas.CatalogQuery, filters, "query")),
             response_model=catalog_schemas.CatalogPage)
 
-    async def resolve(self, instance_id, request):
+    async def resolve(self, request):
         """Return one asset by its unique name."""
         return await self.services._invoke(
-            instance_id, lambda storage: _resolve(storage, request),
+            lambda storage: _resolve(storage, request),
             response_model=resolution.ResolveResult)
 
-    async def update_asset(self, instance_id, request):
+    async def update_asset(self, request):
         """Update explicitly supplied fields of one named asset."""
         return await self.services._invoke(
-            instance_id, lambda storage: named.update(storage, _body(named.UpdateInput, request)),
+            lambda storage: named.update(storage, _body(named.UpdateInput, request)),
             response_model=named.UpdateResult)
 
-    async def list_subframes(self, instance_id, request):
+    async def list_subframes(self, request):
         """Return one page of the files registered in one collection."""
         return await self.services._invoke(
-            instance_id, lambda storage: named.subframes(storage, _body(named.SubframesInput, request)),
+            lambda storage: named.subframes(storage, _body(named.SubframesInput, request)),
             response_model=named.SubframesResult)
 
-    async def inspect_folder(self, instance_id, request, query):
+    async def inspect_folder(self, request, query):
         """List the files of one host folder without reading their metadata."""
         return await self.services._invoke(
-            instance_id, lambda storage: _inspect(storage, request, query),
+            lambda storage: _inspect(storage, request, query),
             response_model=catalog_schemas.NamedFiles | catalog_schemas.FileNamePage)
 
-    async def calibration_candidates(self, instance_id, filters):
+    async def calibration_candidates(self, filters):
         """Return one page of calibration masters that may match a collection."""
         return await self.services._invoke(
-            instance_id, lambda storage: catalog_service.list_resources(
+            lambda storage: catalog_service.list_resources(
                 storage, "calibration_master", _fields(catalog_schemas.CatalogQuery, filters, "query")),
             response_model=catalog_schemas.CatalogPage)
 
-    async def import_candidates(self, instance_id, body, query):
+    async def import_candidates(self, body, query):
         """Return one page of calibration candidates for an import."""
         return await self.services._invoke(
-            instance_id, lambda storage: catalog_service.import_calibration_candidates(
+            lambda storage: catalog_service.import_calibration_candidates(
                 storage, _fields(catalog_schemas.CalibrationCandidates, body),
                 _fields(catalog_schemas.CandidateQuery, query, "query")),
             response_model=catalog_schemas.CatalogPage)
 
-    async def bind_calibration_by_name(self, instance_id, body):
+    async def bind_calibration_by_name(self, body):
         """Preview or submit calibration masters named for one collection."""
         return await self.services._invoke(
-            instance_id, lambda storage: _named_binding(storage, body),
+            lambda storage: _named_binding(storage, body),
             response_model=catalog_schemas.Comparisons)
 
-    async def batch_calibration(self, instance_id, body):
+    async def batch_calibration(self, body):
         """Preview or submit one calibration action for several collections."""
         return await self.services._invoke(
-            instance_id, lambda storage: _batch(storage, body),
+            lambda storage: _batch(storage, body),
             response_model=catalog_schemas.BatchBindingResult)
 
-    async def deletion_impact(self, instance_id, request):
+    async def deletion_impact(self, request):
         """Describe the current deletion impact of one named target."""
         return await self.services._invoke(
-            instance_id, lambda storage: named.impact(storage, _body(named.Selection, request)),
+            lambda storage: named.impact(storage, _body(named.Selection, request)),
             response_model=DeletionImpact)
 
-    async def delete_named(self, instance_id, request):
+    async def delete_named(self, request):
         """Delete one named target after the impact its receipt describes."""
         return await self.services._invoke(
-            instance_id, lambda storage: named.delete(storage, _body(named.DeleteInput, request)),
+            lambda storage: named.delete(storage, _body(named.DeleteInput, request)),
             response_model=DeletionReceipt)
 
 

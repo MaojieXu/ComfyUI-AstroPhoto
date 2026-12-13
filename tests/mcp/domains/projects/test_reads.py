@@ -8,7 +8,7 @@ from astrophoto.mcp.api.projects.views import node_view, project_view
 from astrophoto.mcp.operations.projects.tree import node_record, project_record
 from astrophoto.mcp.server import create_server
 from astrophoto.mcp.tools.projects import register_projects
-from tests.mcp.support import HOST_INSTANCE, HOST_URL, HostServicesDouble, ProjectCalls
+from tests.mcp.support import HOST_URL, HostServicesDouble, ProjectCalls
 
 
 PROJECT_ID = '12345678-1234-4123-8123-123456789abc'
@@ -51,7 +51,7 @@ def test_project_record_rejects_invalid_reference(project):
 
     async def exercise():
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
-            await project_record(services, "M31", HOST_INSTANCE)
+            await project_record(services, "M31")
     asyncio.run(exercise())
 
 
@@ -71,15 +71,15 @@ def test_node_record_rejects_invalid_reference(node):
 
     async def exercise():
         with pytest.raises(ToolError, match="INVALID_RESPONSE"):
-            await node_record(services, {"id": PROJECT_ID}, "/item", HOST_INSTANCE)
+            await node_record(services, {"id": PROJECT_ID}, "/item")
     asyncio.run(exercise())
 
 
 def test_project_get_reads_a_reference_with_one_service_call_and_no_http():
     calls = []
 
-    def read(instance_id, query, project_id):
-        calls.append((instance_id, query, project_id))
+    def read(query, project_id):
+        calls.append((query, project_id))
         return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1},
                 'node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Alias', 'revision': 1, 'kind': 'image_result',
                          'resource_id': ASSET_ID, 'resource_name': 'Asset', 'asset_type': 'image_result'},
@@ -98,7 +98,7 @@ def test_project_get_reads_a_reference_with_one_service_call_and_no_http():
             assert result.data['asset']['name'] == 'Asset' and result.data['node']['path'] == '/Alias'
 
     asyncio.run(exercise())
-    assert calls == [(HOST_INSTANCE,
+    assert calls == [(
                       {'name': 'M31', 'path': '/Alias', 'view': 'children', 'sort': 'name_asc', 'limit': '100'},
                       None)]
 
@@ -115,7 +115,7 @@ def test_project_read_continuation_binds_folder_and_project():
     class Ctx:
         request_context = SimpleNamespace(protocol_version='2026-07-28')
         fastmcp = SimpleNamespace()
-    def read(_instance_id, query, _project_id):
+    def read(query, _project_id):
         second = 'after' in query
         return {'project': {'id': PROJECT_ID, 'name': 'M31', 'revision': 1},
                 'target': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Folder', 'kind': 'folder', 'revision': 2},
@@ -130,7 +130,7 @@ def test_project_read_continuation_binds_folder_and_project():
         first = await server.tools['project_get']('M31', path='/Folder', limit=1, ctx=ctx)
         second = await server.tools['project_get']('M31', continue_with=first['continue_with'], ctx=ctx)
         assert second['items'][0]['name'] == 'Two'
-        reads = [call[2] for call in services.projects.calls]
+        reads = [call[1] for call in services.projects.calls]
         assert reads[0]['name'] == 'M31' and 'after' not in reads[0]
         assert reads[1]['expected_project_id'] == PROJECT_ID
         assert reads[1]['expected_node_id'] == NODE_ID and reads[1]['expected_node_revision'] == 2
@@ -138,7 +138,7 @@ def test_project_read_continuation_binds_folder_and_project():
             await server.tools['project_get']('Other', continue_with=first['continue_with'], ctx=ctx)
 
     asyncio.run(run())
-    assert [call[1] for call in services.projects.calls] == [HOST_INSTANCE, HOST_INSTANCE]
+    assert len(services.projects.calls) == 2
 
 
 def test_project_read_projection_binds_folder_and_rejects_changed_identity():

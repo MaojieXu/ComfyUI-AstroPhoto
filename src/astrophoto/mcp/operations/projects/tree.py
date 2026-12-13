@@ -7,17 +7,17 @@ from ....core.errors import StorageError, WriteUnconfirmed
 from ...api.contracts import OpaquePage
 from ...api.errors import canonical_id
 from ...api.library.views import view
-from ...api.projects.views import logical_path, node_view, project_view, valid_node
-from ...protocol.binding import target_binding
+from ...api.projects.views import logical_path, node_view, project_view, valid_node, valid_receipt_path
+from ...protocol.binding import require_library
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, page_with_cursor, prepare_query, save_page
 from ...protocol.payloads import compact, patch
 from . import failure, unconfirmed, unexpected_output
 
 
-async def project_record(services, name, instance_id):
+async def project_record(services, name):
     try:
-        result = await services.projects.project_read(instance_id, {'name': name, 'view': 'summary'})
+        result = await services.projects.project_read({'name': name, 'view': 'summary'})
     except StorageError as exc:
         raise failure(exc) from exc
     except ValidationError as exc:
@@ -35,11 +35,11 @@ def matches_target(row, project, path):
             and key(row["name"]) == key(path.rsplit("/", 1)[-1]))
 
 
-async def node_record(services, project, path, instance_id):
+async def node_record(services, project, path):
     if path == "/":
         raise ToolError("INVALID_PATH: the project root is not a node")
     try:
-        result = await services.projects.project_read(instance_id, {"path": path, "view": "node"},
+        result = await services.projects.project_read({"path": path, "view": "node"},
                                                      project_id=project['id'])
     except StorageError as exc:
         raise failure(exc) from exc
@@ -143,14 +143,14 @@ async def list_projects(services, ctx, *, query, sort_by, continue_with, limit):
     args, continue_with = page_arguments(
         {'query': query, 'sort_by': sort_by, 'limit': limit, 'continue_with': continue_with},
         {'query': '', 'sort_by': 'name_asc', 'limit': 50})
-    target = await target_binding(services)
+    require_library(services)
     cursor = None
     if continue_with:
-        args, cursor = await load_page(ctx, continue_with, 'project_list', target, {})
+        args, cursor = await load_page(ctx, continue_with, 'project_list', {})
     params = {'q': args['query'], 'sort': args['sort_by']}
     scope = ['projects', params]
     try:
-        page = await services.projects.project_read(target[1], prepare_query(params, args['limit'], cursor, scope))
+        page = await services.projects.project_read(prepare_query(params, args['limit'], cursor, scope))
         if isinstance(page, dict) and page.get("next") == "":
             raise ToolError("INVALID_RESPONSE: empty continuation cursor")
         OpaquePage.model_validate(page)
@@ -160,21 +160,21 @@ async def list_projects(services, ctx, *, query, sort_by, continue_with, limit):
         raise unexpected_output('project page') from exc
     result = page_with_cursor(page, scope)
     result["items"] = [project_view(row) for row in result["items"]]
-    return await save_page(ctx, 'project_list', target, {}, args, result)
+    return await save_page(ctx, 'project_list', {}, args, result)
 
 
 async def get_project(services, ctx, *, project_name, path, limit, recursive, continue_with):
     args, continue_with = page_arguments(
         {'path': path, 'limit': limit, 'recursive': recursive, 'continue_with': continue_with},
         {'path': '/', 'limit': 100, 'recursive': False})
-    target = await target_binding(services)
+    require_library(services)
     identity = {'project_name': key(project_name)}
     cursor = None
     if continue_with:
-        args, cursor = await load_page(ctx, continue_with, 'project_get', target, identity)
+        args, cursor = await load_page(ctx, continue_with, 'project_get', identity)
     query, scope = prepare_project_read(project_name, args, cursor)
     try:
-        response = await services.projects.project_read(target[1], query)
+        response = await services.projects.project_read(query)
     except StorageError as exc:
         raise failure(exc) from exc
     except ValidationError as exc:
@@ -182,13 +182,13 @@ async def get_project(services, ctx, *, project_name, path, limit, recursive, co
     result = project_read_result(response, project_name, args, cursor, scope)
     if 'items' not in result:
         return result
-    return await save_page(ctx, 'project_get', target, identity, args, result)
+    return await save_page(ctx, 'project_get', identity, args, result)
 
 
 async def create_project(services, *, name, notes):
-    target = await target_binding(services)
+    require_library(services)
     try:
-        result = project_view(await services.projects.project_create(target[1], compact(name=name, notes=notes)))
+        result = project_view(await services.projects.project_create(compact(name=name, notes=notes)))
         if key(result["name"]) != key(name) or result.get("notes") != (notes.strip() if notes is not None else None):
             raise unexpected_output('created project')
     except WriteUnconfirmed as exc:
@@ -201,13 +201,13 @@ async def create_project(services, *, name, notes):
 
 
 async def update_project(services, *, project_name, new_name, notes):
-    target = await target_binding(services)
-    row = await project_record(services, project_name, target[1])
+    require_library(services)
+    row = await project_record(services, project_name)
     changes = patch(name=new_name, notes=notes)
     if not changes:
         raise ToolError("INVALID_ARGUMENT: provide at least one field to update")
     try:
-        response = await services.projects.project_update(target[1], row['id'], {'revision': row['revision'],
+        response = await services.projects.project_update(row['id'], {'revision': row['revision'],
                                                                                **changes})
         updated = project_view(response)
         if (response['id'] != row['id'] or response['revision'] != row['revision'] + 1
@@ -226,10 +226,10 @@ async def update_project(services, *, project_name, new_name, notes):
 
 
 async def create_folders(services, *, project_name, paths):
-    target = await target_binding(services)
-    project = await project_record(services, project_name, target[1])
+    require_library(services)
+    project = await project_record(services, project_name)
     try:
-        result = await services.projects.project_add_folders(target[1], project['id'], {"paths": paths})
+        result = await services.projects.project_add_folders(project['id'], {"paths": paths})
         items = result.get("items") if isinstance(result, dict) else None
         if not isinstance(items, list) or any(not valid_node(row) or row["kind"] != "folder"
                                               or row.get("project_id") != project["id"] for row in items):
@@ -244,9 +244,9 @@ async def create_folders(services, *, project_name, paths):
 
 
 async def update_node(services, *, project_name, path, new_name, new_parent_path):
-    target = await target_binding(services)
-    project = await project_record(services, project_name, target[1])
-    row = await node_record(services, project, path, target[1])
+    require_library(services)
+    project = await project_record(services, project_name)
+    row = await node_record(services, project, path)
     if new_name is None and new_parent_path is None:
         raise ToolError("INVALID_ARGUMENT: provide a new name or destination folder")
     parent_id = row["parent_id"]
@@ -256,16 +256,19 @@ async def update_node(services, *, project_name, path, new_name, new_parent_path
         if new_parent_path == "/":
             parent_id = None
         else:
-            parent = await node_record(services, project, new_parent_path, target[1])
+            parent = await node_record(services, project, new_parent_path)
             if parent["kind"] != "folder":
                 raise ToolError("INVALID_PATH: destination is not a folder")
             parent_id = parent["id"]
         changes["parent_id"] = parent_id
     try:
-        updated = await services.projects.project_update_node(target[1], project['id'], row['id'],
+        updated = await services.projects.project_update_node(project['id'], row['id'],
                                                              {'revision': row['revision'], **changes})
-        result = node_view(updated, new_parent_path if new_parent_path is not None
-                           else logical_path(path).rsplit("/", 1)[0])
+        actual = updated.get("path")
+        if (not valid_receipt_path(actual, updated.get("name"))
+                or (parent_id is None) != (actual.count("/") == 1)):
+            raise unexpected_output("updated node path")
+        result = node_view(updated, actual.rsplit("/", 1)[0])
         if ("parent_id" not in updated or "resource_id" not in updated
                 or updated.get("project_id") != project["id"]
                 or updated.get("id") != row["id"] or updated.get("revision") != row["revision"] + 1

@@ -19,37 +19,37 @@ class ImportCalls:
     def __init__(self, services):
         self.services = services
 
-    async def submit(self, instance_id, operation_id, sources, catalog, project):
+    async def submit(self, operation_id, sources, catalog, project):
         """Submit one catalog import once and return the task its storage registered."""
         call = _body(import_schemas.AgentCatalogImport, {
             "sources": sources, "catalog": catalog, "operation_id": operation_id,
             **({"project": project} if project is not None else {})})
         values = call.model_dump(exclude_unset=True)
-        return await self._submit(instance_id, operation_id, lambda storage: storage.imports.import_catalog(
+        return await self._submit(operation_id, lambda storage: storage.imports.import_catalog(
             call.sources, call.catalog, project=values.get("project"), operation_id=operation_id, origin="agent"))
 
-    async def append(self, instance_id, operation_id, collection_name, sources):
+    async def append(self, operation_id, collection_name, sources):
         """Append files to one named collection once and return the task its storage registered."""
         call = _body(named.AppendInput, {"name": collection_name, "sources": sources, "operation_id": operation_id})
-        return await self._submit(instance_id, operation_id, lambda storage: storage.imports.append_named_subframes(
+        return await self._submit(operation_id, lambda storage: storage.imports.append_named_subframes(
             call.name, call.sources, operation_id=operation_id, origin="agent"))
 
-    async def status(self, source_instance_id, operation_id):
-        """Read one import task of the storage the credential names, refusing every other instance."""
+    async def status(self, operation_id):
+        """Read one import by its full operation UUID."""
         return await self.services._invoke(
-            source_instance_id, lambda storage: storage.imports.catalog_status(operation_id),
+            lambda storage: storage.imports.catalog_status(operation_id),
             response_model=_CatalogStatus)
 
-    async def _submit(self, instance_id, operation_id, work):
+    async def _submit(self, operation_id, work):
         """Report a submission that may have been accepted as unknown instead of rejected."""
         try:
-            return await self.services._invoke(instance_id, work, response_model=import_schemas.CatalogTask)
+            return await self.services._invoke(work, response_model=import_schemas.CatalogTask)
         except WriteUnconfirmed as exc:
             if _not_scheduled(exc, operation_id):
                 raise
             try:
                 await self.services._invoke(
-                    instance_id, lambda storage: storage.operations.get(operation_id, "import"),
+                    lambda storage: storage.operations.get(operation_id, "import"),
                     response_model=None)
             except Exception as probe_error:
                 # Only an authoritative miss in the original library disproves registration.

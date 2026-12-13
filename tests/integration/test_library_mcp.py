@@ -93,21 +93,21 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(storage.host_runtime, url)
             seen = []
-            async def reject_append(instance_id, operation_id, collection_name, sources):
-                seen.append((instance_id, collection_name, sources))
-                raise StorageError("TARGET_INSTANCE_MISMATCH")
+            async def reject_append(operation_id, collection_name, sources):
+                seen.append((collection_name, sources))
+                raise StorageError("STORAGE_NOT_OPEN")
             monkeypatch.setattr(services.imports, "append", reject_append)
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("library_add_subframes", {
                     "collection_name": "Lights", "source_paths": [str(source.parent)],
                 }, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert seen == [(storage.workspaces.instance_id, "Lights", [str(source.parent)])]
+                assert result.is_error and "STORAGE_NOT_OPEN" in result.content[0].text
+            assert seen == [("Lights", [str(source.parent)])]
             assert source.read_bytes() == b"original"
     asyncio.run(exercise())
 
 
-def test_asset_update_pins_lookup_and_write_to_original_instance(tmp_path, monkeypatch):
+def test_asset_update_pins_lookup_and_write_to_current_service(tmp_path, monkeypatch):
     from tests.integration.test_photography_library import import_items, library_client, request
 
     source = tmp_path / "result.fit"
@@ -120,24 +120,24 @@ def test_asset_update_pins_lookup_and_write_to_original_instance(tmp_path, monke
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(storage.host_runtime, url)
             seen = []
-            async def reject_update(instance_id, body):
+            async def reject_update(body):
                 assert body == {"name": "Result", "patch": {"notes": "changed", "equipment_group": None,
                                                             "filter_name": None, "filter_state": "unknown"}}
-                seen.append(instance_id)
-                raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
+                seen.append("called")
+                raise ToolError("STORAGE_NOT_OPEN: library closed")
             monkeypatch.setattr(services.library, "update_asset", reject_update)
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("library_update", {
                     "name": "Result", "notes": "changed", "equipment": None,
                 }, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert seen == [storage.workspaces.instance_id]
+                assert result.is_error and "STORAGE_NOT_OPEN" in result.content[0].text
+            assert seen == ["called"]
             row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             assert row["notes"] is None
     asyncio.run(exercise())
 
 
-def test_asset_import_submits_names_to_original_instance(tmp_path, monkeypatch):
+def test_asset_import_submits_names_to_current_service(tmp_path, monkeypatch):
     from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
 
     source = tmp_path / "lights" / "frame.fit"
@@ -152,21 +152,21 @@ def test_asset_import_submits_names_to_original_instance(tmp_path, monkeypatch):
             seen = []
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(storage.host_runtime, url)
-            async def reject_submit(instance_id, operation_id, sources, catalog, project):
+            async def reject_submit(operation_id, sources, catalog, project):
                 assert sources == [str(source)]
                 assert catalog == {"kind": "image_result", "asset_type": "master_frame", "name": "Master",
                                   "master_type": "dark", "camera": "Capture test camera", "filter_state": "unknown"}
                 assert project is None
-                seen.append(instance_id)
-                raise StorageError("TARGET_INSTANCE_MISMATCH")
+                seen.append("called")
+                raise StorageError("STORAGE_NOT_OPEN")
             monkeypatch.setattr(services.imports, "submit", reject_submit)
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("library_import", {
                     "asset_type": "master_frame", "name": "Master", "source_paths": [str(source)],
                     "master_type": "dark", "equipment": {"camera": "Capture test camera", "filter_state": "unknown"},
                 }, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-            assert seen == [storage.workspaces.instance_id]
+                assert result.is_error and "STORAGE_NOT_OPEN" in result.content[0].text
+            assert seen == ["called"]
             rows = (await request(client, "GET", "/catalog/assets", 200))["items"]
             assert [row["name"] for row in rows] == ["Lights"]
             assert source.read_bytes() == b"original"
@@ -188,41 +188,38 @@ def test_project_asset_addition_pins_lookups_and_write(tmp_path, monkeypatch):
             services = HostServices(storage.host_runtime, url)
             read = services.projects.project_read
             seen = []
-            async def observe_read(instance_id, query, *, project_id=None):
-                seen.append(("project", instance_id))
-                return await read(instance_id, query, project_id=project_id)
-            async def reject_write(instance_id, project_id, body):
-                seen.append(("write", instance_id))
-                raise StorageError("TARGET_INSTANCE_MISMATCH")
+            async def observe_read(query, *, project_id=None):
+                seen.append(("project", query))
+                return await read(query, project_id=project_id)
+            async def reject_write(project_id, body):
+                seen.append(("write", body))
+                raise StorageError("STORAGE_NOT_OPEN")
             monkeypatch.setattr(services.projects, "project_read", observe_read)
             monkeypatch.setattr(services.projects, "project_add_references", reject_write)
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("project_add_assets", {
                     "project_name": "Project", "folder_path": "/", "assets": [{"name": "Result"}],
                 }, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
+                assert result.is_error and "STORAGE_NOT_OPEN" in result.content[0].text
             assert [step for step, _ in seen] == ["project", "write"]
-            assert all(identity == storage.workspaces.instance_id for _, identity in seen)
+            assert all(isinstance(body, dict) for _, body in seen)
             current = await request(client, "GET", "/catalog/projects/" + project["id"], 200)
             assert current["items"] == []
             assert source.read_bytes() == b"original"
     asyncio.run(exercise())
 
 
-def test_project_create_binds_the_instance_before_writing(tmp_path, monkeypatch):
+def test_project_create_requires_ready_library(tmp_path, monkeypatch):
     from tests.integration.test_photography_library import library_client, request
 
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(storage.host_runtime, url)
-            async def switched():
-                return {"base_url": url, "registered": True, "phase": "ready",
-                        "storage_instance_id": "11111111-1111-4111-8111-111111111111"}
-            monkeypatch.setattr(services, "binding", switched)
+            monkeypatch.setattr(services, "readiness", lambda: (True, "closing"))
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("project_create", {"name": "Stale"}, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
+                assert result.is_error and "INSTANCE_UNAVAILABLE" in result.content[0].text
             assert (await request(client, "GET", "/catalog/projects", 200))["items"] == []
     asyncio.run(exercise())
 
@@ -307,17 +304,17 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(storage.host_runtime, url)
             seen = []
-            async def reject_write(instance_id, body):
-                seen.append(("write", instance_id))
-                raise ToolError("TARGET_INSTANCE_MISMATCH: selected instance changed")
+            async def reject_write(body):
+                seen.append(("write", body))
+                raise ToolError("STORAGE_NOT_OPEN: library closed")
             monkeypatch.setattr(services.library, "bind_calibration_by_name", reject_write)
             monkeypatch.setattr(services.library, "batch_calibration", reject_write)
             args = {"collection_name": "Lights", **({"master_names": ["Dark"]} if tool == "library_bind_calibration" else {"master_name": "Dark"})}
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool(tool, args, raise_on_error=False)
-                assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
+                assert result.is_error and "STORAGE_NOT_OPEN" in result.content[0].text
             assert [step for step, _ in seen] == ["write"]
-            assert all(identity == storage.workspaces.instance_id for _, identity in seen)
+            assert all(isinstance(body, dict) for _, body in seen)
             bindings = await request(client, "GET", f"/catalog/subframe_collection/{receipt['collection_id']}/bindings", 200)
             assert bindings["items"] == []
             assert source.read_bytes() == b"original"
@@ -378,7 +375,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
                 return (await agent.call_tool(tool, args)).data
 
             async def finish(result, expected='completed'):
-                assert result['task'].startswith('v1.')
+                assert result['task'] == result['operation_id']
                 with anyio.fail_after(15):
                     while True:
                         state = await call('library_import_status', task=result['task'])

@@ -183,16 +183,13 @@ def test_write_receipt_faults_and_empty_cursor(tmp_path):
     asyncio.run(exercise())
 
 
-def test_replacement_library_and_post_commit_recovery(tmp_path):
+def test_post_commit_recovery(tmp_path):
     async def exercise():
-        async with live_tools(tmp_path / "a") as (call, _, services, client), live_tools(tmp_path / "b") as other:
-            page = await call("list", limit=1)
+        async with live_tools(tmp_path / "a") as (call, _, services, client):
             preview = await call("deletion_impact", name="Lights")
-            with patch.object(services, "_runtime", other[2]._runtime):
-                await call("list", "CONTINUATION_EXPIRED", continue_with=page["continue_with"])
-                await call("remove", "CONFIRMATION_EXPIRED", name="Lights",
-                           confirmation=preview["confirmation"], confirmed=True)
-                assert (await call("get", name="Lights"))["name"] == "Lights"
+            await call("remove", "CONFIRMATION_EXPIRED", name="Dark",
+                       confirmation=preview["confirmation"], confirmed=True)
+            assert (await call("get", name="Lights"))["name"] == "Lights"
             publish = change_log.publish
 
             def fail_after(session):
@@ -214,18 +211,17 @@ def test_reads_match_the_http_projection(tmp_path):
         async with library_client(tmp_path) as (client, storage):
             lights, _camera = await sample(client, tmp_path)
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
-            direct = await services.library.list_assets(instance, {"limit": "50", "sort": "name_asc"})
+            direct = await services.library.list_assets({"limit": "50", "sort": "name_asc"})
             over_http = correlated(await request(client, "GET", "/catalog/assets?limit=50&sort=name_asc", 200))
             assert direct == over_http
             assert [item["name"] for item in direct["items"]] == ["Dark", "Lights"]
-            direct = await services.library.resolve(instance, {"name": "Lights"})
+            direct = await services.library.resolve({"name": "Lights"})
             over_http = correlated(await request(client, "POST", "/library/resolve", 200, {"name": "Lights"}))
             assert direct == over_http
-            direct = await services.library.list_subframes(instance, {"name": "Lights"})
+            direct = await services.library.list_subframes({"name": "Lights"})
             over_http = correlated(await request(client, "POST", "/library/named/subframes", 200, {"name": "Lights"}))
             assert direct == over_http
-            direct = await services.library.inspect_folder(instance, {"path": str(lights)}, {"limit": "100"})
+            direct = await services.library.inspect_folder({"path": str(lights)}, {"limit": "100"})
             over_http = correlated(await request(client, "POST", "/catalog/source-folder?limit=100", 200,
                                              {"path": str(lights)}))
             assert direct == over_http
@@ -239,13 +235,12 @@ def test_calibration_queries_match_the_http_projection(tmp_path):
         async with library_client(tmp_path) as (client, storage):
             await sample(client, tmp_path)
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
-            direct = await services.library.calibration_candidates(instance, {"collection_name": "Lights", "limit": "50"})
+            direct = await services.library.calibration_candidates({"collection_name": "Lights", "limit": "50"})
             over_http = correlated(await request(client, "GET", "/catalog/calibration_master?collection_name=Lights&limit=50", 200))
             assert direct == over_http
             body = {"frame_type": "light", "selected_master_names": ["Dark"],
                     "camera": "Capture test camera"}
-            direct = await services.library.import_candidates(instance, dict(body), {"limit": "50"})
+            direct = await services.library.import_candidates(dict(body), {"limit": "50"})
             over_http = correlated(await request(client, "POST", "/catalog/calibration-candidates?limit=50", 200, dict(body)))
             assert direct == over_http
             assert [item["name"] for item in direct["items"]] == ["Dark"]
@@ -258,10 +253,9 @@ def test_writes_match_the_http_receipts(tmp_path):
         async with library_client(tmp_path) as (client, storage):
             await sample(client, tmp_path)
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
             body = {"name": "Dark", "patch": {"notes": "direct"}}
-            before = (await services.library.resolve(instance, {"name": "Dark"}))["resource"]
-            direct = await services.library.update_asset(instance, body)
+            before = (await services.library.resolve({"name": "Dark"}))["resource"]
+            direct = await services.library.update_asset(body)
             assert direct["resource"]["notes"] == "direct"
             assert direct["resource"]["revision"] == before["revision"] + 1
             restored = await request(client, "POST", "/library/named/update", 200,
@@ -271,12 +265,12 @@ def test_writes_match_the_http_receipts(tmp_path):
             assert over_http["resource"]["revision"] == restored["resource"]["revision"] + 1
             assert plain(direct) == plain(over_http)
             assert direct["updated_fields"] == ["notes"] and direct["cleared_fields"] == []
-            direct = await services.library.bind_calibration_by_name(instance, {
+            direct = await services.library.bind_calibration_by_name({
                 "collection_name": "Lights", "master_names": ["Dark"], "preview": True})
             over_http = plain(await request(client, "POST", "/catalog/calibration-bindings/named", 200, {
                 "collection_name": "Lights", "master_names": ["Dark"], "preview": True}))
             assert plain(direct) == over_http
-            direct = await services.library.batch_calibration(instance, {
+            direct = await services.library.batch_calibration({
                 "collection_names": ["Lights"], "master_name": "Dark", "action": "bind", "preview": True})
             over_http = plain(await request(client, "POST", "/catalog/calibration-bindings/batch", 200, {
                 "collection_names": ["Lights"], "master_name": "Dark", "action": "bind", "preview": True}))
@@ -295,12 +289,11 @@ def test_deletion_matches_the_http_receipt(tmp_path):
             await import_items(client, sources=[str(second)], catalog={
                 "kind": "calibration_master", "name": "Dark 2", "master_type": "dark", "camera_id": camera_id})
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
-            direct = await services.library.deletion_impact(instance, {"name": "Dark"})
+            direct = await services.library.deletion_impact({"name": "Dark"})
             over_http = correlated(await request(client, "POST", "/library/named/deletion-impact", 200, {"name": "Dark"}))
             assert direct == over_http
             assert direct["impact_revision"] and direct["files"]
-            direct_delete = await services.library.delete_named(instance, {
+            direct_delete = await services.library.delete_named({
                 "name": "Dark", "impact_revision": direct["impact_revision"]})
             over_http_delete = await request(client, "POST", "/library/named/delete", 200, {
                 "name": "Dark 2", "impact_revision": (
@@ -320,22 +313,16 @@ def test_direct_errors_keep_the_domain_code_and_stage(tmp_path):
         async with library_client(tmp_path) as (client, storage):
             await sample(client, tmp_path)
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
             with pytest.raises(StorageError) as missing:
-                await services.library.resolve(instance, {"name": "Missing"})
+                await services.library.resolve({"name": "Missing"})
             assert missing.value.code == "LIBRARY_RECORD_NOT_FOUND"
             assert (missing.value.diagnostic.stage,
                     missing.value.diagnostic.reason_code) == ("validate_input", "validate_input")
             with pytest.raises(StorageError) as wrong_type:
-                await services.library.resolve(instance, {"name": "Dark", "asset_type": "video"})
+                await services.library.resolve({"name": "Dark", "asset_type": "video"})
             assert wrong_type.value.code == "INVALID_ASSET_TYPE"
-            with pytest.raises(StorageError) as other_instance:
-                await services.library.list_assets("11111111-1111-4111-8111-111111111111", {})
-            assert other_instance.value.code == "TARGET_INSTANCE_MISMATCH"
-            assert (other_instance.value.diagnostic.stage,
-                    other_instance.value.diagnostic.reason_code) == ("check_instance", "workspace_identity_mismatch")
             with pytest.raises(StorageError) as invalid:
-                await services.library.list_assets(instance, {"limit": "0"})
+                await services.library.list_assets({"limit": "0"})
             assert invalid.value.code == "INVALID_REQUEST"
             assert invalid.value.details == {"location": "query", "validation_type": "greater_than_equal",
                                              "field": "limit"}
@@ -350,12 +337,11 @@ def test_mcp_reports_an_unconfirmed_deletion_without_retrying(tmp_path, monkeypa
         async with library_client(tmp_path) as (client, storage):
             await sample(client, tmp_path)
             services, server = bound(client, storage)
-            instance = storage.workspaces.instance_id
 
             attempts = []
 
-            async def lose_receipt(instance_id, request_body):
-                attempts.append(instance_id)
+            async def lose_receipt(request_body):
+                attempts.append(request_body["name"])
                 raise WriteUnconfirmed("WRITE_UNCONFIRMED")
 
             monkeypatch.setattr(services.library, "delete_named", lose_receipt)
@@ -367,7 +353,7 @@ def test_mcp_reports_an_unconfirmed_deletion_without_retrying(tmp_path, monkeypa
                 assert result.is_error and result.content[0].text.startswith("DELETION_UNCONFIRMED:")
                 assert "library_get(name='Lights')" in result.content[0].text
                 assert (await agent.call_tool("library_get", {"name": "Lights"})).data["name"] == "Lights"
-            assert attempts == [instance]
+            assert attempts == ["Lights"]
 
     asyncio.run(exercise())
 
@@ -378,7 +364,6 @@ def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(tmp_path, mon
             await sample(client, tmp_path)
             services, _ = bound(client, storage)
             host = storage.host_runtime
-            instance = storage.workspaces.instance_id
             entered, release = Event(), Event()
 
             def pause_read(runtime, kind, filters):
@@ -391,7 +376,7 @@ def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(tmp_path, mon
             monkeypatch.setattr("astrophoto.assets.catalog.service.list_resources", pause_read)
 
             async def run():
-                reading = asyncio.create_task(services.library.list_assets(instance, {}))
+                reading = asyncio.create_task(services.library.list_assets({}))
                 assert await asyncio.to_thread(entered.wait, 5)
                 reading.cancel()
                 with pytest.raises(asyncio.CancelledError):
@@ -538,13 +523,12 @@ def test_paged_subframes_match_the_http_projection(tmp_path):
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "light",
                 "equipment_train_id": train_id})
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
-            direct = await services.library.list_subframes(instance, {"name": "Lights", "limit": "1"})
+            direct = await services.library.list_subframes({"name": "Lights", "limit": "1"})
             over_http = correlated(await request(client, "POST", "/library/named/subframes", 200,
                                                  {"name": "Lights", "limit": 1}))
             assert direct == over_http and direct["next"]
             following = {"name": "Lights", "limit": 1, "after": direct["next"]}
-            direct_next = await services.library.list_subframes(instance, dict(following))
+            direct_next = await services.library.list_subframes(dict(following))
             over_http_next = correlated(await request(client, "POST", "/library/named/subframes", 200,
                                                       dict(following)))
             assert direct_next == over_http_next and direct_next["next"] is None
@@ -561,7 +545,6 @@ def test_closing_the_library_waits_for_a_paused_catalog_read(tmp_path, monkeypat
     initialize_storage_runtime(runtime)
     try:
         services = HostServices(runtime, "http://127.0.0.1:8188")
-        instance = runtime.storage.workspaces.instance_id
         entered, release = Event(), Event()
 
         def pause_read(catalog, kind, filters):
@@ -574,7 +557,7 @@ def test_closing_the_library_waits_for_a_paused_catalog_read(tmp_path, monkeypat
         monkeypatch.setattr("astrophoto.assets.catalog.service.list_resources", pause_read)
 
         async def run():
-            reading = asyncio.create_task(services.library.list_assets(instance, {}))
+            reading = asyncio.create_task(services.library.list_assets({}))
             assert await asyncio.to_thread(entered.wait, 5)
             closing = asyncio.create_task(asyncio.to_thread(runtime.lifecycle.close))
             try:
@@ -605,15 +588,14 @@ def test_subframe_deletion_matches_the_http_receipt(tmp_path):
             receipt = await import_items(client, sources=list(map(str, sources)), catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group"})
             services, _ = bound(client, storage)
-            instance = storage.workspaces.instance_id
             direct_impact = await services.library.deletion_impact(
-                instance, {"name": "Group", "file_name": "first.fit"})
+                {"name": "Group", "file_name": "first.fit"})
             http_impact = correlated(await request(client, "POST", "/library/named/deletion-impact", 200,
                                                    {"name": "Group", "file_name": "second.fit"}))
             assert direct_impact["member_id"] and http_impact["member_id"]
             assert (direct_impact["name"], http_impact["name"]) == ("first.fit", "second.fit")
             assert direct_impact["id"] == http_impact["id"]
-            direct_receipt = await services.library.delete_named(instance, {
+            direct_receipt = await services.library.delete_named({
                 "name": "Group", "file_name": "first.fit",
                 "impact_revision": direct_impact["impact_revision"]})
             http_receipt = correlated(await request(client, "POST", "/library/named/delete", 200, {

@@ -130,7 +130,7 @@ MIGRATED_CALLS = [
     ("library_batch_calibration", {"collection_names": ["Asset"], "master_name": "Dark", "action": "bind"}),
     ("library_import", {"asset_type": "video", "name": "Asset", "source_paths": ["/data/clip.mp4"]}),
     ("library_add_subframes", {"collection_name": "Asset", "source_paths": ["/data/lights"]}),
-    ("library_import_status", {"task": "v1.12345678-1234-4123-8123-123456789abc.87654321-1234-4123-8123-123456789abc"}),
+    ("library_import_status", {"task": "87654321-1234-4123-8123-123456789abc"}),
 ]
 
 

@@ -22,11 +22,10 @@ def register_library_import_tools(server: FastMCP, services):
         Paths refer to the ComfyUI host. Do not guess missing capture values.
         For a collection or master, omitted binning defaults to '1'.
 
-        The call submits once and returns a `task` credential naming the accepting
-        storage and the full operation UUID; keep it and use it with
+        The call submits once and returns a `task` containing the full operation UUID; keep it and use it with
         library_import_status. Never resubmit after a timeout, a lost response or an
-        unconfirmed result: check the task first, and if no credential was received,
-        ask the user to compare the task list and imported assets on the original instance.
+        unconfirmed result: check the task first, and if no task ID was received,
+        ask the user to compare the task list and imported assets in the current library.
 
         Args:
             asset_type: Type of the asset to import.
@@ -51,13 +50,11 @@ def register_library_import_tools(server: FastMCP, services):
     async def library_import_status(task: str) -> dict:
         """Get the progress and result of an import or subframe append.
 
-        Pass the complete `task` credential returned by the submission, which names the
-        accepting storage and the full operation UUID. A short task number, a bare
-        operation UUID or another storage's credential is refused instead of guessed.
+        Pass the full operation UUID returned as `task`. Short display numbers are invalid.
         A finished task whose history was compacted reports only the retained counts.
 
         Args:
-            task: Complete task credential returned by library_import or library_add_subframes.
+            task: Complete operation UUID returned by library_import or library_add_subframes.
         """
         return await imports.import_status(services, task=task)
 
@@ -65,7 +62,7 @@ def register_library_import_tools(server: FastMCP, services):
     async def library_add_subframes(collection_name: Name, source_paths: Sources) -> dict:
         """Add files from one folder to an existing collection without changing its capture parameters.
 
-        The call submits once and returns a `task` credential for library_import_status.
+        The call submits once and returns a `task` UUID for library_import_status.
         Never resubmit after a timeout, a lost response or an unconfirmed result.
 
         Args:

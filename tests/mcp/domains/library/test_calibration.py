@@ -77,7 +77,7 @@ def test_batch_calibration_previews_confirms_and_reports_partial_failure(monkeyp
         assert result['status'] == 'submitted'
         assert result['items'][1]['error'] == 'INVALID_CALIBRATION_MASTER'
     asyncio.run(exercise())
-    assert [call[2]['preview'] for call in library.calls] == [True, False]
+    assert [call[1]['preview'] for call in library.calls] == [True, False]
 
 
 def test_single_collection_multi_master_confirmation_uses_backend_token(monkeypatch):
@@ -124,7 +124,7 @@ def test_single_collection_multi_master_confirmation_uses_backend_token(monkeypa
         result = await tool(**args, confirmation=preview['confirmation'], confirmed=True)
         assert result['status'] == 'submitted'
     asyncio.run(exercise())
-    submitted = library.calls[-1][2]
+    submitted = library.calls[-1][1]
     assert submitted['confirmation_token'] == 'backend-token'
     assert submitted['master_names'] == ['dark', 'flat']
 
@@ -157,7 +157,7 @@ def test_import_calibration_candidates_forward_draft_without_writes(monkeypatch)
         assert result['items'][0]['warnings'] == ['check_bias_exposure']
         assert result['items'][0]['comparison']['gain']['status'] == 'unknown'
     asyncio.run(exercise())
-    action, _instance, body, query = library.calls[0]
+    action, body, query = library.calls[0]
     assert (action, body) == ('import_candidates', {'frame_type': 'light', 'gain': 12})
     assert int(query['limit']) == 50
 

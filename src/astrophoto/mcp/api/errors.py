@@ -48,9 +48,9 @@ class HostTransportError(ToolError):
 
 
 class ImportTaskError(ToolError):
-    def __init__(self, message, task, operation_id):
+    def __init__(self, message, operation_id):
         super().__init__(message)
-        self.task = task
+        self.task = operation_id
         self.operation_id = operation_id
 
 
@@ -59,12 +59,12 @@ class ImportSchedulingError(ImportTaskError):
 
 
 class ImportOutcomeUnknown(ImportTaskError):
-    def __init__(self, credential, operation_id):
+    def __init__(self, operation_id):
         super().__init__(
             "IMPORT_OUTCOME_UNKNOWN: submission could not be confirmed. Do not resubmit automatically. "
-            f"Check library_import_status(task={credential!r}) on the original instance before retrying. "
+            f"Check library_import_status(task={operation_id!r}) in the current library before retrying. "
             "If not found, ask the user to verify the task panel and imported files.",
-            credential, operation_id)
+            operation_id)
 
 
 def write_result_unconfirmed(error):

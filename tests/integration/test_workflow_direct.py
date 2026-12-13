@@ -1,0 +1,206 @@
+"""Exercise Workflow tools through the shared page and the native job API."""
+
+import asyncio
+from uuid import uuid4
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from fastmcp import Client
+
+from astrophoto.core.errors import StorageError
+from astrophoto.host.bootstrap import initialize_storage_runtime
+from astrophoto.host.services import HostServices
+from astrophoto.host.services.workflow import queue_for
+from astrophoto.mcp.server import create_server
+from astrophoto.workflow.canvas.routes import canvas_routes
+from tests.integration.test_canvas_direct import AGENT, BASE, _agent, _host, _page
+
+REVISION = "a" * 64
+
+
+@pytest.mark.parametrize("action,fields", [
+    ("workflow_list", {"limit": 50}),
+    ("workflow_get", {"path": "a.json"}),
+    ("workflow_new", {}),
+    ("workflow_open", {"path": "a.json"}),
+    ("workflow_save", {"path": "a.json", "mode": "save_as"}),
+    ("workflow_rename", {"path": "a.json", "new_path": "b.json", "expected_file_revision": REVISION}),
+    ("workflow_delete", {"path": "a.json", "expected_file_revision": REVISION}),
+    ("workflow_import", {"path": "a.json", "workflow": {"nodes": []}}),
+    ("workflow_run", {}),
+])
+def test_workflow_commands_share_browser_and_ticket(tmp_path, action, fields):
+    runtime = _host(tmp_path)
+    runtime.workflow_root = tmp_path
+    request = str(uuid4())
+    write = action not in ("workflow_list", "workflow_get")
+    if action in ("workflow_save", "workflow_run"):
+        fields = {**fields, "target_id": str(uuid4()), "expected_revision": str(uuid4())}
+
+    async def run():
+        async with _page(runtime) as (http, page, session), _agent(runtime) as call:
+            args = {"session_id": session, **fields}
+            if write:
+                args["request_id"] = request
+            task = asyncio.create_task(call(action, **args))
+            message = await page.receive_json(timeout=3)
+            command = message.pop("command_id")
+            assert message.pop("expires_at") > 0
+            assert message == {"action": action, **fields}
+            if write:
+                assert command == request
+            reply = {"state": "completed", "command_id": command}
+            if action == "workflow_list":
+                reply.update(items=[], next_cursor=None)
+            if action == "workflow_run":
+                reply["task_id"] = request
+            await page.send_json(reply)
+            result = (await task).data
+            assert result["state"] == "completed" and result["command_id"] == command
+            if action == "workflow_run":
+                assert result["task_id"] == result["request_id"] == request
+                assert (await call(action, **args)).data == result
+                conflict = await call(action, **{**args, "expected_revision": str(uuid4())})
+                assert conflict.is_error and "COMMAND_ID_CONFLICT" in conflict.content[0].text
+            receipt = await http.get(BASE + "/commands/" + command, headers=AGENT)
+            assert await receipt.json() == {k: v for k, v in result.items() if k != "request_id"}
+            replay = await http.post(BASE + "/commands", headers=AGENT, json={
+                "session_id": session, "payload": message, "command_id": command})
+            assert await replay.json() == await receipt.json()
+            assert len(runtime.canvas.commands) == 1
+
+    asyncio.run(run())
+
+
+def test_queue_recovery_cancel_and_artifacts_without_page(tmp_path):
+    runtime = _host(tmp_path / "data")
+    canvas_routes(runtime)
+    pending, completed, invalid, registered, output = [str(uuid4()) for _ in range(5)]
+    cancelled = []
+    requests = []
+    denied = []
+
+    async def native(request):
+        requests.append((request.method, request.path))
+        if request.path == "/view":
+            assert request.method == "HEAD" and request.query["filename"] == "frame.png"
+            return web.Response()
+        task_id = request.match_info["id"]
+        if request.method == "POST":
+            if task_id == completed:
+                return web.json_response({"cancelled": False})
+            if task_id != pending:
+                raise web.HTTPNotFound()
+            cancelled.append(task_id)
+            return web.json_response({"cancelled": True})
+        if task_id == invalid:
+            return web.Response(body=b"not json", content_type="application/json")
+        if task_id == pending:
+            if cancelled:
+                raise web.HTTPNotFound()
+            return web.json_response({"id": task_id, "status": "pending"})
+        if task_id == completed:
+            outputs = {"7": {"images": [{"filename": "frame.png", "type": "output"}]}}
+        elif task_id == registered:
+            outputs = {"7": {"astrophoto_output": [output]}}
+        else:
+            raise web.HTTPNotFound()
+        return web.json_response({"id": task_id, "status": "completed", "outputs": outputs})
+
+    def reject(request):
+        denied.append(request.url)
+        raise AssertionError(request.url)
+
+    async def run():
+        app = web.Application()
+        app.router.add_get("/api/jobs/{id}", native)
+        app.router.add_post("/api/jobs/{id}/cancel", native)
+        app.router.add_head("/view", native)
+        async with TestServer(app) as host:
+            url = str(host.make_url("/").origin())
+            server = create_server(url, services=HostServices(runtime, url), transport=httpx.MockTransport(reject))
+            async with Client(server) as client:
+                async def call(name, **args):
+                    result = await client.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False)
+                    return result.content[0].text if result.is_error else result.data
+
+                assert (await call("workflow_status", task_id=pending))["state"] == "pending"
+                assert (await call("workflow_cancel", task_id=pending))["state"] == "cancelled"
+                done = await call("workflow_cancel", task_id=completed)
+                assert done["cancel_requested"] is False and done["state"] == "completed"
+                unknown = str(uuid4())
+                assert "JOB_CANCEL_UNAVAILABLE" in await call("workflow_cancel", task_id=unknown)
+                assert (await call("workflow_status", task_id=unknown))["state"] == "unknown"
+                assert "INVALID_RESPONSE" in await call("workflow_status", task_id=invalid)
+                status = await call("workflow_status", request_id=completed)
+                assert status["request_id"] == status["task_id"] == completed
+                artifact = await call("artifact_get", artifact_id=status["outputs"][0]["artifact_id"])
+                assert artifact["availability"] == "available"
+                assert "ARTIFACT_NOT_FOUND" in await call("artifact_get", artifact_id=completed + ":1")
+                assert "STORAGE_NOT_OPEN" in await call("artifact_get", artifact_id=registered + ":0")
+                await asyncio.to_thread(initialize_storage_runtime, runtime)
+                assert (await call("workflow_status", task_id=pending))["state"] == "cancelled"
+                assert (await call("artifact_get", artifact_id=registered + ":0"))["availability"] == "missing"
+        assert cancelled == [pending] and not denied
+        assert requests.count(("HEAD", "/view")) == 1
+
+    try:
+        asyncio.run(run())
+    finally:
+        runtime.lifecycle.close()
+
+
+@pytest.mark.parametrize("origin", [None, "http://example.org:8188", "http://localhost", "http://localhost:8188/api",
+                                    "http://user@localhost:8188", "https://localhost:8188"])
+def test_queue_requires_a_local_http_origin(origin):
+    with pytest.raises(StorageError, match="HOST_JOB_UNAVAILABLE"):
+        queue_for(origin)
+
+
+@pytest.mark.parametrize("operation", ["execution_status", "execution_cancel", "artifact"])
+@pytest.mark.parametrize("outcome", ["error", "cancel"])
+def test_queue_clients_are_closed_on_failure_and_cancellation(tmp_path, monkeypatch, operation, outcome):
+    runtime = _host(tmp_path)
+    canvas_routes(runtime)
+    service = HostServices(runtime, "http://127.0.0.1:8188").workflow
+    task = str(uuid4())
+    args = {"execution_status": {"task_id": task}, "execution_cancel": task, "artifact": task + ":0"}
+    queue = AsyncMock()
+    failure = asyncio.CancelledError() if outcome == "cancel" else StorageError("HOST_JOB_UNAVAILABLE")
+    queue.job.side_effect = queue.cancel.side_effect = failure
+    monkeypatch.setattr("astrophoto.host.services.workflow.queue_for", lambda _: queue)
+    with pytest.raises(type(failure)):
+        asyncio.run(getattr(service, operation)(args[operation]))
+    queue.close.assert_awaited_once()
+
+
+def test_cancelled_history_is_bounded_and_native_job_takes_priority(tmp_path):
+    from astrophoto.workflow.execution.schemas import StatusQuery
+
+    runtime = _host(tmp_path)
+    canvas_routes(runtime)
+    execution = runtime.workflow_execution
+    queue = AsyncMock()
+    queue.cancel.return_value = {"cancelled": True}
+    queue.job.return_value = None
+
+    async def run():
+        ids = [str(uuid4()) for _ in range(257)]
+        for task_id in ids:
+            assert (await execution.cancel(queue, task_id))["state"] == "cancelled"
+        assert len(execution.cancelled_pending) == 256
+        assert (await execution.status(queue, StatusQuery(task_id=ids[0])))["state"] == "unknown"
+        queue.job.return_value = {"id": ids[-1], "status": "in_progress"}
+        assert (await execution.status(queue, StatusQuery(task_id=ids[-1])))["state"] == "in_progress"
+        running = str(uuid4())
+        queue.job.return_value = {"id": running, "status": "in_progress"}
+        assert await execution.cancel(queue, running) == {
+            "task_id": running, "cancel_requested": True, "state": "in_progress"}
+        assert running not in execution.cancelled_pending
+        queue.job.return_value = {"id": running, "status": "cancelled", "outputs": {}}
+        assert (await execution.status(queue, StatusQuery(request_id=running)))["state"] == "cancelled"
+
+    asyncio.run(run())

@@ -39,7 +39,7 @@ def test_schema_offers_creation_without_edit_or_presets(host_services):
             assert result.data['name'] == 'Camera'
 
     asyncio.run(exercise())
-    assert services.calls == [('resolve', '11111111-1111-4111-8111-111111111111', 'equipment', ' CAMERA ')]
+    assert services.calls == [('resolve', 'equipment', ' CAMERA ')]
 
 
 def test_resolution_rejects_a_different_name(host_services):

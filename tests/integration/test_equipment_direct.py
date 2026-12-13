@@ -60,19 +60,16 @@ def test_bound_tools_keep_identity_receipts_and_validation(tmp_path, monkeypatch
                 for prefix, name in (("", "A"), ("group_", "Group")):
                     preview = await call(prefix + "deletion_impact", name=name)
                     with monkeypatch.context() as patch:
-                        snapshot = await services.binding()
-                        patch.setattr(services, "_binding", lambda: {**snapshot, "storage_instance_id": "other"})
+                        patch.setattr(services, "readiness", lambda: (False, "ready"))
                         for action, args in (
                             ("list", {}), ("get", {"name": name}), ("deletion_impact", {"name": name}),
                             ("create", {"name": "Unexpected", **({} if prefix else camera)}),
                         ):
-                            await call(prefix + action, "TARGET_INSTANCE_MISMATCH", **args)
-                        await call(prefix + "delete", "CONFIRMATION_EXPIRED", name=name,
+                            await call(prefix + action, "INSTANCE_UNAVAILABLE", **args)
+                        await call(prefix + "delete", "INSTANCE_UNAVAILABLE", name=name,
                                    confirmed=True, confirmation=preview["confirmation"])
                 assert (await call("list"))["total"] == 2
                 assert (await call("group_list"))["total"] == 1
-                assert any(event["error_code"] == "TARGET_INSTANCE_MISMATCH" and event["outcome"] == "rejected"
-                           and event["stage"] == "check_instance" for event in events)
                 with monkeypatch.context() as patch:
                     patch.setattr(devices, "resolve_name", lambda name: other)
                     await call("deletion_impact", "INVALID_RESPONSE", name="A")
@@ -129,8 +126,7 @@ def test_equipment_page_matches_the_http_projection(tmp_path):
                 assert (await browser.post(EQUIPMENT, headers=BROWSER, json={
                     "equipment_type": "camera", "name": name, "product_name": "Model"})).status == 201
             services = HostServices(runtime, url)
-            instance = runtime.storage.workspaces.instance_id
-            direct = await services.equipment.page(instance, "equipment", {
+            direct = await services.equipment.page("equipment", {
                 "q": "", "sort": "name_asc", "limit": 1, "after": None, "type": None})
             over_http = await (await browser.get(
                 EQUIPMENT, headers=BROWSER, params={"limit": "1", "sort": "name_asc"})).json()
@@ -150,12 +146,11 @@ def test_group_page_and_detail_match_the_http_projection(tmp_path):
             assert (await browser.post(TRAINS, headers=BROWSER, json={
                 "name": "Group", "camera_name": "Camera"})).status == 201
             services = HostServices(runtime, url)
-            instance = runtime.storage.workspaces.instance_id
-            direct = await services.equipment.resolve(instance, "train", "Group")
+            direct = await services.equipment.resolve("train", "Group")
             over_http = await (await browser.post(
                 TRAINS + "/resolve", headers=BROWSER, json={"name": "Group"})).json()
             assert train_view(direct) == train_view(over_http)
-            page = await services.equipment.page(instance, "train", {
+            page = await services.equipment.page("train", {
                 "q": "", "sort": "name_asc", "limit": 50, "after": None})
             assert page["items"][0]["name"] == "Group"
 
@@ -168,15 +163,14 @@ def test_direct_create_and_delete_match_the_http_round_trip(tmp_path):
             runtime.trusted_local = True
             url = f"http://127.0.0.1:{browser.server.port}"
             services = HostServices(runtime, url)
-            instance = runtime.storage.workspaces.instance_id
-            created = await services.equipment.create(instance, "equipment", {
+            created = await services.equipment.create("equipment", {
                 "equipment_type": "camera", "name": "Direct", "product_name": "Model",
                 "pixel_size_um": 3.76})
             over_http = await (await browser.post(
                 EQUIPMENT + "/resolve", headers=BROWSER, json={"name": "Direct"})).json()
             assert device_view(created) == device_view(over_http)
-            impact = await services.equipment.impact(instance, "equipment", created["id"])
-            await services.equipment.delete(instance, "equipment", created["id"], impact["token"])
+            impact = await services.equipment.impact("equipment", created["id"])
+            await services.equipment.delete("equipment", created["id"], impact["token"])
             assert (await browser.get(f"{EQUIPMENT}/{created['id']}", headers=BROWSER)).status == 404
 
     asyncio.run(exercise())
@@ -188,9 +182,8 @@ def test_invalid_technical_fields_are_rejected_before_any_write(tmp_path):
             runtime.trusted_local = True
             url = f"http://127.0.0.1:{browser.server.port}"
             services = HostServices(runtime, url)
-            instance = runtime.storage.workspaces.instance_id
             with pytest.raises(StorageError) as failure:
-                await services.equipment.create(instance, "equipment", {
+                await services.equipment.create("equipment", {
                     "equipment_type": "camera", "name": "Bad", "product_name": "Model",
                     "pixel_size_um": -1})
             assert failure.value.code == "EQUIPMENT_VALIDATION_FAILED"

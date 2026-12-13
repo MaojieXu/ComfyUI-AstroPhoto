@@ -1,11 +1,18 @@
 import asyncio
 from uuid import uuid4
 
-import httpx
+from types import SimpleNamespace
+
+from astrophoto.core.errors import StorageError
 import pytest
 from fastmcp import Client
 
 from astrophoto.mcp.server import create_server
+
+
+def server_for(**calls):
+    service = SimpleNamespace(**calls)
+    return create_server("http://127.0.0.1:8188", services=SimpleNamespace(canvas=service, workflow=service))
 
 
 def test_workflow_recovers_task_receipt_and_cancels_only_selected_pending_job():
@@ -13,25 +20,20 @@ def test_workflow_recovers_task_receipt_and_cancels_only_selected_pending_job():
     queue = {choice, other}
     cancelled = []
 
-    def respond(request):
-        path = request.url.path
-        if path == "/astrophoto/v1/workflow/status":
-            assert request.method == "GET" and request.headers["X-AstroPhoto-Agent"] == "1"
-            request_id = request.url.params.get("request_id")
-            task_id = request.url.params.get("task_id") or request_id
-            return httpx.Response(200, json={"task_id": task_id, "outputs": [],
-                "state": "pending" if task_id in queue else "cancelled",
-                **({"request_id": request_id} if request_id else {})})
-        if path == f"/astrophoto/v1/workflow/jobs/{choice}/cancel":
-            assert request.method == "POST"
-            cancelled.append(choice)
-            existed = choice in queue
-            queue.discard(choice)
-            return httpx.Response(200, json={"task_id": choice, "cancel_requested": existed, "state": "cancelled"})
-        return httpx.Response(404, json={})
+    async def execution_status(query):
+        request_id = query.get("request_id")
+        task_id = query.get("task_id") or request_id
+        return {"task_id": task_id, "outputs": [], "state": "pending" if task_id in queue else "cancelled",
+                **({"request_id": request_id} if request_id else {})}
+
+    async def execution_cancel(task_id):
+        cancelled.append(task_id)
+        existed = task_id in queue
+        queue.discard(task_id)
+        return {"task_id": task_id, "cancel_requested": existed, "state": "cancelled"}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status, execution_cancel=execution_cancel)) as client:
             async def call(name, **arguments):
                 return (await client.call_tool("call_tool", {"name": name, "arguments": arguments})).data
 
@@ -48,20 +50,20 @@ def test_workflow_status_recovers_evicted_receipt_and_resolves_siril_output():
     task_id, output_id, foreign_id = (str(uuid4()) for _ in range(3))
     available = {output_id}
 
-    def respond(request):
-        path = request.url.path
-        item = {"artifact_id": f"{task_id}:0", "node_id": "7", "media_type": "fits", "output_id": output_id}
-        if path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["request_id"] == task_id
-            return httpx.Response(200, json={"task_id": task_id, "request_id": task_id,
-                                             "state": "completed", "outputs": [item]})
-        if path == f"/astrophoto/v1/workflow/artifacts/{task_id}:0":
-            return httpx.Response(200, json={"metadata": {**item, "size": 2880},
-                                             "availability": "available" if output_id in available else "missing"})
-        return httpx.Response(404, json={"error": {"code": "ARTIFACT_NOT_FOUND"}})
+    item = {"artifact_id": f"{task_id}:0", "node_id": "7", "media_type": "fits", "output_id": output_id}
+
+    async def execution_status(query):
+        assert query == {"request_id": task_id}
+        return {"task_id": task_id, "request_id": task_id, "state": "completed", "outputs": [item]}
+
+    async def artifact(identifier):
+        if identifier != item["artifact_id"]:
+            raise StorageError("ARTIFACT_NOT_FOUND")
+        return {"metadata": {**item, "size": 2880},
+                "availability": "available" if output_id in available else "missing"}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status, artifact=artifact)) as client:
             async def call(name, **arguments):
                 return (await client.call_tool("call_tool", {"name": name, "arguments": arguments})).data
 
@@ -87,14 +89,14 @@ def test_workflow_status_recovers_evicted_receipt_and_resolves_siril_output():
 def test_workflow_import_preserves_file_receipt(state, details):
     session, command = str(uuid4()), str(uuid4())
 
-    def respond(request):
-        if request.url.path == "/astrophoto/v1/canvas/commands":
-            return httpx.Response(200, json={"state": state, "path": "saved.json", **details,
-                                             "session_id": session, "command_id": command})
-        return httpx.Response(404, json={})
+    async def dispatch(page, payload, identifier):
+        assert identifier == command
+        assert page == session
+        return {"state": state, "path": "saved.json", **details,
+                                             "session_id": session, "command_id": command}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(dispatch=dispatch)) as client:
             result = (await client.call_tool("call_tool", {"name": "workflow_import", "arguments": {
                 "session_id": session, "request_id": command, "path": "saved.json",
                 "workflow": {"version": 0.4, "nodes": []},
@@ -108,14 +110,12 @@ def test_workflow_import_preserves_file_receipt(state, details):
 def test_workflow_status_reports_invalid_host_job_json_instead_of_unknown():
     task_id = str(uuid4())
 
-    def respond(request):
-        if request.url.path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["task_id"] == task_id
-            return httpx.Response(200, content=b"not json")
-        return httpx.Response(404, json={})
+    async def execution_status(query):
+        assert query == {"task_id": task_id}
+        raise StorageError("INVALID_RESPONSE")
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}},
                                             raise_on_error=False)
             assert result.is_error
@@ -134,20 +134,18 @@ def test_workflow_status_rejects_invalid_submission_receipt(receipt):
     request_id = str(uuid4())
     calls = []
 
-    def respond(request):
-        calls.append(request.url.path)
-        if request.url.path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["request_id"] == request_id
-            return httpx.Response(200, json={"command_id": request_id, "request_id": request_id,
-                                             "action": "workflow_run", **receipt})
-        return httpx.Response(404, json={})
+    async def execution_status(query):
+        assert query == {"request_id": request_id}
+        calls.append(query)
+        return {"command_id": request_id, "request_id": request_id,
+                                             "action": "workflow_run", **receipt}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"request_id": request_id}},
                                             raise_on_error=False)
             assert result.is_error and "INVALID_RESPONSE" in str(result.content)
-        assert calls == ["/astrophoto/v1/workflow/status"]
+        assert calls == [{"request_id": request_id}]
 
     asyncio.run(run())
 
@@ -155,13 +153,14 @@ def test_workflow_status_rejects_invalid_submission_receipt(receipt):
 def test_workflow_run_rejects_receipt_for_another_task():
     request_id, other_id, session_id, target_id, revision = (str(uuid4()) for _ in range(5))
 
-    def respond(request):
-        assert request.url.path == "/astrophoto/v1/canvas/commands"
-        return httpx.Response(200, json={"command_id": request_id, "action": "workflow_run", "state": "completed",
-                                         "session_id": session_id, "task_id": other_id})
+    async def dispatch(page, payload, identifier):
+        assert identifier == request_id
+        assert page == session_id
+        return {"command_id": request_id, "action": "workflow_run", "state": "completed",
+                                         "session_id": session_id, "task_id": other_id}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(dispatch=dispatch)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_run", "arguments": {
                 "session_id": session_id, "target_id": target_id, "expected_revision": revision,
                 "request_id": request_id}}, raise_on_error=False)
@@ -175,17 +174,17 @@ def test_workflow_status_preserves_confirmed_rejection():
     request_id = str(uuid4())
     calls = []
 
-    def respond(request):
-        calls.append(request.url.path)
-        assert request.url.params["request_id"] == request_id
-        return httpx.Response(200, json={"command_id": request_id, "request_id": request_id,
-                                         "action": "workflow_run", "state": "rejected", "error": "GRAPH_CONFLICT"})
+    async def execution_status(query):
+        assert query == {"request_id": request_id}
+        calls.append(query)
+        return {"command_id": request_id, "request_id": request_id,
+                                         "action": "workflow_run", "state": "rejected", "error": "GRAPH_CONFLICT"}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"request_id": request_id}})
             assert result.data["state"] == "rejected" and result.data["error"] == "GRAPH_CONFLICT"
-        assert calls == ["/astrophoto/v1/workflow/status"]
+        assert calls == [{"request_id": request_id}]
 
     asyncio.run(run())
 
@@ -193,17 +192,15 @@ def test_workflow_status_preserves_confirmed_rejection():
 def test_workflow_status_preserves_siril_artifact_cleanup_state():
     task_id, output_id = str(uuid4()), str(uuid4())
 
-    def respond(request):
-        if request.url.path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["task_id"] == task_id
-            return httpx.Response(200, json={"task_id": task_id, "state": "completed", "outputs": [
+    async def execution_status(query):
+        assert query == {"task_id": task_id}
+        return {"task_id": task_id, "state": "completed", "outputs": [
                 {"artifact_id": f"{task_id}:0", "node_id": "7", "output_id": output_id,
                  "media_type": "txt", "cleanup_pending": True},
-            ]})
-        return httpx.Response(404, json={})
+            ]}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = (await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}})).data
             assert result["outputs"][0]["output_id"] == output_id
             assert result["outputs"][0]["cleanup_pending"] is True
@@ -218,14 +215,12 @@ def test_workflow_status_preserves_siril_artifact_cleanup_state():
 def test_workflow_status_rejects_malformed_host_job(fields):
     task_id = str(uuid4())
 
-    def respond(request):
-        if request.url.path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["task_id"] == task_id
-            return httpx.Response(200, json={"task_id": task_id, **fields})
-        return httpx.Response(404, json={})
+    async def execution_status(query):
+        assert query == {"task_id": task_id}
+        return {"task_id": task_id, **fields}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}},
                                             raise_on_error=False)
             assert result.is_error and "INVALID_RESPONSE" in str(result.content)
@@ -236,13 +231,12 @@ def test_workflow_status_rejects_malformed_host_job(fields):
 def test_workflow_cancel_rejects_malformed_receipt():
     task_id = str(uuid4())
 
-    def respond(request):
-        if request.url.path == f"/astrophoto/v1/workflow/jobs/{task_id}/cancel":
-            return httpx.Response(200, json={"task_id": task_id, "cancel_requested": "yes", "state": "cancelled"})
-        return httpx.Response(404, json={})
+    async def execution_cancel(identifier):
+        assert identifier == task_id
+        return {"task_id": task_id, "cancel_requested": "yes", "state": "cancelled"}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_cancel=execution_cancel)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_cancel", "arguments": {"task_id": task_id}},
                                             raise_on_error=False)
             assert result.is_error and "INVALID_RESPONSE" in str(result.content)
@@ -259,14 +253,12 @@ def test_workflow_cancel_rejects_malformed_receipt():
 def test_workflow_status_rejects_invalid_owned_outputs(outputs):
     task_id = str(uuid4())
 
-    def respond(request):
-        if request.url.path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["task_id"] == task_id
-            return httpx.Response(200, json={"task_id": task_id, "state": "completed", "outputs": outputs})
-        return httpx.Response(404, json={})
+    async def execution_status(query):
+        assert query == {"task_id": task_id}
+        return {"task_id": task_id, "state": "completed", "outputs": outputs}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}},
                                             raise_on_error=False)
             assert result.is_error and "INVALID_RESPONSE" in str(result.content)
@@ -281,14 +273,12 @@ def test_workflow_status_preserves_backend_file_artifact():
          "filename": "valid.png", "subfolder": "", "type": "output"},
     ]
 
-    def respond(request):
-        if request.url.path == "/astrophoto/v1/workflow/status":
-            assert request.url.params["task_id"] == task_id
-            return httpx.Response(200, json={"task_id": task_id, "state": "completed", "outputs": outputs})
-        return httpx.Response(404, json={})
+    async def execution_status(query):
+        assert query == {"task_id": task_id}
+        return {"task_id": task_id, "state": "completed", "outputs": outputs}
 
     async def run():
-        async with Client(create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond))) as client:
+        async with Client(server_for(execution_status=execution_status)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_status", "arguments": {"task_id": task_id}})
             assert not result.is_error and result.data["state"] == "completed"
             assert len(result.data["outputs"]) == 1 and result.data["outputs"][0]["filename"] == "valid.png"

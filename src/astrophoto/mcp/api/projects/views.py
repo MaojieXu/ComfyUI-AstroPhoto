@@ -4,6 +4,7 @@ from fastmcp.exceptions import ToolError
 
 from ..errors import canonical_id
 from ...protocol.payloads import compact
+from ...protocol.naming import key
 
 
 def validate_project(project):
@@ -25,6 +26,14 @@ def project_view(row):
 def valid_segment(value):
     return (isinstance(value, str) and 0 < len(value) <= 120 and value == value.strip()
             and value not in (".", "..") and not any(char in "/\\" or ord(char) < 32 for char in value))
+
+
+def valid_receipt_path(path, name):
+    """Check every segment of a committed path while allowing an ancestor rename."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        return False
+    parts = path[1:].split("/")
+    return all(valid_segment(part) for part in parts) and isinstance(name, str) and key(parts[-1]) == key(name)
 
 
 def valid_node(row):

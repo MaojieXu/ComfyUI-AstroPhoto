@@ -13,7 +13,7 @@ from ...core.errors import FailureEvidence, StorageError
 from ...host.queue import HostQueue, native_origin
 from ..canvas.schemas import valid_id
 from .schemas import StatusQuery
-from .service import WorkflowExecution
+from .service import WorkflowExecution, execution_evidence
 
 logger = logging.getLogger(__name__)
 ERROR_STATUSES = {
@@ -57,25 +57,15 @@ async def _handle(request, *, runtime, service, action):
         host = HostQueue(native_origin(request))
         try:
             if action == "status":
-                body = await service.status(host, query, instance_id)
+                body = await service.status(host, query)
             elif action == "cancel":
-                body = await service.cancel(host, request.match_info["id"], instance_id)
+                body = await service.cancel(host, request.match_info["id"])
             else:
                 body = await service.artifact(host, request.match_info["id"], storage)
         finally:
             await host.close()
     except StorageError as exc:
-        fallback = {
-            "INVALID_REQUEST": ("validate_workflow_request", "validate_input"),
-            "WORKFLOW_REQUEST_UNKNOWN": ("resolve_workflow_job", "lookup_missing"),
-            "ARTIFACT_NOT_FOUND": ("resolve_workflow_artifact", "lookup_missing"),
-            "INVALID_RESPONSE": ("decode_workflow_response", "response_contract_invalid"),
-            "STORAGE_NOT_OPEN": ("resolve_workflow_artifact", "storage_not_open"),
-            "HOST_JOB_UNAVAILABLE": ("read_host_job", "host_job_interface_unavailable"),
-            "JOB_CANCEL_UNAVAILABLE": ("cancel_host_job", "host_job_interface_unavailable"),
-        }
-        stage, reason = fallback.get(exc.code, (f"workflow_{action}", "handler_exception"))
-        evidence = exc.diagnostic or FailureEvidence(stage, reason)
+        evidence = execution_evidence(exc, action)
         if exc.code not in ERROR_STATUSES:
             logger.exception("Workflow execution request failed")
             note_native_response_failure(request, StorageError(exc.code, diagnostic=evidence))

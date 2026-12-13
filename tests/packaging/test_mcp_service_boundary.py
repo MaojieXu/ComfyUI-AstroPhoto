@@ -30,7 +30,7 @@ ALLOWED_MCP_IMPORTS = frozenset({
     "astrophoto.core.errors",
 })
 ENTRY_POINTS = frozenset({"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"})
-CLIENT_BINDINGS = frozenset({"client", "api", "transport", "PublicHTTP", "HTTPSession", "httpx", "CanvasClient"})
+CLIENT_BINDINGS = frozenset({"client", "api", "transport", "PublicHTTP", "HTTPSession", "httpx", "CanvasClient", "WorkflowClient"})
 LEASE_CALLS = frozenset({"storage_request", "run_in_executor", "to_thread", "commit", "rollback"})
 # Every business call belongs to the injected host service; MCP owns no index, lease or worker.
 LEASE_ALLOWED = frozenset()
@@ -73,7 +73,7 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "07"
+MIGRATED_THROUGH = "08"
 
 
 def display(path):
@@ -400,6 +400,16 @@ def test_canvas_client_cannot_return_to_a_migrated_tool(tmp_path):
         "    async def canvas_get(): return await Canvas('url').sessions()\n", encoding="utf-8")
     problems = client_violations(tool_bodies([source]), {"canvas_get"})
     assert problems and "still passes ['CanvasClient']" in problems[0]
+
+
+def test_workflow_client_cannot_return_through_an_alias(tmp_path):
+    source = tmp_path / "workflow.py"
+    source.write_text(
+        "from astrophoto.mcp.api.workflow import WorkflowClient as Old\n"
+        "def register_workflow_tools(server):\n"
+        "    async def workflow_status(): return await Old('url').status()\n", encoding="utf-8")
+    problems = client_violations(tool_bodies([source]), {"workflow_status"})
+    assert problems and "still passes ['WorkflowClient']" in problems[0]
 
 
 def test_the_import_gate_accepts_the_real_tree():

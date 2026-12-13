@@ -57,36 +57,30 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
     from astrophoto.mcp.runtime.connections import SessionObserver
     from astrophoto.mcp.server import create_server
 
-    storage = ['one']
     deleted = []
-    from tests.mcp.support import HOST_URL, HostServicesDouble, LibraryCalls
+    from tests.mcp.support import HostServicesDouble, LibraryCalls
 
     class Library(LibraryCalls):
-        async def deletion_impact(self, instance_id, request):
-            self.calls.append(('deletion_impact', instance_id, request))
+        async def deletion_impact(self, request):
+            self.calls.append(('deletion_impact', request))
             return {'id': '12345678-1234-4123-8123-123456789abc', 'member_id': None,
                     'impact_revision': 'revision', 'associated': 1}
 
-        async def delete_named(self, instance_id, request):
-            self.calls.append(('delete_named', instance_id, request))
+        async def delete_named(self, request):
+            self.calls.append(('delete_named', request))
             assert request['expected_id'] == '12345678-1234-4123-8123-123456789abc'
-            deleted.append(instance_id)
+            deleted.append(request['expected_id'])
             return {'deleted': True, 'id': request['expected_id']}
 
     class Bound(HostServicesDouble):
-        async def binding(self):
-            return {'base_url': HOST_URL, 'registered': True, 'phase': 'ready',
-                    'storage_instance_id': storage[0]}
-
-        async def page(self, instance_id, kind, query):
+        async def page(self, kind, query):
             after = query.get('after')
             row = {'name': 'first' if after is None else 'second', 'equipment_type': 'camera',
                    'product_name': 'camera'}
             return {'items': [row], 'total': 2, 'next': None if after else 'cursor'}
     def respond(request):
-        return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-            'runtime': {'routes_registered': True}, 'data_home': str(tmp_path),
-            'storage_instance_id': storage[0], 'storage': {'status': 'ready'}})
+        raise AssertionError(request.url)
+
     async def run():
         registry = ConnectionRegistry()
         mcp = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond),
@@ -109,10 +103,6 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
                 handle = page['continue_with']
                 assert len(handle) == 32
                 assert (await client.call_tool('equipment_list', {'continue_with': handle})).data['items'][0]['name'] == 'second'
-                storage[0] = 'two'
-                with pytest.raises(ToolError, match='CONTINUATION_EXPIRED'):
-                    await client.call_tool('equipment_list', {'continue_with': handle})
-                storage[0] = 'one'
                 mcp._astrophoto_short_state['pagination:' + handle]['expires'] = 0
                 with pytest.raises(ToolError, match='CONTINUATION_EXPIRED'):
                     await client.call_tool('equipment_list', {'continue_with': handle})
@@ -120,10 +110,6 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
                 code = impact['confirmation']
                 with pytest.raises(ToolError, match='CONFIRMATION_EXPIRED'):
                     await client.call_tool('library_remove', {'name': 'two', 'confirmation': code, 'confirmed': True})
-                storage[0] = 'two'
-                with pytest.raises(ToolError, match='CONFIRMATION_EXPIRED'):
-                    await client.call_tool('library_remove', {'name': 'one', 'confirmation': code, 'confirmed': True})
-                storage[0] = 'one'
                 assert (await client.call_tool('library_remove', {'name': 'one', 'confirmation': code, 'confirmed': True})).data['removed']
                 impact = (await client.call_tool('library_deletion_impact', {'name': 'one'})).data
                 code = impact['confirmation']

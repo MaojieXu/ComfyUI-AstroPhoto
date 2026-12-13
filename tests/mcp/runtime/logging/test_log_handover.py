@@ -10,24 +10,24 @@ from fastmcp import Client
 from astrophoto.mcp.server import create_server
 
 
-def test_tool_and_transport_events_reach_the_host_sink():
-    request_id, task_id = str(uuid4()), str(uuid4())
+def test_direct_workflow_events_reach_the_host_sink():
+    from types import SimpleNamespace
+    from astrophoto.core.errors import FailureEvidence, StorageError
+
+    task_id = str(uuid4())
     seen = []
+    calls = []
 
-    request_traces = []
-
-    def respond(request):
-        assert request.url.path == "/astrophoto/v1/workflow/status"
-        assert request.url.params["task_id"] == task_id
-        request_traces.append(request.headers["traceparent"].split("-")[1])
-        if len(request_traces) == 2:
-            raise httpx.ConnectError("private networking details", request=request)
-        return httpx.Response(200, headers={"X-Request-ID": request_id},
-                              json={"task_id": task_id, "state": "completed", "outputs": []})
+    async def status(query):
+        calls.append(query)
+        if len(calls) == 2:
+            raise StorageError("HOST_JOB_UNAVAILABLE", diagnostic=FailureEvidence(
+                "read_host_job", "host_job_interface_unavailable"))
+        return {"task_id": task_id, "state": "completed", "outputs": []}
 
     async def exercise():
-        server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(respond),
-                               event_sink=seen.append)
+        services = SimpleNamespace(workflow=SimpleNamespace(execution_status=status))
+        server = create_server("http://127.0.0.1:8188", services=services, event_sink=seen.append)
         async with Client(server) as client:
             for fails in (False, True):
                 result = await client.call_tool(
@@ -50,13 +50,11 @@ def test_tool_and_transport_events_reach_the_host_sink():
                 if row["attrs"]["tool_name"] == "workflow_status" and row["outcome"] == "succeeded"]
     assert success["phase"] == "finished" and success["outcome"] == "succeeded"
     assert success["attrs"]["tool_name"] == "workflow_status"
-    assert success["ids"]["trace_id"] == request_traces[0]
-    transport, = [row for row in seen if row["event_name"] == "mcp.http"]
-    assert transport["ids"]["trace_id"] == request_traces[1]
-    assert transport["phase"] == "finished"
-    assert transport["error_code"] == "MCP_HOST_TRANSPORT_FAILED"
-    assert transport["reason_code"] == "host_transport_failed"
-    assert "private networking details" not in str(seen)
+    assert success["ids"]["trace_id"]
+    assert calls == [{"task_id": task_id}] * 2
+    assert any(row["error_code"] == "HOST_JOB_UNAVAILABLE" and row["stage"] == "read_host_job"
+               for row in tools)
+    assert not any(row["event_name"] == "mcp.http" for row in seen)
 
 
 def test_canvas_receipt_failure_reaches_host_with_direct_lookup_evidence():
@@ -113,3 +111,40 @@ def test_unknown_tool_is_a_rejected_tool_event():
     assert begin["ids"]["mcp_call_id"] == rejected["ids"]["mcp_call_id"]
     assert rejected["outcome"] == "rejected"
     assert rejected["error_code"] == "MCP_TOOL_NOT_REGISTERED"
+
+
+def test_http_transport_retains_trace_and_sanitizes_failure():
+    from fastmcp import FastMCP
+    from astrophoto.mcp.api.http import PublicHTTP
+    from astrophoto.mcp.runtime.runlog import RunLog, ToolRunLog
+
+    events, traces = [], []
+
+    def respond(request):
+        traces.append(request.headers["traceparent"].split("-")[1])
+        if len(traces) == 2:
+            raise httpx.ConnectError("private networking details", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    server = FastMCP("transport")
+    server.add_middleware(ToolRunLog(RunLog(events.append)))
+    api = PublicHTTP("http://127.0.0.1:8188", httpx.MockTransport(respond))
+
+    @server.tool
+    async def probe():
+        return await api.request_object("GET", "status")
+
+    async def exercise():
+        async with Client(server) as client:
+            await client.call_tool("probe")
+            failed = await client.call_tool("probe", raise_on_error=False)
+            assert failed.is_error and "private networking details" not in str(failed.content)
+
+    asyncio.run(exercise())
+    success, = [row for row in events if row["outcome"] == "succeeded"]
+    transport, = [row for row in events if row["event_name"] == "mcp.http"]
+    assert success["ids"]["trace_id"] == traces[0]
+    assert transport["ids"]["trace_id"] == traces[1]
+    assert transport["error_code"] == "MCP_HOST_TRANSPORT_FAILED"
+    assert transport["reason_code"] == "host_transport_failed"
+    assert "private networking details" not in str(events)

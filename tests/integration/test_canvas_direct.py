@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import json
 from contextlib import asynccontextmanager
 from io import BytesIO
 from types import SimpleNamespace
@@ -145,10 +144,11 @@ def test_http_ticket_shared_with_mcp_and_isolated_on_restart(tmp_path):
             response = await _reply(page, post, "inspect", nodes=[1])
             assert response.status == 200
             owners = runtime.canvas, runtime.node_tuning, runtime.workflow_execution
-            runtime.workflow_execution.cancelled_pending[(None, command)] = None
+            runtime.workflow_execution.cancelled_pending[command] = None
             canvas_routes(runtime)
             assert runtime.canvas is owners[0] and runtime.node_tuning is owners[1]
             assert runtime.workflow_execution is owners[2]
+            assert command in runtime.workflow_execution.cancelled_pending
             assert (await call("canvas_command_status", command_id=command)).data == await response.json()
             other = _host(tmp_path)
             canvas_routes(other)
@@ -251,27 +251,19 @@ def test_offline_and_invalid_commands_do_not_fall_back_or_allocate_tickets(tmp_p
     asyncio.run(run())
 
 
-def test_workflow_selection_and_dispatch_still_use_http():
-    """The remaining Workflow client can select an implicit page before dispatch."""
-    session = str(uuid4())
-    actions = []
-
-    def respond(request):
-        if request.method == "GET":
-            assert request.url.path == BASE + "/sessions"
-            actions.append("sessions")
-            return httpx.Response(200, json={"sessions": [session]})
-        assert request.url.path == BASE + "/commands"
-        body = json.loads(request.content)
-        assert body["session_id"] == session
-        actions.append(body["payload"]["action"])
-        return httpx.Response(200, json={"session_id": session, "command_id": body["command_id"],
-                                         "state": "completed", "items": [], "next_cursor": None})
+def test_workflow_selection_and_dispatch_share_the_live_page(tmp_path):
+    """Implicit selection inspects the page before listing files."""
+    runtime = _host(tmp_path)
+    runtime.workflow_root = tmp_path
 
     async def run():
-        async with Client(create_server(URL, transport=httpx.MockTransport(respond))) as agent:
-            result = await agent.call_tool("call_tool", {"name": "workflow_list", "arguments": {}})
-            assert result.data["items"] == []
-            assert actions == ["sessions", "inspect", "workflow_list"]
+        async with _page(runtime) as (client, page, session), _agent(runtime) as call:
+            task = asyncio.create_task(call("workflow_list"))
+            for action in ("inspect", "workflow_list"):
+                command = await page.receive_json(timeout=3)
+                assert command["action"] == action
+                await page.send_json({"command_id": command["command_id"], "state": "completed",
+                                      "items": [], "next_cursor": None})
+            assert (await task).data["items"] == []
 
     asyncio.run(run())

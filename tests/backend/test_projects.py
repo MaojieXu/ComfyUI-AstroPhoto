@@ -117,7 +117,11 @@ def test_project_read_views_serialize_on_public_route(runtime):
     folder(runtime, project_id, "A")
     route = next(item for item in routes.routes() if item.method == "GET" and item.path.endswith("/{id}"))
     for view in ("children", "descendants", "impact"):
-        result = service.read_project(runtime, project_id, schemas.ProjectViewQuery(path="/A", view=view))
+        query = schemas.ProjectViewQuery(path="/A", view=view)
+        result = route.action(runtime, SimpleNamespace(path=SimpleNamespace(id=project_id), query=query))
+        assert "node_id" not in result
+        if view == "impact":
+            assert set(result) == {"impact_token", "affected_folders", "affected_references"}
         assert route.serialize(result) == result
 
 

@@ -19938,7 +19938,7 @@
             "destructiveHint": false,
             "openWorldHint": false
           },
-          "description": "Copy files or folders into managed storage and import one asset.\n\nExample: asset_type='subframe_collection', name='M31 Light',\nsource_paths=['D:/Astro/M31/Light'], frame_type='light'.\nPaths refer to the ComfyUI host. Do not guess missing capture values.\nFor a collection or master, omitted binning defaults to '1'.\n\nThe call submits once and returns a `task` credential naming the accepting\nstorage and the full operation UUID; keep it and use it with\nlibrary_import_status. Never resubmit after a timeout, a lost response or an\nunconfirmed result: check the task first, and if no credential was received,\nask the user to compare the task list and imported assets on the original instance.",
+          "description": "Copy files or folders into managed storage and import one asset.\n\nExample: asset_type='subframe_collection', name='M31 Light',\nsource_paths=['D:/Astro/M31/Light'], frame_type='light'.\nPaths refer to the ComfyUI host. Do not guess missing capture values.\nFor a collection or master, omitted binning defaults to '1'.\n\nThe call submits once and returns a `task` containing the full operation UUID; keep it and use it with\nlibrary_import_status. Never resubmit after a timeout, a lost response or an\nunconfirmed result: check the task first, and if no task ID was received,\nask the user to compare the task list and imported assets in the current library.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -20244,12 +20244,12 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Get the progress and result of an import or subframe append.\n\nPass the complete `task` credential returned by the submission, which names the\naccepting storage and the full operation UUID. A short task number, a bare\noperation UUID or another storage's credential is refused instead of guessed.\nA finished task whose history was compacted reports only the retained counts.",
+          "description": "Get the progress and result of an import or subframe append.\n\nPass the full operation UUID returned as `task`. Short display numbers are invalid.\nA finished task whose history was compacted reports only the retained counts.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
               "task": {
-                "description": "Complete task credential returned by library_import or library_add_subframes.",
+                "description": "Complete operation UUID returned by library_import or library_add_subframes.",
                 "type": "string"
               }
             },
@@ -20264,7 +20264,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/library/imports.py",
-          "source_line": 51,
+          "source_line": 50,
           "title": "Library Import Status"
         },
         {
@@ -20277,7 +20277,7 @@
             "destructiveHint": false,
             "openWorldHint": false
           },
-          "description": "Add files from one folder to an existing collection without changing its capture parameters.\n\nThe call submits once and returns a `task` credential for library_import_status.\nNever resubmit after a timeout, a lost response or an unconfirmed result.",
+          "description": "Add files from one folder to an existing collection without changing its capture parameters.\n\nThe call submits once and returns a `task` UUID for library_import_status.\nNever resubmit after a timeout, a lost response or an unconfirmed result.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -20311,7 +20311,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/library/imports.py",
-          "source_line": 65,
+          "source_line": 62,
           "title": "Library Add Subframes"
         },
         {
@@ -21728,7 +21728,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 16,
+          "source_line": 17,
           "title": "Workflow List"
         },
         {
@@ -21774,7 +21774,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 23,
+          "source_line": 24,
           "title": "Workflow Get"
         },
         {
@@ -21812,7 +21812,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 28,
+          "source_line": 29,
           "title": "Workflow New"
         },
         {
@@ -21856,7 +21856,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 33,
+          "source_line": 34,
           "title": "Workflow Open"
         },
         {
@@ -21915,7 +21915,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 38,
+          "source_line": 39,
           "title": "Workflow Save"
         },
         {
@@ -21978,7 +21978,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 45,
+          "source_line": 46,
           "title": "Workflow Rename"
         },
         {
@@ -22035,7 +22035,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 52,
+          "source_line": 53,
           "title": "Workflow Delete"
         },
         {
@@ -22091,7 +22091,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 59,
+          "source_line": 60,
           "title": "Workflow Import"
         },
         {
@@ -22139,7 +22139,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 65,
+          "source_line": 66,
           "title": "Workflow Run"
         },
         {
@@ -22189,7 +22189,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 70,
+          "source_line": 71,
           "title": "Workflow Status"
         },
         {
@@ -22223,7 +22223,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 75,
+          "source_line": 76,
           "title": "Workflow Cancel"
         },
         {
@@ -22256,7 +22256,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 80,
+          "source_line": 81,
           "title": "Artifact Get"
         }
       ]

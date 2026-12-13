@@ -23,10 +23,10 @@ def test_packaged_management_skill_is_discoverable_and_matches_tools(monkeypatch
             ))
             assert {"library_import", "equipment_create", "project_add_assets"} <= mentioned <= tools
             guidance = skill.files["SKILL.md"].decode("utf-8")
-            assert "`task` credential" in guidance and "library_import_status" in guidance
-            assert "If no credential was received at all, stop and ask the user" in guidance
-            assert "original instance" in guidance and "do not guess the task or resubmit" in guidance
-            assert "Never submit the same import or append twice" in guidance
+            assert "full operation UUID" in guidance and "library_import_status" in guidance
+            assert "both `task` and `operation_id`" in guidance
+            assert "ask the user to check the task panel and actual files" in guidance
+            assert "Never automatically resubmit" in guidance
             destination = skill.to_directory(tmp_path / skill.name)
             assert (destination / "SKILL.md").read_bytes() == skill.files["SKILL.md"]
 

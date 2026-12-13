@@ -6,10 +6,25 @@ from urllib.parse import urlencode
 
 from pydantic import ValidationError
 
-from ...core.errors import StorageError
+from ...core.errors import FailureEvidence, StorageError
 from ..canvas.schemas import valid_id
 from .artifacts import registered_output, task_artifacts
 from .schemas import NativeCancellation, NativeJob
+
+
+def execution_evidence(exc, action):
+    """Describe a workflow failure consistently for HTTP and direct callers."""
+    fallback = {
+        "INVALID_REQUEST": ("validate_workflow_request", "validate_input"),
+        "WORKFLOW_REQUEST_UNKNOWN": ("resolve_workflow_job", "lookup_missing"),
+        "ARTIFACT_NOT_FOUND": ("resolve_workflow_artifact", "lookup_missing"),
+        "INVALID_RESPONSE": ("decode_workflow_response", "response_contract_invalid"),
+        "STORAGE_NOT_OPEN": ("resolve_workflow_artifact", "storage_not_open"),
+        "HOST_JOB_UNAVAILABLE": ("read_host_job", "host_job_interface_unavailable"),
+        "JOB_CANCEL_UNAVAILABLE": ("cancel_host_job", "host_job_interface_unavailable"),
+    }
+    stage, reason = fallback.get(exc.code, (f"workflow_{action}", "handler_exception"))
+    return exc.diagnostic or FailureEvidence(stage, reason)
 
 
 def _workflow_receipt(receipt, request_id):
@@ -52,7 +67,7 @@ class WorkflowExecution:
             raise StorageError("INVALID_RESPONSE", "ComfyUI returned a different job")
         return job
 
-    async def status(self, host, query, instance_id):
+    async def status(self, host, query):
         task_id, request_id = query.task_id, query.request_id
         receipt = None
         if request_id is not None:
@@ -65,7 +80,7 @@ class WorkflowExecution:
                 if receipt["state"] == "rejected":
                     return {**receipt, "request_id": request_id}
         job = await self._job(host, task_id)
-        cancelled = (instance_id, task_id) in self.cancelled_pending
+        cancelled = task_id in self.cancelled_pending
         if job is None and receipt is not None and receipt.get("task_id") is None and not cancelled:
             return {**receipt, "request_id": request_id}
         result = {"task_id": task_id, "state": job.status if job else "cancelled" if cancelled else "unknown",
@@ -76,7 +91,7 @@ class WorkflowExecution:
             result["error"] = job.execution_error
         return result
 
-    async def cancel(self, host, task_id, instance_id):
+    async def cancel(self, host, task_id):
         data = await host.cancel(task_id)
         if data is None:
             raise StorageError("JOB_CANCEL_UNAVAILABLE", "ComfyUI does not expose targeted cancellation")
@@ -85,15 +100,14 @@ class WorkflowExecution:
         except ValidationError as exc:
             raise StorageError("INVALID_RESPONSE", "Invalid ComfyUI cancellation receipt") from exc
         job = await self._job(host, task_id)
-        key = (instance_id, task_id)
         if sent and job is None:
             # A pending job removed by ComfyUI does not get a history record.
-            self.cancelled_pending[key] = None
-            self.cancelled_pending.move_to_end(key)
+            self.cancelled_pending[task_id] = None
+            self.cancelled_pending.move_to_end(task_id)
             if len(self.cancelled_pending) > 256:
                 self.cancelled_pending.popitem(last=False)
         return {"task_id": task_id, "cancel_requested": sent,
-                "state": job.status if job else "cancelled" if key in self.cancelled_pending else "unknown"}
+                "state": job.status if job else "cancelled" if task_id in self.cancelled_pending else "unknown"}
 
     async def artifact(self, host, artifact_id, storage):
         task_id = _artifact_task(artifact_id)

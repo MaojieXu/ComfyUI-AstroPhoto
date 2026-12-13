@@ -6,7 +6,6 @@ import httpx
 from fastmcp.exceptions import ToolError
 from fastmcp import Client
 
-from astrophoto.mcp.api.status import target_binding
 from astrophoto.mcp.protocol.pagination import load_page, save_page
 from astrophoto.mcp.server import create_server
 
@@ -25,24 +24,23 @@ class Context:
         self.state[key] = value
 
 
-def test_handles_bind_to_tool_instance_and_object():
+def test_handles_bind_to_tool_and_object():
     async def run():
         ctx = Context(SimpleNamespace())
-        page = await save_page(ctx, 'library_list', ['host', 'instance'], {}, {'limit': 1},
+        page = await save_page(ctx, 'library_list', {}, {'limit': 1},
                                {'items': ['first'], 'next_cursor': 'long-internal-cursor'})
         handle = page['continue_with']
         assert page['returned'] == 1 and page['has_more'] and 'next_cursor' not in page
-        args, cursor = await load_page(ctx, handle, 'library_list', ['host', 'instance'], {})
+        args, cursor = await load_page(ctx, handle, 'library_list', {})
         assert args == {'limit': 1} and cursor == 'long-internal-cursor'
-        for tool, target, identity in [('other', ['host', 'instance'], {}),
-                                       ('library_list', ['host', 'other'], {}),
-                                       ('library_list', ['host', 'instance'], {'collection': 'other'})]:
+        for tool, identity in [('other', {}),
+                                       ('library_list', {'collection': 'other'})]:
             with pytest.raises(ToolError, match='CONTINUATION_EXPIRED'):
-                await load_page(ctx, handle, tool, target, identity)
+                await load_page(ctx, handle, tool, identity)
         from astrophoto.mcp.protocol.pagination import page_arguments
         with pytest.raises(ToolError, match='CONTINUATION_MISMATCH'):
             page_arguments({'limit': 2, 'continue_with': handle}, {'limit': 50})
-        args2, cursor2 = await load_page(Context(ctx.fastmcp, transport='streamable-http'), handle, 'library_list', ['host', 'instance'], {})
+        args2, cursor2 = await load_page(Context(ctx.fastmcp, transport='streamable-http'), handle, 'library_list', {})
         assert args2 == args and cursor2 == cursor
     asyncio.run(run())
 
@@ -86,28 +84,28 @@ def test_each_listing_uses_short_continuation(tool, first, repeat):
         def __init__(self):
             self.calls = []
 
-        async def list_assets(self, instance_id, filters):
-            self.calls.append(('list_assets', instance_id, filters))
+        async def list_assets(self, filters):
+            self.calls.append(('list_assets', filters))
             after = filters.get('after')
             return {'items': [asset('second' if after else 'first', SECOND_ID if after else FIRST_ID)],
                     'total': 2, 'next': None if after else SECOND_ID}
 
-        async def list_subframes(self, instance_id, body):
-            self.calls.append(('list_subframes', instance_id, body))
+        async def list_subframes(self, body):
+            self.calls.append(('list_subframes', body))
             after = body.get('after')
             return {'items': [{'id': SECOND_ID if after else FIRST_ID, 'collection_id': COLLECTION,
                                'file_name': 'second' if after else 'first',
                                'file_path': '/data/second' if after else '/data/first', 'size_bytes': 1}],
                     'collection_id': COLLECTION, 'total': 2, 'next': None if after else SECOND_ID}
 
-        async def inspect_folder(self, instance_id, request, query):
-            self.calls.append(('inspect_folder', instance_id, request, query))
+        async def inspect_folder(self, request, query):
+            self.calls.append(('inspect_folder', request, query))
             after = query.get('after')
             return {'items': ['second' if after else 'first'], 'total': 2,
                     'next': None if after else 'second'}
 
-        async def calibration_candidates(self, instance_id, filters):
-            self.calls.append(('calibration_candidates', instance_id, filters))
+        async def calibration_candidates(self, filters):
+            self.calls.append(('calibration_candidates', filters))
             after = filters.get('after')
             return {'items': [{'name': 'second' if after else 'first', 'id': SECOND_ID if after else FIRST_ID,
                                'revision': 1, 'asset_type': 'master_frame', 'master_type': 'dark',
@@ -118,8 +116,7 @@ def test_each_listing_uses_short_continuation(tool, first, repeat):
 
     project_id = [COLLECTION]
 
-    def project_read(instance_id, query, by_id):
-        assert instance_id == 'instance-1'
+    def project_read(query, by_id):
         after = query.get('after')
         if 'path' not in query:
             return {'items': [{'name': 'second' if after else 'first', 'id': SECOND_ID if after else FIRST_ID,
@@ -139,7 +136,7 @@ def test_each_listing_uses_short_continuation(tool, first, repeat):
         def unexpected_request(request):
             pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
 
-        services = HostServicesDouble(instance_id='instance-1', phase='ready', library=library, projects=projects)
+        services = HostServicesDouble(phase='ready', library=library, projects=projects)
         async with Client(create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(unexpected_request),
                                         services=services), mode='legacy') as client:
             first_page = (await client.call_tool(tool, first)).data
@@ -156,38 +153,30 @@ def test_each_listing_uses_short_continuation(tool, first, repeat):
             assert wrong.is_error
     asyncio.run(run())
     calls = library.calls if tool.startswith('library_') else projects.calls
-    assert calls and {call[1] for call in calls} == {'instance-1'}
+    assert calls
 
 
-def test_same_address_new_instance_cannot_resume():
-    instance = ['one']
-    def respond(request):
-        return httpx.Response(200, json={'extension': {'id': 'ComfyUI_AstroPhoto'},
-            'runtime': {'routes_registered': True}, 'data_home': '/data',
-            'storage_instance_id': instance[0], 'capabilities': {'assets': {'available': True},
-                                                                'equipment': {'available': True}}})
+def test_continuation_expires_even_on_the_same_host(monkeypatch):
     async def run():
         ctx = Context(SimpleNamespace())
-        api = SimpleNamespace(base_url='http://127.0.0.1:8188', transport=httpx.MockTransport(respond))
-        target = await target_binding(api)
-        page = await save_page(ctx, 'library_list', target, {}, {'limit': 1}, {'items': [1], 'next_cursor': 'cursor'})
-        instance[0] = 'two'
+        page = await save_page(ctx, 'library_list', {}, {'limit': 1}, {'items': [1], 'next_cursor': 'cursor'})
+        monkeypatch.setattr("astrophoto.mcp.protocol.pagination.time.time", lambda: 9999999999)
         with pytest.raises(ToolError, match='CONTINUATION_EXPIRED'):
-            await load_page(ctx, page['continue_with'], 'library_list', await target_binding(api), {})
+            await load_page(ctx, page['continue_with'], 'library_list', {})
     asyncio.run(run())
 
 
-def test_instance_identity_is_forwarded_to_paged_requests():
+def test_page_uses_current_library():
     from tests.mcp.support import HostServicesDouble, LibraryCalls
 
     library = LibraryCalls({'list_assets': {'items': [], 'total': 0, 'next': None}})
-    services = HostServicesDouble(instance_id='instance-1', library=library)
+    services = HostServicesDouble(library=library)
 
     async def run():
         async with Client(create_server('http://127.0.0.1:8188', services=services), mode='legacy') as client:
             assert (await client.call_tool('library_list', {'limit': 10})).data['items'] == []
     asyncio.run(run())
-    assert [call[1] for call in library.calls] == ['instance-1']
+    assert [call[0] for call in library.calls] == ['list_assets']
 
 
 @pytest.mark.parametrize('tool,args', [('equipment_list', {}), ('equipment_group_list', {})])
@@ -202,8 +191,8 @@ def test_equipment_list_keeps_short_continuation(tool, args):
              'summary': {'camera': None, 'primary_optics': None, 'accessories': [], 'filters': [], 'others': []}}
 
     class Paged(HostServicesDouble):
-        async def page(self, instance_id, kind, query):
-            self.calls.append(('page', instance_id, kind, query))
+        async def page(self, kind, query):
+            self.calls.append(('page', kind, query))
             after = query.get('after')
             item = group if kind == 'train' else device
             return {'items': [item], 'total': 2, 'next': None if after else 'backend-cursor'}
@@ -218,4 +207,4 @@ def test_equipment_list_keeps_short_continuation(tool, args):
             assert second['items'][0]['name'] in ('Camera', 'Group') and not second['has_more']
 
     asyncio.run(run())
-    assert [call[3]['after'] for call in services.calls] == [None, 'backend-cursor']
+    assert [call[2]['after'] for call in services.calls] == [None, 'backend-cursor']

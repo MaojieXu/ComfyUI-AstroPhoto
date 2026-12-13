@@ -1,4 +1,4 @@
-"""Bind MCP handles to the storage instance this host currently serves."""
+"""Check whether the host can serve the requested business operation."""
 
 from fastmcp.exceptions import ToolError
 
@@ -20,14 +20,13 @@ def next_action(status):
     return NEXT_ACTION.get(status)
 
 
-async def target_binding(services):
-    """Return [host address, storage instance] for the bound host, refusing an unavailable library."""
+def require_library(services):
+    """Reject management calls when the library is unavailable."""
     if services is None:
-        raise ToolError("HOST_NOT_BOUND: this tool is not available on a host that shares its business service")
-    snapshot = await services.binding()
-    if snapshot["registered"] and snapshot["storage_instance_id"]:
-        return [snapshot["base_url"], snapshot["storage_instance_id"]]
-    raise ToolError(f"INSTANCE_UNAVAILABLE: {unavailable_reason(snapshot['registered'], snapshot['phase'])}")
+        raise ToolError("HOST_NOT_BOUND: this host does not share its business services")
+    registered, phase = services.readiness()
+    if not registered or phase != "ready":
+        raise ToolError(f"INSTANCE_UNAVAILABLE: {unavailable_reason(registered, phase)}")
 
 
 def canvas_binding(services):

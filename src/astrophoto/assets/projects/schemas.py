@@ -210,6 +210,23 @@ class Impact(ProjectResult):
     impact_token: str
 
 
+class TargetImpact(Impact):
+    """Keep the inspected node identity in the host confirmation record."""
+
+    node_id: CanonicalId | None
+
+
+class UpdatedFolder(FolderRecord):
+    path: LogicalPath
+
+
+class UpdatedReference(ReferenceRecord):
+    path: LogicalPath
+
+
+UpdatedNode = Annotated[UpdatedFolder | UpdatedReference, Field(discriminator="kind")]
+
+
 class Tree(Summary, Nodes, Impact):
     pass
 
@@ -239,6 +256,12 @@ class ReferenceDetails(Summary):
 class Removal(Impact):
     id: CanonicalId
     deleted: Literal[True]
+
+
+class RemovedTarget(Removal):
+    """Carry the pre-deletion path to the caller."""
+
+    path: LogicalPath
 
 
 ProjectView = Summary | Tree | NodePage | DescendantPage | Impact | NodeDetails | ReferenceDetails

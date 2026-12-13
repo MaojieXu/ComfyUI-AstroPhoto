@@ -1,4 +1,4 @@
-"""The shared host service keeps one lease, one instance identity and one error vocabulary."""
+"""The shared host service keeps one lease, one live library and one error vocabulary."""
 
 import asyncio
 import errno
@@ -28,41 +28,20 @@ def host(tmp_path):
         runtime.lifecycle.close()
 
 
-def test_binding_reports_the_live_instance(host):
+def test_readiness_reports_the_live_phase(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
-
-    async def exercise():
-        snapshot = await services.binding()
-        assert snapshot == {"base_url": URL, "registered": True, "phase": "ready", "storage_instance_id": instance}
-        host.lifecycle.close()
-        closed = await services.binding()
-        assert closed["phase"] == "closed" and closed["storage_instance_id"] is None
-
-    asyncio.run(exercise())
-
-
-def test_invoke_rejects_another_instance(host):
-    services = HostServices(host, URL)
-
-    async def exercise():
-        with pytest.raises(StorageError) as failure:
-            await services.equipment.resolve("11111111-1111-4111-8111-111111111111", "equipment", "Camera")
-        assert failure.value.code == "TARGET_INSTANCE_MISMATCH"
-        assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
-            "check_instance", "workspace_identity_mismatch")
-
-    asyncio.run(exercise())
+    assert services.readiness() == (True, "ready")
+    host.lifecycle.close()
+    assert services.readiness() == (True, "closed")
 
 
 def test_invoke_reports_a_closed_library(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
     host.lifecycle.close()
 
     async def exercise():
         with pytest.raises(StorageError) as failure:
-            await services.equipment.resolve(instance, "equipment", "Camera")
+            await services.equipment.resolve("equipment", "Camera")
         assert failure.value.code == "STORAGE_NOT_OPEN"
         assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
             "require_storage", "storage_not_open")
@@ -72,7 +51,6 @@ def test_invoke_reports_a_closed_library(host):
 
 def test_invoke_normalizes_shared_failures(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
 
     def lock_timeout(_storage):
         raise Timeout("/tmp/astrophoto.lock")
@@ -85,28 +63,27 @@ def test_invoke_normalizes_shared_failures(host):
 
     async def exercise():
         with pytest.raises(StorageError) as busy:
-            await services._invoke(instance, lock_timeout, response_model=None)
+            await services._invoke(lock_timeout, response_model=None)
         assert busy.value.code == "STORAGE_BUSY"
         assert (busy.value.diagnostic.stage, busy.value.diagnostic.reason_code) == ("lock_active_root", "store_lock_held")
         with pytest.raises(StorageError) as space:
-            await services._invoke(instance, disk_full, response_model=None)
+            await services._invoke(disk_full, response_model=None)
         assert space.value.code == "INSUFFICIENT_DISK_SPACE"
         assert isinstance(space.value.__cause__, OSError)
         with pytest.raises(ValueError, match="driver defect"):
-            await services._invoke(instance, unexpected, response_model=None)
+            await services._invoke(unexpected, response_model=None)
 
     asyncio.run(exercise())
 
 
 def test_invoke_keeps_only_the_declared_output(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
 
     def work(storage):
         return {**storage.equipment.resolve_name("Camera"), "extra_field": True}
 
     async def exercise():
-        result = await services._invoke(instance, work, response_model=DeviceDetail)
+        result = await services._invoke(work, response_model=DeviceDetail)
         assert isinstance(result, dict) and "usage_summary" in result
         assert result["name"] == "Camera" and "extra_field" not in result
 
@@ -116,7 +93,6 @@ def test_invoke_keeps_only_the_declared_output(host):
 def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(host, monkeypatch):
     services = HostServices(host, URL)
     storage = host.storage
-    instance = storage.workspaces.instance_id
     resolve_name = storage.equipment.resolve_name
     entered = Event()
     release = Event()
@@ -129,7 +105,7 @@ def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(host, monkeyp
     monkeypatch.setattr(storage.equipment, "resolve_name", pause_read)
 
     async def exercise():
-        reading = asyncio.create_task(services.equipment.resolve(instance, "equipment", "Camera"))
+        reading = asyncio.create_task(services.equipment.resolve("equipment", "Camera"))
         assert await asyncio.to_thread(entered.wait, 5)
         reading.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -148,27 +124,13 @@ def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(host, monkeyp
     asyncio.run(exercise())
 
 
-def test_project_calls_reject_another_instance(host):
-    services = HostServices(host, URL)
-
-    async def exercise():
-        with pytest.raises(StorageError) as failure:
-            await services.projects.project_create("11111111-1111-4111-8111-111111111111", {"name": "M31"})
-        assert failure.value.code == "TARGET_INSTANCE_MISMATCH"
-        assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
-            "check_instance", "workspace_identity_mismatch")
-
-    asyncio.run(exercise())
-
-
 def test_project_calls_report_a_closed_library(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
     host.lifecycle.close()
 
     async def exercise():
         with pytest.raises(StorageError) as failure:
-            await services.projects.project_read(instance, {"q": "", "sort": "name_asc"})
+            await services.projects.project_read({"q": "", "sort": "name_asc"})
         assert failure.value.code == "STORAGE_NOT_OPEN"
         assert (failure.value.diagnostic.stage, failure.value.diagnostic.reason_code) == (
             "require_storage", "storage_not_open")
@@ -178,19 +140,18 @@ def test_project_calls_report_a_closed_library(host):
 
 def test_project_calls_validate_query_body_and_path(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
 
     async def exercise():
         with pytest.raises(StorageError) as body:
-            await services.projects.project_create(instance, {"name": ""})
+            await services.projects.project_create({"name": ""})
         assert body.value.code == "INVALID_REQUEST"
         assert body.value.details == {"location": "body", "validation_type": "string_too_short", "field": "name"}
         with pytest.raises(StorageError) as query:
-            await services.projects.project_read(instance, {"name": "", "view": "summary"})
+            await services.projects.project_read({"name": "", "view": "summary"})
         assert query.value.code == "INVALID_REQUEST"
         assert query.value.details == {"location": "query", "validation_type": "string_too_short", "field": "name"}
         with pytest.raises(StorageError) as path:
-            await services.projects.project_read(instance, {"view": "summary"}, project_id="not-a-uuid")
+            await services.projects.project_read({"view": "summary"}, project_id="not-a-uuid")
         assert path.value.code == "INVALID_REQUEST"
         assert path.value.details["location"] == "path" and path.value.details["field"] == "id"
 
@@ -199,33 +160,32 @@ def test_project_calls_validate_query_body_and_path(host):
 
 def test_project_calls_round_trip_a_tree(host):
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
 
     async def exercise():
-        created = await services.projects.project_create(instance, {"name": "M31", "notes": "original"})
+        created = await services.projects.project_create({"name": "M31", "notes": "original"})
         assert created["revision"] == 1 and created["notes"] == "original"
-        summary = await services.projects.project_read(instance, {"name": "M31", "view": "summary"})
+        summary = await services.projects.project_read({"name": "M31", "view": "summary"})
         assert summary["project"] == created
         project_id = created["id"]
-        folders = await services.projects.project_add_folders(instance, project_id, {"paths": ["/Raw/Lights"]})
+        folders = await services.projects.project_add_folders(project_id, {"paths": ["/Raw/Lights"]})
         assert [item["name"] for item in folders["items"]] == ["Raw", "Lights"]
-        node = await services.projects.project_read(instance, {"path": "/Raw", "view": "node"},
+        node = await services.projects.project_read({"path": "/Raw", "view": "node"},
                                                     project_id=project_id)
         renamed = await services.projects.project_update_node(
-            instance, project_id, node["node"]["id"], {"revision": node["node"]["revision"], "name": "RawData"})
+            project_id, node["node"]["id"], {"revision": node["node"]["revision"], "name": "RawData"})
         assert renamed["name"] == "RawData" and renamed["revision"] == 2
-        impact = await services.projects.project_read(instance, {"path": "/", "view": "impact"},
+        impact = await services.projects.project_read({"path": "/", "view": "impact"},
                                                       project_id=project_id)
         assert impact["affected_folders"] == 2 and impact["affected_references"] == 0
         with pytest.raises(StorageError) as missing:
-            await services.projects.project_remove(instance, project_id, None, None)
+            await services.projects.project_remove(project_id, None, None)
         assert missing.value.code == "REVISION_CONFLICT"
         assert missing.value.details == {"reason": "impact_confirmation_required"}
-        removed = await services.projects.project_remove(instance, project_id, None, impact["impact_token"])
-        assert removed == {"id": project_id, "deleted": True, "affected_folders": 2, "affected_references": 0,
+        removed = await services.projects.project_remove(project_id, None, impact["impact_token"])
+        assert removed == {"id": project_id, "path": "/", "deleted": True, "affected_folders": 2, "affected_references": 0,
                            "impact_token": impact["impact_token"]}
         with pytest.raises(StorageError) as gone:
-            await services.projects.project_read(instance, {"name": "M31", "view": "summary"})
+            await services.projects.project_read({"name": "M31", "view": "summary"})
         assert gone.value.code == "LIBRARY_RECORD_NOT_FOUND"
 
     asyncio.run(exercise())
@@ -235,7 +195,6 @@ def test_a_cancelled_project_read_keeps_the_lease(host, monkeypatch):
     from astrophoto.assets.projects import service as project_service
 
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
     entered, release = Event(), Event()
     original = project_service.read_projects
 
@@ -247,7 +206,7 @@ def test_a_cancelled_project_read_keeps_the_lease(host, monkeypatch):
     monkeypatch.setattr(project_service, "read_projects", pause_read)
 
     async def exercise():
-        reading = asyncio.create_task(services.projects.project_read(instance, {"q": "", "sort": "name_asc"}))
+        reading = asyncio.create_task(services.projects.project_read({"q": "", "sort": "name_asc"}))
         assert await asyncio.to_thread(entered.wait, 5)
         reading.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -270,7 +229,6 @@ def test_cancelled_project_write_keeps_lease_and_commits_once(host, monkeypatch)
     from astrophoto.assets.projects import service
 
     services = HostServices(host, URL)
-    instance = host.storage.workspaces.instance_id
     entered, release = Event(), Event()
     original = service.save_project
     attempts = []
@@ -284,7 +242,7 @@ def test_cancelled_project_write_keeps_lease_and_commits_once(host, monkeypatch)
     monkeypatch.setattr(service, "save_project", paused)
 
     async def run():
-        writing = asyncio.create_task(services.projects.project_create(instance, {"name": "Once"}))
+        writing = asyncio.create_task(services.projects.project_create({"name": "Once"}))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
             writing.cancel()
@@ -296,20 +254,18 @@ def test_cancelled_project_write_keeps_lease_and_commits_once(host, monkeypatch)
         async with asyncio.timeout(5):
             while host.lifecycle._requests:
                 await asyncio.sleep(0.01)
-        page = await services.projects.project_read(instance, {})
+        page = await services.projects.project_read({})
         assert attempts == ["Once"] and [row["name"] for row in page["items"]] == ["Once"]
 
     asyncio.run(run())
 
 
-def test_all_project_tools_refuse_stale_binding(host, monkeypatch):
+def test_all_project_tools_refuse_closing_library(host, monkeypatch):
     from fastmcp import Client
     from astrophoto.mcp.server import create_server
 
     services = HostServices(host, URL)
-    binding = services._binding()
-    binding["storage_instance_id"] = "11111111-1111-4111-8111-111111111111"
-    monkeypatch.setattr(services, "_binding", lambda: binding)
+    monkeypatch.setattr(services, "readiness", lambda: (True, "closing"))
     project = {"project_name": "P"}
     cases = {
         "project_list": {}, "project_get": project, "project_create": {"name": "P"},
@@ -324,7 +280,7 @@ def test_all_project_tools_refuse_stale_binding(host, monkeypatch):
         async with Client(create_server(URL, services=services), mode="legacy") as agent:
             for tool, args in cases.items():
                 result = await agent.call_tool(tool, args, raise_on_error=False)
-                assert result.is_error and result.content[0].text.startswith("TARGET_INSTANCE_MISMATCH:"), tool
+                assert result.is_error and result.content[0].text.startswith("INSTANCE_UNAVAILABLE:"), tool
 
     asyncio.run(run())
 
@@ -335,11 +291,10 @@ def test_project_empty_edit_preserves_impact_and_legacy_session_scope(host):
 
     services = HostServices(host, URL)
     server = create_server(URL, services=services)
-    instance = host.storage.workspaces.instance_id
 
     async def run():
-        project = await services.projects.project_create(instance, {"name": "P"})
-        await services.projects.project_add_folders(instance, project["id"], {"paths": ["/A/1", "/A/2"]})
+        project = await services.projects.project_create({"name": "P"})
+        await services.projects.project_add_folders(project["id"], {"paths": ["/A/1", "/A/2"]})
         target = {"project_name": "P", "path": "/A"}
         async with Client(server, mode="legacy") as agent, Client(server, mode="legacy") as other:
             preview = await agent.call_tool("project_impact", target)
@@ -356,3 +311,65 @@ def test_project_empty_edit_preserves_impact_and_legacy_session_scope(host):
             assert (await agent.call_tool("project_remove_node", params)).data["status"] == "removed"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("action", ["rename", "move", "delete", "missing", "changed"])
+def test_node_identity_survives_ancestor_rename_and_path_reuse(host, monkeypatch, action):
+    """Use the originally selected ID even if another node takes over its old path."""
+    from fastmcp import Client
+    from astrophoto.mcp.server import create_server
+
+    async def exercise():
+        services = HostServices(host, URL)
+        projects = services.projects
+        project = await projects.project_create({"name": "P"})
+        pid = project["id"]
+        created = await projects.project_add_folders(pid, {"paths": ["/A/X", "/Dest"]})
+        ancestor, selected, destination = created["items"]
+        update = projects.project_update_node
+
+        async def node(path):
+            return (await projects.project_read({"path": path, "view": "node"}, project_id=pid))["node"]
+
+        async def reuse():
+            await update(pid, ancestor["id"], {"revision": ancestor["revision"], "name": "B"})
+            await projects.project_add_folders(pid, {"paths": ["/A/X"]})
+
+        async with Client(create_server(URL, services=services), mode="legacy") as client:
+            args = {"project_name": "P", "path": "/A/X"}
+            if action in ("rename", "move"):
+                async def interleave(project_id, node_id, body):
+                    assert node_id == selected["id"]
+                    await reuse()
+                    if action == "move":
+                        await update(pid, destination["id"], {"revision": destination["revision"], "name": "Moved"})
+                    return await update(project_id, node_id, body)
+
+                monkeypatch.setattr(projects, "project_update_node", interleave)
+                changes = {"new_name": "Y"} if action == "rename" else {"new_parent_path": "/Dest"}
+                response = await client.call_tool("project_update_node", {**args, **changes})
+                path = "/B/Y" if action == "rename" else "/Moved/X"
+                assert response.data["path"] == path
+                assert (await node(path))["id"] == selected["id"]
+            else:
+                preview = (await client.call_tool("project_impact", args)).data
+                await reuse()
+                if action == "missing":
+                    impact = await projects.project_read({"path": "/B/X", "view": "impact"}, project_id=pid)
+                    await projects.project_remove(pid, selected["id"], impact["impact_token"])
+                if action == "changed":
+                    await projects.project_add_folders(pid, {"paths": ["/B/X/Child"]})
+                response = await client.call_tool("project_remove_node", {
+                    **args, "confirmation": preview["confirmation"], "confirmed": True,
+                }, raise_on_error=False)
+                if action == "delete":
+                    assert response.data["path"] == "/B/X"
+                    with pytest.raises(StorageError, match="LIBRARY_RECORD_NOT_FOUND"):
+                        await node("/B/X")
+                else:
+                    assert response.is_error
+                    if action == "changed":
+                        assert (await node("/B/X/Child"))["parent_id"] == selected["id"]
+            assert (await node("/A/X"))["id"] != selected["id"]
+
+    asyncio.run(exercise())

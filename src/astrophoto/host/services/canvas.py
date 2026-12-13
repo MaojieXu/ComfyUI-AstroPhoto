@@ -12,12 +12,9 @@ class CanvasCalls:
 
     def __init__(self, runtime):
         self.runtime = runtime
-        self.runtime_id = runtime.runtime_instance_id
 
-    def _check_binding(self):
-        if self.runtime.runtime_instance_id != self.runtime_id:
-            raise StorageError("TARGET_INSTANCE_MISMATCH", diagnostic=FailureEvidence(
-                "bind_canvas_runtime", "runtime_binding_rejected"))
+    def check_binding(self):
+        """Require a registered local runtime shared by canvas and workflow calls."""
         if not self.runtime.trusted_local or not self.runtime.routes_registered or not self.runtime.node_registered():
             raise StorageError("HOST_NOT_BOUND", diagnostic=FailureEvidence("resolve_canvas", "canvas_not_registered"))
 
@@ -49,7 +46,7 @@ class CanvasCalls:
 
     async def output(self, output_id):
         """Resolve one registered workflow output file."""
-        self._check_binding()
+        self.check_binding()
         try:
             return await canvas_service.canvas_output(self.runtime, str(output_id))
         except canvas_service.CanvasError as exc:
@@ -69,7 +66,7 @@ class CanvasCalls:
     @property
     def _broker(self):
         """Return the canvas broker this host registered for its own runtime."""
-        self._check_binding()
+        self.check_binding()
         if self.runtime.canvas is None:
             raise _not_registered()
         return self.runtime.canvas

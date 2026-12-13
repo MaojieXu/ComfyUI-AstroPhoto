@@ -5,9 +5,10 @@ from typing import Literal
 from fastmcp.exceptions import ToolError
 from pydantic import StrictBool, StrictStr, ValidationError
 
-from .canvas import dispatch
+from ...core.errors import StorageError
+from ..protocol.binding import canvas_binding
+from .canvas import dispatch, failure, select
 from .contracts import CanonicalID, HTTPModel, Nonempty
-from .http import PublicHTTP
 
 
 def validate_run_receipt(receipt, request_id):
@@ -56,60 +57,78 @@ class ArtifactStatus(HTTPModel):
     content_ref: Nonempty | None = None
 
 
-class WorkflowClient(PublicHTTP):
-    def __init__(self, canvas):
-        super().__init__(canvas.base_url, canvas.transport, session=canvas.session)
-        self.canvas = canvas
+def workflow_binding(services):
+    """Require the native job capability injected by the owning listener."""
+    if services is None or services.workflow is None:
+        raise ToolError("HOST_NOT_BOUND: the local ComfyUI runtime has no workflow service")
+    return services.workflow
 
-    async def action(self, name, session_id=None, request_id=None, **fields):
-        return await dispatch(self.canvas, await self.canvas.select(session_id),
-                              {"action": name, **{key: value for key, value in fields.items() if value is not None}},
-                              request_id)
 
-    async def run(self, session_id, target_id, expected_revision, request_id):
-        result = await self.action("workflow_run", session_id, request_id, target_id=str(target_id),
-                              expected_revision=str(expected_revision))
-        validate_run_receipt(result, request_id)
-        return {**result, "request_id": str(request_id)}
+async def action(services, name, session_id=None, request_id=None, **fields):
+    """Send one command to the selected page using its original request ID."""
+    canvas = canvas_binding(services)
+    payload = {"action": name, **{key: value for key, value in fields.items() if value is not None}}
+    return await dispatch(canvas, await select(canvas, session_id), payload, request_id)
 
-    async def status(self, task_id=None, request_id=None):
-        if (task_id is None) == (request_id is None):
-            raise ToolError("INVALID_REQUEST: supply exactly one task_id or request_id")
-        expected = str(task_id or request_id)
-        params = {"task_id" if task_id is not None else "request_id": expected}
-        result = await self.request_object("GET", "workflow/status", params=params)
-        try:
-            if (request_id is not None and result.get("request_id") != expected
-                    or request_id is None and "request_id" in result):
-                raise ValueError("workflow status identifies a different request")
-            if request_id is not None and result.get("state") in ("unconfirmed", "rejected"):
-                validate_run_receipt(result, expected)
-            else:
-                status = JobStatus.model_validate(result)
-                if status.task_id != expected or any(
-                    item.artifact_id != f"{expected}:{index}" for index, item in enumerate(status.outputs)
-                ):
-                    raise ValueError("workflow status identifies a different job or artifact")
-        except ValueError:
-            raise ToolError("INVALID_RESPONSE: invalid workflow status receipt") from None
-        return result
 
-    async def cancel(self, task_id):
-        result = await self.request_object("POST", f"workflow/jobs/{task_id}/cancel")
-        try:
-            cancellation = Cancellation.model_validate(result)
-        except ValidationError:
-            raise ToolError("INVALID_RESPONSE: invalid workflow cancellation receipt") from None
-        if cancellation.task_id != str(task_id):
-            raise ToolError("INVALID_RESPONSE: workflow cancellation identifies a different job")
-        return result
+async def run(services, session_id, target_id, expected_revision, request_id):
+    result = await action(services, "workflow_run", session_id, request_id, target_id=str(target_id),
+                          expected_revision=str(expected_revision))
+    validate_run_receipt(result, request_id)
+    return {**result, "request_id": str(request_id)}
 
-    async def artifact(self, artifact_id):
-        result = await self.request_object("GET", f"workflow/artifacts/{artifact_id}")
-        try:
-            resolved = ArtifactStatus.model_validate(result)
-        except ValidationError:
-            raise ToolError("INVALID_RESPONSE: invalid workflow artifact receipt") from None
-        if resolved.metadata.artifact_id != artifact_id:
-            raise ToolError("INVALID_RESPONSE: workflow artifact receipt identifies a different output")
-        return result
+
+async def status(services, task_id=None, request_id=None):
+    if (task_id is None) == (request_id is None):
+        raise ToolError("INVALID_REQUEST: supply exactly one task_id or request_id")
+    expected = str(task_id or request_id)
+    params = {"task_id" if task_id is not None else "request_id": expected}
+    try:
+        result = await workflow_binding(services).execution_status(params)
+    except StorageError as exc:
+        raise failure(exc, f"could not read workflow status for {expected}") from exc
+    if not isinstance(result, dict):
+        raise ToolError("INVALID_RESPONSE: invalid workflow status receipt")
+    try:
+        if (request_id is not None and result.get("request_id") != expected
+                or request_id is None and "request_id" in result):
+            raise ValueError("workflow status identifies a different request")
+        if request_id is not None and result.get("state") in ("unconfirmed", "rejected"):
+            validate_run_receipt(result, expected)
+        else:
+            status = JobStatus.model_validate(result)
+            if status.task_id != expected or any(
+                item.artifact_id != f"{expected}:{index}" for index, item in enumerate(status.outputs)
+            ):
+                raise ValueError("workflow status identifies a different job or artifact")
+    except ValueError:
+        raise ToolError("INVALID_RESPONSE: invalid workflow status receipt") from None
+    return result
+
+
+async def cancel(services, task_id):
+    try:
+        result = await workflow_binding(services).execution_cancel(str(task_id))
+    except StorageError as exc:
+        raise failure(exc, f"check workflow_status for {task_id} before retrying cancellation") from exc
+    try:
+        cancellation = Cancellation.model_validate(result)
+    except ValidationError:
+        raise ToolError("INVALID_RESPONSE: invalid workflow cancellation receipt") from None
+    if cancellation.task_id != str(task_id):
+        raise ToolError("INVALID_RESPONSE: workflow cancellation identifies a different job")
+    return result
+
+
+async def artifact(services, artifact_id):
+    try:
+        result = await workflow_binding(services).artifact(artifact_id)
+    except StorageError as exc:
+        raise failure(exc, "could not resolve the requested workflow artifact") from exc
+    try:
+        resolved = ArtifactStatus.model_validate(result)
+    except ValidationError:
+        raise ToolError("INVALID_RESPONSE: invalid workflow artifact receipt") from None
+    if resolved.metadata.artifact_id != artifact_id:
+        raise ToolError("INVALID_RESPONSE: workflow artifact receipt identifies a different output")
+    return result

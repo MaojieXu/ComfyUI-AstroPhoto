@@ -9,6 +9,7 @@ from .equipment import EquipmentCalls
 from .imports import ImportCalls
 from .library import LibraryCalls
 from .projects import ProjectCalls
+from .workflow import WorkflowCalls
 
 
 class HostServices:
@@ -16,23 +17,19 @@ class HostServices:
 
     def __init__(self, runtime, base_url):
         self._runtime = runtime
-        self._base_url = base_url
         # Canvas control stays with a trusted local host whose own listener is the only caller.
         self.canvas = CanvasCalls(runtime) if runtime.trusted_local else None
+        self.workflow = WorkflowCalls(self.canvas, base_url) if self.canvas is not None else None
         self.equipment = EquipmentCalls(self)
         self.imports = ImportCalls(self)
         self.library = LibraryCalls(self)
         self.projects = ProjectCalls(self)
 
-    async def binding(self):
-        """Return the host address, registration state and live storage identity."""
-        return await asyncio.to_thread(self._binding)
+    def readiness(self):
+        """Report extension registration and current library phase without opening storage."""
+        return self._runtime.node_registered(), self._runtime.lifecycle.phase
 
-    def _binding(self):
-        binding = self._runtime.lifecycle.binding()
-        return {"base_url": self._base_url, "registered": bool(self._runtime.node_registered()), **binding}
-
-    async def _invoke(self, instance_id, work, *, response_model):
+    async def _invoke(self, work, *, response_model):
         """Run one storage-bound operation inside the lease and normalize its declared output."""
 
         def run():
@@ -55,9 +52,6 @@ class HostServices:
             with self._runtime.lifecycle.storage_request() as storage:
                 if storage is None:
                     raise StorageError(self._runtime.storage_error or "STORAGE_NOT_OPEN")
-                if instance_id != storage.workspaces.instance_id:
-                    raise StorageError("TARGET_INSTANCE_MISMATCH", diagnostic=FailureEvidence(
-                        "check_instance", "workspace_identity_mismatch"))
                 result = work(storage)
                 if response_model is None:
                     return None

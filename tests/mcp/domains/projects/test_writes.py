@@ -6,7 +6,7 @@ from fastmcp import Client, FastMCP
 from astrophoto.core.errors import StorageError, WriteUnconfirmed
 from astrophoto.mcp.tools.projects import register_projects
 from astrophoto.mcp.server import create_server
-from tests.mcp.support import HOST_INSTANCE, HOST_URL, HostServicesDouble, ProjectCalls
+from tests.mcp.support import HOST_URL, HostServicesDouble, ProjectCalls
 
 
 PROJECT_ID = '12345678-1234-4123-8123-123456789abc'
@@ -24,11 +24,11 @@ PARENT_ID = '11111111-1234-4123-8123-123456789abc'
 PROJECT = {'id': PROJECT_ID, 'name': 'M31', 'revision': 1, 'notes': 'old'}
 
 
-def summary(_instance_id, _query, _project_id):
+def summary(_query, _project_id):
     return {'project': dict(PROJECT)}
 
 
-def summary_or_node(_instance_id, query, _project_id):
+def summary_or_node(query, _project_id):
     if 'name' in query:
         return {'project': dict(PROJECT)}
     return {'node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Folder', 'revision': 1, 'kind': 'folder',
@@ -50,7 +50,7 @@ def exercise(services, tool, arguments):
 
 @pytest.mark.parametrize('failure', ['unconfirmed', 'bad_receipt', 'wrong_name'])
 def test_project_create_reports_unconfirmed_result(failure):
-    def create(_instance_id, _body):
+    def create(_body):
         if failure == 'unconfirmed':
             raise WriteUnconfirmed('WRITE_UNCONFIRMED')
         if failure == 'bad_receipt':
@@ -60,11 +60,11 @@ def test_project_create_reports_unconfirmed_result(failure):
     projects = ProjectCalls({'project_create': create})
     result, seen = exercise(HostServicesDouble(projects=projects), 'project_create', {'name': 'M31'})
     assert result.is_error and 'PROJECT_CREATE_UNCONFIRMED' in result.content[0].text
-    assert seen.calls == [('project_create', HOST_INSTANCE, {'name': 'M31'})]
+    assert seen.calls == [('project_create', {'name': 'M31'})]
 
 
 def test_project_create_preserves_explicit_rejection():
-    def create(_instance_id, _body):
+    def create(_body):
         raise StorageError('REVISION_CONFLICT', details={'name': 'M31'})
 
     result, _ = exercise(HostServicesDouble(projects=ProjectCalls({'project_create': create})),
@@ -77,12 +77,12 @@ def test_project_create_submits_once_after_reading_the_target():
     services = HostServicesDouble(projects=ProjectCalls({'project_create': {**PROJECT, 'notes': 'original'}}))
     result, seen = exercise(services, 'project_create', {'name': 'M31', 'notes': 'original'})
     assert result.data['name'] == 'M31' and result.data['notes'] == 'original'
-    assert seen.writes() == [('project_create', HOST_INSTANCE, {'name': 'M31', 'notes': 'original'})]
+    assert seen.writes() == [('project_create', {'name': 'M31', 'notes': 'original'})]
 
 
 @pytest.mark.parametrize('failure', ['unconfirmed', 'bad_items', 'reference', 'missing_items'])
 def test_project_create_folders_reports_unconfirmed_result(failure):
-    def folders(_instance_id, _project_id, _body):
+    def folders(_project_id, _body):
         if failure == 'unconfirmed':
             raise WriteUnconfirmed('WRITE_UNCONFIRMED')
         if failure == 'missing_items':
@@ -101,7 +101,7 @@ def test_project_create_folders_reports_unconfirmed_result(failure):
 def test_project_create_folders_counts_created_parents_and_preserves_rejection():
     state = {'rejected': False}
 
-    def folders(_instance_id, _project_id, _body):
+    def folders(_project_id, _body):
         if state['rejected']:
             raise StorageError('REVISION_CONFLICT', details={'path': '/Raw/L'})
         return {'items': [{'project_id': PROJECT_ID, 'kind': 'folder', 'name': 'Raw'}, {'project_id': PROJECT_ID, 'kind': 'folder', 'name': 'L'}]}
@@ -121,7 +121,7 @@ REFERENCE = {'project_id': PROJECT_ID, 'parent_id': None, 'kind': 'image_result'
 
 @pytest.mark.parametrize('failure', ['unconfirmed', 'empty', 'wrong_id', 'wrong_alias', 'wrong_name', 'rejected'])
 def test_project_add_assets_checks_write_receipt(failure):
-    def references(_instance_id, _project_id, _body):
+    def references(_project_id, _body):
         if failure == 'unconfirmed':
             raise WriteUnconfirmed('WRITE_UNCONFIRMED')
         if failure == 'rejected':
@@ -150,17 +150,17 @@ def test_project_add_assets_accepts_folder_path_with_spaces():
         'project_name': 'M31', 'folder_path': '/ Session ', 'assets': [{'name': 'Asset', 'alias': 'Alias'}],
     })
     assert result.data['items'][0]['path'] == '/Session/Alias'
-    assert seen.writes() == [('project_add_references', HOST_INSTANCE, PROJECT_ID,
+    assert seen.writes() == [('project_add_references', PROJECT_ID,
                               {'parent_path': '/Session', 'assets': [{'resource_name': 'Asset', 'name': 'Alias'}]})]
 
 
 def test_project_update_reports_only_actual_changes_and_clears():
     state = {'row': dict(PROJECT)}
 
-    def read(_instance_id, _query, _project_id):
+    def read(_query, _project_id):
         return {'project': dict(state['row'])}
 
-    def create_or_update(_instance_id, _project_id, body):
+    def create_or_update(_project_id, body):
         state['row'] = {**state['row'], **{key: value for key, value in body.items() if key != 'revision'},
                         'revision': state['row']['revision'] + 1}
         return dict(state['row'])
@@ -182,7 +182,7 @@ def test_project_update_requires_a_field_to_change():
 
 @pytest.mark.parametrize('failure', ['unconfirmed', 'wrong_id', 'wrong_revision', 'wrong_notes', 'rejected'])
 def test_project_update_does_not_claim_invalid_receipt(failure):
-    def update(_instance_id, _project_id, body):
+    def update(_project_id, body):
         if failure == 'unconfirmed':
             raise WriteUnconfirmed('WRITE_UNCONFIRMED')
         if failure == 'rejected':
@@ -201,14 +201,14 @@ def test_project_update_does_not_claim_invalid_receipt(failure):
 @pytest.mark.parametrize('failure', ['unconfirmed', 'wrong_id', 'wrong_parent', 'wrong_name', 'missing_parent',
                                      'missing_resource', 'rejected'])
 def test_project_node_update_checks_receipt(failure):
-    def update_node(_instance_id, _project_id, _node_id, _body):
+    def update_node(_project_id, _node_id, _body):
         if failure == 'unconfirmed':
             raise WriteUnconfirmed('WRITE_UNCONFIRMED')
         if failure == 'rejected':
             raise StorageError('REVISION_CONFLICT')
         result = {'project_id': PROJECT_ID, 'id': PROJECT_ID if failure == 'wrong_id' else NODE_ID,
                   'name': 'Other' if failure == 'wrong_name' else 'New',
-                  'revision': 2, 'kind': 'folder', 'resource_id': None,
+                  'revision': 2, 'kind': 'folder', 'resource_id': None, 'path': '/New',
                   'parent_id': PARENT_ID if failure == 'wrong_parent' else None}
         if failure == 'missing_parent':
             result.pop('parent_id')
@@ -226,29 +226,33 @@ def test_project_node_update_checks_receipt(failure):
     assert len(seen.writes()) == 1
 
 
-def test_project_move_binds_verified_destination_folder():
+@pytest.mark.parametrize("receipt_path", ["/Folder", "/X/../Folder", "/Destination/Folder"])
+def test_project_move_binds_verified_destination_folder(receipt_path):
     nodes = {'/Folder': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Folder', 'revision': 1, 'kind': 'folder',
                          'resource_id': None, 'parent_id': None},
              '/Destination': {'project_id': PROJECT_ID, 'id': PARENT_ID, 'name': 'Destination', 'revision': 1, 'kind': 'folder',
                               'resource_id': None, 'parent_id': None}}
 
-    def read(_instance_id, query, _project_id):
+    def read(query, _project_id):
         if query.get('view') == 'node':
             return {'node': dict(nodes[query['path']])}
         return {'project': dict(PROJECT)}
 
-    def update_node(_instance_id, _project_id, _node_id, _body):
+    def update_node(_project_id, _node_id, _body):
         return {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Folder', 'revision': 2, 'kind': 'folder',
-                'resource_id': None, 'parent_id': PARENT_ID}
+                'resource_id': None, 'parent_id': PARENT_ID, 'path': receipt_path}
 
     services = HostServicesDouble(projects=ProjectCalls({'project_read': read, 'project_update_node': update_node}))
     result, seen = exercise(services, 'project_update_node', {
         'project_name': 'M31', 'path': '/Folder', 'new_parent_path': '/ Destination ',
     })
+    if receipt_path != '/Destination/Folder':
+        assert result.is_error and 'PROJECT_NODE_UPDATE_UNCONFIRMED' in result.content[0].text
+        return
     assert result.data['path'] == '/Destination/Folder'
-    reads = [call[2]['path'] for call in seen.calls if call[0] == 'project_read' and call[2].get('view') == 'node']
+    reads = [call[1]['path'] for call in seen.calls if call[0] == 'project_read' and call[1].get('view') == 'node']
     assert reads == ['/Folder', '/Destination']
-    assert seen.writes() == [('project_update_node', HOST_INSTANCE, PROJECT_ID, NODE_ID,
+    assert seen.writes() == [('project_update_node', PROJECT_ID, NODE_ID,
                               {'revision': 1, 'parent_id': PARENT_ID})]
 
 
@@ -258,12 +262,12 @@ def test_project_move_reports_rejected_replacement_folder():
              '/Destination': {'project_id': PROJECT_ID, 'id': PARENT_ID, 'name': 'Destination', 'revision': 1, 'kind': 'folder',
                               'resource_id': None, 'parent_id': None}}
 
-    def read(_instance_id, query, _project_id):
+    def read(query, _project_id):
         if query.get('view') == 'node':
             return {'node': dict(nodes[query['path']])}
         return {'project': dict(PROJECT)}
 
-    def update_node(_instance_id, _project_id, _node_id, _body):
+    def update_node(_project_id, _node_id, _body):
         raise StorageError('INVALID_LIBRARY_REFERENCE')
 
     services = HostServicesDouble(projects=ProjectCalls({'project_read': read, 'project_update_node': update_node}))
@@ -282,7 +286,7 @@ def test_project_move_reports_rejected_replacement_folder():
     ('project_update_node', {'project_name': 'M31', 'path': '/Folder', 'new_name': 'Rename'}),
 ])
 def test_every_project_write_reaches_the_service_once(tool, arguments):
-    def read(_instance_id, query, _project_id):
+    def read(query, _project_id):
         if query.get('view') == 'node':
             return {'node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Folder', 'revision': 1, 'kind': 'folder',
                              'resource_id': None, 'parent_id': None}}
@@ -294,21 +298,21 @@ def test_every_project_write_reaches_the_service_once(tool, arguments):
         'project_update': {**PROJECT, 'revision': 2, 'notes': 'changed'},
         'project_add_folders': {'items': [{'project_id': PROJECT_ID, 'kind': 'folder', 'name': 'Raw'}]},
         'project_add_references': {'items': [REFERENCE]},
-        'project_update_node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Rename', 'revision': 2, 'kind': 'folder',
+        'project_update_node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Rename', 'path': '/Rename', 'revision': 2, 'kind': 'folder',
                                 'resource_id': None, 'parent_id': None},
     })
     services = HostServicesDouble(projects=projects)
     result = asyncio.run(call(services, tool, arguments))
     assert not result.is_error, result.content[0].text
     assert len(projects.writes()) == 1
-    assert {call[1] for call in projects.calls} == {HOST_INSTANCE}
+    assert projects.calls
 
 
 def test_every_project_tool_answers_without_internal_http():
     """All ten project tools reach the injected service and never fall back to HTTP."""
-    def read(_instance_id, query, _project_id):
+    def read(query, _project_id):
         if query.get('view') == 'impact':
-            return {'affected_folders': 1, 'affected_references': 0, 'impact_token': 'fingerprint'}
+            return {'node_id': None if query['path'] == '/' else NODE_ID, 'affected_folders': 1, 'affected_references': 0, 'impact_token': 'fingerprint'}
         if 'name' in query:
             return {'project': dict(PROJECT), 'target': None, 'items': [], 'total': 0, 'next': None}
         if 'path' in query:
@@ -322,13 +326,13 @@ def test_every_project_tool_answers_without_internal_http():
         'project_update': {**PROJECT, 'revision': 2, 'notes': 'changed'},
         'project_add_folders': {'items': [{'project_id': PROJECT_ID, 'kind': 'folder', 'name': 'Raw'}]},
         'project_add_references': {'items': [REFERENCE]},
-        'project_update_node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'New', 'revision': 2, 'kind': 'folder',
+        'project_update_node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'New', 'path': '/New', 'revision': 2, 'kind': 'folder',
                                 'resource_id': None, 'parent_id': None},
     })
     services = HostServicesDouble(projects=projects)
-    def remove(instance, project, node, token):
-        assert instance == HOST_INSTANCE and project == PROJECT_ID and token == 'fingerprint'
-        return {'id': node or project, 'deleted': True, 'impact_token': token,
+    def remove(project, node, token):
+        assert project == PROJECT_ID and token == 'fingerprint'
+        return {'path': '/Folder' if node else '/', 'id': node or project, 'deleted': True, 'impact_token': token,
                 'affected_folders': 1, 'affected_references': 0}
 
     projects.results['project_remove'] = remove
@@ -364,17 +368,17 @@ def test_every_project_tool_answers_without_internal_http():
                     assert not result.is_error, (tool, result.content[0].text)
 
     asyncio.run(run())
-    assert [item[3] for item in projects.writes() if item[0] == 'project_remove'] == [None, NODE_ID]
+    assert [item[2] for item in projects.writes() if item[0] == 'project_remove'] == [None, NODE_ID]
     assert {call[0] for call in projects.calls} >= {
         'project_read', 'project_create', 'project_update', 'project_add_folders',
         'project_add_references', 'project_update_node'}
-    assert {call[1] for call in projects.calls} == {HOST_INSTANCE}
+    assert projects.calls
 
 
 @pytest.mark.parametrize("wrong", [{"project_id": PARENT_ID}, {"name": "Other"}])
 def test_project_edit_rejects_a_different_target_before_writing(wrong):
-    def read(instance, query, project_id):
-        result = summary_or_node(instance, query, project_id)
+    def read(query, project_id):
+        result = summary_or_node(query, project_id)
         if "node" in result:
             result["node"].update(wrong)
         return result

@@ -7,12 +7,12 @@
 | 字段 | 内容 |
 | --- | --- |
 | 仓库、分支、BASE | `C:/Users/Administrator/Desktop/WorkSpace/ComfyUI-0.46.0/custom_nodes/ComfyUI_AstroPhoto`，`main`，BASE=`49e3b5ba0636a78212bd52b34e523dcb8cc3ac1c` |
-| 最后核实的提交 | Step 06 `99e07734`，光变曲线测试修复 `a1cdfa98` |
-| 当前 Step 与阶段 | 06 · 已提交，下一步为 07 |
-| 已完成及证据 | Step 00（`26a3524`）、01（`f932989`）、02（`1ca1636`）、03（`111d8de7`）已提交；Step 04 已提交（`fa47eae5`）；证据见 `.artifact/mcp-integration/00..04/` 与 `evidence/implementation/step-NN.md` |
+| 最后核实的提交 | Step 07 `cbabb1d1` |
+| 当前 Step 与阶段 | 08 · 整改及主要验证完成，待提交 |
+| 已完成及证据 | [Step 07](evidence/implementation/step-07.md)、[Step 08](evidence/implementation/step-08.md) |
 | 待处理编号 | I-004、I-008、I-011、I-013、I-014、I-018、I-019 |
-| 结果位置 | `.artifact/mcp-integration/06/codex/final/` |
-| 下一项具体操作 | Step 05 已完成。Step 06 见单步实施指南。 |
+| 结果位置 | `.artifact/mcp-integration/08/codex/final/` |
+| 下一项具体操作 | 由用户决定 Step 08 提交，随后按 Step 09 收口 |
 | 禁止重复的操作 | 重连前先核对现有进程、任务凭据、写入结果、暂存区和提交记录 |
 
 ## 步骤进度
@@ -28,8 +28,8 @@
 | [04](step-04.md) | 已提交 | `2a3a028e` | `.artifact/mcp-integration/04/`、`evidence/implementation/step-04.md` | 首轮 3 路（e7c6a988 / 8bce0f99 / 049b6986）+ 复核 2 路（9af8d365 / 06ce314f）；2 个 BLOCK 的 P1 已修，复核 OK with notes | `fa47eae5` | I-016、I-017、I-018、I-019 |
 | [05](step-05.md) | 已提交 | `5b80ba2d` | [实施](evidence/implementation/step-05.md)、[复核与验收](evidence/implementation/step-05-review.md) | 两路独立审查及复核通过，用户确认前端验收通过 | 本记录所在提交 | I-005 |
 | [06](step-06.md) | 已提交 | `c0dccf52` | [复核](evidence/implementation/step-06-review.md) | 自动化通过，真实宿主完整业务链待验 | `99e07734` | 待实机 |
-| [07](step-07.md) | 未开始 | — | — | — | — | — |
-| [08](step-08.md) | 未开始 | — | — | — | — | — |
+| [07](step-07.md) | 已提交 | `3e7b8250` | [报告](evidence/implementation/step-07.md) | 已复核，在线预览待验 | `cbabb1d1` | 待实机 |
+| [08](step-08.md) | 待提交 | `cbabb1d1` | [报告](evidence/implementation/step-08.md) | 独立复核后补测，真实工作流已验 | 当前工作树 | 见综合审查 |
 | [09](step-09.md) | 未开始 | — | — | — | — | — |
 
 ## 问题清单

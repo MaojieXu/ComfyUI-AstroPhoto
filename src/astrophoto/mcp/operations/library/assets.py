@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from ...api.library.views import comparison_view, public, validate_summary
 from ....core.errors import StorageError, WriteUnconfirmed
 from ...protocol.annotations import UNSET
-from ...protocol.binding import target_binding
+from ...protocol.binding import require_library
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, page_with_cursor, prepare_query, save_page
 from ...protocol.payloads import capture_fields, compact, patch, resource
@@ -32,10 +32,10 @@ async def list_assets(services, ctx, *, query, asset_type, frame_type, master_ty
     })
     if len(set(args['unknown'])) != len(args['unknown']):
         raise ToolError('INVALID_ARGUMENT: repeated unknown field')
-    target = await target_binding(services)
+    require_library(services)
     cursor = None
     if continue_with:
-        args, cursor = await load_page(ctx, continue_with, 'library_list', target, {})
+        args, cursor = await load_page(ctx, continue_with, 'library_list', {})
     params = compact(q=args['query'], frame_type=args['frame_type'], master_type=args['master_type'],
                      calibration_state=args['calibration_state'],
                      equipment=args['equipment_group'], filter=args['filter_name'], camera=args['camera'],
@@ -45,21 +45,20 @@ async def list_assets(services, ctx, *, query, asset_type, frame_type, master_ty
         params.update({name: value for name, value in args['capture'].items() if value is not None})
     scope = ['assets', params, None]
     try:
-        page = await services.library.list_assets(target[1],
-                                                  prepare_query(params, args['limit'], cursor, scope))
+        page = await services.library.list_assets(prepare_query(params, args['limit'], cursor, scope))
     except StorageError as exc:
         raise failure(exc) from exc
     except ValidationError as exc:
         raise unexpected_output('asset page') from exc
     result = page_with_cursor(page, scope)
     result['items'] = [public(row) for row in result['items']]
-    return await save_page(ctx, 'library_list', target, {}, args, result)
+    return await save_page(ctx, 'library_list', {}, args, result)
 
 
 async def get_asset(services, name):
-    target = await target_binding(services)
+    require_library(services)
     try:
-        resolved = await services.library.resolve(target[1], {'name': name})
+        resolved = await services.library.resolve({'name': name})
     except StorageError as exc:
         raise failure(exc) from exc
     except ValidationError as exc:
@@ -88,14 +87,14 @@ async def get_asset(services, name):
 
 async def update_asset(services, *, name, new_name, notes, equipment, frame_type, calibration_state,
                        master_type, capture):
-    target = await target_binding(services)
+    require_library(services)
     changes = {**patch(name=new_name, notes=notes, frame_type=frame_type, calibration_state=calibration_state,
                        master_type=master_type),
                **capture_fields(capture), **equipment_fields(equipment)}
     if not changes:
         raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
     try:
-        result = await services.library.update_asset(target[1], {'name': name, 'patch': changes})
+        result = await services.library.update_asset({'name': name, 'patch': changes})
     except (WriteUnconfirmed, ValidationError) as exc:
         raise update_unconfirmed(name, changes.get("name")) from exc
     except StorageError as exc:
@@ -118,5 +117,5 @@ def update_unconfirmed(name, new_name):
     checks = f"library_get(name={name!r})"
     if new_name and new_name != name:
         checks += f" and library_get(name={new_name!r})"
-    return ToolError(f"UPDATE_UNCONFIRMED: check {checks} on the original instance; "
+    return ToolError(f"UPDATE_UNCONFIRMED: check {checks} in the current library; "
                      "do not retry until the original asset is identified")

@@ -1,5 +1,9 @@
 # Step 09 · 清理内部传输并完成阶段验收
 
+> 综合审查后按[审查整改开发计划](plan-03-review-remediation.md)执行。Step 08 承接项目节点实际路径、单宿主直连简化与 Workflow 测试，Step 09 复核并清理旧传输。与早期计划冲突时以最新用户决策为准。
+
+> [最新 D3](log.md) 已改选 C。单用户、单 Agent、单宿主。Step 01–07 的实例比对和跨实例拒绝用例仅作历史记录，后续交付取消 MCP 运行实例及存储实例身份验证。
+
 > 自 Step 07 起，Pi 只实现指定步骤的业务代码，完成后在聊天中交接。Codex 负责测试编写与适配、全量回归、修复复测、独立审查、文档和验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
 
 - 依赖：[Step 08](step-08.md)。工具：全量复核（59 个逐一核销）。
@@ -48,7 +52,7 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/astrophoto/mcp/protocol/binding.py`（01 已新增，本步复核） | 保留 `target_binding(services)` 和就绪提示，移除过渡引用 |
+| `mcp/protocol/binding.py` 及管理域调用方 | 复核 Step 08 已完成的实例号移除、操作号查询及业务对象确认，清除旧传输残留 |
 | `docs/modules/mcp.md` 的「第一阶段结果」小节 | 最终工具清单、通道说明、公开能力清单 |
 | `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/implementation-report.md` | 本步证据及前九步实际路径变化、验证、审查和遗留项 |
 
@@ -60,10 +64,10 @@
 | `src/astrophoto/api/security.py` | 删除 `RUNTIME_VERIFIED`（若仅私有入口使用） |
 | `src/astrophoto/host/bootstrap.py` | 删除 `mcp_route_prefix` 生成与字段 |
 | `src/astrophoto/mcp/server.py` | 去除 `route_prefix`、`HTTPSession` 及失去消费者的出站 transport，保留日志、连接中间件和服务注入。同步修改 `create_server` 和 `create_http_app` 及构件内嵌脚本 |
-| `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/host/extension.py` | 同步删除构造参数和前缀透传，保留监听器准入、宿主地址、运行时身份及状态接口 |
+| `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/host/extension.py` | 同步删除构造参数和前缀透传，保留监听器准入、宿主地址、诊断关联及状态接口 |
 | `scripts/release.py`、`tests/packaging/test_contents.py` | `required` 是最小必需集。核对新必需入口、打包候选和实际 ZIP。更新隔离加载脚本中的 `route_prefix` 参数 |
 | `docs/api/inventory.json`、`scripts/api_inventory.py` | 复核离线工厂，核对公开 HTTP 路由与授权前选择的工具基线，存在契约差异时解释并重生成 |
-| `tests/integration/test_mcp_runtime.py`、`tests/integration/test_diagnostics.py`、`tests/integration/test_http_dispatch.py` | 更新前缀、镜像拒绝断言。保留公开准入、身份不符、路径脱敏和直接 HTTP 验证。不改 `tests/library_http_report.py` 分组或失败条件 |
+| `tests/integration/test_mcp_runtime.py`、`tests/integration/test_diagnostics.py`、`tests/integration/test_http_dispatch.py` | 更新前缀、镜像拒绝断言。保留公开准入、未授权拒绝、路径脱敏和直接 HTTP 验证。不改 `tests/library_http_report.py` 分组或失败条件 |
 | `docs/README.md`、`docs/architecture.md`、`docs/modules/mcp.md`、`.agents/skills/mcp-develop/SKILL.md` | 规则与实现一致性：不得再有「仅 equipment_get 例外」「走公开 HTTP」的过时表述 |
 | `tests/mcp/protocol/connection/test_http_sessions.py`、`test_entry_handshake.py` | 私有前缀相关断言删除或改为公开入口断言 |
 
@@ -84,7 +88,7 @@
 
 | 符号 | 变化 |
 | --- | --- |
-| `mcp/protocol/binding.py:target_binding(services)` | 仅复核 Step 01 已提供的绑定路径，不重新创建 |
+| `mcp/protocol/binding.py` 及管理域调用方 | 去除实例号传参和比对，仅检查服务可用性。导入任务按完整操作号查询，分页及确认保留操作与业务对象约束 |
 | `binding._unavailable(status)` | 保持现有 5 段文案 |
 | `api/routes.py:register_routes` | 只保留 `registrations = [(spec, BASE + spec.path, False)]` 一条路径；删除 `private` 包装 |
 | `host/bootstrap.py` | 删除 `mcp_route_prefix` 及其实例化 |
@@ -105,7 +109,7 @@
 
 新增断言：
 
-- 确认旧镜像不再注册，私有标记不再放行请求。保留公开 Agent 头、来源校验、运行时和存储实例头，覆盖缺失、错误、重复及不可信来源。不要把全仓关键字零命中当准入证明。
+- 确认旧镜像不再注册，私有标记不再放行请求。清除 MCP 专用实例头和验证链，保留本机来源、权限检查以及业务对象校验。单独核对公开 HTTP 的其他消费者。
 - 59 个工具在真实 MCP 客户端上可用；`list_category_tools` 的 Schema 与 `docs/api/inventory.json` 一致。
 - 公开 HTTP 冒烟按实际准入策略设置来源和请求头。`GET /status`、`POST /equipment/resolve`（提供名称）、`GET /catalog/assets`、`GET /workflow/status`（传本轮 request_id 或 task_id），均带 `/astrophoto/v1` 前缀。
 
@@ -150,7 +154,7 @@ uv run python scripts/release.py artifacts --registry dist/registry.zip
 ### 5.3 独立审查重点
 
 - 删除的每一项是否真的没有消费者（含测试、脚本、文档、前端引用）。
-- 保留的实例头/准入是否仍有公开入口消费者，文档是否说明其面向公开 HTTP。
+- 核对 59 个工具均无运行或存储实例身份比对。覆盖未就绪、操作号错误、目标错配和确认失效。
 - `registry_files()` 候选、`check_registry` 的必要文件/排除规则和实包是否一致，隔离进程是否从实包导入。
 - 59 个工具是否都具有自动化调用证据，真实发现和各关键链证据是否单列。不得只跑发现或只跑替身。
 - 遗留项是否都有原因、影响与承接方（不能只写「后续处理」）。

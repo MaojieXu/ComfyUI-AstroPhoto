@@ -36,7 +36,7 @@ def test_explicit_instance_is_forwarded_by_the_remaining_http_client():
 
 def test_import_status_rejects_a_receipt_for_another_operation():
     from astrophoto.mcp.operations.library.imports import import_status
-    from tests.mcp.support import HOST_INSTANCE, ImportCalls
+    from tests.mcp.support import ImportCalls
 
     operation = '12345678-1234-4123-8123-123456789abc'
     services = HostServicesDouble(imports=ImportCalls({'status': {
@@ -45,7 +45,7 @@ def test_import_status_rejects_a_receipt_for_another_operation():
 
     async def run():
         with pytest.raises(ToolError, match='INVALID_RESPONSE'):
-            await import_status(services, task=f'v1.{HOST_INSTANCE}.{operation}')
+            await import_status(services, task=operation)
 
     asyncio.run(run())
 
@@ -64,5 +64,5 @@ def test_project_page_rejects_an_empty_cursor():
             assert 'empty continuation cursor' in result.content[0].text
 
     asyncio.run(run())
-    assert services.projects.calls == [('project_read', '11111111-1111-4111-8111-111111111111',
+    assert services.projects.calls == [('project_read',
                                         {'q': '', 'sort': 'name_asc', 'limit': '50'}, None)]

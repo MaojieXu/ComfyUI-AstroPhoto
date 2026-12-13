@@ -6,7 +6,7 @@ from fastmcp.exceptions import ToolError
 from astrophoto.core.errors import FailureEvidence, StorageError, WriteUnconfirmed
 from astrophoto.mcp.operations.projects.deletion import remove
 from astrophoto.mcp.tools.projects import register_projects
-from tests.mcp.support import HOST_INSTANCE, HostServicesDouble, ProjectCalls
+from tests.mcp.support import HostServicesDouble, ProjectCalls
 
 
 PROJECT_ID = '12345678-1234-4123-8123-123456789abc'
@@ -18,11 +18,11 @@ NODE_ID = '87654321-1234-4123-8123-123456789abc'
 PROJECT = {'id': PROJECT_ID, 'name': 'M31', 'revision': 1}
 
 
-def read(_instance_id, query, _project_id):
+def read(query, _project_id):
     if 'name' in query:
         return {'project': dict(PROJECT)}
     if query.get('view') == 'impact':
-        return {'affected_folders': 1, 'affected_references': 0, 'impact_token': 'fingerprint'}
+        return {'node_id': None if query['path'] == '/' else NODE_ID, 'affected_folders': 1, 'affected_references': 0, 'impact_token': 'fingerprint'}
     return {'node': {'project_id': PROJECT_ID, 'id': NODE_ID, 'name': 'Folder', 'revision': 1, 'kind': 'folder',
                      'resource_id': None, 'parent_id': None}}
 
@@ -58,12 +58,12 @@ def exercise(tool, *args, **kwargs):
 ])
 def test_project_remove_does_not_claim_success_for_invalid_receipt(changes):
     services = HostServicesDouble(projects=ProjectCalls({'project_remove': {
-        'id': PROJECT_ID, 'deleted': True, 'impact_token': 'token', 'affected_folders': 0, 'affected_references': 0, **changes}}))
+        'id': PROJECT_ID, 'path': '/', 'deleted': True, 'impact_token': 'token', 'affected_folders': 0, 'affected_references': 0, **changes}}))
 
     async def exercise_remove():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(services, {'id': PROJECT_ID, 'name': 'M31'}, '/', HOST_INSTANCE, 'token',
-                         counts={'affected_folders': 0, 'affected_references': 0})
+            await remove(services, {'id': PROJECT_ID, 'name': 'M31'},
+                         {'node_id': None, 'impact_token': 'token', 'counts': {'affected_folders': 0, 'affected_references': 0}})
     asyncio.run(exercise_remove())
     assert len(services.projects.writes()) == 1
 
@@ -71,32 +71,32 @@ def test_project_remove_does_not_claim_success_for_invalid_receipt(changes):
 def test_project_node_remove_checks_deleted_node_identity():
     services = HostServicesDouble(projects=ProjectCalls({
         'project_read': read,
-        'project_remove': {'id': PROJECT_ID, 'deleted': True, 'impact_token': 'token', 'affected_folders': 0, 'affected_references': 0}}))
+        'project_remove': {'id': PROJECT_ID, 'path': '/', 'deleted': True, 'impact_token': 'token', 'affected_folders': 0, 'affected_references': 0}}))
 
     async def exercise_remove():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(services, {'id': PROJECT_ID, 'name': 'M31'}, '/Folder', HOST_INSTANCE, 'token',
-                         counts={'affected_folders': 0, 'affected_references': 0})
+            await remove(services, {'id': PROJECT_ID, 'name': 'M31'},
+                         {'node_id': NODE_ID, 'path': '/Folder', 'impact_token': 'token', 'counts': {'affected_folders': 0, 'affected_references': 0}})
     asyncio.run(exercise_remove())
-    assert services.projects.writes() == [('project_remove', HOST_INSTANCE, PROJECT_ID, NODE_ID, 'token')]
+    assert services.projects.writes() == [('project_remove', PROJECT_ID, NODE_ID, 'token')]
 
 
 def test_project_remove_reports_a_committed_write_without_receipt():
-    def refuse(_instance_id, _project_id, _node_id, _token):
+    def refuse(_project_id, _node_id, _token):
         raise WriteUnconfirmed('WRITE_UNCONFIRMED')
 
     services = HostServicesDouble(projects=ProjectCalls({'project_remove': refuse}))
 
     async def exercise_remove():
         with pytest.raises(ToolError, match='PROJECT_REMOVE_UNCONFIRMED'):
-            await remove(services, {'id': PROJECT_ID, 'name': 'M31'}, '/', HOST_INSTANCE, 'token',
-                         counts={'affected_folders': 0, 'affected_references': 0})
+            await remove(services, {'id': PROJECT_ID, 'name': 'M31'},
+                         {'node_id': None, 'impact_token': 'token', 'counts': {'affected_folders': 0, 'affected_references': 0}})
     asyncio.run(exercise_remove())
     assert len(services.projects.writes()) == 1
 
 
 def test_project_remove_preserves_an_explicit_rejection():
-    def refuse(_instance_id, _project_id, _node_id, _token):
+    def refuse(_project_id, _node_id, _token):
         raise StorageError('REVISION_CONFLICT',
                            diagnostic=FailureEvidence('delete_tree_node', 'revision_mismatch'))
 
@@ -104,22 +104,22 @@ def test_project_remove_preserves_an_explicit_rejection():
 
     async def exercise_remove():
         with pytest.raises(ToolError, match='stage=delete_tree_node reason_code=revision_mismatch'):
-            await remove(services, {'id': PROJECT_ID, 'name': 'M31'}, '/', HOST_INSTANCE, 'token',
-                         counts={'affected_folders': 0, 'affected_references': 0})
+            await remove(services, {'id': PROJECT_ID, 'name': 'M31'},
+                         {'node_id': None, 'impact_token': 'token', 'counts': {'affected_folders': 0, 'affected_references': 0}})
     asyncio.run(exercise_remove())
     assert len(services.projects.writes()) == 1
 
 
-def test_project_remove_preserves_the_instance_mismatch():
-    def refuse(_instance_id, _project_id, _node_id, _token):
-        raise StorageError('TARGET_INSTANCE_MISMATCH')
+def test_project_remove_preserves_storage_unavailability():
+    def refuse(_project_id, _node_id, _token):
+        raise StorageError('STORAGE_NOT_OPEN')
 
     services = HostServicesDouble(projects=ProjectCalls({'project_remove': refuse}))
 
     async def exercise_remove():
-        with pytest.raises(ToolError, match='TARGET_INSTANCE_MISMATCH'):
-            await remove(services, {'id': PROJECT_ID, 'name': 'M31'}, '/', HOST_INSTANCE, 'token',
-                         counts={'affected_folders': 0, 'affected_references': 0})
+        with pytest.raises(ToolError, match='STORAGE_NOT_OPEN'):
+            await remove(services, {'id': PROJECT_ID, 'name': 'M31'},
+                         {'node_id': None, 'impact_token': 'token', 'counts': {'affected_folders': 0, 'affected_references': 0}})
     asyncio.run(exercise_remove())
 
 
@@ -146,7 +146,7 @@ def test_removal_with_a_handle_requires_explicit_approval():
 def test_project_deletion_requires_matching_confirmation():
     services = HostServicesDouble(projects=ProjectCalls({
         'project_read': read,
-        'project_remove': {'id': PROJECT_ID, 'deleted': True, 'impact_token': 'fingerprint', 'affected_folders': 1, 'affected_references': 0}}))
+        'project_remove': {'id': PROJECT_ID, 'path': '/', 'deleted': True, 'impact_token': 'fingerprint', 'affected_folders': 1, 'affected_references': 0}}))
     preview = exercise('project_impact', project_name='M31', services=services)
     assert preview['affected_folders'] == 1 and 'impact_token' not in preview
     with pytest.raises(ToolError, match='CONFIRMATION_EXPIRED'):
@@ -155,11 +155,11 @@ def test_project_deletion_requires_matching_confirmation():
     result = exercise('project_delete', project_name='M31', confirmation=preview['confirmation'],
                       confirmed=True, services=services)
     assert result['status'] == 'removed' and result['path'] == '/'
-    assert services.projects.writes() == [('project_remove', HOST_INSTANCE, PROJECT_ID, None, 'fingerprint')]
+    assert services.projects.writes() == [('project_remove', PROJECT_ID, None, 'fingerprint')]
 
 
 def test_project_delete_reports_an_invalidated_impact_token():
-    def refuse(_instance_id, _project_id, _node_id, _token):
+    def refuse(_project_id, _node_id, _token):
         raise StorageError('REVISION_CONFLICT',
                            diagnostic=FailureEvidence('delete_tree_node', 'revision_mismatch'))
 
@@ -191,3 +191,15 @@ def test_confirmation_rejects_expiry_and_replacement(change, monkeypatch):
         exercise('project_delete', project_name='M31', confirmation=preview['confirmation'],
                  confirmed=True, services=services)
     assert services.projects.writes() == []
+
+
+@pytest.mark.parametrize("path", [None, "/Bad/../Folder", "/Different", "/A//Folder"])
+def test_damaged_removed_path_is_not_confirmed(path):
+    services = HostServicesDouble(projects=ProjectCalls({"project_remove": {
+        "id": NODE_ID, "deleted": True, "path": path, "impact_token": "token",
+        "affected_folders": 0, "affected_references": 0}}))
+    record = {"node_id": NODE_ID, "path": "/Folder", "impact_token": "token",
+              "counts": {"affected_folders": 0, "affected_references": 0}}
+    with pytest.raises(ToolError, match="PROJECT_REMOVE_UNCONFIRMED"):
+        asyncio.run(remove(services, PROJECT, record))
+    assert len(services.projects.writes()) == 1

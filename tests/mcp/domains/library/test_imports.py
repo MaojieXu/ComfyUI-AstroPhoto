@@ -17,7 +17,7 @@ from tests.mcp.support import HOST_INSTANCE, HostServicesDouble, ImportCalls
 INSTANCE = HOST_INSTANCE
 OPERATION = "12345678-1234-4123-8123-123456789abc"
 OTHER_OPERATION = "87654321-1234-4123-8123-123456789abc"
-CREDENTIAL = f"v1.{INSTANCE}.{OPERATION}"
+CREDENTIAL = OPERATION
 PRIVATE = "untrusted message with spaces"
 
 
@@ -32,9 +32,9 @@ def services_with(status):
 
 def test_import_tools_submit_once_and_status_reads_the_credential_task():
     imports_stub = ImportCalls({
-        "submit": lambda instance, operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
-        "append": lambda instance, operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
-        "status": lambda source, operation: {**status_payload(total=1, processed=1, copied=1, skipped=0, failed=0,
+        "submit": lambda operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
+        "append": lambda operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
+        "status": lambda operation: {**status_payload(total=1, processed=1, copied=1, skipped=0, failed=0,
                                                               errors=[]),
                                             "operation_id": operation, "phase": "completed", "status": "completed"},
     })
@@ -50,12 +50,12 @@ def test_import_tools_submit_once_and_status_reads_the_credential_task():
         async with Client(server, mode="legacy") as agent:
             started = (await agent.call_tool("library_import", {
                 "asset_type": "video", "name": "Clip", "source_paths": ["/data/clip.mp4"]})).data
-            assert started["task"].startswith(f"v1.{INSTANCE}.")
+            assert started["task"] == started["operation_id"]
             assert started["task_number"] == "IMP-" + started["operation_id"].replace("-", "")[:8].upper()
             assert started["status"] == "queued"
             added = (await agent.call_tool("library_add_subframes", {
                 "collection_name": "Lights", "source_paths": ["/data/lights"]})).data
-            assert added["collection_name"] == "Lights" and added["task"].startswith(f"v1.{INSTANCE}.")
+            assert added["collection_name"] == "Lights" and added["task"] == added["operation_id"]
             finished = (await agent.call_tool("library_import_status", {"task": added["task"]})).data
             assert finished["status"] == "completed" and finished["imported"] == 1
             assert finished["task"] == added["task"]
@@ -63,15 +63,15 @@ def test_import_tools_submit_once_and_status_reads_the_credential_task():
     asyncio.run(exercise())
     assert requests == []
     submitted, appended, queried = imports_stub.calls
-    assert submitted[0] == "submit" and submitted[1] == INSTANCE
-    assert submitted[4] == {"kind": "video", "name": "Clip"}
-    assert appended[0] == "append" and appended[3] == "Lights"
-    assert queried == ("status", INSTANCE, appended[2])
+    assert submitted[0] == "submit"
+    assert submitted[3] == {"kind": "video", "name": "Clip"}
+    assert appended[0] == "append" and appended[2] == "Lights"
+    assert queried == ("status", appended[1])
 
 
 def test_import_forwards_the_project_target_and_reports_it():
     imports_stub = ImportCalls({
-        "submit": lambda instance, operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
+        "submit": lambda operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
     })
     services = HostServicesDouble(imports=imports_stub)
 
@@ -80,7 +80,7 @@ def test_import_forwards_the_project_target_and_reports_it():
                                    notes=None, equipment=None, frame_type=None, calibration_state=None,
                                    master_type="dark", capture=None, project_name="M31", project_folder="/Raw")
     asyncio.run(exercise())
-    _, _, _, _, _, project = imports_stub.calls[0]
+    _, _, _, _, project = imports_stub.calls[0]
     assert project == {"project_name": "M31", "parent_path": "/Raw"}
     assert models.ImportReceipt.model_validate(
         {"project_error": {"code": "PROJECT_NOT_FOUND"}}).project_error.code == "PROJECT_NOT_FOUND"
@@ -104,7 +104,7 @@ def test_import_rejects_a_project_folder_without_a_project():
 
 def test_import_accepts_the_project_root_without_a_project():
     imports_stub = ImportCalls({
-        "submit": lambda instance, operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
+        "submit": lambda operation, *_: {"operation_id": operation, "task": imports.task_number(operation)},
     })
 
     async def exercise():
@@ -133,7 +133,7 @@ def test_import_rejects_a_receipt_that_names_another_task(receipt):
         return str(error.value)
 
     message = asyncio.run(exercise())
-    assert f"v1.{INSTANCE}." in message and "before retrying" in message
+    assert "library_import_status(task=" in message and "before retrying" in message
 
 
 def test_rejected_submission_keeps_the_original_code():
@@ -156,8 +156,8 @@ def test_scheduling_failure_keeps_the_task_credential_and_safe_fields():
         "operation_id": operation, "task": imports.task_number(operation), "other": PRIVATE})
 
     class Bound(ImportCalls):
-        async def submit(self, instance_id, operation_id, sources, catalog, project):
-            self.calls.append(("submit", instance_id, operation_id))
+        async def submit(self, operation_id, sources, catalog, project):
+            self.calls.append(("submit", operation_id))
             raise _renamed(failure, operation_id)
 
     services = HostServicesDouble(imports=Bound())
@@ -169,24 +169,24 @@ def test_scheduling_failure_keeps_the_task_credential_and_safe_fields():
                                        notes=None, equipment=None, frame_type=None, calibration_state=None,
                                        master_type=None, capture=None, project_name=None, project_folder="/")
         recorded["error"] = error.value
-        recorded["operation"] = services.imports.calls[0][2]
+        recorded["operation"] = services.imports.calls[0][1]
         return str(error.value)
 
     message = asyncio.run(exercise())
     assert isinstance(recorded["error"], ImportSchedulingError)
     assert recorded["error"].operation_id == recorded["operation"]
-    assert recorded["error"].task == f"v1.{INSTANCE}.{recorded['operation']}"
+    assert recorded["error"].task == recorded["operation"]
     assert recorded["operation"] in message and imports.task_number(recorded["operation"]) in message
     assert PRIVATE not in message and "do not submit it again" in message
 
 
 def test_scheduling_failure_does_not_trust_mismatched_identifiers():
     error = imports.submission_failure(StorageError("IMPORT_SCHEDULING_FAILED", details={
-        "operation_id": OTHER_OPERATION, "task": "IMP-87654321"}), CREDENTIAL, OPERATION)
+        "operation_id": OTHER_OPERATION, "task": "IMP-87654321"}), OPERATION)
     assert isinstance(error, ImportOutcomeUnknown)
     assert CREDENTIAL in str(error) and OTHER_OPERATION not in str(error) and "IMP-87654321" not in str(error)
     mismatched = imports.submission_failure(StorageError("IMPORT_SCHEDULING_FAILED", details={
-        "operation_id": OPERATION, "task": "IMP-87654321"}), CREDENTIAL, OPERATION)
+        "operation_id": OPERATION, "task": "IMP-87654321"}), OPERATION)
     assert isinstance(mismatched, ImportSchedulingError)
     assert "IMP-12345678" in str(mismatched) and "IMP-87654321" not in str(mismatched)
 
@@ -204,13 +204,13 @@ def test_unconfirmed_submission_keeps_the_credential_for_one_query():
         return str(error.value)
 
     message = asyncio.run(exercise())
-    submitted = imports_stub.calls[0][2]
-    assert f"task='v1.{INSTANCE}.{submitted}'" in message and "before retrying" in message
+    submitted = imports_stub.calls[0][1]
+    assert f"task='{submitted}'" in message and "before retrying" in message
     assert len(imports_stub.calls) == 1
 
 
 @pytest.mark.parametrize("task", [
-    "IMP-12345678", OPERATION, f"v2.{INSTANCE}.{OPERATION}", f"v1.{INSTANCE}", f"v1.{INSTANCE}.{OPERATION}.{OPERATION}",
+    "IMP-12345678", f"v1.{INSTANCE}.{OPERATION}", f"v2.{INSTANCE}.{OPERATION}", f"v1.{INSTANCE}", f"v1.{INSTANCE}.{OPERATION}.{OPERATION}",
     f"v1.{INSTANCE}.{'0' * 36}", f"v1.{OTHER_OPERATION}.{OPERATION} ", f"v1..{OPERATION}", 12, None,
 ])
 def test_import_status_requires_the_complete_credential(task):

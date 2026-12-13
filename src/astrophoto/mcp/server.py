@@ -8,9 +8,7 @@ from fastmcp import FastMCP
 from fastmcp.skills.provider import SkillsDirectoryProvider
 
 from . import __version__
-from .api.canvas import CanvasClient
 from .api.http import HTTPSession
-from .api.workflow import WorkflowClient
 from .config import direct_url, resolve_comfy_url
 from .discovery import CategoryDisclosure, register_discovery
 from .runtime.connections import ConnectionMiddleware, ConnectionRegistry, SessionObserver
@@ -40,9 +38,6 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
                   route_prefix=None, event_sink: McpEventSink | None = None,
                   services=None) -> FastMCP:
     disclosure = CategoryDisclosure()
-    if host_instance_id is not None and services is not None and services.canvas is not None:
-        if services.canvas.runtime_id != host_instance_id:
-            raise ValueError("TARGET_INSTANCE_MISMATCH: canvas service belongs to a different ComfyUI runtime")
     http = HTTPSession(transport, host_instance_id=host_instance_id, route_prefix=route_prefix)
     runlog = RunLog(event_sink)
 
@@ -64,9 +59,8 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
         register_equipment(server, services)
         register_library(server, services)
         register_projects(server, services)
-        canvas = CanvasClient(url, transport, session=http)
         register_canvas_tools(server, services, connections)
-        register_workflow_tools(server, WorkflowClient(canvas))
+        register_workflow_tools(server, services)
         register_node_tools(server, services)
     # Only package-owned business skills can be served. Never discover .agents/
     # or user home directories. The official provider validates each skill and

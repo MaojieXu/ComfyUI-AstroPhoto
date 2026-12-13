@@ -5,7 +5,7 @@ from fastmcp.exceptions import ToolError
 from ....core.errors import StorageError, WriteUnconfirmed
 from ...api.errors import canonical_id
 from ...api.projects.views import logical_path, node_view
-from ...protocol.binding import target_binding
+from ...protocol.binding import require_library
 from ...protocol.naming import key
 from ...protocol.payloads import compact
 from . import failure, unconfirmed, unexpected_output
@@ -13,13 +13,13 @@ from .tree import project_record
 
 
 async def add_assets(services, *, project_name, folder_path, assets):
-    target = await target_binding(services)
-    project = await project_record(services, project_name, target[1])
+    require_library(services)
+    project = await project_record(services, project_name)
     folder_path = logical_path(folder_path)
     entries = [compact(resource_name=item.name, name=item.alias) for item in assets]
     try:
         result = await services.projects.project_add_references(
-            target[1], project['id'], {'parent_path': folder_path, 'assets': entries})
+            project['id'], {'parent_path': folder_path, 'assets': entries})
         rows = result.get('items') if isinstance(result, dict) else None
         if not isinstance(rows, list) or len(rows) != len(entries):
             raise unexpected_output('project reference receipt')

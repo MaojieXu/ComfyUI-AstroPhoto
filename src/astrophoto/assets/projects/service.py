@@ -62,7 +62,7 @@ def _project_view(session, project, query):
 
     descendants = tree.subtree(rows, parent_id) if node else whole_tree
     if query.view == "impact":
-        return _impact(project, node, descendants)
+        return {**_impact(project, node, descendants), "node_id": parent_id}
     if query.view == "children":
         filters = query.folder_page()
         if filters.sort not in (None, "name_asc", "name_desc"):
@@ -152,6 +152,8 @@ def save_node(runtime, project_id, body: CreateNode | UpdateNode, node_id=None):
         saved = _store_node(session, rows, project_id, row=node, parent_id=parent_id,
                             kind=kind, resource_id=resource_id, name=name)
         result = queries.describe(session, saved)
+        if node_id is not None:
+            result["path"] = tree.existing_path({item.id: item for item in rows}, saved)
         if node_id is None and kind != "folder":
             change_log.queue(session, "project.change", "add_project_references", outcome="succeeded", attrs={
                 "action": "add_reference", "entity_type": "reference", "entity_id": saved.id,
@@ -252,7 +254,9 @@ def remove(runtime, project_id, node_id=None, expected_impact=None):
         if node_id is not None and row.project_id != project.id:
             raise StorageError("INVALID_LIBRARY_REFERENCE",
                                diagnostic=FailureEvidence("delete_tree_node", "lookup_missing"))
-        descendants = tree.subtree(queries.project_nodes(session, project.id), node_id)
+        rows = queries.project_nodes(session, project.id)
+        descendants = tree.subtree(rows, node_id)
+        path = tree.existing_path({item.id: item for item in rows}, row) if node_id else "/"
         counts = _impact(project, row if node_id else None, descendants)
         if descendants and expected_impact is None:
             raise StorageError("REVISION_CONFLICT", details={"reason": "impact_confirmation_required"},
@@ -272,4 +276,4 @@ def remove(runtime, project_id, node_id=None, expected_impact=None):
                              entity_id=row.id, project_id=project_id,
                              before={"name": row.name}, total_count=counts["affected_references"])
         writes.remove(session, row, descendants)
-        return {"id": row.id, "deleted": True, **counts}
+        return {"id": row.id, "deleted": True, "path": path, **counts}

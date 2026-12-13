@@ -29,7 +29,7 @@ from astrophoto.mcp.server import create_server
 from astrophoto.storage.history import DAY_NS, compact_tasks
 
 URL = "http://127.0.0.1:8188"
-OTHER_INSTANCE = "11111111-1111-4111-8111-111111111111"
+MISSING_OPERATION = "11111111-1111-4111-8111-111111111111"
 
 
 def runtime_for(root):
@@ -43,7 +43,7 @@ def runtime_for(root):
 
 async def services_resolve(runtime, name):
     """Read one asset through the same business service the tools use."""
-    return await HostServices(runtime, URL).library.resolve(runtime.storage.workspaces.instance_id, {"name": name})
+    return await HostServices(runtime, URL).library.resolve({"name": name})
 
 
 def stored_tasks(runtime):
@@ -94,13 +94,11 @@ def test_import_submits_once_and_reports_the_task_through_its_credential(tmp_pat
     source.write_bytes(b"video")
     runtime = runtime_for(tmp_path / "data")
     try:
-        instance = runtime.storage.workspaces.instance_id
 
         async def exercise():
             async with hosting(runtime) as agent:
                 started = await start_import(agent, source)
-                assert started["task"].startswith(f"v1.{instance}.")
-                assert started["task"].split(".")[2] == started["operation_id"]
+                assert started["task"] == started["operation_id"]
                 assert started["task_number"] == "IMP-" + started["operation_id"].replace("-", "")[:8].upper()
                 assert started["status"] == "queued"
                 finished = await finish(agent, started["task"])
@@ -121,12 +119,11 @@ def test_resubmitting_the_same_operation_keeps_one_task(tmp_path):
     runtime = runtime_for(tmp_path / "data")
     try:
         services = HostServices(runtime, URL)
-        instance = runtime.storage.workspaces.instance_id
         operation = "12345678-1234-4123-8123-123456789abc"
         with patch.object(import_service, "logger") as logger:
-            first = asyncio.run(services.imports.submit(instance, operation, [str(source)],
+            first = asyncio.run(services.imports.submit(operation, [str(source)],
                                                        {"kind": "video", "name": "Clip"}, None))
-            second = asyncio.run(services.imports.submit(instance, operation, [str(source)],
+            second = asyncio.run(services.imports.submit(operation, [str(source)],
                                                         {"kind": "video", "name": "Clip"}, None))
         assert first == second == {"operation_id": operation, "task": "IMP-12345678"}
         assert len(stored_tasks(runtime)) == 1
@@ -150,7 +147,7 @@ def test_import_credential_survives_a_restart_of_the_same_data_root(tmp_path):
                 started = await start_import(agent, source)
                 credential, operation = started["task"], started["operation_id"]
                 await finish(agent, credential)
-                assert started["task"].startswith(f"v1.{instance}.")
+                assert started["task"] == started["operation_id"]
 
         asyncio.run(exercise())
     finally:
@@ -171,61 +168,21 @@ def test_import_credential_survives_a_restart_of_the_same_data_root(tmp_path):
         restarted.storage.close()
 
 
-def test_a_second_data_root_refuses_a_foreign_credential_without_looking_it_up(tmp_path):
-    source = tmp_path / "clip.mp4"
-    source.write_bytes(b"video")
-    first, second = runtime_for(tmp_path / "a"), runtime_for(tmp_path / "b")
-    seen = []
+def test_unknown_operation_is_queried_once_in_current_library(tmp_path):
+    runtime = runtime_for(tmp_path / "data")
     try:
         async def exercise():
-            async with hosting(first) as agent:
-                started = await start_import(agent, source)
-                await finish(agent, started["task"])
-            return started
-
-        with patch.object(import_tools, "uuid4", return_value="12345678-1234-4123-8123-123456789abc"):
-            started = asyncio.run(exercise())
-        assert first.storage.workspaces.instance_id != second.storage.workspaces.instance_id
-
-        async def same_name_elsewhere():
-            async with hosting(second) as agent:
-                other = await start_import(agent, source)
-                await finish(agent, other["task"])
-                return other
-
-        with patch.object(import_tools, "uuid4", return_value="12345678-1234-4123-8123-123456789def"):
-            other = asyncio.run(same_name_elsewhere())
-        assert started["task_number"] == other["task_number"] == "IMP-12345678"
-        assert other["task"] != started["task"]
-        original = second.storage.imports.catalog_status
-
-        def record(task):
-            seen.append(task)
-            return original(task)
-
-        with patch.object(second.storage.imports, "catalog_status", record):
-
-            async def verify():
-                async with hosting(second) as agent:
-                    for task in (started["task"], f"v1.{OTHER_INSTANCE}.{started['operation_id']}"):
-                        result = await agent.call_tool("library_import_status", {"task": task}, raise_on_error=False)
-                        assert result.is_error and "TARGET_INSTANCE_MISMATCH" in result.content[0].text
-                    for task in ("IMP-" + started["operation_id"].replace("-", "")[:8].upper(),
-                                 started["operation_id"]):
-                        result = await agent.call_tool("library_import_status", {"task": task}, raise_on_error=False)
-                        assert result.is_error and "INVALID_TASK" in result.content[0].text
-                    own = (await agent.call_tool("library_import_status", {"task": other["task"]})).data
-                    assert own["operation_id"] == other["operation_id"] and own["imported"] == 1
-
-            asyncio.run(verify())
-        assert seen == [other["operation_id"]]
-        assert started["operation_id"] not in seen
-        with pytest.raises(StorageError) as missing:
-            second.storage.operations.get(started["operation_id"], "import")
-        assert missing.value.code == "OPERATION_NOT_FOUND"
+            async with hosting(runtime) as agent:
+                with patch.object(runtime.storage.imports, "catalog_status",
+                                  wraps=runtime.storage.imports.catalog_status) as lookup:
+                    result = await agent.call_tool("library_import_status", {"task": MISSING_OPERATION},
+                                                   raise_on_error=False)
+                    assert result.is_error and "OPERATION_NOT_FOUND" in result.content[0].text
+                    lookup.assert_called_once_with(MISSING_OPERATION)
+        asyncio.run(exercise())
+        assert stored_tasks(runtime) == []
     finally:
-        first.storage.close()
-        second.storage.close()
+        runtime.storage.close()
 
 
 def test_scheduling_failure_keeps_the_recorded_task_credential(tmp_path):
@@ -249,8 +206,8 @@ def test_scheduling_failure_keeps_the_recorded_task_credential(tmp_path):
             error = asyncio.run(exercise())
         assert "IMPORT_SCHEDULING_FAILED" in str(error)
         credential = credential_of(str(error))
-        assert credential.startswith(f"v1.{runtime.storage.workspaces.instance_id}.")
-        operation = credential.rsplit(".", 1)[1]
+        assert len(credential) == 36
+        operation = credential
         assert f"operation_id={operation}" in str(error) and "do not submit it again" in str(error)
         assert attempts == [operation]
         tasks = stored_tasks(runtime)
@@ -295,7 +252,7 @@ def test_an_abnormal_receipt_keeps_the_credential_and_never_resubmits(tmp_path, 
                     return credential, state
 
             credential, state = asyncio.run(exercise())
-        assert credential.startswith(f"v1.{runtime.storage.workspaces.instance_id}.")
+        assert len(credential) == 36
         assert state["operation_id"] == attempts[0] and state["imported"] == 1
         assert len(attempts) == 1 and len(stored_tasks(runtime)) == 1
     finally:
@@ -314,7 +271,7 @@ def test_source_rejections_leave_no_task_and_keep_their_codes(tmp_path):
                 tools = (await agent.call_tool("list_category_tools", {"category": "library"})).data["tools"]
                 schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "library_import")
                 assert schema["properties"]["source_paths"]["maxItems"] == 1000
-                with patch.object(HostServices, "binding") as binding:
+                with patch.object(HostServices, "readiness") as binding:
                     too_many = await agent.call_tool("library_import", {
                         "asset_type": "subframe_collection", "name": "Lights", "frame_type": "light",
                         "source_paths": [str(tmp_path / f"frame{index}.fit") for index in range(1001)],
@@ -396,7 +353,7 @@ def test_a_running_catalog_task_without_its_plan_needs_recovery(tmp_path):
             async with hosting(runtime) as agent:
                 for target, code in ((operation, "RECOVERY_REQUIRED"), (damaged, "OPERATION_NOT_FOUND")):
                     result = await agent.call_tool("library_import_status", {
-                        "task": f"v1.{runtime.storage.workspaces.instance_id}.{target}"}, raise_on_error=False)
+                        "task": target}, raise_on_error=False)
                     assert result.is_error and code in result.content[0].text
 
         asyncio.run(exercise())
@@ -452,13 +409,13 @@ def test_append_submits_once_and_reports_a_credential(tmp_path):
             async with hosting(storage.host_runtime) as agent:
                 started = (await agent.call_tool("library_add_subframes", {
                     "collection_name": "Lights", "source_paths": [str(second)]})).data
-                assert started["task"].startswith(f"v1.{storage.workspaces.instance_id}.")
+                assert started["task"] == started["operation_id"]
                 assert started["collection_name"] == "Lights"
                 finished = await finish(agent, started["task"])
                 assert finished["imported"] == 1
                 assert storage.operations.status(started["operation_id"], "import")["origin"] == "agent"
             members = await HostServices(storage.host_runtime, URL).library.list_subframes(
-                storage.workspaces.instance_id, {"name": "Lights"})
+                {"name": "Lights"})
             assert members["total"] == 2
 
     asyncio.run(exercise())
@@ -479,7 +436,7 @@ def test_cancelled_status_waiter_keeps_the_lease_until_the_read_finishes(tmp_pat
                                          phase="importing", request={"catalog": {"kind": "video"}},
                                          plan={"workspace_id": None, "catalog": {"kind": "video"}},
                                          receipt={}, created_ns=time_ns()))
-        credential = f"v1.{runtime.storage.workspaces.instance_id}.12345678-1234-4123-8123-123456789abc"
+        credential = "12345678-1234-4123-8123-123456789abc"
         services = HostServices(runtime, URL)
         with patch.object(import_service.AssetImportService, "catalog_status", pause_status):
 
@@ -545,7 +502,7 @@ def test_the_former_task_index_is_neither_created_nor_opened(tmp_path, legacy, m
 
 def test_a_closed_library_refuses_the_task_instead_of_guessing(tmp_path):
     runtime = runtime_for(tmp_path / "data")
-    credential = f"v1.{runtime.storage.workspaces.instance_id}.12345678-1234-4123-8123-123456789abc"
+    credential = "12345678-1234-4123-8123-123456789abc"
     try:
         runtime.lifecycle.close()
 
@@ -571,10 +528,10 @@ def test_public_submission_records_outcome_and_only_the_operation_id_in_business
     events = []
     original = services._invoke
 
-    async def lose_receipt(instance_id, work, *, response_model):
+    async def lose_receipt(work, *, response_model):
         if response_model is None:
             raise RuntimeError("private diagnostic")
-        await original(instance_id, work, response_model=response_model)
+        await original(work, response_model=response_model)
         raise WriteUnconfirmed("WRITE_UNCONFIRMED")
 
     async def exercise():
@@ -588,7 +545,7 @@ def test_public_submission_records_outcome_and_only_the_operation_id_in_business
             assert result.is_error and code in result.content[0].text
             credential = credential_of(result.content[0].text)
             task, = stored_tasks(runtime)
-            assert credential.endswith("." + task.id)
+            assert credential == task.id
             for name in ("library_import", "call_tool"):
                 event, = [item for item in events if item["attrs"].get("tool_name") == name
                           and item["phase"] == "finished"]
@@ -596,7 +553,7 @@ def test_public_submission_records_outcome_and_only_the_operation_id_in_business
                 assert event["ids"]["operation_id"] == task.id
             await agent.call_tool("call_tool", {"name": "library_import_status", "arguments": {"task": credential}})
             business = [item for item in events if item["attrs"].get("tool_name") != "call_tool"]
-            assert credential not in str(business) and "private diagnostic" not in str(events)
+            assert task.id in str(business) and "private diagnostic" not in str(events)
 
     try:
         asyncio.run(exercise())
@@ -612,11 +569,11 @@ def test_lost_receipt_and_failed_probe_preserve_the_original_credential(tmp_path
     original = HostServices._invoke
     calls = []
 
-    async def lose_receipt(self, instance_id, work, *, response_model):
-        calls.append(instance_id)
+    async def lose_receipt(self, work, *, response_model):
+        calls.append(work)
         if response_model is None:
             raise failure
-        await original(self, instance_id, work, response_model=response_model)
+        await original(self, work, response_model=response_model)
         raise WriteUnconfirmed("WRITE_UNCONFIRMED")
 
     async def exercise():
@@ -632,7 +589,7 @@ def test_lost_receipt_and_failed_probe_preserve_the_original_credential(tmp_path
 
     try:
         asyncio.run(exercise())
-        assert calls == [runtime.storage.workspaces.instance_id] * 2
+        assert len(calls) == 2
     finally:
         runtime.storage.close()
 
@@ -660,24 +617,17 @@ def test_same_library_short_number_collision_does_not_resubmit_or_claim_the_exis
 
 
 @pytest.mark.parametrize("tool", ["library_import", "library_add_subframes"])
-def test_storage_change_after_binding_prevents_writes_to_either_root(tmp_path, tool):
-    first, second = runtime_for(tmp_path / "a"), runtime_for(tmp_path / "b")
-    source = tmp_path / "clip.mp4"
-    source.write_bytes(b"video")
+def test_closed_library_rejects_submission(tmp_path, tool):
+    runtime = runtime_for(tmp_path / "data")
+    runtime.lifecycle.close()
     params = {"name": "Clip", "asset_type": "video"} if tool == "library_import" else {"collection_name": "Lights"}
 
     async def exercise():
-        async with hosting(second) as agent:
-            with patch.object(second.lifecycle, "binding", return_value=first.lifecycle.binding()):
-                with pytest.raises(ToolError, match="TARGET_INSTANCE_MISMATCH"):
-                    await agent.call_tool(tool, {**params, "source_paths": [str(source)]})
+        async with hosting(runtime) as agent:
+            with pytest.raises(ToolError, match="INSTANCE_UNAVAILABLE"):
+                await agent.call_tool(tool, {**params, "source_paths": [str(tmp_path / "clip.mp4")]})
 
-    try:
-        asyncio.run(exercise())
-        assert stored_tasks(first) == stored_tasks(second) == []
-    finally:
-        first.storage.close()
-        second.storage.close()
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("action,phase", [("close", "closing"), ("reset", "resetting")])
@@ -794,9 +744,24 @@ def test_disconnect_without_any_credential_never_resubmits_or_selects_a_similar_
                 assert new[0].receipt["copied"] == 1 and new[0].request["origin"] == "agent"
                 assert any(item["operation_id"] == new[0].id for item in storage.operations.recent_receipts())
             if append:
-                members = await services.library.list_subframes(storage.workspaces.instance_id, {"name": "Lights"})
+                members = await services.library.list_subframes({"name": "Lights"})
                 assert members["total"] == 1 + expected
             elif expected:
                 assert (await services_resolve(runtime, "Clip"))["resource"]["asset_type"] == "video"
 
     asyncio.run(exercise())
+
+
+def test_status_rejects_damaged_host_receipt(tmp_path):
+    runtime = runtime_for(tmp_path / "data")
+    task = "12345678-1234-4123-8123-123456789abc"
+    damaged = {"operation_id": task, "kind": "import", "phase": "completed", "status": "completed",
+               "receipt": {"total": -1, "processed": 1, "copied": 1, "skipped": 0, "failed": 0, "errors": []},
+               "cancel_requested": False, "error": None}
+    try:
+        with patch.object(runtime.storage.imports, "catalog_status", return_value=damaged) as lookup:
+            with pytest.raises(ToolError, match="INVALID_RESPONSE"):
+                asyncio.run(import_tools.import_status(HostServices(runtime, URL), task=task))
+            lookup.assert_called_once_with(task)
+    finally:
+        runtime.lifecycle.close()

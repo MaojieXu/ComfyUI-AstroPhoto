@@ -23,17 +23,17 @@ def page_arguments(supplied: dict, defaults: dict):
     return {name: defaults[name] if value is UNSET else value for name, value in supplied.items()}, continue_with
 
 
-async def load_page(ctx: Context, handle: str, tool: str, target: list, identity: dict):
+async def load_page(ctx: Context, handle: str, tool: str, identity: dict):
     """Recover a page request, refusing mismatched or expired handles."""
     record = await get_state(ctx, 'pagination:' + handle)
     if (not isinstance(record, dict) or record.get('expires', 0) <= time.time()
-            or record.get('tool') != tool or record.get('target') != target
+            or record.get('tool') != tool
             or record.get('identity') != identity):
         raise ToolError('CONTINUATION_EXPIRED: rerun the original search')
     return record['arguments'], record['cursor']
 
 
-async def save_page(ctx: Context, tool: str, target: list, identity: dict, arguments: dict, result: dict):
+async def save_page(ctx: Context, tool: str, identity: dict, arguments: dict, result: dict):
     """Replace an opaque backend cursor with an independent short handle."""
     cursor = result.pop('next_cursor')
     result['returned'] = len(result['items'])
@@ -43,7 +43,7 @@ async def save_page(ctx: Context, tool: str, target: list, identity: dict, argum
         handle = secrets.token_hex(16).upper()
         try:
             await set_state(ctx, 'pagination:' + handle, {
-                'expires': time.time() + _LIFETIME_SECONDS, 'tool': tool, 'target': target,
+                'expires': time.time() + _LIFETIME_SECONDS, 'tool': tool,
                 'identity': identity, 'arguments': arguments, 'cursor': cursor,
             })
         except ToolError as exc:

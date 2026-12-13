@@ -8,7 +8,6 @@ from fastmcp.exceptions import ToolError
 from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, ValidationError
 
 from ...core.errors import StorageError
-from .http import PublicHTTP
 
 
 class CompareImage(BaseModel):
@@ -39,24 +38,6 @@ class NodeSearchPage(BaseModel):
     count: StrictInt
     items: list[NodeSearchItem]
     next_cursor: StrictStr | None
-
-
-class CanvasClient(PublicHTTP):
-    """The public canvas routes, still used by the workflow tools until Step 08."""
-
-    async def request(self, method, path, *, body=None):
-        return await self.request_object(method, "canvas/" + path, body=body)
-
-    async def sessions(self):
-        return await self.request("GET", "sessions")
-
-    async def dispatch(self, session_id, payload, command_id=None):
-        return await self.request("POST", "commands", body={
-            "session_id": str(session_id), "command_id": str(command_id or uuid4()), "payload": payload,
-        })
-
-    async def select(self, session_id):
-        return await select(self, session_id)
 
 
 def validate_receipt(data, command_id, session_id=None):

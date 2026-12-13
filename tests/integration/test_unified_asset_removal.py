@@ -161,7 +161,7 @@ def test_subframe_filename_must_be_unique(tmp_path):
     asyncio.run(exercise())
 
 
-def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, monkeypatch):
+def test_subframe_removal_checks_readiness_and_member_id(tmp_path, monkeypatch):
     from astrophoto.host.services import HostServices
 
     source = tmp_path / "lights" / "frame.fit"
@@ -178,18 +178,16 @@ def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, 
             member, = (await request(client, "GET", path, 200))["items"]
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(storage.host_runtime, url)
-            snapshot = await services.binding()
             with monkeypatch.context() as patch:
-                patch.setattr(services, "_binding",
-                              lambda: {**snapshot, "storage_instance_id": "replacement-instance"})
+                patch.setattr(services, "readiness", lambda: (True, "closing"))
                 async with Client(create_server(url, services=services), mode="legacy") as agent:
                     denied = await agent.call_tool("library_deletion_impact", {"name": "Lights"}, raise_on_error=False)
-                    assert denied.is_error and "TARGET_INSTANCE_MISMATCH" in denied.content[0].text
+                    assert denied.is_error and "INSTANCE_UNAVAILABLE" in denied.content[0].text
             seen = []
             original = services.library.delete_named
-            async def observe(instance_id, body):
-                seen.append((body.get("expected_member_id"), instance_id))
-                return await original(instance_id, body)
+            async def observe(body):
+                seen.append(body.get("expected_member_id"))
+                return await original(body)
             monkeypatch.setattr(services.library, "delete_named", observe)
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 preview = (await agent.call_tool("library_deletion_impact", {
@@ -201,7 +199,7 @@ def test_subframe_removal_pins_lookups_and_write_to_original_instance(tmp_path, 
                     "confirmation": preview["confirmation"], "confirmed": True,
                 }, raise_on_error=False)
                 assert not result.is_error, result
-            assert seen == [(member["id"], storage.workspaces.instance_id)]
+            assert seen == [member["id"]]
             assert not Path(member["file_path"]).exists()
             assert source.read_bytes() == b"original"
 
@@ -277,14 +275,12 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
                     "name": "Target", "confirmation": "UNKNOWN", "confirmed": True,
                 }, raise_on_error=False)
                 assert invalid.is_error
-                snapshot = await services.binding()
                 with monkeypatch.context() as patch:
-                    patch.setattr(services, "_binding",
-                                  lambda: {**snapshot, "storage_instance_id": "replacement-instance"})
+                    patch.setattr(services, "readiness", lambda: (True, "closing"))
                     replaced = await agent.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,
                     }, raise_on_error=False)
-                    assert replaced.is_error and "CONFIRMATION_EXPIRED" in replaced.content[0].text
+                    assert replaced.is_error and "INSTANCE_UNAVAILABLE" in replaced.content[0].text
                 async with Client(mcp_server, mode="legacy") as other:
                     cross_session = await other.call_tool("library_remove", {
                         "name": "Target", "confirmation": preview["confirmation"], "confirmed": True,

@@ -208,7 +208,7 @@ def test_host_client_distinguishes_invalid_json_from_transport_defect():
 def test_library_list_forwards_combined_project_and_unknown_filters():
     from astrophoto.mcp.tools.library import register_library
     from astrophoto.mcp.tools.schemas.library import CaptureParameters
-    from tests.mcp.support import HOST_INSTANCE, HostServicesDouble, LibraryCalls
+    from tests.mcp.support import HostServicesDouble, LibraryCalls
 
     class Server:
         def __init__(self):
@@ -226,8 +226,8 @@ def test_library_list_forwards_combined_project_and_unknown_filters():
             camera='Camera', unknown=['gain', 'filter'], capture=CaptureParameters(exposure_seconds=120), ctx=object())
         assert result['items'] == []
     asyncio.run(exercise())
-    action, instance, filters = library.calls[0]
-    assert (action, instance) == ('list_assets', HOST_INSTANCE)
+    action, filters = library.calls[0]
+    assert action == 'list_assets'
     assert filters['asset_type'] == 'subframe_collection'
     assert filters['project_name'] == 'M31'
     assert filters['camera'] == 'Camera'

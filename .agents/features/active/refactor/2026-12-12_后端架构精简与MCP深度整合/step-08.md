@@ -1,5 +1,9 @@
 # Step 08 · 迁移现有 Workflow 操作与执行
 
+> 综合审查后按[审查整改开发计划](plan-03-review-remediation.md)执行。Step 08 承接项目节点实际路径、单宿主直连简化与 Workflow 测试，Step 09 复核并清理旧传输。与早期计划冲突时以最新用户决策为准。
+
+> [最新 D3](log.md) 已改选 C。单用户、单 Agent、单宿主。Step 01–07 的实例比对和跨实例拒绝用例仅作历史记录，后续交付取消 MCP 运行实例及存储实例身份验证。
+
 > 自 Step 07 起，Pi 只实现指定步骤的业务代码，完成后在聊天中交接。Codex 负责测试编写与适配、全量回归、修复复测、独立审查、文档和验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。 §5 中的额外验证、审查、回退和提交说明供 Codex 验收时使用。
 
 - 依赖：[Step 07](step-07.md)（画布所有者已提升到 runtime、`HostServices.canvas` 已可用）。工具：`workflow_list`、`workflow_get`、`workflow_new`、`workflow_open`、`workflow_save`、`workflow_rename`、`workflow_delete`、`workflow_import`、`workflow_run`、`workflow_status`、`workflow_cancel`、`artifact_get`（12 个）。
@@ -59,7 +63,7 @@ B 类迁移后不再经内部 HTTP，但**仍会访问 ComfyUI 自身的公开 R
 | 文件 | From → To |
 | --- | --- |
 | `src/astrophoto/host/services/__init__.py` | 挂 `self.workflow = WorkflowCalls(self)` |
-| `src/astrophoto/host/services/canvas.py` | 复用 Step 07 的会话、命令与回执。沿用同一运行时身份和目标校验 |
+| `src/astrophoto/host/services/canvas.py` | 复用 Step 07 的会话、命令与回执。沿用画布目标校验 |
 | `src/astrophoto/mcp/tools/workflow.py` | 12 个工具的 `api.*` 调用改为 `services.*`；`session_id` 省略时仍用 `services.canvas.sessions()` 发现目标 |
 | `src/astrophoto/mcp/api/workflow.py` | 移除 `WorkflowClient` 及 HTTP 调用。将 `validate_run_receipt`、状态、取消和产物关联校验保存在原模块，已有模型在找到等效契约前保留 |
 | `src/astrophoto/mcp/api/canvas.py` | 最后一个旧消费者迁移后移除 `CanvasClient`，保留 Step 07 的协议函数。省略 session_id 时仍执行 `online_targets` 与摘要校验 |
@@ -87,10 +91,10 @@ B 类迁移后不再经内部 HTTP，但**仍会访问 ComfyUI 自身的公开 R
 
 | 方法 | 签名 | 内部 | 事务/租约/线程 |
 | --- | --- | --- | --- |
-| `execution_status` | `(self, query)` | `StatusQuery.model_validate(query)` 得到模型。取得当前 storage 的实例 ID 或 None。调用 `workflow_execution.status(queue, model, instance_id)` | 原生异步，在 finally 关闭队列客户端 |
-| `execution_cancel` | `(self, task_id)` | 校验有效 ID，调用 `workflow_execution.cancel(queue, task_id, instance_id)`，保留取消状态 | 同上 |
+| `execution_status` | `(self, query)` | `StatusQuery.model_validate(query)` 得到模型。调用 `workflow_execution.status(queue, model)` | 原生异步，在 finally 关闭队列客户端 |
+| `execution_cancel` | `(self, task_id)` | 校验有效 ID，调用 `workflow_execution.cancel(queue, task_id)`，保留取消状态 | 同上 |
 | `artifact` | `(self, artifact_id)` | `workflow_execution.artifact(queue, artifact_id, storage)`，校验任务与索引、历史及可用性 | 同上，登记输出保留原线程边界 |
-| `queue_for` | `(runtime) -> HostQueue` | 解析装配时绑定的 `runtime.mcp.host_url` 为 URL，校验同一运行实例、本地回环、协议、端口和 origin。无可信来源时 `HOST_JOB_UNAVAILABLE` | 不采纳工具参数或 Host 头，不跟随重定向 |
+| `queue_for` | `(runtime) -> HostQueue` | 解析装配时绑定的 `runtime.mcp.host_url` 为 URL，校验本地回环、协议、端口和 origin。无可信来源时 `HOST_JOB_UNAVAILABLE` | 不采纳工具参数或 Host 头，不跟随重定向 |
 
 约束：
 

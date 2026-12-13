@@ -40,7 +40,7 @@ def test_equipment_list_projects_the_bound_page(host_services):
             assert json.loads(result.content[0].text)["items"][0]["name"] == "Camera"
 
     asyncio.run(exercise())
-    assert services.calls == [("page", HOST_INSTANCE, "equipment",
+    assert services.calls == [("page", "equipment",
                                {"q": "", "sort": "name_asc", "limit": 50, "after": None, "type": "camera"})]
 
 
@@ -60,9 +60,9 @@ def test_group_tools_project_members_and_names(host_services):
             assert page.data["items"][0]["name"] == "Group"
 
     asyncio.run(exercise())
-    kinds = [call[0] + ":" + call[2] for call in services.calls]
+    kinds = [call[0] + ":" + call[1] for call in services.calls]
     assert kinds == ["create:train", "resolve:train", "page:train"]
-    assert services.calls[0][3] == {"name": "Group", "notes": None, "camera_name": "Camera",
+    assert services.calls[0][2] == {"name": "Group", "notes": None, "camera_name": "Camera",
                                     "primary_optics_name": None, "accessory_name": None,
                                     "filter_names": ["Ha"], "other_names": []}
 
@@ -80,7 +80,7 @@ def test_equipment_create_sends_the_technical_fields(host_services):
             assert result.data["name"] == "Camera"
 
     asyncio.run(exercise())
-    assert services.calls == [("create", HOST_INSTANCE, "equipment", {
+    assert services.calls == [("create", "equipment", {
         "equipment_type": "camera", "name": "Camera", "product_name": "Canon", "notes": None,
         "pixel_size_um": 3.76})]
 
@@ -110,10 +110,10 @@ def test_equipment_deletion_rechecks_the_original_target_after_an_unconfirmed_wr
             assert expected in result.content[0].text
 
     asyncio.run(exercise())
-    assert services.calls == [("resolve", HOST_INSTANCE, "equipment", "Camera"),
-                              ("impact", HOST_INSTANCE, "equipment", ID),
-                              ("delete", HOST_INSTANCE, "equipment", ID, "b" * 64),
-                              ("impact", HOST_INSTANCE, "equipment", ID)]
+    assert services.calls == [("resolve", "equipment", "Camera"),
+                              ("impact", "equipment", ID),
+                              ("delete", "equipment", ID, "b" * 64),
+                              ("impact", "equipment", ID)]
 
 
 def test_equipment_delete_stops_on_a_rejected_write(host_services):
@@ -133,9 +133,9 @@ def test_equipment_delete_stops_on_a_rejected_write(host_services):
             assert result.is_error and result.content[0].text.startswith("EQUIPMENT_NOT_FOUND:")
 
     asyncio.run(exercise())
-    assert services.calls == [("resolve", HOST_INSTANCE, "equipment", "Camera"),
-                              ("impact", HOST_INSTANCE, "equipment", ID),
-                              ("delete", HOST_INSTANCE, "equipment", ID, "b" * 64)]
+    assert services.calls == [("resolve", "equipment", "Camera"),
+                              ("impact", "equipment", ID),
+                              ("delete", "equipment", ID, "b" * 64)]
 
 
 def test_equipment_deletion_requires_impact_and_explicit_confirmation(host_services):
@@ -218,7 +218,7 @@ def test_equipment_get_reads_through_the_injected_host_service(host_services):
     item = asyncio.run(exercise())
     assert item["name"] == "Camera" and item["pixel_size_um"] == 3.76
     assert item["equipment_groups"] == []
-    assert services.calls == [("resolve", HOST_INSTANCE, "equipment", "camera")]
+    assert services.calls == [("resolve", "equipment", "camera")]
 
 
 def test_equipment_get_does_not_retry_over_http_after_a_domain_failure(host_services):
@@ -233,16 +233,16 @@ def test_equipment_get_does_not_retry_over_http_after_a_domain_failure(host_serv
             assert result.is_error and result.content[0].text.startswith("EQUIPMENT_NOT_FOUND:")
 
     asyncio.run(exercise())
-    assert services.calls == [("resolve", HOST_INSTANCE, "equipment", "Camera")]
+    assert services.calls == [("resolve", "equipment", "Camera")]
 
 
-def test_equipment_get_reports_the_instance_evidence(host_services):
-    """A bound-instance conflict keeps its evidence in the tool error and the run log."""
+def test_equipment_get_reports_storage_evidence(host_services):
+    """A library closed during the request keeps its evidence in the tool error and the run log."""
     from astrophoto.core.errors import FailureEvidence, StorageError
 
     services = host_services(failure=StorageError(
-        "TARGET_INSTANCE_MISMATCH",
-        diagnostic=FailureEvidence("check_instance", "workspace_identity_mismatch")))
+        "STORAGE_NOT_OPEN",
+        diagnostic=FailureEvidence("require_storage", "storage_not_open")))
     events = []
 
     async def exercise():
@@ -252,11 +252,11 @@ def test_equipment_get_reports_the_instance_evidence(host_services):
             return result.content[0].text
 
     text = asyncio.run(exercise())
-    assert text.startswith("TARGET_INSTANCE_MISMATCH:")
-    assert "stage=check_instance" in text and "reason_code=workspace_identity_mismatch" in text
+    assert text.startswith("STORAGE_NOT_OPEN:")
+    assert "stage=require_storage" in text and "reason_code=storage_not_open" in text
     recorded = [event for event in events if event["attrs"].get("tool_name") == "equipment_get"]
-    assert recorded[-1]["error_code"] == "TARGET_INSTANCE_MISMATCH"
-    assert recorded[-1]["stage"] == "check_instance"
+    assert recorded[-1]["error_code"] == "STORAGE_NOT_OPEN"
+    assert recorded[-1]["stage"] == "require_storage"
 
 
 def test_a_committed_create_with_a_bad_receipt_is_reported_as_unconfirmed(host_services):
@@ -264,8 +264,8 @@ def test_a_committed_create_with_a_bad_receipt_is_reported_as_unconfirmed(host_s
 
     services = host_services(EQUIPMENT)
 
-    async def bad_create(instance_id, kind, body):
-        services.calls.append(("create", instance_id, kind, body))
+    async def bad_create(kind, body):
+        services.calls.append(("create", kind, body))
         raise ValidationError.from_exception_data("DeviceDetail", [])
 
     services.equipment = services
@@ -311,8 +311,8 @@ def test_a_committed_group_create_with_a_bad_receipt_is_reported_as_unconfirmed(
 
     services = host_services(TRAIN)
 
-    async def bad_create(instance_id, kind, body):
-        services.calls.append(("create", instance_id, kind, body))
+    async def bad_create(kind, body):
+        services.calls.append(("create", kind, body))
         raise ValidationError.from_exception_data("TrainDetail", [])
 
     services.create = bad_create

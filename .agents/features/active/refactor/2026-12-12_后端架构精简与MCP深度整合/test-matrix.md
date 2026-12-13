@@ -1,5 +1,9 @@
 # 第一阶段测试矩阵
 
+> 综合审查后按[审查整改开发计划](plan-03-review-remediation.md)执行。Step 08 承接项目节点实际路径、单宿主直连简化与 Workflow 测试，Step 09 复核并清理旧传输。与早期计划冲突时以最新用户决策为准。
+
+> [最新 D3](log.md) 已改选 C。单用户、单 Agent、单宿主。Step 01–07 的实例比对和跨实例拒绝用例仅作历史记录，后续交付取消 MCP 运行实例及存储实例身份验证。
+
 - 初稿 `ff95a297`，复核 `49e3b5ba`。下表的测试函数数按 `def test_` 和 `async def test_` 静态统计，历史收集量另见[逐文件基线](test-baseline.md)。数量用于核查，不能代替测试内容和收集证据。
 - 收集配置：`pyproject.toml` `[tool.pytest.ini_options]`，testpaths 6 条、`markers = ["host"]`、`addopts = "--import-mode=importlib --confcutdir=tests -p mcp"`、`pythonpath = ["src", "."]`。
 - 详细探查证据：[report-s09](evidence/plan/report-s09-test-matrix.md)。
@@ -152,7 +156,7 @@ pnpm -C src/frontend check:design
 | `tests/backend/test_import_planner.py`、`test_node_import.py`、`test_source_scan.py` | 11 + 5 + 11 | 路径规划与来源扫描 | 真实 | `uv run pytest tests/backend -k "import or source_scan" -q` |
 | `tests/packaging/test_library_architecture.py` | 5 | MCP 不再使用 SQLite | 静态 | `uv run pytest tests/packaging/test_library_architecture.py -q` |
 
-新增 `tests/integration/test_import_direct.py`。两实例同短号，校验原凭据可用且换库拒查。覆盖同库重启、输入损坏、调度失败、压缩后摘要、提交后投影失败和整个响应丢失。两种工具分别模拟后端回执异常但 MCP 可返回 `task`，以及整个 MCP 响应丢失。前者只用原凭据回查，后者重连后无凭据，禁止自动重发、猜测短号或跨库查询。人工对照原实例任务面板和实际导入结果，多条相似记录无法唯一匹配时保持未确认。分别断言操作与文件数量、无索引读写。隔离根随用例回收。
+新增 `tests/integration/test_import_direct.py`。按完整操作号在当前库回查，验证错误格式与任务不存在。覆盖同库重启、输入损坏、调度失败、压缩后摘要、提交后投影失败和整个响应丢失。两种工具分别模拟后端回执异常但 MCP 可返回 `task`，以及整个 MCP 响应丢失。前者只用原凭据回查，后者重连后无凭据，禁止自动重发、猜测短号或跨库查询。人工对照当前任务面板和实际导入结果，多条相似记录无法唯一匹配时保持未确认。分别断言操作与文件数量、无索引读写。隔离根随用例回收。
 
 ### Step 06 · 项目
 

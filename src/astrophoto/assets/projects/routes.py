@@ -7,11 +7,15 @@ from . import schemas, service
 
 
 def list_projects(runtime, call):
-    return service.read_projects(runtime, call.query)
+    result = service.read_projects(runtime, call.query)
+    result.pop("node_id", None)
+    return result
 
 
 def get_project(runtime, call):
-    return service.read_project(runtime, call.path.id, call.query)
+    result = service.read_project(runtime, call.path.id, call.query)
+    result.pop("node_id", None)
+    return result
 
 
 def create_project(runtime, call):
@@ -23,7 +27,9 @@ def update_project(runtime, call):
 
 
 def delete_project(runtime, call):
-    return service.remove(runtime, call.path.id, expected_impact=call.body.expected_impact)
+    result = service.remove(runtime, call.path.id, expected_impact=call.body.expected_impact)
+    result.pop("path", None)
+    return result
 
 
 def create_folders(runtime, call):
@@ -39,11 +45,15 @@ def create_node(runtime, call):
 
 
 def update_node(runtime, call):
-    return service.save_node(runtime, call.path.id, call.body, call.path.node_id)
+    result = service.save_node(runtime, call.path.id, call.body, call.path.node_id)
+    result.pop("path", None)
+    return result
 
 
 def delete_node(runtime, call):
-    return service.remove(runtime, call.path.id, call.path.node_id, call.body.expected_impact)
+    result = service.remove(runtime, call.path.id, call.path.node_id, call.body.expected_impact)
+    result.pop("path", None)
+    return result
 
 
 def routes():

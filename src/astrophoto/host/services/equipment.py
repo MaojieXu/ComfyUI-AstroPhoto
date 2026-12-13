@@ -26,29 +26,29 @@ class EquipmentCalls:
     def __init__(self, services):
         self.services = services
 
-    async def page(self, instance_id, kind, query):
+    async def page(self, kind, query):
         """Return one page of devices or groups."""
-        return await self.services._invoke(instance_id, lambda storage: _page(storage, kind, query),
+        return await self.services._invoke(lambda storage: _page(storage, kind, query),
                                            response_model=PAGE[kind])
 
-    async def resolve(self, instance_id, kind, name):
+    async def resolve(self, kind, name):
         """Return one device or group by its unique name."""
-        return await self.services._invoke(instance_id, lambda storage: _resolve(storage, kind, name),
+        return await self.services._invoke(lambda storage: _resolve(storage, kind, name),
                                            response_model=DETAIL[kind])
 
-    async def create(self, instance_id, kind, body):
+    async def create(self, kind, body):
         """Register one device or group."""
-        return await self.services._invoke(instance_id, lambda storage: _create(storage, kind, body),
+        return await self.services._invoke(lambda storage: _create(storage, kind, body),
                                            response_model=DETAIL[kind])
 
-    async def impact(self, instance_id, kind, record_id):
+    async def impact(self, kind, record_id):
         """Describe the current deletion impact of one device or group."""
-        return await self.services._invoke(instance_id, lambda storage: _impact(storage, kind, record_id),
+        return await self.services._invoke(lambda storage: _impact(storage, kind, record_id),
                                            response_model=DeviceImpact if kind == "equipment" else TrainImpact)
 
-    async def delete(self, instance_id, kind, record_id, token):
+    async def delete(self, kind, record_id, token):
         """Delete one device or group with the token its impact issued."""
-        return await self.services._invoke(instance_id, lambda storage: _delete(storage, kind, record_id, token),
+        return await self.services._invoke(lambda storage: _delete(storage, kind, record_id, token),
                                            response_model=None)
 
 

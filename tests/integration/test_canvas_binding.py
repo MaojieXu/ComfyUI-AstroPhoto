@@ -26,15 +26,14 @@ def bound():
     return runtime, services
 
 
-def test_listener_refuses_another_hosts_canvas(bound):
+def test_listener_uses_injected_canvas_without_an_instance_id(bound):
     runtime, services = bound
-    with pytest.raises(ValueError, match="TARGET_INSTANCE_MISMATCH"):
-        create_server(URL, services=services, host_instance_id=str(uuid4()))
+    create_server(URL, services=services)
+    assert asyncio.run(services.canvas.sessions()) == {"sessions": []}
     assert not runtime.canvas.commands
 
 
 @pytest.mark.parametrize("field,value,code", [
-    ("runtime_instance_id", "different", "TARGET_INSTANCE_MISMATCH"),
     ("trusted_local", False, "HOST_NOT_BOUND"),
     ("routes_registered", False, "HOST_NOT_BOUND"),
     ("node_registered", lambda: False, "HOST_NOT_BOUND"),

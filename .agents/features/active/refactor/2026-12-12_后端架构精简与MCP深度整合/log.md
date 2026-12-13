@@ -6,7 +6,7 @@
 - 目标与范围：
   - 方向一：在「源码收归 src」与「`equipment_get` 后端直连试点」的基础上，把 MCP 的业务职责收归后端，使 MCP 最终只保留一层协议驱动层。
   - 方向二：精简 `src/astrophoto/` 内部结构，降低职责过小的文件、重复封装与跨文件跳转带来的认知成本。
-- 当前进度：Step 00–06 已提交。Step 06 自动化通过，真实宿主完整项目操作链待验。Step 07 起按新分工交接。
+- Step 00–07 已提交。Step 08 已按[整改计划](plan-03-review-remediation.md)落实 P1-01、03、04，自动化和真实 Workflow 主链验证通过，待提交。详见[实施报告](evidence/implementation/step-08.md)。Step 06、07 的真实交互验收仍有待确认项。
 - 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00、01 已提交（`26a3524`、`f932989`），Step 02 已提交（`1ca1636e`），交接记录已提交（`04db4489`），前三步已完成修复和实机验收，进度见 [issues.md](issues.md)。
 - 方案 A 已确认，保持一次提交，必要时人工核对。见[恢复规则](plan-02-development-index.md#8-已确认范围与恢复规则)。本阶段没有待确认的产品选项。
 - 自 Step 07 起，Pi 只实现指定步骤的业务代码，完成后在聊天中交接。Codex 负责测试编写与适配、全量回归、修复复测、独立审查、文档和验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。
@@ -37,9 +37,11 @@
 ### 当前决策与三项分工（2026-12-12）
 
 - D1 按业务组织模块，共用基础设施独立。以设备、素材导入等真实调用链判断边界，文件数仅为估算。
-- D2 HTTP 与 MCP 直接调用公开业务服务。MCP 不按 HTTP 方法和路径二次调度，不访问业务库。共享入口维护就绪、租约、实例、线程及异常语义。保留宿主和浏览器所需的公开通信。
-- D3 任务凭据携带来源实例，后端校验并回查，取消 MCP 独立的 `tasks.sqlite3`。错误实例拒绝查询。导入与追加均只提交一次。收到完整凭据后可安全回查，首次响应完全丢失且无凭据时由用户核对原实例，不自动重发。原 Q5 的降级方案未采纳。
+- D2 HTTP 与 MCP 共用公开业务服务。MCP 调用当前宿主注入的服务，检查可用性，按需持有存储租约，保留错误、线程和取消语义。
+- **D3（用户改选 C，覆盖原 D3）** 单用户、单 Agent、单宿主，同一时间由一个 Agent 通过 MCP 操作项目。取消 MCP 对运行实例和存储实例的身份验证，包括任务来源、续页和确认句柄中的实例比对。无需多 Agent 仲裁、实例发现或跨实例路由。历史 Step 01–07 中的实例验证仅反映当时实现。
+- 导入及追加沿用方案 A 的一次提交规则。按完整操作号在当前库只读回查，首次响应丢失且无操作号时人工核对。画布目标、修订、任务与产物归属、删除确认及本机准入继续按业务契约验证。
 - D14 三项独立维护需求和验收。本记录协调公共服务、实例、任务、错误契约与依赖。每项后续单独编排迁移、测试与验收。
+- 项目节点以已选 ID 为准。祖先改名后操作原节点，写回执使用事务中的实际路径。删除以影响预检时取得的节点 ID 为准。
   - Workflow 管理架构重构（`../2026-12-12_Workflow管理架构重构/log.md`） 负责 D4–D9，含目标画布、JSON 编辑、显式保存、执行与反馈流程。
   - Core 声明式节点与 Preview 重构（`../2026-12-12_Core声明式节点与Preview重构/log.md`） 负责 D10–D13，统一承接节点声明、注册、Siril 迁移和预览计算。节点文件移动由该项统一评估。
 - 联合场景：Agent 修改前台目标的参数，Workflow 提交变更，Core 按需给出对应结果，MCP 返回本轮图片。三方按各自边界验证，未实测。
@@ -79,7 +81,7 @@
 
 ### 已确认的实施边界
 
-原 Q12 的风险由 Step 00 处理。绑定身份、未确认写入、契约和镜像准入以索引 P-1 至 P-10 为准。D3 保证带来源凭据可以回查。首次响应完全丢失时按方案 A 人工核对，不新增预取凭据的工具。
+原 Q12 由 Step 00 处理。后续设计、回归和审查以最新 D3 为准，旧文档中与之冲突的实例验证要求作废。
 
 ## 验收场景
 
@@ -118,13 +120,19 @@
 - 预期结果：`src/`、`tests/`、`docs/` 无本 Feature 产生的改动；只有 `.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/**` 新增。
 - 当前验证：**已执行**。工作树中的 `src/`、`tests/`、`docs/`、`scripts/`、`.github/` 改动均来自并行 Feature（Siril 测试迁入 `src/astrophoto_software/siril/tests/`、`scripts/check_node.py` 删除、`docs/*` 调整）；本 Feature 只新增自身目录下 16 个文件（`log.md`、4 份汇总、`evidence/` 11 个）。
 
-### S6：公开业务入口与任务来源（关联 R1、R2）
+### S6：公开业务入口与单宿主任务回查（关联 R1、R2）
 
 - 用 HTTP 和 MCP 查询同名设备，对比结果与失败语义。核对关闭存储和工作线程取消时租约仍有效，MCP 不回调自身 HTTP。
-- 在 A 实例提交导入，分别用 A、B 查询同一凭据。A 可回查，B 明确拒绝。分别模拟可返回凭据的未确认错误和无凭据的完全断线。前者只读回查，后者人工核对原实例任务及结果，两者均不得自动重提或生成 MCP 独立任务库。
+- 验证设备、素材、项目和画布均使用当前服务，无实例身份参数。导入与追加分别覆盖返回操作号、断线无操作号、任务不存在。允许按完整操作号回查，禁止猜测短号和自动重提。
 - 未执行。需服务测试、集成测试和真实宿主核验。
 
 ## 影响文件
+
+- 2026-12-12｜Step 08｜新增 `evidence/implementation/step-08.md`，更新 `issues.md`、`log.md`。业务代码、测试、契约和规则文件完整路径见[本步文件清单](evidence/implementation/step-08.md#影响文件)。
+
+- 2026-12-12｜新增｜`.agents/features/active/refactor/2026-12-12_后端架构精简与MCP深度整合/plan-03-review-remediation.md`，列明 P1-01、03、04 的实施、测试和交付。同步本目录 `log.md`、`plan-02-development-index.md`、`guide_prompt-implementation.md`、`step-08.md`、`step-09.md`、`test-matrix.md` 的入口和顺序。
+
+- 2026-12-12｜更新本目录的 `log.md`、`guide_prompt-implementation.md`、`plan-01-delivery-steps.md`、`plan-02-development-index.md`、`test-matrix.md`、`step-08.md`、`step-09.md` 和 `evidence/implementation/step-08-review.md`，统一单宿主决策。
 
 - 2026-12-12｜Step 05 新增、修改和删除清单见[实施报告](evidence/implementation/step-05.md)。复审补充涉及 `src/astrophoto/assets/imports/routes.py`、`src/astrophoto/mcp/runtime/runlog.py`、导入业务服务、任务状态投影与测试。
 
@@ -197,6 +205,12 @@
 - 2026-12-12｜修改｜`AGENTS.md`、`.agents/skills/mcp-develop/SKILL.md`、`.agents/skills/feature-lifespan/SKILL.md`、`docs/modules/mcp.md`｜写入本 Feature 的 R8 适用范围、Feature 级逐 Step 闭环例外与新门禁位置。
 
 ## 关键变化
+
+- 2026-12-12 Step 08 完成 59 个工具的直连迁移及本轮 P1 整改，1814 通过、59 跳过，前端 424 通过，真实 MCP 任务完成与取消均已回查。Step 09 待实施。
+
+- 2026-12-12 综合审查后，用户确认按 ID 操作并返回实际路径、简化 MCP 实例校验、补齐 Workflow 测试。Step 08 承接业务整改，Step 09 承接旧传输清理。
+
+- 2026-12-12 用户改选 C。跨实例启动冲突移出验收范围，原 Step 08 审查 02–04 仍需处理。
 
 - 2026-12-12｜Step 05 导入、追加与回查使用宿主注入的公开业务服务。累计 26/59。任务凭据绑定持久实例和完整操作 UUID，取消独立任务索引。见[复审记录](evidence/implementation/step-05-review.md)。
 
