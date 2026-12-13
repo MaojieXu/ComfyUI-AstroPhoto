@@ -24,13 +24,19 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 `tools/` 声明工具，`operations/` 组织业务调用，`api/` 处理协议投影和回执，`protocol/` 负责分页、会话、确认和错误码。`server.py` 装配工具，`tests/packaging/test_mcp_service_boundary.py` 检查依赖和迁移清单。
 
-## 同实例只读服务例外
+## 第一阶段结果
 
 宿主在 `host/extension.py` 装配 MCP，注入 `HostServices`。单用户、单 Agent、单宿主下，工具直接使用当前服务。设备和组合的读写由 `HostServices.equipment` 调用领域服务，工作线程在存储租约内完成操作，关库或重置等待租约释放。
 
-**迁移中的适用范围（仅限 `2026-12-12_后端架构精简与MCP深度整合`，见 R8）**：该 Feature 按 Step 把业务工具从“经公开 HTTP 二次调度”改为“调用宿主注入的公开业务服务”。59 个业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。设备域 10 个：`equipment_get`、`equipment_list`、`equipment_create`、`equipment_deletion_impact`、`equipment_delete`，以及 5 个组合工具（列表、详情、创建、删除影响、删除）。素材域 16 个：`library_list`、`library_get`、`library_update`、`library_deletion_impact`、`library_remove`、`library_remove_subframe`、`library_list_subframes`、`library_inspect_folder`、`library_find_calibration`、`library_find_import_calibration`、`library_bind_calibration`、`library_unbind_calibration`、`library_batch_calibration`、`library_import`、`library_add_subframes`、`library_import_status`。素材域经 `HostServices.library` 调用 `catalog.service.list_resources`（列表与校准候选）、`library.resolution.resolve`、`library.named`（更新、子帧、删除影响、删除）、`catalog.service.inspect_folder`、`catalog.service.import_calibration_candidates`、`catalog.service.named_binding` 与 `catalog.service.batch_bindings`；列表类固定走 `catalog` 的资源投影而不是文件记录列表，两个校准候选查询分别对应已绑定候选与导入前置候选。导入、追加与任务回查经 `HostServices.imports` 调用 `storage.imports` 的 `import_catalog`、`append_named_subframes` 与 `catalog_status`；返回的 `task` 是完整操作 UUID，查询当前库的任务记录。项目域 10 个工具（列表、读取、创建、更新、删除、批量建目录、添加引用、节点改名或移动、节点删除、删除影响）经 `HostServices.projects` 调用 `assets.projects.service` 的 `read_projects`、`read_project`、`save_project`、`add_folders`、`add_references`、`save_node` 与 `remove`，沿用后端事务、乐观并发、影响令牌与逻辑树规则；项目节点按目标 ID 操作，返回事务中取得的实际路径，删除缺少确认句柄时返回 `CONFIRMATION_REQUIRED`。管理类 HTTP 客户端已退出。
+59 个业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。MCP 不再向扩展发起内部 HTTP 请求，也不进行运行实例或存储实例身份校验。浏览器使用公开 HTTP 路由，ComfyUI 原生诊断、队列和产物访问保留各自的网络通道。完整清单见[接口参考](../api/README.md#数量口径)。
 
-画布、节点观测与 9 个工作流页面工具共用 `HostServices.canvas`、页面 WebSocket 和命令票据。服务检查可信部署与注册状态。`workflow_status`、`workflow_cancel`、`artifact_get` 经 `HostServices.workflow` 访问 ComfyUI 原生队列及产物。原生任务和图片可独立于开库状态查询，登记输出需打开素材库。缺少注入返回 `HOST_NOT_BOUND`。
+设备域 10 个：`equipment_get`、`equipment_list`、`equipment_create`、`equipment_deletion_impact`、`equipment_delete`，以及 5 个组合工具（列表、详情、创建、删除影响、删除）。
+
+素材域 16 个：`library_list`、`library_get`、`library_update`、`library_deletion_impact`、`library_remove`、`library_remove_subframe`、`library_list_subframes`、`library_inspect_folder`、`library_find_calibration`、`library_find_import_calibration`、`library_bind_calibration`、`library_unbind_calibration`、`library_batch_calibration`、`library_import`、`library_add_subframes`、`library_import_status`。素材域经 `HostServices.library` 调用 `catalog.service.list_resources`（列表与校准候选）、`library.resolution.resolve`、`library.named`（更新、子帧、删除影响、删除）、`catalog.service.inspect_folder`、`catalog.service.import_calibration_candidates`、`catalog.service.named_binding` 与 `catalog.service.batch_bindings`；列表类固定走 `catalog` 的资源投影而不是文件记录列表，两个校准候选查询分别对应已绑定候选与导入前置候选。导入、追加与任务回查经 `HostServices.imports` 调用 `storage.imports` 的 `import_catalog`、`append_named_subframes` 与 `catalog_status`；返回的 `task` 是完整操作 UUID，查询当前库的任务记录。
+
+项目域 10 个工具（列表、读取、创建、更新、删除、批量建目录、添加引用、节点改名或移动、节点删除、删除影响）经 `HostServices.projects` 调用 `assets.projects.service` 的 `read_projects`、`read_project`、`save_project`、`add_folders`、`add_references`、`save_node` 与 `remove`，沿用后端事务、乐观并发、影响令牌与逻辑树规则；项目节点按目标 ID 操作，返回事务中取得的实际路径，删除缺少确认句柄时返回 `CONFIRMATION_REQUIRED`。
+
+画布分类 9 个、节点观测 2 个与 9 个工作流页面工具共用 `HostServices.canvas`、页面 WebSocket 和命令票据。服务检查可信部署与注册状态。`workflow_status`、`workflow_cancel`、`artifact_get` 经 `HostServices.workflow` 访问 ComfyUI 原生队列及产物。原生任务和图片可独立于开库状态查询，登记输出需打开素材库。缺少注入返回 `HOST_NOT_BOUND`。
 
 ## 连接与会话
 

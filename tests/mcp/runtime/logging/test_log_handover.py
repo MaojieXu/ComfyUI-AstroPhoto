@@ -4,7 +4,6 @@ import asyncio
 import json
 from uuid import uuid4
 
-import httpx
 from fastmcp import Client
 
 from astrophoto.mcp.server import create_server
@@ -58,17 +57,14 @@ def test_direct_workflow_events_reach_the_host_sink():
 
 
 def test_canvas_receipt_failure_reaches_host_with_direct_lookup_evidence():
-    from tests.mcp.support import HOST_INSTANCE, HOST_URL, canvas_services
+    from tests.mcp.support import HOST_URL, canvas_services
 
     events = []
     command = str(uuid4())
 
-    def reject_http(request):
-        raise AssertionError(f"Unexpected HTTP {request.method} for a direct receipt lookup")
-
     async def exercise():
-        server = create_server(HOST_URL, host_instance_id=HOST_INSTANCE, services=canvas_services(str(uuid4()), []),
-                               transport=httpx.MockTransport(reject_http), event_sink=events.append)
+        server = create_server(HOST_URL, services=canvas_services(str(uuid4()), []),
+                               event_sink=events.append)
         async with Client(server) as client:
             result = await client.call_tool("call_tool", {
                 "name": "canvas_command_status", "arguments": {"command_id": command}}, raise_on_error=False)
@@ -111,40 +107,3 @@ def test_unknown_tool_is_a_rejected_tool_event():
     assert begin["ids"]["mcp_call_id"] == rejected["ids"]["mcp_call_id"]
     assert rejected["outcome"] == "rejected"
     assert rejected["error_code"] == "MCP_TOOL_NOT_REGISTERED"
-
-
-def test_http_transport_retains_trace_and_sanitizes_failure():
-    from fastmcp import FastMCP
-    from astrophoto.mcp.api.http import PublicHTTP
-    from astrophoto.mcp.runtime.runlog import RunLog, ToolRunLog
-
-    events, traces = [], []
-
-    def respond(request):
-        traces.append(request.headers["traceparent"].split("-")[1])
-        if len(traces) == 2:
-            raise httpx.ConnectError("private networking details", request=request)
-        return httpx.Response(200, json={"ok": True})
-
-    server = FastMCP("transport")
-    server.add_middleware(ToolRunLog(RunLog(events.append)))
-    api = PublicHTTP("http://127.0.0.1:8188", httpx.MockTransport(respond))
-
-    @server.tool
-    async def probe():
-        return await api.request_object("GET", "status")
-
-    async def exercise():
-        async with Client(server) as client:
-            await client.call_tool("probe")
-            failed = await client.call_tool("probe", raise_on_error=False)
-            assert failed.is_error and "private networking details" not in str(failed.content)
-
-    asyncio.run(exercise())
-    success, = [row for row in events if row["outcome"] == "succeeded"]
-    transport, = [row for row in events if row["event_name"] == "mcp.http"]
-    assert success["ids"]["trace_id"] == traces[0]
-    assert transport["ids"]["trace_id"] == traces[1]
-    assert transport["error_code"] == "MCP_HOST_TRANSPORT_FAILED"
-    assert transport["reason_code"] == "host_transport_failed"
-    assert "private networking details" not in str(events)

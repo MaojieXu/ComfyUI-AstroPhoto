@@ -24,7 +24,7 @@ def runtime_for(tmp_path):
         runlog=writer, startup_log=log, lifecycle=SimpleNamespace(storage=None), storage=None,
         config=SimpleNamespace(extension_id="ComfyUI_AstroPhoto", version="0.0", data_home=tmp_path),
         processing_bundle=None, trusted_local=True, node_registered=lambda: True, routes_registered=True,
-        runtime_instance_id=str(uuid4()), mcp_route_prefix="/astrophoto-instance/" + uuid4().hex,
+        runtime_instance_id=str(uuid4()),
         storage_error=None,
     )
 

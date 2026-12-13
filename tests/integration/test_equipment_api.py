@@ -392,7 +392,6 @@ def test_equipment_route_conflict_has_no_partial_registration(tmp_path):
 
 def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp_path):
     """The in-process read returns exactly the projection the HTTP resolve route produces."""
-    import httpx
     from fastmcp import Client
     from fastmcp.exceptions import ToolError
 
@@ -417,11 +416,8 @@ def test_equipment_get_matches_the_http_resolve_projection_on_the_bound_host(tmp
             over_http = await (await browser.post(EQUIPMENT + "/resolve", headers=BROWSER,
                                                   json={"name": "Camera"})).json()
 
-            def unexpected(request):
-                pytest.fail(f"equipment_get must not reach the host HTTP API: {request.method} {request.url}")
-
             events = []
-            server = create_server(url, transport=httpx.MockTransport(unexpected),
+            server = create_server(url,
                                    services=HostServices(runtime, url), event_sink=events.append)
             async with Client(server, mode="legacy") as agent:
                 local = (await agent.call_tool("equipment_get", {"name": "  Camera  "})).data

@@ -405,13 +405,10 @@ def test_unscheduled_import_is_reconciled_on_next_storage_start(tmp_path, monkey
 
 def test_mcp_local_equipment_and_catalog_without_tokens(tmp_path, monkeypatch):
     from fastmcp import Client
-    from astrophoto.host.services import HostServices
-    from astrophoto.mcp.server import create_server
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
-            url = f"http://127.0.0.1:{client.server.port}"
-            async with Client(create_server(url, services=HostServices(storage.host_runtime, url))) as agent:
+        async with library_host(tmp_path) as (client, runtime):
+            async with Client(bound_server(client, runtime)) as agent:
                 created = (await agent.call_tool("equipment_create", {"equipment_type": "camera", "name": "Camera", "product_name": "P"})).data
                 assert created["name"] == "Camera"
                 assert (await agent.call_tool("equipment_get", {"name": "Camera"})).data["name"] == "Camera"
@@ -424,7 +421,7 @@ def test_mcp_local_equipment_and_catalog_without_tokens(tmp_path, monkeypatch):
     asyncio.run(exercise())
 
 
-def test_bound_mcp_request_cannot_write_to_replacement_instance(tmp_path):
+def test_public_http_request_cannot_write_to_replacement_instance(tmp_path):
     async def exercise():
         async with library_client(tmp_path) as (client, storage):
             for path, payload in (
@@ -448,7 +445,8 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
     source = tmp_path / 'source.fit'
     source.write_bytes(b'original')
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, runtime):
+            storage = runtime.storage
             expected_workspace = storage.initial_workspace_id
             if external_workspace:
                 expected_workspace = storage.workspaces.register(str(tmp_path / "external-workspace"), "External")["id"]
@@ -464,7 +462,7 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
             managed = storage.assets.resolve_asset(row['id'])
             assert managed.is_relative_to(storage.workspaces.require(expected_workspace))
             assert managed.read_bytes() == b'original'
-            async with Client(bound_server(client, storage.host_runtime)) as agent:
+            async with Client(bound_server(client, runtime)) as agent:
                 result = (await agent.call_tool('library_remove', {'name': 'Managed'})).data
                 assert result['removed'] and len(result['deleted_files']) == 1
             assert not managed.exists() and source.read_bytes() == b'original'
@@ -478,7 +476,7 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
             manifest.write_text('{}', encoding='utf-8')
             storage.library.record_output(output_id, workspace, key, None, {'size_bytes': 6})
             storage.library.collect_output(output_id)
-            async with Client(bound_server(client, storage.host_runtime)) as agent:
+            async with Client(bound_server(client, runtime)) as agent:
                 result = (await agent.call_tool('library_remove', {'name': 'result.fit'})).data
                 assert result['removed'] and len(result['deleted_files']) == 1
             assert not output.exists() and manifest.is_file()
@@ -488,7 +486,7 @@ def test_mcp_library_remove_deletes_managed_copy_and_preserves_source(tmp_path, 
             await import_items(client, sources=[str(external)], catalog={
                 'kind': 'image_result', 'name': 'External', 'asset_type': 'image_result',
             })
-            async with Client(bound_server(client, storage.host_runtime)) as agent:
+            async with Client(bound_server(client, runtime)) as agent:
                 removed = (await agent.call_tool('library_remove', {'name': 'External'})).data
                 assert removed['removed'] and len(removed['deleted_files']) == 1
             assert external.read_bytes() == b'external'
@@ -575,7 +573,7 @@ def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, runtime):
             camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "calibration_master", "master_type": "dark", "camera_id": camera_id, "name": "Legacy dark",
@@ -598,7 +596,7 @@ def test_calibration_master_project_reference_is_atomic(tmp_path, monkeypatch):
             detail = await request(client, "GET", path + "?path=/Legacy%20dark", 200)
             assert detail["node"]["asset_type"] == "master_frame"
             assert detail["resource"]["id"] == master_id and detail["resource"]["master_type"] == "dark"
-            async with Client(bound_server(client, storage.host_runtime), mode="legacy") as agent:
+            async with Client(bound_server(client, runtime), mode="legacy") as agent:
                 result = (await agent.call_tool("project_get", {"project_name": "M31", "path": "/Legacy dark"})).data
                 assert result["asset"]["name"] == "Legacy dark"
                 assert result["asset"]["master_type"] == "dark"
@@ -993,6 +991,12 @@ def test_import_does_not_replace_missing_preview_data(tmp_path, missing):
 
 @asynccontextmanager
 async def library_client(tmp_path, *, session_log=False):
+    async with library_host(tmp_path, session_log=session_log) as (client, runtime):
+        yield client, runtime.storage
+
+
+@asynccontextmanager
+async def library_host(tmp_path, *, session_log=False):
     runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "data"))
     if session_log:
         runtime.startup_log = StartupLog(tmp_path / "pending", runtime.runtime_instance_id)
@@ -1006,10 +1010,7 @@ async def library_client(tmp_path, *, session_log=False):
     app.add_routes(routes)
     try:
         async with TestClient(TestServer(app)) as client:
-            storage = runtime.storage
-            # The few tests that bind a service need the host runtime that owns it.
-            storage.host_runtime = runtime
-            yield client, storage
+            yield client, runtime
     finally:
         runtime.storage.close()
         if session_log:

@@ -4,7 +4,6 @@ import asyncio
 from uuid import uuid4
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -79,9 +78,8 @@ def test_queue_recovery_cancel_and_artifacts_without_page(tmp_path):
     runtime = _host(tmp_path / "data")
     canvas_routes(runtime)
     pending, completed, invalid, registered, output = [str(uuid4()) for _ in range(5)]
-    cancelled = []
     requests = []
-    denied = []
+    cancelled = []
 
     async def native(request):
         requests.append((request.method, request.path))
@@ -110,10 +108,6 @@ def test_queue_recovery_cancel_and_artifacts_without_page(tmp_path):
             raise web.HTTPNotFound()
         return web.json_response({"id": task_id, "status": "completed", "outputs": outputs})
 
-    def reject(request):
-        denied.append(request.url)
-        raise AssertionError(request.url)
-
     async def run():
         app = web.Application()
         app.router.add_get("/api/jobs/{id}", native)
@@ -121,7 +115,7 @@ def test_queue_recovery_cancel_and_artifacts_without_page(tmp_path):
         app.router.add_head("/view", native)
         async with TestServer(app) as host:
             url = str(host.make_url("/").origin())
-            server = create_server(url, services=HostServices(runtime, url), transport=httpx.MockTransport(reject))
+            server = create_server(url, services=HostServices(runtime, url))
             async with Client(server) as client:
                 async def call(name, **args):
                     result = await client.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False)
@@ -144,7 +138,7 @@ def test_queue_recovery_cancel_and_artifacts_without_page(tmp_path):
                 await asyncio.to_thread(initialize_storage_runtime, runtime)
                 assert (await call("workflow_status", task_id=pending))["state"] == "cancelled"
                 assert (await call("artifact_get", artifact_id=registered + ":0"))["availability"] == "missing"
-        assert cancelled == [pending] and not denied
+        assert cancelled == [pending]
         assert requests.count(("HEAD", "/view")) == 1
 
     try:

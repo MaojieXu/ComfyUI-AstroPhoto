@@ -33,7 +33,6 @@ class Runtime:
     node_registered: Callable[[], bool]
     lifecycle: StorageLifecycle
     runtime_instance_id: str = field(default_factory=lambda: str(uuid4()))
-    mcp_route_prefix: str = field(default_factory=lambda: f"/astrophoto-instance/{uuid4()}")
     mcp: object | None = None
     routes_registered: bool = False
     trusted_local: bool = False

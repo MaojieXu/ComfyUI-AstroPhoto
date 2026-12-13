@@ -41,7 +41,7 @@
 | `FRONTEND_COMPONENT_FAILED`、`FRONTEND_NETWORK_FAILED`、`FRONTEND_RESPONSE_DECODE_FAILED`、`FRONTEND_CLIPBOARD_FAILED` | `internal` · 500 · ERROR | 浏览器组件异常、断连、成功响应的 JSON/Schema 无法使用，或剪贴板不可用或写入被拒。浏览器以诊断事件报告这些失败。 |
 | `OPERATION_UNCONFIRMED` | `uncertain` · 409 · ERROR | 副作用已开始，尚无可验证的最终回执。 |
 
-`MCP_TOOL_NOT_REGISTERED`、`MCP_TOOL_EXECUTION_FAILED`、`MCP_HOST_TRANSPORT_FAILED` 是 MCP 工具协议码，只出现在工具错误和 MCP 诊断事件里，不进入前端词条表。前端上报成功返回 202，记录内的 `FRONTEND_*` 分类不改变状态码。
+`MCP_TOOL_NOT_REGISTERED`、`MCP_TOOL_EXECUTION_FAILED` 是 MCP 工具协议码，只出现在工具错误和 MCP 诊断事件里，不进入前端词条表。前端上报成功返回 202，记录内的 `FRONTEND_*` 分类不改变状态码。
 
 ## 结构化日志
 
@@ -90,7 +90,7 @@ Siril 软件管理使用 `siril.software` 记录搜索及配置操作的终态�
 | --- | --- |
 | 后端与节点 | 使用 `astrophoto.system.runlog.record` 或已有上下文中的 `RunLog.record`。事件类型、来源和允许的属性在 `src/astrophoto/system/log_events.py` 中登记。 |
 | 前端 | 通过 `src/frontend/src/api/failureReporting.ts` 上报独立的浏览器失败。宿主节点错误缺少结构化证据时，详情入口仍可用 `notificationReporting.ts` 记录浏览器的观察。页面每次初始化上报一次。 |
-| 内置 MCP | 通过 `astrophoto.mcp.runtime.runlog.RunLog` 和现有工具、HTTP 中间件发出事件，由宿主注入的 sink 写入同一文件。 |
+| 内置 MCP | 通过 `astrophoto.mcp.runtime.runlog.RunLog` 和工具中间件发出事件，由宿主注入的 sink 写入同一文件。 |
 
 例如后端在已装配的运行时记录启动结果，可调用 `runlog.record("backend.started", "finished", outcome="succeeded", source="host.lifecycle")`。新增事件先核对事件注册和属性白名单，再在掌握操作事实的位置记录结果。
 

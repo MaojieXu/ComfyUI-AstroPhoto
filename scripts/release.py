@@ -111,6 +111,9 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md"}
         library_modules = ("assets/imports", "assets/direct_imports", "assets/library", "assets/catalog",
                            "assets/projects", "equipment/devices", "equipment/trains")
+        required.update(f"src/astrophoto/host/services/{module}.py" for module in
+                        ("__init__", "canvas", "equipment", "imports", "library", "projects", "workflow"))
+        required.add("src/astrophoto/host/mcp_runtime.py")
         required.update(f"src/astrophoto/{module}/routes.py" for module in library_modules)
         required.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
         if not required.issubset(names):

@@ -1,6 +1,6 @@
 ---
 name: mcp-develop
-description: 开发和审查 AstroPhoto 内置 MCP 工具；通过宿主和扩展公开 HTTP 接口接入能力，维护协议、发现、日志、错误和文档契约。
+description: 开发和审查 AstroPhoto 内置 MCP 工具；通过宿主注入的公开业务服务接入能力，维护协议、发现、日志、错误和文档契约。
 ---
 
 # MCP 工具开发
@@ -18,7 +18,7 @@ description: 开发和审查 AstroPhoto 内置 MCP 工具；通过宿主和扩�
 
 ## 边界
 
-- MCP 位于 `src/astrophoto/mcp/`，与业务核心同包。默认只使用宿主/扩展的公开 HTTP 和自身协议数据；不得直接读写业务库或自建 SQLite/SQLAlchemy 索引（`tests/packaging/test_library_architecture.py` 对整个 MCP 层做否定式断言），也不得导入业务实现模块（`tests/packaging/test_mcp_service_boundary.py` 会阻断）。当前获准的进程内入口是 `2026-12-12_后端架构精简与MCP深度整合` Feature 中按 Step 迁入 `HostServices` 的工具（含 Step 01 的 `equipment_get`）。按 D3 单宿主模型，59 个业务工具均使用当前注入服务。管理域按需检查就绪和持有租约，导入按完整操作号回查，画布及工作流复用宿主服务。缺注入时返回 `HOST_NOT_BOUND`，禁止回退扩展内部 HTTP。新增类似能力前先取得用户许可并更新契约文档，不要自行扩大。
+- MCP 位于 `src/astrophoto/mcp/`，与业务核心同包。业务工具只使用宿主注入的公开服务和自身协议数据；不得直接读写业务库或自建 SQLite/SQLAlchemy 索引（`tests/packaging/test_library_architecture.py` 对整个 MCP 层做否定式断言），也不得导入业务实现模块（`tests/packaging/test_mcp_service_boundary.py` 会阻断）。按 D3 单宿主模型，59 个业务工具均使用当前注入服务。管理域按需检查就绪和持有租约，导入按完整操作号回查，画布及工作流复用宿主服务。缺注入时返回 `HOST_NOT_BOUND`，禁止回退扩展内部 HTTP。新增类似能力前先取得用户许可并更新契约文档，不要自行扩大。
 - 不在 MCP 中实现一套独立的业务规则；校验在 HTTP 边界和领域层，MCP 只做协议适配和编排。
 - 用户可撤销/危险的画布、素材或项目操作必须提供真实确认和回查，不在 MCP 中直接提交不可逆动作。
 - 当前真实客户端兼容性需记录版本和实际结果；未验证的客户端保留“未验证”，不写成已支持。

@@ -23,6 +23,8 @@ def test_packaged_management_skill_is_discoverable_and_matches_tools(monkeypatch
             ))
             assert {"library_import", "equipment_create", "project_add_assets"} <= mentioned <= tools
             guidance = skill.files["SKILL.md"].decode("utf-8")
+            assert "resume only the original query" in guidance and "inspected target and impact" in guidance
+            assert "operation and storage" not in guidance and "impact and storage" not in guidance
             assert "full operation UUID" in guidance and "library_import_status" in guidance
             assert "both `task` and `operation_id`" in guidance
             assert "ask the user to check the task panel and actual files" in guidance

@@ -13,7 +13,6 @@ import logging
 import re
 import time
 from contextlib import asynccontextmanager
-from contextvars import ContextVar
 from threading import Lock
 from typing import Any, Callable
 from uuid import uuid4
@@ -23,16 +22,13 @@ from fastmcp.server.middleware import Middleware
 
 from ...core.error_catalog import spec_for
 from ...core.errors import StorageError
-from ..api.errors import HostResponseError, HostTransportError, ImportOutcomeUnknown, ImportTaskError
+from ..api.errors import ImportOutcomeUnknown, ImportTaskError
 
 CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 SAFE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-_active_call = ContextVar("astrophoto_mcp_call", default=None)
 logger = logging.getLogger(__name__)
 
 McpEventSink = Callable[[dict[str, Any]], None]
-
-_TRANSPORT_FAILURES = ("NETWORK_ERROR", "TIMEOUT")
 
 
 def valid_id(value):
@@ -103,45 +99,6 @@ class RunLog:
                         attrs={"step": "stop"})
 
 
-def trace_headers():
-    call = _active_call.get()
-    return {"traceparent": f"00-{call[1]['trace_id']}-{uuid4().hex[:16]}-01"} if call else {}
-
-
-def _call_ids():
-    call = _active_call.get()
-    if call is None:
-        return None, {}
-    return call
-
-
-def record_request(method, *, started, status=None, request_id=None, error=None,
-                   host_error=None, evidence=None):
-    log, ids = _call_ids()
-    if log is None or (not error and (status is None or status < 400 or request_id and evidence)):
-        return
-    attrs = {"method": method, "http_status": status}
-    fields = {"ids": {**ids, "request_id": valid_id(request_id)}}
-    fields["duration_ms"] = (time.monotonic() - started) * 1000
-    if error:
-        fields.update(outcome="failed", stage="send_request", reason_code="host_transport_failed",
-                      error_code="MCP_HOST_TRANSPORT_FAILED", failure_role="primary")
-    else:
-        fields.update(_host_failure(status, host_error, evidence, request_id))
-    log.record("mcp.http", "mcp.http", "finished", attrs=attrs, **fields)
-
-
-def _host_failure(status, code, evidence, request_id):
-    result = "failed" if status >= 500 else "denied" if status in (401, 403) else "rejected"
-    return {
-        "outcome": result,
-        "stage": (evidence or {}).get("stage", "receive_response"),
-        "reason_code": (evidence or {}).get("reason_code", "host_http_rejected"),
-        "error_code": code if isinstance(code, str) and CODE.fullmatch(code) else "HTTP_ERROR",
-        "failure_role": "propagated" if request_id else "primary",
-    }
-
-
 def _receipt_outcome(data):
     """Map a public tool receipt to the business outcome it reports."""
     states = [data.get("state"), data.get("status")]
@@ -178,7 +135,6 @@ class ToolRunLog(Middleware):
         if name in {"usage_guide", "list_tool_categories", "list_category_tools", "call_tool"}:
             return await self._record_entry_call(context, call_next)
         ids = {"trace_id": uuid4().hex, "mcp_call_id": str(uuid4())}
-        token = _active_call.set((self.log, ids))
         started = time.monotonic()
         registered = name if re.fullmatch(r"[a-z][a-z_]{0,79}", name) else "unknown_tool"
         fields = {"outcome": "succeeded"}
@@ -205,21 +161,6 @@ class ToolRunLog(Middleware):
             fields.update(outcome="rejected", stage="validate_request", reason_code="validate_input",
                           error_code="INVALID_REQUEST", failure_role="primary",
                           attrs={"exception_type": type(exc).__name__})
-            raise
-        except HostResponseError as exc:
-            fields.update(_host_failure(exc.status, exc.code, exc.evidence, exc.request_id),
-                          ids={"request_id": exc.request_id}, attrs={"http_status": exc.status})
-            raise
-        except HostTransportError as exc:
-            code = error_code(exc)
-            if code in _TRANSPORT_FAILURES:
-                fields.update(outcome="failed", stage="send_request", reason_code="host_transport_failed",
-                              error_code="MCP_HOST_TRANSPORT_FAILED", failure_role="propagated",
-                              attrs={"exception_type": type(exc).__name__})
-            else:
-                fields.update(outcome="failed", stage="verify_runtime", reason_code="operation_receipt_missing",
-                              error_code=code, failure_role="primary",
-                              attrs={"exception_type": type(exc).__name__})
             raise
         except ToolError as exc:
             code = error_code(exc)
@@ -253,9 +194,7 @@ class ToolRunLog(Middleware):
                           attrs={"exception_type": type(exc).__name__})
             raise
         finally:
-            _active_call.reset(token)
-            if (fields.get("failure_role") != "propagated"
-                    and not (ids.get("operation_id") and fields["outcome"] == "succeeded")):
+            if not (ids.get("operation_id") and fields["outcome"] == "succeeded"):
                 self.log.record("mcp.tool", "mcp.tool", "finished",
                                 duration_ms=(time.monotonic() - started) * 1000,
                                 ids={**ids, **fields.pop("ids", {})},

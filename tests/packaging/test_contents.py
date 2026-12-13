@@ -82,7 +82,28 @@ assert Path(astrophoto.mcp.server.__file__).is_relative_to(installed)
 
 # Construct the shipped HTTP app without independent package metadata.
 from astrophoto.mcp.runtime.connections import ConnectionRegistry
-assert astrophoto.mcp.server.create_http_app("http://127.0.0.1:8188", "test-host", ConnectionRegistry(), route_prefix="/astrophoto-instance/test-host/")
+assert astrophoto.mcp.server.create_http_app("http://127.0.0.1:8188", ConnectionRegistry())
+import asyncio
+import astrophoto.host.services
+from fastmcp import Client
+
+assert Path(astrophoto.host.services.__file__).is_relative_to(installed)
+assert not (installed / "src/astrophoto/mcp/api/http.py").exists()
+assert not (installed / "src/astrophoto/mcp/api/status.py").exists()
+
+async def discover():
+    async with Client(astrophoto.mcp.server.create_server("http://127.0.0.1:1")) as client:
+        assert {item.name for item in await client.list_tools()} == {
+            "usage_guide", "list_tool_categories", "list_category_tools", "call_tool"}
+        categories = (await client.call_tool("list_tool_categories", {})).data["categories"]
+        assert len(categories) == 6
+        names = set()
+        for category in categories:
+            page = await client.call_tool("list_category_tools", {"category": category["name"]})
+            names.update(item["name"] for item in page.data["tools"])
+        assert len(names) == 59
+
+asyncio.run(discover())
 from astrophoto.api import routes
 from astrophoto.storage import runtime
 

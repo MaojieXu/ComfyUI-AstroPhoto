@@ -1,6 +1,5 @@
 import asyncio
 
-import httpx
 import pytest
 from fastmcp import Client, FastMCP
 from astrophoto.core.errors import StorageError, WriteUnconfirmed
@@ -350,11 +349,8 @@ def test_every_project_tool_answers_without_internal_http():
         ('project_remove_node', {'project_name': 'M31', 'path': '/Folder', 'confirmed': True}),
     ]
 
-    def unexpected_request(request):
-        pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
-
     async def run():
-        server = create_server(HOST_URL, transport=httpx.MockTransport(unexpected_request), services=services)
+        server = create_server(HOST_URL, services=services)
         async with Client(server, mode='legacy') as client:
             for tool, arguments in calls:
                 result = await client.call_tool(tool, arguments, raise_on_error=False)

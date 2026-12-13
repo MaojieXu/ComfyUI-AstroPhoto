@@ -5,9 +5,9 @@ description: Manage the local AstroPhoto library, equipment and optical trains, 
 
 # AstroPhoto management
 
-Use the AstroPhoto MCP tools for operations on the bound ComfyUI instance. Call `list_tool_categories`, then `list_category_tools` for the relevant category. Invoke a discovered business tool using `call_tool` with its name and arguments; references below name those business tools.
+Use the AstroPhoto MCP tools for operations on the current ComfyUI host. Call `usage_guide` first, then `list_tool_categories`, then `list_category_tools` for the relevant category. Invoke a discovered business tool using `call_tool` with its name and arguments; references below name those business tools.
 
-Resolve records using the names returned by search tools. Use the exact returned name for subsequent operations. When a list has more results, continue with its `continue_with` identifier and required target only; omit filters and limit because the saved query is restored. Expired identifiers require a new search. Keep continuation identifiers private; they expire and are bound to the original operation and storage. Ask which record or action the user means when the request is ambiguous. For updates, send only the fields the user intends to change. Use null only for fields the tool schema allows clearing.
+Resolve records using the names returned by search tools. Use the exact returned name for subsequent operations. When a list has more results, continue with its `continue_with` identifier and required target only; omit filters and limit because the saved query is restored. Keep continuation identifiers private. They resume only the original query. Repeat the search after expiry. Ask which record or action the user means when the request is ambiguous. For updates, send only the fields the user intends to change. Use null only for fields the tool schema allows clearing.
 
 ## Library and calibration
 
@@ -16,7 +16,7 @@ Resolve records using the names returned by search tools. Use the exact returned
 - Import and append return the full operation UUID in both `task` and `operation_id`. Pass that UUID to `library_import_status`. Display the short task number and actual counts. If submission is uncertain, query the original operation. If the response was lost and you have no UUID, ask the user to check the task panel and actual files. Never automatically resubmit.
 - Use `library_find_calibration` to compare master frames for a collection. Explain meaningful mismatches or unknown values when choosing a master. Use `library_bind_calibration` or `library_unbind_calibration`, then read the collection to verify the resulting bindings.
 - Use `library_update` for metadata changes. Use `library_remove` to delete an asset or collection, and `library_remove_subframe` to delete one member. Both remove the managed copy and preserve external originals.
-- Check `library_deletion_impact` first. If there are project, calibration, or source associations, present them to the user and supply the returned `confirmation` with `confirmed: true` only after explicit approval. For a subframe use its registered path or exact file name unique within the collection. The identifier is not proof of user approval. If the confirmation expires or the impact changes, inspect it again and ask again. File protection remains independent. Keep confirmation identifiers private; they expire and are bound to the inspected impact and storage.
+- Check `library_deletion_impact` first. If there are project, calibration, or source associations, present them to the user and supply the returned `confirmation` with `confirmed: true` only after explicit approval. For a subframe use its registered path or exact file name unique within the collection. The identifier is not proof of user approval. If the confirmation expires or the impact changes, inspect it again and ask again. File protection remains independent. Keep confirmation identifiers private. Use them only for the inspected target and impact.
 
 ## Equipment and optical trains
 

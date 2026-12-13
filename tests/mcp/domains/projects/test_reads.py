@@ -1,6 +1,5 @@
 import asyncio
 
-import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -88,11 +87,8 @@ def test_project_get_reads_a_reference_with_one_service_call_and_no_http():
 
     services = HostServicesDouble(projects=ProjectCalls({'project_read': read}))
 
-    def unexpected_request(request):
-        pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
-
     async def exercise():
-        async with Client(create_server(HOST_URL, transport=httpx.MockTransport(unexpected_request),
+        async with Client(create_server(HOST_URL,
                                         services=services), mode='legacy') as client:
             result = await client.call_tool('project_get', {'project_name': 'M31', 'path': '/Alias'})
             assert result.data['asset']['name'] == 'Asset' and result.data['node']['path'] == '/Alias'
@@ -182,11 +178,8 @@ def test_project_read_reference_validates_external_identity():
 
 
 def test_project_tools_refuse_a_host_without_the_shared_service():
-    def unexpected_request(request):
-        pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
-
     async def exercise():
-        async with Client(create_server(HOST_URL, transport=httpx.MockTransport(unexpected_request)),
+        async with Client(create_server(HOST_URL),
                           mode='legacy') as client:
             for tool, args in (('project_list', {}), ('project_create', {'name': 'M31'})):
                 result = await client.call_tool(tool, args, raise_on_error=False)

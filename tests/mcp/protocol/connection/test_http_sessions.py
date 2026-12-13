@@ -10,13 +10,13 @@ from astrophoto.mcp.server import create_http_app
 
 def test_http_connections_track_canvas_changes_and_remove_confirmed_disconnect():
     from uuid import uuid4
-    from tests.mcp.support import HOST_INSTANCE, HOST_URL, canvas_services
+    from tests.mcp.support import HOST_URL, canvas_services
 
     async def run():
         registry = ConnectionRegistry()
         page, target = str(uuid4()), str(uuid4())
         services = canvas_services(page, [{'state': 'completed', 'revision': str(uuid4())}])
-        app = create_http_app(HOST_URL, HOST_INSTANCE, registry, route_prefix='/astrophoto-instance/test/',
+        app = create_http_app(HOST_URL, registry,
                               services=services)
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
@@ -51,7 +51,6 @@ def test_http_connections_track_canvas_changes_and_remove_confirmed_disconnect()
 
 
 def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
-    import httpx
     import pytest
     from fastmcp.exceptions import ToolError
     from astrophoto.mcp.runtime.connections import SessionObserver
@@ -78,12 +77,9 @@ def test_modern_http_pagination_and_confirmation(monkeypatch, tmp_path):
             row = {'name': 'first' if after is None else 'second', 'equipment_type': 'camera',
                    'product_name': 'camera'}
             return {'items': [row], 'total': 2, 'next': None if after else 'cursor'}
-    def respond(request):
-        raise AssertionError(request.url)
-
     async def run():
         registry = ConnectionRegistry()
-        mcp = create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(respond),
+        mcp = create_server('http://127.0.0.1:8188',
                             connections=registry, services=Bound(library=Library()))
         app = SessionObserver(mcp.http_app(path='/mcp', stateless_http=False), registry)
         sock = socket.socket()

@@ -1,7 +1,6 @@
 import asyncio
 import warnings
 
-import httpx
 import anyio
 import pytest
 from fastmcp import Client
@@ -93,11 +92,8 @@ def test_update_schemas_preserve_optional_and_nullable_fields(business_tools):
 
 def test_catalog_schema_rejects_invalid_requests_before_http(monkeypatch):
 
-    def handler(request):
-        pytest.fail(f"Unexpected request: {request.method} {request.url.path}")
-
     async def exercise():
-        server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(handler))
+        server = create_server("http://127.0.0.1:8188")
         async with Client(server) as client:
             for tool, args in [
                 ("library_list", {"limit": 0}),
@@ -135,18 +131,12 @@ MIGRATED_CALLS = [
 
 
 def test_unbound_library_tools_refuse_without_http():
-    requests = []
-
-    def deny(request):
-        requests.append(str(request.url))
-        return httpx.Response(500, json={"error": {"code": "UNEXPECTED_HTTP"}})
 
     async def exercise():
-        server = create_server("http://127.0.0.1:8188", transport=httpx.MockTransport(deny),
+        server = create_server("http://127.0.0.1:8188",
                                services=None)
         async with Client(server) as client:
             for tool, args in MIGRATED_CALLS:
                 result = await client.call_tool(tool, args, raise_on_error=False)
                 assert result.is_error and "HOST_NOT_BOUND" in result.content[0].text
     asyncio.run(exercise())
-    assert requests == []

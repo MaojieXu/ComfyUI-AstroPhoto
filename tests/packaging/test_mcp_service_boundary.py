@@ -73,7 +73,7 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "08"
+MIGRATED_THROUGH = "09"
 
 
 def display(path):
@@ -303,6 +303,7 @@ def test_registered_tools_match_the_migration_plan():
     migrated = migrated_tools()
     assert inventoried == set(TOOL_STEP), f"the public inventory disagrees with the plan: {sorted(inventoried ^ set(TOOL_STEP))}"
     assert business == set(TOOL_STEP), f"the live registry disagrees with the plan: {sorted(business ^ set(TOOL_STEP))}"
+    assert migrated == business, f"tools excluded from direct-service checks: {sorted(business - migrated)}"
     assert len(migrated) == MIGRATION_PROGRESS[MIGRATED_THROUGH]
     assert registry_violations(business, TOOL_STEP, migrated) == []
 

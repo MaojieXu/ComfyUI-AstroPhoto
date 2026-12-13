@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import anyio
-import httpx
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -25,12 +24,9 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
     root = tmp_path / ".astrophoto"
     monkeypatch.setenv("ASTROPHOTO_MCP_LOG_DATA_ROOT", str(root))
 
-    def offline(request):
-        raise httpx.ConnectError("offline test host", request=request)
-
     async def exercise():
         assert not root.exists()
-        async with Client(create_server("http://127.0.0.1:1", transport=httpx.MockTransport(offline)),
+        async with Client(create_server("http://127.0.0.1:1"),
                           mode="legacy") as agent:
             result = await agent.call_tool("project_create", {"name": "offline"}, raise_on_error=False)
             assert result.is_error and "HOST_NOT_BOUND" in result.content[0].text
@@ -77,13 +73,13 @@ def test_mcp_logs_before_host_then_browser_opens_first_library(tmp_path, monkeyp
 
 
 def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import capture_equipment, import_items, library_client
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_host
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
     source.write_bytes(b"original")
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
@@ -91,7 +87,7 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
             from astrophoto.core.errors import StorageError
 
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             seen = []
             async def reject_append(operation_id, collection_name, sources):
                 seen.append((collection_name, sources))
@@ -108,17 +104,17 @@ def test_append_subframes_pins_target_before_lookup_and_submission(tmp_path, mon
 
 
 def test_asset_update_pins_lookup_and_write_to_current_service(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import import_items, library_client, request
+    from tests.integration.test_photography_library import import_items, library_host, request
 
     source = tmp_path / "result.fit"
     source.write_bytes(b"original")
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Result", "asset_type": "image_result",
             })
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             seen = []
             async def reject_update(body):
                 assert body == {"name": "Result", "patch": {"notes": "changed", "equipment_group": None,
@@ -138,20 +134,20 @@ def test_asset_update_pins_lookup_and_write_to_current_service(tmp_path, monkeyp
 
 
 def test_asset_import_submits_names_to_current_service(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_host, request
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
     source.write_bytes(b"original")
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id,
             })
             seen = []
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             async def reject_submit(operation_id, sources, catalog, project):
                 assert sources == [str(source)]
                 assert catalog == {"kind": "image_result", "asset_type": "master_frame", "name": "Master",
@@ -174,18 +170,18 @@ def test_asset_import_submits_names_to_current_service(tmp_path, monkeypatch):
 
 
 def test_project_asset_addition_pins_lookups_and_write(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import import_items, library_client, request
+    from tests.integration.test_photography_library import import_items, library_host, request
 
     source = tmp_path / "result.fit"
     source.write_bytes(b"original")
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Result", "asset_type": "image_result",
             })
             project = await request(client, "POST", "/catalog/projects", 201, {"name": "Project"})
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             read = services.projects.project_read
             seen = []
             async def observe_read(query, *, project_id=None):
@@ -210,12 +206,12 @@ def test_project_asset_addition_pins_lookups_and_write(tmp_path, monkeypatch):
 
 
 def test_project_create_requires_ready_library(tmp_path, monkeypatch):
-    from tests.integration.test_photography_library import library_client, request
+    from tests.integration.test_photography_library import library_host, request
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             monkeypatch.setattr(services, "readiness", lambda: (True, "closing"))
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("project_create", {"name": "Stale"}, raise_on_error=False)
@@ -226,15 +222,15 @@ def test_project_create_requires_ready_library(tmp_path, monkeypatch):
 
 def test_project_create_reports_unconfirmed_when_receipt_fails_after_commit(tmp_path, monkeypatch):
     from astrophoto.assets.projects import service as projects
-    from tests.integration.test_photography_library import library_client, request
+    from tests.integration.test_photography_library import library_host, request
 
     original = projects.save_project
     def invalid_response(*args, **kwargs):
         return {**original(*args, **kwargs), "notes": object()}
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             monkeypatch.setattr(projects, "save_project", invalid_response)
             async with Client(create_server(url, services=services), mode="legacy") as agent:
                 result = await agent.call_tool("project_create", {"name": "M31"}, raise_on_error=False)
@@ -245,17 +241,18 @@ def test_project_create_reports_unconfirmed_when_receipt_fails_after_commit(tmp_
 
 
 def test_project_removal_keeps_library_records_and_files(tmp_path):
-    from tests.integration.test_photography_library import import_items, library_client, request
+    from tests.integration.test_photography_library import import_items, library_host, request
 
     source = tmp_path / "result.fit"
     source.write_bytes(b"original")
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
+            storage = host_runtime.storage
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Result", "asset_type": "image_result",
             })
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             before, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             managed = Path(storage.assets.resolve_asset(before["id"]))
             assert managed != source and managed.read_bytes() == b"original"
@@ -285,7 +282,7 @@ def test_project_removal_keeps_library_records_and_files(tmp_path):
 
 @pytest.mark.parametrize("tool", ["library_bind_calibration", "library_unbind_calibration"])
 def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, tool):
-    from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_host, request
 
     source = tmp_path / "lights" / "frame.fit"
     source.parent.mkdir()
@@ -293,7 +290,7 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
     master_source = tmp_path / "dark.fit"
     master_source.write_bytes(b"master")
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             camera_id, train_id = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "light", "equipment_train_id": train_id,
@@ -302,7 +299,7 @@ def test_calibration_changes_pin_all_lookups_and_write(tmp_path, monkeypatch, to
                 "kind": "calibration_master", "name": "Dark", "master_type": "dark", "camera_id": camera_id,
             })
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             seen = []
             async def reject_write(body):
                 seen.append(("write", body))
@@ -592,7 +589,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
 ])
 def test_project_commit_with_inconsistent_receipt(tmp_path, monkeypatch, tool, method, args, code):
     from astrophoto.assets.projects import service
-    from tests.integration.test_photography_library import import_items, library_client, request
+    from tests.integration.test_photography_library import import_items, library_host, request
 
     calls = []
     original = getattr(service, method)
@@ -610,16 +607,15 @@ def test_project_commit_with_inconsistent_receipt(tmp_path, monkeypatch, tool, m
         return {"items": [{**row, "project_id": other} for row in result["items"]]}
 
     async def run():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             if method == "add_references":
                 source = tmp_path / "result.fit"
                 source.write_bytes(b"original")
                 await import_items(client, sources=[str(source)], catalog={
                     "kind": "image_result", "name": "Result", "asset_type": "image_result"})
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
-            transport = httpx.MockTransport(lambda req: pytest.fail(f"unexpected HTTP: {req.url.path}"))
-            async with Client(create_server(url, services=services, transport=transport), mode="legacy") as agent:
+            services = HostServices(host_runtime, url)
+            async with Client(create_server(url, services=services), mode="legacy") as agent:
                 await agent.call_tool("project_create", {"name": "P"})
                 await agent.call_tool("project_create_folders", {"project_name": "P", "paths": ["/Raw"]})
                 params = dict(args) if tool == "project_create" else {"project_name": "P", **args}

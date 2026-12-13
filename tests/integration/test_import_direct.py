@@ -11,7 +11,6 @@ from time import time_ns
 from unittest.mock import patch
 
 import anyio
-import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -55,16 +54,10 @@ def stored_tasks(runtime):
 async def hosting(runtime):
     """Serve the migrated tools from one runtime and fail on any HTTP request they attempt."""
     services = HostServices(runtime, URL)
-    requests = []
 
-    def deny(request):
-        requests.append(str(request.url))
-        raise AssertionError("the migrated import tools must not send an HTTP request")
-
-    server = create_server(URL, services=services, transport=httpx.MockTransport(deny))
+    server = create_server(URL, services=services)
     async with Client(server, mode="legacy") as agent:
         yield agent
-    assert requests == []
 
 
 async def finish(agent, task, expected="completed"):
@@ -394,7 +387,7 @@ def test_public_http_append_and_compacted_status_remain_available(tmp_path):
 
 
 def test_append_submits_once_and_reports_a_credential(tmp_path):
-    from tests.integration.test_photography_library import capture_equipment, import_items, library_client
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_host
 
     first, second = tmp_path / "lights" / "one.fit", tmp_path / "lights" / "two.fit"
     first.parent.mkdir()
@@ -402,11 +395,12 @@ def test_append_submits_once_and_reports_a_credential(tmp_path):
     second.write_bytes(b"two")
 
     async def exercise():
-        async with library_client(tmp_path / "data") as (client, storage):
+        async with library_host(tmp_path / "data") as (client, host_runtime):
+            storage = host_runtime.storage
             camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(first)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id})
-            async with hosting(storage.host_runtime) as agent:
+            async with hosting(host_runtime) as agent:
                 started = (await agent.call_tool("library_add_subframes", {
                     "collection_name": "Lights", "source_paths": [str(second)]})).data
                 assert started["task"] == started["operation_id"]
@@ -414,7 +408,7 @@ def test_append_submits_once_and_reports_a_credential(tmp_path):
                 finished = await finish(agent, started["task"])
                 assert finished["imported"] == 1
                 assert storage.operations.status(started["operation_id"], "import")["origin"] == "agent"
-            members = await HostServices(storage.host_runtime, URL).library.list_subframes(
+            members = await HostServices(host_runtime, URL).library.list_subframes(
                 {"name": "Lights"})
             assert members["total"] == 2
 
@@ -681,7 +675,7 @@ def test_lifecycle_waits_for_inflight_import_before_closing_or_checking_idle(tmp
 @pytest.mark.parametrize("tool", ["library_import", "library_add_subframes"])
 @pytest.mark.parametrize("when", ["before_write", "after_registration"])
 def test_disconnect_without_any_credential_never_resubmits_or_selects_a_similar_task(tmp_path, tool, when):
-    from tests.integration.test_photography_library import capture_equipment, import_items, library_client
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_host
 
     source = tmp_path / "new.fit"
     source.write_bytes(b"new")
@@ -700,11 +694,12 @@ def test_disconnect_without_any_credential_never_resubmits_or_selects_a_similar_
                 blocked.set()
                 await anyio.sleep_forever()
 
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
+            storage = host_runtime.storage
             camera_id, _ = await capture_equipment(client)
             await import_items(client, sources=[str(first)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id})
-            runtime = storage.host_runtime
+            runtime = host_runtime
             services = HostServices(runtime, URL)
             server = create_server(URL, services=services)
             server.add_middleware(HoldResponse())

@@ -2,7 +2,6 @@
 
 import asyncio
 
-import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -39,14 +38,9 @@ def test_import_tools_submit_once_and_status_reads_the_credential_task():
                                             "operation_id": operation, "phase": "completed", "status": "completed"},
     })
     services = HostServicesDouble(imports=imports_stub)
-    requests = []
-
-    def deny(request):
-        requests.append(str(request.url))
-        raise AssertionError("the migrated tools must not send HTTP requests")
 
     async def exercise():
-        server = create_server("http://127.0.0.1:8188", services=services, transport=httpx.MockTransport(deny))
+        server = create_server("http://127.0.0.1:8188", services=services)
         async with Client(server, mode="legacy") as agent:
             started = (await agent.call_tool("library_import", {
                 "asset_type": "video", "name": "Clip", "source_paths": ["/data/clip.mp4"]})).data
@@ -61,7 +55,6 @@ def test_import_tools_submit_once_and_status_reads_the_credential_task():
             assert finished["task"] == added["task"]
 
     asyncio.run(exercise())
-    assert requests == []
     submitted, appended, queried = imports_stub.calls
     assert submitted[0] == "submit"
     assert submitted[3] == {"kind": "video", "name": "Clip"}

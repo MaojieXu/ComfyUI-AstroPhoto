@@ -12,7 +12,7 @@ import uvicorn
 from astrophoto.assets.library import writes as library_writes
 from astrophoto.mcp.server import create_server
 from tests.integration.test_photography_library import (
-    bound_server, capture_equipment, import_items, library_client, request,
+    bound_server, capture_equipment, import_items, library_client, library_host, request,
 )
 
 
@@ -77,7 +77,7 @@ def test_confirmation_across_modern_http_calls(tmp_path):
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Target", "asset_type": "image_result",
             })
@@ -86,7 +86,7 @@ def test_confirmation_across_modern_http_calls(tmp_path):
             await request(client, "POST", "/catalog/projects/" + project["id"] + "/references", 201, {
                 "parent_path": "/", "assets": [{"kind": "image_result", "resource_id": row["id"]}],
             })
-            mcp = bound_server(client, storage.host_runtime)
+            mcp = bound_server(client, host_runtime)
             sock = socket.socket()
             sock.bind(("127.0.0.1", 0))
             sock.listen()
@@ -127,7 +127,8 @@ def test_subframe_filename_must_be_unique(tmp_path):
     second.write_bytes(b"second")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
+            storage = host_runtime.storage
             camera_id, _ = await capture_equipment(client)
             group = await import_items(client, sources=[str(first.parent)], catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Lights",
@@ -145,7 +146,7 @@ def test_subframe_filename_must_be_unique(tmp_path):
                 library_writes.insert_location(session, duplicate_id, workspace_id=first_row["workspace_id"],
                                                relative_key="objects/subframes/Lights/duplicate/light.fit")
                 session.add(Subframe(id=duplicate_id, collection_id=group["collection_id"], frame_index=99))
-            async with Client(bound_server(client, storage.host_runtime), mode="legacy") as agent:
+            async with Client(bound_server(client, host_runtime), mode="legacy") as agent:
                 result = await agent.call_tool("library_remove_subframe", {
                     "collection_name": "Lights", "file_name": "light.fit",
                 }, raise_on_error=False)
@@ -169,7 +170,7 @@ def test_subframe_removal_checks_readiness_and_member_id(tmp_path, monkeypatch):
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source.parent)], catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Lights",
@@ -177,7 +178,7 @@ def test_subframe_removal_checks_readiness_and_member_id(tmp_path, monkeypatch):
             path = "/catalog/subframe_collection/" + receipt["collection_id"] + "/files"
             member, = (await request(client, "GET", path, 200))["items"]
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             with monkeypatch.context() as patch:
                 patch.setattr(services, "readiness", lambda: (True, "closing"))
                 async with Client(create_server(url, services=services), mode="legacy") as agent:
@@ -211,13 +212,14 @@ def test_library_remove_respects_file_ownership(tmp_path):
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
+            storage = host_runtime.storage
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Target", "asset_type": "image_result",
             })
             row, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             physical = storage.assets.resolve_asset(row["id"])
-            async with Client(bound_server(client, storage.host_runtime)) as agent:
+            async with Client(bound_server(client, host_runtime)) as agent:
                 categories = (await agent.call_tool("list_tool_categories", {})).data["categories"]
                 assert "storage" not in {category["name"] for category in categories}
                 result = (await agent.call_tool("library_remove", {"name": "Target"})).data
@@ -236,7 +238,7 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await import_items(client, sources=[str(source)], catalog={
                 "kind": "image_result", "name": "Target", "asset_type": "image_result",
             })
@@ -261,7 +263,7 @@ def test_deletion_impact_tracks_project_changes(tmp_path, monkeypatch):
             })
             assert stale["error"]["code"] == "REVISION_CONFLICT"
             url = f"http://127.0.0.1:{client.server.port}"
-            services = HostServices(storage.host_runtime, url)
+            services = HostServices(host_runtime, url)
             mcp_server = create_server(url, services=services)
             async with Client(mcp_server, mode="legacy") as agent:
                 preview = (await agent.call_tool("library_deletion_impact", {"name": "Target"})).data

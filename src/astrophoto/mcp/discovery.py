@@ -28,7 +28,7 @@ Typical order: equipment, then library, then projects, then canvas,
 then workflow. Skip the modules the task does not need.
 
 Rules
-- List results page with continue_with; codes are private, expire, and are bound to their operation and storage.
+- List results page with continue_with; keep codes private. They expire and resume only the original query.
 - Library imports need absolute paths on the ComfyUI host.
 - Deletions remove managed copies and keep external originals; inspect impact and obtain explicit user approval before confirming.
 - Canvas edits never submit a workflow to the queue.

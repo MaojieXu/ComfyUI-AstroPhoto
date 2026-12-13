@@ -2,7 +2,6 @@
 
 import asyncio
 
-import httpx
 import pytest
 from fastmcp import Client, FastMCP
 
@@ -22,13 +21,9 @@ def test_bound_tools_keep_identity_receipts_and_validation(tmp_path, monkeypatch
             services = HostServices(runtime, url)
             devices = runtime.storage.equipment
             groups = runtime.storage.optical_trains
-            events, requests = [], []
+            events = []
 
-            def deny(request):
-                requests.append(request.url)
-                raise AssertionError("Unexpected HTTP request")
-
-            server = create_server(url, services=services, transport=httpx.MockTransport(deny), event_sink=events.append)
+            server = create_server(url, services=services, event_sink=events.append)
             async with Client(server) as client:
                 async def call(tool, expected=None, **args):
                     result = await client.call_tool("call_tool", {"name": "equipment_" + tool, "arguments": args},
@@ -110,7 +105,6 @@ def test_bound_tools_keep_identity_receipts_and_validation(tmp_path, monkeypatch
                     await call("delete", "DELETION_UNCONFIRMED", name="B", confirmed=True,
                                confirmation=preview["confirmation"])
                 assert (await call("list"))["total"] == 1
-                assert not requests
                 for code in ("DELETION_UNCONFIRMED", "CREATE_UNCONFIRMED"):
                     assert any(event["error_code"] == code and event["outcome"] == "unconfirmed" for event in events)
 

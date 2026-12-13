@@ -12,7 +12,7 @@ from astrophoto.mcp.api.canvas import search_nodes
 from astrophoto.mcp.runtime.connections import ConnectionRegistry
 from astrophoto.mcp.server import create_server
 from astrophoto.workflow.canvas import service
-from tests.mcp.support import HOST_INSTANCE, HOST_URL, canvas_services
+from tests.mcp.support import HOST_URL, canvas_services
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def edit():
     page.send_json = AsyncMock(side_effect=lambda _: sent.set())
     registry = ConnectionRegistry()
     registry.record_canvas_change = Mock(wraps=registry.record_canvas_change)
-    server = create_server(HOST_URL, connections=registry, host_instance_id=HOST_INSTANCE, services=services)
+    server = create_server(HOST_URL, connections=registry, services=services)
     args = dict(session_id=session, target_id=target, expected_revision=revision, command_id=command,
                 commands=[dict(action="add_node", node_type="Example", ref="a"),
                           dict(action="set_parameters", ref="a", values={"linked": True})])

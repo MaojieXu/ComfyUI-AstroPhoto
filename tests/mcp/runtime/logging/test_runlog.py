@@ -1,9 +1,7 @@
 """The MCP event emitter hands typed events to the host sink."""
 
 import asyncio
-from uuid import uuid4
 
-from astrophoto.mcp.runtime import runlog
 from astrophoto.mcp.runtime.runlog import RunLog
 
 
@@ -52,18 +50,6 @@ def test_lifespan_reports_start_and_stop():
 
     asyncio.run(run())
     assert [(record["phase"], record["outcome"]) for record in seen] == [("started", None), ("finished", "succeeded")]
-
-
-def test_trace_headers_follow_the_active_tool_call():
-    seen = []
-    log = RunLog(seen.append)
-    token = runlog._active_call.set((log, {"trace_id": "b" * 32, "call_id": str(uuid4())}))
-    try:
-        headers = runlog.trace_headers()
-    finally:
-        runlog._active_call.reset(token)
-    assert headers["traceparent"].startswith(f"00-{'b' * 32}-")
-    assert runlog.trace_headers() == {}
 
 
 def test_tool_receipts_report_the_business_outcome_they_name():

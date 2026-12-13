@@ -15,9 +15,7 @@ def test_client_receives_instructions_and_usage_guide_before_discovering_tools(m
 
     async def run():
         registry = ConnectionRegistry()
-        app = create_http_app(
-            "http://127.0.0.1:1", "test-host", registry, route_prefix="/astrophoto-instance/test/",
-        )
+        app = create_http_app("http://127.0.0.1:1", registry)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -46,6 +44,7 @@ def test_client_receives_instructions_and_usage_guide_before_discovering_tools(m
                         assert "canvas: Installed node definitions" in guide
                         assert "list_category_tools: pass a category" in guide
                         assert "Rules" in guide
+                        assert "resume only the original query" in guide and "operation and storage" not in guide
 
                         categories = await client.call_tool("list_tool_categories", {})
                         assert "canvas" in {entry["name"] for entry in categories.data["categories"]}

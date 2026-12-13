@@ -13,7 +13,7 @@ AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。Comf
 | 业务后端 | `src/astrophoto/api/` 提供统一注册、授权和分发。业务声明随 `system/`、`storage/`、`assets/`、`equipment/`、`workflow/` 组织，采用 Pydantic v2 实现结构化 HTTP 契约；业务数据由 SQLAlchemy 写入 SQLite |
 | 处理 Bundle | `src/astrophoto_software/siril/`：Siril 软件适配、受控命令、预览和正式处理，科学节点位于 `src/astrophoto_software/siril/nodes/` |
 | 浏览器 | `src/frontend/frontend-entry.ts`、`src/frontend/src/`：Vue、Vue I18n、宿主侧栏、Widget 和业务界面；请求基础层与功能客户端分开，Vite 生成 `js/` 构件 |
-| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按公开 HTTP 客户端、运行时、工具和 Skill 分工；已迁移工具经宿主注入的 `HostServices` 调用业务服务，当前覆盖 `equipment`、`library`、`projects`、`canvas`、`node` 与 `workflow` 六域共 59 个工具 |
+| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按协议、运行时、工具和 Skill 分工。业务工具经宿主注入的 `HostServices` 调用业务服务，当前覆盖 `equipment`、`library`、`projects`、`canvas`、`node` 与 `workflow` 六域共 59 个工具 |
 
 MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版本；打包边界见 [开发指南](development.md#发行与安装)。
 
@@ -40,13 +40,13 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 | `src/astrophoto/database` | 定义 SQLite 表、映射、索引和约束，提供连接与事务会话；提交后调用同层 `src/astrophoto/change_log.py` 发布已暂存的业务变更事件，自身不导入业务域 | 存储、素材、设备 |
 | `src/astrophoto/assets` | 素材身份、位置、导入、项目、校准和关联。各业务模块提供公开接口，持有业务规则与事务；受管删除、改名和发布由能协调文件恢复的操作负责 | HTTP、科学来源节点、Siril 结果收录 |
 | `src/astrophoto/equipment` | 设备、设备组合、成员和快照。设备与组合分别提供 HTTP 声明和用例，维护成员类型、数量与引用一致性 | 设备 API、素材与校准 |
-| `src/astrophoto/api/` | 将业务声明挂载到宿主，检查授权、库就绪及请求体限额，解析边界输入，统一封装响应与错误 | 浏览器、MCP、其他公开 HTTP 消费者 |
+| `src/astrophoto/api/` | 将业务声明挂载到宿主，检查授权、库就绪及请求体限额，解析边界输入，统一封装响应与错误 | 浏览器及其他公开 HTTP 消费者 |
 | `src/astrophoto/workflow/` | 画布命令、回执、工作流文件命令检查，以及节点检查和科学处理输入；通过宿主适配器接入 ComfyUI | 通用节点、浏览器、MCP |
 | `src/astrophoto/nodes/` | 内置节点声明和注册入口，调用工作流服务解析路径、汇集、提取和收录结果 | ComfyUI 工作流 |
 | 公共节点组件 | `src/astrophoto/workflow/` 提供声明和预览服务，`src/astrophoto/host/` 提供节点宿主适配，`src/frontend/src/node_components/` 按声明挂载控件 | Core 与处理扩展 |
 | `src/astrophoto_software/siril` | 已知软件和命令探测、受控 CLI 会话、候选及正式处理；持有进程、临时目录和结果发布责任 | Siril 节点、路由、预览和前端 Bundle |
 | `src/frontend/src/` | 宿主适配、界面局部状态、请求和交互；前端负责发起开库，开库结果与业务状态由服务端 API 提供 | 宿主浏览器与用户 |
-| `src/astrophoto/mcp/` | Agent 协议、目标发现与固定、工具定义。`protocol/` 持有分页、会话、目标绑定和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具 | 外部 MCP 客户端 |
+| `src/astrophoto/mcp/` | Agent 协议、服务就绪检查、工具定义。`protocol/` 持有分页、会话、就绪检查和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具 | 外部 MCP 客户端 |
 
 ### 素材与设备的调用边界
 
@@ -95,7 +95,7 @@ flowchart TB
     subgraph host[ComfyUI 宿主]
         hostapi[宿主公开 API<br/>画布、工作流与队列]
         runtime[扩展 V3 入口<br/>on_load 装配与注册]
-        extapi[共用 AstroPhoto HTTP API]
+        extapi[AstroPhoto 公开 HTTP API]
         mcp[内置 AstroPhoto MCP HTTP 服务<br/>固定本机端口]
         lifecycle[存储生命周期<br/>查询、打开及关闭数据目录]
         services[业务服务<br/>素材、设备、项目与存储]
@@ -124,7 +124,7 @@ flowchart TB
     browser -->|查询、发起开库及业务调用| extapi
     services -->|原生队列 API| hostapi
     mcp -->|59 个业务工具| services
-    extapi -.->|在线画布命令及回执| browser
+    services -.->|在线画布命令及回执| browser
     services --> db[(SQLite 业务数据)]
     services --> files[数据根<br/>配置、工作区与缓存]
     bundle -->|调用| software[外部处理软件]

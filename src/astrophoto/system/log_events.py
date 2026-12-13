@@ -18,7 +18,7 @@ from ..core.error_catalog import spec_for
 
 SOURCES = frozenset({
     "host", "host.lifecycle", "host.api", "host.storage", "host.node", "host.siril", "host.preview",
-    "mcp.server", "mcp.tool", "mcp.http", "frontend", "diagnostics",
+    "mcp.server", "mcp.tool", "frontend", "diagnostics",
 })
 
 PHASES = frozenset({"started", "progress", "finished", "observed"})
@@ -69,7 +69,6 @@ EVENTS: dict[str, frozenset[str]] = {
     "siril.publish": frozenset({"host.siril"}),
     "logging.records_lost": frozenset({"diagnostics"}),
     "mcp.server": frozenset({"mcp.server"}),
-    "mcp.http": frozenset({"mcp.http"}),
     "mcp.tool": frozenset({"mcp.tool"}),
     "frontend.error": frozenset({"frontend"}),
     "notification.presented": frozenset({"frontend"}),
@@ -139,7 +138,6 @@ ATTR_TYPES: dict[str, dict[str, str]] = {
     "logging.records_lost": {"queue_full": "int", "write_failure": "int", "shutdown": "int",
                              "invalid_event": "int"},
     "mcp.server": {"step": "str"},
-    "mcp.http": {"method": "str", "route": "str", "http_status": "int", "threshold_ms": "int"},
     "mcp.tool": {"tool_name": "str", "http_status": "int", "threshold_ms": "int",
                   "exception_type": "str", "arguments_json": "raw_json", "arguments_truncated": "bool"},
     "frontend.error": {"kind": "str", "area": "str", "http_status": "int",
@@ -161,11 +159,11 @@ REASONS = frozenset({
     "resetting", "request_queue_full", "request_deadline_exceeded", "checkpoint_blocked",
     "report_queue_full", "store_changed", "legacy_diagnostics_root", "store_not_attached",
     # http, mcp and node boundaries
-    "runtime_binding_rejected", "authorize_private_route", "handler_exception", "response_contract_invalid",
+    "runtime_binding_rejected", "handler_exception", "response_contract_invalid",
     "backend_exception", "execute_backend", "validate_input", "retired_diagnostics_field",
-    "authorize", "host_transport_failed",
+    "authorize",
     "operation_receipt_missing", "tool_handler_exception", "tool_not_registered", "resolve_tool",
-    "decode_response", "send_request", "execute_tool", "dispatch_handler", "host_http_rejected",
+    "decode_response", "send_request", "execute_tool", "dispatch_handler",
     "canvas_message_too_large", "canvas_connection_limit", "canvas_comparison_rejected",
     "canvas_handshake_failed", "canvas_socket_error",
     "canvas_dispatch_rejected", "host_job_interface_unavailable",

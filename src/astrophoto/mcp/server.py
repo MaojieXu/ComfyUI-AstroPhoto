@@ -3,12 +3,10 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import httpx
 from fastmcp import FastMCP
 from fastmcp.skills.provider import SkillsDirectoryProvider
 
 from . import __version__
-from .api.http import HTTPSession
 from .config import direct_url, resolve_comfy_url
 from .discovery import CategoryDisclosure, register_discovery
 from .runtime.connections import ConnectionMiddleware, ConnectionRegistry, SessionObserver
@@ -33,17 +31,14 @@ Do not confirm a deletion without inspecting its impact and obtaining explicit u
 approval. Canvas edits never submit a workflow to the queue."""
 
 
-def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None,
-                  connections: ConnectionRegistry | None = None, host_instance_id: str | None = None,
-                  route_prefix=None, event_sink: McpEventSink | None = None,
-                  services=None) -> FastMCP:
+def create_server(base_url: str, *, connections: ConnectionRegistry | None = None,
+                  event_sink: McpEventSink | None = None, services=None) -> FastMCP:
     disclosure = CategoryDisclosure()
-    http = HTTPSession(transport, host_instance_id=host_instance_id, route_prefix=route_prefix)
     runlog = RunLog(event_sink)
 
     @asynccontextmanager
-    async def lifespan(server):
-        async with http.lifespan(server), runlog.lifespan():
+    async def lifespan(_server):
+        async with runlog.lifespan():
             yield
 
     server = FastMCP("ComfyUI AstroPhoto", version=__version__, instructions=INSTRUCTIONS,
@@ -70,9 +65,7 @@ def create_server(base_url: str, *, transport: httpx.AsyncBaseTransport | None =
     return server
 
 
-def create_http_app(host_url: str, host_instance_id: str, connections: ConnectionRegistry, *, route_prefix,
-                    event_sink=None, services=None):
-    """Create a stateful HTTP endpoint bound to the host that started it."""
-    server = create_server(host_url, connections=connections, host_instance_id=host_instance_id,
-                           route_prefix=route_prefix, event_sink=event_sink, services=services)
+def create_http_app(host_url: str, connections: ConnectionRegistry, *, event_sink=None, services=None):
+    """Create the stateful HTTP endpoint for the embedded MCP listener."""
+    server = create_server(host_url, connections=connections, event_sink=event_sink, services=services)
     return SessionObserver(server.http_app(path="/mcp", stateless_http=False), connections)

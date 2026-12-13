@@ -369,7 +369,7 @@ _LOG_ENTRY_FIELDS = frozenset({"occurred_at_ms", "runtime_id", "source", "event_
 
 def _default_source(name: str) -> str:
     if name.startswith("mcp."):
-        return "mcp.tool" if name == "mcp.tool" else "mcp.http" if name != "mcp.server" else "mcp.server"
+        return "mcp.tool" if name == "mcp.tool" else "mcp.server"
     if name.startswith("node."):
         return "host.node"
     if name.startswith("operation.") or name == "history.compact":

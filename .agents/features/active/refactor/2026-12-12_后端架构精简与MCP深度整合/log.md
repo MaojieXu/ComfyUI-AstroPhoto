@@ -6,7 +6,7 @@
 - 目标与范围：
   - 方向一：在「源码收归 src」与「`equipment_get` 后端直连试点」的基础上，把 MCP 的业务职责收归后端，使 MCP 最终只保留一层协议驱动层。
   - 方向二：精简 `src/astrophoto/` 内部结构，降低职责过小的文件、重复封装与跨文件跳转带来的认知成本。
-- Step 00–07 已提交。Step 08 已按[整改计划](plan-03-review-remediation.md)落实 P1-01、03、04，自动化和真实 Workflow 主链验证通过，待提交。详见[实施报告](evidence/implementation/step-08.md)。Step 06、07 的真实交互验收仍有待确认项。
+- Step 00–09 已提交，代码、测试和独立复核完成。见[总报告](implementation-report.md)与[验收明细](evidence/implementation/step-09.md)。Siril 实机预览和 CLI 失败按用户决定延期，未归档。
 - 当前交付：[第一阶段详细开发计划](plan-02-development-index.md)、[测试矩阵](test-matrix.md)和[逐文件测试基线](test-baseline.md)。静态复核参照 `49e3b5ba`，实施时按实际 HEAD 重取基线。Step 00、01 已提交（`26a3524`、`f932989`），Step 02 已提交（`1ca1636e`），交接记录已提交（`04db4489`），前三步已完成修复和实机验收，进度见 [issues.md](issues.md)。
 - 方案 A 已确认，保持一次提交，必要时人工核对。见[恢复规则](plan-02-development-index.md#8-已确认范围与恢复规则)。本阶段没有待确认的产品选项。
 - 自 Step 07 起，Pi 只实现指定步骤的业务代码，完成后在聊天中交接。Codex 负责测试编写与适配、全量回归、修复复测、独立审查、文档和验收。提交须经用户授权。详见[单步实施指南](guide_prompt-implementation.md)。
@@ -124,9 +124,11 @@
 
 - 用 HTTP 和 MCP 查询同名设备，对比结果与失败语义。核对关闭存储和工作线程取消时租约仍有效，MCP 不回调自身 HTTP。
 - 验证设备、素材、项目和画布均使用当前服务，无实例身份参数。导入与追加分别覆盖返回操作号、断线无操作号、任务不存在。允许按完整操作号回查，禁止猜测短号和自动重提。
-- 未执行。需服务测试、集成测试和真实宿主核验。
+- Step 09 完成公开接口对照、真实 8188/8765 连接、导入回查、项目引用清理、画布操作及原生 PNG 回读。59 个工具均有自动化调用证据，实机与未验项见[验收明细](evidence/implementation/step-09.md)。
 
 ## 影响文件
+
+- 2026-12-12｜Step 09｜修改、删除及新增的完整路径见[清单](evidence/implementation/step-09.md#5-影响文件)。
 
 - 2026-12-12｜Step 08｜新增 `evidence/implementation/step-08.md`，更新 `issues.md`、`log.md`。业务代码、测试、契约和规则文件完整路径见[本步文件清单](evidence/implementation/step-08.md#影响文件)。
 
@@ -205,6 +207,8 @@
 - 2026-12-12｜修改｜`AGENTS.md`、`.agents/skills/mcp-develop/SKILL.md`、`.agents/skills/feature-lifespan/SKILL.md`、`docs/modules/mcp.md`｜写入本 Feature 的 R8 适用范围、Feature 级逐 Step 闭环例外与新门禁位置。
 
 ## 关键变化
+
+- 2026-12-12 Step 09 删除内部传输和镜像，公开管理路由 68/68。真实宿主及跨盘启用时 1806 通过、55 跳过。Siril CLI 单独启用后 15 项失败，用户明确延期。独立复核的两项 P2 已修正，随本步提交，未发布。
 
 - 2026-12-12 Step 08 完成 59 个工具的直连迁移及本轮 P1 整改，1814 通过、59 跳过，前端 424 通过，真实 MCP 任务完成与取消均已回查。Step 09 待实施。
 

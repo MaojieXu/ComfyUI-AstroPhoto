@@ -2,7 +2,6 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-import httpx
 from fastmcp.exceptions import ToolError
 from fastmcp import Client
 
@@ -133,11 +132,8 @@ def test_each_listing_uses_short_continuation(tool, first, repeat):
     library, projects = Library(), ProjectCalls({'project_read': project_read})
 
     async def run():
-        def unexpected_request(request):
-            pytest.fail(f"unexpected HTTP call in isolated test: {request.method} {request.url.path}")
-
         services = HostServicesDouble(phase='ready', library=library, projects=projects)
-        async with Client(create_server('http://127.0.0.1:8188', transport=httpx.MockTransport(unexpected_request),
+        async with Client(create_server('http://127.0.0.1:8188',
                                         services=services), mode='legacy') as client:
             first_page = (await client.call_tool(tool, first)).data
             assert first_page['has_more'] and first_page['returned'] == 1

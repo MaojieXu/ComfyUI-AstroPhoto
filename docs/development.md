@@ -16,7 +16,7 @@
 | `src/frontend/src/` | `api/` 公共请求与系统接口，`bundles/` 接口，`features/` 业务界面及客户端，`host/` 宿主适配，`i18n/` 翻译，`shared/` 共用组件，`vendor/comfyui/` 复用的宿主组件 |
 | `src/frontend/tests/`、`src/frontend/scripts/` | Vue 组件与控件、宿主适配及 Playwright 用例，构建产物和代理检查 |
 | `js/`、`locales/` | 宿主加载的 JS/CSS 产物和随扩展发布的界面与节点翻译 |
-| `src/astrophoto/mcp/`、`tests/mcp/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 公开 API 适配、`operations/` 编排、`tools/` 工具声明、`runtime/` 连接与会话 |
+| `src/astrophoto/mcp/`、`tests/mcp/` | 内置 HTTP 服务工厂：`protocol/` 协议原语、`api/` 业务回执与协议投影、`operations/` 编排、`tools/` 工具声明、`runtime/` 连接与会话 |
 | `tests/`、`src/astrophoto_software/siril/tests/` | 根 `tests/` 放项目级、跨组件与发行边界测试；每个 software 在自己的目录内放行为测试，共享宿主替身在 `tests/support/` |
 | `pyproject.toml`、`scripts/`、`tests/assets/`、`.github/workflows/` | 版本源与 uv 项目；常用工程脚本；测试数据工具；CI 与发布流程 |
 | `docs/`、`.agents/` | 长期文档与开发 Agent 资料；Feature 生命周期见 [feature-lifespan](../.agents/skills/feature-lifespan/SKILL.md) |
@@ -106,14 +106,14 @@ uv run pytest src/astrophoto_software/siril/tests
 1. 先按运行工具区分。Vitest 的 `*.test.ts` 一律放 `src/frontend/tests/`，包括 Siril 控件与预览客户端。真实浏览器脚本放 `src/frontend/tests/host/*.mjs`。后续规则只适用于 Python。
 2. 独立的 ComfyUI 执行器冒烟脚本放 `tests/host/`。发行、文档、架构边界与 API 清单检查放 `tests/packaging/`。
 3. 单个软件自身的 Python 行为放 `src/astrophoto_software/<name>/tests/`。例如 Siril 会话超时放 `units/`，节点声明放 `nodes/`，软件专属 HTTP 路由放 `integration/`。见 [Siril 测试说明](../src/astrophoto_software/siril/tests/README.md)。
-4. 跨组件集成、业务 HTTP 和 pytest 的真实宿主场景放 `tests/integration/`，例如设备删除影响查询。MCP 经真实业务 HTTP 的联调也归这里。
+4. 跨组件集成、业务 HTTP 和 pytest 的真实宿主场景放 `tests/integration/`，例如设备删除影响查询。MCP 直连与公开 HTTP 的对照测试也归这里。
 5. MCP 工具、协议和运行时自身的测试放 `tests/mcp/`，例如用替身验证分页续查。项目节点声明与注册放 `tests/nodes/`。其余项目级后端单元测试放 `tests/backend/`，包括核心与软件间的适配，如 `test_fits_png.py`。
 
 **环境条件。** pytest 使用 `-rs` 查看跳过原因。真实宿主用例检查 `COMFYUI_TEST_URL`，跨盘与备份用例分别检查 `ASTROPHOTO_TEST_SECOND_VOLUME`、`ASTROPHOTO_TEST_BACKUP_VOLUME`。部分 Siril 测试直接探测 Windows 安装路径，未设置 `ASTROPHOTO_SIRIL_TEST_CLI` 也可能运行，见 [CLI 条件](../src/astrophoto_software/siril/tests/README.md#环境变量)。
 
 Node 宿主脚本缺少必填参数会报错退出。运行前按[前端测试说明](../src/frontend/tests/README.md#真实宿主脚本)核对必填值、可选模式、写入范围和清理条件。
 
-**共享 fixture 与夹具。** 两棵 Python 测试树共用 `tests/support/host_doubles.py` 的 `extension` 与 `source_path`，两个 `conftest.py` 各写一行导入；MCP 日志隔离由 `tests/mcp/conftest.py` 管理；前端环境在 `src/frontend/tests/setup.ts` 与 `src/frontend/tests/host/fixtures.ts`；Siril Schema 快照在 `src/astrophoto_software/siril/tests/fixtures/siril_schema.json`；合成素材与设备夹具的生成、校验和导入脚本在 `tests/assets/`。夹具就近放置，不建集中 data 根。
+**共享 fixture 与夹具。** 两棵 Python 测试树共用 `tests/support/host_doubles.py` 的 `extension` 与 `source_path`，`tests/conftest.py` 还对 MCP 调用拦截扩展 HTTP 自调用并记录协议正常返回的工具名（业务结果由用例断言）；MCP 日志隔离由 `tests/mcp/conftest.py` 管理；前端环境在 `src/frontend/tests/setup.ts` 与 `src/frontend/tests/host/fixtures.ts`；Siril Schema 快照在 `src/astrophoto_software/siril/tests/fixtures/siril_schema.json`；合成素材与设备夹具的生成、校验和导入脚本在 `tests/assets/`。夹具就近放置，不建集中 data 根。
 
 **工程脚本。** 根 `scripts/` 只放常用工程脚本，每个都有文档入口：
 
@@ -135,7 +135,7 @@ Node 宿主脚本缺少必填参数会报错退出。运行前按[前端测试�
 
 | 修改内容 | 测试入口 | 主要断言 |
 | --- | --- | --- |
-| 本机授权、设备及设备组合 | `tests/integration/test_equipment_api.py` | 状态码、字段错误、归档、组合成员与删除回执，含 MCP 经公开 HTTP 操作设备的用例 |
+| 本机授权、设备及设备组合 | `tests/integration/test_equipment_api.py` | 状态码、字段错误、归档、组合成员与删除回执，含 MCP 直连与公开 HTTP 的设备投影对照 |
 | 文件登记、宿主导入和设备快照 | `tests/integration/test_photography_library.py` | 来源与受管副本、任务回读、当前关联和绑定快照 |
 | 浏览器直传 | `tests/integration/test_direct_import.py` | 上传真实字节，取消、重试、重启恢复及已提交但回执失败时的数据库与磁盘状态 |
 | 分类与分页 | `tests/integration/test_catalog_pagination.py` | 列表顺序、变更后的游标、主帧候选及下一页 |
@@ -231,7 +231,7 @@ try {
 | 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `src/frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
 | ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
 | Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
-| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，本 Feature 的 59 个工具经宿主注入的 `HostServices` 调用业务服务，见 [MCP 模块](modules/mcp.md#同实例只读服务例外) |
+| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，本 Feature 的 59 个工具经宿主注入的 `HostServices` 调用业务服务，见 [MCP 模块](modules/mcp.md#第一阶段结果) |
 
 节点错误详情、任务面板、诊断对话框和通知属于用户可见前端，布局、控件和文案由主 Agent 按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 与 [AGENTS.md 的用户可见前端改动流程](../AGENTS.md#用户可见前端改动)处理，不把设计判断委派给子代理。
 

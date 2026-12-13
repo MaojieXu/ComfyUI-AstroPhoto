@@ -85,12 +85,11 @@ class AstroPhotoExtension(ComfyExtension):
         host_name = f"[{listen}]" if ":" in listen else listen
         host_url = f"http://{host_name}:{port}" if listen and port else None
         allowed = runtime.trusted_local and not getattr(args, "tls_keyfile", None) and not getattr(args, "tls_certfile", None)
-        runtime.mcp = McpRuntime(host_url, runtime.runtime_instance_id, allowed=allowed,
+        runtime.mcp = McpRuntime(host_url, allowed=allowed,
                                  event_sink=make_event_sink(runtime.runlog),
                                  on_started=lambda: runtime.runlog.record(
                                      "mcp.started", "finished", outcome="succeeded", source="mcp.server",
                                      attrs={"port": MCP_PORT}),
-                                 route_prefix=runtime.mcp_route_prefix + "/",
                                  services=HostServices(runtime, host_url))
         caching = ComfyAPI().caching
         provider = prompt_result_cache_provider(caching.CacheProvider)

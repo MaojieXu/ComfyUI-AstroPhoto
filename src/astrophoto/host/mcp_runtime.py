@@ -87,15 +87,13 @@ class LocalOnly:
 
 
 class McpRuntime:
-    def __init__(self, host_url, host_instance_id, *, allowed=True, event_sink=None, route_prefix=None,
+    def __init__(self, host_url, *, allowed=True, event_sink=None,
                  on_started: Callable[[], bool] | None = None, services=None):
         self.host_url = host_url
-        self.host_instance_id = host_instance_id
         self.services = services
         self.allowed = allowed
         self.event_sink = event_sink
         self._on_started = on_started
-        self.route_prefix = route_prefix
         self.phase = "stopped"
         self.error = None
         self.connections = None
@@ -154,8 +152,8 @@ class McpRuntime:
 
                 stage = "create_application"
                 self.connections = ConnectionRegistry()
-                app = create_http_app(self.host_url, self.host_instance_id, self.connections,
-                                      route_prefix=self.route_prefix, event_sink=self._application_event,
+                app = create_http_app(self.host_url, self.connections,
+                                      event_sink=self._application_event,
                                       services=self.services)
                 stage = "bind_listener"
                 sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

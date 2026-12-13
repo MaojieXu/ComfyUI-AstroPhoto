@@ -112,7 +112,7 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 
 ### 数据根内协调
 
-开库默认使用用户目录 `~/.src/astrophoto/`；设置 `ASTROPHOTO_DATA_HOME` 可改用其他根，供同机并行宿主各自持有独立数据根。根登记 `config/roots.json` 核对实例和路径，`config/root-catalog.lock`、`config/<实例 ID>.lock` 和 `runtime/locks/host.lock` 协调独占开库。归属证据不一致时报告错误并保留现场。MCP 通过宿主公开 HTTP 获取路径。 [根目录协调实现](../../src/astrophoto/storage/data_root.py)
+开库默认使用用户目录 `~/.src/astrophoto/`；设置 `ASTROPHOTO_DATA_HOME` 可改用其他根，供同机并行宿主各自持有独立数据根。根登记 `config/roots.json` 核对实例和路径，`config/root-catalog.lock`、`config/<实例 ID>.lock` 和 `runtime/locks/host.lock` 协调独占开库。归属证据不一致时报告错误并保留现场。MCP 使用宿主注入的服务，数据根由宿主管理。 [根目录协调实现](../../src/astrophoto/storage/data_root.py)
 
 | 登记文件 | 位置 | 记录 | 写入时机 |
 | --- | --- | --- | --- |

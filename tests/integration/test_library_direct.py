@@ -5,7 +5,6 @@ from threading import Event
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 
-import httpx
 
 import pytest
 from fastmcp import Client
@@ -16,7 +15,7 @@ from astrophoto.assets.library import named
 from astrophoto.core.errors import StorageError, WriteUnconfirmed, commit_started
 from astrophoto.host.services import HostServices
 from astrophoto.mcp.server import create_server
-from tests.integration.test_photography_library import capture_equipment, import_items, library_client, request
+from tests.integration.test_photography_library import capture_equipment, import_items, library_host, request
 
 READS = ("list_assets", "resolve", "list_subframes", "inspect_folder")
 
@@ -36,10 +35,10 @@ def plain(payload):
     return result
 
 
-def bound(client, storage):
+def bound(client, host_runtime):
     """Return the shared services and the MCP server bound to the same runtime."""
     url = f"http://127.0.0.1:{client.server.port}"
-    services = HostServices(storage.host_runtime, url)
+    services = HostServices(host_runtime, url)
     return services, create_server(url, services=services)
 
 
@@ -60,17 +59,13 @@ async def sample(client, tmp_path):
 
 @asynccontextmanager
 async def live_tools(root):
-    async with library_client(root) as (client, storage):
+    async with library_host(root) as (client, host_runtime):
         await sample(client, root)
-        services, _ = bound(client, storage)
-        requests, events = [], []
-
-        def deny(request):
-            requests.append(request.url.path)
-            raise AssertionError("unexpected HTTP")
+        services, _ = bound(client, host_runtime)
+        events = []
 
         url = f"http://127.0.0.1:{client.server.port}"
-        server = create_server(url, services=services, transport=httpx.MockTransport(deny), event_sink=events.append)
+        server = create_server(url, services=services, event_sink=events.append)
         async with Client(server) as agent:
             async def call(tool, expected=None, **args):
                 result = await agent.call_tool("call_tool", {"name": "library_" + tool, "arguments": args},
@@ -82,7 +77,6 @@ async def live_tools(root):
                 return result.content[0].text
 
             yield call, events, services, client
-        assert requests == []
 
 
 def test_all_direct_calls_and_partial_batch(tmp_path):
@@ -208,9 +202,9 @@ def test_post_commit_recovery(tmp_path):
 
 def test_reads_match_the_http_projection(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             lights, _camera = await sample(client, tmp_path)
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             direct = await services.library.list_assets({"limit": "50", "sort": "name_asc"})
             over_http = correlated(await request(client, "GET", "/catalog/assets?limit=50&sort=name_asc", 200))
             assert direct == over_http
@@ -232,9 +226,9 @@ def test_reads_match_the_http_projection(tmp_path):
 
 def test_calibration_queries_match_the_http_projection(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             direct = await services.library.calibration_candidates({"collection_name": "Lights", "limit": "50"})
             over_http = correlated(await request(client, "GET", "/catalog/calibration_master?collection_name=Lights&limit=50", 200))
             assert direct == over_http
@@ -250,9 +244,9 @@ def test_calibration_queries_match_the_http_projection(tmp_path):
 
 def test_writes_match_the_http_receipts(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             body = {"name": "Dark", "patch": {"notes": "direct"}}
             before = (await services.library.resolve({"name": "Dark"}))["resource"]
             direct = await services.library.update_asset(body)
@@ -282,13 +276,13 @@ def test_writes_match_the_http_receipts(tmp_path):
 
 def test_deletion_matches_the_http_receipt(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             second = tmp_path / "dark2.fit"
             second.write_bytes(b"dark2")
             _lights, camera_id = await sample(client, tmp_path)
             await import_items(client, sources=[str(second)], catalog={
                 "kind": "calibration_master", "name": "Dark 2", "master_type": "dark", "camera_id": camera_id})
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             direct = await services.library.deletion_impact({"name": "Dark"})
             over_http = correlated(await request(client, "POST", "/library/named/deletion-impact", 200, {"name": "Dark"}))
             assert direct == over_http
@@ -310,9 +304,9 @@ def test_deletion_matches_the_http_receipt(tmp_path):
 
 def test_direct_errors_keep_the_domain_code_and_stage(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             with pytest.raises(StorageError) as missing:
                 await services.library.resolve({"name": "Missing"})
             assert missing.value.code == "LIBRARY_RECORD_NOT_FOUND"
@@ -334,9 +328,9 @@ def test_direct_errors_keep_the_domain_code_and_stage(tmp_path):
 
 def test_mcp_reports_an_unconfirmed_deletion_without_retrying(tmp_path, monkeypatch):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, server = bound(client, storage)
+            services, server = bound(client, host_runtime)
 
             attempts = []
 
@@ -360,10 +354,10 @@ def test_mcp_reports_an_unconfirmed_deletion_without_retrying(tmp_path, monkeypa
 
 def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(tmp_path, monkeypatch):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, storage)
-            host = storage.host_runtime
+            services, _ = bound(client, host_runtime)
+            host = host_runtime
             entered, release = Event(), Event()
 
             def pause_read(runtime, kind, filters):
@@ -401,13 +395,14 @@ def test_unconfirmed_collection_removal_keeps_the_catalog_state(tmp_path, monkey
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
+            storage = host_runtime.storage
             camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source)], catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group"})
             member, = (await request(client, "GET", "/catalog/subframe_collection/" + receipt["collection_id"]
                                      + "/files", 200))["items"]
-            _, server = bound(client, storage)
+            _, server = bound(client, host_runtime)
             removed = storage.assets.resolve_asset(member["id"])
 
             def fail(*_):
@@ -440,7 +435,8 @@ def test_partial_collection_removal_keeps_the_recovery_identifiers(tmp_path, mon
         source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
+            storage = host_runtime.storage
             camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=list(map(str, sources)), catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group"})
@@ -455,7 +451,7 @@ def test_partial_collection_removal_keeps_the_recovery_identifiers(tmp_path, mon
                     raise PermissionError("file in use")
                 return unlink(path, *args, **kwargs)
 
-            _, server = bound(client, storage)
+            _, server = bound(client, host_runtime)
             monkeypatch.setattr(Path, "unlink", block)
             async with Client(server, mode="legacy") as agent:
                 preview = (await agent.call_tool("library_deletion_impact", {"name": "Group"})).data
@@ -483,7 +479,7 @@ def test_completed_removal_reports_pending_cleanup(tmp_path, monkeypatch):
     source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=[str(source)], catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group"})
@@ -496,7 +492,7 @@ def test_completed_removal_reports_pending_cleanup(tmp_path, monkeypatch):
                     raise PermissionError("marker in use")
                 return unlink(path, *args, **kwargs)
 
-            _, server = bound(client, storage)
+            _, server = bound(client, host_runtime)
             monkeypatch.setattr(Path, "unlink", block)
             async with Client(server, mode="legacy") as agent:
                 preview = (await agent.call_tool("library_deletion_impact", {"name": "Group"})).data
@@ -513,7 +509,7 @@ def test_completed_removal_reports_pending_cleanup(tmp_path, monkeypatch):
 
 def test_paged_subframes_match_the_http_projection(tmp_path):
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             _camera, train_id = await capture_equipment(client)
             lights = tmp_path / "lights"
             lights.mkdir()
@@ -522,7 +518,7 @@ def test_paged_subframes_match_the_http_projection(tmp_path):
             await import_items(client, sources=[str(lights)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "light",
                 "equipment_train_id": train_id})
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             direct = await services.library.list_subframes({"name": "Lights", "limit": "1"})
             over_http = correlated(await request(client, "POST", "/library/named/subframes", 200,
                                                  {"name": "Lights", "limit": 1}))
@@ -583,11 +579,11 @@ def test_subframe_deletion_matches_the_http_receipt(tmp_path):
         source.write_bytes(b"original")
 
     async def exercise():
-        async with library_client(tmp_path) as (client, storage):
+        async with library_host(tmp_path) as (client, host_runtime):
             camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=list(map(str, sources)), catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group"})
-            services, _ = bound(client, storage)
+            services, _ = bound(client, host_runtime)
             direct_impact = await services.library.deletion_impact(
                 {"name": "Group", "file_name": "first.fit"})
             http_impact = correlated(await request(client, "POST", "/library/named/deletion-impact", 200,

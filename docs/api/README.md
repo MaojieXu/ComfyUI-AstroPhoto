@@ -2,7 +2,7 @@
 
 本页负责跨边界接口的导航、查询方式、通用约定与生成维护；操作和错误由 [HTTP 契约](http/contracts.md)与 [MCP 契约](mcp/contracts.md)定义，业务规则见 `docs/modules/`。接口、注册或生成器变化时更新契约、清单、示例和测试。
 
-浏览器前端使用扩展在宿主上注册的 HTTP 接口，外部 Agent 使用内置 MCP 服务；MCP 只经公开 HTTP 接口操作业务数据，不直接访问扩展业务数据库。
+浏览器前端使用扩展在宿主上注册的 HTTP 接口，外部 Agent 使用内置 MCP 服务；MCP 经宿主注入的公开业务服务操作业务数据，不直接访问扩展业务数据库。
 
 - [HTTP 契约与示例](http/contracts.md)：授权、操作、副作用和错误。
 - [MCP 契约与示例](mcp/contracts.md)：工具返回、调用链、确认与错误。
@@ -35,11 +35,9 @@ uv run pytest tests/packaging/test_api_inventory.py -q
 
 `api_inventory` 在进程内注册标准 Siril Bundle 的路由并读取本机 MCP 服务的工具目录，只需项目环境。渲染后的页面链接到仓库中的手写契约与示例，可以用任意本地目录查看。漂移测试分别核对：实际注册表与清单一致、运行时模型产生的 JSON Schema 覆盖、生成页包含每个清单条目、示例能按实际 Schema 校验、重复生成字节一致。
 
-## 私有实例前缀
-
-启用 MCP 时，除 `mcp` 分组和 `/canvas/socket` 外的路由（含 `status`）还会在 `/astrophoto-instance/{uuid}/astrophoto/v1/**` 上再注册一份，前缀每次运行随机生成。宿主内嵌的 MCP 经该前缀访问所属宿主，请求须带 `X-AstroPhoto-Agent: 1` 和单值 `X-AstroPhoto-Runtime-ID`，不满足时返回 403。浏览器和外部 Agent 只用 `/astrophoto/v1`；镜像路由随运行时产生，不进入清单和生成页。前缀见 [bootstrap.py](../../src/astrophoto/host/bootstrap.py)，镜像注册与身份校验见 [routes.py](../../src/astrophoto/api/routes.py)。
-
 ## HTTP 通用约定
+
+[路由注册](../../src/astrophoto/api/routes.py)只注册公开路径。MCP 不注册镜像，不经扩展 HTTP 调用业务服务。公开 HTTP 上的可选 `X-AstroPhoto-Runtime-ID` 和 `X-AstroPhoto-Instance-ID` 仍由 HTTP 入口处理。
 
 扩展路由前缀为 `/astrophoto/v1`。设备、素材与存储各自使用请求授权策略，共同依赖受信本机部署、回环请求及 Host、Origin、转发头检查；部分操作还限定浏览器或本机 Agent 身份。设置 `X-AstroPhoto-Instance-ID` 时，实例身份不一致返回 `TARGET_INSTANCE_MISMATCH`。实现见 [security.py](../../src/astrophoto/api/security.py)。
 

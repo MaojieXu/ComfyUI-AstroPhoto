@@ -7,7 +7,6 @@ from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
-import httpx
 import numpy as np
 import pytest
 from aiohttp import web
@@ -38,21 +37,15 @@ def _host(root):
 
 @asynccontextmanager
 async def _agent(runtime, registry=None):
-    requests = []
-
-    def forbid(request):
-        requests.append(request.url)
-        raise AssertionError("Canvas tools cannot fall back to HTTP")
 
     services = HostServices(runtime, URL)
-    server = create_server(URL, transport=httpx.MockTransport(forbid), connections=registry,
-                           host_instance_id=runtime.runtime_instance_id, services=services)
+    server = create_server(URL, connections=registry,
+                           services=services)
     async with Client(server) as agent:
         async def invoke(name, **args):
             return await agent.call_tool("call_tool", {"name": name, "arguments": args}, raise_on_error=False)
 
         yield invoke
-    assert requests == []
 
 
 @asynccontextmanager

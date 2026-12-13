@@ -2,11 +2,10 @@
 
 import httpx
 
-from ..config import resolve_comfy_url
-from .http import PublicHTTP
+from ..config import HTTP_TIMEOUT, resolve_comfy_url
 
 
-async def fetch_status(client: PublicHTTP) -> dict:
+async def fetch_status(client: httpx.AsyncClient) -> dict:
     # Relative request paths preserve a configured reverse-proxy prefix.
     stats = await client.get("system_stats")
     stats.raise_for_status()
@@ -25,7 +24,8 @@ async def fetch_status(client: PublicHTTP) -> dict:
     }
 
 
-async def diagnose(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None, session=None) -> dict:
+async def diagnose(base_url: str, *, transport: httpx.AsyncBaseTransport | None = None) -> dict:
     """Probe system stats and the stable node ID without running a workflow."""
-    http = PublicHTTP(resolve_comfy_url(base_url), transport, session=session)
-    return await fetch_status(http)
+    async with httpx.AsyncClient(base_url=resolve_comfy_url(base_url), transport=transport,
+                                 trust_env=False, follow_redirects=False, timeout=HTTP_TIMEOUT) as client:
+        return await fetch_status(client)

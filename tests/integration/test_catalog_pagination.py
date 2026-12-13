@@ -77,13 +77,14 @@ def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_coun
 
 def test_catalog_cursor_recovers_after_writes_and_anchor_removal(tmp_path, monkeypatch):
     from fastmcp.exceptions import ToolError
-    from tests.integration.test_photography_library import library_client, request
+    from tests.integration.test_photography_library import library_host, request
 
 
     async def exercise():
-        async with library_client(tmp_path) as (browser, storage):
+        async with library_host(tmp_path) as (browser, host_runtime):
+            storage = host_runtime.storage
             url = f"http://127.0.0.1:{browser.server.port}"
-            async with Client(create_server(url, services=HostServices(storage.host_runtime, url)),
+            async with Client(create_server(url, services=HostServices(host_runtime, url)),
                               mode="legacy") as agent:
                 def insert(*names):
                     with storage.db.session(transaction="write") as session:

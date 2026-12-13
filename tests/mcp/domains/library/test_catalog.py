@@ -1,7 +1,6 @@
 import asyncio
 import base64
 
-import httpx
 import pytest
 from fastmcp import Client
 
@@ -187,22 +186,6 @@ def test_catalog_errors_exclude_untrusted_message():
             assert UNSAFE_DETAIL not in result.content[0].text
 
     asyncio.run(exercise())
-
-
-def test_host_client_distinguishes_invalid_json_from_transport_defect():
-    from fastmcp.exceptions import ToolError
-    from astrophoto.mcp.api.http import PublicHTTP
-
-    def fail(_request):
-        raise TypeError("transport defect")
-
-    async def run():
-        api = PublicHTTP("http://127.0.0.1:8188", httpx.MockTransport(fail))
-        with pytest.raises(ToolError, match="INVALID_REQUEST"):
-            await api.request_object("POST", "equipment", body={"invalid": object()})
-        with pytest.raises(TypeError, match="transport defect"):
-            await api.request_object("POST", "equipment", body={})
-    asyncio.run(run())
 
 
 def test_library_list_forwards_combined_project_and_unknown_filters():
