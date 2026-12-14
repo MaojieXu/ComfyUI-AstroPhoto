@@ -106,7 +106,14 @@ export function registerFileWidgets(host: ComfyApp) {
         widget.onRemove = () => { observer.disconnect(); dispose(); remove?.call(widget); };
         return { widget };
       };
-      return { ASTRO_FILE_SOURCE: picker(false), ASTRO_FOLDER_SOURCE: picker(true), ASTRO_IMPORT_CATALOG: importSettingsWidget(host),
+      const geometry: Widgets[string] = (node, name, input) => {
+        // ComfyUI wraps list values in __value__ when it builds the execution prompt.
+        const widget = node.addWidget('text', name, '', () => {}, {});
+        Object.assign(widget, {value: input[1]?.default ?? null});
+        widget.hidden = true;
+        return { widget };
+      };
+      return { ASTRO_RECT: geometry, ASTRO_POINTS: geometry, ASTRO_FILE_SOURCE: picker(false), ASTRO_FOLDER_SOURCE: picker(true), ASTRO_IMPORT_CATALOG: importSettingsWidget(host),
         ASTRO_FILE_SELECTION: (node, name) => mountSelectionWidget(host, node, name, false),
         ASTRO_REFERENCE_FILE: (node, name) => mountSelectionWidget(host, node, name, true) };
     },

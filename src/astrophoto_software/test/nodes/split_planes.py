@@ -1,6 +1,8 @@
 """Split synthetic RGGB mosaics without any external processing software."""
 
-from astrophoto.workflow import Batch, Input, NodeDefinition, Output
+from astrophoto.workflow import Batch, Input, NodeDefinition, Output, Preview
+
+from . import CATEGORY
 
 image = Input("image", "IMAGE_PATH", preview=True)
 planes = tuple(Output(name, "IMAGE_PATH", generated=True, preview=True)
@@ -19,5 +21,9 @@ def split_planes(ctx):
         ctx.env.save(pixels[row::2, column::2], header, ctx.output_path(port))
 
 
-NODE = NodeDefinition(node_id="TestSplitPlanes", display_name="Split RGGB", inputs=(image,),
-                      outputs=planes, execution=Batch(source=image), backend=split_planes)
+NODE = NodeDefinition(category=CATEGORY, node_id="TestSplitPlanes", display_name="Split RGGB", inputs=(image,),
+                      components=(Preview(image, *planes, default=planes[0]),),
+                      outputs=planes, output_size=lambda port, sizes, params: tuple(
+                          (length + 1 - offset) // 2 for length, offset in zip(
+                              sizes["image"], divmod([p.id for p in planes].index(port), 2)[::-1], strict=True)),
+                      execution=Batch(source=image), backend=split_planes)

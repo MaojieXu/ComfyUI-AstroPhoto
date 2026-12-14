@@ -72,7 +72,7 @@ class AstroPhotoExtension(ComfyExtension):
         node_types = await self.get_node_list()
         for node_type in node_types:
             registration = getattr(node_type, "astrophoto_registration", None)
-            if registration is not None and registration.node_id == "AstroPhotoFileSource":
+            if registration is not None:
                 runtime.previews[registration.node_id] = registration
                 continue
             declaration = getattr(node_type, "astrophoto_definition", None)

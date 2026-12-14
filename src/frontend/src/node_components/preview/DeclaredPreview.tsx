@@ -1,0 +1,326 @@
+import { computed, defineComponent, onUnmounted, reactive, ref, shallowRef, useId, watch, type VNodeChild } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { LGraphNode } from '@comfyorg/comfyui-frontend-types';
+import type { ComfyApp } from '@/host/comfy';
+import { cacheNode, workflowCache } from '@/host/workflowCache';
+import { ApiError, isRecord, requestJson } from '@/api/client';
+import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
+import { Button } from '@/shared/designSystem';
+import type { Definition, NodeBinding, Viewer } from '../bindings';
+import type { Parameters } from '../controls';
+import { GeometryEditor } from '../selectors';
+import { Inspector } from './Inspector';
+import { dependencies, graphInputs } from './graph';
+import { defaultPreviewFactor } from './settings';
+import './declared.css';
+
+type Props = { host: ComfyApp; node: LGraphNode; bindings: Map<string,NodeBinding>; viewer: Viewer;
+  def: Definition; model: Parameters; controls: ()=>VNodeChild };
+type Result = { independent_stretch?: boolean; frames: {id:string;name:string}[]; image?: string; before?: string; aligned: boolean;
+  frame?: string; version:string; original:number[]; dimensions:number[]; total:number; failures:{filename:string;reason:string}[] };
+type Selection = { expanded:boolean; source:number; frame?:string; sequenceFrame?:string; mode:string; linked:boolean };
+type Session = { live:string; views:Map<string,Selection> };
+const sessions = new WeakMap<object,Session>();
+let nextSnapshot = 0;
+
+function failureText(error: unknown) {
+  if (!(error instanceof ApiError)) return error instanceof Error ? error.message : String(error);
+  const reason = error.details?.preview_reason;
+  return [error.code, typeof reason === 'string' ? reason : '', error.stage, error.reasonCode, error.requestId]
+    .filter(Boolean).join(' · ');
+}
+
+export const DeclaredPreview = defineComponent((props:Props) => {
+  const {host,node,viewer,model} = props;
+  const {t} = useI18n();
+  const id = useId();
+  const store = host.extensionManager.workflow;
+  const workflow = store.activeWorkflow;
+  const tab = workflow ?? node;
+  if (!sessions.has(tab)) sessions.set(tab,reactive({live:'',views:new Map<string,Selection>()}));
+  const session = sessions.get(tab)!;
+  const owner = String(node.id)+'/'+viewer.id;
+  if (!session.views.has(owner)) session.views.set(owner,{ expanded:false,
+    source:viewer.sources.findIndex(s=>s.port===viewer.default.port && s.direction===viewer.default.direction),
+    mode:'normal', linked:true });
+  const view = session.views.get(owner)!;
+  const live = computed(()=>session.live===owner);
+  const inspector = ref(false);
+  const editing = ref(true);
+  const compare = ref(false);
+  const comparing = ()=>compare.value && inspector.value && source.value.direction==='output';
+  const selected = reactive({index:0});
+  const visible = ()=>view.expanded || inspector.value;
+  const active = ()=>workflow===store.activeWorkflow && !store.isBusy && !host.configuringGraph && !!node.graph;
+  const source = computed(()=>viewer.sources[view.source]);
+  const sequenceSource = computed(()=>{
+    const current = source.value;
+    const def = props.def;
+    const ports = current.direction==='input' ? [...def.inputs,...def.extra_inputs] : def.outputs;
+    return ports.find(field=>field.id===current.port)?.type==='FOLDER_PATH';
+  });
+  const candidates = shallowRef<Result['frames']>([]);
+  const editor = computed(()=> {
+    const current = source.value;
+    if (current.direction!=='input') return undefined;
+    for (const component of props.def.components) {
+      if (!('view' in component) || component.view!==viewer.id) continue;
+      const field = props.def.parameters.find(f=>f.id===component.bind);
+      if (field?.relative_to?.port===current.port) return field;
+    }
+    return undefined;
+  });
+  const data = shallowRef<Result>();
+  const reference = shallowRef<Result>();
+  const referenceError = ref('');
+  const status = ref('');
+  const busy = ref(false);
+  let controller: AbortController | undefined;
+  let debounce = 0;
+  let previous: unknown[] = [];
+  let foreground = false;
+  const cache = workflowCache(host);
+  function observed() {
+    return [defaultPreviewFactor.value,cache?.generation.value,cache?.storageReady.value,
+      ...dependencies(node,source.value.direction==='input'?source.value.port:undefined)];
+  }
+  function changed(next: unknown[]) {
+    return next.length!==previous.length || next.some((v,i)=>v!==previous[i]);
+  }
+  function stop() {
+    window.clearTimeout(debounce);
+    debounce = 0;
+    controller?.abort();
+    controller = undefined;
+    busy.value = false;
+  }
+  function invalidate() {
+    stop();
+    data.value = undefined;
+    status.value = t('declaredPreview.stale');
+    if (live.value && active() && visible()) debounce = window.setTimeout(()=>void load(true),200);
+  }
+  let automatic = false;
+  async function load(fromLive=false) {
+    if (!active() || !visible()) return;
+    stop();
+    automatic = fromLive;
+    previous = observed();
+    foreground = true;
+    controller = new AbortController();
+    const {signal} = controller;
+    busy.value = true;
+    status.value = t('nodePreview.loading');
+    const current = source.value;
+    try {
+      const location = await cacheNode(host,node);
+      if (signal.aborted || !active()) return;
+      if (!location) {status.value = t('declaredPreview.notReady'); return;}
+      const target = { node:location.node_id,...current, frame:sequenceSource.value ? view.frame : undefined, mode:view.mode, linked:view.linked,
+        compare_input: comparing()
+          ? viewer.sources.find(s=>s.direction==='input')?.port : undefined };
+      const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
+        sequence:++nextSnapshot,tab:location.tab_id,graph:graphInputs(host,props.bindings),binning:defaultPreviewFactor.value,target,
+      },signal,null);
+      if (signal.aborted || !active()) return;
+      if (changed(observed())) { scan(); return; }
+      if (!isRecord(result) || !Array.isArray(result.frames)) throw new ApiError('schema');
+      const response = result as Result;
+      candidates.value = response.frames;
+      data.value = response;
+      if (response.frame) view.frame = response.frame;
+      status.value = response.image ? '' : t(response.frames.length?'declaredPreview.missing':'declaredPreview.empty');
+    } catch (error) {
+      if (!signal.aborted && active()) {
+        if (changed(observed())) { scan(); return; }
+        data.value = undefined;
+        const details = error instanceof ApiError ? error.details : undefined;
+        if (Array.isArray(details?.frames) && details.frames.every(f=>isRecord(f) &&
+            typeof f.id==='string' && typeof f.name==='string')) {
+          candidates.value = details.frames;
+          if (typeof details.frame==='string') view.frame = details.frame;
+        }
+        status.value = [t('nodePreview.failed'),node.id,current.port,failureText(error)].join(' · ');
+      }
+    } finally {
+      if (!signal.aborted) busy.value = false;
+    }
+  }
+  // Compare display modes on the same frame unless the user chose input/output comparison.
+  watch([inspector, data, comparing, editing], async (_, __, cleanup) => {
+    reference.value = undefined;
+    referenceError.value = '';
+    const image = data.value;
+    if (!inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
+    const request = new AbortController();
+    cleanup(() => request.abort());
+    const signal = request.signal;
+    try {
+      const location = await cacheNode(host,node);
+      if (signal.aborted || !location || !active()) return;
+      const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
+        sequence:++nextSnapshot,tab:location.tab_id, graph:graphInputs(host,props.bindings), binning:defaultPreviewFactor.value,
+        target:{node:location.node_id,...source.value,frame:image.frame,
+          mode:view.mode==='none'?'normal':'none',linked:view.linked},
+      },signal,null);
+      if (signal.aborted || !active() || changed(observed())) return;
+      if (!isRecord(result) || !result.image || result.version!==image.version || result.frame!==image.frame) {
+        referenceError.value=t('nodePreview.unaligned');
+        return;
+      }
+      reference.value=result as Result;
+    } catch (error) {
+      if (!signal.aborted) referenceError.value=[t('nodePreview.compare'),node.id,source.value.port,
+        failureText(error)].join(' · ');
+    }
+  });
+  function scan() {
+    if (!active() || !visible()) {
+      if (foreground) stop();
+      foreground = false;
+      return;
+    }
+    const next = observed();
+
+    if (!foreground) {
+      foreground = true;
+      if (live.value || !previous.length) {void load(live.value);return;}
+    }
+    if (changed(next)) {
+      if (!sequenceSource.value) view.frame=undefined;
+      const ready = next[2] && !previous[2];
+      previous = next;
+      if (ready) void load();
+      else invalidate();
+    }
+  }
+  const timer = window.setInterval(scan,150);
+  watch(()=>store.activeWorkflow,scan);
+  watch(defaultPreviewFactor,scan);
+  watch(()=>model.tick.value,scan);
+  watch(live,enabled=>{
+    if (enabled) void load(true);
+    else if (automatic || debounce) {
+      stop();
+      if (!data.value) status.value=t('declaredPreview.stale');
+    }
+  });
+  onUnmounted(()=>{
+    stop();
+    window.clearInterval(timer);
+    if (workflow===store.activeWorkflow && !host.configuringGraph && !store.isBusy) {
+      session.views.delete(owner);
+      if (live.value) session.live='';
+    }
+  });
+  function closeIfHidden() {
+    if (!visible()) {
+      stop();
+      if (live.value) session.live='';
+      data.value = undefined;
+      foreground = false;
+    }
+  }
+  function refresh() {data.value=undefined;void load();}
+  function button(label:string,action:()=>void,pressed?:boolean,disabled=false) {
+    const aria = label==='◀' ? t('declaredPreview.previous') : label==='▶' ? t('declaredPreview.next') : undefined;
+    return <Button size="sm" aria-label={aria} variant={pressed?'primary':'secondary'} aria-pressed={pressed} disabled={disabled}
+      {...{type:'button',onClick:action}}>{label}</Button>;
+  }
+  const liveButton = ()=>button(t('declaredPreview.live'),()=>{session.live=live.value?'':owner;},live.value);
+  function chooseFrame(frame:string) {view.frame=frame;refresh();}
+  function toolbar(suffix:string) {
+    const def = props.def;
+    const frames = candidates.value;
+    const index = frames.findIndex(f=>f.id===view.frame);
+    const sources = viewer.sources.map((s,i)=>{
+      const fields = s.direction==='input'?[...def.inputs,...def.extra_inputs]:def.outputs;
+      const field = fields.find(f=>f.id===s.port);
+      return {value:String(i),label:field?.display_name ?? s.port,sequence:field?.type==='FOLDER_PATH'};
+    });
+    const uid = id+suffix;
+    const chooseSource = (value:string) => {
+      // Only sequences share a frame cursor. Independent single-image ports resolve their own identity.
+      if (sources[view.source].sequence) view.sequenceFrame=view.frame;
+      candidates.value=[];
+      view.source=Number(value);
+      view.frame=sources[view.source].sequence ? view.sequenceFrame : undefined;
+      selected.index=0;
+      refresh();
+    };
+    return <div class="ap-view-controls">
+      {sources.length===2 ? <div class="ap-node-preview-toolbar" role="group" aria-label={t('declaredPreview.source')}>
+        {sources.map(s=>button(s.label,()=>{if (s.value!==String(view.source)) chooseSource(s.value);},s.value===String(view.source)))}
+      </div> : sources.length>2 && <div class="ap-declared-field"><label for={uid}>{t('declaredPreview.source')}</label>
+        <ComfySingleSelect compact id={uid} label={t('declaredPreview.source')} value={String(view.source)}
+          options={sources} onChange={chooseSource}/></div>}
+      {(frames.length>1 || (frames.length && index<0)) ? <div class="ap-declared-field">
+        <label for={uid+'f'}>{t('nodeComponents.previewFile')}</label>
+        <ComfySingleSelect compact id={uid+'f'} label={t('nodeComponents.previewFile')} value={view.frame??''}
+          options={frames.map(f=>({value:f.id,label:f.name}))} onChange={chooseFrame}/>
+        <div>{button('◀',()=>chooseFrame(frames[index-1].id),undefined,index<=0)}
+          {index+1} / {frames.length}
+          {button('▶',()=>chooseFrame(frames[index+1].id),undefined,index<0 || index>=frames.length-1)}</div>
+      </div> : null}
+      <div class="ap-node-preview-toolbar">
+        {['none','normal','strong'].map(mode=>button(t('nodePreview.stretchModes.'+mode),()=>{
+          if (view.mode!==mode) {view.mode=mode;refresh();}
+        },view.mode===mode))}
+        {button(t('nodePreview.linkChannels'),()=>{view.linked=!view.linked;refresh();},view.linked,view.mode==='none')}
+      </div>
+    </div>;
+  }
+  if (view.expanded) queueMicrotask(scan);
+  return ()=>{
+    const response = data.value;
+    const src = response?.image ? 'data:image/png;base64,'+response.image : '';
+    const comparison = comparing() ? response?.before : reference.value?.image;
+    const before = comparison ? 'data:image/png;base64,'+comparison : undefined;
+    const labels = comparing() ? undefined : {
+      before:t(view.mode==='none'?'nodePreview.stretchModes.normal':'nodePreview.stretchModes.none'),
+      after:t('nodePreview.stretchModes.'+view.mode),
+    };
+    const field = editor.value;
+    const overlay = (fields=false)=>field && response?.image && <GeometryEditor key={field.id} field={field} src={src}
+      model={model} selected={selected} size={response.original} fields={fields}/>;
+    const comparisonStatus = response?.independent_stretch ? t('declaredPreview.independent')
+      : comparing() && src && !before ? t('nodePreview.unaligned') : '';
+    const issue = status.value || referenceError.value || comparisonStatus;
+    const failures = response?.failures ?? [];
+    const partial = failures.length && response ? <details><summary>{t('declaredPreview.partial',
+      {ok:response.total-failures.length,total:response.total})}</summary>
+      {failures.map(f=><div>{f.filename} · {f.reason}</div>)}</details> : null;
+    return <section class="ap-node-preview">
+      <div class="ap-node-preview-toolbar">
+        {button((view.expanded?'▾ ':'▸ ')+t('nodePreview.preview'),()=>{
+          view.expanded=!view.expanded;
+          if (view.expanded) {if (!inspector.value) void load();}
+          else closeIfHidden();
+        })}
+        {view.expanded && liveButton()}
+        {view.expanded && button(t('actions.refresh'),refresh,undefined,busy.value)}
+        {view.expanded && button(t('nodePreview.openImage'),()=>{
+          inspector.value=true;
+        })}
+      </div>
+      {view.expanded && <>{toolbar('n')}
+        <div class="ap-canvas-preview">
+          {src ? (overlay() || <img src={src} alt={source.value.port} draggable={false}/>) : <span role="status">{issue}</span>}
+        </div>
+        {overlay(true)}{partial}
+      </>}
+      {inspector.value && <Inspector title={props.def.display_name}
+        preview={{before,after:src,labels,aligned:comparing()?response?.aligned:!!before,width:response?.dimensions?.[0],height:response?.dimensions?.[1]}}
+        imageEditor={editing.value?overlay():undefined} status={issue}
+        tools={<>{liveButton()}
+          {source.value.direction==='output' && viewer.sources.some(s=>s.direction==='input') &&
+            button(t('nodePreview.compare'),()=>{compare.value=!compare.value;refresh();},compare.value)}
+          {field && button(t(editing.value?'declaredPreview.view':'declaredPreview.edit'),
+          ()=>{editing.value=!editing.value;})}</>}
+        parameters={<>{toolbar('i')}{props.controls()}{overlay(true)}{partial}</>}
+        onReset={()=>{for (const f of props.def.parameters) model.write(f.id,f.default);}}
+        onRefresh={refresh} refreshDisabled={busy.value}
+        onClose={()=>{inspector.value=false;closeIfHidden();}}/>}
+    </section>;
+  };
+},{props:['host','node','def','viewer','bindings','model','controls']});

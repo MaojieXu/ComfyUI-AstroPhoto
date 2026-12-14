@@ -13,7 +13,16 @@ export type FileNodeWidget = {
   inspector: { analysis: string[]; parameters: string[] } | null;
 };
 
-type NodeBinding = NodeWidget | FileNodeWidget;
+export type Source = { direction: 'input' | 'output'; port: string };
+export type Field = { id: string; display_name: string; type: string; default?: unknown; min?: number; max?: number;
+  step?: number; options?: string[]; relative_to?: Source };
+export type Viewer = { type: 'Preview'; id: string; default: Source; sources: Source[] };
+export type Control = { type: 'Slider' | 'Toggle' | 'Select' | 'NumberField'; bind: string };
+export type Selector = { type: 'RectSelector' | 'PointsSelector'; view: string; bind: string };
+export type Definition = { display_name: string; inputs: Field[]; extra_inputs: Field[]; outputs: Field[];
+  parameters: Field[]; components: (Viewer | Control | Selector)[] };
+export type Declared = { mode: 'declared'; node_type: string; definition: Definition; zh: Definition };
+export type NodeBinding = NodeWidget | FileNodeWidget | Declared;
 const bindings = new WeakMap<ComfyApp, Promise<Map<string, NodeBinding>>>();
 const optionalString = (value: unknown) => value === null || typeof value === 'string';
 const stringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -22,6 +31,8 @@ const optionalInspector = (value: unknown) => value === null ||
 
 function isNodeBinding(value: unknown): value is NodeBinding {
   if (!isRecord(value) || typeof value.node_type !== 'string') return false;
+  if (value.mode === 'declared') return [value.definition, value.zh].every(item =>
+    isRecord(item) && ['inputs', 'extra_inputs', 'outputs', 'parameters', 'components'].every(key => Array.isArray(item[key])));
   if (value.mode === 'files') {
     return (value.origin === 'source' || value.origin === 'inputs' || value.origin === 'result') &&
       optionalString(value.port) && (value.source_slot === null || typeof value.source_slot === 'number') &&

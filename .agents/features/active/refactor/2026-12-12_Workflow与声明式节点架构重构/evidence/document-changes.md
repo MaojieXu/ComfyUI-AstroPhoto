@@ -1,5 +1,23 @@
 # Workflow 与声明式节点架构重构 · 文件变更明细
 
+## 2026-12-14 · Step 2.2 输出显示范围与旧接口
+
+修改 `src/astrophoto/workflow/definition.py`、`src/astrophoto/workflow/preview/{cache,compute,display,service,routes}.py`、`src/astrophoto_software/test/nodes/threshold.py`、`docs/modules/workflow.md`、`docs/api/http/contracts.md` 及本 Feature 的 `phase2/{step-2.2,review-2.2}.md`、`log.md` 和本记录。临时新增并移除 `.artifact/ranges22.py`。
+
+## 2026-12-14 · Step 2.2 九项修复
+
+更新 `src/astrophoto/workflow/execution/batch.py`、`src/astrophoto/workflow/preview/{service,compute,routes}.py`、`src/frontend/src/node_components/{selectors.tsx,preview/DeclaredPreview.tsx}`、`src/frontend/src/i18n/locales/{en,zh}/sidebar.json`、`js/main.js`、`docs/api/{http/contracts.md,inventory.json}`、本 Feature 的 `phase2/{step-2.2,review-2.2}.md`、`log.md` 和本记录。临时新增并删除 `.artifact/fix22.py`、`src/frontend/tests/components/Review22Recovery.test.ts`。
+
+2026-12-14 更新本 Feature 的 `phase2/step-2.2.md`、`phase2/review-2.2.md`、`log.md` 及本记录，区分查看区域与业务裁剪、缩放。未修改代码。
+
+## 2026-12-14 · Step 2.2 验收与代码审查
+
+新增 `phase2/review-2.2.md`，更新本 Feature 的 `log.md`、`phase2/plan.md`、`phase2/step-2.2.md` 与本记录。临时创建并移除 `.artifact/review22_check.py`、`.artifact/review22_check2.py`。业务实现不变。
+
+## 2026-12-14 · Step 2.4 开库计划
+
+本 Feature 新增 `phase2/step-2.4.md`，修改 `plan.md`、`phase2/plan.md`、`phase2/step-2.3.md`、`log.md`、`closure/test-matrix.md` 和本记录，补入后端开库、页面状态与无侧栏验收。未修改业务实现或现行规则。
+
 ## 2026-12-14 Phase 1 测试适配、审查及修复
 
 - 新增 `tests/backend/test_workflow_execution.py`、`tests/backend/test_workflow_batch.py`、`tests/nodes/test_declarative_registration.py` 和 `tests/host/declarative_execution.py`。
@@ -532,3 +550,48 @@
 
 - 修改 src/astrophoto/storage/cache.py 与 workflow 下 execution/batch.py、preview/cache.py、preview/compute.py、preview/service.py。共享在途预算和失败分类，统一输出引用，按计算身份管理取消，保护最佳记录。
 - 更新 phase2/step-2.1.md、03-engineering/04-preview.md、closure/plan.md、log.md，记录六项验证及两项暂缓。
+
+## 2026-12-14 · Step 2.2 大图参数编辑
+
+- 更新本 Feature 的 `log.md`、`phase2/step-2.2.md` 和 `04-frontend/02-node-components.md`，在本记录 `evidence/document-changes.md` 登记。明确每个 Preview 自带 Inspector，按现有分栏布局复用全部参数控件，补入联动、保存与重开验收。仅设计，未改业务代码。
+
+## 2026-12-14 · Step 2.2 首次展开
+
+- 更新本 Feature 的 `log.md`、`02-flows/02-node-preview.md`、`04-frontend/02-node-components.md`、`phase2/step-2.1.md`、`phase2/step-2.2.md` 和本记录 `evidence/document-changes.md`。确认首次展开自动请求一次、Live 默认关闭，区分取图请求与缓存命中后的实际计算次数。仅更新设计和验收场景。
+
+## 2026-12-14 · Step 2.2 最后一个预览视图关闭
+
+- 更新本 Feature 的 `log.md`、`02-flows/02-node-preview.md`、`04-frontend/02-node-components.md`、`phase2/step-2.1.md`、`phase2/step-2.2.md` 和本记录 `evidence/document-changes.md`。记录关闭顺序、自动关闭 Live、保留共享计算及重开后的手动模式。未修改业务代码。
+
+## 2026-12-14 · Step 2.2 工作流标签切换
+
+- 更新本 Feature 的 `log.md`、`02-flows/02-node-preview.md`、`04-frontend/02-node-components.md`、`phase2/step-2.1.md`、`phase2/step-2.2.md` 和本记录 `evidence/document-changes.md`。明确后台暂停 Live、前台自动恢复及双画布验收。仅更新设计。
+
+## 2026-12-14 · Step 2.2 批量输入尺寸
+
+- 更新本 Feature 的 `log.md`、`phase2/step-2.2.md`、`03-engineering/03-node-components.md` 和本记录 `evidence/document-changes.md`。记录单参数方案、尺寸冲突示例及批量验收。
+- 同日更新以上四份文档，确认 `require_same_size` 默认 `False`，补充省略与显式关闭的一致性验收，以及待定的预览裁剪边界示例。未修改业务代码。
+
+## 2026-12-14 · Q15.2 预览裁剪边界
+
+- 更新本 Feature 的 `log.md`、`phase2/step-2.2.md`、`03-engineering/03-node-components.md` 和本记录 `evidence/document-changes.md`。记录向外取整、原始选区保留及三组验收数据。仅更新设计。
+- 同日更新以上四份文档，从裁剪计划、接口设计和待定事项中移除 CFA 周期对齐。保留普通坐标换算示例。未修改业务代码。
+
+## 2026-12-14 · Step 2.2 通用组件边界
+
+- 更新本 Feature 的 `log.md`、`phase2/step-2.2.md`、`03-engineering/03-node-components.md`、`04-frontend/02-node-components.md` 和本记录 `evidence/document-changes.md`。明确七个组件和 Inspector 的职责，移除测试样例中未声明的模式控件，分别记录交互与算法验收。未修改业务代码。
+
+## 2026-12-14 · Step 2.2 代码交付
+
+新增 `src/astrophoto_software/test/nodes/merge_rgb.py`，修改 `src/astrophoto_software/test/bundle.py` 登记 Merge RGB，同步本 Feature 的 `log.md`、`phase2/step-2.2.md` 与本记录。临时新增并删除 `.artifact/rgb_demo.py`。
+
+修改 `src/frontend/src/node_components/preview/{DeclaredPreview,Inspector}.tsx`、`js/main.js`、本记录及 `log.md`。同源显示对照核对帧和版本。临时新增并移除 `src/frontend/tests/components/PreviewModes22.test.ts`，验证单输出节点三种布局与不匹配版本。原 Inspector 三项布局用例通过。
+
+测试节点分组修正涉及 `src/astrophoto_software/test/nodes/{__init__,add,average,multiply,result,spatial,split_planes,threshold}.py`、`src/frontend/src/features/nodes/NodeCatalogView.tsx` 和 `js/main.js`，更新本记录与 `log.md`。隔离开发宿主通过本地 `.artifact/preview22-host/paths.yaml` 和 `.artifact/preview22-host/nodes/AstroPhotoPreview22/__init__.py` 加载测试扩展，生产入口不变。
+
+补充修改 `src/astrophoto_software/test/nodes/{add,average,result,split_planes}.py`、`src/frontend/src/node_components/preview/DeclaredPreview.tsx` 与 `js/main.js`。区分单图身份与序列选帧。更新本 Feature 的 `phase2/step-2.2.md`、`log.md` 和本记录。临时新增并移除 `.artifact/test_preview_coverage22.py`。
+
+- 修改 `src/astrophoto/host/extension.py` 与 `src/astrophoto/workflow/` 下的 `definition.py`、`execution/batch.py`、`preview/{cache,compute,routes,service}.py`，完成声明交付、尺寸检查、几何换算和预览请求。曾在 `execution/context.py` 加入字符串转换，经宿主验证数组传输后撤回。
+- 修改 `src/astrophoto_software/test/bundle.py`、`nodes/split_planes.py`，同一测试扩展新增 `nodes/spatial.py` 和 `nodes/threshold.py`。生产不登记这些类型。
+- 在 `src/frontend/src/node_components/` 修改 `bindings.ts`、`index.ts`、`fileWidgets.tsx`，新增 `renderer.tsx`、`controls.tsx`、`selectors.tsx`、`preview/DeclaredPreview.tsx`、`preview/graph.ts` 和 `preview/declared.css`。修改 `src/frontend/src/i18n/locales/{en,zh}/sidebar.json`，重建 `js/main.js` 与 `js/assets/main.css`。
+- 更新 `docs/modules/workflow.md`、`docs/api/http/contracts.md`、`docs/api/inventory.json`，本 Feature 下 `log.md`、`phase2/plan.md`、`phase2/step-2.2.md` 和本记录。临时新增并移除 `.artifact/{demo22.py,native22.py,demo22.json,demo22.png}` 与 `src/frontend/{demo22-entry.ts,demo22.mjs}`。

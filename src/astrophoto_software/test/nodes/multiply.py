@@ -2,6 +2,8 @@
 
 from astrophoto.workflow import Batch, Input, NodeDefinition, Output, Parameter, Preview, Slider
 
+from . import CATEGORY
+
 translations = {
     "zh-CN": {
         "title": "像素乘法",
@@ -32,6 +34,7 @@ factor = Parameter(
 viewer = Preview(image, result, default=result)
 
 NODE = NodeDefinition(
+    category=CATEGORY,
     node_id="TestMultiplyPixels",
     display_name="Multiply Pixels",
     description="Multiply each FITS pixel by a factor.",

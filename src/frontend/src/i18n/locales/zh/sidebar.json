@@ -716,6 +716,23 @@
     "filePreview": "文件预览",
     "previewFile": "预览文件"
   },
+  "declaredPreview": {
+    "independent": "通道数不同，已分别处理显示曲线，仅支持单图和并排查看。",
+    "previous": "上一个",
+    "next": "下一个",
+    "source": "来源",
+    "live": "实时",
+    "stale": "参数已更新，等待刷新。",
+    "missing": "此端口缺少对应帧，请选择其他帧。",
+    "empty": "当前端口暂无图像。",
+    "clear": "清空",
+    "remove": "删除所选",
+    "invalid": "选区超出输入图像范围",
+    "notReady": "请先打开 AstroPhoto 存储再预览。",
+    "partial": "已处理 {ok} / {total} 帧",
+    "edit": "编辑选区",
+    "view": "查看图像"
+  },
   "nodePreview": {
     "openImage": "打开大图",
     "parameters": "节点参数",

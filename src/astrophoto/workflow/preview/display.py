@@ -124,7 +124,7 @@ def render_view(path, request: DisplayRequest, view: str, *, expected=None,
     return geometry, stream.getvalue()
 
 
-def render_pixels(pixels, header, divisor, request, checkpoint, *, curve=None, region=None, size=None):
+def render_pixels(pixels, header, display_range, request, checkpoint, *, curve=None, region=None, size=None):
     """Encode a linear frame, optionally sharing the baseline's exact stretch."""
     from PIL import Image
 
@@ -133,8 +133,11 @@ def render_pixels(pixels, header, divisor, request, checkpoint, *, curve=None, r
     planes = pixels if pixels.ndim == 3 else pixels[None, ...]
     top_down = str(header.get("ROWORDER", "")).strip().upper() == "TOP-DOWN"
     height, width = planes.shape[-2:]
+    low, high = display_range
+    scale = 1 / (high - low)
+    zero = -low * scale
     if curve is None:
-        curve = (_statistics(planes, 1 / divisor, 0, None, request.linked, request.background_target)
+        curve = (_statistics(planes, scale, zero, None, request.linked, request.background_target)
                  if request.auto_stretch else DisplayStretch(len(planes), (ChannelStretch(0, 1, 0.5),)))
     if curve.channels != len(planes):
         raise StorageError("FITS_INVALID", "Comparison preview channel counts differ")
@@ -146,7 +149,7 @@ def render_pixels(pixels, header, divisor, request, checkpoint, *, curve=None, r
         planes = planes[:, start:start + h, x:x + w]
     target = size or planes.shape[-2:][::-1]
     images = [_render_plane(p, curve.curves[min(i, len(curve.curves) - 1)], target, top_down,
-                            1 / divisor, 0, None, checkpoint) for i, p in enumerate(planes)]
+                            scale, zero, None, checkpoint) for i, p in enumerate(planes)]
     image = Image.merge("RGB", images) if len(images) == 3 else images[0]
     stream = BytesIO()
     image.save(stream, "PNG", compress_level=3)

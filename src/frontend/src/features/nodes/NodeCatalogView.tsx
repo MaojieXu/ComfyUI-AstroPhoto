@@ -23,9 +23,12 @@ export const NodeCatalogView = defineComponent((props: Props) => {
 
   function refreshAvailability() {
     pending?.abort();
+    const catalog = resource.value;
+    if (catalog.state !== 'ready' || !props.active) return;
+    const ids = catalog.data.nodes.map(node => node.id);
     const controller = new AbortController();
     pending = controller;
-    void Promise.allSettled(checkNodeAvailability(props.bundles, controller.signal)).then(results => {
+    void Promise.allSettled(checkNodeAvailability(props.bundles, controller.signal, ids)).then(results => {
       if (controller.signal.aborted) return;
       const next = { ...available.value };
       let error: unknown;
@@ -37,9 +40,8 @@ export const NodeCatalogView = defineComponent((props: Props) => {
       statusError.value = error === undefined ? undefined : displayError(error);
     });
   }
-  function refresh() { refreshNodes(); refreshAvailability(); }
-  props.onRefreshReady(refresh);
-  watch(() => props.active, active => { if (active) refreshAvailability(); }, { immediate: true });
+  props.onRefreshReady(refreshNodes);
+  watch([() => props.active, resource], refreshAvailability, { immediate: true });
   onScopeDispose(() => pending?.abort());
 
   const visible = computed(() => {
@@ -52,6 +54,6 @@ export const NodeCatalogView = defineComponent((props: Props) => {
 
   return () => <>
     {statusError.value && <Feedback title={t('nodes.softwareStatusError')} error={statusError.value} retry={refreshAvailability} />}
-    <NodesPage active={props.active} resource={visible.value} refresh={refresh} />
+    <NodesPage active={props.active} resource={visible.value} refresh={refreshNodes} />
   </>;
 }, { props: ['active', 'bundles', 'onRefreshReady'] });

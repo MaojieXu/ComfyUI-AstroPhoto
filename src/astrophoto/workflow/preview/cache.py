@@ -30,7 +30,9 @@ class Version:
     stamps: dict[str, tuple] = field(default_factory=dict)
     frame_bytes: dict[str, int] = field(default_factory=dict)
     readers: int = 0
-    divisor: int = 1
+    display_ranges: dict[str, tuple[float, float]] = field(default_factory=dict)
+    original: dict[str, tuple[int, int]] = field(default_factory=dict)
+    dimensions: dict[str, tuple[int, int]] = field(default_factory=dict)
     failures: list[FrameFailure] = field(default_factory=list)
     members: dict[str, tuple] = field(default_factory=dict)
 

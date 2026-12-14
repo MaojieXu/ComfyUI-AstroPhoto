@@ -2016,6 +2016,24 @@
     "workflow_preview": [
       {
         "auth": "storage",
+        "handler": "declared_preview",
+        "json_limit": 4194304,
+        "method": "POST",
+        "path": "/node-components/preview",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.routes.PreviewRequest"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.workflow.preview.routes.PreviewResponse"
+          }
+        },
+        "source": "src/astrophoto/workflow/preview/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
         "handler": "get_node_widgets",
         "method": "GET",
         "path": "/node-components/widgets",
@@ -7012,6 +7030,38 @@
         "title": "DatabaseRecovery",
         "type": "object"
       },
+      "DeclaredWidget": {
+        "additionalProperties": true,
+        "properties": {
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "mode": {
+            "const": "declared",
+            "title": "Mode",
+            "type": "string"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "zh": {
+            "additionalProperties": true,
+            "title": "Zh",
+            "type": "object"
+          }
+        },
+        "required": [
+          "node_type",
+          "mode",
+          "definition",
+          "zh"
+        ],
+        "title": "DeclaredWidget",
+        "type": "object"
+      },
       "DefaultWorkspace": {
         "additionalProperties": false,
         "properties": {
@@ -8408,6 +8458,25 @@
           "path"
         ],
         "title": "DirectoryRequest",
+        "type": "object"
+      },
+      "Edge": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "port"
+        ],
+        "title": "Edge",
         "type": "object"
       },
       "EditFile": {
@@ -11907,6 +11976,7 @@
               "discriminator": {
                 "mapping": {
                   "both": "#/http_schemas/$defs/NodeWidget",
+                  "declared": "#/http_schemas/$defs/DeclaredWidget",
                   "files": "#/http_schemas/$defs/FileNodeWidget",
                   "input": "#/http_schemas/$defs/NodeWidget",
                   "output": "#/http_schemas/$defs/NodeWidget"
@@ -11919,6 +11989,9 @@
                 },
                 {
                   "$ref": "#/http_schemas/$defs/FileNodeWidget"
+                },
+                {
+                  "$ref": "#/http_schemas/$defs/DeclaredWidget"
                 }
               ]
             },
@@ -12657,133 +12730,6 @@
         "title": "PathReceipt",
         "type": "object"
       },
-      "PreviewRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "attributes": {
-            "$ref": "#/http_schemas/$defs/AssetProperties"
-          },
-          "catalog": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/SubframeImport"
-              },
-              {
-                "$ref": "#/http_schemas/$defs/VideoImport"
-              },
-              {
-                "$ref": "#/http_schemas/$defs/ImageImport"
-              },
-              {
-                "$ref": "#/http_schemas/$defs/OrdinaryMasterImport"
-              },
-              {
-                "$ref": "#/http_schemas/$defs/CalibrationImport"
-              },
-              {
-                "$ref": "#/http_schemas/$defs/CalibrationImageImport"
-              }
-            ],
-            "title": "Catalog"
-          },
-          "files": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/ManifestFile"
-            },
-            "maxItems": 10000,
-            "minItems": 1,
-            "title": "Files",
-            "type": "array"
-          },
-          "parallel": {
-            "default": false,
-            "title": "Parallel",
-            "type": "boolean"
-          },
-          "project": {
-            "$ref": "#/http_schemas/$defs/ProjectTarget"
-          },
-          "settings_revision": {
-            "title": "Settings Revision",
-            "type": "integer"
-          },
-          "workspace_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "format": "uuid",
-                  "maxLength": 36,
-                  "minLength": 36,
-                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array",
-                "uniqueItems": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Workspace Ids"
-          }
-        },
-        "required": [
-          "files",
-          "settings_revision"
-        ],
-        "title": "PreviewRequest",
-        "type": "object"
-      },
-      "PreviewResponse": {
-        "additionalProperties": true,
-        "properties": {
-          "calibration": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/ComparisonItem"
-            },
-            "title": "Calibration",
-            "type": "array"
-          },
-          "failed": {
-            "title": "Failed",
-            "type": "integer"
-          },
-          "file_count": {
-            "title": "File Count",
-            "type": "integer"
-          },
-          "preview_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Preview Id",
-            "type": "string"
-          },
-          "size_bytes": {
-            "title": "Size Bytes",
-            "type": "integer"
-          },
-          "workspaces": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/WorkspaceAllocation"
-            },
-            "title": "Workspaces",
-            "type": "array"
-          }
-        },
-        "required": [
-          "preview_id",
-          "file_count",
-          "failed",
-          "size_bytes",
-          "workspaces"
-        ],
-        "title": "PreviewResponse",
-        "type": "object"
-      },
       "PreviewResult": {
         "additionalProperties": true,
         "properties": {
@@ -12891,6 +12837,73 @@
           "default_factor"
         ],
         "title": "PreviewSettings",
+        "type": "object"
+      },
+      "PreviewTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "compare_input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Compare Input"
+          },
+          "direction": {
+            "enum": [
+              "input",
+              "output"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Frame"
+          },
+          "linked": {
+            "default": true,
+            "title": "Linked",
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "normal",
+            "enum": [
+              "none",
+              "normal",
+              "strong"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "port",
+          "direction"
+        ],
+        "title": "PreviewTarget",
         "type": "object"
       },
       "ProjectListQuery": {
@@ -13752,6 +13765,62 @@
           "expected_revision"
         ],
         "title": "SettingsUpdate",
+        "type": "object"
+      },
+      "SnapshotNode": {
+        "additionalProperties": false,
+        "properties": {
+          "inputs": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/http_schemas/$defs/Edge"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Inputs",
+            "type": "object"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "SnapshotNode",
         "type": "object"
       },
       "SoftwareCandidate": {
@@ -16996,6 +17065,133 @@
         "title": "BindingError",
         "type": "object"
       },
+      "astrophoto__assets__direct_imports__schemas__PreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "attributes": {
+            "$ref": "#/http_schemas/$defs/AssetProperties"
+          },
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/SubframeImport"
+              },
+              {
+                "$ref": "#/http_schemas/$defs/VideoImport"
+              },
+              {
+                "$ref": "#/http_schemas/$defs/ImageImport"
+              },
+              {
+                "$ref": "#/http_schemas/$defs/OrdinaryMasterImport"
+              },
+              {
+                "$ref": "#/http_schemas/$defs/CalibrationImport"
+              },
+              {
+                "$ref": "#/http_schemas/$defs/CalibrationImageImport"
+              }
+            ],
+            "title": "Catalog"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/ManifestFile"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "parallel": {
+            "default": false,
+            "title": "Parallel",
+            "type": "boolean"
+          },
+          "project": {
+            "$ref": "#/http_schemas/$defs/ProjectTarget"
+          },
+          "settings_revision": {
+            "title": "Settings Revision",
+            "type": "integer"
+          },
+          "workspace_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "maxLength": 36,
+                  "minLength": 36,
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Workspace Ids"
+          }
+        },
+        "required": [
+          "files",
+          "settings_revision"
+        ],
+        "title": "PreviewRequest",
+        "type": "object"
+      },
+      "astrophoto__assets__direct_imports__schemas__PreviewResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "calibration": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/ComparisonItem"
+            },
+            "title": "Calibration",
+            "type": "array"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "preview_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Preview Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "workspaces": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/WorkspaceAllocation"
+            },
+            "title": "Workspaces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "preview_id",
+          "file_count",
+          "failed",
+          "size_bytes",
+          "workspaces"
+        ],
+        "title": "PreviewResponse",
+        "type": "object"
+      },
       "astrophoto__assets__imports__schemas__BindingError": {
         "additionalProperties": true,
         "properties": {
@@ -17232,6 +17428,196 @@
         },
         "title": "DirectoryQuery",
         "type": "object"
+      },
+      "astrophoto__workflow__preview__routes__PreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "binning": {
+            "enum": [
+              1,
+              16,
+              2,
+              4,
+              8
+            ],
+            "title": "Binning",
+            "type": "integer"
+          },
+          "graph": {
+            "additionalProperties": {
+              "$ref": "#/http_schemas/$defs/SnapshotNode"
+            },
+            "title": "Graph",
+            "type": "object"
+          },
+          "sequence": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sequence"
+          },
+          "tab": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Tab",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/http_schemas/$defs/PreviewTarget"
+          }
+        },
+        "required": [
+          "tab",
+          "graph",
+          "binning",
+          "target"
+        ],
+        "title": "PreviewRequest",
+        "type": "object"
+      },
+      "astrophoto__workflow__preview__routes__PreviewResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "aligned": {
+            "default": false,
+            "title": "Aligned",
+            "type": "boolean"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Before"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dimensions"
+          },
+          "failures": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Frame"
+          },
+          "frames": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Frames",
+            "type": "array"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Image"
+          },
+          "independent_stretch": {
+            "default": false,
+            "title": "Independent Stretch",
+            "type": "boolean"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Original"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "frames"
+        ],
+        "title": "PreviewResponse",
+        "type": "object"
       }
     },
     "models": {
@@ -17301,7 +17687,7 @@
         "$ref": "#/http_schemas/$defs/JobResponse"
       },
       "serialization.astrophoto.assets.direct_imports.schemas.PreviewResponse": {
-        "$ref": "#/http_schemas/$defs/PreviewResponse"
+        "$ref": "#/http_schemas/$defs/astrophoto__assets__direct_imports__schemas__PreviewResponse"
       },
       "serialization.astrophoto.assets.imports.schemas.AssetPath": {
         "$ref": "#/http_schemas/$defs/AssetPath"
@@ -17502,6 +17888,9 @@
       "serialization.astrophoto.workflow.preview.routes.NodeWidgets": {
         "$ref": "#/http_schemas/$defs/NodeWidgets"
       },
+      "serialization.astrophoto.workflow.preview.routes.PreviewResponse": {
+        "$ref": "#/http_schemas/$defs/astrophoto__workflow__preview__routes__PreviewResponse"
+      },
       "serialization.astrophoto.workflow.preview.schemas.PreviewSettings": {
         "$ref": "#/http_schemas/$defs/PreviewSettings"
       },
@@ -17576,7 +17965,7 @@
         "$ref": "#/http_schemas/$defs/ResourcePath"
       },
       "validation.astrophoto.assets.direct_imports.schemas.PreviewRequest": {
-        "$ref": "#/http_schemas/$defs/PreviewRequest"
+        "$ref": "#/http_schemas/$defs/astrophoto__assets__direct_imports__schemas__PreviewRequest"
       },
       "validation.astrophoto.assets.direct_imports.schemas.StartRequest": {
         "$ref": "#/http_schemas/$defs/StartRequest"
@@ -17756,6 +18145,9 @@
       },
       "validation.astrophoto.workflow.preview.routes.FitsPreviewInput": {
         "$ref": "#/http_schemas/$defs/FitsPreviewInput"
+      },
+      "validation.astrophoto.workflow.preview.routes.PreviewRequest": {
+        "$ref": "#/http_schemas/$defs/astrophoto__workflow__preview__routes__PreviewRequest"
       },
       "validation.astrophoto.workflow.preview.schemas.ResultOwner": {
         "$ref": "#/http_schemas/$defs/ResultOwner"

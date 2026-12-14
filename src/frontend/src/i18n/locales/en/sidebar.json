@@ -716,6 +716,23 @@
     "filePreview": "File preview",
     "previewFile": "Preview file"
   },
+  "declaredPreview": {
+    "independent": "Channel counts differ. Display curves are independent. Use single or side-by-side view.",
+    "previous": "Previous",
+    "next": "Next",
+    "source": "Source",
+    "live": "Live",
+    "stale": "Parameters changed. Refresh preview.",
+    "missing": "Matching frame missing. Select another frame.",
+    "empty": "No frames available.",
+    "clear": "Clear",
+    "remove": "Remove selected",
+    "invalid": "Selection outside input image",
+    "notReady": "Open AstroPhoto storage to preview.",
+    "partial": "{ok} of {total} frames processed",
+    "edit": "Edit selection",
+    "view": "View image"
+  },
   "nodePreview": {
     "openImage": "Open image",
     "parameters": "Node parameters",

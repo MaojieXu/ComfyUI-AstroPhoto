@@ -10,14 +10,15 @@ from shutil import copyfile, rmtree
 from threading import Event, Lock
 from weakref import WeakValueDictionary
 
-from ...assets.fits import image_hdu
+from ...assets.fits import image_hdu, inspect_fits
 from ...core.config import validate_preview_input_factor
 from ...core.errors import StorageError
 from ...storage.node_results import tab_node_scope
 from ...storage.paths import safe_join_workspace
 from .cache import PreviewCache, Version
-from .compute import Link, Node, Planner, SkippedFrame, execute, revision, source_pixels
+from .compute import Link, Node, Planner, SkippedFrame, check_sequence_dimensions, execute, revision, source_pixels
 from .display import DisplayRequest, render_pixels
+from .stretch import DisplayStretch
 from ..registry import Registration
 from ..execution.batch import FrameFailure, frame_failure
 
@@ -37,6 +38,9 @@ class PreviewImage:
     direction: str
     failures: tuple[FrameFailure, ...] = ()
     total: int = 1
+    original: tuple[int, int] = (0, 0)
+    dimensions: tuple[int, int] = (0, 0)
+    curve: DisplayStretch | None = None
 
     @property
     def state(self):
@@ -54,6 +58,16 @@ class PreviewImage:
         return self.slot[-1]
 
 
+async def _plan_in_thread(func, *args):
+    """Keep the caller's storage lease until a directory scan has really stopped."""
+    task = asyncio.create_task(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
 class PreviewService:
     """Serve isolated preview calculations without publishing formal node results."""
 
@@ -63,6 +77,7 @@ class PreviewService:
         self.registry = {item.node_id: item for item in registrations}
         self.cache = PreviewCache(self.store, memory_limit, getattr(getattr(storage, "cache", None), "node_write", None))
         self.graphs = {}
+        self.sequences = {}
         self.locks = WeakValueDictionary()
         self.pending = {}
         self.demands = {}
@@ -76,14 +91,22 @@ class PreviewService:
             remaining = {k: v for k, v in nodes.items() if tab_node_scope(tab, k) != scope}
             if not remaining:
                 del self.graphs[tab]
+                self.sequences.pop(tab, None)
             elif len(remaining) != len(nodes):
                 self.update(tab, remaining, binning=binning)
 
-    def update(self, tab: str, graph: dict[str, Node], *, binning: int = 2) -> None:
+    def update(self, tab: str, graph: dict[str, Node], *, binning: int = 2,
+               sequence: int | None = None) -> tuple[dict[str, Node], int]:
         """Replace a canvas snapshot and invalidate downstream nodes without rendering."""
         validate_preview_input_factor(binning)
         with self.store.lock:
             old, previous = self.graphs.get(tab, ({}, binning))
+            if sequence is not None:
+                if sequence <= self.sequences.get(tab, -1) and (previous != binning or old != graph):
+                    raise StorageError("OPERATION_CANCELLED", f"Preview snapshot {sequence} superseded on {tab}")
+                self.sequences[tab] = max(sequence, self.sequences.get(tab, -1))
+            if tab in self.graphs and previous == binning and graph == old:
+                return self.graphs[tab]
             nodes = deepcopy(graph)
             changed = {k for k in old.keys() | nodes.keys() if previous != binning or old.get(k) != nodes.get(k)}
             reset = {k for k in changed if previous != binning or k not in old or k not in nodes
@@ -109,15 +132,16 @@ class PreviewService:
                 for slot in list(table):
                     if slot[0] in scopes and (slot[1] != "input" or slot[0] in reset_scopes):
                         self.cache.point(role, slot)
+            return self.graphs[tab]
 
     def _lock(self, key):
         with self.store.lock:
             return self.locks.setdefault(key, Lock())
 
-    def _plan(self, tab, node, port, direction):
+    def _plan(self, tab, node, port, direction, snapshot=None):
         with self.store.lock:
             self.store.check_active(tab_node_scope(tab, node))
-            graph, binning = self.graphs.get(tab, ({}, 2))
+            graph, binning = snapshot or self.graphs.get(tab, ({}, 2))
         if node not in graph or graph[node].type not in self.registry:
             raise StorageError("PREVIEW_UNAVAILABLE", f"No registered preview for {tab}/{node}")
         entry = self.registry[graph[node].type]
@@ -132,17 +156,56 @@ class PreviewService:
         _, frames = self._plan(tab, node, port, direction)
         return len(frames)
 
+    async def browse(self, tab, node, port, direction, frame, mode, linked, compare_input=None, *, snapshot=None):
+        """Select a stable frame and optional input using one dependency snapshot."""
+        planner, items = await _plan_in_thread(self._plan, tab, node, port, direction, snapshot)
+        frames = [{"id": item.frame, "name": item.name} for item, _ in items]
+        if not items or (frame is not None and not any(item.frame == frame for item, _ in items)):
+            return frames, None, None
+        frame = frame or items[0][0].frame
+        try:
+            image, before = await self._render_pair(planner, items, tab, node, port, direction, frame, mode, linked, compare_input)
+        except StorageError as exc:
+            if exc.code == "OPERATION_CANCELLED":
+                raise
+            # Keep navigation available even if the first selected frame cannot be decoded.
+            details = {**(exc.details or {}), "frames": frames, "frame": frame}
+            if exc.code == "INVALID_REQUEST" and str(exc) != exc.code:
+                details["preview_reason"] = str(exc)
+            raise StorageError(exc.code, str(exc), details=details, diagnostic=exc.diagnostic) from exc
+        return frames, image, before
+
+    async def _render_pair(self, planner, items, tab, node, port, direction, frame, mode, linked, compare_input):
+        before = None
+        if compare_input and direction == "output":
+            inputs = await _plan_in_thread(planner.frames, node, compare_input, "input")
+            # A group output (e.g. RGB) has no single source ID. A unique direct
+            # input is unambiguous, but never select an arbitrary member of a directory.
+            input_frame = inputs[0][0].frame if frame == "group" and len(inputs) == 1 else frame
+            if any(item.frame == input_frame for item, _ in inputs):
+                before = await self.request(tab, node, compare_input, direction="input", frame_id=input_frame,
+                                            mode=mode, linked=linked, planned=(planner, inputs))
+        image = await self.request(tab, node, port, direction=direction, frame_id=frame,
+                                   mode=mode, linked=linked, planned=(planner, items),
+                                   curve=before.curve if before else None)
+        return image, before
+
     async def request(self, tab: str, node: str, port: str, *, direction="output", index: int | None = None,
-                      frame_id: str | None = None, mode="normal", linked=True, region=None, size=None) -> PreviewImage:
+                      frame_id: str | None = None, mode="normal", linked=True, region=None, size=None,
+                      curve=None, planned=None) -> PreviewImage:
         """Request a view without changing another reader's frame or display mode."""
         view = DisplayRequest(mode=mode, linked=linked), tuple(region) if region else None, tuple(size) if size else None
         loop = asyncio.get_running_loop()
         with self.store.lock:
             snapshot = self.graphs.get(tab)
-            key = loop, id(snapshot), tab, node, port, direction, index, frame_id, view
+            if planned and (not snapshot or snapshot[0].get(node) is not planned[0].graph.get(node)):
+                raise StorageError("OPERATION_CANCELLED", f"Preview changed while listing {node}/{port}")
+            key = loop, id(snapshot), tab, node, port, direction, index, frame_id, view, curve
             if key not in self.pending:
                 stop = Event()
-                task = loop.create_task(asyncio.to_thread(self._request, tab, node, port, direction, index, frame_id, view, stop, snapshot))
+                task = loop.create_task(asyncio.to_thread(
+                    self._request, tab, node, port, direction, index, frame_id, view, stop, snapshot, curve, planned,
+                ))
                 self.pending[key] = task, stop, 0
             task, stop, readers = self.pending[key]
             self.pending[key] = task, stop, readers + 1
@@ -154,14 +217,15 @@ class PreviewService:
                 if readers == 1:
                     del self.pending[key]
                     stop.set()
-                    if not task.done():
-                        task.cancel()
                 else:
                     self.pending[key] = task, stop, readers - 1
+            # Cancelling a to_thread task does not stop its worker. Never wait under the store lock.
+            if readers == 1 and not task.done():
+                await asyncio.gather(task, return_exceptions=True)
 
-    def _request(self, tab, node, port, direction, index, frame_id, view, stop, snapshot):
-        planner, items = self._plan(tab, node, port, direction)
-        if snapshot is None or snapshot[0].get(node) is not planner.graph[node]:
+    def _request(self, tab, node, port, direction, index, frame_id, view, stop, snapshot, curve, planned):
+        planner, items = planned or self._plan(tab, node, port, direction)
+        if snapshot is None or snapshot[0].get(node) is not planner.graph.get(node):
             raise StorageError("OPERATION_CANCELLED", f"Preview changed before resolving {node}/{port}")
         if not items:
             raise StorageError("SOURCE_NOT_FOUND", f"Empty preview collection {node}/{port}")
@@ -201,14 +265,15 @@ class PreviewService:
                         stack.extend(c for items in dependency.inputs.values() for c, _ in items)
                 resources.callback(self._release_demand, keys, stop)
             if call.source:
-                return self._view_source(call, output, planner.binning, index, len(items), view, checkpoint, resources, direction)
+                return self._view_source(call, output, planner.binning, index, len(items), view, checkpoint, resources, direction, curve)
             version = self._compute(call, output, planner.binning, resources, checkpoint)
             checkpoint()
-            png, _ = self._render(version, output, view, checkpoint)
+            png, curve = self._render(version, output, view, checkpoint, curve)
             checkpoint()
             self._verify(call)
             return PreviewImage(version.slot(output), version.id, call.name, index, len(items), png, view, direction,
-                                tuple(version.failures), sum(map(len, version.members.values())) + len(version.failures) or 1)
+                                tuple(version.failures), sum(map(len, version.members.values())) + len(version.failures) or 1,
+                                version.original[output], version.dimensions[output], curve)
 
     def _release_demand(self, keys, stop):
         with self.store.lock:
@@ -223,7 +288,7 @@ class PreviewService:
             if revision(path) != stamp:
                 raise StorageError("SOURCE_CHANGED", f"Preview source changed during computation: {path.name}")
 
-    def _view_source(self, call, port, binning, index, count, view, checkpoint, resources, direction):
+    def _view_source(self, call, port, binning, index, count, view, checkpoint, resources, direction, curve):
         """A display-only source never requires a new FITS file."""
         with self._lock(call.key):
             slot = call.scope, "input", port, call.frame
@@ -234,7 +299,8 @@ class PreviewService:
                 self.cache.hold(version, resources)
             if (not version.paths and self.cache.get((version, port, view, None)) is None
                     and self.cache.get((version, port)) is None):
-                pixels, header, version.divisor = source_pixels(call, binning, lambda: checkpoint(call.key))
+                pixels, header, version.display_ranges[port] = source_pixels(call, binning, lambda: checkpoint(call.key))
+                self._dimensions(version, port, pixels)
                 self.cache.put((version, port), (pixels, header), pixels.nbytes)
             with self.store.lock:
                 checkpoint(call.key)
@@ -247,10 +313,11 @@ class PreviewService:
                     self.cache.current[slot] = version
         # Publish the shared linear frame before doing view-specific work.
         checkpoint()
-        png, _ = self._render(version, port, view, checkpoint)
+        png, curve = self._render(version, port, view, checkpoint, curve)
         self._verify(call)
         checkpoint()
-        return PreviewImage(slot, version.id, call.name, index, count, png, view, direction)
+        return PreviewImage(slot, version.id, call.name, index, count, png, view, direction, original=version.original[port],
+                            dimensions=version.dimensions[port], curve=curve)
 
     def _compute(self, call, port, binning, resources, check_reader):
         # Per-invocation lock, shared across output ports. A waiter rechecks after the producer exits.
@@ -293,7 +360,9 @@ class PreviewService:
             except StorageError:
                 raise
             except Exception as exc:
-                raise StorageError("PREVIEW_UNAVAILABLE", f"{call.scope}/{port} computing {call.name}: {exc}") from exc
+                reason = {"preview_reason": str(exc)} if isinstance(exc, ValueError) else None
+                raise StorageError("PREVIEW_UNAVAILABLE", f"{call.scope}/{port} computing {call.name}: {exc}",
+                                   details=reason) from exc
 
     def _metadata(self, version, binning):
         from astropy.io import fits
@@ -306,16 +375,25 @@ class PreviewService:
             with fits.open(path, do_not_scale_image_data=True) as hdus:
                 _, image = image_hdu(hdus)
                 height, width = image.shape[-2:]
+                version.dimensions[name] = width, height
+                version.original.setdefault(name, (width, height))
                 channels = image.shape[0] if len(image.shape) == 3 else 1
                 version.frame_bytes[name] = max(version.stamps[name][0], 4 * width * height * channels)
             self.cache.write_json(path.parent / "meta.json", {
                 "node_type": call.entry.node_id if call.entry else "source",
                 "version": version.id, "bin": binning, "parameters": call.params,
+                "display_range": version.display_ranges[name],
                 "port": name, "frame_id": call.frame, "width": width, "height": height,
                 "sources": [{"name": p.name, "revision": rev} for p, rev in call.sources.items()],
                 "inputs": {k: [(c.scope, out, c.frame) for c, out in items] for k, items in call.inputs.items()},
                 "members": version.members, "failures": [asdict(failure) for failure in version.failures],
             })
+
+    @staticmethod
+    def _dimensions(version, port, pixels):
+        info, _ = inspect_fits(version.call.source)
+        version.original[port] = info.width, info.height
+        version.dimensions[port] = pixels.shape[-1], pixels.shape[-2]
 
     def _source(self, version, port, binning, checkpoint):
         from astropy.io import fits
@@ -326,10 +404,11 @@ class PreviewService:
             frame = self.cache.get((prior, port)) if prior and prior.call.key == call.key else None
         if frame:
             pixels, header = frame
-            version.divisor = prior.divisor
+            version.display_ranges[port] = prior.display_ranges[port]
         else:
-            pixels, header, version.divisor = source_pixels(call, binning, checkpoint)
+            pixels, header, version.display_ranges[port] = source_pixels(call, binning, checkpoint)
         self.cache.put((version, port), (pixels, header), pixels.nbytes)
+        self._dimensions(version, port, pixels)
         version.frame_bytes[port] = max(pixels.nbytes, call.sources[call.source][0] if binning == 1 else 0)
         path = call.source
         if binning != 1:
@@ -346,15 +425,19 @@ class PreviewService:
             check_reader(call.key)
 
         paths = {}
+        geometry = {}
         scratch = version.directory / "inputs"
-        largest = 0
+        inherited_range = None
+        input_bytes = 0
         with ExitStack() as inputs:
             for field in call.entry.node.inputs + call.entry.node.extra_inputs:
                 if field.id not in call.inputs:
                     continue
                 items = call.inputs[field.id]
+                largest = 0
                 folder = field.type == "FOLDER_PATH"
                 if folder:
+                    check_sequence_dimensions(items, checkpoint)
                     members = []
                     path = safe_join_workspace(scratch, field.id)
                     path.mkdir(parents=True)
@@ -386,17 +469,29 @@ class PreviewService:
                         path = data.paths[output]
                         version.members.update(data.members)
                         version.failures.extend(data.failures)
+                    geometry.setdefault(field.id, (data.original[output], data.dimensions[output]))
                     largest = max(largest, data.frame_bytes[output])
-                    if not paths:
-                        version.divisor = data.divisor
+                    if inherited_range is None:
+                        inherited_range = data.display_ranges[output]
                 if folder:
                     if not members:
                         raise StorageError("OUTPUT_NOT_FOUND", f"{call.scope}/{field.id}: no successful frames of {len(items)}")
                     version.members[field.id] = tuple(members)
                 paths[field.id] = str(path)
+                # A merged output can contain all input planes. Count a folder as one frame.
+                input_bytes += largest
             count = sum(p.generated for p in call.entry.node.outputs)
-            with self.cache.writing(count * (largest + 5760)):
-                version.paths = execute(self.storage, call, version.directory, paths, checkpoint)
+            with self.cache.writing(count * (input_bytes + 5760)):
+                version.paths, version.display_ranges = execute(
+                    self.storage, call, version.directory, paths, checkpoint, geometry, inherited_range or (0.0, 1.0),
+                )
+            sizes = {name: pair[0] for name, pair in geometry.items()}
+            project = call.entry.node.output_size
+            for name in version.paths:
+                if project:
+                    version.original[name] = project(name, sizes, call.params)
+                elif sizes:
+                    version.original[name] = next(iter(sizes.values()))
 
     def _render(self, version, port, view, checkpoint, curve=None):
         from astropy.io import fits
@@ -415,7 +510,12 @@ class PreviewService:
                     pixels.setflags(write=False)
                     frame = pixels, hdu.header.copy()
                 self.cache.put((version, port), frame, pixels.nbytes)
-            image = render_pixels(*frame, version.divisor, request, checkpoint, curve=curve, region=region, size=size)
+            # Incompatible input/output channels need independent display statistics.
+            channels = frame[0].shape[0] if frame[0].ndim == 3 else 1
+            if curve is not None and curve.channels != channels:
+                curve = None
+            image = render_pixels(*frame, version.display_ranges[port], request, checkpoint,
+                                  curve=curve, region=region, size=size)
             self.cache.put(key, image, len(image[0]))
             return image
 
@@ -478,7 +578,9 @@ class PreviewService:
                 self.store.check_active(scope)
 
             before, curve = self._render(best, port, image.view, checkpoint)
-            after, _ = self._render(current, port, image.view, checkpoint, curve)
+            after, actual = self._render(current, port, image.view, checkpoint, curve)
+            if actual.channels != curve.channels:
+                raise StorageError("INVALID_REQUEST", "Best and current previews have different channel counts")
             with self.store.lock:
                 if best is not self._best(image):
                     raise StorageError("SOURCE_CHANGED", "Preview baseline changed during comparison")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -34,6 +35,16 @@ def frame_failure(error: StorageError, filename: str, stage: str, on_error: str,
     return FrameFailure(filename, stage, str(error))
 
 
+def require_uniform_dimensions(node_id: str, frames: Iterable[tuple[str, tuple[int, int]]]) -> None:
+    """Require the same full-resolution input grid before processing a complete batch."""
+    expected = None
+    for name, size in frames:
+        if expected is not None and size != expected:
+            raise StorageError("INVALID_REQUEST", f"{node_id}: batch dimensions for {name}: "
+                               f"{size[0]}x{size[1]}, expected {expected[0]}x{expected[1]}")
+        expected = size
+
+
 def run_batch(node: NodeDefinition, ctx: ExecutionContext) -> tuple[FrameFailure, ...]:
     """Prefer an equivalent native operation; never retry a failed native call."""
     policy = node.execution
@@ -45,6 +56,14 @@ def run_batch(node: NodeDefinition, ctx: ExecutionContext) -> tuple[FrameFailure
     if not frames:
         raise StorageError("SOURCE_NOT_FOUND", f"{node.node_id}: no FITS frames in {folder}")
     ctx.checkpoint()
+    if policy.require_same_size:
+        def dimensions():
+            for frame in frames:
+                ctx.checkpoint()
+                info, _ = inspect_fits(frame)
+                yield frame.name, (info.width, info.height)
+
+        require_uniform_dimensions(node.node_id, dimensions())
     native = policy.native is not None and (policy.supports_native is None or policy.supports_native(ctx))
     # Never infer successful frames solely from a directory left by a failed call.
     if native:

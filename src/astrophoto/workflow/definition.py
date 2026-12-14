@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 if TYPE_CHECKING:
     from .components import Component
 
+DisplayRange = tuple[float, float]
 Geometry = tuple[int, int, int, int] | tuple[tuple[int, int], ...]
 Value = str | bool | int | float | Geometry | None
 Translations = Mapping[str, Mapping[str, str | tuple[str, ...]]]
@@ -39,6 +40,26 @@ class Output:
     display_name: str | None = None
     description: str | None = None
     enabled_when: Callable[[NodeContext], bool] | None = None
+    display_range: DisplayRange | Callable[[NodeContext], DisplayRange | None] | None = None
+
+    def __post_init__(self) -> None:
+        if self.display_range is not None and not callable(self.display_range):
+            self._validate_range(self.display_range)
+
+    def resolve_display_range(self, ctx: NodeContext, inherited: DisplayRange) -> DisplayRange:
+        """Resolve the display scale once for this output, leaving physical samples intact."""
+        value = self.display_range
+        if callable(value):
+            value = value(ctx)
+            if value is not None:
+                self._validate_range(value)
+        return inherited if value is None else value
+
+    def _validate_range(self, value: DisplayRange) -> None:
+        if (not isinstance(value, tuple) or len(value) != 2
+                or not all(type(v) in (int, float) and isfinite(v) for v in value)
+                or value[0] >= value[1] or not isfinite(value[1] - value[0])):
+            raise ValueError(f"Output {self.id}: expected a finite increasing display_range, got {value!r}")
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -76,6 +97,7 @@ class Batch:
     node_id: str | None = None
     supports_native: Callable[[NodeContext], bool] | None = None
     native_reports_frames: bool = False
+    require_same_size: bool = False
 
     @property
     def error_modes(self) -> tuple[str, ...]:
@@ -114,6 +136,8 @@ class NodeDefinition:
     components: tuple[Component, ...] | None = None
     feedback: tuple[Feedback, ...] = ()
     execution: Batch | None = None
+    # Geometry-changing nodes project output dimensions without executing a full-resolution run.
+    output_size: Callable[[str, dict[str, tuple[int, int]], dict], tuple[int, int]] | None = None
     translations: Translations = field(default_factory=dict)
     extra_inputs: tuple[Input, ...] = ()
     hidden: tuple[str, ...] = ()
@@ -168,6 +192,8 @@ def validate_definition(node: NodeDefinition) -> None:
     if batch is not None:
         if not isinstance(batch, Batch):
             raise ValueError(f"{node.node_id}: expected a Batch policy, got {batch!r}")
+        if type(batch.require_same_size) is not bool:
+            raise ValueError(f"{node.node_id}: require_same_size must be a boolean")
         if batch.source not in node.inputs or batch.source.type != "IMAGE_PATH":
             raise ValueError(f"{node.node_id}: batch source must be a declared IMAGE_PATH input, got {batch.source!r}")
         if batch.on_error not in batch.error_modes or (batch.native is not None and not callable(batch.native)):

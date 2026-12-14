@@ -12,7 +12,8 @@ from ...core.errors import StorageError
 from ...storage.manager import fingerprint, source_stat
 from ...storage.node_results import tab_node_scope
 from ...storage.paths import checked_path, safe_join_workspace
-from ..execution.batch import FrameFailure, frame_failure, verify_image
+from ..definition import validate_parameter_value
+from ..execution.batch import FrameFailure, frame_failure, require_uniform_dimensions, verify_image
 from ..execution.context import ExecutionContext, bind_inputs
 from ..execution.inputs import resolve_file, resolve_folder
 from ..registry import Registration
@@ -102,7 +103,10 @@ class Planner:
                 if not output or entry.node.not_idempotent or entry.node.is_output_node:
                     raise StorageError("PREVIEW_UNAVAILABLE", f"No read-only output {node_id}/{port}")
                 if entry.node_id == "AstroPhotoFileSource":
-                    result = self._files(scope, port, [resolve_file(self.storage, node.inputs["source"])])
+                    source = node.inputs.get("source")
+                    if not isinstance(source, str) or not source:
+                        raise StorageError("SOURCE_NOT_FOUND", f"{node_id}/{port}: select a source file")
+                    result = self._files(scope, port, [resolve_file(self.storage, source)])
                 elif output.generated and output.type == "IMAGE_PATH":
                     result = self._calls(scope, node, entry, fields, port)
                 else:
@@ -124,6 +128,8 @@ class Planner:
     def _input(self, scope, field, entry, value):
         if isinstance(value, Link):
             return self.frames(value.node, value.port)
+        if not isinstance(value, str) or not value:
+            raise StorageError("SOURCE_NOT_FOUND", f"{scope}/{field.id}: connect an image or folder input")
         if entry.port_type(field) == "FOLDER_PATH":
             folder = resolve_folder(self.storage, value)
             files = sorted(checked_path(p) for p in folder.iterdir() if p.suffix.lower() in SUFFIXES and p.is_file())
@@ -133,6 +139,11 @@ class Planner:
 
     def _calls(self, scope, node, entry, fields, port):
         params = {p.id: _immutable(node.inputs.get(p.id, p.default)) for p in entry.node.parameters}
+        for param in entry.node.parameters:
+            try:
+                validate_parameter_value(entry.node, param, params[param.id])
+            except ValueError as exc:
+                raise StorageError("INVALID_REQUEST", str(exc)) from exc
         edges = {}
         batch = entry.node.execution.source.id if entry.batch else None
         mode = "stop"
@@ -168,18 +179,65 @@ class Planner:
         return results
 
 
+def _original_size(call, output, checkpoint):
+    checkpoint()
+    if call.source:
+        info, _ = inspect_fits(call.source)
+        return info.width, info.height
+    sizes = {name: _original_size(*items[0], checkpoint) for name, items in call.inputs.items() if items}
+    project = call.entry.node.output_size
+    return project(output, sizes, call.params) if project else next(iter(sizes.values()))
+
+
+def check_sequence_dimensions(items, checkpoint):
+    """Walk the consumed sequence back through its frame-wise producers, not single-frame views."""
+    while items:
+        first, _ = items[0]
+        if not first.entry or not first.entry.batch:
+            break
+        policy = first.entry.node.execution
+        items = [call.inputs[policy.source.id][0] for call, _ in items]
+        if policy.require_same_size:
+            require_uniform_dimensions(first.entry.node_id, (
+                (source.name, _original_size(source, port, checkpoint)) for source, port in items
+            ))
+
+
 def source_pixels(call, binning, checkpoint):
     """Read only the requested source frame at global resolution."""
     info, _ = inspect_fits(call.source)
     size = preview_dimensions(info.width, info.height, 0, resize_factor=binning)
-    return (*linear_pixels(call.source, size, info, checkpoint), display_divisor(info))
+    return (*linear_pixels(call.source, size, info, checkpoint), (0.0, display_divisor(info)))
 
 
-def execute(storage, call, directory, paths, checkpoint):
+def preview_parameters(call, geometry):
+    """Map full-resolution rectangles and pixel centers only for the current invocation."""
+    params = dict(call.params)
+    for field in call.entry.node.parameters:
+        value = params[field.id]
+        if field.relative_to is None or value is None:
+            continue
+        (width, height), (pw, ph) = geometry[field.relative_to.id]
+        if field.type == "Rect":
+            x, y, w, h = value
+            if x + w > width or y + h > height:
+                raise StorageError("INVALID_REQUEST", f"{call.scope}/{field.id}: {value} exceeds {width}x{height}")
+            left, top = x * pw // width, y * ph // height
+            right = ((x + w) * pw + width - 1) // width
+            bottom = ((y + h) * ph + height - 1) // height
+            params[field.id] = left, top, right - left, bottom - top
+        else:
+            if any(x >= width or y >= height for x, y in value):
+                raise StorageError("INVALID_REQUEST", f"{call.scope}/{field.id}: point outside {width}x{height}")
+            params[field.id] = tuple(((2 * x + 1) * pw // (2 * width), (2 * y + 1) * ph // (2 * height)) for x, y in value)
+    return params
+
+
+def execute(storage, call, directory, paths, checkpoint, geometry, inherited_range):
     """Invoke the original single-frame backend in a private preview directory."""
     entry = replace(call.entry, batch=False) if call.entry.batch else call.entry
     with ExitStack() as resources:
-        values = bind_inputs(entry, {**call.params, **paths}, storage, resources, {})
+        values = bind_inputs(entry, {**preview_parameters(call, geometry), **paths}, storage, resources, {})
         env = entry.get_env() if entry.get_env else None
         ctx = ExecutionContext(values, {}, env, checkpoint, on_error=call.on_error)
         for port in entry.node.outputs:
@@ -202,4 +260,5 @@ def execute(storage, call, directory, paths, checkpoint):
         except StorageError as exc:
             checkpoint()
             raise SkippedFrame(exc, frame_failure(exc, call.name, stage, call.on_error)) from exc
-        return {p.id: path for p, path in ctx.destinations.items()}
+        ranges = {p.id: p.resolve_display_range(ctx, inherited_range) for p in ctx.destinations}
+        return {p.id: path for p, path in ctx.destinations.items()}, ranges

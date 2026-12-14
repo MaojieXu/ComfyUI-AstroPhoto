@@ -24,6 +24,7 @@ import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 import './inspector.css';
 
 export type ComparisonImages = {
+    labels?: { before: string; after: string };
     before?: string;
     after?: string;
     aligned?: boolean;
@@ -160,7 +161,9 @@ export const Inspector = defineComponent(
             const { preview, title, description, details, parameters, tools, analysis, imageEditor, status, onRefresh, onReset, onClose } =
                 props;
             const canWipe = Boolean(preview?.before && preview.after && preview.aligned);
-            const activeMode = props.singleImage ? 'single' : mode.value === 'wipe' && !canWipe ? 'side' : mode.value;
+            const label = (side: 'before' | 'after') => preview?.labels?.[side] ?? t('nodePreview.' + side);
+            const singleOnly = props.singleImage || !preview?.before;
+            const activeMode = singleOnly ? 'single' : mode.value === 'wipe' && !canWipe ? 'side' : mode.value;
 
             function pointerDown(event: PointerEvent) {
                 if (event.button !== 0 || !event.isPrimary) return;
@@ -210,7 +213,7 @@ export const Inspector = defineComponent(
                 return (
                     <div class={`ap-inspector-layer${imageEditor && side === 'after' ? ' ap-inspector-editor-layer' : ''}`} style={transform} data-native={native.value}>
                         {imageEditor && side === 'after' ? imageEditor : url ? (
-                            <img key={url} src={url} alt={t('nodePreview.' + side)} draggable={false} />
+                            <img key={url} src={url} alt={label(side)} draggable={false} />
                         ) : (
                             <span>{t('nodePreview.noImage')}</span>
                         )}
@@ -231,7 +234,7 @@ export const Inspector = defineComponent(
                         }}
                     >
                         {layer(side)}
-                        {!imageEditor && <span class="ap-inspector-label">{t('nodePreview.' + side)}{side === 'after' && status && <span role="status"> · {status}</span>}</span>}
+                        {!imageEditor && <span class="ap-inspector-label">{label(side)}{side === 'after' && status && <span role="status"> · {status}</span>}</span>}
                     </div>
                 );
             }
@@ -290,7 +293,7 @@ export const Inspector = defineComponent(
                                                 {...{ type: 'button', title: t('nodePreview.' + item), onClick: () => setMode(item) }}
                                                 aria-label={t('nodePreview.' + item)}
                                                 aria-pressed={activeMode === item}
-                                                disabled={item === 'wipe' && !canWipe}
+                                                disabled={(item === 'wipe' && !canWipe) || (item === 'side' && singleOnly)}
                                             >
                                                 <svg
                                                     width="16"
@@ -307,15 +310,11 @@ export const Inspector = defineComponent(
                                     </div>}
                                     <div class="ap-inspector-actions">
                                         {tools}
-                                        {!imageEditor && !props.singleImage && activeMode === 'single' && (
+                                        {!imageEditor && !singleOnly && activeMode === 'single' && (
                                             <Button variant="secondary" size="md"
                                                 {...{ type: 'button', onClick: () => setSingle(single.value === 'before' ? 'after' : 'before') }}
                                             >
-                                                {t(
-                                                    single.value === 'before'
-                                                        ? 'nodePreview.after'
-                                                        : 'nodePreview.before',
-                                                )}
+                                                {label(single.value === 'before' ? 'after' : 'before')}
                                             </Button>
                                         )}
                                         {onRefresh && (
@@ -345,7 +344,7 @@ export const Inspector = defineComponent(
                                             {panel('after')}
                                         </>
                                     )}
-                                    {!imageEditor && activeMode === 'single' && panel(single.value)}
+                                    {!imageEditor && activeMode === 'single' && panel(singleOnly ? 'after' : single.value)}
                                     {!imageEditor && activeMode === 'wipe' && (
                                         <div
                                             class="ap-inspector-pane"
@@ -359,9 +358,9 @@ export const Inspector = defineComponent(
                                         >
                                             {layer('after')}
                                             {layer('before', `inset(0 ${100 - divider.value}% 0 0)`)}
-                                            <span class="ap-inspector-label">{t('nodePreview.before')}</span>
+                                            <span class="ap-inspector-label">{label('before')}</span>
                                             <span class="ap-inspector-label ap-inspector-end">
-                                                {t('nodePreview.after')}{status && <span role="status"> · {status}</span>}
+                                                {label('after')}{status && <span role="status"> · {status}</span>}
                                             </span>
                                             {/* Pointer capture and keyboard behavior adapted from ComfyUI_frontend
                 v1.59.1 src/components/common/VideoCompareSlider.vue (GPL-3.0). */}

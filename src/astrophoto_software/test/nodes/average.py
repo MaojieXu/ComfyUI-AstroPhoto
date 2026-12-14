@@ -3,7 +3,9 @@
 from pathlib import Path
 
 from astrophoto.assets.fits import SUFFIXES
-from astrophoto.workflow import Input, NodeDefinition, Output
+from astrophoto.workflow import Input, NodeDefinition, Output, Preview
+
+from . import CATEGORY
 
 
 def average(env, folder: str, destination: str, checkpoint) -> None:
@@ -25,9 +27,11 @@ def average(env, folder: str, destination: str, checkpoint) -> None:
     env.save((total / len(frames)).astype("float32"), header, destination)
 
 
-frames = Input("frames", "FOLDER_PATH")
+frames = Input("frames", "FOLDER_PATH", preview=True, display_name="Frames")
 result = Output("result", "IMAGE_PATH", generated=True, preview=True)
 NODE = NodeDefinition(
+    category=CATEGORY,
     node_id="TestAverage", display_name="Average", inputs=(frames,), outputs=(result,),
+    components=(Preview(frames, result, default=result),),
     backend=lambda ctx: average(ctx.env, ctx[frames], ctx.output_path(result), ctx.checkpoint),
 )

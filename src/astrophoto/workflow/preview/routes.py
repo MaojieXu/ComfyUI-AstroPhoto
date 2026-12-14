@@ -1,16 +1,21 @@
 """Public contracts for workflow previews and result retirement."""
 
+import asyncio
+from base64 import b64encode
+from dataclasses import asdict
 from functools import partial
 from typing import Annotated, Literal
 
 from aiohttp import web
 from pydantic import Field, StrictBool, field_validator
 
-from ...api.contract import Empty, InputModel, OutputModel, RouteSpec
+from ...api.contract import CanonicalId, Empty, InputModel, OutputModel, RouteSpec
 from ...assets.fits import inspect_fits
 from ...core.errors import FailureEvidence, StorageError
 from ..execution.inputs import resolve_file
+from ...storage.node_results import tab_node_scope
 from ..registry import Registration
+from .service import Link, Node, PreviewService
 from . import file_chain, settings
 from .display import DisplayRequest, render_source
 from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
@@ -41,8 +46,15 @@ class FileNodeWidget(OutputModel):
     inspector: InspectorBinding | None
 
 
+class DeclaredWidget(OutputModel):
+    node_type: str
+    mode: Literal["declared"]
+    definition: dict
+    zh: dict
+
+
 class NodeWidgets(OutputModel):
-    nodes: list[Annotated[NodeWidget | FileNodeWidget, Field(discriminator="mode")]]
+    nodes: list[Annotated[NodeWidget | FileNodeWidget | DeclaredWidget, Field(discriminator="mode")]]
 
 
 class FitsPreviewInput(InputModel):
@@ -65,13 +77,8 @@ def get_node_widgets(_lifecycle, _call, *, previews):
     nodes = []
     for node_id, declaration in previews.items():
         if isinstance(declaration, Registration):
-            # The existing file widget consumes one source slot until the component renderer lands.
-            nodes.append(FileNodeWidget(
-                node_type=node_id, mode="files", origin="source", port=declaration.node.outputs[0].id,
-                source_slot=0, result_key=None, cached=True,
-                inspector=InspectorBinding(analysis=["source", "size", "channels", "bitpix", "stretch"],
-                                           parameters=["stretch_mode", "linked", "factor"]),
-            ))
+            nodes.append(DeclaredWidget(node_type=node_id, mode="declared", definition=declaration.describe(),
+                                        zh=declaration.describe("zh-CN")))
             continue
         preview = declaration.preview
         if preview.mode == "files":
@@ -116,7 +123,7 @@ def display_fits_preview(storage, call, *, previews=None):
         node_type = body.cache_node.node_type
         declaration = (previews or {}).get(node_type)
         if isinstance(declaration, Registration):
-            port = next(field.id for field in declaration.node.inputs if field.type == "ASTRO_FILE_SOURCE")
+            port = next((field.id for field in declaration.node.inputs if field.type == "ASTRO_FILE_SOURCE"), None)
         else:
             preview = declaration.preview if declaration else None
             port = preview.cache_input if preview else None
@@ -163,6 +170,94 @@ def _settings_error(exc, _location):
     return StorageError("INVALID_REQUEST")
 
 
+class Edge(InputModel):
+    node: str
+    port: str
+
+
+class SnapshotNode(InputModel):
+    type: str
+    inputs: dict[str, Edge | str | bool | int | float | list[int] | list[list[int]] | None]
+
+
+class PreviewTarget(InputModel):
+    node: str
+    port: str
+    direction: Literal["input", "output"]
+    frame: str | None = None
+    mode: Literal["normal", "strong", "none"] = "normal"
+    linked: bool = True
+    compare_input: str | None = None
+
+
+class PreviewRequest(InputModel):
+    tab: CanonicalId
+    sequence: int | None = Field(default=None, ge=0)
+    graph: dict[str, SnapshotNode]
+    binning: Literal[1, 2, 4, 8, 16]
+    target: PreviewTarget
+
+
+class PreviewResponse(OutputModel):
+    frames: list[dict[str, str]]
+    image: str | None = None
+    before: str | None = None
+    aligned: bool = False
+    independent_stretch: bool = False
+    original: tuple[int, int] | None = None
+    dimensions: tuple[int, int] | None = None
+    frame: str | None = None
+    version: str | None = None
+    failures: list[dict] = Field(default_factory=list)
+    total: int = 0
+
+
+async def declared_preview(storage, call, request, *, previews):
+    """Sync the declared graph and serve one selected frame under the request lease."""
+    body = call.body
+    store = storage.node_results
+    with store.lock:
+        store.check_active(tab_node_scope(body.tab, body.target.node))
+        service = getattr(store, "declared_preview", None)
+        if service is None:
+            entries = tuple(item for item in previews.values() if isinstance(item, Registration))
+            store.declared_preview = service = PreviewService(storage, entries)
+    graph = {key: Node(item.type, {
+        name: Link(value.node, value.port) if isinstance(value, Edge) else value
+        for name, value in item.inputs.items()
+    }) for key, item in body.graph.items()}
+    snapshot = service.update(body.tab, graph, binning=body.binning, sequence=body.sequence)
+    target = body.target
+
+    async def render():
+        frames, image, before = await service.browse(
+            body.tab, target.node, target.port, target.direction, target.frame,
+            target.mode, target.linked, target.compare_input, snapshot=snapshot,
+        )
+        if image is None:
+            return {"frames": frames}
+        independent = bool(before and before.curve.channels != image.curve.channels)
+        return PreviewResponse(frames=frames, independent_stretch=independent, image=b64encode(image.png).decode("ascii"),
+                               before=b64encode(before.png).decode("ascii") if before else None,
+                               aligned=bool(before and not independent and before.dimensions == image.dimensions
+                                            and before.original == image.original),
+                               original=image.original, dimensions=image.dimensions, frame=image.frame_id,
+                               version=image.version, total=image.total,
+                               failures=[asdict(item) for item in image.failures])
+
+    task = asyncio.create_task(render())
+    try:
+        while not task.done():
+            await asyncio.wait([task], timeout=0.2)
+            if request.transport is None or request.transport.is_closing():
+                raise StorageError("OPERATION_CANCELLED", f"Preview reader disconnected for {target.node}/{target.port}")
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 def routes(runtime):
     policy = {"group": "workflow_preview", "auth": "storage"}
     # The API inventory also registers routes with a metadata-only runtime.
@@ -170,6 +265,9 @@ def routes(runtime):
     # The host runtime owns the optional bundle; the storage runtime never sees it.
     bundle = runtime.processing_bundle
     return [
+        RouteSpec("POST", "/node-components/preview", partial(declared_preview, previews=previews),
+                  raw=True, body_model=PreviewRequest, body_required=True, json_limit=4194304,
+                  response_model=PreviewResponse, **policy),
         RouteSpec("GET", "/node-components/widgets",
                   partial(get_node_widgets, previews=previews),
                   response_model=NodeWidgets, requires_storage=False, **policy),

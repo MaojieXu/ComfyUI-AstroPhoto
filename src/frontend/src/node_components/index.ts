@@ -1,4 +1,5 @@
 import type { ComfyApp } from '@/host/comfy';
+import { mountDeclared } from './renderer';
 import { nodeBindings } from './bindings';
 import { registerFileWidgets } from './fileWidgets';
 import { mountCollectLabels } from './nodeActions';
@@ -54,7 +55,9 @@ export function registerNodeComponents(host: ComfyApp) {
         const config = bindings.get(type);
         if (!config || (owner && node.graph !== owner)) return;
         try {
-          if (config.mode === 'files') {
+          if (config.mode === 'declared') {
+            mountDeclared(host, node, config, bindings);
+          } else if (config.mode === 'files') {
             mountCollectLabels(host, node);
             mountFileNodePreview(host, node, config);
           } else {
