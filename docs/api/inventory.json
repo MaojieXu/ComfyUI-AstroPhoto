@@ -12879,6 +12879,11 @@
             "title": "Linked",
             "type": "boolean"
           },
+          "members_only": {
+            "default": false,
+            "title": "Members Only",
+            "type": "boolean"
+          },
           "mode": {
             "default": "normal",
             "enum": [
@@ -13775,6 +13780,12 @@
               "anyOf": [
                 {
                   "$ref": "#/http_schemas/$defs/Edge"
+                },
+                {
+                  "items": {
+                    "$ref": "#/http_schemas/$defs/Edge"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "string"

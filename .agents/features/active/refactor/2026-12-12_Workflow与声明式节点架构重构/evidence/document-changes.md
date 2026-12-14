@@ -1,5 +1,16 @@
 # Workflow 与声明式节点架构重构 · 文件变更明细
 
+## 2026-12-14 · Step 2.3 实施
+
+- `src/astrophoto/nodes/` 新增 `extract_file.py`、`collect_folder.py`，重构 `{_dependencies,aggregate,bundle,collect_result,extract_files,file_source,folder_source,registry}.py`。七个固定接口统一登记。
+- 修改 `src/astrophoto/workflow/{__init__,comfy,definition,registry}.py`、同目录 `execution/{context,executor,inputs}.py`、`preview/{compute,routes,service}.py`。动态输入、选集、只读成员、发布、回执和进度。修改 `src/astrophoto/{assets/imports/service,host/node_import,storage/aggregation,storage/operations}.py` 共享文件命名并持有导入读者。
+- 修改 `src/frontend/src/node_components/{bindings.ts,fileWidgets.tsx,importSettings.tsx,index.ts,preview/graph.ts,renderer.tsx,selectionWidget.tsx}`、`src/frontend/src/i18n/locales/{en,zh}/sidebar.json`、`js/main.js`、`locales/zh/nodeDefs.json`。更新文件控件、任务与 Inspector。
+- 同步 `docs/api/{http/contracts.md,inventory.json}`、`docs/modules/{nodes,workflow}.md`、本 Feature 的 `log.md`、`phase2/{plan,step-2.3}.md` 及本记录。临时新增后删除 `.artifact/demo23.py` 与 `.artifact/graph23.mjs`。
+
+## 2026-12-14 · Step 2.3 七个 Core 节点设计
+
+更新本 Feature 的 `phase2/step-2.3.md`，写入七份节点声明与前端线框、只读成员解析、正式目录发布、任务回执、六个开发环节和验收样本。同步 `phase2/plan.md`、`log.md` 和本记录 `evidence/document-changes.md`。本步 Q1–Q3 均确认 B，尚未实施。
+
 ## 2026-12-14 · Step 2.2 输出显示范围与旧接口
 
 修改 `src/astrophoto/workflow/definition.py`、`src/astrophoto/workflow/preview/{cache,compute,display,service,routes}.py`、`src/astrophoto_software/test/nodes/threshold.py`、`docs/modules/workflow.md`、`docs/api/http/contracts.md` 及本 Feature 的 `phase2/{step-2.2,review-2.2}.md`、`log.md` 和本记录。临时新增并移除 `.artifact/ranges22.py`。

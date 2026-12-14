@@ -6,7 +6,8 @@ from comfy_api.latest import io
 
 from ..core.errors import StorageError
 from ..host.scientific_node import ScientificNode
-from .definition import Input, Parameter
+from .definition import Input, MultiInput, Parameter
+from .execution.extract_failures import extract_failure_for_host
 from .execution.executor import execute_node
 from .node_definition import core_failure_for_host, execute_with_diagnostics
 from .registry import Registration
@@ -55,13 +56,16 @@ def build_node_type(entry: Registration) -> type[io.ComfyNode]:
         def execute(cls, **inputs: object) -> io.NodeOutput:
             """Execute using the storage already opened by the host."""
             return execute_with_diagnostics(cls, entry.node_id, lambda: _execute(cls, entry, inputs),
-                                            format_failure=core_failure_for_host)
+                                            receipt_key=node.receipt_key,
+                                            format_failure=extract_failure_for_host if any(
+                                                p.members == "selection" for p in node.outputs) else core_failure_for_host)
 
     return DeclaredNode
 
 
 def _execute(cls, entry: Registration, inputs: dict[str, object]) -> io.NodeOutput:
     from comfy.model_management import throw_exception_if_processing_interrupted
+    from comfy_api.latest import ComfyAPISync
 
     storage = cls.storage()
     with cls.runtime.lifecycle.storage_request() as active:
@@ -75,7 +79,8 @@ def _execute(cls, entry: Registration, inputs: dict[str, object]) -> io.NodeOutp
 
         hidden = getattr(cls, "hidden", None)
         result = execute_node(entry, inputs, storage, node_id=getattr(hidden, "unique_id", None),
-                              metadata=getattr(hidden, "extra_pnginfo", None), checkpoint=checkpoint)
+                              metadata=getattr(hidden, "extra_pnginfo", None), checkpoint=checkpoint,
+                              progress=ComfyAPISync().execution.set_progress)
         return io.NodeOutput(*result.values, ui={**result.ui, "astrophoto_event_attrs": result.attrs})
 
 
@@ -90,6 +95,11 @@ def _port_type(name: str):
 
 def _wired_input(port: Input, entry: Registration) -> io.Input:
     kind = entry.port_type(port)
+    if isinstance(port, MultiInput):
+        return io.Autogrow.Input(port.id, template=io.Autogrow.TemplatePrefix(
+            _port_type(kind).Input(port.prefix, optional=True, display_name=port.display_name),
+            prefix=port.prefix, min=1, max=port.maximum,
+        ), display_name=port.display_name)
     options = {"force_input": True} if kind in ("Float", "Int", "String", "Boolean") else {}
     return _port_type(kind).Input(port.id, display_name=port.display_name, tooltip=port.description,
                                   optional=not port.required, **options)
@@ -97,6 +107,10 @@ def _wired_input(port: Input, entry: Registration) -> io.Input:
 
 def _parameter_input(param: Parameter) -> io.Input:
     options = {"display_name": param.display_name, "tooltip": param.description}
+    custom = {"FileSelection": "ASTRO_SINGLE_FILE", "FileSelections": "ASTRO_FILE_SELECTION",
+              "ImportCatalog": "ASTRO_IMPORT_CATALOG"}
+    if param.type in custom:
+        return io.Custom(custom[param.type]).Input(param.id, **options)
     if param.type in ("Rect", "Points"):
         # Geometry is a single widget value, even when its editor overlays a Preview.
         return io.Custom(f"ASTRO_{param.type.upper()}").Input(param.id, **options, extra_dict={"default": param.default})

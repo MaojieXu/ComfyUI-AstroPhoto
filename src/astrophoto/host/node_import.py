@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..assets.imports.schemas import AgentImportCatalog, ProjectTarget
+from ..assets.imports.schemas import ImportCatalog, ProjectTarget
 from ..core.errors import FailureEvidence, StorageError
 from ..workflow.execution.inputs import resolve_import_source
 
@@ -11,7 +11,7 @@ class _Settings(BaseModel):
     """Import settings a node keeps in its catalog widget."""
 
     model_config = ConfigDict(extra="forbid")
-    catalog: AgentImportCatalog
+    catalog: ImportCatalog
     project: ProjectTarget | None = None
 
 
@@ -61,7 +61,7 @@ def _settings_details(exc: ValidationError):
                        for _, error in (branch or [(None, error) for error in exc.errors()[:5]])[:5]]}
 
 
-def import_source(storage, source, settings):
+def import_source(storage, source, settings, *, expected):
     """Queue the connected file or folder and return the import operation id."""
     if not isinstance(source, str) or not source:
         raise StorageError("INVALID_STORAGE_PATH", "Connect a file path",
@@ -73,6 +73,8 @@ def import_source(storage, source, settings):
         raise StorageError("INVALID_REQUEST", _settings_message(exc), details=_settings_details(exc),
                            diagnostic=FailureEvidence("validate_catalog", "invalid_import_settings")) from exc
     collection = values.catalog.kind == "subframe_collection"
+    if collection != (expected == "folder") or values.catalog.kind == "video":
+        raise StorageError("INVALID_REQUEST", f"Cannot import {values.catalog.kind} from {expected} node")
     if collection and not path.is_dir():
         raise StorageError("INVALID_REQUEST", "Choose a folder for a subframe collection",
                            diagnostic=FailureEvidence("validate_catalog", "catalog_kind_unsupported",
@@ -82,5 +84,11 @@ def import_source(storage, source, settings):
                            diagnostic=FailureEvidence("validate_catalog", "catalog_kind_unsupported",
                                                       {"catalog_kind": values.catalog.kind}))
     project = values.project.model_dump(exclude_unset=True) if values.project is not None else None
-    operation = storage.imports.import_catalog([str(path)], values.catalog, project=project)
-    return operation["operation_id"]
+    try:
+        operation = storage.imports.import_node_result(path, values.catalog, project=project)
+    except StorageError as exc:
+        if exc.details and exc.details.get("field"):
+            raise StorageError(exc.code, f"Import settings: {exc.details['field']} is required",
+                               details=exc.details, diagnostic=exc.diagnostic) from exc
+        raise
+    return operation["operation_id"], {"catalog_kind": values.catalog.kind}

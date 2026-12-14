@@ -834,6 +834,11 @@
     "extractCount": "已选择 {count} 个",
     "extractSearch": "搜索文件",
     "extractAll": "全选",
+    "extractAll": "全选",
+    "extractInvert": "反选",
+    "extractMissing": "所选文件已缺失，请重新选择 · {files}",
+    "localSource": "本地",
+    "librarySource": "素材库",
     "extractClear": "清空",
     "extractUnavailable": "请连接文件夹，或先运行上游节点。"
   },
@@ -1040,6 +1045,7 @@
     "executionNode": "执行节点编号"
   },
   "nodeImport": {
+    "submitted": "已提交",
     "title": "入库设置",
     "edit": "编辑入库设置",
     "empty": "连接文件或文件夹路径后填写",

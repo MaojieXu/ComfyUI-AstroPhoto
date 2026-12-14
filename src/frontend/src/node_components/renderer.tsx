@@ -1,4 +1,4 @@
-import { defineComponent, ref, onUnmounted, type VNodeChild } from 'vue';
+import { defineComponent, ref, onMounted, onBeforeUnmount, onUnmounted, type VNodeChild } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types';
 import type { ComfyApp } from '@/host/comfy';
@@ -8,6 +8,26 @@ import { configureResultScope } from '@/host/nodeResultScope';
 import type { Declared, NodeBinding, Field } from './bindings';
 import { ParameterControl, type Parameters } from './controls';
 import { DeclaredPreview } from './preview/DeclaredPreview';
+
+/** Temporarily host the same native file widgets in Inspector, retaining the original model. */
+const InspectorWidgets = defineComponent((props:{node:LGraphNode})=>{
+  const container = ref<HTMLElement>();
+  const restore: (()=>void)[] = [];
+  onMounted(()=>{
+    for (const widget of props.node.widgets ?? []) {
+      if (!['astrophoto-source','astrophoto-file-selection','astrophoto-import-settings'].includes(widget.type)) continue;
+      if (!('element' in widget) || !(widget.element instanceof HTMLElement)) continue;
+      const element = widget.element;
+      const holder = document.createElement('div');
+      holder.className = element.className;
+      holder.append(...element.childNodes);
+      container.value?.append(holder);
+      restore.push(()=>element.append(...holder.childNodes));
+    }
+  });
+  onBeforeUnmount(()=>restore.forEach(move=>move()));
+  return ()=><div ref={container}/>;
+},{props:['node']});
 
 export function mountDeclared(host: ComfyApp, node: LGraphNode, config: Declared, bindings: Map<string, NodeBinding>) {
   configureResultScope(node);
@@ -64,7 +84,7 @@ export function mountDeclared(host: ComfyApp, node: LGraphNode, config: Declared
       for (const item of def.components) {
         if (item.type === 'Preview') {
           children.push(<DeclaredPreview key={item.id} host={host} node={node} def={def} viewer={item} bindings={bindings}
-            model={model} controls={()=>def.parameters.filter(f=>!f.relative_to).map(control)}/>);
+            model={model} controls={()=><><InspectorWidgets node={node}/>{def.parameters.filter(f=>!f.relative_to && f.type!=='ImportCatalog').map(control)}</>}/>);
         } else if (!('view' in item)) {
           const field = def.parameters.find(f=>f.id===item.bind);
           if (field) children.push(control(field));

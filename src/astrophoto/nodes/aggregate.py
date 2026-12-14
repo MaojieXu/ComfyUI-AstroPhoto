@@ -1,68 +1,17 @@
-"""Collect inputs into a single workflow-scoped folder."""
+"""Collect individual files and first-level folder members."""
 
-from ._dependencies import (
-    Input, Inspector, LocalizedText, NodeDefinition, Output, Port, Preview, collect_files, core_failure_for_host, result_scope,
-)
+from ..workflow import MultiInput, NodeDefinition, Output
+from ..workflow.execution.inputs import copy_collection
 
-
-def _files(id, **text):
-    from comfy_api.latest import io
-
-    return io.Autogrow.Input(id, template=io.Autogrow.TemplatePrefix(
-        io.Custom("IMAGE_PATH").Input("file", display_name="Collect · File path", optional=True),
-        prefix="file", min=1, max=100,
-    ), **text)
-
-
-def _folders(id, **text):
-    from comfy_api.latest import io
-
-    return io.Autogrow.Input(id, template=io.Autogrow.TemplatePrefix(
-        io.Custom("FOLDER_PATH").Input("folder", display_name="Collect · Folder path", optional=True),
-        prefix="folder", min=1, max=100,
-    ), **text)
-
-
-def _hidden():
-    from comfy_api.latest import io
-
-    return (io.Hidden.unique_id,)
-
-
-def _execute(node, files=None, folders=None, astrophoto_result_scope=""):
-    from comfy.model_management import throw_exception_if_processing_interrupted
-    from comfy_api.latest import ComfyAPISync, io
-
-    entries = [value for group in (files or {}, folders or {}) for _, value in
-               sorted(group.items(), key=lambda item: int(''.join(filter(str.isdigit, item[0]))))]
-    owner = result_scope(astrophoto_result_scope, node.hidden.extra_pnginfo, node.hidden.unique_id)
-    directory = collect_files(
-        node.storage(), entries, owner, throw_exception_if_processing_interrupted,
-        ComfyAPISync().execution.set_progress,
-    )
-    path = str(directory)
-    return io.NodeOutput(path, ui={
-        "astrophoto_paths": [path],
-        "astrophoto_event_attrs": {"input_count": len(entries), "output_file_available": bool(path)},
-    })
-
-
-AGGREGATE = NodeDefinition(
-    node_id="AstroPhotoAggregate", category="AstroPhoto/Common Nodes",
-    display_name=LocalizedText("Collect Files", "汇集文件"),
-    description=LocalizedText(
-        "Copy files and first-level folder contents into one temporary folder. Keep the originals and add suffixes to duplicate file names.",
-        "复制文件并保留原文件。文件夹只取第一层，同名文件自动加后缀。",
-    ),
-    inputs=(Port("files", _files, LocalizedText("To collect · File path", "待汇集 · 文件路径")),
-            Port("folders", _folders, LocalizedText("To collect · Folder path", "待汇集 · 文件夹路径"))),
-    extra_inputs=(Input("astrophoto_result_scope", "String", default="", optional=True, socketless=True),),
-    outputs=(Output("folder_path", "FOLDER_PATH",
-                    display_name=LocalizedText("Collected · Folder path", "汇集结果 · 文件夹路径"),
-                    tooltip=LocalizedText("Folder containing the collected files.", "包含汇集文件的文件夹路径。")),),
-    preview=Preview.files("inputs",
-                          inspector=Inspector(analysis=("source", "size", "channels", "bitpix", "stretch"),
-                      parameters=("stretch_mode", "linked", "factor"))),
-    backend=_execute, with_node_context=True, hidden=_hidden,
-    not_idempotent=True, is_output_node=True, format_failure=core_failure_for_host,
+files = MultiInput("files", "IMAGE_PATH", prefix="file", display_name="Files")
+folders = MultiInput("folders", "FOLDER_PATH", prefix="folder", display_name="Folders")
+result = Output("folder_path", "FOLDER_PATH", preview=True, generated=True, members="aggregate",
+                display_name="Collected folder")
+NODE = NodeDefinition(
+    node_id="AstroPhotoAggregate", category="AstroPhoto/Common Nodes", display_name="Collect Files",
+    description="Collect files and first-level folder members. Keep originals and suffix duplicate names.",
+    translations={"zh-CN": {"title": "汇集文件", "files": "文件", "folders": "目录", "folder_path": "汇集目录",
+                            "description": "汇集文件和目录首层成员，保留原件，同名文件增加后缀。"}},
+    inputs=(files, folders), outputs=(result,), is_output_node=True, not_idempotent=True,
+    backend=lambda ctx: copy_collection((*ctx[files], *ctx[folders]), ctx.output_path(result), ctx.checkpoint, ctx.progress),
 )

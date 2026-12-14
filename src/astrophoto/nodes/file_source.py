@@ -3,7 +3,7 @@
 from ..workflow import Input, NodeDefinition, Output
 
 source = Input("source", "ASTRO_FILE_SOURCE", display_name="File")
-file_path = Output("file_path", "IMAGE_PATH", preview=True, display_name="Source · File path",
+file_path = Output("file_path", "IMAGE_PATH", preview=True, members="source", display_name="Source · File path",
                    description="Path of the selected file.")
 
 NODE = NodeDefinition(

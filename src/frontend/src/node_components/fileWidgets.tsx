@@ -1,7 +1,9 @@
-import { defineComponent, onScopeDispose, ref, watch } from 'vue';
+import { defineComponent, useId, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useIssueNotice } from '@/shared/IssueNotice';
 import { ApiError, getJson, isRecord } from '@/api/client';
+import { allDocuments } from '@/features/assets/api';
+import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 import { nativePicker } from '@/features/storage/nativePicker';
 import { app, type ComfyApp } from '@/host/comfy';
 import { mountWidget } from '@/host/mountWidget';
@@ -10,7 +12,7 @@ import { mountSelectionWidget } from './selectionWidget';
 import { importSettingsWidget } from './importSettings';
 import { subscribeLibraryChanges } from '@/host/libraryChanges';
 import { workflowCache } from '@/host/workflowCache';
-import Button from '@comfyorg/design-system/button/Button';
+import { Button } from '@/shared/designSystem';
 import Input from '@comfyorg/design-system/input/Input';
 import '@/styles/fits-source.css';
 
@@ -19,6 +21,9 @@ type SourceProps = { source: string; folder: boolean; select: (value: string) =>
 
 const SourcePicker = defineComponent((props: SourceProps) => {
   const { t } = useI18n();
+  const library = ref(isId(props.source));
+  const options = ref<{label:string;value:string}[]>([]);
+  const uid = useId();
   const path = ref('');
   const status = ref('');
   const picking = ref(false);
@@ -53,6 +58,16 @@ const SourcePicker = defineComponent((props: SourceProps) => {
   useIssueNotice(() => status.value ? { title: t(status.value), kind: 'warning' } : undefined);
   useIssueNotice(() => missing.value ? { title: t('fits.removedAsset'), kind: 'warning' } : undefined);
 
+  watch([library, retry, () => workflowCache(app)?.storageReady.value], async ([enabled, ,ready], _, cleanup)=>{
+    if (!enabled || !ready) return;
+    const controller = new AbortController();
+    cleanup(()=>controller.abort());
+    try {
+      const rows = await allDocuments(props.folder?'import-groups':'assets',{},controller.signal);
+      if (!controller.signal.aborted) options.value = rows.map(row=>({value:row.id,label:row.name}));
+    } catch {if (!controller.signal.aborted) selectedError.value=true;}
+  },{immediate:true});
+  watch(()=>props.source,value=>{library.value=isId(value);});
   async function browse() {
     picking.value = true;
     status.value = '';
@@ -66,12 +81,17 @@ const SourcePicker = defineComponent((props: SourceProps) => {
   }
 
   return () => <>
-    <div class="ap-source-path">
+    <div class="ap-node-preview-toolbar">
+      <Button variant={library.value?'secondary':'primary'} size="sm" {...{type:'button',onClick:()=>{library.value=false;}}}>{t('fits.localSource')}</Button>
+      <Button variant={library.value?'primary':'secondary'} size="sm" {...{type:'button',onClick:()=>{library.value=true;}}}>{t('fits.librarySource')}</Button>
+    </div>
+    {library.value ? <ComfySingleSelect id={uid} label={t('fits.librarySource')} options={options.value}
+      value={props.source} onChange={props.select}/> : <div class="ap-source-path">
       <Input modelValue={isId(props.source) ? path.value : props.source} {...{
         'aria-label': t(props.folder ? 'fits.folderPath' : 'fits.filePath'), placeholder: t(props.folder ? 'fits.folderPath' : 'fits.filePath'),
         title: isId(props.source) ? path.value : props.source, readonly: true }} />
       <Button variant="secondary" size="md" disabled={picking.value} {...{ type: 'button', onClick: browse }}>{t(props.folder ? 'fits.browseFolder' : 'fits.browseFile')}</Button>
-    </div>
+    </div>}
   </>;
 }, { props: ['source', 'folder', 'select'] });
 
@@ -96,7 +116,9 @@ export function registerFileWidgets(host: ComfyApp) {
           widget.value = value;
           node.graph?.change();
         }} />);
-        const dispose = mountWidget(host, element, View, {});
+        const mount = document.createElement('div');
+        element.append(mount);
+        const dispose = mountWidget(host, mount, View, {});
         const observer = new ResizeObserver(() => {
           const next = Math.max(80, element.scrollHeight);
           if (next !== height && node.graph) { height = next; node.setSize([node.size[0], node.computeSize()[1]]); }
@@ -114,6 +136,7 @@ export function registerFileWidgets(host: ComfyApp) {
         return { widget };
       };
       return { ASTRO_RECT: geometry, ASTRO_POINTS: geometry, ASTRO_FILE_SOURCE: picker(false), ASTRO_FOLDER_SOURCE: picker(true), ASTRO_IMPORT_CATALOG: importSettingsWidget(host),
+        ASTRO_SINGLE_FILE: (node, name) => mountSelectionWidget(host, node, name, true),
         ASTRO_FILE_SELECTION: (node, name) => mountSelectionWidget(host, node, name, false),
         ASTRO_REFERENCE_FILE: (node, name) => mountSelectionWidget(host, node, name, true) };
     },

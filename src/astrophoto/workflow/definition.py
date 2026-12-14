@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 DisplayRange = tuple[float, float]
 Geometry = tuple[int, int, int, int] | tuple[tuple[int, int], ...]
-Value = str | bool | int | float | Geometry | None
+Value = str | bool | int | float | Geometry | tuple[str, ...] | None
 Translations = Mapping[str, Mapping[str, str | tuple[str, ...]]]
 
 
@@ -30,6 +30,15 @@ class Input:
 
 
 @dataclass(frozen=True, eq=False, slots=True)
+class MultiInput(Input):
+    """Bind the connected values of one native Autogrow group in slot order."""
+
+    prefix: str = "item"
+    maximum: int = 100
+    required: bool = False
+
+
+@dataclass(frozen=True, eq=False, slots=True)
 class Output:
     """An output value, existing reference or generated file destination."""
 
@@ -37,6 +46,7 @@ class Output:
     type: str
     preview: bool = False
     generated: bool = False
+    members: Literal["source", "aggregate", "single", "selection"] | None = None
     display_name: str | None = None
     description: str | None = None
     enabled_when: Callable[[NodeContext], bool] | None = None
@@ -120,6 +130,8 @@ class NodeContext(Protocol):
 
     def checkpoint(self) -> None: ...
 
+    def progress(self, done: int, total: int) -> None: ...
+
 
 @dataclass(frozen=True, eq=False, slots=True, kw_only=True)
 class NodeDefinition:
@@ -142,6 +154,8 @@ class NodeDefinition:
     extra_inputs: tuple[Input, ...] = ()
     hidden: tuple[str, ...] = ()
     search_aliases: tuple[str, ...] = ()
+    bind_env: Callable[[object], object] | None = None
+    receipt_key: str | None = None
     is_output_node: bool = False
     not_idempotent: bool = False
 
@@ -186,6 +200,12 @@ def validate_definition(node: NodeDefinition) -> None:
             raise ValueError(f"{node.node_id}: expected a single output directory name, got {output.id!r}")
         if output.generated and output.type not in {"IMAGE_PATH", "FOLDER_PATH"}:
             raise ValueError(f"{node.node_id}: generated output {output.id!r} needs a path, got {output.type}")
+    for port in node.inputs:
+        if isinstance(port, MultiInput) and (port.type not in ("IMAGE_PATH", "FOLDER_PATH")
+                                             or port.maximum < 1 or not port.prefix):
+            raise ValueError(f"{node.node_id}: invalid dynamic group {port.id}")
+    if node.receipt_key and (node.outputs or not node.is_output_node):
+        raise ValueError(f"{node.node_id}: submission receipt requires a terminal node without outputs")
     batch = node.execution
     if "astrophoto_result_scope" in inputs or any(p.id == "astrophoto_result_scope" for p in node.parameters):
         raise ValueError(f"{node.node_id}: astrophoto_result_scope is reserved for result ownership")
@@ -209,6 +229,12 @@ def validate_definition(node: NodeDefinition) -> None:
 def validate_parameter_value(node: NodeDefinition, param: Parameter, value: object) -> None:
     """Apply the field's constraints to both its default and actual host values."""
     label = f"{node.node_id}: parameter {param.id!r} ({param.type})"
+    if param.type in ("FileSelection", "FileSelections", "ImportCatalog"):
+        if param.type != "ImportCatalog" and (param.relative_to not in node.inputs or param.relative_to.type != "FOLDER_PATH"):
+            raise ValueError(f"{label} requires a folder input")
+        if not isinstance(value, str):
+            raise ValueError(f"{label} requires a widget string")
+        return
     if param.type not in ("Float", "Int", "String", "Boolean", "Combo", "Rect", "Points"):
         raise ValueError(f"{label} has no supported parameter widget")
     if not isinstance(param.tuning, tuple) or not all(isinstance(tip, str) for tip in param.tuning):

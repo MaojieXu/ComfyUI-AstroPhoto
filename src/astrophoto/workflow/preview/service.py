@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import ExitStack
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from shutil import copyfile, rmtree
 from threading import Event, Lock
 from weakref import WeakValueDictionary
@@ -16,7 +16,7 @@ from ...core.errors import StorageError
 from ...storage.node_results import tab_node_scope
 from ...storage.paths import safe_join_workspace
 from .cache import PreviewCache, Version
-from .compute import Link, Node, Planner, SkippedFrame, check_sequence_dimensions, execute, revision, source_pixels
+from .compute import Link, Node, Planner, SkippedFrame, check_sequence_dimensions, execute, image_members, revision, source_pixels
 from .display import DisplayRequest, render_pixels
 from .stretch import DisplayStretch
 from ..registry import Registration
@@ -41,6 +41,7 @@ class PreviewImage:
     original: tuple[int, int] = (0, 0)
     dimensions: tuple[int, int] = (0, 0)
     curve: DisplayStretch | None = None
+    target: tuple[str, str, Node] | None = None
 
     @property
     def state(self):
@@ -118,7 +119,8 @@ class PreviewService:
                     reset.add(k)
             while True:
                 affected = {k for k, node in nodes.items()
-                            if any(isinstance(v, Link) and v.node in changed for v in node.inputs.values())}
+                            if any(isinstance(edge, Link) and edge.node in changed for v in node.inputs.values()
+                                   for edge in (v if isinstance(v, tuple) else (v,)))}
                 reset.update(affected)
                 if affected <= changed:
                     break
@@ -149,12 +151,26 @@ class PreviewService:
         if direction not in ("input", "output") or not any(p.id == port and p.preview for p in fields):
             raise StorageError("PREVIEW_UNAVAILABLE", f"No preview for {node}/{direction}/{port}")
         planner = Planner(self.storage, self.registry, tab, graph, binning)
-        return planner, planner.frames(node, port, direction)
+        return planner, image_members(planner.frames(node, port, direction))
 
     def inspect(self, tab: str, node: str, port: str, *, direction="output") -> int:
         """Count available source identities without evaluating the backend."""
         _, frames = self._plan(tab, node, port, direction)
         return len(frames)
+
+    async def candidates(self, tab, node, port, snapshot):
+        """List current input members without invoking the renderer or any backend."""
+        def resolve():
+            graph, binning = snapshot
+            entry = self.registry.get(graph[node].type) if node in graph else None
+            if not entry or not any(p.relative_to and p.relative_to.id == port
+                                    and p.type in ("FileSelection", "FileSelections") for p in entry.node.parameters):
+                raise StorageError("INVALID_REQUEST", f"No file selector for {node}/{port}")
+            planner = Planner(self.storage, self.registry, tab, graph, binning)
+            items = planner.frames(node, port, "input")
+            return [{"id": call.frame, "name": call.name} for call, _ in items]
+
+        return await _plan_in_thread(resolve)
 
     async def browse(self, tab, node, port, direction, frame, mode, linked, compare_input=None, *, snapshot=None):
         """Select a stable frame and optional input using one dependency snapshot."""
@@ -210,7 +226,9 @@ class PreviewService:
             task, stop, readers = self.pending[key]
             self.pending[key] = task, stop, readers + 1
         try:
-            return await asyncio.shield(task)
+            image = await asyncio.shield(task)
+            # A selector may share the producer's pixels but only its current selection can win.
+            return replace(image, target=(tab, node, snapshot[0][node]))
         finally:
             with self.store.lock:
                 _, _, readers = self.pending[key]
@@ -519,7 +537,14 @@ class PreviewService:
             self.cache.put(key, image, len(image[0]))
             return image
 
+    def _check_target(self, image):
+        if image.target:
+            tab, node, observed = image.target
+            if self.graphs.get(tab, ({},))[0].get(node) is not observed:
+                raise StorageError("SOURCE_CHANGED", f"Preview target {tab}/{node} changed after rendering")
+
     def _current(self, image):
+        self._check_target(image)
         if image.direction != "output":
             raise StorageError("INVALID_REQUEST", "Only output previews can participate in best selection")
         version = self.cache.current.get(image.slot)
@@ -535,6 +560,7 @@ class PreviewService:
         with ExitStack() as resources:
             resources.enter_context(self.store.use(image.slot[0]))
             with self.store.lock:
+                self._check_target(image)
                 version = self.cache.current.get(image.slot)
                 if not version or version.id != image.version:
                     raise StorageError("SOURCE_CHANGED", f"Candidate {image.version} was replaced")

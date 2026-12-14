@@ -16,7 +16,7 @@
   },
   "AstroPhotoFolderSource": {
     "display_name": "导入文件夹",
-    "description": "选择本地文件夹，预览其中包含的图像并向下游提供文件夹路径。",
+    "description": "读取本地文件夹或素材库集合，浏览单帧不改变输出范围。",
     "inputs": {
       "source": {
         "name": "文件夹"
@@ -24,35 +24,33 @@
     },
     "outputs": {
       "0": {
-        "name": "来源 · 文件夹路径",
-        "tooltip": "所选文件夹的路径。"
+        "name": "目录路径"
       }
     }
   },
   "AstroPhotoAggregate": {
     "display_name": "汇集文件",
-    "description": "复制文件并保留原文件。文件夹只取第一层，同名文件自动加后缀。",
+    "description": "汇集文件和目录首层成员，保留原件，同名文件增加后缀。",
     "inputs": {
       "files": {
-        "name": "待汇集 · 文件路径"
+        "name": "文件"
       },
       "folders": {
-        "name": "待汇集 · 文件夹路径"
+        "name": "目录"
       }
     },
     "outputs": {
       "0": {
-        "name": "汇集结果 · 文件夹路径",
-        "tooltip": "包含汇集文件的文件夹路径。"
+        "name": "汇集目录"
       }
     }
   },
-  "AstroPhotoExtractFiles": {
-    "display_name": "提取文件",
-    "description": "从文件夹中选择文件并复制到结果文件夹。",
+  "AstroPhotoExtractFile": {
+    "display_name": "提取单图",
+    "description": "从输入目录中选择一张图并返回原路径。",
     "inputs": {
       "folder_path": {
-        "name": "待提取 · 文件夹路径"
+        "name": "输入目录"
       },
       "selection": {
         "name": "选择文件"
@@ -60,22 +58,45 @@
     },
     "outputs": {
       "0": {
-        "name": "提取结果 · 文件路径",
-        "tooltip": "仅选择一个文件时，输出该文件的路径。"
+        "name": "文件路径"
+      }
+    }
+  },
+  "AstroPhotoExtractFiles": {
+    "display_name": "筛选文件",
+    "description": "把所选文件复制到新目录，单选仍输出目录。",
+    "inputs": {
+      "folder_path": {
+        "name": "输入目录"
       },
-      "1": {
-        "name": "提取结果 · 文件夹路径",
-        "tooltip": "包含所选文件的文件夹路径。"
+      "selection": {
+        "name": "选择文件"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "选集目录"
       }
     }
   },
   "AstroPhotoCollectResult": {
     "display_name": "结果入库",
-    "description": "将连接的文件导入素材库。",
+    "description": "将图像结果或主帧导入素材库。",
     "inputs": {
       "source": {
-        "name": "待入库 · 文件路径",
-        "tooltip": "连接文件路径。"
+        "name": "输入图像"
+      },
+      "catalog": {
+        "name": "入库设置"
+      }
+    }
+  },
+  "AstroPhotoCollectFolder": {
+    "display_name": "目录入库",
+    "description": "将输入目录作为一个子帧集合导入素材库。",
+    "inputs": {
+      "source": {
+        "name": "输入目录"
       },
       "catalog": {
         "name": "入库设置"

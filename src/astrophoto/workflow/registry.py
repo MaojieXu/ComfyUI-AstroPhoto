@@ -8,7 +8,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, TypedDict
 
 from .components import Component, component_config, resolve_components
-from .definition import Input, NodeDefinition, Output, Parameter
+from .definition import Input, MultiInput, NodeDefinition, Output, Parameter
 
 if TYPE_CHECKING:
     from comfy_api.latest import io
@@ -123,6 +123,8 @@ class Registration:
             data.update(type=self.port_type(item), preview=item.preview)
             if isinstance(item, Input):
                 data["required"] = item.required
+                if isinstance(item, MultiInput):
+                    data["prefix"] = item.prefix
             else:
                 data["generated"] = item.generated
         return data

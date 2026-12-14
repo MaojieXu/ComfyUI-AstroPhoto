@@ -199,7 +199,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | 方法和路由 | 请求、结果与副作用 |
 | --- | --- |
 | `GET /node-components/widgets` | 列出已注册节点的公共控件声明。新节点使用 `declared`，提供英文 `definition` 与中文 `zh`，包含端口、参数和组件绑定。`input`、`output` 和 `both` 模式绑定图像端口及可选的框选、点选控件，`files` 模式声明文件预览来源、关联端口、缓存，以及详情窗口声明的分析项与参数项（`inspector`，未声明时为 `null`）。运行节点使用宿主自身的执行入口。查询无需打开素材库。 |
-| `POST /node-components/preview` | 开库并同步标签后提交 `tab, graph, binning, target`。浏览器附递增的 `sequence`，迟到的不同快照返回 OPERATION_CANCELLED。节点输入为值或 `{node,port}` 连线。按方向、端口与可选源帧标识返回帧清单、版本、原始及预览宽高和 Base64 PNG。省略帧时选首帧，空集合或无匹配帧只返回清单。列帧成功后选中帧处理失败时，错误 details 含 frames、frame，可提供 preview_reason。指定 compare_input 时可同时返回对应输入图。通道数不同则 independent_stretch 为 true，独立渲染并禁用滑动对照。只更新预览缓存。 |
+| `POST /node-components/preview` | 开库并同步标签后提交 `tab, graph, binning, target`。浏览器附递增的 `sequence`，迟到的不同快照返回 OPERATION_CANCELLED。节点输入支持字段值、`{node,port}` 连线和动态端口的有序连线数组。文件选择控件指定 `target.members_only=true` 和关联的目录输入时只返回当前成员清单，不渲染、不提交正式任务、不取代画布预览快照。按方向、端口与可选源帧标识返回帧清单、版本、原始及预览宽高和 Base64 PNG。省略帧时选首帧，空集合或无匹配帧只返回清单。列帧成功后选中帧处理失败时，错误 details 含 frames、frame，可提供 preview_reason。指定 compare_input 时可同时返回对应输入图。通道数不同则 independent_stretch 为 true，独立渲染并禁用滑动对照。只更新预览缓存。 |
 | `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。成功时返回 `image/png` 正文，尺寸、通道数与位深位于 `X-Preview-Width`、`X-Preview-Height`、`X-Preview-Channels`、`X-Preview-Bitpix` 响应头。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
 | `GET /previews/settings`、`PUT /previews/settings` | 读取或保存默认倍率 `default_factor`。档位为 1、2、4、8、16。 |
 

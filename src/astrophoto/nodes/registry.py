@@ -1,11 +1,10 @@
-"""Register the five Core node declarations in display order."""
+"""Register built-in Core nodes once in display order."""
 
 from ..workflow import SoftwareBundle
-from .aggregate import AGGREGATE
-from .collect_result import COLLECT_RESULT
-from .extract_files import EXTRACT_FILES
-from .file_source import NODE as FILE_SOURCE
-from .folder_source import FOLDER_SOURCE
+from . import aggregate, collect_folder, collect_result, extract_file, extract_files, file_source, folder_source
 
-CORE_BUNDLE = SoftwareBundle(id="core", nodes=(FILE_SOURCE,))
-NODE_DEFINITIONS = (*CORE_BUNDLE.registrations, FOLDER_SOURCE, AGGREGATE, EXTRACT_FILES, COLLECT_RESULT)
+CORE_BUNDLE = SoftwareBundle(id="core", nodes=(
+    file_source.NODE, folder_source.NODE, aggregate.NODE, extract_file.NODE,
+    extract_files.NODE, collect_result.NODE, collect_folder.NODE,
+))
+NODE_DEFINITIONS = CORE_BUNDLE.registrations

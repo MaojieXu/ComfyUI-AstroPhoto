@@ -9,6 +9,8 @@ type Props = {
     disabled?: boolean;
     invalid?: boolean;
     compact?: boolean;
+    searchLabel?: string;
+    emptyText?: string;
     onChange: (value: string) => void;
 };
 
@@ -21,6 +23,10 @@ export const ComfySingleSelect = defineComponent(
         <SingleSelect
             class="ap-comfy-select"
             accessibleLabel={props.label}
+            searchable={!!props.searchLabel}
+            searchLabel={props.searchLabel ?? props.label}
+            searchPlaceholder={props.searchLabel}
+            emptyText={props.emptyText ?? '—'}
             aria-describedby={props.invalid ? `${props.id}-error` : undefined}
             disabled={props.disabled}
             invalid={props.invalid}
@@ -43,5 +49,5 @@ export const ComfySingleSelect = defineComponent(
             }}
         />
     ),
-    { props: ['id', 'label', 'value', 'options', 'disabled', 'invalid', 'compact', 'onChange'] },
+    { props: ['id', 'label', 'value', 'options', 'disabled', 'invalid', 'compact', 'searchLabel', 'emptyText', 'onChange'] },
 );

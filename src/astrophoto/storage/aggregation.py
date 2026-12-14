@@ -34,8 +34,8 @@ def collect_files(entries, checkpoint=lambda: None):
     return files
 
 
-def _names(files):
-    """Allocate names without overwriting even when names already have suffixes."""
+def collection_names(files):
+    """Allocate consistent names for both metadata previews and staged copies."""
     reserved = {path.name.casefold() for path in files}
     used = set()
     result = []
@@ -64,7 +64,7 @@ def aggregate(entries, directory, checkpoint=lambda: None, progress=lambda _done
     try:
         root = Path(lease.name)
         mapping = []
-        for index, (source, expected, name) in enumerate(zip(files, snapshots, _names(files), strict=True)):
+        for index, (source, expected, name) in enumerate(zip(files, snapshots, collection_names(files), strict=True)):
             checkpoint()
             target = root / name
             stage_copy(source, target, expected, checkpoint)

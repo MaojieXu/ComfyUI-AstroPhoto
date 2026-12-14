@@ -14,7 +14,7 @@ export type FileNodeWidget = {
 };
 
 export type Source = { direction: 'input' | 'output'; port: string };
-export type Field = { id: string; display_name: string; type: string; default?: unknown; min?: number; max?: number;
+export type Field = { id: string; display_name: string; type: string; prefix?: string; default?: unknown; min?: number; max?: number;
   step?: number; options?: string[]; relative_to?: Source };
 export type Viewer = { type: 'Preview'; id: string; default: Source; sources: Source[] };
 export type Control = { type: 'Slider' | 'Toggle' | 'Select' | 'NumberField'; bind: string };

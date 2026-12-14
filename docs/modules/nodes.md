@@ -1,6 +1,6 @@
 # AstroPhoto 节点清单
 
-本页按业务分组列出 AstroPhoto 注册到 ComfyUI 的 71 个节点，供查找用途、可连线端口和源码：5 个公用节点，以及分属 16 个业务分组的 66 个 Siril 处理节点。Siril 节点取自 [命令表](../../src/astrophoto_software/siril/command_table.py) 201 条命令中公开的部分。节点集合由 [注册测试](../../tests/nodes/test_registration.py) 与 [Siril 注册测试](../../src/astrophoto_software/siril/tests/nodes/test_siril_registration.py) 锁定，分组名与命令归属见 [分组定义](../../src/astrophoto_software/siril/command_presentation.py)。登记范围以 [宿主注册入口](../../__init__.py) 为准。端口通用语义及执行规则见 [工作流](workflow.md)。
+本页按业务分组列出 AstroPhoto 注册到 ComfyUI 的 73 个节点，供查找用途、可连线端口和源码：7 个公用节点，以及分属 16 个业务分组的 66 个 Siril 处理节点。Siril 节点取自 [命令表](../../src/astrophoto_software/siril/command_table.py) 201 条命令中公开的部分。节点集合由 [注册测试](../../tests/nodes/test_registration.py) 与 [Siril 注册测试](../../src/astrophoto_software/siril/tests/nodes/test_siril_registration.py) 锁定，分组名与命令归属见 [分组定义](../../src/astrophoto_software/siril/command_presentation.py)。登记范围以 [宿主注册入口](../../__init__.py) 为准。端口通用语义及执行规则见 [工作流](workflow.md)。
 
 新增、移除、重命名或移动节点分组，或修改节点用途、端口条件、源码位置时，同步更新对应行；节点数和分组数变化时同步首段统计。输入、输出按 Schema 顺序列出。表中列出的端口用于连线，选图、参考帧选择和裁剪区域等控件参数由节点定义说明。
 
@@ -9,10 +9,12 @@
 | 节点名称 | 节点 ID | 用途 | 输入 | 输出 | 源码路径 |
 | --- | --- | --- | --- | --- | --- |
 | 导入文件 | `AstroPhotoFileSource` | 选择素材或本地文件，将路径交给下游。 | 无连线输入 | 来源文件 `IMAGE_PATH` | [file_source.py](../../src/astrophoto/nodes/file_source.py) |
-| 导入文件夹 | `AstroPhotoFolderSource` | 选择本地文件夹，预览其中的图像并将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../src/astrophoto/nodes/folder_source.py) |
+| 导入文件夹 | `AstroPhotoFolderSource` | 选择本地文件夹或已登记集合，预览其中的图像并将路径交给下游。 | 无连线输入 | 来源文件夹 `FOLDER_PATH` | [folder_source.py](../../src/astrophoto/nodes/folder_source.py) |
 | 汇集文件 | `AstroPhotoAggregate` | 将文件和所选目录第一层的文件复制到同一结果目录。 | 文件 `IMAGE_PATH`（可扩展），文件夹 `FOLDER_PATH`（可扩展） | 汇集结果文件夹 `FOLDER_PATH` | [aggregate.py](../../src/astrophoto/nodes/aggregate.py) |
-| 提取文件 | `AstroPhotoExtractFiles` | 从目录中选择并复制所需文件。 | 来源文件夹 `FOLDER_PATH` | 提取结果文件 `IMAGE_PATH`（仅选一项时），提取结果文件夹 `FOLDER_PATH` | [extract_files.py](../../src/astrophoto/nodes/extract_files.py) |
+| 提取单图 | `AstroPhotoExtractFile` | 按当前文件名选择一个首层文件，返回已有路径。 | `FOLDER_PATH` | `IMAGE_PATH` | [extract_file.py](../../src/astrophoto/nodes/extract_file.py) |
+| 筛选文件 | `AstroPhotoExtractFiles` | 将选中成员复制到新目录，选一张也输出目录。 | `FOLDER_PATH` | `FOLDER_PATH` | [extract_files.py](../../src/astrophoto/nodes/extract_files.py) |
 | 结果入库 | `AstroPhotoCollectResult` | 将连接的文件按入库设置导入素材库。 | 文件路径 `IMAGE_PATH`，入库设置控件 | 无 | [collect_result.py](../../src/astrophoto/nodes/collect_result.py) |
+| 目录入库 | `AstroPhotoCollectFolder` | 仅将输入目录首层文件导入为一个子帧集合，跳过子目录。 | `FOLDER_PATH`，入库设置控件 | 无 | [collect_folder.py](../../src/astrophoto/nodes/collect_folder.py) |
 
 结果入库首次打开「编辑入库设置」时，先选择主帧或图像结果，再填写对应表单。已保存设置的节点直接打开原表单，可用「返回」重新选择类型。「应用」保存设置，运行节点时提交导入任务。
 

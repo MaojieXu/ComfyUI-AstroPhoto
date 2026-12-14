@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import errno
 import logging
 import os
@@ -79,6 +80,26 @@ class AssetImportService:
             **({"project": project} if project is not None else {}),
         }, operation_id=operation_id)
 
+    def import_node_result(self, path, catalog, *, project=None):
+        """Allow only a published execution port inside the data root for node imports."""
+        path = path.resolve()
+        with ExitStack() as lease:
+            reader = None
+            if path.is_relative_to(self.runtime.root):
+                store = self.runtime.node_results
+                parts = path.relative_to(store.root).parts if path.is_relative_to(store.root) else ()
+                if len(parts) < 6 or parts[2:4] != ("execution", "data"):
+                    raise StorageError("SOURCE_NOT_AUTHORIZED", "Expected a published workflow result")
+                lease.enter_context(store.read_execution(path))
+                reader = lease
+            key = str(uuid4())
+            request = {"sources": [str(path)], "catalog": catalog.model_dump(exclude_unset=True),
+                       "allow_duplicate": True, "idempotency_key": key,
+                       **({"project": project} if project is not None else {})}
+            operation = self._submit_manifest(request, short_task=True, operation_id=key,
+                                              result_lease=reader, traversal="children")
+            return {"operation_id": operation}
+
     def append_subframes(self, collection_id, sources, *, operation_id=None):
         return self._submit_catalog({"sources": sources, "append_collection_id": collection_id,
                                      "allow_duplicate": False}, operation_id=operation_id)
@@ -116,7 +137,7 @@ class AssetImportService:
             raise StorageError("SOURCE_NOT_AUTHORIZED")
         return path
 
-    def _selection(self, payload):
+    def _selection(self, payload, *, result_lease=None):
         sources = payload["sources"]
         settings = load_storage_settings(self.runtime.root)
         if "settings_revision" in payload and (
@@ -127,7 +148,7 @@ class AssetImportService:
         target = payload.get("workspace_id", settings["workspace"]["default_workspace_id"])
         paths = [str(self.validate_selected_source_path(path)) for path in sources] if "settings_revision" not in payload else sources
         for value in paths:
-            if overlaps(Path(value), self.runtime.root):
+            if overlaps(Path(value), self.runtime.root) and result_lease is None:
                 raise StorageError("SOURCE_NOT_AUTHORIZED")
         typed = None
         append_id = payload.get("append_collection_id")
@@ -176,7 +197,7 @@ class AssetImportService:
                 "append_collection_id": append_id, "managed_folder": managed_folder,
                 "project": payload.get("project")}
 
-    def _files(self, plan):
+    def _files(self, plan, *, traversal="recursive"):
         result = []
         source_errors = {"INVALID_STORAGE_PATH", "SOURCE_NOT_AUTHORIZED", "SOURCE_NOT_FOUND", "SOURCE_UNREADABLE"}
 
@@ -192,7 +213,7 @@ class AssetImportService:
         for value in plan["sources"]:
             try:
                 root = self.validate_selected_source_path(value)
-                candidates = self._walk(root, on_error=scan_error) if root.is_dir() else (root,)
+                candidates = self._walk(root, on_error=scan_error, traversal=traversal) if root.is_dir() else (root,)
                 for file in candidates:
                     try:
                         source = self.validate_selected_source_path(file)
@@ -208,7 +229,7 @@ class AssetImportService:
                 scan_error(value, exc)
         return result
 
-    def _walk(self, root, *, on_error=None):
+    def _walk(self, root, *, on_error=None, traversal="recursive"):
         queue = [root]
         visited = 0
         while queue:
@@ -229,6 +250,8 @@ class AssetImportService:
                             on_error(path, exc)
                             continue
                         if is_directory:
+                            if traversal == "children":
+                                continue
                             try:
                                 queue.append(self.validate_selected_source_path(path))
                                 continue
@@ -266,9 +289,9 @@ class AssetImportService:
     def preview(self, request: ImportPreview):
         return self._preview_manifest(request.model_dump(exclude_unset=True))
 
-    def _preview_manifest(self, payload):
-        plan = self._selection(payload)
-        files = self._files(plan)
+    def _preview_manifest(self, payload, *, result_lease=None, traversal="recursive"):
+        plan = self._selection(payload, result_lease=result_lease)
+        files = self._files(plan, traversal=traversal)
         total = sum(item["stat"][0] for item in files if "stat" in item)
         target = plan["workspace_id"]
         if not plan["append_collection_id"] and "workspace_id" not in payload:
@@ -299,7 +322,7 @@ class AssetImportService:
     def import_assets(self, request: ImportSubmission, *, short_task=False):
         return self._submit_manifest(request.model_dump(exclude_unset=True), short_task=short_task)
 
-    def _submit_manifest(self, request, *, short_task=False, operation_id=None):
+    def _submit_manifest(self, request, *, short_task=False, operation_id=None, result_lease=None, traversal="recursive"):
         key = request["idempotency_key"]
         with self.registry.lock():
             existing = self.ops.find("import", key, request)
@@ -322,9 +345,9 @@ class AssetImportService:
                 if short_task and "settings_revision" not in request:
                     selection = {k: v for k, v in request.items() if k != "idempotency_key"}
                     selection["settings_revision"] = load_storage_settings(self.runtime.root)["revision"]
-                    preview = self._preview_manifest(selection)
+                    preview = self._preview_manifest(selection, result_lease=result_lease, traversal=traversal)
                     payload = {**selection, "preview_id": preview["preview_id"], "idempotency_key": key}
-                plan = self._selection(payload)
+                plan = self._selection(payload, result_lease=result_lease)
                 if "settings_revision" in payload:
                     preview_id = payload.get("preview_id")
                     if preview_id is None:
@@ -364,6 +387,8 @@ class AssetImportService:
                     total = sum(item["stat"][0] for item in plan["files"] if "stat" in item)
                     self.runtime.capacity.check(root, total)
                 operation = self.ops.create("import", key, request, plan, short_task=short_task, operation_id=operation_id)
+                if result_lease is not None:
+                    self.ops.retain_node_result(operation.id, result_lease)
         try:
             self.ops.submit(operation.id)
         except RuntimeError as exc:

@@ -177,7 +177,7 @@ class Edge(InputModel):
 
 class SnapshotNode(InputModel):
     type: str
-    inputs: dict[str, Edge | str | bool | int | float | list[int] | list[list[int]] | None]
+    inputs: dict[str, Edge | list[Edge] | str | bool | int | float | list[int] | list[list[int]] | None]
 
 
 class PreviewTarget(InputModel):
@@ -187,6 +187,7 @@ class PreviewTarget(InputModel):
     frame: str | None = None
     mode: Literal["normal", "strong", "none"] = "normal"
     linked: bool = True
+    members_only: bool = False
     compare_input: str | None = None
 
 
@@ -223,9 +224,13 @@ async def declared_preview(storage, call, request, *, previews):
             entries = tuple(item for item in previews.values() if isinstance(item, Registration))
             store.declared_preview = service = PreviewService(storage, entries)
     graph = {key: Node(item.type, {
-        name: Link(value.node, value.port) if isinstance(value, Edge) else value
+        name: Link(value.node, value.port) if isinstance(value, Edge) else
+        tuple(Link(edge.node, edge.port) for edge in value) if isinstance(value, list) and value and isinstance(value[0], Edge) else value
         for name, value in item.inputs.items()
     }) for key, item in body.graph.items()}
+    if body.target.members_only:
+        items = await service.candidates(body.tab, body.target.node, body.target.port, (graph, body.binning))
+        return PreviewResponse(frames=items, total=len(items))
     snapshot = service.update(body.tab, graph, binning=body.binning, sequence=body.sequence)
     target = body.target
 

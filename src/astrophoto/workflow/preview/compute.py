@@ -9,13 +9,14 @@ from pathlib import Path
 
 from ...assets.fits import SUFFIXES, inspect_fits, preview_dimensions
 from ...core.errors import StorageError
+from ...storage.aggregation import collection_names
 from ...storage.manager import fingerprint, source_stat
 from ...storage.node_results import tab_node_scope
 from ...storage.paths import checked_path, safe_join_workspace
 from ..definition import validate_parameter_value
 from ..execution.batch import FrameFailure, frame_failure, require_uniform_dimensions, verify_image
 from ..execution.context import ExecutionContext, bind_inputs
-from ..execution.inputs import resolve_file, resolve_folder
+from ..execution.inputs import resolve_file, resolve_folder, selection_names
 from ..registry import Registration
 from .frames import display_divisor, linear_pixels
 
@@ -54,6 +55,7 @@ class Call:
     key: tuple
     source: Path | None = None
     on_error: str = "stop"
+    delivery: tuple[str, str, str] | None = None
 
 
 class SkippedFrame(StorageError):
@@ -100,13 +102,10 @@ class Planner:
                 result = self._input(scope, field, entry, node.inputs.get(port))
             else:
                 output = next((p for p in entry.node.outputs if p.id == port), None)
-                if not output or entry.node.not_idempotent or entry.node.is_output_node:
+                if output and output.members:
+                    result = self._members(scope, node, entry, output)
+                elif not output or entry.node.not_idempotent or entry.node.is_output_node:
                     raise StorageError("PREVIEW_UNAVAILABLE", f"No read-only output {node_id}/{port}")
-                if entry.node_id == "AstroPhotoFileSource":
-                    source = node.inputs.get("source")
-                    if not isinstance(source, str) or not source:
-                        raise StorageError("SOURCE_NOT_FOUND", f"{node_id}/{port}: select a source file")
-                    result = self._files(scope, port, [resolve_file(self.storage, source)])
                 elif output.generated and output.type == "IMAGE_PATH":
                     result = self._calls(scope, node, entry, fields, port)
                 else:
@@ -115,6 +114,65 @@ class Planner:
             return result
         finally:
             self.visiting.remove(node_id)
+
+    def _members(self, scope, node, entry, output):
+        fields = entry.node.inputs
+        if output.members == "source":
+            field = fields[0]
+            value = node.inputs.get(field.id)
+            if not isinstance(value, str) or not value:
+                raise StorageError("SOURCE_NOT_FOUND", f"{scope}: select a file or folder")
+            if output.type == "IMAGE_PATH":
+                return self._files(scope, output.id, [resolve_file(self.storage, value)])
+            folder = resolve_folder(self.storage, value)
+            return self._files(scope, output.id, self._directory(folder))
+        if output.members == "aggregate":
+            unique = {}
+            for field in fields:
+                links = node.inputs.get(field.id, ())
+                if not isinstance(links, (tuple, list)) or len(links) > field.maximum:
+                    raise StorageError("INVALID_REQUEST", f"{scope}: invalid group {field.id}")
+                for link in links:
+                    if not isinstance(link, Link):
+                        raise StorageError("INVALID_REQUEST", f"{scope}: expected a link for {field.id}")
+                    members = self.frames(link.node, link.port)
+                    if field.type == "FOLDER_PATH":
+                        members = sorted(members, key=lambda item: (item[0].name.casefold(), item[0].name))
+                    for call, port in members:
+                        identity = call.delivery or call.source or (call.scope, port, call.frame)
+                        unique.setdefault(identity, (call, port))
+            if not unique:
+                raise StorageError("SOURCE_NOT_FOUND", f"{scope}: no input files")
+            names = collection_names([
+                Path("image.fit") if call.entry and not call.entry.batch and not call.delivery else Path(call.name)
+                for call, _ in unique.values()
+            ])
+            items = []
+            for (call, port), name in zip(unique.values(), names, strict=True):
+                # Materialized copies have distinct logical paths even when they share pixels.
+                frame = sha256(repr((call.delivery, call.scope, port, call.frame)).encode()).hexdigest()[:24]
+                items.append((replace(call, name=name, frame=frame, delivery=(scope, output.id, name)), port))
+            return items
+        field = fields[0]
+        items = self._input(scope, field, entry, node.inputs.get(field.id))
+        param = entry.node.parameters[0]
+        names = selection_names(node.inputs.get(param.id), param.type)
+        available = {call.name: (call, port) for call, port in items}
+        missing = [name for name in names if name not in available]
+        if missing:
+            raise StorageError("INVALID_REQUEST", f"Selected files missing: {missing}")
+        if output.members == "single":
+            return [available[names[0]]]
+        selected = []
+        for name in names:
+            call, port = available[name]
+            selected.append((replace(call, delivery=(scope, output.id, name)), port))
+        return selected
+
+    @staticmethod
+    def _directory(folder):
+        return sorted((checked_path(p) for p in folder.iterdir() if p.is_file()),
+                      key=lambda p: (p.name.casefold(), p.name))
 
     def _files(self, scope, port, files):
         items = []
@@ -127,7 +185,10 @@ class Planner:
 
     def _input(self, scope, field, entry, value):
         if isinstance(value, Link):
-            return self.frames(value.node, value.port)
+            items = self.frames(value.node, value.port)
+            if any(p.members in ("single", "selection") for p in entry.node.outputs):
+                return items
+            return image_members(items)
         if not isinstance(value, str) or not value:
             raise StorageError("SOURCE_NOT_FOUND", f"{scope}/{field.id}: connect an image or folder input")
         if entry.port_type(field) == "FOLDER_PATH":
@@ -179,6 +240,11 @@ class Planner:
         return results
 
 
+def image_members(items):
+    """Keep ordinary files in collections but exclude them from FITS computation."""
+    return [(call, port) for call, port in items if not call.source or call.source.suffix.lower() in SUFFIXES]
+
+
 def _original_size(call, output, checkpoint):
     checkpoint()
     if call.source:
@@ -192,15 +258,19 @@ def _original_size(call, output, checkpoint):
 def check_sequence_dimensions(items, checkpoint):
     """Walk the consumed sequence back through its frame-wise producers, not single-frame views."""
     while items:
-        first, _ = items[0]
-        if not first.entry or not first.entry.batch:
-            break
-        policy = first.entry.node.execution
-        items = [call.inputs[policy.source.id][0] for call, _ in items]
-        if policy.require_same_size:
-            require_uniform_dimensions(first.entry.node_id, (
-                (source.name, _original_size(source, port, checkpoint)) for source, port in items
-            ))
+        batches = {}
+        for call, _ in items:
+            if call.entry and call.entry.batch:
+                policy = call.entry.node.execution
+                _, sources = batches.setdefault(call.scope, (call.entry, []))
+                sources.append(call.inputs[policy.source.id][0])
+        items = []
+        for producer, sources in batches.values():
+            items.extend(sources)
+            if producer.node.execution.require_same_size:
+                require_uniform_dimensions(producer.node_id, (
+                    (source.name, _original_size(source, port, checkpoint)) for source, port in sources
+                ))
 
 
 def source_pixels(call, binning, checkpoint):

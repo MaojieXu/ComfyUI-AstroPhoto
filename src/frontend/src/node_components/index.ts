@@ -56,6 +56,7 @@ export function registerNodeComponents(host: ComfyApp) {
         if (!config || (owner && node.graph !== owner)) return;
         try {
           if (config.mode === 'declared') {
+            if (config.definition.inputs.some(field=>field.prefix)) mountCollectLabels(host,node);
             mountDeclared(host, node, config, bindings);
           } else if (config.mode === 'files') {
             mountCollectLabels(host, node);

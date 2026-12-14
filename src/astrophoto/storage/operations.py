@@ -4,6 +4,7 @@ import errno
 import logging
 from time import monotonic, time_ns
 from concurrent.futures import Executor, ThreadPoolExecutor
+from contextlib import ExitStack
 from contextvars import copy_context
 from threading import Lock
 from typing import Literal
@@ -90,6 +91,7 @@ class Operations:
         self.db = runtime.db
         # Bound executing workers independently of the number of queued tasks.
         self.pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="astrophoto-storage")
+        self._node_readers: dict[str, ExitStack] = {}
         self._scheduler = OperationScheduler(self.pool, lambda operation_id: self.run(operation_id), runtime.closing)
 
     def find(self, kind, key, request):
@@ -264,12 +266,18 @@ class Operations:
                                 "error": None, "receipt": receipt})
         return results
 
+    def retain_node_result(self, operation_id: str, lease: ExitStack) -> None:
+        """Keep the input across attempts, including pauses before a retry."""
+        self._node_readers[operation_id] = lease.pop_all()
+
     def advance(self, operation_id, *, evidence: FailureEvidence | None = None, **changes):
         with self.db.session() as session:
             write_operation(session, operation_id, **changes)
             row = session.get(StorageOperation, operation_id)
         if (phase := changes.get("phase")) is not None and (row.kind != "import" or phase in TERMINAL):
             terminal = phase in TERMINAL
+            if terminal and (reader := self._node_readers.pop(operation_id, None)) is not None:
+                reader.close()
             receipt = row.receipt or {}
             partial = phase == "completed" and classify_status({"phase": phase, "receipt": receipt})["status"] == "partial"
             outcome = ("partial" if partial else {"completed": "succeeded", "failed": "failed",
@@ -347,6 +355,13 @@ class Operations:
                 logger.warning("Interrupted import %s requires cleanup: %s", operation.id, exc)
 
     def close(self, *, startup_failure=False):
+        try:
+            self._close_workers(startup_failure=startup_failure)
+        finally:
+            while self._node_readers:
+                self._node_readers.popitem()[1].close()
+
+    def _close_workers(self, *, startup_failure):
         if startup_failure:
             # Startup has not accepted requests. Keep durable pending imports
             # intact; only drain work already running during recovery.

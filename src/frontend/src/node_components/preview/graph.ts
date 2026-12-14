@@ -15,6 +15,23 @@ export function graphInputs(host: ComfyApp, bindings: Map<string, NodeBinding>):
     const definition = config.definition;
     const inputs: Record<string, unknown> = {};
     for (const field of [...definition.inputs, ...definition.extra_inputs, ...definition.parameters]) {
+      if (field.prefix) {
+        const edges: {node:string;port:string;index:number}[] = [];
+        for (const [i, input] of (node.inputs ?? []).entries()) {
+          const key = input.name.split('.').pop() ?? '';
+          if (!key.startsWith(field.prefix)) continue;
+          const suffix = key.slice(field.prefix.length);
+          if (!/^\d+$/.test(suffix)) continue;
+          const edge = node.getInputLink(i);
+          const parent = edge && node.getInputNode(i);
+          const upstream = parent && bindings.get(parent.comfyClass ?? '');
+          if (parent && edge && upstream?.mode === 'declared') {
+            edges.push({node:String(parent.id),port:upstream.definition.outputs[edge.origin_slot].id,index:Number(suffix)});
+          }
+        }
+        inputs[field.id] = edges.sort((a,b)=>a.index-b.index).map(({node,port})=>({node,port}));
+        continue;
+      }
       const slot = node.inputs?.findIndex(input => input.name === field.id) ?? -1;
       const edge = slot >= 0 && node.getInputLink(slot);
       const parent = edge && node.getInputNode(slot);

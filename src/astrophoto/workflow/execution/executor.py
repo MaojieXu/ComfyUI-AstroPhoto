@@ -35,7 +35,8 @@ class ExecutionResult:
 
 
 def execute_node(entry: Registration, inputs: dict[str, object], storage: AstroPhotoRuntime,
-                 *, node_id: str, metadata: dict | None, checkpoint: Callable[[], None]) -> ExecutionResult:
+                 *, node_id: str, metadata: dict | None, checkpoint: Callable[[], None],
+                 progress: Callable[[int, int], None] = lambda _done, _total: None) -> ExecutionResult:
     """Execute one instance using only the values delivered by ComfyUI."""
     stage = "resolve_inputs"
     try:
@@ -52,8 +53,10 @@ def execute_node(entry: Registration, inputs: dict[str, object], storage: AstroP
             env = entry.get_env() if entry.get_env is not None else None
             if entry.get_env is not None and env is None:
                 raise StorageError("SOURCE_UNAVAILABLE", f"Environment unavailable for {entry.bundle_id}")
+            if entry.node.bind_env:
+                env = entry.node.bind_env(storage)
             mode = inputs.get("on_error", entry.node.execution.on_error) if entry.batch else "stop"
-            ctx = ExecutionContext(values, {}, env, checkpoint, on_error=mode)
+            ctx = ExecutionContext(values, {}, env, checkpoint, on_error=mode, progress=progress)
             stage = "prepare_outputs"
             active = [p for p in entry.node.outputs if p.enabled_when is None or p.enabled_when(ctx)]
             generated = [p for p in active if p.generated]
@@ -69,6 +72,9 @@ def execute_node(entry: Registration, inputs: dict[str, object], storage: AstroP
                 returned = None
             else:
                 returned = entry.backend(ctx)
+                if entry.node.receipt_key:
+                    operation, evidence = returned
+                    return ExecutionResult((), {entry.node.receipt_key: [operation]}, {**attrs, **evidence})
             stage = "publish_outputs"
             checkpoint()
             results = _returned_values(entry, [p for p in active if not p.generated], returned, run)
@@ -147,6 +153,10 @@ def _publish(entry: Registration, ctx: ExecutionContext, storage: AstroPhotoRunt
                     raise StorageError("OUTPUT_NOT_FOUND", f"{entry.node_id}: empty folder for {port.id}")
                 for member in members:
                     ctx.checkpoint()
+                    if port.members in ("aggregate", "selection"):
+                        if not member.is_file():
+                            raise StorageError("INVALID_RESPONSE", f"Invalid collected member {member.name}")
+                        continue
                     if member.suffix.lower() not in SUFFIXES:
                         raise StorageError("INVALID_RESPONSE", f"{entry.node_id}: unexpected frame {member.name} in {port.id}")
                     verify_image(member)

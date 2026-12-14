@@ -834,6 +834,11 @@
     "extractCount": "{count} selected",
     "extractSearch": "Search files",
     "extractAll": "Select all",
+    "extractAll": "Select all",
+    "extractInvert": "Invert",
+    "extractMissing": "Selected files missing. Update selection · {files}",
+    "localSource": "Local",
+    "librarySource": "Library",
     "extractClear": "Clear",
     "extractUnavailable": "Connect a folder or run the upstream node first."
   },
@@ -1040,6 +1045,7 @@
     "executionNode": "Execution node id"
   },
   "nodeImport": {
+    "submitted": "Submitted",
     "title": "Import settings",
     "edit": "Edit import settings",
     "empty": "Connect a file or folder path first",

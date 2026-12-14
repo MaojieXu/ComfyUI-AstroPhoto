@@ -1,6 +1,6 @@
 import { computed, defineComponent, nextTick, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import Button from '@comfyorg/design-system/button/Button';
+import { Button } from '@/shared/designSystem';
 import Dialog from '@comfyorg/design-system/dialog/Dialog';
 import DialogContent from '@comfyorg/design-system/dialog/DialogContent';
 import DialogOverlay from '@comfyorg/design-system/dialog/DialogOverlay';
@@ -11,7 +11,10 @@ import type { DOMWidget } from '@comfyorg/comfyui-frontend-types';
 import type { ComfyApp } from '@/host/comfy';
 import { mountWidget } from '@/host/mountWidget';
 import { trackDomWidget } from '@/host/domWidgetMounts';
-import { sourcePath } from '@/host/runFileNode';
+import { sourcePath, sourceWidget } from '@/host/runFileNode';
+import { taskReceipts } from '@/features/tasks/taskState';
+import { fetchReceipt, isPartialReceipt } from '@/api/storage';
+import { showDetails } from '@/host/dialog';
 import { isRecord } from '@/api/client';
 import { BackButton } from '@/shared/BackButton';
 import ImportForm from '@/features/assets/ImportForm.vue';
@@ -72,7 +75,65 @@ function portName(node: Node, widget: string) {
 /** Path row, import summary and the import settings dialog of a collect node. */
 const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; widget: string; loaded: Ref<number>; read: () => string }) => {
   const { t } = useI18n();
-  const settings = ref<Settings>(readSettings(props.read()));
+  const folder = props.node.inputs?.some(port=>port.type==='FOLDER_PATH') ?? false;
+  const read = () => {
+    const saved = readSettings(props.read());
+    return folder && saved.catalog.kind!=='subframe_collection'
+      ? {catalog:{kind:'subframe_collection',name:''}} : saved;
+  };
+  const settings = ref<Settings>(read());
+  const operation = ref('');
+  const receipt = computed(()=>taskReceipts.value.find(r=>r.operation_id===operation.value));
+  const submission = ref<'idle' | 'pending' | 'unconfirmed'>('idle');
+  let promptId: string | undefined;
+  const started = (event: CustomEvent) => { promptId = event.detail?.prompt_id; };
+  function matches(event: CustomEvent) {
+    const detail = event.detail;
+    if (!detail || (detail.prompt_id && promptId && detail.prompt_id !== promptId)) return false;
+    const id = props.host.extensionManager.workflow.executionIdToCurrentId(
+      String(typeof detail === 'string' ? detail : detail.node));
+    return id !== undefined && String(id) === String(props.node.id)
+      && props.node.graph === props.host.rootGraphOrUndefined;
+  }
+  const executing = (event: CustomEvent) => {
+    if (!matches(event)) return;
+    operation.value = '';
+    submission.value = 'pending';
+  };
+  const executed = (event: CustomEvent) => {
+    if (!matches(event)) return;
+    const jobs = event.detail.output?.astrophoto_import_task;
+    const job = Array.isArray(jobs) && jobs.length === 1 ? jobs[0] : null;
+    operation.value = typeof job === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(job) ? job : '';
+    submission.value = operation.value ? 'idle' : 'unconfirmed';
+  };
+  const finished = (event: CustomEvent) => {
+    if (event.detail?.prompt_id && promptId && event.detail.prompt_id !== promptId) return;
+    if (submission.value === 'pending') submission.value = 'unconfirmed';
+  };
+  const ends = ['execution_success', 'execution_error', 'execution_interrupted'] as const;
+  for (const name of ends) props.host.api.addEventListener(name, finished);
+  props.host.api.addEventListener('execution_start', started);
+  props.host.api.addEventListener('executing', executing);
+  props.host.api.addEventListener('executed', executed);
+  const lookup = new AbortController();
+  onScopeDispose(()=>{
+    props.host.api.removeEventListener('execution_start', started);
+    props.host.api.removeEventListener('executing', executing);
+    props.host.api.removeEventListener('executed', executed);
+    for (const name of ends) props.host.api.removeEventListener(name, finished);
+    lookup.abort();
+  });
+  async function details() {
+    const id=operation.value;
+    try {
+      const job=await fetchReceipt({kind:'import',operation_id:id,phase:'queued'},lookup.signal);
+      if (!lookup.signal.aborted && operation.value === id) showDetails(t('taskPanel.import'),[id,t('storage.phases.'+(isPartialReceipt(job)?'partial':job.phase),job.phase),
+        job.error?.code??'',t('taskPanel.count',{processed:job.receipt.processed??0,total:job.receipt.total??0})]);
+    } catch {
+      if (!lookup.signal.aborted && operation.value === id) showDetails(t('taskPanel.unconfirmed'),[id,t('taskPanel.loadFailed')]);
+    }
+  }
   const reading = ref(true);
   const failure = ref(false);
   const open = ref(false);
@@ -87,9 +148,14 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
   props.node.onConnectionsChange = connections;
   onScopeDispose(() => { if (props.node.onConnectionsChange === connections) props.node.onConnectionsChange = hook; });
 
-  watch(() => props.loaded.value, () => { settings.value = readSettings(props.read()); });
+  watch(() => props.loaded.value, () => { settings.value = read(); });
 
-  watch(revision, (_value, _old, cleanup) => {
+  watch(() => {
+    const index = portName(props.node, props.widget);
+    const upstream = index >= 0 ? props.node.getInputNode(index) : null;
+    // The source DOM widget reads a Vue ref. A new file does not change the link.
+    return [revision.value, upstream && sourceWidget(upstream)?.value];
+  }, (_value, _old, cleanup) => {
     const controller = new AbortController();
     cleanup(() => controller.abort());
     reading.value = true;
@@ -101,6 +167,10 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
       const upstream = link ? props.node.getInputNode(index) : null;
       if (!link || !upstream) return;
       const type = String(upstream.outputs?.[link.origin_slot]?.type ?? props.node.inputs?.[index]?.type ?? '');
+      if (!upstream.widgets?.some(w=>w.type==='astrophoto-source')) {
+        source.value = { folder, name: upstream.title, path: upstream.title };
+        return;
+      }
       const path = await sourcePath(props.host, upstream, type, link.origin_slot, controller.signal);
       if (controller.signal.aborted) return;
       source.value = { folder: type.includes('FOLDER_PATH'), name: path.split(/[\\/]/).filter(Boolean).pop() || path, path };
@@ -116,7 +186,7 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
 
   function apply(next?: Settings) {
     open.value = false;
-    if (!next) return;
+    if (!next || props.host.canvas?.read_only || props.host.canvas?.selectOnly) return;
     settings.value = next;
     const widget = props.node.widgets?.find(item => item.name === props.widget);
     if (!widget) return;
@@ -143,6 +213,11 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
       <Button variant="secondary" size="sm" {...{ type: 'button', onClick: () => { open.value = true; } }}>{t('nodeImport.edit')}</Button>
     </div>
     {!summary.value.name.trim() && <small class="ap-import-warning" role="status">{t('nodeImport.incomplete')}</small>}
+    {submission.value === 'pending' && <small role="status">{t('storage.phases.preparing')}</small>}
+    {submission.value === 'unconfirmed' && <small role="status">{t('taskPanel.unconfirmed')}</small>}
+    {operation.value && <Button size="sm" variant="secondary" {...{type:'button',onClick:details}}>
+      {t('taskPanel.details')} · IMP-{operation.value.replaceAll('-','').slice(0,8).toUpperCase()} · {receipt.value ? t('storage.phases.'+(isPartialReceipt(receipt.value)?'partial':receipt.value.phase)) : t('nodeImport.submitted')}
+    </Button>}
     {open.value && <SettingsDialog form={formFromSettings(settings.value)} onClose={(next?: Settings) => apply(next)} />}
   </>;
 }, { props: ['host', 'node', 'widget', 'loaded', 'read'] });
@@ -151,7 +226,8 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
 const SettingsDialog = defineComponent((props: { form: ImportFormState; onClose: Apply }) => {
   const { t } = useI18n();
   const form = ref<ImportFormState>(props.form);
-  const choosing = ref(!props.form.name.trim() || !resultKinds.includes(props.form.kind));
+  const folder = props.form.kind==='subframe_collection';
+  const choosing = ref(!folder && (!props.form.name.trim() || !resultKinds.includes(props.form.kind)));
   const heading = ref<HTMLElement>();
   const body = ref<HTMLElement>();
 
@@ -171,7 +247,7 @@ const SettingsDialog = defineComponent((props: { form: ImportFormState; onClose:
       <DialogPortal><DialogOverlay /><DialogContent aria-describedby={undefined}>
         <div class="astrophoto-ui ap-import-dialog">
           <DialogHeader class="ap-import-dialog-header">
-            {!choosing.value && <BackButton onBack={() => showStep(true)} />}
+            {!folder && !choosing.value && <BackButton onBack={() => showStep(true)} />}
             <DialogTitle><span ref={heading} tabindex={-1}>
               {choosing.value ? t('nodeImport.title') : t('assetLibrary.importTypes.' + form.value.kind)}
             </span></DialogTitle>
@@ -221,7 +297,9 @@ export function importSettingsWidget(host: ComfyApp) {
       },
     });
     trackDomWidget(widget);
-    const dispose = mountWidget(host, element, ImportSettings, { host, node, widget: name, loaded, read: () => current.value });
+    const mount = document.createElement('div');
+    element.append(mount);
+    const dispose = mountWidget(host, mount, ImportSettings, { host, node, widget: name, loaded, read: () => current.value });
     const observer = new ResizeObserver(() => {
       const next = Math.max(68, element.scrollHeight);
       if (next !== height && node.graph) { height = next; node.setSize([node.size[0], node.computeSize()[1]]); }
