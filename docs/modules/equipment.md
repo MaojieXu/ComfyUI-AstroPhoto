@@ -65,4 +65,4 @@ HTTP 声明和业务用例分别维护在[单台设备](../../src/astrophoto/equ
 | 业务模块 | `src/astrophoto/equipment/devices/`、`src/astrophoto/equipment/trains/`、`src/astrophoto/equipment/snapshots.py` |
 | 测试 | `tests/integration/test_equipment_api.py`、`tests/integration/test_library_http_contracts.py`、`tests/integration/test_photography_library.py` |
 | 前端 | `src/frontend/src/features/equipment/` |
-| 相关 Skill | [http-develop](../../.agents/skills/http-develop/SKILL.md) |
+| 接口契约 | [HTTP 契约](../api/http/contracts.md) |

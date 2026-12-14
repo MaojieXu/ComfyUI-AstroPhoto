@@ -25,6 +25,25 @@
 
 汇集文件与提取文件注册为 ComfyUI 输出节点：队列执行整个工作流，或由宿主单独运行该节点；缺少可用上游路径时，执行返回 `SOURCE_UNAVAILABLE`。
 
+## 声明式节点的静态登记
+
+新节点从 `astrophoto.workflow` 导入声明类型。单个模块导出一份 `NODE`，所属扩展在 `registry.py` 有序登记。使用相同的字段对象绑定 Backend、组件和坐标参考。登记阶段不获取运行环境、不访问文件，也不解析画布连线。
+
+- `SoftwareBundle(id=..., nodes=...)` 提供静态登记。组级 `NodeGroup.get_env` 优先于 Bundle 的提供者。登记只保存方法引用，运行时才解析。普通节点生成一个类型。显式 `Batch(source=image)` 另派生一个类型，默认 ID 为原 ID 加 `Batch`，可显式指定。仅将选定图像输入及图像结果展开为目录，其他参考输入保持原类型。
+- `bundle.registrations` 中的每项表示一个具体类型。`entry.describe("zh-CN")` 可离线取得参数、说明、调参提示、反馈字段和组件配置。缺译按字段使用英文原文。同名输入和输出用方向区分，翻译可用 `inputs.image` 和 `outputs.image` 分别指定。生成文件的输出应显式标记 `generated=True`。
+- 省略 components 时按输入、输出顺序从可预览端口派生一个 Preview。显式组件列表替代默认展示，空元组关闭额外展示。所有可预览端口仍保留元数据。控件绑定参数 ID，不额外生成 V3 插槽。
+- `entry.node_type` 延迟构造 V3 类型。宿主通过 `AstroPhotoExtension(node_bundles=...)` 显式合并节点，不要求额外实现存储、路由和旧预览生命周期。生产入口没有注入测试扩展，`src/astrophoto_software/test/` 排除在发行清单之外。
+
+FileSource 使用新声明。其余既有节点仍按下述原有入口装配。文件源沿用当前文件预览控件，通用组件渲染与在线调参待后续接入。
+
+## 声明式节点的正式执行
+
+宿主将已解析的实参交给 V3 execute。执行期间持有已打开的存储，按登记选择环境提供者。节点通过 `ctx[input]`、`ctx[parameter]`、`ctx.env` 和 `ctx.output_path(output)` 使用本轮资源。调用方可以用 `ctx.checkpoint()` 响应取消。文件源解析素材编号或本地路径并返回已有引用。
+
+生成目标在节点作用域的私有工作目录内准备。所有启用的端口核验完成后，一同发布到 `execution/data/<run-id>/<port>/`，原子切换 `execution/current/ref.json`。输入文件由下游只读共享，已被替换的目录在 prompt 和读者释放后回收。未发布的失败轮次不覆盖上次成功结果。该路径与旧节点的 `outputs/`、`versions/` 分开管理。
+
+批量类型按输入文件名对应帧。原生处理优先，仅在执行前判定缺少相应能力时采用逐帧路径。默认 stop，显式 skip 且可识别成功帧时交付部分结果。失败清单在本轮目录的 `failures.json`，不放进下游收到的图像目录。整组处理直接声明目录输入，一次消费完整目录。
+
 ## 公共节点组件
 
 「设置 → 配置 → 预览设置」可以保存默认预览尺寸。原图、1/2、1/4、1/8 和 1/16 分别按该比例缩放宽和高。节点采用默认值，直到用户为该节点选择单独的倍率。
@@ -80,4 +99,4 @@ MCP 的 9 个工作流页面命令复用画布服务。状态、取消和产物�
 | 业务模块 | `src/astrophoto/workflow/`、`src/astrophoto/host/{canvas_bridge,canvas_run,workflow_files}.py` |
 | 测试 | `tests/integration/test_canvas_api.py`、`tests/integration/test_canvas_direct.py`、`tests/integration/test_canvas_receipts.py`、`src/frontend/tests/host/canvas.test.ts`、`src/frontend/tests/host/workflowActions.test.ts`、`tests/mcp/domains/workflow/` |
 | 前端 | `src/frontend/src/host/`、`src/frontend/src/features/nodes/` |
-| 相关 Skill | [mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |
+| 接口契约 | [MCP 契约](../api/mcp/contracts.md) |

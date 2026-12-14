@@ -1,5 +1,47 @@
 # Workflow 与声明式节点架构重构 · 文件变更明细
 
+## 2026-12-14 Phase 1 测试适配、审查及修复
+
+- 新增 `tests/backend/test_workflow_execution.py`、`tests/backend/test_workflow_batch.py`、`tests/nodes/test_declarative_registration.py` 和 `tests/host/declarative_execution.py`。
+- 修改 `tests/support/host_doubles.py`、`tests/nodes/test_sources.py`、`tests/backend/test_workflow_results.py`、`tests/integration/test_node_components.py`、`tests/integration/test_status_api.py`、`src/astrophoto_software/siril/tests/integration/test_siril_api.py`、`tests/packaging/test_contents.py` 及 `scripts/release.py`。
+- 修改 `src/astrophoto/storage/node_results.py`、`src/astrophoto/workflow/{definition,components,registry,comfy,results}.py`、`src/astrophoto/workflow/execution/{context,executor,batch}.py` 和 `src/astrophoto_software/test/environment.py`，修复审查问题。
+- 修正 `docs/development.md` 与 `docs/modules/{workflow,mcp,storage,equipment,assets}.md` 的契约入口。新增本 Feature 的 `closure/phase1-review.md`，更新 `phase1/step-1.3.md`、`closure/test-matrix.md`、`log.md` 和本记录。
+
+## 2026-12-14 旧测试分类审计
+
+本 Feature 新增 `closure/audit-01-test-classification.md`、`closure/audit-01-test-files.md`，更新 `closure/test-matrix.md`、`log.md` 与本记录。静态分类、替代断言和验证缺口供 Closure 使用。
+
+## 2026-12-14 Step 1.3 声明式节点执行系统
+
+- 新增 `src/astrophoto/workflow/execution/context.py`、`src/astrophoto/workflow/execution/executor.py`、`src/astrophoto/workflow/execution/batch.py`。绑定、执行、结果核验与批量交付。
+- 修改 `src/astrophoto/workflow/comfy.py`、`src/astrophoto/workflow/definition.py`、`src/astrophoto/workflow/registry.py`、`src/astrophoto/workflow/node_definition.py`、`src/astrophoto/workflow/results.py` 与 `src/astrophoto/storage/node_results.py`。V3 调度、诊断、正式输出和 prompt 读取保护。
+- 修改 `src/astrophoto/nodes/file_source.py`、`src/astrophoto/nodes/registry.py`、`src/astrophoto/nodes/bundle.py`、`src/astrophoto/host/extension.py`、`src/astrophoto/host/bootstrap.py` 和 `src/astrophoto/workflow/preview/routes.py`。FileSource 采用新登记，保留文件预览。
+- 在 `src/astrophoto_software/test/` 新增 `environment.py`、`nodes/add.py`、`nodes/average.py`、`nodes/result.py`，修改 `bundle.py`、`registry.py`、`nodes/multiply.py`。使用临时 `.artifact/step13-local-demo-49a.py` 演示两条链，随后删除。
+- 更新 `docs/modules/workflow.md`，本 Feature 的 `log.md`、`plan.md`、`phase1/plan.md`、`phase1/step-1.1.md`、`phase1/step-1.2.md`、`phase1/step-1.3.md`、`phase1/migration-map.md`、`phase1/verification-map.md`、`closure/plan.md`、`closure/test-matrix.md` 和本记录。
+
+## 2026-12-14 Step 1.2 代码交付
+
+- 新增 `src/astrophoto/workflow/definition.py`、`src/astrophoto/workflow/components.py`、`src/astrophoto/workflow/registry.py`、`src/astrophoto/workflow/comfy.py`，修改 `src/astrophoto/workflow/__init__.py`。公开声明、绑定、按类型派生和延迟 V3 装配。
+- 新增 `src/astrophoto_software/test/__init__.py`、`src/astrophoto_software/test/bundle.py`、`src/astrophoto_software/test/registry.py`、`src/astrophoto_software/test/nodes/__init__.py`、`src/astrophoto_software/test/nodes/multiply.py`。提供独立乘法扩展。
+- 修改 `src/astrophoto/host/extension.py`、`scripts/node_locales.py`、`.comfyignore`。显式注入纯节点扩展，隔离正式登记与发行。
+- 更新 `docs/architecture.md`、`docs/modules/workflow.md`，本 Feature 的 `plan.md`、`log.md`、`phase1/plan.md`、`phase1/step-1.2.md` 与本记录。旧节点、Siril、前端、MCP 和测试未修改。
+
+## 2026-12-14 测试扩展独立登记
+
+更新本目录的 `phase1/plan.md`、`phase1/step-1.2.md`、`phase1/step-1.3.md`、`phase1/verification-map.md`、`closure/plan.md`、`log.md` 和本记录。统一 test 扩展目录、乘法节点声明与生产隔离要求。
+
+## 2026-12-14 Step 1.2 声明与注册细则
+
+- 修改本 Feature 的 `phase1/step-1.2.md`、`log.md` 和 `evidence/document-changes.md`，明确静态装配、V3 与组件数据契约，以及缓存和工作流连线的阶段边界。
+
+## 2026-12-14 Python 执行试点
+
+相对本 Feature，更新 `plan.md`、`log.md`、`phase1/plan.md`、`phase1/step-1.1.md`、`phase1/step-1.2.md`、`phase1/step-1.3.md`、`phase1/migration-map.md`、`phase1/verification-map.md`、`phase2/plan.md`、`closure/plan.md` 和本记录。Phase 1 以 Python 验证，Siril 实际迁移从 Phase 2 开始。
+
+## 2026-12-14 Phase 1 三步交付
+
+相对 `.agents/features/active/refactor/2026-12-12_Workflow与声明式节点架构重构/`，将 `phase1/plan.md` 改为总览。原探查、原声明至注册、原环境至试点分别移入新增的 `phase1/step-1.1.md`、`phase1/step-1.2.md`、`phase1/step-1.3.md`。沿用本日调研新增的 `phase1/migration-map.md` 和 `phase1/verification-map.md`，仅同步前者的步骤号。更新 `plan.md`、`log.md`、`phase2/plan.md` 和本记录。
+
 ## 2026-12-13 四阶段与独立 Closure
 
 以下路径相对 `.agents/features/active/refactor/2026-12-12_Workflow与声明式节点架构重构/`。旧路径在本节以下按当时状态保留。

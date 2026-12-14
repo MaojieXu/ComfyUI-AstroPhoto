@@ -10,15 +10,21 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+from astrophoto.workflow import SoftwareBundle, register_nodes
 from astrophoto_software.siril.command_presentation import GROUPS
 from astrophoto_software.siril.registry import NODE_DEFINITIONS as SIRIL_DEFINITIONS
 
 LOCALES = ROOT / "locales/zh"
 
 
-def localized_definitions():
-    """Return the Chinese node entry declared by every bundled node."""
-    return {definition.node_id: definition.locale for definition in (*CORE_DEFINITIONS, *SIRIL_DEFINITIONS)}
+def localized_definitions(*node_bundles: SoftwareBundle):
+    """Include only explicitly supplied node-only contributions alongside production nodes."""
+    entries = {definition.node_id: definition.locale for definition in (*CORE_DEFINITIONS, *SIRIL_DEFINITIONS)}
+    for registration in register_nodes(*node_bundles):
+        if registration.node_id in entries:
+            raise ValueError(f"Cannot generate translations: duplicate node ID {registration.node_id!r}")
+        entries[registration.node_id] = registration.locale
+    return entries
 
 
 def sync(check=False):

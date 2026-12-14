@@ -116,6 +116,10 @@ def check_registry(path: Path, version: str) -> list[str]:
         required.add("src/astrophoto/host/mcp_runtime.py")
         required.update(f"src/astrophoto/{module}/routes.py" for module in library_modules)
         required.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
+        required.update(f"src/astrophoto/workflow/{module}.py" for module in (
+            "__init__", "definition", "components", "registry", "comfy", "results",
+            "execution/context", "execution/executor", "execution/batch", "execution/inputs",
+        ))
         if not required.issubset(names):
             raise ValueError(f"Missing Registry files: {required - set(names)}")
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
@@ -134,6 +138,7 @@ def check_registry(path: Path, version: str) -> list[str]:
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
                     or (parts[0] == "src" and not shipped)
                     or (shipped and "tests" in parts)
+                    or parts[:3] == ("src", "astrophoto_software", "test")
                     or (shipped and suffix != ".py" and not (mcp_source and name.startswith("src/astrophoto/mcp/skills/")))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")

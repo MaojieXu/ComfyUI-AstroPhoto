@@ -235,7 +235,7 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, tmp_path):
             "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
             "AstroPhotoCollectResult",
         ]
-        assert source.execute(str(frame)).result == (str(frame),)
+        assert source.execute(source=str(frame)).result == (str(frame),)
         app = web.Application()
         app.add_routes(extension.routes)
         try:

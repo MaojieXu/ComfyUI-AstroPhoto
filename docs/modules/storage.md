@@ -178,4 +178,4 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 | 业务模块 | `src/astrophoto/storage/{lifecycle,data_root,locations,runtime,operations,history,capacity}.py` |
 | 测试 | `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py`、`tests/integration/test_storage_init.py`、`tests/integration/test_direct_import.py` |
 | 前端 | `src/frontend/src/features/storage/`、`src/frontend/src/features/tasks/` |
-| 相关 Skill | [http-develop](../../.agents/skills/http-develop/SKILL.md) |
+| 接口契约 | [HTTP 契约](../api/http/contracts.md) |

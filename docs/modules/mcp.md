@@ -78,6 +78,6 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 | 业务模块 | `src/astrophoto/mcp/{server.py,protocol/,api/,operations/,tools/,runtime/}` |
 | 运行时装配 | `src/astrophoto/host/mcp_runtime.py`、`src/astrophoto/api/security.py` |
 | 测试 | `tests/mcp/`、`tests/packaging/test_library_architecture.py`、`tests/packaging/test_contents.py` |
-| 相关 Skill | [mcp-develop](../../.agents/skills/mcp-develop/SKILL.md) |
+| 接口契约 | [MCP 契约](../api/mcp/contracts.md) |
 
 MCP 测试与其他扩展测试共用根 pytest 配置和同一个开发环境，从仓库根执行 `uv run pytest tests/mcp` 运行回归；真实宿主与具体 Agent 客户端仍需单独验证，见[开发指南](../development.md)。

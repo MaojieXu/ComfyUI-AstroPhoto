@@ -75,7 +75,9 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 
 宿主持有工作流、画布、节点注册、队列、执行、模型路径和用户设置。根入口 `comfy_entrypoint()` 返回 `AstroPhotoExtension`；`on_load()` 装配运行时并在 PromptServer 注册 aiohttp 路由，`get_node_list()` 返回 V3 `io.ComfyNode` 列表。
 
-处理 Bundle 可选。Bundle 实现 `ProcessingBundle` 的初始化、节点、路由、状态与关闭契约，并显式提供可选预览能力；调参入口可在预览不可用时返回 `PREVIEW_UNAVAILABLE`，需要存储的路由先检查库就绪状态。存储运行时持有已初始化的 Bundle 并负责关闭。
+处理 Bundle 可选。Bundle 实现 `ProcessingBundle` 的初始化、节点、路由、状态与关闭契约，并显式提供可选预览能力。调参入口可在预览不可用时返回 `PREVIEW_UNAVAILABLE`，需要存储的路由先检查库就绪状态。存储运行时持有已初始化的 Bundle 并负责关闭。
+
+纯节点扩展通过 `node_bundles` 独立贡献[静态节点定义](modules/workflow.md#声明式节点的静态登记)。宿主合并 V3 类型时检查 ID 冲突。此入口不增加处理 Bundle 数量，不参与开库和路由注册。
 
 宿主适配器注册和卸载使用 ComfyUI 提示词生命周期回调的 provider；正式结果的文件租约可在同一次工作流执行中保持，由执行结束回调释放，见 `src/astrophoto/workflow/results.py`。宿主关闭时，扩展通过应用清理回调关闭存储并刷新运行日志。
 

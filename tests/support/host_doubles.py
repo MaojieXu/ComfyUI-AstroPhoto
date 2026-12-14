@@ -70,11 +70,12 @@ def extension(monkeypatch, tmp_path):
     latest = ModuleType("comfy_api.latest")
     latest.ComfyExtension = type("ComfyExtension", (), {})
     async def register_provider(provider):
+        state.providers.append(provider)
         state.cache_provider = provider
 
     async def unregister_provider(provider):
-        if state.cache_provider is provider:
-            state.cache_provider = None
+        state.providers.remove(provider)
+        state.cache_provider = state.providers[-1] if state.providers else None
 
     latest.ComfyAPI = lambda: SimpleNamespace(caching=SimpleNamespace(
         CacheProvider=object, register_provider=register_provider, unregister_provider=unregister_provider))
@@ -83,9 +84,16 @@ def extension(monkeypatch, tmp_path):
                                 MultiType=SimpleNamespace(Input=MultiTypeInput),
                                 Float=custom("FLOAT"), Int=custom("INT"), Boolean=custom("BOOLEAN"), String=custom("STRING"), Combo=custom("COMBO"), AnyType=custom("*"),
                                 Autogrow=SimpleNamespace(Input=Input, TemplatePrefix=lambda *args, **kwargs: None),
-                                Hidden=SimpleNamespace(unique_id="UNIQUE_ID"))
+                                Hidden=SimpleNamespace(unique_id="UNIQUE_ID", extra_pnginfo="EXTRA_PNGINFO"))
+    management = ModuleType("comfy.model_management")
+    management.throw_exception_if_processing_interrupted = lambda: None
+    monkeypatch.setitem(sys.modules, "comfy", ModuleType("comfy"))
+    monkeypatch.setitem(sys.modules, "comfy.model_management", management)
     monkeypatch.setitem(sys.modules, "comfy_api", ModuleType("comfy_api"))
     monkeypatch.setitem(sys.modules, "comfy_api.latest", latest)
+    # The extension module may survive a previous fixture's host import.
+    if "astrophoto.host.extension" in sys.modules:
+        monkeypatch.setattr(sys.modules["astrophoto.host.extension"], "ComfyAPI", latest.ComfyAPI)
     execution = ModuleType("comfy_execution")
     execution.__path__ = []
     graph_utils = ModuleType("comfy_execution.graph_utils")
@@ -94,7 +102,7 @@ def extension(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "comfy_execution.graph_utils", graph_utils)
     folder_paths = ModuleType("folder_paths")
     host_nodes = ModuleType("nodes")
-    state = SimpleNamespace(image=object(), mask=object(), calls=[], path=str(tmp_path / "drawing.png"))
+    state = SimpleNamespace(image=object(), mask=object(), calls=[], path=str(tmp_path / "drawing.png"), providers=[])
 
     def resolve(path):
         state.calls.append(("resolve", path))

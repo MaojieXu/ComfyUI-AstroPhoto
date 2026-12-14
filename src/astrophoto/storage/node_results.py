@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from shutil import rmtree
 from tempfile import TemporaryDirectory, mkdtemp
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from ..core.config import write_json_atomically
 from ..core.errors import FailureEvidence, StorageError
 from .manager import fingerprint
 from .paths import checked_path, retry_windows_file_operation, safe_join_workspace
@@ -131,6 +132,9 @@ class NodeResultStore:
         self._tab_nodes: dict[str, set[str]] = {}
         self._page_revisions: dict[str, int] = {}
         self._users: dict[str, int] = {}
+        self._execution_heads: dict[str, Path] = {}
+        self._execution_readers: dict[Path, int] = {}
+        self._execution_writers: dict[str, str] = {}
         self.preview_entries: dict[tuple[str, str], tuple] = {}
         self._closing = False
 
@@ -290,6 +294,40 @@ class NodeResultStore:
                             logger.warning("Deferred node output cleanup failed for %s/%s",
                                            scope, version, exc_info=True)
 
+    @contextmanager
+    def read_execution(self, path: Path) -> Iterator[None]:
+        """Pin an execution directory while a consumer reads any of its ports."""
+        if not path.is_relative_to(self.root):
+            yield
+            return
+        parts = path.relative_to(self.root).parts
+        if len(parts) < 6 or parts[2:4] != ("execution", "data"):
+            yield
+            return
+        scope = "/".join(parts[:2])
+        run = self.root.joinpath(*parts[:5])
+        with self.use(scope):
+            with self.lock:
+                if self._execution_heads.get(scope) != run and run not in self._execution_readers:
+                    raise StorageError("OUTPUT_NOT_FOUND", f"Execution {run.name} is no longer available")
+                self._execution_readers[run] = self._execution_readers.get(run, 0) + 1
+            try:
+                yield
+            finally:
+                with self.lock:
+                    self._execution_readers[run] -= 1
+                    if not self._execution_readers[run]:
+                        del self._execution_readers[run]
+                        if self._execution_heads.get(scope) != run:
+                            self._remove_execution(run)
+
+    @staticmethod
+    def _remove_execution(path: Path) -> None:
+        try:
+            rmtree(checked_path(path))
+        except (OSError, StorageError):
+            logger.warning("Deferred execution cleanup until cache recovery for %s", path.name, exc_info=True)
+
     def close(self):
         with self.lock:
             self._closing = True
@@ -340,6 +378,55 @@ class NodeResults:
                 temporary = temporary_directory(prefix="working-", dir=self.root)
             with temporary as path:
                 yield path
+
+    @contextmanager
+    def execution(self) -> Iterator[Path]:
+        """Allocate a private run and supersede any unfinished writer for this scope."""
+        name = f"run-{uuid4().hex}"
+        with self.store.lock:
+            self.store.check_active(self.scope)
+            self.store._execution_writers[self.scope] = name
+        try:
+            with self.prepare() as work:
+                run = Path(work) / name
+                run.mkdir()
+                yield run
+        finally:
+            with self.store.lock:
+                if self.store._execution_writers.get(self.scope) == name:
+                    del self.store._execution_writers[self.scope]
+
+    def publish_execution(self, run: Path, checkpoint) -> Path:
+        """Commit all port directories together; only the current pointer is replaced."""
+        store = self.store
+        with store.lock, store.budget(0):
+            store.check_active(self.scope)
+            if store._execution_writers.get(self.scope) != run.name:
+                raise StorageError("OPERATION_CANCELLED", f"Execution {run.name} was superseded for {self.scope}")
+            if checked_path(run).parent.parent != self.root or not run.parent.name.startswith("working-"):
+                raise StorageError("INVALID_STORAGE_PATH", "Execution staging directory does not belong to this node")
+            target = safe_join_workspace(self.root, f"execution/data/{run.name}")
+            current = safe_join_workspace(self.root, "execution/current/ref.json")
+            current.parent.mkdir(parents=True, exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            ref = run.parent / "ref.json"
+            write_json_atomically(ref, {"run_id": run.name})
+            checkpoint()
+            retry_windows_file_operation(lambda: run.rename(target))
+            def commit_pointer():
+                checkpoint()
+                os.replace(ref, current)
+
+            try:
+                retry_windows_file_operation(commit_pointer)
+            except BaseException:
+                store._remove_execution(target)
+                raise
+            previous = store._execution_heads.get(self.scope)
+            store._execution_heads[self.scope] = target
+            if previous is not None and previous not in store._execution_readers:
+                store._remove_execution(previous)
+            return target
 
     def remove_empty(self):
         try:
@@ -497,7 +584,10 @@ class NodeResults:
 
     def clear(self):
         with self.store.lock:
-            for name in (*RESULT_DIRECTORIES, "preview"):
+            if self.store._users.get(self.scope):
+                raise StorageError("STORAGE_BUSY", f"Cannot clear active node scope {self.scope}")
+            self.store._execution_heads.pop(self.scope, None)
+            for name in (*RESULT_DIRECTORIES, "preview", "execution"):
                 path = checked_path(self.root / name)
                 if path.is_dir():
                     rmtree(path)

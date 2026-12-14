@@ -38,6 +38,7 @@ def test_publishing_a_formal_version_survives_the_prompt_and_releases_the_cache(
         assert result.id
         original = path.read_bytes()
         storage.node_results.retire(scope)
+        assert path.read_bytes() == original
         end_prompt(prompt)
         assert not path.exists()
         assert original

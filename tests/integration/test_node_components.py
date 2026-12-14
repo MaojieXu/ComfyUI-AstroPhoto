@@ -126,7 +126,9 @@ def test_display_preview_loads_fits_and_returns_original_coordinates(extension, 
 def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tmp_path, monkeypatch):
     api = import_module("astrophoto.api.routes")
     boot = import_module("astrophoto.host.bootstrap")
-    source_node = import_module("astrophoto.nodes.file_source").FILE_SOURCE
+    source_node = next(item for item in import_module("astrophoto.nodes.registry").CORE_BUNDLE.registrations
+                       if item.node_id == "AstroPhotoFileSource")
+    assert source_node.node is import_module("astrophoto.nodes.file_source").NODE
     runtime = boot.bootstrap(lambda: True, boot.AppConfig("test", "0.0.1", tmp_path / "data"))
     runtime.trusted_local = True
     runtime.previews = {source_node.node_id: source_node}
@@ -186,12 +188,13 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                 assert not (node / "outputs").exists()
                 np.testing.assert_array_equal(fits.getdata(source), pixels)
 
+                before = fits.getdata(path).copy()
                 fits.writeto(source, pixels * 2, overwrite=True)
                 response = await client.post(api.BASE + "/node-components/fits-preview", headers=origin,
                                              json={**options, "display_factor": 16, "display_stretch_mode": "none"})
                 assert response.status == 200, await response.text()
                 path = next((node / "preview/input/source").glob("*/image.fit"))
-                assert [path.stat().st_mtime_ns] != first
+                np.testing.assert_allclose(fits.getdata(path), before * 2)
                 assert list((node / "preview").rglob("*.fit")) == [path]
 
                 await snapshot(2, {tab: ["1"], other: ["9"]})
@@ -276,7 +279,7 @@ def test_folder_preview_caches_each_viewed_image_and_keeps_the_last_eight(extens
                     await preview(source)
                 kept = {path.parent.name for path in entry.glob("*/image.fit")}
                 assert len(kept) == 8, "one port keeps the eight most recently viewed images"
-                assert next(iter(second)) not in kept or next(iter(first)) not in kept
+                assert kept.isdisjoint(second)
 
     try:
         asyncio.run(exercise())

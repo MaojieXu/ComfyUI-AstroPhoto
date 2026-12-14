@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -14,8 +15,10 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
     errors = importlib.import_module(package + ".core.errors")
     runtime = runtime_type.initialize(tmp_path / "node-data", {})
     core = importlib.import_module("astrophoto.nodes.bundle")
-    asset_node, collection_node = core.node_types()[:2]
-    asset_node.runtime = collection_node.runtime = SimpleNamespace(storage=runtime, trusted_local=True)
+    nodes = {cls.define_schema().node_id: cls for cls in core.node_types()}
+    asset_node, collection_node = nodes["AstroPhotoFileSource"], nodes["AstroPhotoFolderSource"]
+    lifecycle = SimpleNamespace(storage_request=lambda: nullcontext(runtime))
+    asset_node.runtime = collection_node.runtime = SimpleNamespace(storage=runtime, trusted_local=True, lifecycle=lifecycle)
     workspace = runtime.initial_workspace_id
     root = runtime.workspaces.require(workspace)
     paths = [root / "objects/images/first/first.ser", root / "objects/images/second/second.ser"]
@@ -30,7 +33,7 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
                 db.flush()
                 db.add(models.AssetLocation(id=asset_id, asset_id=asset_id, workspace_id=workspace,
                                             relative_key=path.relative_to(root).as_posix()))
-        assert asset_node.execute(ids[0]).result == (str(paths[0]),)
+        assert asset_node.execute(source=ids[0]).result == (str(paths[0]),)
         folder = tmp_path / "frames"
         folder.mkdir()
         assert collection_node.execute(str(folder)).result == (str(folder),)
@@ -46,10 +49,10 @@ def test_registered_source_nodes_return_absolute_paths(extension, tmp_path):
             managed_folder.mkdir(parents=True)
             db.add(catalog.CollectionDirectory(workspace_id=workspace, relative_key="objects/subframes/frames", collection_id=group_id))
         assert collection_node.execute(group_id).result == (str(managed_folder),)
-        assert asset_node.execute(str(paths[0])).result == (str(paths[0]),)
+        assert asset_node.execute(source=str(paths[0])).result == (str(paths[0]),)
         paths[0].unlink()
         with pytest.raises(errors.StorageError, match="SOURCE_NOT_FOUND"):
-            asset_node.execute(ids[0])
+            asset_node.execute(source=ids[0])
     finally:
         runtime.close()
 

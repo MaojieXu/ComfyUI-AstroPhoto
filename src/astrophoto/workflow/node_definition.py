@@ -213,70 +213,77 @@ class NodeDefinition:
 
             @classmethod
             def execute(cls, *args, **inputs):
-                from time import monotonic
-
-                from ..host.node_diagnostics import read_execution_identity
-                from ..system import runlog
-                from ..system.log_events import Correlation
-
-                identity = read_execution_identity(cls)
-                runtime = getattr(cls, "runtime", None)
-                writer = getattr(runtime, "runlog", None)
-                correlation = Correlation(
-                    writer.runtime_id if writer is not None else "00000000-0000-0000-0000-000000000000",
-                    initiator="user",
-                    prompt_id=identity.prompt_id,
-                    node_id=identity.node_id,
+                actual = (cls, *args) if declaration.with_node_context else args
+                return execute_with_diagnostics(
+                    cls, declaration.node_id,
+                    lambda: declaration.node_output(declaration.backend(*actual, **inputs)),
+                    format_failure=declaration.format_failure, receipt_key=declaration.receipt_key,
                 )
-                started = monotonic()
-                ids = {"node_type": declaration.node_id, "prompt_id": identity.prompt_id,
-                       "node_id": identity.node_id}
-                with runlog.context(writer, correlation):
-                    runlog.record("node.execute", "started", source="host.node", **ids)
-                    try:
-                        if declaration.with_node_context:
-                            args = (cls, *args)
-                        output = declaration.node_output(declaration.backend(*args, **inputs))
-                        output, attrs = _take_event_attrs(output)
-                    except BaseException as exc:
-                        if declaration.format_failure is not None and isinstance(exc, Exception):
-                            failure = declaration.format_failure(exc)
-                            outcome = "cancelled" if failure.code == "OPERATION_CANCELLED" else "failed"
-                            _record_failure(failure, runlog, ids, started, outcome=outcome)
-                            raise StorageError(failure.code, f"AstroPhoto/{failure.code}: {failure}"[:200],
-                                               diagnostic=failure.diagnostic) from exc
-                        _record_failure(exc, runlog, ids, started)
-                        if isinstance(exc, StorageError):
-                            message = str(exc)
-                            prefix = f"AstroPhoto/{exc.code}: "
-                            if not message.startswith(prefix):
-                                text = prefix + message
-                                if len(text) > 200:
-                                    text = text[:199] + "\u2026"
-                                raise StorageError(exc.code, text, details=exc.details,
-                                                   diagnostic=exc.diagnostic) from exc
-                        raise
-                    receipt = _submission_receipt(output, declaration.receipt_key)
-                    if declaration.receipt_key is not None and receipt is None:
-                        runlog.record(
-                            "node.execute", "finished", outcome="unconfirmed",
-                            stage="validate_submission_receipt",
-                            reason_code="operation_receipt_missing_or_invalid",
-                            error_code="INVALID_RESPONSE", failure_role="primary",
-                            duration_ms=(monotonic() - started) * 1000, source="host.node",
-                            attrs={**attrs, "submission_state": "unconfirmed"}, **ids)
-                        return output
-                    runlog.record(
-                        "node.execute", "finished",
-                        outcome="accepted" if receipt else "succeeded",
-                        operation_id=receipt, duration_ms=(monotonic() - started) * 1000,
-                        source="host.node",
-                        attrs={**attrs, "submission_state": "accepted" if receipt else "not_applicable"},
-                        **ids)
-                    return output
-
 
         return DeclaredNode
+
+
+def execute_with_diagnostics(cls, node_id, invoke, *, format_failure=None, receipt_key=None):
+    """Correlate V3 calls and preserve host cancellation and submission receipts."""
+    from time import monotonic
+
+    from ..host.node_diagnostics import read_execution_identity
+    from ..system import runlog
+    from ..system.log_events import Correlation
+
+    identity = read_execution_identity(cls)
+    runtime = getattr(cls, "runtime", None)
+    writer = getattr(runtime, "runlog", None)
+    correlation = Correlation(
+        writer.runtime_id if writer is not None else "00000000-0000-0000-0000-000000000000",
+        initiator="user",
+        prompt_id=identity.prompt_id,
+        node_id=identity.node_id,
+    )
+    started = monotonic()
+    ids = {"node_type": node_id, "prompt_id": identity.prompt_id,
+           "node_id": identity.node_id}
+    with runlog.context(writer, correlation):
+        runlog.record("node.execute", "started", source="host.node", **ids)
+        try:
+            output = invoke()
+            output, attrs = _take_event_attrs(output)
+        except BaseException as exc:
+            if format_failure is not None and isinstance(exc, Exception):
+                failure = format_failure(exc)
+                outcome = "cancelled" if failure.code == "OPERATION_CANCELLED" else "failed"
+                _record_failure(failure, runlog, ids, started, outcome=outcome)
+                raise StorageError(failure.code, f"AstroPhoto/{failure.code}: {failure}"[:200],
+                                   diagnostic=failure.diagnostic) from exc
+            _record_failure(exc, runlog, ids, started)
+            if isinstance(exc, StorageError):
+                message = str(exc)
+                prefix = f"AstroPhoto/{exc.code}: "
+                if not message.startswith(prefix):
+                    text = prefix + message
+                    if len(text) > 200:
+                        text = text[:199] + "\u2026"
+                    raise StorageError(exc.code, text, details=exc.details,
+                                       diagnostic=exc.diagnostic) from exc
+            raise
+        receipt = _submission_receipt(output, receipt_key)
+        if receipt_key is not None and receipt is None:
+            runlog.record(
+                "node.execute", "finished", outcome="unconfirmed",
+                stage="validate_submission_receipt",
+                reason_code="operation_receipt_missing_or_invalid",
+                error_code="INVALID_RESPONSE", failure_role="primary",
+                duration_ms=(monotonic() - started) * 1000, source="host.node",
+                attrs={**attrs, "submission_state": "unconfirmed"}, **ids)
+            return output
+        runlog.record(
+            "node.execute", "finished",
+            outcome="accepted" if receipt else "succeeded",
+            operation_id=receipt, duration_ms=(monotonic() - started) * 1000,
+            source="host.node",
+            attrs={**attrs, "submission_state": "accepted" if receipt else "not_applicable"},
+            **ids)
+        return output
 
 
 def core_failure_for_host(exc: Exception) -> StorageError:

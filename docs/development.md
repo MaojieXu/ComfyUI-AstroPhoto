@@ -221,17 +221,19 @@ try {
 
 脚本独立于 pytest，在临时目录检查平均节点输出的 64×64 RGB 预览及像素值。浏览器交互与真实 Siril 处理需分别验证。
 
+新声明与正式输出可从仓库根运行 `& ..\..\.venv\Scripts\python.exe tests/host/declarative_execution.py --cpu --disable-auto-launch`。脚本显式装配数学扩展，使用独立临时数据根核对双分支 5X、批量均值 4X、源文件和终点回执。无需启动浏览器或配置外部处理软件。
+
 ## 新增或修改功能
 
 只有涉及用户可见行为、HTTP/MCP 契约、节点/Siril 能力、持久化或诊断的变更才需要走完整清单；普通内部重构、纯测试整理和性质相同的同步查询不强制改造成长任务。
 
 | 变更 | 首先阅读 | 实际落点 |
 | --- | --- | --- |
-| HTTP 业务能力 | [http-develop](../.agents/skills/http-develop/SKILL.md)、[接口参考](api/README.md)、[架构总览](architecture.md) | `RouteSpec`、领域 `routes.py`、`dispatch.py`；修改后重新生成清单与参考页 |
+| HTTP 业务能力 | [HTTP 契约](api/http/contracts.md)、[接口参考](api/README.md)、[架构总览](architecture.md) | `RouteSpec`、领域 `routes.py`、`dispatch.py`；修改后重新生成清单与参考页 |
 | 前端页面、控件或交互 | [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md)、[前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md) | `src/frontend/src/features/`、`host/`、已有设计系统适配；取值按基线页，用户可见方案先确认 |
 | ComfyUI 节点或 Widget | [节点接口](#节点接口)、[节点清单](modules/nodes.md)、[前端模块](modules/frontend.md) | `NodeDefinition`/V3 Schema、注册表、DOM Widget 挂载 |
 | Siril 功能 | [节点接口](#节点接口)、[Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/registry.py`、业务模块、命令表、预览/处理生命周期 |
-| MCP 工具 | [mcp-develop](../.agents/skills/mcp-develop/SKILL.md)、[MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，本 Feature 的 59 个工具经宿主注入的 `HostServices` 调用业务服务，见 [MCP 模块](modules/mcp.md#第一阶段结果) |
+| MCP 工具 | [MCP 契约](api/mcp/contracts.md)、[MCP 模块](modules/mcp.md) | `src/astrophoto/mcp/tools/`，本 Feature 的 59 个工具经宿主注入的 `HostServices` 调用业务服务，见 [MCP 模块](modules/mcp.md#第一阶段结果) |
 
 节点错误详情、任务面板、诊断对话框和通知属于用户可见前端，布局、控件和文案由主 Agent 按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 与 [AGENTS.md 的用户可见前端改动流程](../AGENTS.md#用户可见前端改动)处理，不把设计判断委派给子代理。
 

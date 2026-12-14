@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ..workflow.canvas.service import CanvasBroker
     from ..workflow.execution.service import WorkflowExecution
     from ..workflow.node_definition import NodeDefinition
+    from ..workflow.registry import Registration
     from ..workflow.preview.inspection import NodeTuning
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ class Runtime:
     routes_registered: bool = False
     trusted_local: bool = False
     processing_bundle: ProcessingBundle | None = None
-    previews: dict[str, NodeDefinition] = field(default_factory=dict)
+    previews: dict[str, NodeDefinition | Registration] = field(default_factory=dict)
     workflow_root: Path | None = None
     # Canvas objects belong to this runtime: its routes and its Agent services share one set.
     canvas: CanvasBroker | None = None

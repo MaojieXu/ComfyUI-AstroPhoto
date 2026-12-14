@@ -10,6 +10,7 @@ from ...api.contract import Empty, InputModel, OutputModel, RouteSpec
 from ...assets.fits import inspect_fits
 from ...core.errors import FailureEvidence, StorageError
 from ..execution.inputs import resolve_file
+from ..registry import Registration
 from . import file_chain, settings
 from .display import DisplayRequest, render_source
 from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
@@ -63,6 +64,15 @@ class FitsPreviewInput(InputModel):
 def get_node_widgets(_lifecycle, _call, *, previews):
     nodes = []
     for node_id, declaration in previews.items():
+        if isinstance(declaration, Registration):
+            # The existing file widget consumes one source slot until the component renderer lands.
+            nodes.append(FileNodeWidget(
+                node_type=node_id, mode="files", origin="source", port=declaration.node.outputs[0].id,
+                source_slot=0, result_key=None, cached=True,
+                inspector=InspectorBinding(analysis=["source", "size", "channels", "bitpix", "stretch"],
+                                           parameters=["stretch_mode", "linked", "factor"]),
+            ))
+            continue
         preview = declaration.preview
         if preview.mode == "files":
             slot = None
@@ -105,10 +115,13 @@ def display_fits_preview(storage, call, *, previews=None):
     if body.cache_node is not None:
         node_type = body.cache_node.node_type
         declaration = (previews or {}).get(node_type)
-        preview = declaration.preview if declaration else None
-        port = preview.cache_input if preview else None
-        if port is None and preview and preview.mode == "input":
-            port = preview.port
+        if isinstance(declaration, Registration):
+            port = next(field.id for field in declaration.node.inputs if field.type == "ASTRO_FILE_SOURCE")
+        else:
+            preview = declaration.preview if declaration else None
+            port = preview.cache_input if preview else None
+            if port is None and preview and preview.mode == "input":
+                port = preview.port
         if port is None:
             raise StorageError("PREVIEW_NOT_FOUND",
                                diagnostic=FailureEvidence("resolve_preview_cache", "lookup_missing"))

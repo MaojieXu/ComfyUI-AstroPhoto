@@ -30,6 +30,7 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
                                   "src/astrophoto/databases/assets.db", "src/frontend/src/leaked.py",
                                   "src/astrophoto/.astrophoto/config/settings.json",
                                   "src/astrophoto_software/siril/tests/units/test_leak.py",
+                                  "src/astrophoto_software/test/bundle.py",
                                   "src/astrophoto_plugin/bundle.py"])
 def test_registry_archive(tmp_path, leak, shared_registry):
     files = registry_files()
@@ -38,12 +39,27 @@ def test_registry_archive(tmp_path, leak, shared_registry):
     archive = tmp_path / "registry.zip"
     shutil.copy2(shared_registry, archive)
     names = check_registry(archive, check_versions())
+    assert not any(name.startswith("src/astrophoto_software/test/") for name in names)
     assert "src/astrophoto/mcp/server.py" in names
     assert "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md" in names
     assert "locales/zh/main.json" in names
     with zipfile.ZipFile(archive, "a") as package:
         package.writestr(leak, "")
     with pytest.raises(ValueError, match="Unexpected Registry"):
+        check_registry(archive, check_versions())
+
+
+@pytest.mark.parametrize("module", ["definition", "components", "registry", "comfy",
+                                    "execution/context", "execution/executor", "execution/batch"])
+def test_registry_requires_node_runtime(tmp_path, shared_registry, module):
+    target = f"src/astrophoto/workflow/{module}.py"
+    archive = tmp_path / "missing.zip"
+    with zipfile.ZipFile(shared_registry) as source, zipfile.ZipFile(archive, "w") as output:
+        assert target in source.namelist()
+        for name in source.namelist():
+            if name != target:
+                output.writestr(name, source.read(name))
+    with pytest.raises(ValueError, match=target):
         check_registry(archive, check_versions())
 
 

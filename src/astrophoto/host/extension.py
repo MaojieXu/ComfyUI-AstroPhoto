@@ -14,6 +14,7 @@ from ..nodes.bundle import node_types as core_node_types
 from ..system.log_events import SLOW_HOST_STARTUP_MS
 from ..system.startup_log import StartupLog
 from ..workflow.results import prompt_result_cache_provider
+from ..workflow.registry import SoftwareBundle, register_nodes
 from .bootstrap import Runtime, bootstrap
 from .bundles import ProcessingBundle
 from .compatibility import payload as compatibility_payload
@@ -25,11 +26,12 @@ logger = logging.getLogger(__name__)
 
 
 class AstroPhotoExtension(ComfyExtension):
-    def __init__(self, *, extensions: tuple[ProcessingBundle, ...] = ()):
+    def __init__(self, *, extensions: tuple[ProcessingBundle, ...] = (), node_bundles: tuple[SoftwareBundle, ...] = ()):
         super().__init__()
         if len(extensions) > 1:
             raise ValueError("Only one processing extension is supported")
         self.extensions = extensions
+        self.registrations = register_nodes(*node_bundles)
         self.processing_bundle = extensions[0] if extensions else None
 
     def _bind_runtime(self, runtime: Runtime) -> None:
@@ -41,6 +43,8 @@ class AstroPhotoExtension(ComfyExtension):
         for extension in self.extensions:
             for node in extension.node_types():
                 node.runtime = runtime
+        for entry in self.registrations:
+            entry.node_type.runtime = runtime
 
     async def on_load(self) -> None:
         import folder_paths
@@ -55,7 +59,7 @@ class AstroPhotoExtension(ComfyExtension):
 
         def registered() -> bool:
             file_source, *_ = core_node_types()
-            return host_nodes.NODE_CLASS_MAPPINGS.get(file_source.astrophoto_definition.node_id) is file_source
+            return host_nodes.NODE_CLASS_MAPPINGS.get(file_source.astrophoto_registration.node_id) is file_source
 
         runtime = bootstrap(registered, processing_bundle=self.processing_bundle,
                             host_temp=folder_paths.get_temp_directory(),
@@ -67,6 +71,10 @@ class AstroPhotoExtension(ComfyExtension):
         runtime.runlog.start(startup_log)
         node_types = await self.get_node_list()
         for node_type in node_types:
+            registration = getattr(node_type, "astrophoto_registration", None)
+            if registration is not None and registration.node_id == "AstroPhotoFileSource":
+                runtime.previews[registration.node_id] = registration
+                continue
             declaration = getattr(node_type, "astrophoto_definition", None)
             if declaration is not None and declaration.preview is not None:
                 runtime.previews[declaration.node_id] = declaration
@@ -121,7 +129,15 @@ class AstroPhotoExtension(ComfyExtension):
         self._bind_runtime(registered_runtime)
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        return [*core_node_types(), *(node for extension in self.extensions for node in extension.node_types())]
+        """Merge optional node-only bundles without requiring storage or processing hooks."""
+        nodes = [*core_node_types(), *(node for extension in self.extensions for node in extension.node_types())]
+        if self.registrations:
+            occupied = {node.define_schema().node_id for node in nodes}
+            for entry in self.registrations:
+                if entry.node_id in occupied:
+                    raise ValueError(f"Bundle {entry.bundle_id!r} conflicts with registered host node {entry.node_id!r}")
+                nodes.append(entry.node_type)
+        return nodes
 
 
 def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:

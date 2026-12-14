@@ -81,6 +81,15 @@ def _current_prompt() -> _PromptResults:
     return prompt
 
 
+def pin_execution(storage: "AstroPhotoRuntime", path: Path) -> bool:
+    """Hold a returned run until prompt completion, including forwarded references."""
+    prompt = _active.get()
+    if prompt is None or prompt.closed:
+        return False
+    prompt.leases.enter_context(storage.node_results.read_execution(path))
+    return True
+
+
 def publish_formal_result(storage: "AstroPhotoRuntime", *, scope: str, version: str, relative_key: str,
                           provenance: dict | None = None) -> FormalResult:
     """Pin a version already validated by its producer until the prompt ends."""
