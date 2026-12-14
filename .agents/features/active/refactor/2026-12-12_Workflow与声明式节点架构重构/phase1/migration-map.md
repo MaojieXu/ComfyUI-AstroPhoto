@@ -1,6 +1,6 @@
 # 1.1 迁移底稿 · 节点与执行系统
 
-[阶段计划](plan.md) · [验证底稿](verification-map.md) · [Phase 2 试点](../phase2/plan.md#试点对应关系) · [Phase 4 清理](../phase4/plan.md#删除条件)
+[阶段计划](plan.md) · [验证底稿](verification-map.md) · [Core 联调](../phase2/step-2.3.md#core-迁移清单) · [Phase 4 清理](../phase4/plan.md#删除条件)
 
 ## 1.1a–b 调研起点
 
@@ -12,25 +12,25 @@
 
 ## 1.1c 登记与计数
 
-**Step 1.3 回填。** 已切换 FileSource，现有业务迁移为 1/71。测试扩展独立登记 4 份 NODE，派生 5 个类型，不计入业务分母。FolderSource 只作为演示的上游，仍在 2.9 迁移。下文保留盘点时的依赖与清理依据。
+**Step 1.3 回填。** 已切换 FileSource，现有业务迁移为 1/71。测试扩展独立登记 4 份 NODE，派生 5 个类型，不计入业务分母。FolderSource 只作为演示的上游，仍在 2.3 迁移。下文保留盘点时的依赖与清理依据。
 
 根 `__init__.py:comfy_entrypoint` 注入 SirilBundle。下文 A 指 `src/astrophoto/`，S 指 `src/astrophoto_software/siril/`。A/host/extension.py 的 AstroPhotoExtension 当前最多接受一个处理扩展。get_node_list 先取 A/nodes/bundle.py 的 Core 类型，再取 S/bundle.py 的 node_types。_bind_runtime 绑定类，on_load 按 astrophoto_definition.preview 收集公共预览。registered 闭包依赖 Core 第一项是 FileSource，改顺序前须解除此假设。
 
 A/workflow/node_definition.py 的 load 构造 V3 类，define_schema 生成插槽，execute 调 backend 再交 node_output。S/registry.py 的 node_types 依序 load。AutoStretch 和 Asinh 的 DECLARATION 仍由 _registered_declaration 包回私有记录，实际 load 传入 SirilNode。其余 64 项为私有 DEFINITION。与历史 5 + 64 + 2 一致，现有 71 项业务登记、71 个不同旧 ID，迁入新版 NODE 的数量按本次基线计 0。此数不代表当前可添加数。
 
-分配建议按旧能力各迁一次，1.3 一项（FileSource，Python 函数仅供测试）、2.9 四项、2.10 九项、Phase 4 余 57 项（A 32、B 10、C 14、D 1）。目标暂按 71 份声明规划，若其中 B 份最终声明单图加目录双类型，且无合并新增，则类型数为 71 + B。旧快照有 25 项含 FOLDER_PATH 输入，含 SPCC 星表目录、Stack 整组输入等，不能据此推断 B。Phase 4.1 以实际切换记录逐项求差，4.9 冻结 ID。
+分配建议按旧能力各迁一次，1.3 一项（FileSource，Python 函数仅供测试）、2.3 四项、Phase 4 全部 66 项（A 36、B 13、C 16、D 1）。目标暂按 71 份声明规划，若其中 B 份最终声明单图加目录双类型，且无合并新增，则类型数为 71 + B。旧快照有 25 项含 FOLDER_PATH 输入，含 SPCC 星表目录、Stack 整组输入等，不能据此推断 B。Phase 4.1 以实际切换记录逐项求差，4.9 冻结 ID。
 
 ### Core 逐项去向
 
-源和拟改写目标均为 A/nodes/<模块>.py。现有常量见 registry.py，迁移为 NODE 后保持本地文件能力独立于 Siril。批次按 Phase 2 第 2.9 节补齐。共同验证 S1–4、S6、S13。
+源和拟改写目标均为 A/nodes/<模块>.py。现有常量见 registry.py，迁移为 NODE 后保持本地文件能力独立于 Siril。批次按 Phase 2 第 2.3 节补齐。共同验证 S1–4、S6、S13。
 
 | 步骤 | 模块与原声明 | 类型 ID | 输入、产物及迁移约束 |
 |---|---|---|---|
 | 1.3 | file_source / NODE | AstroPhotoFileSource | 已切换新 Registration。ASTRO_FILE_SOURCE → resolve_file → file_path，保留素材 ID 与本地路径及原有 Widget 的文件预览 |
-| 2.9 | folder_source / FOLDER_SOURCE | AstroPhotoFolderSource | source → folder_path。resolve_folder 解析目录或集合，按成员预览，不接管来源 |
-| 2.9 | aggregate / AGGREGATE | AstroPhotoAggregate | 动态 files、folders → folder_path。保留首层展开与独立结果目录，防止在每条下游连线再次复制 |
-| 2.9 | extract_files / EXTRACT_FILES | AstroPhotoExtractFiles | folder_path、selection → file_path、folder_path。恰好一张才开放单图，选集单独交付，S7 核对 100→17→12 |
-| 2.9 | collect_result / COLLECT_RESULT | AstroPhotoCollectResult | source、catalog → 无数据输出，回执 astrophoto_import_task。预览只读，正式入库保留任务关联 |
+| 2.3 | folder_source / FOLDER_SOURCE | AstroPhotoFolderSource | source → folder_path。resolve_folder 解析目录或集合，按成员预览，不接管来源 |
+| 2.3 | aggregate / AGGREGATE | AstroPhotoAggregate | 动态 files、folders → folder_path。保留首层展开与独立结果目录，防止在每条下游连线再次复制 |
+| 2.3 | extract_files / EXTRACT_FILES | AstroPhotoExtractFiles | folder_path、selection → file_path、folder_path。恰好一张才开放单图，选集单独交付，S7 核对 100→17→12 |
+| 2.3 | collect_result / COLLECT_RESULT | AstroPhotoCollectResult | source、catalog → 无数据输出，回执 astrophoto_import_task。预览只读，正式入库保留任务关联 |
 
 ## 1.1c/f Siril 逐项去向
 
@@ -40,8 +40,8 @@ A/workflow/node_definition.py 的 load 构造 V3 类，define_schema 生成插�
 
 | 批次 | 模块 | 旧类型 ID | 登记键 | 旧输入及参数 | 旧输出 |
 |---|---|---|---|---|---|
-| 2.10 | autostretch | AstroPhotoSirilAutoStretch | autostretch | image_path, shadowsclip, targetbg, linked | output_path, formal_result |
-| 2.10 | asinh | AstroPhotoSiril_asinh | asinh | image_path, strength, offset, human, clip | output_path |
+| 4A | autostretch | AstroPhotoSirilAutoStretch | autostretch | image_path, shadowsclip, targetbg, linked | output_path, formal_result |
+| 4A | asinh | AstroPhotoSiril_asinh | asinh | image_path, strength, offset, human, clip | output_path |
 | 4A | auto_ghs | AstroPhotoSiril_autoghs | autoghs | image_path, shadowsclip, stretchamount, b, lp, hp, linked | output_path |
 | 4A | clahe | AstroPhotoSiril_clahe | clahe | image_path, clip_limit, grid_size | image_result |
 | 4A | ght | AstroPhotoSiril_ght | ght | image_path?, folder_path?, direction, strength, shape, shadows, pivot, highlights, color, channels, clip | image_result, folder_result |
@@ -50,7 +50,7 @@ A/workflow/node_definition.py 的 load 构造 V3 类，define_schema 生成插�
 | 4A | linear_stretch | AstroPhotoSiril_linstretch | linstretch | image_path?, folder_path?, blackpoint, channels, saturation | image_result, folder_result |
 | 4A | modasinh | AstroPhotoSiril_modasinh | modasinh | image_path?, folder_path?, direction, strength, shadows, pivot, highlights, color, channels, clip | image_result, folder_result |
 | 4A | invert | AstroPhotoSiril_neg | neg | image_path | image_result |
-| 2.10 | denoise | AstroPhotoSiril_denoise | denoise | image_path, cosmetic, modulation, mode, iterations, rho, independent | image_result |
+| 4A | denoise | AstroPhotoSiril_denoise | denoise | image_path, cosmetic, modulation, mode, iterations, rho, independent | image_result |
 | 4A | edge_preserving | AstroPhotoSiril_epf | epf | image_path, guide_path?, mode, diameter, intensity, spatial, modulation | image_result |
 | 4A | banding | AstroPhotoSiril_fixbanding | fixbanding | image_path?, folder_path?, direction, amount, sigma | image_result, folder_result |
 | 4A | median_filter | AstroPhotoSiril_fmedian | fmedian | image_path, size, amount | image_result |
@@ -81,13 +81,13 @@ A/workflow/node_definition.py 的 load 构造 V3 类，define_schema 生成插�
 | 4C | replace_nonpositive | AstroPhotoSiril_nozero | nozero | image_path, value | image_result |
 | 4C | pixel_thresholds | AstroPhotoSiril_thresh | thresh | image_path, mode, low, high | image_result |
 | 4D | image_export | AstroPhotoSiril_export | save | image_path, format, filename, tiff_depth, astro, deflate, jpeg_quality, checksum, jxl_effort, jxl_8bit | export_path |
-| 2.10 | background | AstroPhotoSiril_background | subsky | image_path?, folder_path?, model, degree, samples, tolerance, smooth, dither | image_result, folder_result |
+| 4C | background | AstroPhotoSiril_background | subsky | image_path?, folder_path?, model, degree, samples, tolerance, smooth, dither | image_result, folder_result |
 | 4A | binning | AstroPhotoSiril_binxy | binxy | image_path, factor, method | output_path |
-| 2.10 | cropping | AstroPhotoSiril_crop | crop | image_path?, folder_path?, rectangle | image_result, folder_result |
+| 4A | cropping | AstroPhotoSiril_crop | crop | image_path?, folder_path?, rectangle | image_result, folder_result |
 | 4B | xtrans | AstroPhotoSiril_fix_xtrans | fix_xtrans | image_path | output_path |
 | 4B | flat | AstroPhotoSiril_grey_flat | grey_flat | image_path | output_path |
 | 4B | registration | AstroPhotoSiril_register | register | folder_path, flat?, reference_mode, reference_file, transform, layer, minpairs, maxstars, scale, mode, interp, clamp, pixfrac, kernel | folder_result |
-| 2.10 | stacking | AstroPhotoSiril_stack | stack | folder_path, method, rejection, low, high, maps, normalization, fastnorm, weight, feather, rgb_equal, maximize, overlap, upscale, output_norm, bits32 | stacked_image, rejection_map, rejection_map_low, rejection_map_high |
+| 4B | stacking | AstroPhotoSiril_stack | stack | folder_path, method, rejection, low, high, maps, normalization, fastnorm, weight, feather, rgb_equal, maximize, overlap, upscale, output_norm, bits32 | stacked_image, rejection_map, rejection_map_low, rejection_map_high |
 | 4B | bad_pixels | AstroPhotoSirilBadPixelRepair | find_cosme | image_path?, folder_path?, image_type, cold_sigma, hot_sigma | image_result, folder_result |
 | 4B | calibration | AstroPhotoSirilCalibration | calibrate | image_path?, folder_path?, bias?, dark?, flat?, bad_pixel_map?, bias_level, correction, cold_sigma, hot_sigma, cfa, debayer, equalize_cfa, fix_xtrans, dark_optimization | image_result, folder_result |
 | 4A | flip | AstroPhotoSiril_flip | mirrorx | image_path, direction | output_path |
@@ -98,11 +98,11 @@ A/workflow/node_definition.py 的 load 构造 V3 类，define_schema 生成插�
 | 4B | extract_haoiii | AstroPhotoSiril_extract_HaOIII | extract_HaOIII | image_path?, folder_path?, resample | ha_image_result, oiii_image_result, ha_folder_result, oiii_folder_result |
 | 4A | icc | AstroPhotoSiril_icc | icc_assign | image_path, profile_path?, operation, profile, intent | output_path |
 | 4B | merge_cfa | AstroPhotoSiril_merge_cfa | merge_cfa | cfa0?, cfa1?, cfa2?, cfa3?, cfa0_folder?, cfa1_folder?, cfa2_folder?, cfa3_folder?, pattern | output_path, folder_result |
-| 2.10 | split_cfa | AstroPhotoSiril_split_cfa | split_cfa | image_path?, folder_path? | cfa0, cfa1, cfa2, cfa3, cfa0_folder, cfa1_folder, cfa2_folder, cfa3_folder |
+| 4B | split_cfa | AstroPhotoSiril_split_cfa | split_cfa | image_path?, folder_path? | cfa0, cfa1, cfa2, cfa3, cfa0_folder, cfa1_folder, cfa2_folder, cfa3_folder |
 | 4C | pcc | AstroPhotoSiril_pcc | pcc | image_path, catalog, mag_mode, magnitude, low, high | image_result |
-| 2.10 | spcc | AstroPhotoSiril_spcc | spcc | image_path, catalog_folder?, sensor_type, catalog, monosensor, rfilter, gfilter, bfilter, oscsensor, oscfilter, osclpf, whiteref, mag_mode, magnitude, low, high, narrowband, rwl, gwl, bwl, rbw, gbw, bbw | image_result |
+| 4C | spcc | AstroPhotoSiril_spcc | spcc | image_path, catalog_folder?, sensor_type, catalog, monosensor, rfilter, gfilter, bfilter, oscsensor, oscfilter, osclpf, whiteref, mag_mode, magnitude, low, high, narrowband, rwl, gwl, bwl, rbw, gbw, bbw | image_result |
 | 4A | green_reduction | AstroPhotoSiril_rmgreen | rmgreen | image_path, method, amount, preserve | output_path |
-| 2.10 | rgb_composition | AstroPhotoSiril_rgbcomp | rgbcomp | red?, green?, blue?, rgb?, luminance?, sum_exposure | output_path |
+| 4B | rgb_composition | AstroPhotoSiril_rgbcomp | rgbcomp | red?, green?, blue?, rgb?, luminance?, sum_exposure | output_path |
 | 4A | saturation | AstroPhotoSiril_satu | satu | image_path, amount, background, hue | output_path |
 | 4A | ccm | AstroPhotoSiril_ccm | ccm | image_path?, folder_path?, m00, m01, m02, m10, m11, m12, m20, m21, m22, gamma | image_result, folder_result |
 | 4B | color_split | AstroPhotoSiril_split | split | image_path, model | component_1, component_2, component_3 |
@@ -113,9 +113,9 @@ A/workflow/node_definition.py 的 load 构造 V3 类，define_schema 生成插�
 |---|---|---|
 | 原件与预览 | A/workflow/execution/inputs.py 解析原件。A/workflow/preview/routes.py 的 display_fits_preview → file_chain.display_cached → file_cache.input_frame 按来源修订和倍率准备线性 FITS，渲染 PNG。evict 每端口保留最近 8 个输入，A/storage/node_results.py 的 sync_page 管理标签、节点退役 | Phase 2 保留不依赖 Siril 的本地取图。前端与 Agent 共用计算版本，展示 PNG 不向下游传递。preview/current、best 引用 data，原件不计入可回收文件 |
 | 目录结果 | A/workflow/execution/inputs.py:_publish_collection 暂存复制再发布，Aggregate、ExtractFiles 下游读新目录。S/processing.py:prepare_result 和 S/batch.py:process_batch 在工作区准备后交 scope.publish | 1.3 核对来源、输出归属与本轮必需端口。A/storage/node_results.py:publish 替换 outputs/previews 并清退旧目录。作用域 use 或特定版本 reader 不能证明普通路径跨发布仍可读。用 S13 验证末位读者释放 |
-| AutoStretch | 原正式处理依赖旧预览会话、output_path 与 formal_result | 2.10a 处理正式路径、读者和预览分离。该软件不参与 1.3 验证 |
+| AutoStretch | 原正式处理依赖旧预览会话、output_path 与 formal_result | 4.5 处理正式路径、读者和预览分离。该软件不参与 1.3 验证 |
 | 批量 | S/batch.py:111–161 对 SIRIL_RUN_FAILED 递归拆组重试序列命令（没有切到单图 Backend），部分成功可发布并报告 failed。全败报错 | 1.3 在执行前选路径。默认 stop，不发布半套目录。可判每帧时才提供 skip，失败清单分开。已启动的原生任务失败不自动重跑。公共 node_output 只校验返回数量，须另核对启用端口和同轮归属 |
-| 导出与入库 | S/nodes/image_export.py:export_image 在宿主 output 暂存、校验、唯一命名，保留用户文件。A/host/node_import.py:import_source 交素材库任务，CollectResult 回传任务号 | 2.9、4D 保留显式副作用。临时文件由创建方清理，已导出或入库成果独立于缓存。S/processing.py:formal_run 另写 workspace outputs 和 manifest，未定位现行生产调用，删除前查测试和外部使用 |
+| 导出与入库 | S/nodes/image_export.py:export_image 在宿主 output 暂存、校验、唯一命名，保留用户文件。A/host/node_import.py:import_source 交素材库任务，CollectResult 回传任务号 | 2.3、4D 保留显式副作用。临时文件由创建方清理，已导出或入库成果独立于缓存。S/processing.py:formal_run 另写 workspace outputs 和 manifest，未定位现行生产调用，删除前查测试和外部使用 |
 
 ## 1.1e 消费者与最后切换条件
 
@@ -133,14 +133,14 @@ F 指 src/frontend/src/。下面是仓库内已识别的依赖，外部 HTTP 客
 
 ## 1.1f 试点与限制
 
-下表为已有能力和待验证的候选组合。依据上表同名节点模块。AutoStretch 在 2.10a 首次迁移。
+下表为已有能力和待验证的候选组合。依据上表同名节点模块。AutoStretch 在 4.5 首次迁移。
 
 | 用例 | 现有操作及约束 | 待取证 |
 |---|---|---|
-| 单图拉伸 | autostretch.execute 使用 shadowsclip、targetbg、linked，S/processing.py:stretch 准备本轮文件。Asinh 的 strength 下限为 1 | 2.10a 直读全尺寸 FITS，核对色彩处理、输出像素、取消与 I-020。2.10a 分离显示拉伸 |
+| 单图拉伸 | autostretch.execute 使用 shadowsclip、targetbg、linked，S/processing.py:stretch 准备本轮文件。Asinh 的 strength 下限为 1 | 4.5 直读全尺寸 FITS，核对色彩处理、输出像素、取消与 I-020。4.5 分离显示拉伸 |
 | 降噪及逐帧 | denoise_image 通过 denoise_command 构造 NL-Bayes，modulation 在 (0,1]，当前单图 | 建议作为声明逐帧试点，共享参数且逐张独立。需确认每帧结果等价，不能假设有原生序列 |
 | 裁剪及原生批量 | cropping.crop_images 对单图 crop，目录 seqcrop。共用 rectangle，检查每帧边界和 CFA 周期，拒绝不适用的 drizzle 权重 | 比较同矩形两种路径的像素与尺寸，核对坐标换算与失败帧可辨性 |
-| 背景与 SPCC | background 的 subsky/seqsubsky 支持 samples 自动布点。spcc 输入已解算 RGB、WCS、传感器/滤镜及SPCC 光谱库及可用 Gaia XP 星表（本地模式不得回退远程）。catalog_folder 是资源，low/high 是容限 | 现有节点没有手动点集或背景框传参证据。2.10b 追到实际软件输入，无法表达时保留选择并明确拒绝，避免静默使用自动值 |
+| 背景与 SPCC | background 的 subsky/seqsubsky 支持 samples 自动布点。spcc 输入已解算 RGB、WCS、传感器/滤镜及SPCC 光谱库及可用 Gaia XP 星表（本地模式不得回退远程）。catalog_folder 是资源，low/high 是容限 | 现有节点没有手动点集或背景框传参证据。4.4 追到实际软件输入，无法表达时保留选择并明确拒绝，避免静默使用自动值 |
 | CFA 与 RGB | split_cfa/seqsplit_cfa 一次出四个位置平面。要求未去马赛克的单通道 2×2 Bayer、零偏移，奇数边裁去末行或末列。merge_cfa 按排列联合四路。rgb_composition 接已对齐三路单色、可加亮度，或 RGB 加亮度 | 核对 Bayer 位置与颜色、同帧四路和缺帧。RGB 按角色一次调用，不能按端口逐项展开 |
 | 叠加及固定参考 | stacking 接完整目录一次，有 .seq 时复制序列与权重，否则先 convert。按 maps 和剔除模式决定附加图。registration、light_curve 也有整组依赖。校准的 bias、dark、flat 是固定来源 | 对 17→12 成员变更检查 .seq、drizztmp 和权重是否仍有效，逐图复制不保证保留序列关系。以校准补证固定参考不展开 |
 

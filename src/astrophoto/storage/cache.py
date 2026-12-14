@@ -108,14 +108,25 @@ class CacheManager:
             return entry
 
     def _check_budget(self, path, settings, required):
-        if (self._used_bytes(path) + self._scratch_bytes + required
-                > settings["cache"]["max_size_gb"] * 1024**3):
-            raise StorageError("CACHE_LIMIT_EXCEEDED")
+        remaining = settings["cache"]["max_size_gb"] * 1024**3 - self._used_bytes(path) - self._scratch_bytes
+        if required > remaining:
+            raise StorageError("CACHE_LIMIT_EXCEEDED", f"Cache needs {required} bytes, remaining quota {remaining}, "
+                               f"free disk {shutil.disk_usage(path).free} bytes")
         choose_space(path, required, stage="check_cache_budget")
 
     def _used_bytes(self, path):
         node_root = checked_path(self.root / DEFAULT_CACHE)
         return sum(size for _, size in self._entries(path, BUCKETS)) + node_cache_bytes(node_root)
+
+    @contextmanager
+    def node_write(self, required: int):
+        """Reserve space across concurrent producers without holding the registry during processing."""
+        with self.node_budget(required):
+            self._scratch_bytes += required
+        try:
+            yield
+        finally:
+            self._release_scratch(required)
 
     @contextmanager
     def node_budget(self, required: int):

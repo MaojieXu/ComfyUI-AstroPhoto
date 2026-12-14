@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-**Phase 1 代码已交付，完整验收待 Closure。** [开发计划](plan.md) · [数学工作流实测](phase1/step-1.3.md#执行记录) · [验收矩阵](closure/test-matrix.md)。
+**Phase 1 代码已交付，Step 2.1 已完成 Python 实现和[隔离演示](phase2/step-2.1.md#实施记录)，完整验收待 Closure。** [开发计划](plan.md) · [数学工作流实测](phase1/step-1.3.md#执行记录) · [验收矩阵](closure/test-matrix.md)。
 
 | 文档 | 维护内容 | 快速定位 |
 | --- | --- | --- |
@@ -131,13 +131,13 @@
 
 ### 分阶段实施计划
 
-**已确认方案 B。** [Phase 1](phase1/plan.md) 建立迁移基线、统一声明并交付正式处理 → [Phase 2](phase2/plan.md) 接入预览、组件和试点 → [Phase 3](phase3/plan.md) 完成在线构图与视觉调参 → [Phase 4](phase4/plan.md) 迁移剩余 Siril 能力并清理旧入口。
+**已确认方案 B。** [Phase 1](phase1/plan.md) 建立迁移基线、统一声明并交付正式处理 → [Phase 2](phase2/plan.md) 交付预览计算与缓存、声明式组件、Core 迁移与 Python 联调 → [Phase 3](phase3/plan.md) 完成在线构图与视觉调参 → [Phase 4](phase4/plan.md) 迁移全部 66 项 Siril 能力并清理旧入口。
 
 [1.1](phase1/step-1.1.md) 建立迁移基线，[1.2](phase1/step-1.2.md#实施结果) 实现声明和登记，[1.3](phase1/step-1.3.md) 接通正式执行。已迁移 FileSource，测试扩展未加入生产。
 
 ## 验收场景
 
-**以下场景待完整验收。** Step 1.3 已用隔离执行器演示两条正常路径。真实软件、浏览器、模型与用户确认单独记录。历史 I-020、CLI 失败与软件专项回归由 Phase 2 以后承接。
+**以下场景待完整验收。** Step 1.3 已用隔离执行器演示两条正常路径。真实软件、浏览器、模型与用户确认单独记录。历史 I-020、CLI 失败与软件专项回归由 Phase 4 及 Closure 承接。
 
 | 来源 | 本日志需求 | 本日志验收 |
 | --- | --- | --- |
@@ -244,6 +244,12 @@ Phase 1 的三份步骤文档和其余阶段的 `plan.md` 已直接收录所需�
 
 ## 关键变化
 
+- 2026-12-14 [Step 2.1 审查修复](phase2/step-2.1.md#实施记录) 已处理 P1-02 至 P1-05、P2-01、P2-02。四路输出共用 current/output/帧/ref.json，best 按输出端口维护。目录新增帧检查及测试节点 WCS 按用户决定暂缓。
+
+- 2026-12-14 Step 2.1 复用 Phase 1 的 Backend 和绝对路径，源帧按全局倍率准备，计算保留物理像素，双图比较固定同一显示曲线。采用 OrderedDict、psutil 和既有磁盘预算。临时数据根演示已完成，前端和画布接线待后续阶段。
+
+- 2026-12-14 用户确认 Phase 2 从十步收敛成三步，全程使用 Core 和隔离 Python 样本。FileSource → Multiply ×2、×3 → Add 得到 5X。FolderSource → ExtractFiles → Batch Multiply → Average 核对 17 张改选 12 张。原九项 Siril 试点一并归入 Phase 4，取代此前提前接入的安排。仅更新计划。
+
 - 2026-12-14 用户明确要求针对 Phase 1 修复测试、独立审查并提交 main。本次提前完成相关测试适配及 P0/P1 处置，详见[审查与复测](closure/phase1-review.md)，后续 Phase 和整个 Feature 仍待闭环。
 
 - 2026-12-14 完成[旧测试分类审计](closure/audit-01-test-classification.md)。242 份文件中，3 份含当前失配，27 份建议补强，54 份在消费者切换后重写，158 份保留。未改测试或业务代码，处置留到 Closure。
@@ -251,7 +257,7 @@ Phase 1 的三份步骤文档和其余阶段的 `plan.md` 已直接收录所需�
 - 2026-12-14 Step 1.2 完成。测试扩展独立装配，不参与生产登记。Ruff、节点翻译检查通过。批量变体、非法绑定、发行归档及真实宿主验证留到 Closure。
 - 2026-12-14 测试节点由 `src/astrophoto_software/test/` 自行声明和登记，Closure 显式装配，不写入 Siril 或生产节点目录。
 - 2026-12-14 Step 1.2 仅定义静态插槽、声明绑定和组件配置。实参和正式文件归 1.3，预览缓存及组件挂载归 Phase 2，Workflow 连线编辑归 Phase 3。
-- 2026-12-14 Phase 1 使用小型 Python 函数验证执行，Siril 只梳理结构，AutoStretch 迁至 2.10a，真实软件回归留在 Closure。
+- 2026-12-14 Phase 1 使用小型 Python 函数验证执行，Siril 只梳理结构，当时拟在 Phase 2 迁移 AutoStretch（已改至 4.5），真实软件回归留在 Closure。
 - 2026-12-14 Phase 1 收敛为探查、声明注册、执行接入三步。静态调研覆盖 71 个节点，业务与产品验收未开始。
 
 - 2026-12-13 确认四个业务阶段与独立 Closure，取代原十阶段编排。保留设计细节并合并同阶段重复示例。

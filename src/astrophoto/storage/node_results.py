@@ -136,6 +136,7 @@ class NodeResultStore:
         self._execution_readers: dict[Path, int] = {}
         self._execution_writers: dict[str, str] = {}
         self.preview_entries: dict[tuple[str, str], tuple] = {}
+        self.preview_retire = None
         self._closing = False
 
     def _relative_scope(self, scope):
@@ -586,6 +587,8 @@ class NodeResults:
         with self.store.lock:
             if self.store._users.get(self.scope):
                 raise StorageError("STORAGE_BUSY", f"Cannot clear active node scope {self.scope}")
+            if self.store.preview_retire is not None:
+                self.store.preview_retire(self.scope)
             self.store._execution_heads.pop(self.scope, None)
             for name in (*RESULT_DIRECTORIES, "preview", "execution"):
                 path = checked_path(self.root / name)

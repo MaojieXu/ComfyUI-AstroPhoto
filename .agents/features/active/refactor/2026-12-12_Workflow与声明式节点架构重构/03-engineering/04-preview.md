@@ -30,6 +30,8 @@
 
 ## 单节点缓存与声明对象的对应关系
 
+同一调用的输出按帧共用一个 current 指针，一次提交全部启用端口。best 仍按输出端口和帧保存。查看下游输入可复用上游像素，不能操作其最佳记录。
+
 **Q21 已确认方案 B，Core 显式注入路径型输出的写入目标。** 沿用方案 B。以画布实例 12 为例，声明类型是 `AstroPhotoSirilDenoise`，输出字段 ID 为 `result`。同一画布中的第二个降噪节点拥有自己的实例目录。以下 tab-001 为简写，子图要保留完整执行身份。
 
 ```text
@@ -39,7 +41,7 @@
 │   │   └── image/<source-key>/
 │   │       ├── image.fit
 │   │       └── meta.json
-│   ├── current/output/result/frame-032/
+│   ├── current/output/frame-032/
 │   │   └── ref.json                   当前候选 → v003
 │   ├── best/output/result/frame-032/
 │   │   └── ref.json                   当前最佳 → v002
@@ -174,7 +176,7 @@ runtime/cache/tab-001/
 
 ```text
 preview/
-├── current/output/result/frame-032/ref.json       → v002
+├── current/output/frame-032/ref.json              → v002
 ├── best/output/result/frame-032/ref.json          → v002
 └── data/v002/output/result/frame-032/
     ├── image.fit

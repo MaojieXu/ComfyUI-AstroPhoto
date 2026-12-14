@@ -31,7 +31,7 @@ flowchart LR
 | 调用 Backend | 单图、多个独立输入、整目录算法默认调用一次。通过 ctx.output_path(output) 提供目标。新增文件按声明收集，标量和已有引用直接返回。多个直接值按端口映射，混合输出按声明顺序交付 |
 | 管理结果 | 使用既有 NodeResultStore 的作用域、容量检查、清理及 prompt 生命周期。新结果发布前检查所有必需输出，确保旧结果仍可读 |
 | 批处理 | Batch 只展开指定输入，固定参考保持单图。原生能力可用则一次传目录，不可用才逐帧。已启动失败不能自动重跑 |
-| 接通宿主 | `workflow/comfy.py` 的 execute 负责 V3 输入、取消检查、UI 回执和 NodeOutput。保留诊断关联和异常阶段。FileSource 迁移至新 NODE，保留素材解析与本地预览。FolderSource 复用原有类型，正式迁移仍在 2.9 |
+| 接通宿主 | `workflow/comfy.py` 的 execute 负责 V3 输入、取消检查、UI 回执和 NodeOutput。保留诊断关联和异常阶段。FileSource 迁移至新 NODE，保留素材解析与本地预览。FolderSource 复用原有类型，正式迁移仍在 2.3 |
 | 独立扩展 | `src/astrophoto_software/test/` 的 bundle、environment、registry 及 nodes 下的 multiply、add、average、result。仅显式装配，排除生产注册、发行和 71 项业务分母 |
 
 ## 编写方式
@@ -136,4 +136,4 @@ execution/
 | S12 发布 | 首轮失败无 current。已有成功结果后模拟缺件、取消、写入异常和过期完成，多端口不会混版 |
 | S13 结果 | 覆盖路径、标量、已有引用、混合与多端口返回。终点消费文件，检查实际图像而非只核对类名 |
 
-本步交付数学扩展与正式执行路径。独立工作流演示记录与 Closure 的全量回归、异常注入和独立审查区分。后续软件接入使用 Phase 2 的试点清单，原有软件缺陷不作为本步验收条件。
+本步交付数学扩展与正式执行路径。独立工作流演示记录与 Closure 的全量回归、异常注入和独立审查区分。后续软件接入使用 Phase 4 的迁移清单，原有软件缺陷不作为本步验收条件。

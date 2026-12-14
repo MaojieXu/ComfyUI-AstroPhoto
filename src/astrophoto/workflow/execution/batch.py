@@ -21,6 +21,19 @@ class FrameFailure:
     reason: str
 
 
+def frame_failure(error: StorageError, filename: str, stage: str, on_error: str, *, context: str = "") -> FrameFailure:
+    """Only skip isolated frame failures, including missing files during output verification."""
+    if error.code not in {"FITS_INVALID", "SOURCE_UNREADABLE"} and not (
+        stage == "verify_output" and error.code == "OUTPUT_NOT_FOUND"
+    ):
+        raise error
+    if on_error != "skip":
+        if context:
+            raise StorageError(error.code, f"{context}: {error}") from error
+        raise error
+    return FrameFailure(filename, stage, str(error))
+
+
 def run_batch(node: NodeDefinition, ctx: ExecutionContext) -> tuple[FrameFailure, ...]:
     """Prefer an equivalent native operation; never retry a failed native call."""
     policy = node.execution
@@ -86,15 +99,9 @@ def _each_frame(node: NodeDefinition, ctx: ExecutionContext, source: Input,
                 verify_image(path)
         except StorageError as exc:
             ctx.checkpoint()
-            # Unexpected session, process or filesystem errors invalidate the whole run.
-            if exc.code not in {"FITS_INVALID", "SOURCE_UNREADABLE"} and not (
-                stage == "verify_output" and exc.code == "OUTPUT_NOT_FOUND"
-            ):
-                raise
-            if on_error == "stop":
-                raise StorageError(exc.code, f"{node.node_id}: {stage} failed for {frame.name} "
-                                   f"after {index} completed frames: {exc}") from exc
+            failure = frame_failure(exc, frame.name, stage, on_error,
+                                    context=f"{node.node_id}: {stage} failed for {frame.name} after {index} completed frames")
             for path in targets.values():
                 checked_path(path).unlink(missing_ok=True)
-            failures.append(FrameFailure(frame.name, stage, str(exc)))
+            failures.append(failure)
     return tuple(failures)

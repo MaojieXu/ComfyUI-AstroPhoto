@@ -516,3 +516,19 @@
 - `.agents/features/completed/refactor/2026-12-12_后端架构精简与MCP深度整合/proposal-02-file-consolidation.md`
 - `.agents/features/completed/refactor/2026-12-12_后端架构精简与MCP深度整合/step-07.md`
 - `.agents/features/completed/refactor/2026-12-12_后端架构精简与MCP深度整合/step-08.md`
+
+## 2026-12-14 · Phase 2 三步交付
+
+- 改写 `phase2/plan.md`，新增 `phase2/step-2.1.md`、`phase2/step-2.2.md`、`phase2/step-2.3.md`，分别承接原 2.1–2.4、2.5–2.8、2.9 及 Python 联调。
+- 更新 `plan.md`、`log.md`、`phase1/migration-map.md`、`phase1/step-1.3.md`、`phase3/plan.md`，同步交接范围和编号。原 2.10 的软件设计及验收转入 `phase4/plan.md`，保留全部九项。未更改产品实现。
+
+## 2026-12-14 · Step 2.1 预览计算与缓存
+
+- 新增 src/astrophoto/workflow/preview/ 下的 service.py、compute.py、cache.py，提供 Python 请求、依赖计算、版本和资源管理。调整同目录 frames.py、display.py，分离线性像素和显示。
+- 修改 src/astrophoto/storage/node_results.py，节点清理时释放预览索引。修改 src/astrophoto_software/test/bundle.py 并新增同目录 nodes/split_planes.py，独立提供四通道样例。
+- 更新 phase2/step-2.1.md、phase2/plan.md、log.md，记录实际接口、实现顺序、演示数据和未验收项。
+
+### 2026-12-14 · Step 2.1 审查修复
+
+- 修改 src/astrophoto/storage/cache.py 与 workflow 下 execution/batch.py、preview/cache.py、preview/compute.py、preview/service.py。共享在途预算和失败分类，统一输出引用，按计算身份管理取消，保护最佳记录。
+- 更新 phase2/step-2.1.md、03-engineering/04-preview.md、closure/plan.md、log.md，记录六项验证及两项暂缓。

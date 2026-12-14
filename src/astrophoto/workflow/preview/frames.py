@@ -10,6 +10,19 @@ from .stretch import resize_linear_plane
 
 def write_linear_fits(source: Path, destination: Path, size: tuple[int, int], info, checkpoint) -> None:
     """Resize the selected image HDU before byte conversion or display stretch."""
+    from astropy.io import fits
+
+    pixels, header = linear_pixels(source, size, info, checkpoint, divisor=display_divisor(info))
+    fits.writeto(destination, pixels, header)
+
+
+def display_divisor(info) -> int:
+    """Apply integer full-scale normalization only at the legacy display boundary."""
+    return (1 << info.bitpix) - 1 if info.bitpix > 0 else 1
+
+
+def linear_pixels(source: Path, size: tuple[int, int], info, checkpoint, *, divisor=1):
+    """Reduce physical samples once, retaining CFA phases and the adjusted WCS."""
     import numpy as np
     from astropy.io import fits
     from astropy.wcs import WCS
@@ -17,7 +30,6 @@ def write_linear_fits(source: Path, destination: Path, size: tuple[int, int], in
     with fits.open(source, mode="readonly", memmap=True, do_not_scale_image_data=True) as hdus:
         _, hdu = frame_io.image_hdu(hdus)
         header = hdu.header.copy()
-        divisor = (1 << info.bitpix) - 1 if info.bitpix > 0 else 1
         scale = frame_io.scaling_value(header, "BSCALE", 1) / divisor
         zero = frame_io.scaling_value(header, "BZERO", 0) / divisor
         blank = header.get("BLANK") if info.bitpix > 0 else None
@@ -44,10 +56,12 @@ def write_linear_fits(source: Path, destination: Path, size: tuple[int, int], in
         for key in ("BSCALE", "BZERO", "BLANK", "CHECKSUM", "DATASUM"):
             header.pop(key, None)
         checkpoint()
-        fits.writeto(destination, planes[0] if len(planes) == 1 else np.stack(planes), header)
+        pixels = planes[0] if len(planes) == 1 else np.stack(planes)
     if tuple(fingerprint(source_stat(source))) != info.revision:
         raise StorageError("SOURCE_CHANGED",
                            diagnostic=FailureEvidence("prepare_preview_cache", "source_changed"))
+    pixels.setflags(write=False)
+    return pixels, header
 
 
 def _resize_mosaic(plane, size, period, scale, zero, blank, checkpoint):

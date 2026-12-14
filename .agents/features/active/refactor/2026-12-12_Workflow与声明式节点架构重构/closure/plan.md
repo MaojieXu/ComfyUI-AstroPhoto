@@ -158,7 +158,7 @@ flowchart TD
 │   │   └── image/<source-key>/
 │   │       ├── image.fit
 │   │       └── meta.json
-│   ├── current/output/result/frame-032/
+│   ├── current/output/frame-032/
 │   │   └── ref.json                   当前候选 → v003
 │   ├── best/output/result/frame-032/
 │   │   └── ref.json                   当前最佳 → v002
@@ -265,6 +265,8 @@ uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip
 核对 API inventory、文档导航、节点清单、翻译、前端构建和归档文件。重跑时分轮保存结果。按实际环境补跑 [真实宿主回归](../../../../../../docs/development.md#宿主回归)，区分已收集、已跳过、未收集和已运行。
 
 ## 实机与压力场景
+
+补测 [Step 2.1 审查修复](../phase2/step-2.1.md#实施记录) 的六组场景，尤其核对多端口写失败时只有一个 current 提交点、跨视图取消后算法次数、部分成功成员、在途配额和旧请求晚到。
 
 1. **环境与资料。** 核对 8188 进程、加载路径、隔离数据根、前端产物、Siril CLI、星表及插件。使用可区分的 FITS、缺帧序列、RGB、CFA 和带参考输入。记录每个样本适用场景，用户原件保留。真实界面默认由用户操作。
 2. **软件回归。** 单列 I-020，追踪自动拉伸从输入准备、软件处理到 PNG 和正式结果。逐项复查历史 CLI 失败及替身问题，报告实际执行的节点与命令范围。注册模式成功不能代替算法实测。

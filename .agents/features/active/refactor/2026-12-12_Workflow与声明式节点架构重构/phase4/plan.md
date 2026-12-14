@@ -2,7 +2,7 @@
 
 [交付总览](../plan.md) · [需求与决策](../log.md) · [上一阶段](../phase3/plan.md) · [Closure](../closure/plan.md)
 
-**待开始。** 以 Phase 1 的业务基线、Phase 2 的节点样本和 Phase 3 的工具消费契约为输入。将剩余算法按职责分批改写，保留正式处理、软件校验、业务输出和公开接口的独立责任。
+**待开始。** 以 Phase 1 的业务基线、Phase 2 的 Core 与 Python 样本和 Phase 3 的工具消费契约为输入。将全部 66 项 Siril 能力按职责分批改写，保留正式处理、软件校验、业务输出和公开接口的独立责任。
 
 在 `src/astrophoto_software/siril/nodes/` 内按下表从简单到复杂迁移。每个节点直接导出新 NODE，保留软件特定的命令构建。参数范围、单位、模式联动、默认值、可用条件、端口、依赖、组件、预览能力和输出责任逐行可查。
 
@@ -20,7 +20,7 @@ R1–R4、R7–R12。验收 S1–S7、S10–S13。
 
 | 步骤 | 工作 | 交付结果 |
 | --- | --- | --- |
-| 4.1 确定剩余集合 | 回填步骤 1.1 原能力表，扣除 Phase 1 和 Phase 2 已切换的业务。先检查公共签名、参数提示和预览缺口 | 每项原能力有唯一负责人、候选批次、原路径与目标路径。按能力标识求差集，不按类型数量相减 |
+| 4.1 核对 66 项能力 | 回填步骤 1.1 原能力表，按 Siril 登记键清点 64 项旧私有声明与 2 项旧公共声明，排除五项 Core 和测试扩展。先检查公共签名、参数提示和预览缺口 | 每项原能力有唯一负责人、候选批次、原路径与目标路径。按能力标识求差集，不按类型数量相减 |
 | 4.2 校准、预处理、配准与叠加 | 核对固定参考、序列顺序与剔除图 | 逐项记录参数、调用条件与实际输出 |
 | 4.3 CFA、通道与色彩处理 | 核对Bayer 排列、通道角色、缺帧与重建 | 逐项记录参数、调用条件与实际输出 |
 | 4.4 背景、解析与色彩校准 | 核对星表、白参考、选区及手动采样能力 | 逐项记录参数、调用条件与实际输出 |
@@ -29,6 +29,172 @@ R1–R4、R7–R12。验收 S1–S7、S10–S13。
 | 4.7 集中登记 | 汇总负责人统一维护 Bundle、registry、分组、目录、翻译、实际可用性、节点文档与发行边界。每批和所属登记一起切换 | 每个类型始终只有一个有效入口。派生批量类型不增加第二份手工声明。不用新旧转换器 |
 | 4.8 清理旧链 | 反查从宿主到节点的入口、工具、前端、脚本及发行内容。按下方删除条件清理最后的旧消费者与旧实现 | 新声明直达 V3 与 Backend，预览统一走 Core。适配测试文件和夹具的变更单独记入 Closure |
 | 4.9 交付全量对照 | 按新业务路径从注册表反向匹配原能力，核对未映射项、派生类型、新增项和差异原因 | Closure 取得冻结的迁移表、测试影响表、失败线索、CLI 样本要求及实际目标清单 |
+
+## 九项代表能力的接入顺序
+
+原 Phase 2 的九项软件试点并入本阶段各自批次，各迁移一次。4.2 处理 stacking，4.3 处理 split_cfa 与 rgb_composition，4.4 处理 background 与 spcc，4.5 处理 autostretch、asinh、denoise 与 cropping。先用每批代表节点核查公共接口，再推广到同类节点。AutoStretch 正式执行脱离 `previews.execute_current()`，核对 I-020、输出路径与实际消费者。
+
+以下路径相对 `src/astrophoto_software/siril/nodes/`。名称为当前定位线索，避免照抄示例创建同义节点。
+
+| 文件 | 要保留或核查的特性 |
+| --- | --- |
+| `autostretch.py`、`asinh.py`、`denoise.py` | 区分算法拉伸与显示拉伸。现有 Asinh 的 strength 下限为 1，降噪使用 modulation。0.45 等示例不能套到 Asinh |
+| `cropping.py`、`background.py`、`spcc.py` | 核对坐标与软件调用。每行样本数不能代替手动点集，背景容差不能代替矩形。保留白参考、星表等实际依赖 |
+| `split_cfa.py`、`rgb_composition.py` | 区分四路同源输出与三路不同输入，保留已有可选组合 |
+| `stacking.py` | 实际参与集合、剔除模式及可选剔除图。选择条件由上游负责 |
+
+## 单图与软件接入的模板
+
+先选取一条真实软件链。节点之间用文件路径交付，资源由 Software 持有。软件不可用时独立的 Core 源图继续工作。
+
+```mermaid
+flowchart LR
+    A[Core 提供输入和参数] --> B[Python 降噪函数]
+    B --> K[节点侧构建降噪操作]
+    K --> C[调用所属软件接口]
+    C -->|示例一| D[软件甲的能力实现]
+    C -->|示例二| E[软件乙的能力实现]
+    D --> F[Core 汇集产物与返回值]
+    E --> F
+    F --> G[Core 按端口交付]
+```
+
+```python
+"""Single-frame image denoising."""
+
+from astrophoto.workflow import Input, NodeDefinition, Output, Parameter, Preview, Slider
+
+translations = {
+    "zh-CN": {
+        "title": "降噪", "description": "降低图像中的噪声。",
+        "strength": "降噪强度", "strength.description": "控制背景噪声平滑强度。",
+        "strength.tuning": ("增大时背景颗粒通常减弱，过强可能抹掉暗弱星云和小星点。", "减小时可保留更多细节，也可能留下更多颗粒。", "比较同一帧的空背景、星云边缘和小星点。"),
+    },
+}
+
+def denoise(env, image: str, strength: float, destination: str) -> None:
+    env.execute(build_denoise(image, strength, destination))
+
+image = Input("image", "IMAGE_PATH", preview=True)
+result = Output("result", "IMAGE_PATH", preview=True)
+strength = Parameter(
+    "strength", "Float", default=0.35, min=0.0, max=1.0, step=0.01,
+    display_name="Strength",
+    description="Control background noise smoothing.",
+    tuning=(
+        "Higher values reduce grain but may erase faint nebulosity and small stars.",
+        "Lower values preserve more detail but may leave more grain.",
+        "Compare empty sky, nebula edges and small stars in the same frame.",
+    ),
+)
+viewer = Preview(image, result, default=result)
+NODE = NodeDefinition(
+    node_id="AstroPhotoSirilDenoise", display_name="Denoise", description="Reduce image noise.",
+    translations=translations,
+    inputs=(image,), outputs=(result,), parameters=(strength,),
+    components=(Slider(bind=strength), viewer),
+    backend=lambda ctx: denoise(
+        ctx.env, ctx[image], ctx[strength], ctx.output_path(result),
+    ),
+)
+```
+
+以上是降噪接口草案，迁移时按实际算法取参数名和范围。用户改值后先更新草稿，旧图立即失效。
+
+## 手动参数的实际消费
+
+### 背景提取选点与 SPCC 背景参考
+
+**Q15 设计建议。** 将原草案的 `CropSelector` 泛化为 `RectSelector`。组件只编辑几何数据，参数名和节点函数决定这些数据的业务用途。选点与矩形使用Phase 2 的组件绑定，下面核对软件实际收到的参数。
+
+| 节点 | 编辑器 | 参数示例（全分辨率输入像素） | 实际用途 |
+| --- | --- | --- | --- |
+| Crop | RectSelector | `area = (600, 400, 2400, 1600)` | 输出矩形内部的图像 |
+| 背景提取 | PointsSelector | `sample_points = ((400, 300), (5200, 320), (840, 3500))` | 以采样位置拟合背景，对整幅图做校正 |
+| SPCC | RectSelector | `background_reference = (600, 400, 320, 240)` | 仅限定背景取样区，校色仍作用于整幅图 |
+
+**背景提取。** Phase 2的点集绑定也适用于批量节点。Q16.2 确认 `sample_points` 只保存一份坐标列表，不按帧编号存储。每帧在相同位置读取自身像素，单独拟合背景。点集保存采样中心，点数由列表得到，不能用自动网格的每行采样数代替。示例点数不代表任意拟合模型的最低要求。
+
+建议 `None` 代表自动采样。手动模式可添加、移动、删除点，保存的是具体坐标。手动清空点集时提示继续添加或明确切回自动。若软件能返回自动点位，可将它们复制为可编辑点集。无法读取实际点位时，界面不绘制推测的点。采样窗口大小与最低点数由具体节点和拟合方式决定。
+
+**SPCC（Q16.1 已选 A）。** 在当前输入图上复用裁剪节点的 `RectSelector`，将选区写入 `background_reference`，不增加独立参考图输入端口。矩形仅限定背景取样区域，校色仍作用于整幅图。白参考光谱和背景异常值剔除容差各自独立。
+
+建议 `None` 代表软件自动估计背景。空值的含义由各节点约定，通用矩形编辑器不能把 SPCC 的自动模式直接改成整图矩形。切换或清除参考区域不会裁切输入，也不会改变白参考。
+
+**坐标和结果。** 节点内、详情窗口、Agent 和保存的草稿共用一份全分辨率坐标。1/2 预览时，点 (400, 300) 传为 (200, 150)，参考框 (600, 400, 320, 240) 传为 (300, 200, 160, 120)。修改选区或点集后仅使受影响的结果失效。改变显示拉伸不移动采样位置。若更换输入导致原坐标失效，须指出原因。手工输入的点位和区域属于算法参数，本期不引入 `analysis` 或拟合模型输出。
+
+**软件接入边界，未实机验证。** Siril 背景提取文档说明单图可通过 Python 接口设定样本并让 `subsky` 使用已有样本，序列 `seqsubsky` 不支持同一选项。接入时需验证软件能否逐帧应用共享点集。原生批处理不能使用指定点集时，仅可选用已声明且支持手动点位的逐帧路径。Siril SPCC 文档列出白参考和背景容差，未从所列命令参数确认矩形传入方式。接入时需验证软件实际采用了所选区域或点位。无此能力时标明不可用，已指定手动参数的请求不得静默改为自动。
+
+## 多输入、多输出与整组
+
+```python
+red = Input("red", "IMAGE_PATH")
+green = Input("green", "IMAGE_PATH")
+blue = Input("blue", "IMAGE_PATH")
+result = Output("result", "IMAGE_PATH", preview=True)
+NODE = NodeDefinition(
+    node_id="AstroPhotoRGB",
+    inputs=(red, green, blue), outputs=(result,),
+    backend=lambda ctx: merge_rgb(ctx[red], ctx[green], ctx[blue], ctx.output_path(result)),
+)
+```
+
+```python
+# split_cfa.py
+image = Input("image", "IMAGE_PATH", preview=True)
+red, green_1, green_2, blue = (
+    Output(name, "IMAGE_PATH", preview=True)
+    for name in ("red", "green_1", "green_2", "blue")
+)
+
+NODE = NodeDefinition(
+    node_id="AstroPhotoCFASplit",
+    inputs=(image,),
+    outputs=(red, green_1, green_2, blue),
+    components=(Preview(red, green_1, green_2, blue),),
+    execution=Batch(source=image),
+    backend=lambda ctx: split_cfa(ctx.env, ctx[image], *(ctx.output_path(p) for p in (red, green_1, green_2, blue))),
+)
+```
+
+```python
+# stack.py
+frames = Input("frames", "FOLDER_PATH", preview=True)
+result = Output("result", "IMAGE_PATH", preview=True)
+NODE = NodeDefinition(
+    node_id="AstroPhotoStack",
+    inputs=(frames,), outputs=(result,),
+    backend=lambda ctx: stack(ctx.env, ctx[frames], ctx.output_path(result)),
+)
+```
+
+```mermaid
+flowchart TD
+    A[收到已筛选的目录] --> B{当前软件能按所选参数原生批处理吗}
+    B -->|支持| C[节点组织一次原生序列操作]
+    B -->|缺少此能力| D{节点声明允许独立逐帧处理吗}
+    D -->|允许| E[Core 为每帧准备输入与输出路径]
+    E --> F[逐帧调用同一单图 Backend]
+    D -->|未声明| G[说明当前模式不可用]
+    C --> S{检查本轮执行结果}
+    F --> S
+    S -->|全部成功| H[按端口发布完整目录]
+    S -->|部分失败且允许 skip| I[仅发布成功帧并单独报告失败清单]
+    S -->|默认 stop 遇错、全部失败、取消或结果不明| J[停止下游并报告状态]
+```
+
+示例的 red 等端口名用于解释绑定。批处理声明只展开图像来源。显示第 32 帧既不减少正式处理集合，也不替换固定参考。整组算法以独立目录为输入，失败清单不得混入目录。
+
+
+### 代表能力的验收条件
+
+| 场景 | 操作 | 验收预期 |
+| --- | --- | --- |
+| S1–S4 Core 与单图 | 禁用 Siril，取源文件和目录预览。启用后接 AutoStretch，再运行 Asinh | Core 不依赖 Siril，新声明不走旧包装。两算法参数、命令、调用次数、正式文件均能独立核对 |
+| S5、S13 共享环境 | 三个同软件节点连续运行，只改中间节点并取其预览，再使中间失败 | 上游可复用，下游不抢跑。三份独立结果，失败能定位，已完成上游仍可读 |
+| S6 空间参数 | 两帧背景不同，在第二帧移动点位，分别运行预览与正式处理，另测不支持的手动模式 | 两帧共享新坐标、各自拟合。记录软件实际采样证据。无支持时明确拒绝，不能将控件回写记为算法通过 |
+| S6、S11 通道与身份 | CFA 第 32 帧切换到缺少该帧的输出，另重排 RGB 输入 | 缺帧明确提示。合成按角色读取，通道变化使比较基准失效 |
+| S7 目录与分支 | 100 → 17 → 12，另测筛选失败和同一目录按需预览 | 分别核对新目录成员及 Stack 实读集合。旧图不混入，未完成筛选不发布，翻页不改变参与帧 |
 
 ## 登记入口与消费者
 
