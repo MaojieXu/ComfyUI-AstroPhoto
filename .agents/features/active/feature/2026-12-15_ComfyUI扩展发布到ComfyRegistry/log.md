@@ -4,9 +4,8 @@
 
 - 2026-12-15，活动中，发布分支已完成源码和发行物清理。用户首次要求「先创建 Feature，记录阻塞项和完整验收方案」。
 - 目标是把 AstroPhoto 作为一个 ComfyUI 扩展提交到 Comfy Registry，并验证用户能在 ComfyUI-Manager 找到、安装和加载同一版本。
-- 已核对本地 `main` 的 [5fb63867](https://github.com/MaojieXu/ComfyUI-AstroPhoto/commit/5fb638673d9fb557ae3b83c215590820d5d2b0ab)、对应 GitHub Actions 日志、发布脚本、锁定的 comfy-cli 1.26.0 和 Registry 公开查询结果。该提交仅为调查基线。工作树有并行修改，待发布提交未定。
-- Windows 全量 Python 和 WSL Ubuntu 本地 CI 已通过。验证对象是含未提交文件的工作树，远程 CI 未触发。发布者 ID、凭据、节点 ID 和版本仍待核实。
-- 在 `codex/comfy-registry-release` 独立工作树中实施，未提交、推送、发布或使用真实宿主验收。
+- 已核对本地 `main` 的 [5fb63867](https://github.com/MaojieXu/ComfyUI-AstroPhoto/commit/5fb638673d9fb557ae3b83c215590820d5d2b0ab)、对应 GitHub Actions 日志、发布脚本、锁定的 comfy-cli 1.26.0 和 Registry 公开查询结果。该提交仅为调查基线。发布分支基于该提交独立准备。
+- 发布分支 `codex/comfy-registry-release` 已推送 `320a2812`。用户确认通过 GitHub Actions 发布 `maojiexu` 的 `ComfyUI_AstroPhoto` 版本 `0.0.1`。本地验证详情见下文，正式版本状态以 Registry 回查为准。
 
 ## 需求背景
 
@@ -36,9 +35,9 @@
 
 | 核对项 | 2026-12-15 只读观察 | 发布前需要确认 |
 | --- | --- | --- |
-| 发布者 | [项目配置](../../../../../pyproject.toml)为 `MaojieXu`。[同名查询](https://api.comfy.org/publishers/MaojieXu)返回 HTTP 404，[小写查询](https://api.comfy.org/publishers/maojiexu)返回 `id=maojiexu`、`PublisherStatusActive`。本机 CLI 从配置原样读取发布者并拼入发布 URL | 对照发布者后台和凭据所属账号。公开 GET 结果不能证明账号归属或断定发布请求必然失败 |
+| 发布者 | [项目配置](../../../../../pyproject.toml)原为 `MaojieXu`，本次按用户确认改为 `maojiexu`。[同名查询](https://api.comfy.org/publishers/MaojieXu)返回 HTTP 404，[小写查询](https://api.comfy.org/publishers/maojiexu)返回 `id=maojiexu`、`PublisherStatusActive`。本机 CLI 从配置原样读取发布者并拼入发布 URL | 对照发布者后台和凭据所属账号。公开 GET 结果不能证明账号归属或断定发布请求必然失败 |
 | 节点包 | `project.name = "ComfyUI_AstroPhoto"`，显示名 `ComfyUI-AstroPhoto`。[原名](https://api.comfy.org/nodes/ComfyUI_AstroPhoto)、[小写下划线](https://api.comfy.org/nodes/comfyui_astrophoto)、[小写连字符](https://api.comfy.org/nodes/comfyui-astrophoto)均返回 HTTP 404 | 按[元数据规范](https://docs.comfy.org/registry/specifications)确认永久 ID 和仓库归属。查不到公开条目不保证可注册，也不排除待审核版本 |
-| 版本与提交 | 根配置与 `uv.lock` 当前为 `0.0.1`，按现有规则对应 `v0.0.1` | 核对目标 SHA、远端标签和 Registry 已有版本。示例版本尚未选定为发布版本 |
+| 版本与提交 | 根配置与 `uv.lock` 当前为 `0.0.1`，按现有规则对应 `v0.0.1` | 核对目标 SHA、远端标签和 Registry 已有版本。用户已选定 0.0.1，首次推送前未查到同名远端标签 |
 | 发布权限 | [发布工作流](../../../../../.github/workflows/release.yml)使用 `comfy-registry` 环境及 `COMFY_REGISTRY_TOKEN` | 核对环境保护规则、目标标签能否访问 Secret 及发布者授权。只记检查结果，日志不保存密钥或签名上传地址 |
 
 ### 现有流程与后续执行顺序
@@ -112,6 +111,8 @@ S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2
 
 ## 影响文件
 
+- 2026-12-15｜修改｜`pyproject.toml`｜核准小写发布者 ID，更新公开简介以反映实际交付范围。
+
 - 2026-12-15｜修改｜`tests/backend/test_storage.py`、`tests/backend/test_storage_reset.py`｜按用户要求删除跨卷导入、跨卷重置备份、跨卷备份失败保留原件三个测试。
 - 2026-12-15｜删除｜`tests/integration/test_host_runtime.py`｜删除唯一的真实宿主状态与节点注册用例。同步清理 `pyproject.toml`、`.github/workflows/ci.yml`、`docs/development.md` 和本日志中的旧入口。
 
@@ -134,3 +135,4 @@ S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2
 - 2026-12-15 用户要求全量 Python 测试及本地 CI 验证。发现通用用例漏迁后，用户同意补回并复测 Linux CI。HTTP 覆盖率从 70/71 恢复为 71/71。
 - 2026-12-15 用户指定删除上述四项测试。保留其他存储用例、独立宿主脚本和 Manager 实装验收。删除前的跳过与排除统计保留为历史结果。
 - 删除后 Windows pytest 收集数由 1874 降为 1870。对比收集清单，除设备测试运行时生成的 UUID 外，仅少指定四项。两份存储测试和文档导航共 71 项通过，Ruff 和 git diff --check 通过。删除后未重跑完整 CI。
+- 2026-12-15 用户确认发布者和正式首发版本。采用 `v0.0.1` 标签触发既有发布流程，保留包 ID 和显示名。

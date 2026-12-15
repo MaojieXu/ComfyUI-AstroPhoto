@@ -1,7 +1,7 @@
 [project]
 name = "ComfyUI_AstroPhoto"
 version = "0.0.1"
-description = "An astrophotography toolkit for ComfyUI featuring astronomical image asset management, established astronomy software exposed as workflow nodes, an image-processing knowledge base, and MCP interfaces for workflow creation and execution by external AI agents."
+description = "Organize astrophotography assets, equipment and projects in ComfyUI. Preview FITS images, select and collect files with workflow nodes, and use the built-in MCP server to manage workflows."
 authors = [
   {name = "MaojieXu", email = "maojiexu16@gmail.com"}
 ]
@@ -50,7 +50,7 @@ Documentation = "https://github.com/MaojieXu/ComfyUI-AstroPhoto/wiki"
 
 
 [tool.comfy]
-PublisherId = "MaojieXu"
+PublisherId = "maojiexu"
 DisplayName = "ComfyUI-AstroPhoto"
 Icon = ""
 Tags = []
