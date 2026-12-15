@@ -102,15 +102,15 @@ class Planner:
                 field = next((p for p in fields if p.id == port and p.preview), None)
                 if not field:
                     raise StorageError("PREVIEW_UNAVAILABLE", f"No preview input {node_id}/{port}")
-                result = self._input(scope, field, entry, node.inputs.get(port))
+                result = self._input(node_id, field, entry, node.inputs.get(port))
             else:
                 output = next((p for p in entry.node.outputs if p.id == port), None)
                 if output and output.members:
-                    result = self._members(scope, node, entry, output)
+                    result = self._members(node_id, scope, node, entry, output)
                 elif not output or entry.node.not_idempotent or entry.node.is_output_node:
                     raise StorageError("PREVIEW_UNAVAILABLE", f"No read-only output {node_id}/{port}")
                 elif output.generated and output.type == "IMAGE_PATH":
-                    result = self._calls(scope, node, entry, fields, port)
+                    result = self._calls(node_id, scope, node, entry, fields, port)
                 else:
                     raise StorageError("PREVIEW_UNAVAILABLE", f"Unsupported preview output {node_id}/{port}")
             self.memo[key] = result
@@ -118,7 +118,7 @@ class Planner:
         finally:
             self.visiting.remove(node_id)
 
-    def _members(self, scope, node, entry, output):
+    def _members(self, node_id, scope, node, entry, output):
         fields = entry.node.inputs
         if output.members == "source":
             field = fields[0]
@@ -157,7 +157,7 @@ class Planner:
                 items.append((replace(call, name=name, frame=frame, delivery=(scope, output.id, name)), port))
             return items
         field = fields[0]
-        items = self._input(scope, field, entry, node.inputs.get(field.id))
+        items = self._input(node_id, field, entry, node.inputs.get(field.id))
         param = entry.node.parameters[0]
         names = selection_names(node.inputs.get(param.id), param.type)
         available = {call.name: (call, port) for call, port in items}
@@ -186,22 +186,25 @@ class Planner:
             items.append((Call(scope, frame, path.name, None, {}, {}, sources, key, key, path), port))
         return items
 
-    def _input(self, scope, field, entry, value):
+    def _input(self, node_id, field, entry, value):
         if isinstance(value, Link):
             items = self.frames(value.node, value.port)
-            if any(p.members in ("single", "selection") for p in entry.node.outputs):
+            if any(p.members == "selection" for p in entry.node.outputs):
                 return items
             return image_members(items)
         if not isinstance(value, str) or not value:
-            raise StorageError("SOURCE_NOT_FOUND", f"{scope}/{field.id}: connect an image or folder input")
+            raise StorageError("SOURCE_NOT_FOUND", f"{node_id}/{field.id}: connect an image or folder input",
+                               details={"missing_node": node_id, "missing_port": field.id})
         if entry.port_type(field) == "FOLDER_PATH":
             folder = resolve_folder(self.storage, value)
-            files = sorted(checked_path(p) for p in folder.iterdir() if p.suffix.lower() in SUFFIXES and p.is_file())
+            files = self._directory(folder)
+            if not any(p.members == "selection" for p in entry.node.outputs):
+                files = [p for p in files if p.suffix.lower() in SUFFIXES]
         else:
             files = [resolve_file(self.storage, value)]
-        return self._files(scope, field.id, files)
+        return self._files(tab_node_scope(self.tab, node_id), field.id, files)
 
-    def _calls(self, scope, node, entry, fields, port):
+    def _calls(self, node_id, scope, node, entry, fields, port):
         params = {p.id: _immutable(node.inputs.get(p.id, p.default)) for p in entry.node.parameters}
         for param in entry.node.parameters:
             try:
@@ -223,7 +226,7 @@ class Planner:
             if field.type not in ("IMAGE_PATH", "FOLDER_PATH"):
                 params[field.id] = _immutable(value)
                 continue
-            items = self._input(scope, field, entry, value)
+            items = self._input(node_id, field, entry, value)
             if field.type == "IMAGE_PATH" and field.id != batch and len(items) != 1:
                 raise StorageError("INVALID_REQUEST", f"Expected one frame for {field.id}, received {len(items)}")
             edges[field.id] = items

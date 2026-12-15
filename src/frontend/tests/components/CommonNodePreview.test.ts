@@ -234,7 +234,7 @@ test('the viewer compares the stretched result with the unstretched frame', asyn
   container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click();
   await vi.advanceTimersByTimeAsync(500);
   const dialog = document.querySelector('.ap-inspector')!;
-  expect(dialog.querySelectorAll('.ap-inspector-pane')).toHaveLength(2);
+  await vi.waitFor(()=>expect(dialog.querySelectorAll('.ap-inspector-pane')).toHaveLength(2));
   expect(dialog.querySelectorAll('.ap-inspector-pane img')).toHaveLength(2);
   expect(requests).toBe(2);
   dialog.querySelector<HTMLButtonElement>('header button')!.click();

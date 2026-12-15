@@ -44,7 +44,15 @@ function serve(capabilities: { available: boolean; reason: string | null }) {
     if (path === `${api}/status`) return Response.json(snapshot);
     if (path === `${api}/storage`) return Response.json(storage);
     if (path === `${api}/storage/lifecycle`) return Response.json(lifecycle);
-    return Response.json({ error: { code: 'UNEXPECTED_PATH' } }, 404);
+    if (path === `${api}/previews/settings`) return Response.json({
+      revision:1,canvas:{width:480,max_height:320},canvas_min:64,canvas_max:4096,default_factor:2,
+    });
+    if (path === `${api}/storage/operations`) return Response.json({operations:[]});
+    if (path === `${api}/mcp`) return Response.json({
+      status:'stopped',url:'',error:null,connections:[],registrations:[],unassociated_registration:false,canvas_changes:[],
+    });
+    if (path.startsWith(`${api}/catalog/`) || path.startsWith(`${api}/library/`)) return Response.json({items:[],next:null});
+    throw new Error('Unexpected bundle request '+path);
   });
 }
 function mountSidebar(bundles: readonly FrontendBundle[] = []) {
@@ -95,7 +103,7 @@ test('08-A: the public entry registers the shared extensions once and delegates 
 
   const sidebar = app.registerExtension.mock.calls.map(([entry]) => entry).find(entry => entry.name === 'AstroPhoto.Sidebar')!;
   sidebar.setup();
-  expect(requested()).toEqual([`${api}/diagnostics/frontend-started`]);
+  expect(requested()).toEqual([`${api}/storage/lifecycle`,`${api}/diagnostics/frontend-started`]);
   expect(tabs).toHaveLength(1);
   expect(tabs[0].id).toBe('astrophoto.sidebar');
   const container = document.createElement('div');

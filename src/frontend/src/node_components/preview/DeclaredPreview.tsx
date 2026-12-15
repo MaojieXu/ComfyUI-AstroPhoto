@@ -17,7 +17,7 @@ import './declared.css';
 
 type Props = { host: ComfyApp; node: LGraphNode; bindings: Map<string,NodeBinding>; viewer: Viewer;
   def: Definition; model: Parameters; controls: ()=>VNodeChild };
-type Result = { independent_stretch?: boolean; frames: {id:string;name:string}[]; image?: string; before?: string; aligned: boolean;
+type Result = { file_count?:number; independent_stretch?: boolean; frames: {id:string;name:string}[]; image?: string; before?: string; aligned: boolean;
   frame?: string; version:string; original:number[]; dimensions:number[]; total:number; failures:{filename:string;reason:string}[] };
 type Selection = { expanded:boolean; source:number; frame?:string; sequenceFrame?:string; mode:string; linked:boolean;
   members?: unknown[] };
@@ -49,6 +49,10 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const inspector = ref(false);
   const editing = ref(true);
   const compare = ref(false);
+  const inputs = viewer.sources.filter(s=>s.direction==='input').map(s=>({
+    value:s.port,label:[...props.def.inputs,...props.def.extra_inputs].find(f=>f.id===s.port)?.display_name ?? s.port,
+  }));
+  const comparisonPort = ref(inputs[0]?.value);
   const comparing = ()=>compare.value && inspector.value && source.value.direction==='output';
   const selected = reactive({index:0});
   const visible = ()=>view.expanded || inspector.value;
@@ -102,7 +106,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   function observed() {
     const local: unknown[] = [defaultPreviewFactor.value, cache?.generation.value, cache?.storageReady.value];
     const members = memberFields.map(field => node.widgets?.find(widget => widget.name === field.id)?.value);
-    const upstream = dependencies(node, source.value.direction === 'input' ? source.value.port : undefined, local, members);
+    const upstream = dependencies(node, source.value.direction === 'input' ? source.value.port : undefined, local, members, props.bindings);
     return { local, upstream, members };
   }
   function syncMembers(members: unknown[]) {
@@ -147,7 +151,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       if (!location) {awaitingTab = true; data.value = undefined; status.value = t('declaredPreview.notReady'); return;}
       const target = { node:location.node_id,...current, frame:sequenceSource.value ? view.frame : undefined, mode:view.mode, linked:view.linked,
         compare_input: comparing()
-          ? viewer.sources.find(s=>s.direction==='input')?.port : undefined };
+          ? comparisonPort.value : undefined };
       const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
         sequence:++nextSnapshot,tab:location.tab_id,graph:graphInputs(host,props.bindings),binning:defaultPreviewFactor.value,target,
       },signal,null);
@@ -169,7 +173,9 @@ export const DeclaredPreview = defineComponent((props:Props) => {
           candidates.value = details.frames;
           if (typeof details.frame==='string') view.frame = details.frame;
         }
-        status.value = [t('nodePreview.failed'),node.id,current.port,failureText(error)].join(' · ');
+        const gap = details?.missing_node && details?.missing_port
+          ? t('declaredPreview.disconnected',{port:String(details.missing_node)+' / '+String(details.missing_port)}) : '';
+        status.value = [t('nodePreview.failed'),node.id,current.port,gap,failureText(error)].filter(Boolean).join(' · ');
       }
     } finally {
       if (!signal.aborted && active()) loading.value = false;
@@ -229,6 +235,8 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       candidates.value = [];
     }
     if (!localChange) {
+      candidates.value=[];
+      view.frame=view.sequenceFrame=undefined;
       status.value = t('declaredPreview.stale');
       return;
     }
@@ -291,6 +299,13 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       </div> : sources.length>2 && <div class="ap-declared-field"><label for={uid}>{t('declaredPreview.source')}</label>
         <ComfySingleSelect compact id={uid} label={t('declaredPreview.source')} value={String(view.source)}
           options={sources} onChange={chooseSource}/></div>}
+      {suffix==='i' && comparing() && inputs.length>1 && <div class="ap-declared-field">
+        <label for={uid+'c'}>{t('declaredPreview.comparison')}</label>
+        <ComfySingleSelect compact id={uid+'c'} label={t('declaredPreview.comparison')} value={comparisonPort.value}
+          options={inputs} onChange={value=>{comparisonPort.value=value;refresh();}}/>
+      </div>}
+      {sequenceSource.value && data.value?.file_count!=null && <small role="status">
+        {t('declaredPreview.counts',{files:data.value.file_count,images:frames.length})}</small>}
       {sequenceSource.value && (frames.length>1 || (frames.length && index<0)) ? <div class="ap-declared-field">
         <label for={uid+'f'}>{t('nodeComponents.previewFile')}</label>
         <ComfySingleSelect compact id={uid+'f'} label={t('nodeComponents.previewFile')} value={view.frame??''}
@@ -313,7 +328,10 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const src = response?.image ? 'data:image/png;base64,'+response.image : '';
     const comparison = comparing() ? response?.before : reference.value?.image;
     const before = comparison ? 'data:image/png;base64,'+comparison : undefined;
-    const labels = comparing() ? undefined : {
+    const labels = comparing() ? {
+      before:inputs.find(input=>input.value===comparisonPort.value)?.label ?? comparisonPort.value,
+      after:props.def.outputs.find(f=>f.id===source.value.port)?.display_name ?? source.value.port,
+    } : {
       before:t(view.mode==='none'?'nodePreview.stretchModes.normal':'nodePreview.stretchModes.none'),
       after:t('nodePreview.stretchModes.'+view.mode),
     };
@@ -321,7 +339,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const overlay = (fields=false)=>field && response?.image && <GeometryEditor key={field.id} field={field} src={src}
       model={model} selected={selected} size={response.original} fields={fields}/>;
     const comparisonStatus = response?.independent_stretch ? t('declaredPreview.independent')
-      : comparing() && src && !before ? t('nodePreview.unaligned') : '';
+      : comparing() && src && !before ? t('declaredPreview.pair',{port:comparisonPort.value}) : '';
     const issue = waiting() || (loading.value ? (src ? '' : status.value || t('nodePreview.loading')) : status.value || referenceError.value || comparisonStatus);
     const progress = () => loading.value && src
       ? <div class="ap-preview-progress" role="status">{t('nodePreview.loading')}</div> : null;

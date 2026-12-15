@@ -14,7 +14,11 @@ beforeEach(() => {
   } })
   app.api.fetchApi.mockImplementation(async () => new Response(JSON.stringify({ name: 'drawing.png', subfolder: 'threed', type: 'temp' })))
 })
-afterEach(() => {
+afterEach(async () => {
+  const { storageSession } = await import('../src/features/storage/storageSession')
+  storageSession(app)?.dispose()
+  const { endImportSession } = await import('../src/features/assets/importSession')
+  endImportSession()
   stopTaskTracking()
   for (const tab of tabs.splice(0)) tab.destroy?.()
   vi.useRealTimers()

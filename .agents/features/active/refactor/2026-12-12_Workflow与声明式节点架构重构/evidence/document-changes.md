@@ -618,3 +618,11 @@
 - 修改 `src/astrophoto_software/test/bundle.py`、`nodes/split_planes.py`，同一测试扩展新增 `nodes/spatial.py` 和 `nodes/threshold.py`。生产不登记这些类型。
 - 在 `src/frontend/src/node_components/` 修改 `bindings.ts`、`index.ts`、`fileWidgets.tsx`，新增 `renderer.tsx`、`controls.tsx`、`selectors.tsx`、`preview/DeclaredPreview.tsx`、`preview/graph.ts` 和 `preview/declared.css`。修改 `src/frontend/src/i18n/locales/{en,zh}/sidebar.json`，重建 `js/main.js` 与 `js/assets/main.css`。
 - 更新 `docs/modules/workflow.md`、`docs/api/http/contracts.md`、`docs/api/inventory.json`，本 Feature 下 `log.md`、`phase2/plan.md`、`phase2/step-2.2.md` 和本记录。临时新增并移除 `.artifact/{demo22.py,native22.py,demo22.json,demo22.png}` 与 `src/frontend/{demo22-entry.ts,demo22.mjs}`。
+
+## 2026-12-14 · Step 2.5 与第二次测试闭环
+
+- 修改 src/astrophoto/nodes/extract_file.py、src/astrophoto/workflow/execution/inputs.py 和 src/astrophoto/workflow/preview/{compute,routes,service}.py。单图格式、候选计数与比较。更新 docs/api/inventory.json、docs/modules/workflow.md。
+- src/frontend/src 下新增 host/importPreflight.ts，修改 host/{importReceipts,canvasRun}.ts、main.ts、features/assets/{ImportForm.vue,importForm.ts}、features/storage/storageSession.ts。节点层修改 node_components/{importSettings,selectionWidget}.tsx、node_components/preview/{graph.ts,DeclaredPreview.tsx,Inspector.tsx}，更新 i18n/locales/{en,zh}/sidebar.json 与 js/main.js。
+- tests 下新增 host/storage_autostart.py，修改 host/declarative_execution.py、nodes/test_sources.py、backend/test_declarative_preview.py、integration/{test_status_api,test_storage_api,test_node_components}.py、mcp/runtime/host_binding/test_library_unavailable.py。
+- src/frontend/tests 下新增 host/{EffectiveGraph,ImportPreflight,ImportReceipts,StorageSession}.test.ts、host/effective-graph.mjs、components/{FileSelection,NodeComponentRecovery}.test.ts。修改 setup.ts 和 components/{AssetsLibrary,BundleBoundary,CommonNodePreview,DeclaredPreview,ImportSettings,InspectorLayout,NodeComponents,SidebarNavigation,SourceSync,StorageLifecycle,TaskPanel}.test.ts。100 帧和 Inspector 比较直接复用已有装配。
+- 本 Feature 修改 log.md、phase2/{plan,step-2.5}.md 和本记录，新增 phase2-test/{plan,migration,test-matrix,acceptance,report,review}.md。

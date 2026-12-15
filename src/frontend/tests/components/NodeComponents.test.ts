@@ -11,6 +11,7 @@ import { app } from '../host';
 import { registerNodeComponents } from '../../src/node_components';
 import { pngResponse } from '../preview';
 
+vi.mock('../../src/host/extensionIdentity',()=>({extensionModuleName:()=> 'custom_nodes.AstroPhoto'}));
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: {
   nodePreview: { preview: 'Preview' },
   nodeComponents: { rectangle: 'Select region', point: 'Select point' },
@@ -31,11 +32,13 @@ function bindingFixture() {
     id: 1, comfyClass: 'AstroPhotoFileSource', graph: null as object | null,
     size: [300, 120], computeSize: () => [300, 120], setSize: vi.fn(), setDirtyCanvas: vi.fn(),
     onRemoved: vi.fn(),
+    removeWidget: vi.fn(widget=>widget.onRemove()),
     addDOMWidget: vi.fn((name: string, _type: string, element: HTMLElement) => ({ ...widget, name, element, node })),
   };
   registerNodeComponents(host);
   const extension = registerExtension.mock.calls.map(([value]) => value)
     .find(value => value.name === 'AstroPhoto.NodeComponents')!;
+  extension.beforeRegisterNodeDef?.({}, {name:node.comfyClass,python_module:"custom_nodes.AstroPhoto"});
   return { connection, node, create: () => extension.nodeCreated!(node as unknown as Node) };
 }
 
@@ -58,15 +61,15 @@ describe('shared node components', () => {
     try {
       await create();
       node.graph = {};
-      expect(node.addDOMWidget).not.toHaveBeenCalled();
+      expect(node.addDOMWidget.mock.calls[0][0]).toBe('astrophoto_retry');
       connection.dispatchEvent(new Event('reconnected'));
       connection.dispatchEvent(new Event('reconnected'));
-      await vi.waitFor(() => expect(node.addDOMWidget).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(node.addDOMWidget).toHaveBeenCalledTimes(2));
       await create();
       expect(attempts).toBe(2);
-      expect(node.addDOMWidget).toHaveBeenCalledTimes(1);
+      expect(node.addDOMWidget).toHaveBeenCalledTimes(2);
     } finally {
-      node.addDOMWidget.mock.results[0]?.value.onRemove();
+      node.addDOMWidget.mock.results.at(-1)?.value.onRemove();
       fetchApi.mockReset();
     }
   });

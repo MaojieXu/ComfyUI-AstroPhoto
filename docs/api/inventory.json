@@ -17545,6 +17545,18 @@
             "title": "Failures",
             "type": "array"
           },
+          "file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "File Count"
+          },
           "frame": {
             "anyOf": [
               {

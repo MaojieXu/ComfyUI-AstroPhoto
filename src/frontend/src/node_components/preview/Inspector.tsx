@@ -448,14 +448,14 @@ export const Inspector = defineComponent(
                                 aria-label={t('nodePreview.adjustWidth')} />
                             <SplitterPanel defaultSize={narrow.value ? 42 : 27} minSize={20} maxSize={60}>
                             <SplitterGroup class="ap-inspector-info" direction="vertical" keyboardResizeBy={3}>
-                                <SplitterPanel defaultSize={50} minSize={15} maxSize={75}>
+                                {analysis && <><SplitterPanel defaultSize={50} minSize={15} maxSize={75}>
                                 <section id={panelId + '-analysis'}>
                                     <h3>{t('nodePreview.analysis')}</h3>
-                                    {analysis ?? <p>{t('nodePreview.analysisEmpty')}</p>}
+                                    {analysis}
                                 </section>
                                 </SplitterPanel>
-                                <SplitterResizeHandle class="ap-inspector-splitter ap-inspector-splitter-y" aria-label={t('nodePreview.adjustHeight')} />
-                                <SplitterPanel defaultSize={50} minSize={25} maxSize={85}>
+                                <SplitterResizeHandle class="ap-inspector-splitter ap-inspector-splitter-y" aria-label={t('nodePreview.adjustHeight')} /></>}
+                                <SplitterPanel defaultSize={analysis ? 50 : 100} minSize={25} maxSize={analysis ? 85 : 100}>
                                 <section>
                                     <div class="ap-inspector-parameters-header">
                                         <h3>

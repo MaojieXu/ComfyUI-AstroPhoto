@@ -1,3 +1,4 @@
+import { bindImportReceipts } from '../../src/host/importReceipts';
 import { describe, expect, it, vi } from 'vitest';
 import { registerFileWidgets } from '../../src/node_components/fileWidgets';
 import type { ComfyApp } from '../../src/host/comfy';
@@ -9,7 +10,7 @@ type Node = Parameters<NonNullable<Extension['nodeCreated']>>[0];
 function settingsWidget() {
   const registerExtension = vi.fn<(extension: Extension) => void>();
   const graph = {};
-  const host = { ...app, registerExtension, rootGraphOrUndefined: graph } as unknown as ComfyApp;
+  const host = { ...app, extensionManager:{...app.extensionManager,workflow:{activeWorkflow:{}}}, registerExtension, rootGraphOrUndefined: graph } as unknown as ComfyApp;
   registerFileWidgets(host);
   const widgets = registerExtension.mock.calls.map(([value]) => value)
     .find(value => value.name === 'AstroPhoto.ScientificNodes')!.getCustomWidgets!() as Record<
@@ -30,7 +31,7 @@ function settingsWidget() {
       return widget;
     }),
   };
-  return { node, create: () => widgets.ASTRO_IMPORT_CATALOG(node as unknown as Node, 'catalog') };
+  return { host,node, create: () => widgets.ASTRO_IMPORT_CATALOG(node as unknown as Node, 'catalog') };
 }
 
 describe('collect node import settings', () => {
@@ -65,17 +66,30 @@ describe('collect node import settings', () => {
 });
 
 it.each(['missing', 'invalid', 'multiple'])('a %s receipt clears the previous task and never triggers resubmission', async kind => {
-  const { widget } = settingsWidget().create();
+  const {host,create}=settingsWidget();
+  const {widget}=create();
+  const events=new EventTarget();
+  const queuePrompt=vi.fn();
+  host.api=Object.assign(events,{queuePrompt});
+  host.graphToPrompt=async()=>({output:{'1':{class_type:'AstroPhotoCollectResult',inputs:{catalog:JSON.stringify({catalog:{name:'image',kind:'image_result'}})}}}});
+  bindImportReceipts(host);
+  const submit=async(prompt_id:string)=>{
+    queuePrompt.mockResolvedValueOnce({prompt_id});
+    await host.api.queuePrompt(0,await host.graphToPrompt());
+  };
   const operation = 'abcdef12-3456-4789-abcd-123456789abc';
   const send = (event: string, prompt: string, ids?: string[]) =>
-    app.api.dispatchEvent(new CustomEvent(event, { detail: { node: '1', prompt_id: prompt,
+    events.dispatchEvent(new CustomEvent(event, { detail: event==='executing'?'1':{ node: '1', prompt_id: prompt,
       output: { astrophoto_import_task: ids } } }));
   try {
     app.api.fetchApi.mockClear();
+    await submit('first');
     send('execution_start', 'first');
     send('executing', 'first');
     send('executed', 'first', [operation]);
     await vi.waitFor(() => expect(widget.element.textContent).toContain('IMP-ABCDEF12'));
+    send('execution_success','first');
+    await submit('next');
     send('execution_start', 'next');
     send('executing', 'next');
     send('executed', 'first', [operation]);

@@ -663,12 +663,6 @@ def test_unexpected_data_root_content_preserves_status_route(extension):
         app = web.Application()
         app.add_routes(extension.routes)
         async with TestClient(TestServer(app)) as client:
-            before = await (await client.get(BASE + "/status")).json()
-            assert before["status"] == "ok" and before["storage"]["status"] == "not_open"
-            failed = await client.post(BASE + "/storage/open", json={}, headers={
-                **LOCAL, "Sec-Fetch-Site": "same-origin",
-            })
-            assert failed.status == 202
             await asyncio.to_thread(plugin.runtime.lifecycle.wait)
             lifecycle = await (await client.get(BASE + "/storage", headers=LOCAL)).json()
             assert lifecycle["status"] == "waiting_user"

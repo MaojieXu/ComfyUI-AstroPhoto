@@ -176,8 +176,9 @@ class PreviewService:
         """Select a stable frame and optional input using one dependency snapshot."""
         planner, items = await _plan_in_thread(self._plan, tab, node, port, direction, snapshot)
         frames = [{"id": item.frame, "name": item.name} for item, _ in items]
+        file_count = len(planner.frames(node, port, direction))
         if not items or (frame is not None and not any(item.frame == frame for item, _ in items)):
-            return frames, None, None
+            return frames, None, None, file_count
         frame = frame or items[0][0].frame
         try:
             image, before = await self._render_pair(planner, items, tab, node, port, direction, frame, mode, linked, compare_input)
@@ -189,12 +190,12 @@ class PreviewService:
             if exc.code == "INVALID_REQUEST" and str(exc) != exc.code:
                 details["preview_reason"] = str(exc)
             raise StorageError(exc.code, str(exc), details=details, diagnostic=exc.diagnostic) from exc
-        return frames, image, before
+        return frames, image, before, file_count
 
     async def _render_pair(self, planner, items, tab, node, port, direction, frame, mode, linked, compare_input):
         before = None
         if compare_input and direction == "output":
-            inputs = await _plan_in_thread(planner.frames, node, compare_input, "input")
+            inputs = image_members(await _plan_in_thread(planner.frames, node, compare_input, "input"))
             # A group output (e.g. RGB) has no single source ID. A unique direct
             # input is unambiguous, but never select an arbitrary member of a directory.
             input_frame = inputs[0][0].frame if frame == "group" and len(inputs) == 1 else frame

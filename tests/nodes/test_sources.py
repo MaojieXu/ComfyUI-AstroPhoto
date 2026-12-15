@@ -91,6 +91,12 @@ def test_collect_node_passes_file_and_folder_paths(extension, monkeypatch, tmp_p
             copied, = multiple.execute(folder_path=output, selection=names).result
             assert copied != output
             assert sorted(p.name for p in Path(copied).iterdir()) == json.loads(names)
+        for filename in ("notes.txt", "catalog.json"):
+            (folder / filename).write_text("metadata")
+            with pytest.raises(Exception, match="INVALID_REQUEST.*resolve_selection/selection_requires_fits"):
+                single.execute(folder_path=str(folder), selection=filename)
+        mixed, = multiple.execute(folder_path=str(folder), selection='["one.fit","notes.txt","catalog.json"]').result
+        assert {item.name for item in Path(mixed).iterdir()} == {"one.fit", "notes.txt", "catalog.json"}
         fresh, = aggregate.execute(files={"file0": str(file)}, folders={}).result
         assert fresh != output
         assert [p.name for p in Path(fresh).iterdir()] == ["one.fit"]

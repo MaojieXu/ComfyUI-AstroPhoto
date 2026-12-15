@@ -3,9 +3,10 @@ import { useI18n } from 'vue-i18n';
 import MultiSelect from '@comfyorg/design-system/multi-select/MultiSelect';
 import { allCollectionAssets } from '@/features/assets/api';
 import { nodeBindings } from './bindings';
-import { graphInputs, dependencies } from './preview/graph';
+import { graphInputs, dependencies, effectiveInput } from './preview/graph';
 import { cacheNode, workflowCache } from '@/host/workflowCache';
 import { requestJson, isRecord } from '@/api/client';
+import { defaultPreviewFactor } from './preview/settings';
 import { Button } from '@/shared/designSystem';
 import { browseDirectory } from '@/api/storage';
 import type { ComfyApp } from '@/host/comfy';
@@ -41,9 +42,24 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
       const loading = ref(false), error = ref(''), query = ref('');
       const files = ref<string[]>([]);
       let request: AbortController | undefined;
-      let queued = false;
-      async function show(silent = false) {
-        if (loading.value) { queued = true; return; }
+      let previous: unknown[] = [];
+      let port: string | undefined;
+      let awaitingTab = false;
+      const cache = workflowCache(host);
+      const same = (a:unknown[],b:unknown[]) => a.length===b.length && a.every((v,i)=>v===b[i]);
+      const matches = () => files.value.filter(file => file.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()));
+      const missing = () => {
+        const available = new Set(files.value);
+        return selection.value.filter(member=>!available.has(member));
+      };
+      function changeRange(range:string[], invert=false) {
+        if (loading.value || error.value) return;
+        const scope = new Set(range);
+        const chosen = new Set(selection.value);
+        update([...selection.value.filter(name=>!scope.has(name)), ...range.filter(name=>!invert || !chosen.has(name))]);
+      }
+      async function show() {
+        files.value = [];
         loading.value = true; error.value = '';
         request?.abort();
         const controller = request = new AbortController();
@@ -51,22 +67,26 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
           const bindings = await nodeBindings(host);
           const binding = bindings.get(node.comfyClass ?? '');
           if (binding?.mode === 'declared') {
-            const port = binding.definition.parameters.find(p => p.id === name)?.relative_to?.port;
+            if (controller.signal.aborted) return;
+            port = binding.definition.parameters.find(p => p.id === name)?.relative_to?.port;
+            if (!port) return;
+            previous = dependencies(node,port);
+            const slot = node.inputs?.findIndex(input=>input.name===port) ?? -1;
+            if (slot>=0 && !effectiveInput(node,slot)) {error.value=t('declaredPreview.disconnected',{port});return;}
             const location = await cacheNode(host,node);
-            if (!location || !port || controller.signal.aborted) return;
+            if (controller.signal.aborted) return;
+            awaitingTab = !location;
+            if (!location) {error.value=t('declaredPreview.notReady');return;}
             const observed = dependencies(node,port);
             const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
-              tab:location.tab_id,graph:graphInputs(host,bindings),binning:2,
+              tab:location.tab_id,graph:graphInputs(host,bindings),binning:defaultPreviewFactor.value,
               target:{node:location.node_id,direction:'input',port,members_only:true},
             },controller.signal,null);
             if (controller.signal.aborted) return;
             const current = dependencies(node,port);
-            if (current.length !== observed.length || current.some((v,i)=>v!==observed[i])) {queued=true;return;}
+            if (current.length !== observed.length || current.some((v,i)=>v!==observed[i])) {void show();return;}
             if (!isRecord(result) || !Array.isArray(result.frames)) throw new Error('Invalid member list');
             files.value = result.frames.map(item=>item.name);
-            if (!files.value.length) error.value = t('fits.emptyFolder');
-            const missing = selection.value.filter(member=>!files.value.includes(member));
-            if (missing.length) error.value = t('fits.extractMissing',{files:missing.join(', ')});
             return;
           }
           // The source is the node's connected path input; never rely on input order.
@@ -78,53 +98,47 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
           const source = sourceWidget(upstream)?.value;
           if (typeof source === 'string' && isId(source)) {
             const rows = await allCollectionAssets(source, controller.signal);
-            if (!controller.signal.aborted) { files.value = rows.map(file => file.name); reconcile(files.value); }
+            if (!controller.signal.aborted) { files.value = rows.map(file => file.name); }
             return;
           }
           const path = await sourcePath(host, upstream, 'FOLDER_PATH', link.origin_slot, controller.signal);
           const directory = await browseDirectory(path, true, controller.signal);
-          if (!controller.signal.aborted) { files.value = directory.files.map(file => file.name); reconcile(files.value); }
-        } catch { if (!controller.signal.aborted) { files.value = []; if (!silent) error.value = t('fits.extractUnavailable'); } }
+          if (!controller.signal.aborted) { files.value = directory.files.map(file => file.name); }
+        } catch (cause) {
+          if (!controller.signal.aborted) error.value = [t('fits.extractUnavailable'),cause instanceof Error ? cause.message : String(cause)].join(' · ');
+        }
         finally {
           if (request === controller) {
             request = undefined;
             loading.value = false;
-            if (queued) { queued = false; void show(silent); }
           }
         }
       }
-      // A saved name that left the connected folder would fail the run, so drop it when the listing loads.
-      function reconcile(names: string[]) {
-        const present = new Set(names);
-        const kept = selection.value.filter(name => present.has(name));
-        if (kept.length !== selection.value.length) update(kept);
-      }
       function update(names: string[]) {
-        if (host.canvas?.read_only || host.canvas?.selectOnly) return;
+        if (port && !same(previous,dependencies(node,port))) {void show();return;}
+        if (loading.value || host.canvas?.read_only || host.canvas?.selectOnly) return;
         error.value = '';
         selection.value = names;
         widget.value = single ? (names[0] ?? '') : JSON.stringify(names); node.graph?.change();
       }
-      watch([reconcileRequest, () => workflowCache(host)?.generation.value], () => { void show(true); }, { immediate: true });
-      const loadOnPointer = () => { void show(); };
-      const loadOnKey = (event: KeyboardEvent) => {
-        if (event.key === 'Enter' || event.key === ' ') void show();
-      };
-      mount.addEventListener('pointerdown', loadOnPointer, true);
-      mount.addEventListener('keydown', loadOnKey, true);
+      watch(()=>cache?.confirmed?.value,()=>{if (awaitingTab && !loading.value) void show();});
+      watch([reconcileRequest, () => cache?.generation.value], () => { void show(); }, { immediate: true });
+      const timer = window.setInterval(()=>{
+        if (!port || document.hidden || host.configuringGraph) return;
+        if (!same(previous, dependencies(node,port))) void show();
+      }, 200);
       onScopeDispose(() => {
         request?.abort();
-        mount.removeEventListener('pointerdown', loadOnPointer, true);
-        mount.removeEventListener('keydown', loadOnKey, true);
+        window.clearInterval(timer);
       });
       return () => <>
         <div>
-          {single ? <ComfySingleSelect id={`reference-${node.id}`} label={t('fits.referenceFile')} value={selection.value[0] ?? ''}
+          {single ? <ComfySingleSelect disabled={loading.value || !!error.value} id={`reference-${node.id}`} label={t('fits.referenceFile')} value={selection.value[0] ?? ''}
             searchLabel={t('fits.extractSearch')} emptyText={t('fits.emptyFolder')}
             options={[{ value: '', label: '—' }, ...files.value.map(file => ({ value: file, label: file }))]}
-            onChange={value => update(value ? [value] : [])} /> : <MultiSelect class="ap-comfy-select ap-native-button ap-file-select-trigger" accessibleLabel={t('fits.extractSelect')}
+            onChange={value => update(value ? [value] : [])} /> : <MultiSelect disabled={loading.value || !!error.value} class="ap-comfy-select ap-native-button ap-file-select-trigger" accessibleLabel={t('fits.extractSelect')}
             label={t('fits.extractSelect')} emptyText={loading.value ? t('fits.loadingAssets') : (error.value || t('fits.emptyFolder'))}
-            options={files.value.filter(file => file.toLocaleLowerCase().includes(query.value.toLocaleLowerCase()))
+            options={matches()
               .map(file => ({ value: file, name: file }))}
             modelValue={selection.value.map(file => ({ value: file, name: file }))}
             showSearchBox searchLabel={t('fits.extractSearch')} searchPlaceholder={t('fits.extractSearch')}
@@ -135,13 +149,25 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
             {...{ 'onUpdate:searchQuery': (value: string) => { query.value = value; },
               'onUpdate:modelValue': (items: { value: string; name: string }[]) => update(items.map(item => item.value)) }} />}
         </div>
-        {!single && <small role="status">{selection.value.length} / {files.value.length}</small>}
-        {!single && <div class="ap-node-preview-toolbar">
-          <Button size="sm" variant="secondary" {...{type:'button',onClick:()=>update([...files.value])}}>{t('fits.extractAll')}</Button>
-          <Button size="sm" variant="secondary" {...{type:'button',onClick:()=>update(files.value.filter(n=>!selection.value.includes(n)))}}>{t('fits.extractInvert')}</Button>
-          <Button size="sm" variant="secondary" {...{type:'button',onClick:()=>update([])}}>{t('fits.extractClear')}</Button>
-        </div>}
-        {error.value && <small role="status">{error.value}</small>}
+        {loading.value ? <small role="status">{t('fits.loadingAssets')}</small> : error.value ?
+          <div role="status">{error.value} <Button size="sm" {...{type:'button',onClick:()=>void show()}}>{t('declaredPreview.retryList')}</Button></div> :
+          <>
+            {!files.value.length && <small role="status">{t('fits.emptyFolder')}</small>}
+            {missing().length>0 && <small role="status">{t('fits.extractMissing',{files:missing().join(', ')})}</small>}
+            {!single && <>
+              <small role="status">{selection.value.length} / {files.value.length}
+                {query.value && t('declaredPreview.matches',{count:matches().length,selected:matches().filter(n=>selection.value.includes(n)).length})}</small>
+              <div class="ap-node-preview-toolbar">
+                {query.value && <>
+                  <Button size="sm" disabled={!matches().length} {...{type:'button',onClick:()=>changeRange(matches())}}>{t('declaredPreview.selectMatches')}</Button>
+                  <Button size="sm" disabled={!matches().length} {...{type:'button',onClick:()=>changeRange(matches(),true)}}>{t('declaredPreview.invertMatches')}</Button>
+                </>}
+                <Button size="sm" variant="secondary" {...{type:'button',onClick:()=>changeRange(files.value)}}>{t(query.value?'declaredPreview.selectFolder':'fits.extractAll')}</Button>
+                <Button size="sm" variant="secondary" {...{type:'button',onClick:()=>changeRange(files.value,true)}}>{t(query.value?'declaredPreview.invertFolder':'fits.extractInvert')}</Button>
+                <Button size="sm" variant="secondary" {...{type:'button',onClick:()=>update([])}}>{t('fits.extractClear')}</Button>
+              </div>
+            </>}
+          </>}
       </>;
     });
     const dispose = mountWidget(host, mount, View, {});
@@ -156,7 +182,7 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
       observer.disconnect(); dispose(); remove?.call(widget);
     };
 
-  // A workflow saved with names that left the folder would fail on run; reconcile when it can be read.
+  // A source execution can change directory contents without changing its path.
   const executed = (event: CustomEvent) => {
     const id = host.extensionManager.workflow.executionIdToCurrentId(String(event.detail?.node));
     if (id === undefined) return;

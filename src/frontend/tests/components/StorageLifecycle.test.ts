@@ -23,6 +23,7 @@ function mountLifecycle(onReady?: (controller: StorageLifecycleController) => vo
   return mount(Host, { global: { plugins: [createFrontendI18n()] } });
 }
 function setDocumentVisibility(state: 'visible' | 'hidden') {
+  Object.defineProperty(document, 'hidden', { configurable:true, value:state==='hidden' });
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
   document.dispatchEvent(new Event('visibilitychange'));
 }
@@ -34,20 +35,20 @@ const calls = () => app.api.fetchApi.mock.calls.filter(([path]) => path === life
 
 test('ready uses low-frequency checks and refreshes immediately after page restore', async () => {
   vi.useFakeTimers();
-  app.api.fetchApi.mockImplementation(async () => Response.json(lifecycle('ready')));
+  app.api.fetchApi.mockImplementation(async path => path.endsWith('/previews/settings') ? Response.json({revision:1,canvas:{width:480,max_height:320},canvas_min:64,canvas_max:4096,default_factor:4}) : Response.json(lifecycle('ready')));
   try {
     mountLifecycle();
-    await vi.advanceTimersByTimeAsync(0);
+    await flushRequest();
     expect(calls()).toBe(1);
-    await vi.advanceTimersByTimeAsync(9999);
+    await vi.advanceTimersByTimeAsync(9980);
     expect(calls()).toBe(1);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(25);
     expect(calls()).toBe(2);
 
     window.dispatchEvent(new PageTransitionEvent('pagehide'));
     await vi.advanceTimersByTimeAsync(30000);
     expect(calls()).toBe(2);
-    window.dispatchEvent(new PageTransitionEvent('pageshow'));
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
     await vi.advanceTimersByTimeAsync(0);
     expect(calls()).toBe(3);
   } finally {
@@ -192,7 +193,7 @@ test('a ready periodic check shows state and notice changes made by another page
   info.mockReturnValue(71);
   const wrapper = mountLifecycle();
   try {
-    await vi.advanceTimersByTimeAsync(0);
+    await flushRequest();
     expect(wrapper.text()).toBe('ready');
     expect(info).not.toHaveBeenCalled();
     state = lifecycle('waiting_user',
@@ -217,7 +218,7 @@ test('reopening the panel does not repeat the same open failure', async () => {
   error.mockReturnValue(42);
   try {
     const first = mountLifecycle();
-    await vi.advanceTimersByTimeAsync(0);
+    await flushRequest();
     expect(error).toHaveBeenCalledWith('The AstroPhoto data directory could not be opened.', expect.objectContaining({
       action: expect.objectContaining({ label: 'Diagnostics', onClick: expect.any(Function) }),
     }));
@@ -361,7 +362,7 @@ test('open failure details show the latest reason without stacking notifications
     diagnostic_id: 'reason-two' });
   let checked = calls();
   window.dispatchEvent(new PageTransitionEvent('pagehide'));
-  window.dispatchEvent(new PageTransitionEvent('pageshow'));
+  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
   await expect.poll(() => calls()).toBeGreaterThan(checked);
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(error).toHaveBeenCalledTimes(1);
@@ -375,7 +376,7 @@ test('open failure details show the latest reason without stacking notifications
     diagnostic_id: 'reason-three' });
   checked = calls();
   window.dispatchEvent(new PageTransitionEvent('pagehide'));
-  window.dispatchEvent(new PageTransitionEvent('pageshow'));
+  window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
   await expect.poll(() => calls()).toBeGreaterThan(checked);
   expect(error).toHaveBeenCalledTimes(1);
   wrapper.unmount();

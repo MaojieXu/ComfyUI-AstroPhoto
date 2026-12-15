@@ -1,3 +1,5 @@
+import { validatedPrompts } from './importReceipts';
+import { checkImports, importTargets } from './importPreflight';
 import { isRecord } from '../api/client';
 import type { ComfyApp } from './comfy';
 
@@ -63,6 +65,12 @@ export async function runCanvas(host: ComfyApp, commandId: string, guard: (check
   };
   const queuePrompt: typeof host.api.queuePrompt = async (number, data, options) => {
     if (!active || data !== ownedPrompt) return originalQueuePrompt.call(host.api, number, data, options);
+    const targets = importTargets(data.output,options?.partialExecutionTargets);
+    if (targets.length) {
+      try { await checkImports(data.output,targets,key=>key); }
+      catch (error) { failure='PROMPT_REJECTED'; throw error; }
+      validatedPrompts.add(data.output);
+    }
     guard(false);
     active = false;
     const intercept: typeof host.api.fetchApi = (route, request) => {

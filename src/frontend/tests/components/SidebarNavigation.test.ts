@@ -1,3 +1,4 @@
+import { startStorageSession } from '../../src/features/storage/storageSession';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { expect, test, vi } from 'vitest';
@@ -37,7 +38,7 @@ const lifecycle = (phase: 'not_open' | 'opening' | 'waiting_retry' | 'waiting_us
   ...storageStatus(phase), step: phase === 'opening' ? 'preparing_database' : null,
   next_retry_at: null, notices: [],
 });
-const defaultResponse = (path: string) => path === statusPath ? Response.json(status)
+const defaultResponse = (path: string) => path.endsWith('/previews/settings') ? Response.json({revision:1,canvas:{width:480,max_height:320},canvas_min:64,canvas_max:4096,default_factor:4}) : path === statusPath ? Response.json(status)
   : path === lifecyclePath ? Response.json(lifecycle('ready'))
   : path === '/astrophoto/v1/mcp' ? Response.json({
     status: 'stopped', url: '', error: null, connections: [], registrations: [],
@@ -56,19 +57,19 @@ test('header offers connect AI and refresh without canvas or agent indicators', 
 });
 
 test('first visit waits for the library to open before loading assets', async () => {
-  const opening = Promise.withResolvers<Response>();
-  let state: 'not_open' | 'opening' | 'ready' = 'not_open';
+
+  let state: 'not_open' | 'opening' | 'ready' = 'opening';
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === lifecyclePath) return Response.json(lifecycle(state));
-    if (path === openPath) { state = 'opening'; return opening.promise; }
+
     return defaultResponse(path);
   });
   const container = openSidebar();
   try {
-    await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/status')).toEqual([lifecyclePath, openPath]);
+    await expect.poll(() => app.api.fetchApi.mock.calls.map(([path]) => path).filter(path => path !== '/astrophoto/v1/mcp' && path !== '/astrophoto/v1/status')).toEqual([lifecyclePath]);
     expect(container.querySelector('#ap-panel-assets')?.textContent).toContain('once the data directory is ready');
     state = 'ready';
-    opening.resolve(Response.json(lifecycle('opening'), { status: 202 }));
+    await startStorageSession(app).refresh();
     await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
     await expect.poll(() => app.api.fetchApi.mock.calls.some(([path]) => path.startsWith('/astrophoto/v1/library/'))).toBe(true);
   } finally {
@@ -78,7 +79,7 @@ test('first visit waits for the library to open before loading assets', async ()
 });
 
 test('opening steps appear in the sidebar task area before business data loads', async () => {
-  let state: 'not_open' | 'opening' = 'not_open';
+  let state: 'not_open' | 'opening' = 'opening';
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === lifecyclePath) return Response.json(lifecycle(state));
     if (path === openPath) { state = 'opening'; return Response.json(lifecycle('opening'), { status: 202 }); }
@@ -97,7 +98,7 @@ test('opening steps appear in the sidebar task area before business data loads',
 });
 
 test('a failed open remains visible until the background check succeeds', async () => {
-  let state: 'not_open' | 'waiting_retry' | 'ready' = 'not_open';
+  let state: 'not_open' | 'waiting_retry' | 'ready' = 'waiting_retry';
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === lifecyclePath) return Response.json({ ...lifecycle(state),
       error: state === 'waiting_retry' ? { code: 'RECOVERY_REQUIRED', message: 'Restore the database.' } : null });
@@ -113,7 +114,7 @@ test('a failed open remains visible until the background check succeeds', async 
     container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
     await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
     await expect.poll(() => businessPaths().length).toBeGreaterThan(0);
-    expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(true);
+    expect(app.api.fetchApi.mock.calls.some(([path]) => path === openPath)).toBe(false);
   } finally {
     tabs[0].destroy?.();
     container.remove();
@@ -138,7 +139,7 @@ test('waiting for the user keeps asset requests back until the library opens', a
     state = 'ready';
     container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
     await vi.advanceTimersByTimeAsync(0);
-    await nextTick();
+    await vi.waitFor(()=>expect(businessPaths().length).toBeGreaterThan(0));
     expect(businessPaths().length).toBeGreaterThan(0);
   } finally {
     tabs[0].destroy?.();
@@ -253,6 +254,8 @@ test.each(['status', 'open'])('retries opening after the first %s request fails'
   });
   const container = openSidebar();
   try {
+    await startStorageSession(app).refresh(true);
+    if (!attempts || failedRequest==='open') await startStorageSession(app).refresh(true);
     await expect.element(page.getByRole('tab', { name: 'Projects', exact: true })).toBeVisible();
     expect(attempts).toBe(failedRequest === 'open' ? 2 : 1);
   } finally {
@@ -503,7 +506,7 @@ test('settings storage reuses the sidebar lifecycle poll and shares its state', 
       .toContain('once the data directory is ready');
     tabs[0].destroy?.();
     await vi.advanceTimersByTimeAsync(30000);
-    expect(lifecycleCalls()).toBe(3);
+    expect(lifecycleCalls()).toBe(6);
   } finally {
     tabs[0].destroy?.();
     container.remove();

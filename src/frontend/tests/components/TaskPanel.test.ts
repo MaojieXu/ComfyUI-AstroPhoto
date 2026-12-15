@@ -1,3 +1,15 @@
+import { bindTaskTracking } from '../../src/features/tasks/taskState';
+import { beforeEach } from 'vitest';
+import { effectScope } from 'vue';
+
+let i18n: ReturnType<typeof createFrontendI18n>;
+beforeEach(() => {
+  const scope = effectScope();
+  i18n = createFrontendI18n();
+  const {global} = i18n;
+  scope.run(()=>bindTaskTracking(ref(true),ref(true),(key,values,fallback)=>global.t(key,values??{},fallback??'')));
+  return () => scope.stop();
+});
 import { mount } from '@vue/test-utils';
 import { nextTick, ref, shallowRef } from 'vue';
 import { expect, test, vi } from 'vitest';
@@ -194,6 +206,7 @@ test('closing the task panel aborts polling and reopening ignores stale response
   try {
     await expect.poll(() => !!firstSignal).toBe(true);
     panel.unmount();
+    await nextTick();
     expect(firstSignal!.aborted).toBe(true);
     reopened = mount(TaskPanel, { attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
@@ -352,7 +365,7 @@ test('a resident task failure notification is rebuilt in the current language', 
   const failed = { ...running, phase: 'failed', status: 'failed', error: { code: 'SOURCE_CHANGED' } };
   let operations = [running];
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations }));
-  const i18n = createFrontendI18n();
+
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [i18n] } });
   try {
     await expect.poll(() => panel.findAll('.ap-task-item').length).toBe(1);
@@ -409,7 +422,7 @@ test('a client-side task failure keeps one notification in the new language', as
   const running = { operation_id: 'local-error', kind: 'import', phase: 'importing', status: 'running',
     error: null, receipt: { processed: 1, total: 2 } };
   app.api.fetchApi.mockImplementation(async () => Response.json({ operations: [running] }));
-  const i18n = createFrontendI18n();
+
   const panel = mount(TaskPanel, { attachTo: document.body, global: { plugins: [i18n] } });
   try {
     await expect.poll(() => panel.findAll('.ap-task-item').length).toBe(1);

@@ -195,7 +195,7 @@ test('a missing file clears its old displayed path while a network error is not 
   widget.onRemove?.(); element!.remove(); settings.delete('Comfy.Locale');
 });
 
-test('a saved selection drops names that left the connected folder', async () => {
+test('a saved selection reports and keeps names that left the connected folder', async () => {
   const id = '00000000-0000-4000-8000-000000000002';
   const asset = (name: string) => ({ id: name, revision: 1, name, size_bytes: 1,
     workspace_id: 'workspace', available: true, attributes: {} });
@@ -227,7 +227,8 @@ test('a saved selection drops names that left the connected folder', async () =>
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FILE_SELECTION(node as never, 'selection', {} as never, host).widget;
   options!.setValue(JSON.stringify(['kept.fit', 'gone.fit']));
   (node as typeof node & { onConfigure: (data: unknown) => void }).onConfigure({});
-  await vi.waitFor(() => expect(JSON.parse(options!.getValue())).toEqual(['kept.fit']));
-  expect(node.graph.change).toHaveBeenCalled();
+  await vi.waitFor(()=>expect(document.querySelector('.ap-file-selection small[role=status]:last-child')?.parentElement?.textContent ?? document.body.textContent).toContain('gone.fit'));
+  expect(JSON.parse(options!.getValue())).toEqual(['kept.fit','gone.fit']);
+  expect(node.graph.change).not.toHaveBeenCalled();
   widget.onRemove?.();
 });

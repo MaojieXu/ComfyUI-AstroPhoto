@@ -200,6 +200,7 @@ class PreviewRequest(InputModel):
 
 
 class PreviewResponse(OutputModel):
+    file_count: int | None = None
     frames: list[dict[str, str]]
     image: str | None = None
     before: str | None = None
@@ -235,14 +236,14 @@ async def declared_preview(storage, call, request, *, previews):
     target = body.target
 
     async def render():
-        frames, image, before = await service.browse(
+        frames, image, before, file_count = await service.browse(
             body.tab, target.node, target.port, target.direction, target.frame,
             target.mode, target.linked, target.compare_input, snapshot=snapshot,
         )
         if image is None:
-            return {"frames": frames}
+            return {"frames": frames, "file_count": file_count}
         independent = bool(before and before.curve.channels != image.curve.channels)
-        return PreviewResponse(frames=frames, independent_stretch=independent, image=b64encode(image.png).decode("ascii"),
+        return PreviewResponse(frames=frames, file_count=file_count, independent_stretch=independent, image=b64encode(image.png).decode("ascii"),
                                before=b64encode(before.png).decode("ascii") if before else None,
                                aligned=bool(before and not independent and before.dimensions == image.dimensions
                                             and before.original == image.original),

@@ -1,5 +1,6 @@
 """Reference one selected file without making a copy."""
 
+from ..assets.fits import SUFFIXES
 from ..workflow import Input, NodeDefinition, Output, Parameter, Preview
 from ..workflow.execution.inputs import selected_paths
 
@@ -17,5 +18,5 @@ NODE = NodeDefinition(
                             "outputs.file_path": "文件路径", "description": "从输入目录中选择一张图并返回原路径。"}},
     inputs=(folder,), parameters=(selection,), outputs=(result,),
     components=(Preview(result),),
-    backend=lambda ctx: str(selected_paths(ctx[folder], ctx[selection])[0]),
+    backend=lambda ctx: str(selected_paths(ctx[folder], ctx[selection], suffixes=SUFFIXES)[0]),
 )

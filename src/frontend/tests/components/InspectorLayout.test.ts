@@ -7,7 +7,7 @@ import { createFrontendI18n } from '../../src/i18n';
 
 test('comparison splitters expose bounded keyboard resizing', async () => {
   const view = mount(Inspector, { attachTo: document.body,
-    props: { title: 'Preview', onClose: () => {} },
+    props: { title: 'Preview', analysis:'Measured', onClose: () => {} },
     global: { plugins: [createFrontendI18n()] } });
   const handle = page.getByRole('separator', { name: 'Adjust analysis and parameter panel heights' });
   await expect.element(handle).toBeVisible();
@@ -66,4 +66,13 @@ test('an untouched window follows the browser viewport', async () => {
   expect(Number.parseFloat(dialog.style.height)).toBeCloseTo(700 * 0.94, -1);
   view.unmount();
   await page.viewport(414, 896);
+});
+
+test('an empty analysis leaves the entire information panel to parameters', () => {
+  const view = mount(Inspector,{attachTo:document.body,props:{title:'Preview',parameters:'Strength',onClose:()=>{}},
+    global:{plugins:[createFrontendI18n()]}});
+  expect(document.querySelector('.ap-inspector-info')?.textContent).toContain('Strength');
+  expect(document.querySelector('.ap-inspector-splitter-y')).toBeNull();
+  expect(document.querySelector('[id$="-analysis"]')).toBeNull();
+  view.unmount();
 });

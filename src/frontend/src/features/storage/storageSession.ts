@@ -100,16 +100,28 @@ function createSession(host: ComfyApp) {
     pause();
   }
   function resume() { if (!document.hidden) void refresh(); }
-  document.addEventListener('visibilitychange', () => document.hidden ? hide() : resume());
-  window.addEventListener('pagehide', hide);
-  window.addEventListener('pageshow', event => { if (event.persisted) resume(); });
-  host.api.addEventListener('reconnecting', () => { connected = false; invalidate(); });
-  host.api.addEventListener('reconnected', () => { connected = true; invalidate(); resume(); });
-  if (cache) watch(cache.connected, online => {
+  const events = new AbortController();
+  const visibility = () => document.hidden ? hide() : resume();
+  const disconnect = () => { connected = false; invalidate(); };
+  const reconnect = () => { connected = true; invalidate(); resume(); };
+  document.addEventListener('visibilitychange', visibility, events);
+  window.addEventListener('pagehide', hide, events);
+  window.addEventListener('pageshow', event => { if (event.persisted) resume(); }, events);
+  host.api.addEventListener('reconnecting', disconnect);
+  host.api.addEventListener('reconnected', reconnect);
+  const unwatch = cache && watch(cache.connected, online => {
     if (!online) { invalidate(); resume(); }
   }, { flush: 'sync' });
   resume();
   return { lifecycle, ready, foreground, failure, settingsFailure, refresh,
+    dispose() {
+      pause();
+      events.abort();
+      unwatch?.();
+      host.api.removeEventListener('reconnecting',disconnect);
+      host.api.removeEventListener('reconnected',reconnect);
+      sessions.delete(host);
+    },
     beginReset() { resetting = true; invalidate(); },
     endReset() { resetting = false; resume(); },
   };

@@ -1,3 +1,4 @@
+import { page } from 'vitest/browser';
 import { afterEach, expect, test, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
 import { app } from '../host';
@@ -34,7 +35,7 @@ function button(root: ParentNode, label: string) {
   return target;
 }
 
-function setup(batch = false, selectionMode = false) {
+function setup(batch = false, selectionMode = false, rgb=false) {
   const workflow = reactive({ ...app.extensionManager.workflow, activeWorkflow: { id: 'a' }, isBusy: false });
   const nodes: object[] = [];
   const host = { ...app, rootGraphOrUndefined: { nodes }, canvas: { read_only: false },
@@ -47,6 +48,11 @@ function setup(batch = false, selectionMode = false) {
     components: [{ type: 'Slider', bind: 'factor' },
       { type: 'Preview', id: 'viewer', default: output, sources: [{ direction: 'input', port: 'image' }, output] }],
   });
+  if (rgb) {
+    config.definition.inputs=['red','green','blue'].map(id=>field(id,'IMAGE_PATH'));
+    config.definition.components=[{type:'Preview',id:'rgb',default:output,
+      sources:[...config.definition.inputs.map(({id})=>({direction:'input',port:id})),output]}];
+  }
   if (selectionMode) {
     const folder = field('folder_path', 'FOLDER_PATH');
     const input: Source = { direction: 'input', port: folder.id };
@@ -65,7 +71,7 @@ function setup(batch = false, selectionMode = false) {
     requests.push(request);
     if (request.target.frame === 'b') return Response.json({ error: { code: 'FITS_INVALID',
       details: { preview_reason: 'broken header', frame: 'b', frames } } }, { status: 422 });
-    return Response.json({ frames, image, frame: request.target.frame ?? 'a', version: 'v1',
+    return Response.json({ frames, image, before:request.target.compare_input?image:undefined,frame: request.target.frame ?? 'a', version: 'v1',
       dimensions: [300, 150], original: [600, 300], total: frames.length });
   });
   function mount(id: number) {
@@ -421,4 +427,56 @@ test('rewiring a different slot of the same source clears the old image before r
   expect(b.root.querySelector('img')).toBeNull();
   expect(JSON.parse(String(pending.mock.calls[0][1].body)).graph['2'].inputs.image.port).toBe('blue');
   finish(Response.json({ frames: [] }));
+});
+
+test('RGB Inspector changes comparison port and label without changing the algorithm',async()=>{
+  const {mount,requests}=setup(false,false,true);
+  const {root,toggle}=mount(1);
+  toggle();
+  await vi.waitFor(()=>expect(root.querySelector('img')).not.toBeNull());
+  button(root,'Open image').click();
+  await vi.waitFor(()=>expect(document.querySelector('.ap-inspector')).not.toBeNull());
+  button(document.querySelector('.ap-inspector')!,'Image comparison').click();
+  for(const port of ['red','green','blue']){
+    if(port!=='red'){
+      await page.getByRole('combobox',{name:'Comparison input'}).click();
+      await page.getByRole('option',{name:port,exact:true}).click();
+    }
+    await vi.waitFor(()=>expect(requests.at(-1)?.target.compare_input).toBe(port));
+    await vi.waitFor(()=>expect(document.querySelector('.ap-inspector img[alt="'+port+'"]')).not.toBeNull());
+    expect(requests.at(-1)?.graph).toEqual(requests[0].graph);
+  }
+});
+
+test.each(['ASTRO_FOLDER_SOURCE','FileSelections'])('reopening after changing upstream %s clears the old frame',async type=>{
+  const {mount,requests}=setup(true);
+  const parent=mount(1), child=mount(2);
+  const fieldName=type==='FileSelections'?'selection':'source';
+  parent.node.comfyClass='Parent';
+  const widget={name:fieldName,value:type==='FileSelections'?'["a.fit"]':'A'};
+  parent.node.widgets.push(widget);
+  child.bindings.set('Parent',binding('Parent',{parameters:[field(fieldName,type)],outputs:[field('result','FOLDER_PATH')]}));
+  Object.assign(child.node,{inputs:[{name:'image',link:1}],getInputNode:()=>parent.node,getInputLink:()=>({origin_slot:0})});
+  child.toggle();
+  await vi.waitFor(()=>expect(child.root.querySelector('img')).not.toBeNull());
+  child.toggle();
+  await nextTick();
+  widget.value=type==='FileSelections'?'["b.fit"]':'B';
+  child.toggle();
+  await vi.waitFor(()=>expect(requests).toHaveLength(2));
+  expect(requests[1].target.frame).toBeUndefined();
+  expect(requests[1].graph['1'].inputs[fieldName]).toBe(widget.value);
+});
+
+test('muted upstream reports the actual missing input and clears the old image',async()=>{
+  const {mount}=setup();
+  const a=mount(1), b=mount(2);
+  Object.assign(b.node,{inputs:[{name:'image',link:1}],getInputNode:()=>a.node,getInputLink:()=>({origin_slot:0})});
+  b.toggle();
+  await vi.waitFor(()=>expect(b.root.querySelector('img')).not.toBeNull());
+  a.node.mode=2;
+  app.api.fetchApi.mockImplementationOnce(async()=>Response.json({error:{code:'SOURCE_NOT_FOUND',
+    details:{missing_node:'12',missing_port:'image'}}},{status:404}));
+  await vi.waitFor(()=>expect(b.root.querySelector('img')).toBeNull());
+  await vi.waitFor(()=>expect(b.root.textContent).toContain('12 / image'));
 });

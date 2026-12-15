@@ -1,3 +1,5 @@
+import { bindTaskTracking } from '../../src/features/tasks/taskState';
+import { effectScope as pageScope, ref as pageRef } from 'vue';
 import { mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -94,7 +96,7 @@ function openSidebar(width = 340) {
   const wrapper = mount(Sidebar, { attachTo: element, props: { equipmentSession: {}, bundles: [] },
     global: { plugins: [i18n] } });
   cleanups.push(() => { wrapper.unmount(); element.remove(); });
-  return { element, i18n };
+  return { element, i18n, wrapper };
 }
 const tab = (name: string) => page.getByRole('tab', { name, exact: true });
 const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
@@ -891,6 +893,10 @@ test('copy subframe selection appends folders and removes only the selected fram
 });
 
 test('copy previews file metadata, writes on confirmation and resumes only the missing original after reopening', async () => {
+  const scope = pageScope();
+  cleanups.push(()=>scope.stop());
+  const {global} = createFrontendI18n();
+  scope.run(()=>bindTaskTracking(pageRef(true),pageRef(true),(key,values)=>global.t(key,values??{})));
   const direct = prefix + '/library/direct-imports';
   const files = [new File(['fit'], 'M31.fit', { lastModified: 1234 }), new File(['moon'], 'Moon.fit', { lastModified: 5678 })];
   for (const file of files) Object.defineProperty(file, 'webkitRelativePath', { value: 'Panel01/' + file.name });
@@ -1957,4 +1963,28 @@ test('detailed library errors notify the host and retain their retry control', a
   await expect.poll(() => app.extensionManager.toast.error.mock.calls.length).toBeGreaterThan(0);
   await retryNotice();
   expect(retry).toHaveBeenCalledTimes(1);
+});
+
+test('the page keeps 100 selected files and an edited name across sidebar destruction',async()=>{
+  serve(path=>path===prefix+'/storage'?Response.json(storage(3)):undefined);
+  const panel=openSidebar();
+  vi.spyOn(HTMLInputElement.prototype,'click').mockImplementation(()=>{});
+  await importAssets();
+  await kindButton('Subframe Group').click();
+  const input=panel.element.querySelector<HTMLInputElement>('input[webkitdirectory]')!;
+  const files=new DataTransfer();
+  for(let i=0;i<100;i++){
+    const file=new File([String(i)],'Light_'+i+'.fit');
+    Object.defineProperty(file,'webkitRelativePath',{value:'Test/'+file.name});
+    files.items.add(file);
+  }
+  input.files=files.files;
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+  await page.getByRole('textbox',{name:'Name'}).fill('NGC 7000');
+  panel.wrapper.unmount();
+  panel.element.remove();
+  const reopened=openSidebar();
+  await expect.element(button('100 frames')).toBeVisible();
+  expect(reopened.element.querySelector('input[webkitdirectory]')).toBe(input);
+  await expect.element(page.getByRole('textbox',{name:'Name'})).toHaveValue('NGC 7000');
 });

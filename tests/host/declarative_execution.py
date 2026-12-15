@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -75,7 +76,10 @@ async def exercise(temp: Path) -> None:
         for i in range(1, 101):
             fits.writeto(sequence / f"Light_{i:04}.fit", np.full((8, 8), i, dtype="float32"))
         names = sorted(p.name for p in sequence.iterdir())
-        for selected, expected in [(names[:17], 18), (names[:12], 13), (names[31:32], 64)]:
+        if os.getenv("ASTROPHOTO_GRAPH_STDIN") == "1":
+            await verify_snapshots(json.load(sys.stdin), sequence, runtime.storage, executor)
+            return
+        for selected, expected in [(names[:17], 18), (names[:12], 13), (names[31:32], 64), (names, 101), (names[:17], 18)]:
             graph = {
                 "1": {"class_type": "AstroPhotoFolderSource", "inputs": {"source": str(sequence)}},
                 "2": {"class_type": "AstroPhotoExtractFiles", "inputs": {
@@ -84,6 +88,9 @@ async def exercise(temp: Path) -> None:
                 "4": {"class_type": "TestAverage", "inputs": {"frames": ["3", 0]}},
                 "5": {"class_type": "TestResult", "inputs": {"image": ["4", 0]}},
             }
+            if selected == names:
+                del graph["2"]
+                graph["3"]["inputs"]["image"] = ["1", 0]
             name = f"selection-{len(selected)}"
             valid, error, outputs, errors = await execution.validate_prompt(name, graph, None)
             assert valid and "5" in outputs, (error, errors, outputs)
@@ -91,7 +98,7 @@ async def exercise(temp: Path) -> None:
                                          execute_outputs=outputs)
             assert executor.success, executor.status_messages
             receipts = executor.history_result["outputs"]
-            for key in ("2", "3"):
+            for key in (("2", "3") if "2" in graph else ("3",)):
                 path = Path(receipts[key]["astrophoto_paths"][0])
                 assert sorted(p.name for p in path.iterdir()) == selected
             result, = receipts["5"]["astrophoto_results"]
@@ -102,6 +109,59 @@ async def exercise(temp: Path) -> None:
         await caching.unregister_provider(provider)
         runtime.lifecycle.close()
         runtime.runlog.close()
+
+
+async def verify_snapshots(rows, folder, storage, executor):
+    """Compare browser-produced Preview and ComfyUI graphs against constant FITS inputs."""
+    from uuid import uuid4
+
+    import execution
+    import numpy as np
+    from astropy.io import fits
+
+    from astrophoto.core.errors import StorageError
+    from astrophoto.nodes.registry import NODE_DEFINITIONS
+    from astrophoto.workflow.preview.service import Link, Node, PreviewService
+    from astrophoto_software.test.bundle import TestBundle
+
+    tab = str(uuid4())
+    storage.node_results.sync_page("browser", 1, {tab: rows[0]["ids"]})
+    svc = PreviewService(storage, (*NODE_DEFINITIONS, *TestBundle.registrations))
+    allowed = {"AstroPhotoFolderSource", "AstroPhotoExtractFiles", "TestMultiplyPixelsBatch", "TestAverage", "TestResult"}
+    for index, (row, expected) in enumerate(zip(rows, (18, 101, None, 18), strict=True)):
+        source, _, batch, average, end = row["ids"]
+        native = row["output"]
+        preview = row["preview"]
+        assert all(item["class_type"] in allowed for item in native.values())
+        assert all(item["type"] in allowed for item in preview.values())
+        for graph in (native, preview):
+            assert graph[source]["inputs"]["source"] == "__SAMPLE_FOLDER__"
+            graph[source]["inputs"]["source"] = str(folder)
+        svc.update(tab, {key: Node(item["type"], {
+            name: Link(**value) if isinstance(value, dict) else value for name, value in item["inputs"].items()
+        }) for key, item in preview.items()})
+        prompt = f"browser-{index}"
+        valid, error, outputs, errors = await execution.validate_prompt(prompt, native, None)
+        if expected is None:
+            assert end not in outputs and batch in errors, (error, errors, outputs)
+            try:
+                await svc.browse(tab, average, "result", "output", None, "normal", True)
+            except StorageError as exc:
+                assert exc.details == {"missing_node": batch, "missing_port": "image"}, exc.details
+            else:
+                raise AssertionError("Muted input incorrectly produced a preview")
+            print("Muted: both graphs reject the missing batch image")
+            continue
+        assert valid and end in outputs, (error, errors, outputs, end)
+        image = await svc.request(tab, average, "result")
+        pixels = fits.getdata(svc.cache.current[image.slot].paths["result"], memmap=False)
+        np.testing.assert_array_equal(pixels, np.full((4, 4), expected))
+        await executor.execute_async(native, prompt, extra_data={"extra_pnginfo": {"workflow": {"id": "browser"}}},
+                                     execute_outputs=outputs)
+        assert executor.success, executor.status_messages
+        result, = executor.history_result["outputs"][end]["astrophoto_results"]
+        np.testing.assert_array_equal(fits.getdata(result["result"]), np.full((8, 8), expected))
+        print(f"Browser graph {index}: preview and native pixels = {expected}")
 
 
 def graphs(source: Path):

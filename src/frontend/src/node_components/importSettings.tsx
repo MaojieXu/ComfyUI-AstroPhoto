@@ -1,3 +1,4 @@
+import { effectiveInput } from './preview/graph';
 import { computed, defineComponent, nextTick, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button } from '@/shared/designSystem';
@@ -20,7 +21,7 @@ import { showDetails } from '@/host/dialog';
 import { isRecord } from '@/api/client';
 import { BackButton } from '@/shared/BackButton';
 import ImportForm from '@/features/assets/ImportForm.vue';
-import { catalogFromForm, emptyForm, importKinds, type ImportForm as ImportFormState, type ImportKind } from '@/features/assets/importForm';
+import { missingImportField, catalogFromForm, emptyForm, importKinds, type ImportForm as ImportFormState, type ImportKind } from '@/features/assets/importForm';
 import './importSettings.css';
 
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
@@ -129,9 +130,16 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
 
   watch(() => props.loaded.value, () => { settings.value = read(); });
 
+  let previous = effectiveInput(props.node,portName(props.node,props.widget));
+  const timer = window.setInterval(()=>{
+    const current = effectiveInput(props.node,portName(props.node,props.widget));
+    if (previous?.parent!==current?.parent || previous?.edge.origin_slot!==current?.edge.origin_slot) revision.value++;
+    previous = current;
+  },200);
+  onScopeDispose(()=>window.clearInterval(timer));
   watch(() => {
     const index = portName(props.node, props.widget);
-    const upstream = index >= 0 ? props.node.getInputNode(index) : null;
+    const upstream = effectiveInput(props.node,index)?.parent;
     // The source DOM widget reads a Vue ref. A new file does not change the link.
     const value = upstream && sourceWidget(upstream)?.value;
     const managed = typeof value === 'string' && isManagedSource(value);
@@ -151,8 +159,7 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
     source.value = undefined;
     void (async () => {
       const index = portName(props.node, props.widget);
-      const link = index < 0 ? null : props.node.getInputLink(index);
-      const upstream = link ? props.node.getInputNode(index) : null;
+      const {edge:link,parent:upstream} = effectiveInput(props.node,index) ?? {};
       if (!link || !upstream) return;
       const type = String(upstream.outputs?.[link.origin_slot]?.type ?? props.node.inputs?.[index]?.type ?? '');
       if (!upstream.widgets?.some(w=>w.type==='astrophoto-source')) {
@@ -169,7 +176,7 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
   const summary = computed(() => {
     const catalog = settings.value.catalog;
     const kind = importKind(catalog);
-    return { type: t('assetLibrary.importTypes.' + kind), name: typeof catalog.name === 'string' ? catalog.name : '' };
+    return { missing:missingImportField(catalog), type: t('assetLibrary.importTypes.' + kind), name: typeof catalog.name === 'string' ? catalog.name : '' };
   });
 
   function apply(next?: Settings) {
@@ -205,7 +212,7 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
       </span>
       <Button variant="secondary" size="sm" {...{ type: 'button', onClick: () => { open.value = true; } }}>{t('nodeImport.edit')}</Button>
     </div>
-    {!summary.value.name.trim() && <small class="ap-import-warning" role="status">{t('nodeImport.incomplete')}</small>}
+    {summary.value.missing && <small class="ap-import-warning" role="status">{t('declaredPreview.requiredField',{field:t(summary.value.missing)})}</small>}
     {submission.value === 'pending' && <small role="status">{t('storage.phases.preparing')}</small>}
     {submission.value === 'unconfirmed' && <small role="status">{t('taskPanel.unconfirmed')}</small>}
     {operation.value && <Button size="sm" variant="secondary" {...{type:'button',onClick:details}}>
@@ -264,9 +271,11 @@ const SettingsDialog = defineComponent((props: { form: ImportFormState; onClose:
                 </div>
               : <ImportForm form={form.value} />}
           </div>
+          {!choosing.value && missingImportField(catalogFromForm(form.value)) &&
+            <small role="status">{t('declaredPreview.requiredField',{field:t(missingImportField(catalogFromForm(form.value))!)})}</small>}
           <div class="ap-import-actions">
             <Button variant="secondary" size="md" {...{ type: 'button', onClick: () => props.onClose() }}>{t('nodeImport.cancel')}</Button>
-            {!choosing.value && <Button variant="primary" size="md" disabled={!form.value.name.trim()}
+            {!choosing.value && <Button variant="primary" size="md"
               {...{ type: 'button', onClick: apply }}>{t('nodeImport.apply')}</Button>}
           </div>
         </div>

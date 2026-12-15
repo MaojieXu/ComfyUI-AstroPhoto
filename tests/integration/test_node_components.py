@@ -244,6 +244,8 @@ def test_declared_folder_and_selection_reuse_frames(extension):
     app.add_routes(extension.routes)
     folder = extension.home / "frames"
     folder.mkdir()
+    (folder / "notes.txt").write_text("notes")
+    (folder / "catalog.json").write_text("{}")
     names = ["one.fit", "two.fit", "other.fit"]
     for index, name in enumerate(names):
         fits.writeto(folder / name, np.arange(64, dtype="float32").reshape(8, 8) + index)
@@ -252,6 +254,8 @@ def test_declared_folder_and_selection_reuse_frames(extension):
         "1": {"type": "AstroPhotoFolderSource", "inputs": {"source": str(folder)}},
         "2": {"type": "AstroPhotoExtractFiles", "inputs": {
             "folder_path": {"node": "1", "port": "folder_path"}, "selection": json.dumps(names[:2])}},
+        "4": {"type": "AstroPhotoExtractFile", "inputs": {
+            "folder_path": {"node": "1", "port": "folder_path"}, "selection": "notes.txt"}},
         "3": {"type": "TestMultiplyPixelsBatch", "inputs": {
             "image": {"node": "1", "port": "folder_path"}, "factor": 2}},
     }
@@ -279,7 +283,20 @@ def test_declared_folder_and_selection_reuse_frames(extension):
                             image.load()
                     return body
 
-                assert (await preview("2", members=True))["total"] == 3
+                assert (await preview("2", members=True))["total"] == 5
+                assert (await preview("4", members=True))["total"] == 3
+                assert (await preview("1"))["file_count"] == 5
+                invalid = await client.post(api.BASE + "/node-components/preview", headers=origin, json={
+                    "tab": tab, "binning": 2, "graph": graph,
+                    "target": {"node": "4", "direction": "output", "port": "file_path"}})
+                assert invalid.status == 422, await invalid.text()
+                muted = {**graph, "3": {"type": "TestMultiplyPixelsBatch", "inputs": {"factor": 2}}}
+                gap = await client.post(api.BASE + "/node-components/preview", headers=origin, json={
+                    "tab": tab, "binning": 2, "graph": muted,
+                    "target": {"node": "3", "direction": "output", "port": "result"}})
+                assert gap.status == 404, await gap.text()
+                details = (await gap.json())["error"]["details"]
+                assert (details["missing_node"], details["missing_port"]) == ("3", "image")
                 for node, count in (("1", 3), ("2", 2), ("3", 3)):
                     first = await preview(node)
                     assert len(first["frames"]) == count

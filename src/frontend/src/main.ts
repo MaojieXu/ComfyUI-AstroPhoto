@@ -24,12 +24,13 @@ export function initializeFrontend(host: ComfyApp, bundles: readonly FrontendBun
     name: 'AstroPhoto.Sidebar',
     setup() {
       startWorkflowCache(host);
-      bindImportReceipts(host);
+
       const session = startStorageSession(host);
       watch(session.lifecycle, state => {
         if (state && ['resetting','closing','closed'].includes(state.lifecycle_status)) endImportSession();
       });
       const { global } = createFrontendI18n(bundles);
+      bindImportReceipts(host, key=>global.t(key));
       watchLocale(host, document.documentElement, locale => { global.locale.value = locale; });
       bindTaskTracking(session.ready, session.foreground, (key, values, fallback) => global.t(key, values ?? {}, fallback ?? ''));
       registerSidebar(host, bundles);

@@ -30,7 +30,7 @@ def test_route_conflict_leaves_unopened_data_root_intact(extension, monkeypatch)
     assert [route.path for route in extension.routes] == ["/astrophoto/v1/storage"]
 
 
-def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeypatch, tmp_path):
+def test_v3_load_registers_once_and_host_opens_the_library(extension, monkeypatch, tmp_path):
     root = extension.home / ".astrophoto"
     cli = ModuleType("comfy.cli_args")
     cli.args = SimpleNamespace(listen="127.0.0.1", multi_user=False, enable_cors_header=None)
@@ -68,18 +68,16 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             response = await client.get(STATUS_PATH)
             online = await response.json()
             assert online["status"] == "ok"
-            assert online["storage"]["status"] == "not_open"
-            assert online["storage_instance_id"] is None
-            assert online["capabilities"]["database"] == {"available": False, "reason": "STORAGE_NOT_OPEN"}
-            assert not root.exists()
-
+            await asyncio.to_thread(plugin.runtime.lifecycle.wait)
+            assert plugin.runtime.lifecycle.phase == "ready"
+            assert (root / "database/assets.db").is_file()
             endpoint = "/astrophoto/v1/storage/open"
             trace_id = "0123456789abcdef0123456789abcdef"
             denied = await client.post(endpoint, json={}, headers={
                 "X-AstroPhoto-Agent": "1", "traceparent": f"00-{trace_id}-0123456789abcdef-01",
             })
             assert denied.status == 403
-            assert not root.exists()
+            assert plugin.runtime.lifecycle.phase == "ready"
             opened = await client.post(endpoint, json={}, headers={"Sec-Fetch-Site": "same-origin"})
             assert opened.status in {200, 202}
             await asyncio.to_thread(plugin.runtime.lifecycle.wait)

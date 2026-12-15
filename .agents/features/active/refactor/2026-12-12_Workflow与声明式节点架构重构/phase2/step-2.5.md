@@ -2,9 +2,9 @@
 
 [阶段概览](plan.md) · [上一步 · 自动开库与侧栏解耦](step-2.4.md) · [下一步 · Phase 1–2 测试闭环](plan.md#phase-12-测试闭环) · [验收矩阵](../closure/test-matrix.md)
 
-**需求已确认，待实施、待验收。** 本步解决用户在画布上选择文件、查看结果、配置入库时，界面所示与实际处理范围不一致的问题。下文编号来自 2026-12-14 产品审查，与早期代码审查分别计数。
+**业务已实现，[第二次测试闭环](../phase2-test/report.md)进行中，待用户验收。** 本步解决用户在画布上选择文件、查看结果、配置入库时，界面所示与实际处理范围不一致的问题。下文编号来自 2026-12-14 产品审查，与早期代码审查分别计数。
 
-只处理纯 AstroPhoto 主图，使用七个 Core 节点和隔离的 Python 测试扩展。无需安装或启用 Siril。保留全局预览倍率、手动刷新、单 Live、按文件名保存选集、正式执行才发布或入库的规则。子图、混合工作流、通用 Analysis 和 Feedback 运行机制继续延期。
+只处理纯 AstroPhoto 主图，使用七个 Core 节点和隔离的 Python 测试扩展。无需安装或启用 Siril。保留全局预览倍率、当前节点可见时直接修改后自动预览、按文件名保存选集、正式执行才发布或入库的规则。子图、混合工作流、通用 Analysis 和 Feedback 运行机制继续延期。
 
 ## 交付目标
 
@@ -36,7 +36,7 @@ FolderSource(100) → ExtractFiles(前 17 张) → Batch Multiply(×2) → Avera
 
 1. 以目标宿主正式生成的执行请求为对照。参考 ComfyUI 前端的 `utils/executionUtil.ts` 和 `lib/litegraph/src/subgraph/ExecutableNodeDTO.ts` 中的输入解析。优先复用宿主公开能力，不引入对 reference 目录的运行依赖，不为预览提交正式队列。
 2. 核对 `src/frontend/src/node_components/preview/graph.ts` 的 `graphInputs()` 与 `dependencies()`。普通输入和自动增长输入均按有效来源、输出槽和输入顺序解析。旁路无匹配输入、静音、缺少必需连线时遵循宿主语义。可选输入缺失按声明处理。无法可靠解析时说明节点、端口与原因，不猜测上游。
-3. `preview/DeclaredPreview.tsx` 与 `selectionWidget.tsx` 共用该解析结果。即使连线 ID 未变，切换模式也应使受影响的旧图和候选失效。手动模式等待刷新，Live 只计算最新有效输入。旧回包不得覆盖新状态。
+3. `preview/DeclaredPreview.tsx` 与 `selectionWidget.tsx` 共用该解析结果。即使连线 ID 未变，切换模式也应使受影响的旧图和候选失效。U07 生效，当前节点直接修改防抖 200 ms，下游过期后重新展开取图。旧回包不得覆盖新状态。
 4. 对照 `src/astrophoto/workflow/preview/{routes,service,compute}.py` 核实成员查询和取图使用相同有效图。优先沿用现有 `type + inputs` 快照，避免前后端各自解释一遍旁路。保留预览只读和正式运行独立提交的边界。
 
 ## 2. 来源、搜索和实际交付范围一致（P1-04、P2-03）
@@ -92,11 +92,11 @@ FolderSource(100) → ExtractFiles(前 17 张) → Batch Multiply(×2) → Avera
 
 ## 测试与验收
 
-所有场景均待执行。业务阶段记录实现偏差和隔离演示，随后在 Phase 1–2 测试闭环补齐可重复用例。浏览器替身、原生执行器与用户实机确认分开记录。
+自动化与实机结果分别见[矩阵](../phase2-test/test-matrix.md)和[验收单](../phase2-test/acceptance.md)。业务阶段记录实现偏差和隔离演示，随后在 Phase 1–2 测试闭环补齐可重复用例。浏览器替身、原生执行器与用户实机确认分开记录。
 
 | 场景 | 操作 | 通过条件与证据 |
 | --- | --- | --- |
-| S5、S7 · P1-02 | 固定 100 张样本，正常、旁路、静音、恢复，再试连续旁路与不匹配端口 | 比较宿主执行输入、候选和预览依赖。分别得到 18、101、必需输入缺失、18。覆盖手动与 Live，无旧图冒充新结果 |
+| S5、S7 · P1-02 | 固定 100 张样本，正常、旁路、静音、恢复，再试连续旁路与不匹配端口 | 比较宿主执行输入、候选和预览依赖。分别得到 18、101、必需输入缺失、18。覆盖自动取图与重新展开，无旧图冒充新结果 |
 | S6、S7 · P1-04 | 目录 A 100 张切 B 30 张，让 A 最后返回。加载中点击全选，随后搜索匹配 6 张，按上例操作 | 旧目录操作不生效。结果内全选、反选及全目录选择依次得到 7、1、30。另测缺失文件、断线、空目录及保存重开，核对实际交付名称 |
 | S6、S7 · P2-03 | 同目录放有效 FITS、TXT、JSON，再用旧草稿直接指定 TXT | 单图只能选择受支持图像，手填 TXT 在正式执行时也失败。普通集合仍能交付三份文件，图像与文件数分开核对 |
 | S12 · P1-06 | 比较素材面板与入库节点。Light 缺组合、Dark 缺相机、待校准、普通结果、修正并重开 | 缺项可定位且运行前可见，草稿可保存，无效任务数为 0。普通结果不被误拦，修正后每个终点恰好一条任务 |
@@ -108,3 +108,10 @@ FolderSource(100) → ExtractFiles(前 17 张) → Batch Multiply(×2) → Avera
 ## 交接到 Phase 3
 
 产品审查 P1-05 涉及 MCP 搜索与前端的节点可用性判断，交给 [Step 3.6a](../phase3/plan.md#开发步骤) 统一实现。搜索 FileSource 时不查询未登记的软件。已登记软件的状态接口失败只影响该软件，Core 和其他可用节点仍可检索、查看详情和添加。Phase 2 保持无外部软件的隔离环境，不把该项提前记为通过。
+
+## 实际调用链
+
+1. graph.ts 的 effectiveInput 解析主图普通与动态边，graphInputs、dependencies、入库摘要与选择器复用解析。ComfyUI 独立图序列化和 CPU 数值分层验证。
+2. selectionWidget 监测来源，取消旧请求，按匹配范围或目录更新文件名。ExtractFile 使用 SUFFIXES 校验，PreviewResponse.file_count 表示图像过滤前文件数。普通集合保留附属件。
+3. importForm 共享归属检查。importPreflight 根据 partialExecutionTargets 检查实际入库终点。canvasRun 在安装同步请求拦截前完成异步核对，importReceipts 只消费该请求一次。后端仍校验实际提交。
+4. DeclaredPreview 使用 compare_input，Inspector 仅在有内容时创建分析区及高度分隔条。没有增加 Analysis 或软件专属组件。

@@ -32,7 +32,7 @@ def test_library_tool_reports_an_unregistered_extension():
 
 
 @pytest.mark.parametrize(("phase", "message", "opens_panel"), [
-    ("not_open", "Open the AstroPhoto panel in ComfyUI.", True),
+    ("not_open", "Wait for automatic library startup, then check connection status again.", False),
     ("waiting_retry", "retries opening the library automatically", False),
     ("waiting_user", "follow the storage error and recovery actions", True),
 ])

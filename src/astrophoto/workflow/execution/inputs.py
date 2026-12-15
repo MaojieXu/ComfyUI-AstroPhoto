@@ -135,11 +135,14 @@ def result_scope(owner, metadata, node_id):
     return node_scope(workflow_id, node_id)
 
 
-def selected_paths(folder, names):
+def selected_paths(folder, names, *, suffixes=None):
     """Resolve only direct files and report a disappearing selection before copying."""
     with extract_stage("resolve_selection"):
         root = Path(folder).resolve()
         paths = [root / name for name in names]
+        if suffixes and any(p.suffix.lower() not in suffixes for p in paths):
+            raise StorageError("INVALID_REQUEST", "Select a supported FITS image",
+                               diagnostic=FailureEvidence("resolve_selection", "selection_requires_fits"))
         actual = {p.name for p in root.iterdir() if p.is_file()}
         missing = [p.name for p in paths if p.name not in actual or p.resolve().parent != root]
         if missing:

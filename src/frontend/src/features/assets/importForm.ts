@@ -61,3 +61,19 @@ export function catalogFromForm(form: ImportForm): Record<string, unknown> {
     }
     return catalog;
 }
+
+/** Required ownership fields apply equally to saved drafts and library forms. */
+export function missingImportField(catalog: Record<string,unknown>) {
+    if (typeof catalog.name !== 'string' || !catalog.name.trim()) return 'nodeImport.incomplete';
+    return missingOwnership(catalog);
+}
+
+export function missingOwnership(catalog:Record<string,unknown>) {
+    const grouped = catalog.kind === 'subframe_collection';
+    if (!grouped && catalog.asset_type !== 'master_frame') return;
+    const type = grouped ? catalog.frame_type : catalog.master_type;
+    if (!type || type === 'unknown') return grouped ? 'assetLibrary.catalogFields.frame_type' : 'assetLibrary.facet.master_type';
+    if (catalog.equipment_train_id) return;
+    if (type === 'light' || type === 'flat') return 'assetLibrary.catalogFields.equipment_train_id';
+    if (!catalog.camera_id) return 'assetLibrary.catalogFields.camera_id';
+}

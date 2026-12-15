@@ -226,6 +226,13 @@ def test_rgb_orientation_and_no_disk_space(graph, tmp_path):
     assert list(data[:, 0, 0]) == [1, 2, 3] and data[1, -1, 0] == 9
     assert Image.open(BytesIO(rgb.png)).size == (8, 8)
     assert max(reserves) >= 5760 + data.nbytes
+    for port in inputs:
+        _, result, before, count = asyncio.run(svc.browse(tab, "4", "result", "output", None, "normal", True, port))
+        assert result and before and count == 1
+        expected = asyncio.run(svc.request(tab, "4", port, direction="input", mode="normal", linked=True))
+        assert before.png == expected.png
+        assert before.frame_id == expected.frame_id
+        assert before.curve.channels != result.curve.channels
     svc.set_best(rgb)
 
     def no_space(size):

@@ -14,7 +14,7 @@ import CaptureFields from './CaptureFields.vue';
 import LibraryError from './LibraryError.vue';
 import { listProjects } from './projects/api';
 import {
-    catalogFromForm, frameTypes, type ImportForm,
+    missingOwnership, catalogFromForm, frameTypes, type ImportForm,
 } from './importForm';
 import './assets.css';
 
@@ -64,8 +64,7 @@ const { resource: masters, refresh: refreshMasters } = useResource(computed(() =
 }));
 const lastCandidates = shallowRef<Master[]>([]);
 const calibrationPending = computed(() => form.value.masterIds.length > 0 && masters.value.state !== 'ready');
-const ownershipMissing = computed(() => capture.value && (purpose.value === 'unknown' ||
-  (requiresTrain.value ? !form.value.trainId : !form.value.cameraId)));
+const ownershipMissing = computed(() => !!missingOwnership(catalogFromForm(form.value)));
 const calibrationRows = computed(() => calibrationTypes(form.value.frameType).map(type => {
   const candidates = lastCandidates.value.filter(master => master.master_type === type);
   return {
