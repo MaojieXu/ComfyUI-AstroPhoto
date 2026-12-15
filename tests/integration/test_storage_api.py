@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from astrophoto.api.routes import register_routes
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
-from astrophoto.core.config import AppConfig, write_json_atomically
+from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto.app import AstroPhotoRuntime
 
@@ -740,16 +740,14 @@ def test_delete_removes_formal_outputs_and_associated_catalog_records(coordinate
     capture.write_bytes(b"original capture")
     external.write_bytes(b"reference only")
     output_id = str(uuid4())
-    key = f"outputs/{output_id}/stretched.fit"
+    key = f"outputs/{output_id}/result.fit"
     output = source_root / key
     output.parent.mkdir(parents=True)
     output.write_bytes(b"processed image")
-    write_json_atomically(output.with_name("manifest.json"), {
-        "producer": "siril-autostretch-v1", "instance_id": storage.workspaces.instance_id,
-        "workspace_id": source.id, "run_id": output_id, "command_id": "autostretch", "state": "completed",
-    })
+    manifest = output.with_name("manifest.json")
+    manifest.write_bytes(b"user file")
     storage.library.record_output(output_id, source.id, key, None, {
-        "producer": "siril-autostretch-v1", "command_id": "autostretch", "size_bytes": output.stat().st_size,
+        "producer": "example", "command_id": "copy", "size_bytes": output.stat().st_size,
         "mtime_ns": output.stat().st_mtime_ns,
     })
     unrelated = source_root / "notes.txt"
@@ -766,7 +764,7 @@ def test_delete_removes_formal_outputs_and_associated_catalog_records(coordinate
             impact = await before.json()
             assert before.status == 200, impact
             assert set(impact["asset_ids"]) == {managed_id, reference_id}
-            assert output.with_name("manifest.json").relative_to(source_root).as_posix() in impact["files"]
+            assert manifest.relative_to(source_root).as_posix() not in impact["files"]
             result = await client.delete(locations + source.id, headers=LOCAL, json={
                 "expected_revision": source.revision, "impact_revision": impact["impact_revision"],
             })
@@ -779,6 +777,7 @@ def test_delete_removes_formal_outputs_and_associated_catalog_records(coordinate
             })
             assert last.status == 409 and (await last.json())["error"]["code"] == "DEFAULT_WORKSPACE_REQUIRED"
         assert not old_path.exists() and not output.exists()
+        assert manifest.read_bytes() == b"user file"
         assert capture.read_bytes() == b"original capture"
         assert unrelated.read_bytes() == b"user notes" and not (target_root / unrelated.name).exists()
         return managed_id, reference_id
@@ -792,7 +791,7 @@ def test_delete_removes_formal_outputs_and_associated_catalog_records(coordinate
         assert [row["id"] for row in snapshot["workspaces"]] == [target["id"]]
         assert not restarted.assets.list()["assets"]
         assert not restarted.library.has_output(output_id)
-        assert not output.with_name("manifest.json").exists()
+        assert manifest.read_bytes() == b"user file"
         assert external.read_bytes() == b"reference only"
     finally:
         restarted.close()

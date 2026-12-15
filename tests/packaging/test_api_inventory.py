@@ -17,25 +17,12 @@ def test_registered_http_definitions_match_inventory():
     assert http_inventory() == {key: snapshot[key] for key in ('http', 'http_schemas')}
 
 
-def test_siril_bundle_routes_are_listed_only_when_registered(extension):
-    from importlib import import_module
-    from types import SimpleNamespace
-
-    from aiohttp.web import RouteTableDef
-
-    bundle_module = import_module("astrophoto_software.siril.bundle")
-    host_registry = import_module("astrophoto.api.routes")
-    base = {(row.method, row.path) for row in registered_routes()}
-    host_routes = RouteTableDef()
-    host_registry.register_routes(host_routes, SimpleNamespace(processing_bundle=bundle_module.SirilBundle()))
-    complete = {(row.method, row.path) for row in host_routes}
+def test_registered_routes_match_shipped_groups():
     snapshot = json.loads((ROOT / 'docs/api/inventory.json').read_text(encoding='utf-8'))['http']
     expected = {(row['method'], BASE + row['path']) for group in snapshot.values() for row in group}
-    optional = {(row['method'], BASE + row['path']) for row in snapshot['siril']}
-    assert len(base) == len(expected - optional)
-    assert len(complete) == len(expected)
-    assert complete == expected
-    assert base == expected - optional
+    actual = [(row.method, row.path) for row in registered_routes()]
+    assert len(actual) == len(expected)
+    assert set(actual) == expected
 
 
 def test_http_schema_coverage_and_references():

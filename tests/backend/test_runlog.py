@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from astrophoto.core.errors import FailureEvidence, StorageError
-from astrophoto.system.log_events import Attachment, Correlation, EventFields, LogEventError, build_event
+from astrophoto.system.log_events import Correlation, EventFields, LogEventError, build_event
 from astrophoto.system.runlog import RunLog, context
 from astrophoto.system.startup_log import StartupLog
 
@@ -25,25 +25,6 @@ def session(tmp_path):
 
 def events(log):
     return [json.loads(line) for line in log.snapshot()[1].splitlines()]
-
-
-def test_event_and_siril_output_are_written_to_same_line(session):
-    writer, log = session
-    assert writer.record(
-        "siril.run", "finished", outcome="failed", stage="run_script",
-        reason_code="siril_nonzero_exit", error_code="SIRIL_RUN_FAILED", failure_role="primary",
-        source="host.siril", siril_run_id="a" * 32,
-        attachment=Attachment("siril_output_tail", "exit 1\n"), attrs={"command": "stack"}) is True
-    entry, = events(log)
-    assert set(entry) == ENTRY_FIELDS
-    assert entry["severity_text"] == "ERROR"
-    assert entry["source"] == "backend"
-    assert entry["event_name"] == "siril.run"
-    assert entry["body"] == "Siril run: failed (SIRIL_RUN_FAILED) at run_script: siril_nonzero_exit"
-    attributes = entry["attributes"]
-    assert attributes["siril_run_id"] == "a" * 32
-    assert attributes["command"] == "stack"
-    assert attributes["attachment"] == {"kind": "siril_output_tail", "text": "exit 1\n"}
 
 
 def test_concurrent_events_and_move_keep_one_complete_session(session, tmp_path):
@@ -154,8 +135,8 @@ def test_lost_records_are_reported_once_writing_resumes(session, monkeypatch):
 
 def test_progress_body_reads_in_progress_instead_of_the_bare_phase(session):
     writer, log = session
-    assert writer.record("siril.run", "progress", source="host.siril", attrs={"command": "stack"}) is True
+    assert writer.record("preview.job", "progress", source="host.preview") is True
     entry, = events(log)
-    assert entry["body"] == "Siril run: in progress"
+    assert entry["body"] == "Preview job: in progress"
     assert entry["severity_text"] == "INFO"
     assert set(entry) == ENTRY_FIELDS

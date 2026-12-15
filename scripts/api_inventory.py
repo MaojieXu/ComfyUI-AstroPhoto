@@ -21,7 +21,6 @@ if str(ROOT / "src") not in sys.path:
 
 from astrophoto.api.routes import BASE, register_routes
 from astrophoto.mcp.server import create_server
-from astrophoto_software.siril.bundle import SirilBundle
 
 
 def registered_routes(bundle=None):
@@ -65,7 +64,7 @@ def order_schema_enums(value):
 def http_inventory():
     groups = {}
     adapters = {}
-    for route in registered_routes(SirilBundle()):
+    for route in registered_routes():
         spec = route.handler.astrophoto_route
         if (route.method, route.path) != (spec.method, BASE + spec.path):
             raise ValueError(f'Registered route and contract disagree for {route.method} {route.path}')

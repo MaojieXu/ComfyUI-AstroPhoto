@@ -16,7 +16,8 @@ def test_supported_unknown_and_unsupported_versions_are_distinct(monkeypatch):
     monkeypatch.setattr(compatibility, "_frontend_version", lambda: "1.59.6")
     result = compatibility.payload(_runtime())
     assert result["state"] == "supported"
-    assert [item["state"] for item in result["components"]] == ["supported", "supported", "unavailable"]
+    assert [item["component"] for item in result["components"]] == ["backend", "frontend"]
+    assert [item["state"] for item in result["components"]] == ["supported", "supported"]
 
     monkeypatch.setattr(compatibility, "_backend_version", lambda: "0.47.0")
     result = compatibility.payload(_runtime())
@@ -27,7 +28,7 @@ def test_supported_unknown_and_unsupported_versions_are_distinct(monkeypatch):
     monkeypatch.setattr(compatibility, "_frontend_version", lambda: None)
     result = compatibility.payload(_runtime())
     assert result["state"] == "unverified"
-    assert {item["state"] for item in result["components"]} == {"unverified", "unavailable"}
+    assert {item["state"] for item in result["components"]} == {"unverified"}
 
 
 def test_status_payload_includes_compatibility(monkeypatch):

@@ -187,7 +187,7 @@ class Operations:
             receipt["retryable"] = len(self.runtime.imports.retryable(row))
         cancellable = row.phase not in TERMINAL and row.phase != "committed"
         result = {"operation_id": row.id, "kind": row.kind, "phase": row.phase,
-                  "uncertain": row.error in {"EXPORT_COMMIT_UNCERTAIN", "SIRIL_RESULT_UNCONFIRMED"},
+                  "uncertain": row.error == "EXPORT_COMMIT_UNCERTAIN",
                   "workspace_id": row.plan.get("workspace_id"), "receipt": receipt,
                   "created_ns": row.created_ns,
                   "origin": row.request.get("origin", "browser") if isinstance(row.request, dict) else "browser",
@@ -282,7 +282,7 @@ class Operations:
             partial = phase == "completed" and classify_status({"phase": phase, "receipt": receipt})["status"] == "partial"
             outcome = ("partial" if partial else {"completed": "succeeded", "failed": "failed",
                                                   "cancelled": "cancelled"}.get(phase)) if terminal else None
-            if changes.get("error") in {"EXPORT_COMMIT_UNCERTAIN", "SIRIL_RESULT_UNCONFIRMED", "OPERATION_UNCONFIRMED"}:
+            if changes.get("error") in {"EXPORT_COMMIT_UNCERTAIN", "OPERATION_UNCONFIRMED"}:
                 outcome = "unconfirmed"
             failed = outcome in {"failed", "partial", "unconfirmed"}
             total = receipt.get("total", len(row.plan.get("files", ())))

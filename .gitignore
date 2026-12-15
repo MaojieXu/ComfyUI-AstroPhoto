@@ -124,7 +124,6 @@ __screenshots__/
 /.artifact/frontend-migration/
 /.artifact/
 /测试数据/
-/.artifact/frontend-migration-siril/
 /.artifact/react-sidebar/host-evidence.json
 /.codex/config.toml
 /.cursor/mcp.json

@@ -165,7 +165,7 @@ AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-su
 | 范围 | 入口 |
 | --- | --- |
 | 项目主题作用域 | `src/frontend/src/styles/theme.css` |
-| 项目作用域样式 | `src/frontend/src/shared/`、`src/frontend/src/features/*/`、`src/astrophoto_software/siril/frontend/*.css` |
+| 项目作用域样式 | `src/frontend/src/shared/`、`src/frontend/src/features/*/` |
 | 宿主 token 与字体 | `reference/ComfyUI_frontend/packages/design-system/src/css/style.css`、`_palette.css`、`fonts.css` |
 | 宿主控件类名 | `reference/ComfyUI_frontend/src/components/ui/`、`src/components/common/FormItem.vue`、`src/platform/settings/components/` |
 

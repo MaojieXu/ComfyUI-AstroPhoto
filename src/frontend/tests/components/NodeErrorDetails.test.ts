@@ -6,7 +6,6 @@ import { NodeErrorDialog } from '../../src/features/nodes/errors/NodeErrorDialog
 import { registerNodeErrors } from '../../src/features/nodes/errors/register';
 import { diagnosticsWindow, exceptionClassName, parseErrorCode, timestampDate } from '../../src/features/nodes/errors/state';
 import { createFrontendI18n } from '../../src/i18n';
-import { sirilBundle } from '../../../astrophoto_software/siril/frontend';
 import type { ComfyApp } from '../../src/host/comfy';
 import { app } from '../host';
 
@@ -145,8 +144,8 @@ test('new runs, per-node success and workflow replacement clear the right entrie
 
 test('bare native codes are parsed; free-form messages and unrelated types are not', () => {
   expect(parseErrorCode('STORAGE_UNAVAILABLE\n')).toBe('STORAGE_UNAVAILABLE');
-  expect(parseErrorCode('AstroPhoto/SIRIL_RUN_FAILED: command failed')).toBe('SIRIL_RUN_FAILED');
-  expect(parseErrorCode('Error: AstroPhoto/SIRIL_RUN_FAILED: command failed')).toBeUndefined();
+  expect(parseErrorCode('AstroPhoto/FILE_COPY_FAILED: command failed')).toBe('FILE_COPY_FAILED');
+  expect(parseErrorCode('Error: AstroPhoto/FILE_COPY_FAILED: command failed')).toBeUndefined();
   expect(parseErrorCode('some lowercase text')).toBeUndefined();
   expect(exceptionClassName('<class \'module.StorageError\'>')).toBe('StorageError');
   expect(exceptionClassName('module.Deep.StorageError')).toBe('StorageError');
@@ -216,7 +215,7 @@ test('node removal releases the widget and the dialog presents only reliable fie
     expect(first.element.textContent).toBe('');
     const view = mount(NodeErrorDialog, {
       props: { error: {
-        code: 'STORAGE_UNAVAILABLE', nodeType: 'AstroPhotoSirilAutoStretch', nodeTitle: 'Auto stretch',
+        code: 'STORAGE_UNAVAILABLE', nodeType: 'AstroPhotoFileSource', nodeTitle: 'Import File',
         promptId: 'prompt-1', timestamp: 1765000000000, exceptionType: 'StorageError',
       }, onClose: vi.fn(), onExport: vi.fn() },
       global: { plugins: [createFrontendI18n()] },
@@ -248,17 +247,6 @@ test('the dialog localizes fields and omits run ID and time when the host did no
   expect(view.text()).toContain('技术详情');
   expect(view.text()).not.toContain('宿主运行 ID');
   expect(view.text()).not.toContain('发生时间');
-  view.unmount();
-});
-
-test('bundle-specific error codes use the bundle dictionary in the node dialog', () => {
-  const i18n = createFrontendI18n([sirilBundle]);
-  const view = mount(NodeErrorDialog, {
-    props: { error: { code: 'SIRIL_RUN_FAILED', nodeType: 'AstroPhotoSirilAutoStretch', nodeTitle: 'Auto stretch' },
-      onClose: vi.fn(), onExport: vi.fn() },
-    global: { plugins: [i18n] },
-  });
-  expect(view.text()).toContain('Siril processing failed.');
   view.unmount();
 });
 

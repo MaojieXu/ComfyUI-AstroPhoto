@@ -195,7 +195,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 页面在画布 WebSocket 上发送 `{"cache_snapshot":{"revision":整数,"tabs":{标签实例 UUID: [节点执行 ID]}}}`。节点列表为 `null` 时保留该标签已知的节点。服务端用 `cache_result` 返回当前请求的修订号和 `error`，成功时 `error` 为 `null`。超限或无法解析的快照返回仅含错误码的 `cache_result`。标签快照与缓存归属由连接确定，连接结束后服务端清理该连接拥有的缓存。
 
-## Siril 与科学预览
+## 科学预览
 
 旧版 `POST /node-components/fits-preview` 携带 cache_node 时需要对应的缓存来源。若该声明节点缺少文件源输入，返回 404 PREVIEW_NOT_FOUND。普通声明节点使用 `POST /node-components/preview`。
 
@@ -205,27 +205,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | `POST /node-components/preview` | 开库并同步标签后提交 `tab, graph, binning, target`。浏览器附递增的 `sequence`，迟到的不同快照返回 OPERATION_CANCELLED。节点输入支持字段值、`{node,port}` 连线和动态端口的有序连线数组。文件选择控件指定 `target.members_only=true` 和关联的目录输入时只返回当前成员清单，不渲染、不提交正式任务、不取代画布预览快照。按方向、端口与可选源帧标识返回帧清单、版本、原始及预览宽高和 Base64 PNG。省略帧时选首帧，空集合或无匹配帧只返回清单。列帧成功后选中帧处理失败时，错误 details 含 frames、frame，可提供 preview_reason。指定 compare_input 时可同时返回对应输入图。通道数不同则 independent_stretch 为 true，独立渲染并禁用滑动对照。只更新预览缓存。 |
 | `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。成功时返回 `image/png` 正文，尺寸、通道数与位深位于 `X-Preview-Width`、`X-Preview-Height`、`X-Preview-Channels`、`X-Preview-Bitpix` 响应头。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
 | `GET /previews/settings`、`PUT /previews/settings` | 读取或保存默认倍率 `default_factor`。档位为 1、2、4、8、16。 |
-
-以下路径相对于 `/astrophoto/v1`。信任边界和错误封装见[通用约定](../README.md#http-通用约定)，处理结果及资源生命周期见[Siril 领域](../../modules/siril.md)。
-
-| 方法和路由 | 请求、结果与副作用 |
-|---|---|
-| `GET /software/siril` | 返回服务器 OS、目标版本与状态；生效时包含路径、实际版本和验证时间。 |
-| `POST /software/siril/discover` | 返回候选路径、来源、实际探测版本及验证状态，不自动写配置。 |
-| `PUT /software/siril` | 接收 `path` 绝对 CLI 路径。能力探测通过后，同一次配置更新保存路径并启用 Siril。 |
-| `DELETE /software/siril` | 清除当前保存配置。 |
-| `PUT /software/siril/enabled` | 接收 `enabled` 并更新软件启用状态，软件服务负责校验可用性。 |
-| `GET /software/siril/commands` | 返回命令目录；实际本机能力取决于已安装软件。 |
-| `POST /siril/crop-preview` | 读取 FITS 裁剪预览。传入 `kind`（`file` 或 `folder`）和 `source`（输入路径，单张也接受素材标识）。文件夹可传 `frame`，按成员文件名选择参考帧，省略时使用第一帧。返回原图 `width`、`height`、`cfa_period`、当前 `frame`、实际文件 `path`、候选 `frames` 及 Base64 `png`。 |
-| `POST /siril/result-preview` | 提供 `owner` 和结果文件绝对 `image_path`，异步生成仅供显示的自动拉伸预览，返回 HTTP 202 与作业标识；通过现有预览作业接口查询、读取或取消。不会发布或覆盖正式节点结果。 |
-| `GET /siril/spcc-references` | 读取已配置的 Siril 光谱数据库，返回传感器、滤镜及白参考分类列表；不可读取时返回错误，不改变用户的 Siril 配置。 |
-| `POST /siril/single-image-preview/{kind}` | 提供节点结果作用域 `owner`、`image_path` 和对应节点参数；线性匹配、引导滤波、图像算术及反卷积可按模式提供 `reference_path`。支持的处理种类由 Siril 路由定义。`asinh` 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），处理前后使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他种类可提供 `input_factor`，显示方式沿用原有行为。异步生成处理前后 PNG，仅更新节点作用域中的 `previews/`；输入或参考文件版本变化后作业失效。使用预览作业接口查询、读取与取消。 |
 | `GET /fits/assets` | 可选 `after` 游标，分页列出已登记 FITS 名称和资产 ID；像素有效性在读取时检查。 |
 | `GET /previews/settings` | 返回画布预览尺寸与范围及设置修订号。 |
 | `PUT /previews/settings` | 接收 `expected_revision` 和 `canvas`，校验并保存画布预览尺寸。 |
-| `POST /previews/siril/{command_id}` | 必须提供 `owner`、`parameters` 及 `asset_id` 或 `image_path` 恰好一个，其他支持预览的命令可传 `formal_id`。AutoStretch 在原分辨率处理，接受 `display_factor`（1、2、4、8，默认 2）与 `display_linked`（布尔值，默认 true），前后 PNG 使用源图的共同统计显示参数；若提供 `input_factor`，只允许 1。其他命令的 `input_factor` 可为 1、2、4、8，默认 2。AutoStretch 每个 owner 只保留当前结果。返回 HTTP 202 与作业标识。未知或不支持预览的命令返回 `PREVIEW_NOT_FOUND`，输入无效返回 `INVALID_REQUEST`。 |
-| `GET /previews/jobs/{id}` | 返回作业状态、图像、尺寸、输入 revision、参数和错误。就绪结果返回实际 `input_factor` 及显示尺寸；上述两个试点还返回 `display_factor` 和 `display_linked`。`?wait=1&display=1` 可等到显示图就绪，内存路径通过 `display_ready` 提示 PNG 可读。只有可供正式执行的 FITS 发布后才提供 `image_path`。最终响应若含 `replace_display`，应重新获取结果 PNG。 |
-| `DELETE /node-results/{owner}` | 撤销节点结果作用域，停止对应 AutoStretch 预览并清理当前结果；正在准备的结果不能再发布。 |
-| `POST /previews/jobs/{id}/cancel` | 请求取消候选；不能仅据请求发出认定任务已停止。 |
-| `GET /previews/jobs/{id}/validate` | 重新检查缓存、素材 revision 和依赖。 |
-| `GET /previews/jobs/{id}/{side}` | `side` 为 `before` 或 `after`，返回所属 PNG；其他值返回 `PREVIEW_NOT_FOUND`。 |
+| `DELETE /node-results/{owner}` | 撤销节点结果作用域并释放相关预览。 |

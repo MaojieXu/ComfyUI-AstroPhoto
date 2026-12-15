@@ -105,7 +105,7 @@ pnpm -C src/frontend test
 
 分组、单项、发行与真实宿主命令见[开发指南](docs/development.md#常用命令)；测试落点按该节的落点规则判定。
 
-- MCP 测试与 Siril 测试同样共用根 pytest 配置和同一个开发环境，Siril 测试位于 `src/astrophoto_software/siril/tests/`；不能仅凭命令列表断言环境已满足前提。
+- MCP 测试与天文测试节点共用根 pytest 配置和同一个开发环境，天文测试节点用例位于 `src/astrophoto_software/test/tests/`。不能仅凭命令列表断言环境已满足前提。
 - Python 检查使用 Ruff 和 pytest，前端检查使用 lint、typecheck 和组件测试，测试范围按当前阶段执行。前端 `build` 用于生成产物，不代替类型检查或 lint；需要构建产物的验证先确认产物已更新。
 - 前端开发默认使用 `pnpm -C src/frontend watch`，自动更新 `js/main.js` 和 `js/assets/main.css`。启动前检查是否已有适用于当前工作树的监听进程，已有则复用，没有则启动；确认首次构建和本次变更构建成功，失败时报告错误。监听构建成功后无需重复运行 `build`；页面未自动更新时，构建完成后刷新浏览器。发布或任务要求验证独立构建产物时执行 `pnpm -C src/frontend build`。
 - Ruff、lint 和类型检查保留完整输出，不只查看末尾；提交前修复相关检查中的错误和警告，无法完成时报告原因及未覆盖范围。

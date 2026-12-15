@@ -7,39 +7,24 @@ import enMcp from '../../src/i18n/locales/en/mcp.json';
 import zhMcp from '../../src/i18n/locales/zh/mcp.json';
 import enCommon from '../../../../locales/en/main.json';
 import zhCommon from '../../../../locales/zh/main.json';
-import enSiril from '../../../astrophoto_software/siril/frontend/locales/en/siril.json';
-import zhSiril from '../../../astrophoto_software/siril/frontend/locales/zh/siril.json';
 import { catalogProblems, coverageProblems, messageLeaves, sourceKeys } from '../../src/i18n/check';
 import { createFrontendI18n } from '../../src/i18n';
 import { errorText } from '../../src/i18n/errorText';
-import { sirilBundle } from '../../../astrophoto_software/siril/frontend';
-
-// Supplement to CASE-07/10-A: the migration moved the sidebar dictionary into
-// frontend/src and the Siril dictionary into the bundle. The rules live in
-// src/i18n/check.ts, which the build runs as well, so a missing Chinese entry
-// fails the build instead of shipping as a raw key.
 test('07: the dictionaries stay in step in both languages', () => {
   expect(messageLeaves(enSidebar).size).toBeGreaterThan(300);
   expect([
     ...catalogProblems({ name: 'sidebar', en: enSidebar, zh: zhSidebar }),
     ...catalogProblems({ name: 'assets', en: enAssets, zh: zhAssets }),
     ...catalogProblems({ name: 'mcp', en: enMcp, zh: zhMcp }),
-    ...catalogProblems({ name: 'siril', en: enSiril, zh: zhSiril }),
     ...catalogProblems({ name: 'main', en: enCommon, zh: zhCommon }),
   ]).toEqual([]);
 });
 
-test('07: the shipped bundle messages merge into both interface locales', () => {
-  const i18n = createFrontendI18n([sirilBundle]);
-  const en = messageLeaves({ siril: enSiril });
-  const zh = messageLeaves({ siril: zhSiril });
-  const key = 'siril.purpose';
-  expect(en.has(key) && zh.has(key)).toBe(true);
+test('07: the sidebar messages resolve in both interface locales', () => {
+  const i18n = createFrontendI18n([]);
   i18n.global.locale.value = 'en';
-  expect(i18n.global.t(key)).toBe(en.get(key));
   expect(i18n.global.t('nav.assets')).toBe(messageLeaves(enSidebar).get('nav.assets'));
   i18n.global.locale.value = 'zh';
-  expect(i18n.global.t(key)).toBe(zh.get(key));
   expect(i18n.global.t('nav.assets')).toBe(messageLeaves(zhSidebar).get('nav.assets'));
 });
 

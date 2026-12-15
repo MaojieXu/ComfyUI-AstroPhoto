@@ -25,12 +25,11 @@
     "build": "vite build",
     "test": "vite build && vitest run",
     "typecheck": "vue-tsc --noEmit",
-    "lint": "cd ../.. && eslint --config src/frontend/eslint.config.mjs src/frontend/src src/frontend/frontend-entry.ts src/astrophoto_software --max-warnings 0",
+    "lint": "cd ../.. && eslint --config src/frontend/eslint.config.mjs src/frontend/src src/frontend/frontend-entry.ts --max-warnings 0",
     "watch": "vite build --watch",
     "test:host": "node tests/host/host-runtime.mjs",
     "test:equipment-host": "node tests/host/equipment-host.mjs",
     "test:storage-host": "node tests/host/storage-host.mjs",
-    "test:siril-host": "node tests/host/siril-host.mjs",
     "check:build": "node scripts/check-build.mjs",
     "check:proxy": "node scripts/check-proxy.mjs",
     "check:design": "node scripts/check-design-tokens.mjs"

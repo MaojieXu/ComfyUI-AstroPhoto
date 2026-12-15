@@ -201,7 +201,7 @@ workflow 分类按标签实例定位纯 AstroPhoto 声明式主图。关闭再�
 | `workflow_run` | 传 canvas_id、revision 和 request_id 生成一次主图提交，返回宿主确认的 `task_id`。提交和回查共享请求 ID。 |
 | `workflow_status` | 按任务或提交请求查状态及产物。 |
 | `workflow_cancel` | 调用宿主单任务取消接口。 |
-| `artifact_get` | 根据任务历史返回产物元数据和可读状态。宿主 View 产物返回相对地址，AstroPhoto 正式 FITS 返回已登记的本地路径；Siril 会话产物包含布尔 `cleanup_pending`，表示结果已发布但恢复标记待清理。 |
+| `artifact_get` | 根据任务历史返回产物元数据和可读状态。宿主 View 产物返回相对地址，AstroPhoto 正式 FITS 返回已登记的本地路径；工作流产物包含布尔 `cleanup_pending`，表示结果已发布但恢复标记待清理。 |
 
 查询宿主任务时，待执行和执行中任务可没有 `outputs`；已结束任务须提供对象形式的 `outputs`。任务状态、取消回执或 AstroPhoto 自有产物引用不符合契约时返回 `INVALID_RESPONSE`，不会作为未知状态、空产物或取消失败处理。宿主节点可以返回非文件数据；不符合安全文件引用格式的其他输出不作为可读取产物。
 

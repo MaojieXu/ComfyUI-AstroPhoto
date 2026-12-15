@@ -18,10 +18,10 @@
 | `too_large` | 413 | WARNING | 诊断导出超过上限 |
 | `unavailable` | 503 | ERROR | 存储、数据库或调度不可用 |
 | `internal` | 500 | ERROR | 未预期内部失败 |
-| `external` | 422 | ERROR | Siril 等外部程序失败 |
+| `external` | 422 | ERROR | 外部依赖失败 |
 | `input` | 422 | WARNING | 输入或参数校验失败 |
 
-- `message` 是短英文诊断，供节点宿主和日志详情使用；不是前端主文案。前端通用错误按 `errors.<CODE>` 选择中英文词条，提取文件详情按 `extractErrors` 的阶段和原因选择词条。机器码不翻译，中英文词典按同一键校验；`siril.states` 只保留非错误 UI 状态。
+- `message` 是短英文诊断，供节点宿主和日志详情使用；不是前端主文案。前端通用错误按 `errors.<CODE>` 选择中英文词条，提取文件详情按 `extractErrors` 的阶段和原因选择词条。机器码不翻译，中英文词典按同一键校验。
 - 节点异常沿用 `AstroPhoto/<CODE>: <≤200 字符摘要>`。节点包装层为 `StorageError` 添加前缀和短摘要，详情按接口约定提供可公开的参数。原文仅走用户单独确认的导出。
 - 提取文件节点在宿主错误摘要开头附上阶段、原因和适用的缺失数量（`[extract:<stage>/<reason>[/<missing_count>]]`）。节点内提示、详情与复制摘要用这些字段查本地词条，不从异常自由文本提取说明，不依赖诊断库。相同事实同时写入 `node.execute`，可按宿主运行 ID 与执行节点编号回查；字段不包含文件名或路径。
 - MCP 保持 `CODE: English` 的 Agent 协议；MCP 自有码不进入前端词条表。
@@ -58,11 +58,11 @@
 | `body` | 简短的可读说明。 |
 | `attributes` | 事件的结构化事实，按需附阶段、结果、耗时、错误码、原因及真实业务编号。 |
 
-宿主统一校验、序列化和写入事件，在同一文件锁内协调追加、迁移和读取。Siril 的有界原始输出随事件写入属性，可能包含文件路径和名称。使用实际的请求、任务或追踪编号关联同一次业务操作。
+宿主统一校验、序列化和写入事件，在同一文件锁内协调追加、迁移和读取。使用实际的请求、任务或追踪编号关联同一次业务操作。
 
 事件名使用稳定的点分名称，例如 `backend.started`、`storage.ready`、`http.poll` 和 `mcp.tool`。同类操作沿用已有事件名，通过 `attributes` 中的阶段和结果表达变化。排查需要的 `request_id`、`trace_id`、`operation_id` 或 `mcp_call_id` 在实际存在时写入属性，不额外生成诊断事件编号。
 
-普通日志不记录请求正文、凭据、完整素材路径和原始异常或堆栈。MCP 的四个公开发现入口例外，其工具参数按用户要求写入日志，可能包含路径、凭据和其他原始内容；超过属性大小限制时截断并标记。Siril 的有界原始输出也可能包含路径和文件名。
+普通日志不记录请求正文、凭据、完整素材路径和原始异常或堆栈。MCP 的四个公开发现入口例外，其工具参数按用户要求写入日志，可能包含路径、凭据和其他原始内容；超过属性大小限制时截断并标记。
 
 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 每次调用分别写入开始和结束 `mcp.tool`，以 `mcp_call_id` 关联。开始事件的 `arguments_json` 是原始参数的 JSON 文本，`arguments_truncated` 表示该文本是否被截断；结束事件记录状态和耗时，不保存返回正文。`call_tool` 内部分派的业务工具仍遵循现有日志规则。
 
@@ -76,7 +76,6 @@
 
 宿主路径导入和浏览器直传使用 `operation.queued` 记录受理，`operation.transition` 记录任务终态和计数，`operation.item` 记录失败文件的本次导入序号，`operation.attempt` 记录取消或重试请求。直传的单个文件失败可重试，任务继续等待成功或取消。不记录文件名和完整路径。
 
-Siril 软件管理使用 `siril.software` 记录搜索及配置操作的终态。搜索汇总候选数量、可用数量和不可用错误码计数，不记录程序路径；绑定、替换、清除、启用和关闭分别记录操作及结果。绑定校验先于读取原配置，校验失败时标记 `bind_or_replace`，不猜测原配置状态。请求日志仍用于记录 HTTP 状态和输入校验失败。
 
 错误日志必须提供足以定位问题的上下文，包括操作、失败阶段、实际观察和可用的关联编号。根因暂时无法确定时，记录已知事实和缺少的证据。仅有泛化错误码而无法定位失败位置的记录不合格。
 
@@ -98,7 +97,7 @@ Siril 软件管理使用 `siril.software` 记录搜索及配置操作的终态�
 
 ### 日志写入标准
 
-以下是非 Siril 业务线已确认的统一接入和验收标准。各入口的当前实现与验收状态见[全业务错误通知与日志接入](../../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/log.md)。
+以下是业务线已确认的统一接入和验收标准。各入口的当前实现与验收状态见[全业务错误通知与日志接入](../../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/log.md)。
 
 | 场景 | 写入规则 |
 | --- | --- |
@@ -121,9 +120,9 @@ AstroPhoto 错误通知显示具体原因，详情呈现已有的错误事实、
 
 ## 版本与支持范围
 
-`GET /astrophoto/v1/status` 的 `compatibility` 返回 ComfyUI、Frontend 和 Siril 的检测值、支持范围及 `supported`/`unsupported`/`unverified`/`unavailable` 状态。后端优先读取 `comfyui_version.__version__` 和 `comfyui_frontend_package` 的安装元数据；Siril 使用处理 Bundle 的已验证状态。无法读取时标 `unverified`，不等于不兼容；不在范围时提示但继续加载。
+`GET /astrophoto/v1/status` 的 `compatibility` 返回 ComfyUI 和 Frontend 的检测值、支持范围及 `supported`/`unsupported`/`unverified` 状态。后端优先读取 `comfyui_version.__version__` 和 `comfyui_frontend_package` 的安装元数据。无法读取时标 `unverified`，不等于不兼容；不在范围时提示但继续加载。
 
-当前声明范围只在对应真实环境验证后更新：本期实际验证 ComfyUI `0.46.0` 和 Frontend `1.59.6`，状态接口返回精确范围 `=0.46.0`、`=1.59.6`；Siril 目标版本为 `=1.4.5`。本机 Siril 1.4.5 CLI 已用于部分后端用例，但真实界面、全部节点效果与用户确认仍未完成，不能把 CLI 用例当作完整验收。源码中的常量不是“已验证所有补丁版本”的证明。支持矩阵变更时同步本页、状态接口和测试。
+当前声明范围只在对应真实环境验证后更新：本期实际验证 ComfyUI `0.46.0` 和 Frontend `1.59.6`，状态接口返回精确范围 `=0.46.0`、`=1.59.6`。
 
 ## 任务摘要
 
@@ -133,11 +132,9 @@ AstroPhoto 错误通知显示具体原因，详情呈现已有的错误事实、
 
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
-| 真实 Siril 版本验收（`=1.4.5`）与真实宿主版本读取 | 部分执行：本机 1.4.5 CLI 已跑后端用例；界面与用户确认未执行 | 当前只验证 ComfyUI `0.46.0`、Frontend `1.59.6` 与部分 CLI 行为 |
 | 三端统一 JSONL | 真实宿主与界面待验收 | [统一会话日志 Feature](../../.agents/features/completed/refactor/2026-12-09_统一JSONL会话日志/log.md) |
 | 全业务通知与错误接入 | 历史验收记录保留在原 Feature；三端日志重构后的场景仍待核验 | [收尾实施与验收](../../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/report-04-closure.md) |
 | 真实宿主诊断下载与界面预览 | 接口已核验，真实界面预览未验收；受新结构影响的测试待更新 | [统一会话日志 Feature](../../.agents/features/completed/refactor/2026-12-09_统一JSONL会话日志/log.md) |
-| Siril 原始输出 | 有界输出写入 JSONL 属性；真实 Siril 场景待验收 | [结构化日志](#结构化日志) |
 
 ## 代码与测试入口
 

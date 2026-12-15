@@ -7,7 +7,7 @@ export type CatalogPair = { name: string; en: Catalog; zh: Catalog };
 /** Values both dictionaries may share: technical names, units and formats. */
 export const SHARED_VALUES: ReadonlySet<string> = new Set([
   '1/2', '1/4', '1/8', '1/16', 'APASS', 'B', 'CFA', 'ComfyUI', 'Drizzle', 'FWHM', 'G', 'Gaia', 'Hα', 'ISO', 'L',
-  'Lanczos2', 'Lanczos3', 'Lanczos4', 'NOMAD', 'OIII', 'R', 'RBF', 'Rec. 2020', 'SII', 'Siril', 'Turbo',
+  'Lanczos2', 'Lanczos3', 'Lanczos4', 'NOMAD', 'OIII', 'R', 'RBF', 'Rec. 2020', 'SII', 'Turbo',
   'k-MAD', 'sRGB', '{scope} · {name}',
 ]);
 

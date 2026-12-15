@@ -12,8 +12,7 @@
 .python-version
 node_modules/
 src/frontend/
-src/astrophoto_software/siril/frontend/
-src/astrophoto_software/test/
+src/astrophoto_software/
 reference/
 tests/
 benchmark/

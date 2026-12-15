@@ -2,7 +2,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
 const root = new URL('../../../', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
-const roots = ['src/frontend/src', 'src/astrophoto_software/siril/frontend'];
+const roots = ['src/frontend/src'];
 const skip = new Set(['node_modules', 'vendor', 'dist']);
 const baselinePath = join(root, 'src/frontend/scripts/design-tokens-baseline.json');
 const write = process.argv.includes('--write-baseline');

@@ -46,7 +46,7 @@ def test_workflow_recovers_task_receipt_and_cancels_only_selected_pending_job():
     asyncio.run(run())
 
 
-def test_workflow_status_recovers_evicted_receipt_and_resolves_siril_output():
+def test_workflow_status_recovers_evicted_receipt_and_resolves_output():
     task_id, output_id, foreign_id = (str(uuid4()) for _ in range(3))
     available = {output_id}
 
@@ -189,7 +189,7 @@ def test_workflow_status_preserves_confirmed_rejection():
     asyncio.run(run())
 
 
-def test_workflow_status_preserves_siril_artifact_cleanup_state():
+def test_workflow_status_preserves_artifact_cleanup_state():
     task_id, output_id = str(uuid4()), str(uuid4())
 
     async def execution_status(query):

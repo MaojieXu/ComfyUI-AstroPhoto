@@ -49,5 +49,5 @@ def test_transport_categories_keep_the_existing_http_contract():
 
 def test_error_levels_distinguish_internal_and_external_failures():
     assert spec_for("INVALID_REQUEST").level == "WARNING"
-    assert spec_for("SIRIL_RUN_FAILED").level == "ERROR"
+    assert spec_for("FILE_COPY_FAILED").level == "ERROR"
     assert spec_for("INTERNAL_STORAGE_ERROR").level == "ERROR"

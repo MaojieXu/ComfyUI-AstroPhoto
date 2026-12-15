@@ -15,7 +15,7 @@ from .locations import TERMINAL
 DAY_NS = 24 * 60 * 60 * 1_000_000_000
 SUCCESS_DETAILS_NS = 30 * DAY_NS
 FAILED_DETAILS_NS = 90 * DAY_NS
-UNCERTAIN = {"EXPORT_COMMIT_UNCERTAIN", "RECOVERY_REQUIRED", "SIRIL_RESULT_UNCONFIRMED"}
+UNCERTAIN = {"EXPORT_COMMIT_UNCERTAIN", "RECOVERY_REQUIRED"}
 _OPERATION_REQUEST = ("workspace_id", "idempotency_key", "origin")
 _OPERATION_PLAN = ("workspace_id", "group_id", "_trace_id")
 _RECEIPT = ("processed", "total", "copied", "skipped", "failed", "verification",

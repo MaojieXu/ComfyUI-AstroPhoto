@@ -281,7 +281,7 @@ test('upstream execution refreshes a folder even when the output path is unchang
 });
 
 test('a subgraph result cannot resolve to a root node with the same local id', async () => {
-  const source = { id: 7, comfyClass: 'SirilNode', graph: { id: 'subgraph-id', isSubgraph: true } };
+  const source = { id: 7, comfyClass: 'ExampleNode', graph: { id: 'subgraph-id', isSubgraph: true } };
   const host = { ...app, nodeOutputs: { '7': { astrophoto_paths: ['C:/wrong.fit'] },
     'subgraph-id:7': { astrophoto_paths: ['C:/correct.fit'] } } } as unknown as ComfyApp;
   expect(await sourcePath(host, source as never, 'IMAGE_PATH', 0)).toBe('C:/correct.fit');

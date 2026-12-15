@@ -17,7 +17,7 @@ from typing import Any
 from ..core.error_catalog import spec_for
 
 SOURCES = frozenset({
-    "host", "host.lifecycle", "host.api", "host.storage", "host.node", "host.siril", "host.preview",
+    "host", "host.lifecycle", "host.api", "host.storage", "host.node", "host.preview",
     "mcp.server", "mcp.tool", "frontend", "diagnostics",
 })
 
@@ -32,7 +32,6 @@ INITIATORS = frozenset({"user", "agent", "system", "unknown"})
 LEVELS = frozenset({"INFO", "WARNING", "ERROR"})
 SLOW_QUERY_MS = 2_000
 SLOW_HOST_STARTUP_MS = 10_000
-ATTACHMENT_KINDS = frozenset({"siril_output_tail"})
 
 # Every event name the first release can persist, with the sources allowed to emit it.
 EVENTS: dict[str, frozenset[str]] = {
@@ -64,9 +63,6 @@ EVENTS: dict[str, frozenset[str]] = {
     "history.compact": frozenset({"host.storage"}),
     "preview.job": frozenset({"host.preview"}),
     "preview.cancel": frozenset({"host.preview"}),
-    "siril.run": frozenset({"host.siril"}),
-    "siril.software": frozenset({"host.siril"}),
-    "siril.publish": frozenset({"host.siril"}),
     "logging.records_lost": frozenset({"diagnostics"}),
     "mcp.server": frozenset({"mcp.server"}),
     "mcp.tool": frozenset({"mcp.tool"}),
@@ -131,10 +127,6 @@ ATTR_TYPES: dict[str, dict[str, str]] = {
                         "first_observed_ms": "int", "last_observed_ms": "int"},
     "preview.job": {"preview_state": "str"},
     "preview.cancel": {"preview_state": "str"},
-    "siril.run": {"command": "str", "exit_code": "int", "timeout_ms": "int"},
-    "siril.software": {"action": "str", "candidate_count": "int", "available_count": "int",
-                       "error_counts": "counts", "exception_type": "str", "missing_evidence": "str"},
-    "siril.publish": {"command": "str"},
     "logging.records_lost": {"queue_full": "int", "write_failure": "int", "shutdown": "int",
                              "invalid_event": "int"},
     "mcp.server": {"step": "str"},
@@ -194,8 +186,6 @@ REASONS = frozenset({
     "committed_receipt_not_verified", "receipt_items_failed", "operation_cancelled",
     "operation_receipt_missing_or_invalid", "validate_submission_receipt", "finalize_receipt",
     "reconcile_receipt", "task_failed",
-    # siril
-    "siril_nonzero_exit", "siril_timeout", "siril_conversion_items_failed", "siril_output_invalid",
     "preview_has_active_readers",
     # frontend
     "component_exception", "response_not_received", "clipboard_write_failed",
@@ -249,23 +239,10 @@ BUSINESS_LOG_FIELDS = frozenset({
     "focal_length", "focal_length_mm", "aperture_mm", "object_name", "equipment_snapshot",
     "filter_state", "filter_snapshot", "camera_snapshot", "binning_confirmed", "type",
 })
-MAX_ATTACHMENT_BYTES = 131072
 
 
 class LogEventError(ValueError):
     """A producer tried to persist an event the registry does not allow."""
-
-
-@dataclass(frozen=True, slots=True)
-class Attachment:
-    """One bounded text attachment stored with its owning failure event."""
-
-    kind: str
-    text: str
-    original_utf8_bytes: int | None = None
-
-    def payload(self) -> bytes:
-        return self.text.encode("utf-8")
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,8 +261,6 @@ class Correlation:
     request_id: str | None = None
     mcp_call_id: str | None = None
     preview_id: str | None = None
-    siril_run_id: str | None = None
-    siril_result_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +276,6 @@ class EventFields:
     node_type: str | None = None
     source: str = "host"
     attrs: Mapping[str, Any] = field(default_factory=dict)
-    attachment: Attachment | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,10 +306,7 @@ class LogEvent:
     request_id: str | None = None
     mcp_call_id: str | None = None
     preview_id: str | None = None
-    siril_run_id: str | None = None
-    siril_result_id: str | None = None
     attrs_json: str = "{}"
-    attachment: Attachment | None = None
 
     @property
     def attrs(self) -> dict[str, Any]:
@@ -446,23 +417,6 @@ def _level(event_name: str, phase: str, fields: EventFields) -> str:
     return level if level in LEVELS else "INFO"
 
 
-def _attachment(fields: EventFields) -> Attachment | None:
-    attachment = fields.attachment
-    if attachment is None:
-        return None
-    if attachment.kind not in ATTACHMENT_KINDS:
-        raise LogEventError("attachment kind is not registered")
-    payload = attachment.payload()
-    if not 1 <= len(payload) <= MAX_ATTACHMENT_BYTES:
-        raise LogEventError("attachment is empty or exceeds the event budget")
-    if fields.failure_role is None:
-        raise LogEventError("attachments belong to failure events")
-    size = attachment.original_utf8_bytes
-    if size is not None and (type(size) is not int or size < len(payload)):
-        raise LogEventError("attachment original size is invalid")
-    return attachment
-
-
 def build_event(name: str, correlation: Correlation, fields: EventFields, *, phase: str = "finished",
                 occurred_at_ms: int | None = None) -> LogEvent:
     """Validate one event against the registry and return its immutable form."""
@@ -515,7 +469,6 @@ def build_event(name: str, correlation: Correlation, fields: EventFields, *, pha
     if correlation.runtime_id is None:
         raise LogEventError("every event requires the host runtime id")
     attrs = _attrs(name, fields.attrs)
-    attachment = _attachment(fields)
     node_type = _text(fields.node_type, "node type")
     duration = fields.duration_ms
     return LogEvent(
@@ -543,8 +496,5 @@ def build_event(name: str, correlation: Correlation, fields: EventFields, *, pha
         request_id=_identifier(correlation.request_id, _UUID, "request id"),
         mcp_call_id=_identifier(correlation.mcp_call_id, _UUID, "MCP call id"),
         preview_id=_identifier(correlation.preview_id, _UUID, "preview id"),
-        siril_run_id=_identifier(correlation.siril_run_id, _HEX32, "Siril run id"),
-        siril_result_id=_identifier(correlation.siril_result_id, _UUID, "Siril result id"),
         attrs_json=attrs,
-        attachment=attachment,
     )

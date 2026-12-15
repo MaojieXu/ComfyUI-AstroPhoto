@@ -426,32 +426,28 @@ def test_initialize_closes_bundle_and_workers_if_recovery_fails(tmp_path, monkey
     from astrophoto.database.manager import DatabaseManager
     from astrophoto.database.models import StorageOperation
     from astrophoto.storage.operations import Operations
-    from astrophoto_software.siril.bundle import SirilBundle
+    from types import SimpleNamespace
 
     root = tmp_path / "data"
     original = AstroPhotoRuntime.initialize(root, {})
     operation_id = original.operations.create("import", "pending-import", {}, {}).id
     original.operations.pool.shutdown()
     original.db.engine.dispose()
-    bundle = SirilBundle()
     observed = []
-    prepare = bundle.initialize_storage
-
-    def initialize_bundle(service):
-        observed.append(service)
-        prepare(service)
+    closed = []
+    hooks = SimpleNamespace(initialize=observed.append, recover=lambda _: None, close=lambda: closed.append(True))
+    bundle = SimpleNamespace(storage_hooks=hooks)
 
     def fail_recovery(_operations):
         raise RuntimeError("injected recovery failure")
 
-    monkeypatch.setattr(bundle, "initialize_storage", initialize_bundle)
     with monkeypatch.context() as patch:
         patch.setattr(Operations, "recover", fail_recovery)
         with pytest.raises(RuntimeError, match="injected recovery failure"):
             AstroPhotoRuntime.initialize(root, {}, processing_bundle=bundle)
     assert observed[0].closing.is_set()
     assert observed[0].operations.pool._shutdown
-    assert bundle.previews is None
+    assert closed == [True]
     database = DatabaseManager(root / "database/assets.db")
     with database.session() as session:
         operation = session.get(StorageOperation, operation_id)
@@ -733,7 +729,7 @@ def test_reopening_library_preserves_extension_directory(tmp_path):
         return AstroPhotoRuntime.initialize(path, {})
 
     roots.open(root, start).close()
-    directory = root / "extensions" / "siril"
+    directory = root / "extensions" / "example"
     assert not directory.parent.exists()
     directory.mkdir(parents=True)
     record = directory / "extension.txt"

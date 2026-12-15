@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -13,20 +14,19 @@ from astrophoto.core.config import AppConfig
 from astrophoto.core.errors import StorageError
 from astrophoto.host.bootstrap import bootstrap, initialize_storage_runtime
 from astrophoto.system.startup_log import StartupLog
-from astrophoto_software.siril.bundle import SirilBundle
 
 BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
-def test_removing_a_node_revokes_its_preview_and_result_scope(tmp_path, monkeypatch):
+@pytest.mark.parametrize("has_preview", [False, True])
+def test_removing_a_node_revokes_its_result_scope(tmp_path, has_preview):
     app = web.Application()
-    bundle = SirilBundle()
-    runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"), processing_bundle=bundle)
+    runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"))
     initialize_storage_runtime(runtime)
-    bundle.lifecycle.set_enabled(True, lambda: None, busy=bundle.busy)
     forgotten = []
-    monkeypatch.setattr(bundle.previews, "forget_current", forgotten.append)
+    if has_preview:
+        runtime.processing_bundle = SimpleNamespace(previews=SimpleNamespace(forget_current=forgotten.append), routes=lambda: [])
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
     app.add_routes(routes)
@@ -44,7 +44,7 @@ def test_removing_a_node_revokes_its_preview_and_result_scope(tmp_path, monkeypa
         asyncio.run(exercise())
     finally:
         runtime.lifecycle.close()
-    assert forgotten == [owner]
+    assert forgotten == ([owner] if has_preview else [])
     with pytest.raises(StorageError) as retired:
         storage.node_results.check_active(owner)
     assert retired.value.code == "OPERATION_CANCELLED"

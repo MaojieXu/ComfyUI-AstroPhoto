@@ -1,8 +1,5 @@
 """Literal frontend translation keys must resolve in their owning dictionaries.
 
-Public frontend sources are checked against public dictionaries only. Siril
-bundle sources may use public keys plus the Siril dictionary. Dynamic keys and
-runtime-selected codes remain covered by component and real-host tests.
 """
 
 import json
@@ -32,14 +29,6 @@ def _public_messages(locale):
     return messages
 
 
-def _siril_messages(locale):
-    messages = _public_messages(locale)
-    siril = json.loads((ROOT / "src/astrophoto_software/siril/frontend/locales" / locale / "siril.json").read_text(encoding="utf-8"))
-    messages.update({f"siril.{key}": value for key, value in _leaves(siril).items() if not key.startswith("errors.")})
-    messages.update({f"errors.{key}": value for key, value in siril.get("errors", {}).items()})
-    return messages
-
-
 def _used(root):
     used = set()
     for path in (ROOT / root).rglob("*"):
@@ -59,13 +48,5 @@ def _check(used, messages, label):
 def test_public_frontend_literal_keys_use_public_dictionaries_only():
     used = _used("src/frontend/src")
     assert "actions.refresh" in used
-    assert not any(key.startswith("siril.") for key in used)
     for locale in LOCALES:
         _check(used, _public_messages(locale), f"public {locale}")
-
-
-def test_siril_bundle_literal_keys_resolve_with_its_dictionary():
-    used = _used("src/astrophoto_software/siril/frontend")
-    assert "siril.purpose" in used and "states.unknown" in used
-    for locale in LOCALES:
-        _check(used, _siril_messages(locale), f"Siril {locale}")

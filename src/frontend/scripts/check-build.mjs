@@ -9,7 +9,6 @@ const lock = await readFile(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8
 assert(source.includes('../../scripts/app.js'));
 assert(source.includes('AstroPhoto.Sidebar'));
 assert(source.includes('AstroPhoto.ScientificNodes'));
-assert(source.includes('AstroPhoto.Siril'));
 assert(!source.includes('CUSTOM_VUE_COMPONENT_BASIC'));
 assert(!source.includes('process.env.NODE_ENV'));
 assert(!source.includes('http://127.0.0.1:8188'));

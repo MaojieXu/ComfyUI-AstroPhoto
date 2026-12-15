@@ -12,7 +12,6 @@ from ...database.catalog_models import CalibrationBinding, CalibrationMaster, Co
 from ...database.library_models import FormalOutput
 from ...database.models import Asset, AssetLocation
 from ...storage.config import load_storage_settings, write_storage_settings
-from ...storage.locations import formal_receipt_key
 from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path, safe_join_workspace
 from ..catalog.writes import touch_collection
@@ -88,8 +87,7 @@ def _inspect(runtime, session, row):
         candidates = [(key, files._prepare(session, key, location, root=root)) for key, location in locations]
         candidates.extend(_output_files(runtime, root, outputs, {item.relative_key for item in assets}))
     impact = {"name": row.name, "path": row.root_path, "offline": root is None, "asset_ids": ids,
-              "files": sorted({item.relative_key for item in assets} | {item.relative_key for item in outputs}
-                              | {key for output in outputs if (key := formal_receipt_key(output))}),
+              "files": sorted({item.relative_key for item in assets} | {item.relative_key for item in outputs}),
               "projects": sorted({item["project"] + " / " + item["name"] for item in projects}),
               "calibrations": sorted({f"{collection} / {master}" for _, _, collection, master in bindings})}
     snapshot = (row.revision, impact, projects, bindings,
@@ -141,14 +139,13 @@ def _output_files(runtime, root, outputs, asset_keys):
             raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN",
                                diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
         if output.relative_key not in asset_keys:
-            yield _output_candidate(runtime, root, output, output.relative_key, "output")
-        if key := formal_receipt_key(output):
-            yield _output_candidate(runtime, root, output, key, "receipt")
+            yield _output_candidate(runtime, root, output)
 
 
-def _output_candidate(runtime, root, output, key, kind):
+def _output_candidate(runtime, root, output):
+    key = output.relative_key
     path = safe_join_workspace(root, key)
-    marker = checked_path(runtime.root / "runtime" / f"workspace-delete-{output.id}-{kind}.json")
+    marker = checked_path(runtime.root / "runtime" / f"workspace-delete-{output.id}-output.json")
     previous = read_json(marker) if marker.exists() else None
     target = {"workspace": output.workspace_id, "key": key}
     if previous is not None and previous.get("target") != target:
@@ -163,15 +160,7 @@ def _output_candidate(runtime, root, output, key, kind):
     if info.st_nlink != 1:
         raise StorageError("MANAGED_FILE_SHARED",
                            diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
-    if kind == "receipt":
-        receipt = read_json(path)
-        expected = {"instance_id": runtime.workspaces.instance_id, "workspace_id": output.workspace_id,
-                    "run_id": output.id, "producer": output.provenance["producer"], "state": "completed",
-                    "command_id": output.provenance.get("command_id")}
-        if any(receipt.get(field) != value for field, value in expected.items()):
-            raise StorageError("MANAGED_FILE_OWNERSHIP_UNKNOWN",
-                               diagnostic=FailureEvidence("verify_managed_file", "state_conflict"))
-    elif (info.st_size, info.st_mtime_ns) != (output.provenance.get("size_bytes"), output.provenance.get("mtime_ns")):
+    if (info.st_size, info.st_mtime_ns) != (output.provenance.get("size_bytes"), output.provenance.get("mtime_ns")):
         raise StorageError("SOURCE_CHANGED",
                            diagnostic=FailureEvidence("verify_managed_file", "source_changed"))
     intent = {"target": target, "identity": fingerprint(info)}

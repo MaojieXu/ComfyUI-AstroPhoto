@@ -13,9 +13,7 @@ WEB_DIRECTORY = "./js"
 
 
 async def comfy_entrypoint() -> AstroPhotoExtension:
-    from astrophoto_software.siril.bundle import SirilBundle
-
-    return AstroPhotoExtension(extensions=(SirilBundle(),))
+    return AstroPhotoExtension()
 
 
 __all__ = ["comfy_entrypoint", "WEB_DIRECTORY"]

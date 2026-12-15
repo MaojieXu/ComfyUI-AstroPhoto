@@ -1,7 +1,4 @@
 {
-  "src/astrophoto_software/siril/frontend/cropRegion.css|border-radius": 1,
-  "src/astrophoto_software/siril/frontend/cropRegion.css|literal-color": 1,
-  "src/astrophoto_software/siril/frontend/cropRegion.css|spacing": 2,
   "src/frontend/src/features/assets/CatalogProjects.vue|literal-color": 1,
   "src/frontend/src/features/assets/CatalogProjects.vue|spacing": 1,
   "src/frontend/src/features/assets/assets.css|literal-color": 9,

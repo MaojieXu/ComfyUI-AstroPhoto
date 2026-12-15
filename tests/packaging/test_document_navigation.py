@@ -21,7 +21,6 @@ def test_maintained_markdown_links_resolve():
     maintained = sorted((ROOT / 'docs').rglob('*.md'))
     maintained.extend(sorted((ROOT / '.agents/skills').rglob('*.md')))
     maintained.extend(sorted((FEATURE_ROOT / 'active').rglob('*.md')))
-    maintained.append(ROOT / 'src/astrophoto_software/siril/tests/README.md')
     maintained.append(ROOT / 'src/frontend/tests/README.md')
     for source in (*ENTRYPOINTS, *maintained):
         assert source.is_file(), source
@@ -77,7 +76,7 @@ def test_document_ownership_entrypoints_and_retired_paths():
     owned = (
         'README.md', 'architecture.md', 'development.md', 'api/README.md',
         'modules/assets.md', 'modules/equipment.md', 'modules/storage.md', 'modules/workflow.md',
-        'modules/nodes.md', 'modules/siril.md', 'modules/frontend.md', 'modules/diagnostics.md',
+        'modules/nodes.md', 'modules/frontend.md', 'modules/diagnostics.md',
         'modules/mcp.md', 'api/http/contracts.md', 'api/http/examples.md',
         'api/mcp/contracts.md', 'api/mcp/examples.md',
     )

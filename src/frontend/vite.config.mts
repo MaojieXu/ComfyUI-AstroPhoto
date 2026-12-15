@@ -41,9 +41,6 @@ function i18nProblems(): string[] {
     const english = readCatalogs(join(ROOT, 'src/i18n/locales/en'))
     const chinese = readCatalogs(join(ROOT, 'src/i18n/locales/zh'))
     compareCatalogs('src/i18n/locales', english, chinese, problems)
-    const bundleEnglish = readCatalogs(join(ROOT, '../astrophoto_software/siril/frontend/locales/en'))
-    const bundleChinese = readCatalogs(join(ROOT, '../astrophoto_software/siril/frontend/locales/zh'))
-    compareCatalogs('astrophoto_software/siril/frontend/locales', bundleEnglish, bundleChinese, problems)
     const used = new Set<string>()
     for (const file of sourceFiles(join(ROOT, 'src')))
         for (const key of sourceKeys(readFileSync(file, 'utf8'))) used.add(key)
@@ -61,7 +58,7 @@ function i18nCheck(): Plugin {
             const problems = i18nProblems()
             if (!problems.length) return
             this.error(['Interface translations are incomplete or out of step:', ...problems.map(problem => `  - ${problem}`),
-                'Edit src/frontend/src/i18n/locales, or src/astrophoto_software/siril/frontend/locales for the bundle.',
+                'Edit src/frontend/src/i18n/locales.',
                 'Node and category text comes from scripts/node_locales.py and pytest; this check covers interface text only.'].join('\n'))
         },
     }

@@ -100,7 +100,7 @@ def preview_dimensions(width: int, height: int, longest_edge: int, *, resize_fac
 
 def render_png(data, header, longest_edge, *, region=None, checkpoint=None, on_invalid=None,
                channel_executor=None, compress_level=6, resize_factor=None):
-    """Linear display proxy only. The source and Siril output retain their FITS representation."""
+    """Linear display proxy only. The source retains its FITS representation."""
     import numpy as np
     from PIL import Image
 

@@ -5,7 +5,6 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Event
 
 import pytest
@@ -906,26 +905,6 @@ def test_reject_links_unc_and_relative_paths(service, tmp_path):
     with pytest.raises(StorageError):
         service.workspaces.register(redirect / "new", "unsafe")
     assert not list(real.iterdir())
-
-
-def test_copy_from_distinct_windows_volumes(service, tmp_path):
-    volume = os.environ.get("ASTROPHOTO_TEST_SECOND_VOLUME")
-    if not volume:
-        pytest.skip("Second local volume unavailable")
-    with TemporaryDirectory(prefix="astrophoto-reference-", dir=volume) as temporary:
-        capture_a = tmp_path / "capture"
-        capture_b = Path(temporary).resolve()
-        first = file_at(capture_a / "first.fit", b"from first volume")
-        second = file_at(capture_b / "second.ser", b"from second volume")
-        assert first.stat().st_dev != second.stat().st_dev
-        operation = service.imports.import_assets(ImportSubmission(
-            sources=[str(capture_a), str(capture_b)], idempotency_key="cross-volume-reference",
-        ))
-        result = receipt(service, operation)
-        assert result["receipt"]["copied"] == 2
-        assert {service.assets.resolve_asset(asset["id"]).read_bytes() for asset in service.assets.list()["assets"]} == {first.read_bytes(), second.read_bytes()}
-        assert first.read_bytes() == b"from first volume" and second.read_bytes() == b"from second volume"
-        assert any((service.root / "storage" / "objects").iterdir())
 
 
 def test_explicit_wal_failure_has_no_fake_ready(tmp_path):

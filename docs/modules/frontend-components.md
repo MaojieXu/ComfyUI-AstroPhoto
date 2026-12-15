@@ -63,7 +63,7 @@
 
 ## 禁止
 
-- 在 `src/frontend/src/`、`src/astrophoto_software/siril/frontend/` 内自行实现与宿主重复的按钮、输入、下拉、菜单、对话框。
+- 在 `src/frontend/src/` 内自行实现与宿主重复的按钮、输入、下拉、菜单、对话框。
 - 从宿主内部路径导入组件；只能使用设计系统包的公开导出，或用 vendored 副本并登记来源。
 - 把设计系统的全局样式注入宿主，或覆盖宿主全局 token。
 - 为单个组件新增颜色 token、字号档位或圆角值。

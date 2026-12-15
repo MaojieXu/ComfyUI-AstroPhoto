@@ -9,7 +9,7 @@ test('shows exact verified ranges and keeps an unknown version unverified rather
     props: { compatibility: { state: 'unverified', components: [
       { component: 'backend', label: 'ComfyUI', detected: '0.46.0', supported: true, state: 'supported', range: '=0.46.0' },
       { component: 'frontend', label: 'Frontend', detected: null, supported: false, state: 'unverified', range: '=1.59.6' },
-      { component: 'siril', label: 'Siril', detected: null, supported: false, state: 'unavailable', range: '1.4.5' },
+      { component: 'optional', label: 'Optional', detected: null, supported: false, state: 'unavailable', range: '1.0.0' },
     ] } },
     global: { plugins: [createFrontendI18n()] },
   });
@@ -26,7 +26,7 @@ test('localizes the component names and separates out-of-range from unverified',
   const compatibility = { state: 'unsupported', components: [
     { component: 'backend', label: 'ComfyUI', detected: '0.45.0', supported: false, state: 'unsupported', range: '=0.46.0' },
     { component: 'frontend', label: 'Frontend', detected: '1.50.0', supported: false, state: 'unsupported', range: '=1.59.6' },
-    { component: 'siril', label: 'Siril', detected: null, supported: false, state: 'unverified', range: '1.4.5' },
+    { component: 'optional', label: 'Optional', detected: null, supported: false, state: 'unverified', range: '1.0.0' },
   ] };
   const i18n = createFrontendI18n();
   const wrapper = mount(CompatibilitySection, { props: { compatibility }, global: { plugins: [i18n] } });

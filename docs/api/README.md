@@ -6,7 +6,7 @@
 
 - [HTTP 契约与示例](http/contracts.md)：授权、操作、副作用和错误。
 - [MCP 契约与示例](mcp/contracts.md)：工具返回、调用链、确认与错误。
-- [素材](../modules/assets.md)、[设备](../modules/equipment.md)、[存储](../modules/storage.md)、[Siril](../modules/siril.md)：业务对象与数据所有权。
+- [素材](../modules/assets.md)、[设备](../modules/equipment.md)、[存储](../modules/storage.md)：业务对象与数据所有权。
 - [MCP 模块](../modules/mcp.md)：内置服务的启停、地址和连接边界。
 
 ## 数量口径
@@ -15,7 +15,7 @@
 
 | 口径 | 数量 | 说明 |
 | --- | --- | --- |
-| 宿主注册的 HTTP 路由 | 131 | 包含 Siril 的 15 条。 |
+| 宿主注册的 HTTP 路由 | 116 | 发布分支直接注册的路由。 |
 | 其中 AstroPhoto 公共路由 | 116 | assets 6、canvas 7、catalog 29、diagnostics 5、direct-import 5、equipment 14、library 17、mcp 2、status 1、storage 21、workflow 3、workflow_preview 6 |
 | MCP 注册工具 | 73 | 69 个分类工具加 4 个入口工具 |
 | MCP 分类工具 | 69 | 5 个分类，`inventory.json` 与分类页只收这一类 |
@@ -33,7 +33,7 @@ uv run python scripts/render_api_reference.py --output build/api-reference
 uv run pytest tests/packaging/test_api_inventory.py -q
 ```
 
-`api_inventory` 在进程内注册标准 Siril Bundle 的路由并读取本机 MCP 服务的工具目录，只需项目环境。渲染后的页面链接到仓库中的手写契约与示例，可以用任意本地目录查看。漂移测试分别核对：实际注册表与清单一致、运行时模型产生的 JSON Schema 覆盖、生成页包含每个清单条目、示例能按实际 Schema 校验、重复生成字节一致。
+`api_inventory` 在进程内注册扩展路由并读取本机 MCP 服务的工具目录，只需项目环境。渲染后的页面链接到仓库中的手写契约与示例，可以用任意本地目录查看。漂移测试分别核对：实际注册表与清单一致、运行时模型产生的 JSON Schema 覆盖、生成页包含每个清单条目、示例能按实际 Schema 校验、重复生成字节一致。
 
 ## HTTP 通用约定
 

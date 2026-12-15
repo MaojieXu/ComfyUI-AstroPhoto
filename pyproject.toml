@@ -65,10 +65,8 @@ testpaths = [
     "tests/backend",
     "tests/integration",
     "tests/mcp",
-    "src/astrophoto_software/siril/tests",
     "src/astrophoto_software/test/tests",
 ]
-markers = ["host: requires a real running ComfyUI host; opt in with COMFYUI_TEST_URL"]
 addopts = "--import-mode=importlib --confcutdir=tests -p mcp"
 pythonpath = ["src", "."]
 norecursedirs = ["reference", "frontend", ".venv", "dist"]

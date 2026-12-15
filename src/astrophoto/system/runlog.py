@@ -12,13 +12,12 @@ from threading import RLock
 from uuid import uuid4
 
 from ..core.errors import FailureEvidence, StorageError
-from .log_events import Attachment, Correlation, EventFields, LogEvent, LogEventError, build_event, now_ms
+from .log_events import Correlation, EventFields, LogEvent, LogEventError, build_event, now_ms
 from .startup_log import StartupLog
 
 logger = logging.getLogger(__name__)
 
 _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
-_HEX32 = re.compile(r"[0-9a-f]{32}")
 
 _correlation: ContextVar[Correlation | None] = ContextVar("astrophoto_correlation", default=None)
 _writer: ContextVar[RunLog | None] = ContextVar("astrophoto_writer", default=None)
@@ -81,7 +80,7 @@ def origin_context(origin: dict | None):
         return
     fields = {key: origin.get(key) for key in
               ("trace_id", "span_id", "parent_span_id", "prompt_id", "node_id", "operation_id",
-               "request_id", "mcp_call_id", "preview_id", "siril_run_id", "siril_result_id")}
+               "request_id", "mcp_call_id", "preview_id")}
     correlation = Correlation(
         writer.runtime_id,
         initiator=origin.get("initiator") if origin.get("initiator") in
@@ -117,7 +116,7 @@ def _writer_for() -> "RunLog | None":
 def record(name: str, phase: str, *, outcome: str | None = None, stage: str | None = None,
            duration_ms: float | None = None, error_code: str | None = None, reason_code: str | None = None,
            failure_role: str | None = None, source: str | None = None,
-           attrs: dict | None = None, attachment: Attachment | None = None,
+           attrs: dict | None = None,
            initiator: str | None = None, user_visible: bool | None = None,
            correlation: Correlation | None = None, **ids) -> bool:
     """Append an event through the current session logger."""
@@ -126,13 +125,8 @@ def record(name: str, phase: str, *, outcome: str | None = None, stage: str | No
         return False
     return writer.record(name, phase, outcome=outcome, stage=stage, duration_ms=duration_ms,
                          error_code=error_code, reason_code=reason_code, failure_role=failure_role,
-                         source=source, attrs=attrs, attachment=attachment, initiator=initiator,
+                         source=source, attrs=attrs, initiator=initiator,
                          user_visible=user_visible, correlation=correlation, **ids)
-
-
-def store_attachment(kind: str, text: str, original_utf8_bytes: int | None = None) -> Attachment:
-    """Build a bounded attachment for a failure event produced next to it."""
-    return Attachment(kind, text, original_utf8_bytes)
 
 
 def record_item_failure(error: StorageError, stage: str, reason: str, *,
@@ -187,7 +181,7 @@ class RunLog:
                duration_ms: float | None = None, error_code: str | None = None,
                reason_code: str | None = None, failure_role: str | None = None,
                source: str | None = None,
-               attrs: dict | None = None, attachment: Attachment | None = None,
+               attrs: dict | None = None,
                initiator: str | None = None, user_visible: bool | None = None,
                correlation: Correlation | None = None, **ids) -> bool:
         """Validate and append one event."""
@@ -198,7 +192,7 @@ class RunLog:
                             duration_ms=None if duration_ms is None else max(0, round(duration_ms)),
                             error_code=error_code, reason_code=reason_code, failure_role=failure_role,
                             node_type=ids.get("node_type"),
-                            source=source or _default_source(name), attrs=attrs or {}, attachment=attachment),
+                            source=source or _default_source(name), attrs=attrs or {}),
                 phase=phase)
         except LogEventError as exc:
             logger.warning("AstroPhoto rejected diagnostic event %s: %s", name, exc)
@@ -301,12 +295,6 @@ def _entry(event: LogEvent) -> dict[str, object]:
             continue
         if (value := getattr(event, field.name)) is not None:
             attributes[field.name] = value
-    if event.attachment is not None:
-        attachment = event.attachment
-        raw = {"kind": attachment.kind, "text": attachment.text}
-        if attachment.original_utf8_bytes is not None:
-            raw["original_utf8_bytes"] = attachment.original_utf8_bytes
-        attributes["attachment"] = raw
     if event.source != "frontend":
         attributes["component"] = event.source
     source = "mcp" if event.source.startswith("mcp.") else "frontend" if event.source == "frontend" else "backend"
@@ -319,8 +307,6 @@ def _entry(event: LogEvent) -> dict[str, object]:
         action = f"{attributes.get('route') or attributes.get('operation')} recovered"
     if event.event_name == "canvas.connection":
         action = f"Canvas connection ({event.stage})"
-    if event.event_name == "siril.software":
-        action = f"Siril software {attributes.get('action')}"
     if event.event_name == "equipment.change":
         action = f"Equipment {attributes['entity_type']} {attributes['action']}"
     if event.event_name in {"asset.change", "project.change"}:
@@ -364,7 +350,7 @@ def _entry(event: LogEvent) -> dict[str, object]:
     }
 
 
-_LOG_ENTRY_FIELDS = frozenset({"occurred_at_ms", "runtime_id", "source", "event_name", "level", "attrs_json", "attachment"})
+_LOG_ENTRY_FIELDS = frozenset({"occurred_at_ms", "runtime_id", "source", "event_name", "level", "attrs_json"})
 
 
 def _default_source(name: str) -> str:
@@ -393,11 +379,9 @@ def _correlate(base: Correlation | None, runtime_id: str, ids: dict, initiator: 
         "user_visible": user_visible if user_visible is not None else (base.user_visible if base else False),
     }
     for key in ("trace_id", "span_id", "parent_span_id", "prompt_id", "node_id", "operation_id",
-                "request_id", "mcp_call_id", "preview_id", "siril_run_id", "siril_result_id"):
+                "request_id", "mcp_call_id", "preview_id"):
         value = ids.get(key)
         if value is None and base is not None:
             value = getattr(base, key)
         values[key] = value
-    if values["siril_run_id"] is None and isinstance(ids.get("run_id"), str) and _HEX32.fullmatch(ids["run_id"]):
-        values["siril_run_id"] = ids["run_id"]
     return Correlation(**values)

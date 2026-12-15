@@ -48,7 +48,7 @@ def route_specs(runtime):
     specs.extend(fits_routes())
     specs.extend(preview_routes(runtime))
     if runtime.processing_bundle is not None:
-        specs.extend(contributed_routes(runtime.processing_bundle.routes(), "siril"))
+        specs.extend(contributed_routes(runtime.processing_bundle.routes(), "processing"))
     specs.extend(device_routes())
     specs.extend(train_routes())
     specs.extend(direct_routes())

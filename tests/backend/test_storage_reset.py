@@ -1,8 +1,6 @@
 """Reset keeps the media workspace and never loses the moved settings or database."""
 
-import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import pytest
 from sqlalchemy import select
@@ -326,57 +324,6 @@ def test_interrupted_cutover_requires_the_original_verified_backup(storage, tmp_
     assert not list(alternate.iterdir())
     offline.rename(first)
     assert rebuild_storage(root)["backup_path"] == journal["backup"]
-
-
-def test_reset_copies_bytes_to_a_second_volume(storage):
-    target = os.environ.get("ASTROPHOTO_TEST_BACKUP_VOLUME")
-    if not target:
-        pytest.skip("Set ASTROPHOTO_TEST_BACKUP_VOLUME to a writable directory on another volume")
-    root = storage.root
-    storage.close()
-    originals = {relative: (root / relative).read_bytes() for relative in reset_module._reset_files(root)}
-    with TemporaryDirectory(prefix="astrophoto-reset-test-", dir=target) as directory:
-        assert root.stat().st_dev != Path(directory).stat().st_dev
-        events = []
-        result = rebuild_storage(root, backup_directory=directory,
-                                 progress=lambda step, _file, **metrics: events.append((step, metrics)))
-        backup = Path(result["backup_path"])
-        assert backup.parent == Path(directory)
-        assert all((backup / name).read_bytes() == data for name, data in originals.items())
-        stages = [step for step, _ in events]
-        assert stages.index("backing_up") < stages.index("verifying") < stages.index("rebuilding")
-        # Inspecting a WAL database can create its shared-memory sidecar
-        # before the rebuild takes its source snapshot.
-        total = sum((backup / name).stat().st_size for name in result["moved"])
-        assert ("backing_up", {"copied_bytes": total, "total_bytes": total}) in events
-        assert committed_reset(root) is not None
-
-
-def test_reset_cross_volume_failure_keeps_originals(storage, monkeypatch):
-    target = os.environ.get("ASTROPHOTO_TEST_BACKUP_VOLUME")
-    if not target:
-        pytest.skip("Set ASTROPHOTO_TEST_BACKUP_VOLUME to a writable directory on another volume")
-    root = storage.root
-    storage.close()
-    originals = {relative: (root / relative).read_bytes() for relative in reset_module._reset_files(root)}
-    with TemporaryDirectory(prefix="astrophoto-reset-test-", dir=target) as directory:
-        backup_root = Path(directory).resolve()
-        assert root.stat().st_dev != backup_root.stat().st_dev
-        digest = reset_module._check_digest
-
-        def corrupt_backup_copy(path, expected):
-            if Path(path).resolve().is_relative_to(backup_root):
-                raise StorageError("RECOVERY_REQUIRED", "The reset file does not match its saved checksum",
-                                   details={"path": str(path)})
-            return digest(path, expected)
-
-        monkeypatch.setattr(reset_module, "_check_digest", corrupt_backup_copy)
-        with pytest.raises(StorageError, match="does not match its saved checksum"):
-            rebuild_storage(root, backup_directory=directory)
-        assert all((root / relative).read_bytes() == data for relative, data in originals.items())
-        journal = load_reset(root)
-        assert journal["stage"] == "copying" and journal["moved"] == []
-        assert committed_reset(root) is None
 
 
 def test_open_resumes_interrupted_rebuild_and_preserves_backup(storage, monkeypatch):

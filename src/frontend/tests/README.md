@@ -7,7 +7,7 @@
 | 类型 | 文件 | 运行方式 | 证明 |
 | --- | --- | --- | --- |
 | 组件与契约 | `tests/**/*.test.ts`（51 个） | Vitest + Playwright Chromium，`browser.enabled` | Vue 交互、请求失败、组件状态、宿主适配契约 |
-| 真实宿主脚本 | `tests/host/*.mjs`（8 个） | `node` 直跑，连接本机回环上的真实 ComfyUI | 侧栏、画布、工作流、任务与 Siril 端到端行为 |
+| 真实宿主脚本 | `tests/host/*.mjs`（6 个） | `node` 直跑，连接本机回环上的真实 ComfyUI | 侧栏、画布、工作流、任务等 端到端行为 |
 
 Vitest 通过 `tests/setup.ts` 初始化语言、模拟 `fetchApi` 并卸载组件。`tests/host.ts` 提供宿主模块替身，`tests/host/fixtures.ts` 供 TypeScript 测试复用。真实宿主脚本独立连接浏览器。
 
@@ -37,18 +37,15 @@ pnpm -C src/frontend check:design
 | `host-runtime.mjs` | `test:host` | `COMFYUI_TEST_URL`、`ASTROPHOTO_BASELINE_WORKFLOW`、`ASTROPHOTO_MIGRATION_EVIDENCE` | 载入工作流、改画布、书签和界面设置，退出时尝试恢复偏好。在证据目录写截图和成功或失败报告 |
 | `equipment-host.mjs` | `test:equipment-host` | `COMFYUI_TEST_URL`、`ASTROPHOTO_TEST_EQUIPMENT_RUN` | 运行 ID 是设备名后缀（1–24 位英文字母、数字或连字符）。直接在目标库创建、修改和清理设备与组合。`--prepare-restart` 成功后保留记录，重启后用同一 ID 和 `--verify-restart` 验证并清理 |
 | `storage-host.mjs` | `test:storage-host` | `COMFYUI_TEST_URL`（HTTP、`127.0.0.1`）、`ASTROPHOTO_TEST_STORAGE_ROOT`（绝对路径） | 核对数据根为指定目录下的 `astrophoto`，注册并清理测试工作区。修改预览长边并保留新值 |
-| `siril-host.mjs` | `test:siril-host` | `COMFYUI_TEST_URL`，完整模式另需 `ASTROPHOTO_SIRIL_TEST_CLI`、`ASTROPHOTO_SIRIL_TEST_FITS`、`ASTROPHOTO_SIRIL_EVIDENCE` | 加载测试图。完整模式连接 Siril、设置证据目录下的默认工作区、提交任务，保留配置、结果和证据。退出时尝试恢复界面偏好 |
-| `siril-presentation.mjs` | 无 | `COMFYUI_TEST_URL` | 默认切换语言与节点渲染模式，结束时尝试恢复设置。每种模式都向画布加载两个裁剪节点，输出断言结果，不生成截图 |
 | `assets-host.mjs` | 无 | `COMFYUI_TEST_URL`（HTTP、`127.0.0.1`）、`ASTROPHOTO_TEST_ASSETS_ROOT`、`ASTROPHOTO_TEST_ASSET_SOURCE`（均为绝对路径） | 核对数据根，导入素材并创建项目引用，结束时尝试删除测试项目和素材并复核原件大小、修改时间 |
 | `canvas-bridge.mjs` | 无 | `COMFYUI_TEST_URL`，可选 `ASTROPHOTO_TEST_MCP_URL`、`ASTROPHOTO_AGENT_TEST_FITS` | 即使使用 `--node-discovery-only`，也会清空测试画布、新建草稿、添加节点、调参并连线。完整模式还改渲染设置，保存、导入、改名与删除工作流，提交任务并验证已完成任务不可取消。会留下工作流文件和任务记录 |
 | `review-fixes.mjs` | 无 | `COMFYUI_TEST_URL`，可选 `ASTROPHOTO_TEST_MCP_URL` | 通过 MCP 导入 `good-*.json` 和 `failed-*.json`。第二次模拟文件列表同步失败，返回 `partial` 时文件已写入。两份工作流均保留 |
 
-`siril-host.mjs --registration-only` 仅需宿主 URL，仍会加载节点图。`siril-presentation.mjs --current` 沿用当前语言与渲染模式，仍会替换测试画布。两个 MCP 脚本默认连接 `http://127.0.0.1:8765/mcp`。清理前先核对测试实例和残留文件，勿对日常使用的库运行这些脚本。
+两个 MCP 脚本默认连接 `http://127.0.0.1:8765/mcp`。清理前先核对测试实例和残留文件，勿对日常使用的库运行这些脚本。
 
 ## 未覆盖
 
 - 真实 ComfyUI_frontend 版本的宿主差异（脚本针对 Frontend 1.59.6 与 ComfyUI 0.46.0 编写）。
-- 真实 Siril 处理结果的文件级比对（由 `siril-host.mjs` 的 CLI 段覆盖一部分）。
 - 非 Chromium 浏览器与移动端布局。
 
 ## Phase 3 隔离环境

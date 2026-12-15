@@ -23,7 +23,6 @@ export const status = {
   compatibility: { state: 'supported' as const, components: [
     { component: 'backend', label: 'ComfyUI', detected: '0.46.0', supported: true, state: 'supported' as const, range: '=0.46.0' },
     { component: 'frontend', label: 'Frontend', detected: '1.59.6', supported: true, state: 'supported' as const, range: '=1.59.6' },
-    { component: 'siril', label: 'Siril', detected: null, supported: false, state: 'unavailable' as const, range: '=1.4.5' },
   ] },
   storage: storageStatus(),
   data_home: dataRoot.path,

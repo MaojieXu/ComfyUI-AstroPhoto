@@ -92,18 +92,10 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "src/astrophoto/assets/library/workspace_delete.py",
                     "src/astrophoto/assets/fits.py", "src/astrophoto/assets/library/fits_routes.py",
                     "src/astrophoto/workflow/preview/routes.py", "src/astrophoto/host/bundles.py",
-                    "src/astrophoto_software/siril/__init__.py",
                     "src/astrophoto/nodes/__init__.py", "src/astrophoto/nodes/bundle.py",
                     "src/astrophoto/nodes/_dependencies.py", "src/astrophoto/nodes/registry.py",
                     "src/astrophoto/host/scientific_node.py", "src/astrophoto/workflow/node_definition.py",
                     "src/astrophoto/workflow/preview/definition.py",
-                    "src/astrophoto_software/siril/_dependencies.py", "src/astrophoto_software/siril/bundle.py", "src/astrophoto_software/siril/node.py",
-                    "src/astrophoto_software/siril/routes.py", "src/astrophoto_software/siril/processing.py", "src/astrophoto_software/siril/previews.py",
-                    "src/astrophoto_software/siril/resident_preview.py", "src/astrophoto_software/siril/memory_preview.py", "src/astrophoto_software/siril/preview_worker.py",
-                    "src/astrophoto_software/siril/software.py", "src/astrophoto_software/siril/commands.py", "src/astrophoto_software/siril/command_table.py",
-                    "src/astrophoto_software/siril/session.py", "src/astrophoto_software/siril/command_presentation.py",
-                    "src/astrophoto_software/siril/cli.py", "src/astrophoto_software/siril/schemas.py", "src/astrophoto_software/siril/preview_routes.py",
-                    "src/astrophoto_software/siril/nodes/__init__.py",
                     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
                     "locales/zh/nodeDefs.json",
                     "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
@@ -125,7 +117,6 @@ def check_registry(path: Path, version: str) -> list[str]:
         if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
             raise ValueError("Registry must ship exactly one AstroPhoto JavaScript entry")
         allowed_roots = {"src", "js", "locales"}
-        shipped_sources = {"astrophoto", "astrophoto_software"}
         allowed_files = {"__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
         for name in names:
             parts = Path(name).parts
@@ -133,12 +124,11 @@ def check_registry(path: Path, version: str) -> list[str]:
             private = {".astrophoto", "databases", "runtime", ".staging", "objects", "outputs", "backups"}
             suffix = Path(name).suffix
             mcp_source = parts[:3] == ("src", "astrophoto", "mcp")
-            shipped = parts[0] == "src" and len(parts) > 2 and parts[1] in shipped_sources
+            shipped = parts[0] == "src" and len(parts) > 2 and parts[1] == "astrophoto"
             if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if mcp_source else set()))
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
                     or (parts[0] == "src" and not shipped)
                     or (shipped and "tests" in parts)
-                    or parts[:3] == ("src", "astrophoto_software", "test")
                     or (shipped and suffix != ".py" and not (mcp_source and name.startswith("src/astrophoto/mcp/skills/")))
                     or (name not in allowed_files and parts[0] not in allowed_roots)):
                 raise ValueError(f"Unexpected Registry content: {name}")

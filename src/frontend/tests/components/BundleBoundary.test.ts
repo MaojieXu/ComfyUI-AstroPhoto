@@ -12,7 +12,7 @@ import { app, tabs } from '../host';
 import { status as readyStatus, storageStatus } from '../host/fixtures';
 
 // Supplement to CASE-08/10: the public entry must assemble bundles instead of
-// owning them. The empty-bundle path and a second (non-Siril) bundle are the
+// owning them. The empty-bundle path and a second (independent) bundle are the
 // regression surface for FR-08; the shipped entry file is covered by the build
 // scripts and the real-host runs.
 
@@ -123,8 +123,8 @@ test('08-A: without a bundle the software entry stays unavailable and exposes no
 
   await entry.click();
   await expect.element(page.getByText('PixInsight', { exact: true })).toBeVisible();
-  expect(document.body.textContent).not.toMatch(/siril/i);
-  expect(requested().filter(path => /siril/i.test(path))).toEqual([]);
+  expect(document.body.textContent).not.toMatch(/example-bundle/i);
+  expect(requested().filter(path => /example-bundle/i.test(path))).toEqual([]);
 });
 
 test('08-A: a second bundle plugs into the shared software entry and its own messages', async () => {
@@ -149,5 +149,5 @@ test('08-A: a second bundle plugs into the shared software entry and its own mes
   await back.click();
   await expect.element(page.getByText('Software', { exact: true })).toBeVisible();
   await expect.element(summary).not.toBeInTheDocument();
-  expect(requested().filter(path => /siril/i.test(path))).toEqual([]);
+  expect(requested().filter(path => /example-bundle/i.test(path))).toEqual([]);
 });

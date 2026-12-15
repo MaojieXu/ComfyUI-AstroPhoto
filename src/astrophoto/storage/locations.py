@@ -52,14 +52,6 @@ def check_idle_workspace_writes(session, workspace_ids=None):
         raise StorageError("STORAGE_BUSY")
 
 
-def formal_receipt_key(output):
-    filename = {"siril-autostretch-v1": "stretched.fit", "siril-single-fits-v1": "result.fit"}.get(
-        output.provenance.get("producer"))
-    if filename and output.relative_key == f"outputs/{output.id}/{filename}":
-        return f"outputs/{output.id}/manifest.json"
-    return None
-
-
 class WorkspaceRegistry:
     def __init__(self, root, instance_id, database):
         self.root = root
@@ -182,8 +174,6 @@ class WorkspaceRegistry:
                 if output.relative_key not in registered:
                     entries.append((output.id, output.relative_key, output.provenance.get("size_bytes"),
                                     output.provenance.get("mtime_ns")))
-                if (key := formal_receipt_key(output)) is not None:
-                    entries.append((output.id, key, None, None))
         missing = []
         corroborated = False
         for asset_id, key, size, mtime in entries:

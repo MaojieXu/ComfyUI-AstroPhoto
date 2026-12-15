@@ -8,7 +8,7 @@
 
 ## 宿主与状态边界
 
-`src/frontend/frontend-entry.ts` 装配公共 Vue 前端和 Siril Bundle，宿主注册侧栏并通过 DOM Widget 挂载节点界面；扩展负责移除时释放自己的资源。工作流、画布及宿主设置归 ComfyUI；素材、设备和任务的持久状态归扩展服务；浏览器只维护当前交互、草稿和可重建视图。
+`src/frontend/frontend-entry.ts` 装配公共 Vue 前端和公共节点，宿主注册侧栏并通过 DOM Widget 挂载节点界面；扩展负责移除时释放自己的资源。工作流、画布及宿主设置归 ComfyUI；素材、设备和任务的持久状态归扩展服务；浏览器只维护当前交互、草稿和可重建视图。
 
 - 共享资源刷新取消旧请求，迟到结果不得覆盖新状态；项目树按项目分别管理请求。
 - 服务端通知在提交后触发刷新，重连时重新读取。
@@ -59,7 +59,7 @@
 
 错误详情在点击下载时读取本次宿主启动以来的 JSONL。节点执行使用 `prompt_id` 和执行节点 ID 关联，任务使用 `operation_id`，HTTP 请求使用 `request_id`。独立的前端故障通过 `src/frontend/src/api/failureReporting.ts` 限频上报。 [会话日志下载](diagnostics.md#会话日志下载)
 
-侧栏只在 `unsupported` 或 `unverified` 时显示兼容性提示点。设置中的详情列出检测版本、已验证范围和三态；无法识别显示“未验证”，不写成“不兼容”，不阻断使用。当前验证矩阵仅覆盖实际验证过的版本，Siril 目标版本不因测试夹具成功而视为真实 Siril 验收。
+侧栏只在 `unsupported` 或 `unverified` 时显示兼容性提示点。设置中的详情列出检测版本、已验证范围和三态；无法识别显示“未验证”，不写成“不兼容”，不阻断使用。当前验证矩阵仅覆盖实际验证过的版本。
 
 当前宿主公开 API 不能向错误面板注入 AstroPhoto 详情入口。节点失败保留宿主面板的短原因，扩展利用 `executionIdToCurrentId` 定位节点底部的错误 Widget。首版查询保留原始执行节点 ID 与 `prompt_id`，任务使用 `operation_id`。 [节点错误详情组件](../../src/frontend/src/features/nodes/errors/NodeErrorDetails.tsx) · [诊断首版契约](diagnostics.md)
 
@@ -80,7 +80,7 @@
 
 | 范围 | 入口 |
 | --- | --- |
-| 业务界面 | `src/frontend/src/features/`、`src/astrophoto_software/siril/frontend/` |
+| 业务界面 | `src/frontend/src/features/` |
 | 宿主适配 | `src/frontend/src/host/`、`src/frontend/frontend-entry.ts` |
 | 主题与共用组件 | `src/frontend/src/styles/theme.css`、`src/frontend/src/shared/`、`src/frontend/src/vendor/comfyui/` |
 | 测试 | [前端测试说明](../../src/frontend/tests/README.md)：`tests/**/*.test.ts` 与 `tests/host/*.mjs`，命令为 `typecheck`、`lint`、`test`、`check:build`、`check:proxy`、`check:design` |

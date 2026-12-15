@@ -1,6 +1,5 @@
 import asyncio
 import base64
-from contextlib import nullcontext
 from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,8 +13,7 @@ from PIL import Image
 
 from astrophoto.app import AstroPhotoRuntime
 from astrophoto.workflow.canvas.routes import canvas_routes
-from astrophoto_software.siril import previews
-from astrophoto_software.siril.bundle import SirilBundle
+from astrophoto.workflow.preview.display import DisplayRequest, render_view
 
 
 def test_workflow_concurrent_create_publishes_only_one_complete_file(tmp_path):
@@ -348,29 +346,24 @@ def test_workflow_file_receipt_survives_broker(tmp_path, state, details):
     asyncio.run(run())
 
 
-def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
+def test_agent_tunes_and_reads_current_canvas_result(tmp_path):
     source = tmp_path / "oriented.fit"
     original = np.zeros((600, 1200), dtype=np.float32)
     original[:80, :80] = 0.25
     fits.writeto(source, original, fits.Header({"ROWORDER": "TOP-DOWN"}))
-    bundle = SirilBundle()
-    runtime = SimpleNamespace(trusted_local=True, processing_bundle=bundle)
-    runtime.storage = AstroPhotoRuntime.initialize(tmp_path / "data", {}, processing_bundle=bundle)
-    bundle.lifecycle.set_enabled(True, lambda: None, busy=bundle.busy)
-    config = {"version": "test", "fingerprint": [1]}
-    monkeypatch.setattr(bundle.software, "current", lambda: config)
-    monkeypatch.setattr(bundle.previews._memory, "available", lambda *_: nullcontext(None))
-    monkeypatch.setattr(bundle.previews._memory, "prepare", lambda *_: None)
-    calls = []
+    output = tmp_path / "processed.fit"
 
-    def stretch(path, _config, values, working, checkpoint, **_kwargs):
-        checkpoint()
-        calls.append((path, values))
-        output = working / "stretched.fit"
-        fits.writeto(output, (fits.getdata(path) + values["targetbg"]).astype(np.float32), fits.getheader(path))
-        return output, "simulated"
+    def current_job(owner, path, values):
+        if not output.exists() or path != str(source) or values["offset"] != 0.4:
+            return None
+        return SimpleNamespace(id=owner, state="ready", result={"aligned": True})
 
-    monkeypatch.setattr(previews, "stretch", stretch)
+    def current_view(job_id, view):
+        return render_view(output, DisplayRequest(mode="none"), view)
+
+    service = SimpleNamespace(current_job=current_job, current_view=current_view)
+    runtime = SimpleNamespace(trusted_local=True, processing_bundle=SimpleNamespace(previews=service))
+    runtime.storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     app = web.Application()
     for spec in canvas_routes(runtime):
         app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
@@ -385,7 +378,7 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
                 target = {"session_id": session, "target_id": str(uuid4()), "node_id": 8}
                 revision = str(uuid4())
                 scope = str(uuid4())
-                parameters = {"shadowsclip": -2.8, "targetbg": 0.25, "linked": True}
+                parameters = {"offset": 0.25}
 
                 async def browser():
                     async for value in page:
@@ -418,15 +411,11 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
                     baseline = await node("compare", **selection)
                     assert len(baseline["images"]) == 1
                     assert baseline["images"][0]["geometry"]["rendered_size"] == [1024, 512]
-                    parameters.update(targetbg=.4)
-                    bundle.previews.start(scope, str(source), dict(parameters))
-                    for _ in range(120):
-                        status = await inspect()
-                        if status["current_result_state"] not in {"queued", "running"}:
-                            break
-                        await asyncio.sleep(.025)
+                    parameters.update(offset=0.4)
+                    fits.writeto(output, original + parameters["offset"], fits.getheader(source))
+                    status = await inspect()
                     assert status["current_result_state"] == "ready", status
-                    assert len(calls) == 1 and calls[0][0] == source
+                    assert status["current_result"]["result_id"] == scope
                     comparison = await node("compare", **selection, view="tl")
                     assert [image["side"] for image in comparison["images"]] == ["input", "current"]
                     pixels = []

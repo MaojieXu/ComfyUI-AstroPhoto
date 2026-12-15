@@ -37,7 +37,7 @@ def test_v3_registration_and_definition(extension):
     assert classes == asyncio.run(plugin.get_node_list())
     by_id = {node.define_schema().node_id: node for node in classes}
     assert len(by_id) == len(classes)
-    native = {node_id for node_id in by_id if not node_id.startswith("AstroPhotoSiril")}
+    native = set(by_id)
     assert native == {"AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
                       "AstroPhotoExtractFiles", "AstroPhotoCollectResult", "AstroPhotoExtractFile", "AstroPhotoCollectFolder"}
     from scripts.node_locales import sync

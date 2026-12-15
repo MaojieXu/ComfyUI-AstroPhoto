@@ -9,8 +9,7 @@
 | 修改素材、导入、项目或校准 | [素材模块](modules/assets.md) | `src/astrophoto/assets/`；[测试入口](modules/assets.md#代码与测试入口) |
 | 修改设备、设备组合或拍摄预设 | [设备模块](modules/equipment.md) | `src/astrophoto/equipment/`；[测试入口](modules/equipment.md#代码与测试入口) |
 | 修改数据根、工作区或任务 | [存储模块](modules/storage.md) | `src/astrophoto/storage/`；[测试入口](modules/storage.md#代码与测试入口) |
-| 新增或修改节点、路径端口、预览倍率 | [工作流模块](modules/workflow.md)、[节点清单](modules/nodes.md) | `src/astrophoto/nodes/`、`src/astrophoto_software/siril/nodes/`、`src/astrophoto/workflow/`、`src/frontend/src/node_components/`；[测试入口](modules/nodes.md#代码与测试入口) |
-| 修改 Siril 处理、预览或结果收录 | [Siril 模块](modules/siril.md) | `src/astrophoto_software/siril/`；[测试入口](modules/siril.md#代码与测试入口) |
+| 新增或修改节点、路径端口、预览倍率 | [工作流模块](modules/workflow.md)、[节点清单](modules/nodes.md) | `src/astrophoto/nodes/`、`src/astrophoto/workflow/`、`src/frontend/src/node_components/`；[测试入口](modules/nodes.md#代码与测试入口) |
 | 修改前端界面、宿主适配或交互 | [前端模块](modules/frontend.md)、[宿主视觉基线](modules/frontend-design.md)、[组件选型](modules/frontend-components.md) | `src/frontend/src/`；方案先确认，按 [comfy-frontend](../.agents/skills/comfy-frontend/SKILL.md) 复核 |
 | 修改错误码、日志、诊断或版本提示 | [诊断模块](modules/diagnostics.md) | `src/astrophoto/core/error_catalog.py`、`src/astrophoto/system/`；[测试入口](modules/diagnostics.md#代码与测试入口) |
 | 修改 MCP 工具、部署或 Skills | [MCP 模块](modules/mcp.md)、[MCP 契约](api/mcp/contracts.md) | `src/astrophoto/mcp/`；[测试入口](modules/mcp.md#代码与测试入口) |
@@ -56,7 +55,6 @@
 | 主题 | 状态 | 入口 |
 | --- | --- | --- |
 | 预览倍率与快速预览 | Core 导入文件阶段已归档；跨节点预览链待后续承接 | [log](../.agents/features/completed/feature/2026-12-06_预览倍率与快速预览/log.md) |
-| Siril 候选能力 | 候选、待决定 | [log](../.agents/features/completed/research/2026-12-06_Siril候选能力/log.md) |
 | 节点双语与命令面 | 候选、待决定 | [log](../.agents/features/completed/feature/2026-12-06_节点双语与命令面/log.md) |
 | 节点接口单轨迁移 | 已确认目标、未实施 | [log](../.agents/features/completed/refactor/2026-12-06_节点接口单轨迁移/log.md) |
 | 契约治理索引 | 索引；仍有偏差 | [log](../.agents/features/completed/research/2026-12-09_前后端总体验收/sources/2026-12-06_契约治理索引/log.md) |
@@ -86,11 +84,11 @@ uv run python scripts/render_api_reference.py --output .artifact/api-reference
 
 ## 产品范围与路线图
 
-AstroPhoto 是面向 ComfyUI 的本地优先天文摄影工作台，服务于深空和行星摄影爱好者、专业用户，以及希望可视化组合 Siril、PixInsight 等专业软件操作的人。产品目标是在同一个工作台里配置处理软件、登记设备、导入 Light 与校准场，再手动或通过 Agent 搭建并运行工作流。
+AstroPhoto 是面向 ComfyUI 的本地优先天文摄影工作台，服务于深空和行星摄影爱好者、专业用户，以及希望可视化组合 专业软件操作的人。产品目标是在同一个工作台里配置处理软件、登记设备、导入 Light 与校准场，再手动或通过 Agent 搭建并运行工作流。
 
 非目标：不保留 ComfyUI 画布、队列、撤销与执行引擎；不分发第三方软件本体或复刻其完整算法；MCP 只使用公开接口，不在 MCP 内部署业务数据库、Agent Runtime 或图像处理执行器；不需要额外安装 LangGraph、云端 LLM、向量服务器或 GPU Embedding 模型；行为采集、定位信息或修改全局 Agent 配置必须遵守实际授权范围。
 
-路线图：P0 工程基础（脚手架兼容、业务 API、模块所有权、版本校验、发行构件检查）；P1 素材与软件基础（素材库、设备档案、校准关系、Siril 发现与验证、节点能力目录）；P2 自动化处理（Canvas Bridge、工作流与实验工具、Siril 核心节点、首批 Skill）；P3 知识与个性化（FTS5 知识检索、显式记忆、可选向量检索与偏好推断）；P4 生态扩展（PixInsight、更多专业节点、天文子领域 Skill）。先验证依赖工具再发布可执行 Skill，先获得可解释反馈再推断偏好，先验证适配器再扩展节点范围。
+路线图：P0 工程基础（脚手架兼容、业务 API、模块所有权、版本校验、发行构件检查）；P1 素材与软件基础（素材库、设备档案、校准关系、节点能力目录）；P2 自动化处理（Canvas Bridge、工作流与实验工具、公用节点、首批 Skill）；P3 知识与个性化（FTS5 知识检索、显式记忆、可选向量检索与偏好推断）；P4 生态扩展（PixInsight、更多专业节点、天文子领域 Skill）。先验证依赖工具再发布可执行 Skill，先获得可解释反馈再推断偏好，先验证适配器再扩展节点范围。
 
 ## 跨模块待核对项
 
@@ -100,4 +98,4 @@ AstroPhoto 是面向 ComfyUI 的本地优先天文摄影工作台，服务于深
 | 离线或浏览器不可用时经 MCP 直接提交已保存工作流 | 已放弃（2026-12-06 第二批决定 6） | 不需要独立于在线画布的提交入口；在线画布提交能力另行验收。 |
 | 自动校准推荐、知识检索、用户记忆、通用参数实验、PixInsight | 对应主题 Feature 与模块状态表 | 目标行为与依赖未确认，不写成已实现。 |
 | 任务级就绪预检与统一的中断后任务回查 | 现有状态、存储和 MCP 诊断入口 | 规划，尚未形成统一结果与阻断说明。 |
-| 真实宿主、真实 Siril 界面、各 MCP 客户端与 Manager 装/卸 | 各模块「状态与未完成项」 | 未执行即标未验收，不以自动化测试或历史记录代替。 |
+| 真实宿主、各 MCP 客户端与 Manager 装/卸 | 各模块「状态与未完成项」 | 未执行即标未验收，不以自动化测试或历史记录代替。 |

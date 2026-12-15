@@ -33,7 +33,7 @@
 | `closing` | 宿主关闭中 | 503 `STORAGE_UNAVAILABLE` |
 | `closed` | 已关闭 | 503 `STORAGE_UNAVAILABLE` |
 
-可信本机单用户 ComfyUI 可直接使用存储设置及素材路径导入。设置页允许新增、重命名和移除存储位置，调整位置顺序和每个位置的容量上限。位置顺序和限额保存在带修订号的设置中。首次配置以默认位置优先。默认整批导入按顺序选择在线且容量足够的位置。Siril 正式处理按顺序选择位置，受理后的操作保持目标不变。受管素材、正式输出和在途预留参与位置限额，实际磁盘空间及已有卷额度仍分别检查。
+可信本机单用户 ComfyUI 可直接使用存储设置及素材路径导入。设置页允许新增、重命名和移除存储位置，调整位置顺序和每个位置的容量上限。位置顺序和限额保存在带修订号的设置中。首次配置以默认位置优先。默认整批导入按顺序选择在线且容量足够的位置。受管素材、正式输出和在途预留参与位置限额，实际磁盘空间及已有卷额度仍分别检查。
 
 ### 浏览器复制导入
 
@@ -91,7 +91,7 @@ AstroPhoto 侧栏底部显示导入任务，可展开或收起，完成的记录
 
 任务完整详情用于恢复、回查、重试和清理；摘要用于长期识别任务，两者不是同一生命周期。成功任务的逐文件详情保留 30 天，失败或部分成功任务保留 90 天；到期后只清理逐文件详情，保留任务行及摘要，摘要不自动删除。面板中的「清除」只影响当前浏览器会话的显示，不删除持久摘要。
 
-可自动精简的条件是：任务已进入终态、不是 `committed`/`paused`，没有待重试项、目标清理、绑定/项目错误或未确认结果，并已超过对应期限。`committed` 的清理、暂停的直传、可重试的失败/部分任务、`RECOVERY_REQUIRED`、`EXPORT_COMMIT_UNCERTAIN` 和 `SIRIL_RESULT_UNCONFIRMED` 永不自动精简。清理只移除 `plan`/`request`/`receipt` 中的逐文件路径、错误条目和逐帧明细，以及直传的 `direct_import_entry` 行；不改动受管文件、素材、项目或校准关系。终态时间写在 `receipt.finished_ns`/直传 `data.finished_ns`，缺失的旧记录保守跳过。清理在开库就绪后后台执行，失败只记录诊断，不阻止开库。 [历史清理](../../src/astrophoto/storage/history.py) · [任务操作契约](../api/http/contracts.md#状态与存储)
+可自动精简的条件是：任务已进入终态、不是 `committed`/`paused`，没有待重试项、目标清理、绑定/项目错误或未确认结果，并已超过对应期限。`committed` 的清理、暂停的直传、可重试的失败/部分任务、`RECOVERY_REQUIRED`、`EXPORT_COMMIT_UNCERTAIN` 永不自动精简。清理只移除 `plan`/`request`/`receipt` 中的逐文件路径、错误条目和逐帧明细，以及直传的 `direct_import_entry` 行；不改动受管文件、素材、项目或校准关系。终态时间写在 `receipt.finished_ns`/直传 `data.finished_ns`，缺失的旧记录保守跳过。清理在开库就绪后后台执行，失败只记录诊断，不阻止开库。 [历史清理](../../src/astrophoto/storage/history.py) · [任务操作契约](../api/http/contracts.md#状态与存储)
 
 新增存储位置时，可输入绝对路径或使用文件夹选择弹窗。弹窗通过受信本机的 `GET /astrophoto/v1/storage/directories` 浏览 ComfyUI 宿主本地目录，支持磁盘入口及面包屑；进入目录后可新建空文件夹并选择它。选择后将路径填入表单；登记时仍执行工作区路径和身份校验。弹窗显示的是运行 ComfyUI 的计算机上的目录。
 浏览时过滤不安全的路径条目；其他存储错误向调用方传播，不作为成功的目录清单返回。
@@ -139,7 +139,7 @@ Windows 本机可使用系统窗口选择文件或文件夹；后端通过受信
 | `config/` | `manifest.json` 保存实例与初始工作区身份，`settings.json` 保存当前默认工作区 ID 和设置。 |
 | `database/` | `assets.db` 保存业务记录、工作区登记及文件位置。 |
 | `storage/` | 初始工作区，包含身份标记 `.astrophoto-workspace.json`、`objects/` 和 `.staging/`。节点输出由收录节点写入素材库。新增或外置工作区以数据库登记的路径为准。 |
-| `runtime/` | 首建 `locks/` 供宿主和存储操作协调，`logs/` 保存宿主、MCP 与 Siril 日志。存储初始化时由 Cache 所有者登记 `runtime/cache/` 的归属；节点结果位于 `runtime/cache/<工作流身份>/<完整节点执行身份>/`，显式结果令牌位于 `runtime/cache/explicit/<令牌>/`。预览与处理子目录按需建立。宿主提供的会话 Cache 使用其 temp 目录。 |
+| `runtime/` | 首建 `locks/` 供宿主和存储操作协调，`logs/` 保存宿主与 MCP 日志。存储初始化时由 Cache 所有者登记 `runtime/cache/` 的归属；节点结果位于 `runtime/cache/<工作流身份>/<完整节点执行身份>/`，显式结果令牌位于 `runtime/cache/explicit/<令牌>/`。预览与处理子目录按需建立。宿主提供的会话 Cache 使用其 temp 目录。 |
 | `extensions/` | 首次启用软件扩展时按需创建，重新开库时保留。目录内由各扩展管理自己的日志、设置和资源。 |
 
 固定目录由 `src/astrophoto/storage/layout.py` 的 `DirectorySpec`/`ComponentSpec` 声明：每个目录有唯一所有者、相对路径、创建时机（开库、组件启用或存储重建）和生命周期类别。导入或组合声明不产生 I/O；开库按声明创建开库阶段目录并校验路径冲突，动态的工作流、节点和工作区路径仍由各自所有者解析。一个阶段的目录准备完成后，再复查该阶段的必需目录；先前检查过或本次创建的目录在此期间消失时报 `STORAGE_INITIALIZATION_FAILED` 并附 `path`，保留已创建内容，由现有生命周期自动重试。允许缺失的目录（如离线工作区的 `storage/`）不参与该复查，也不会被重新创建。
