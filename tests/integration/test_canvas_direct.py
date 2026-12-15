@@ -55,13 +55,13 @@ async def _page(runtime):
         app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
     async with TestClient(TestServer(app)) as http:
         origin = {"Origin": str(http.make_url("/").origin())}
-        async with http.ws_connect(BASE + "/socket?scoped_nodes=3", headers=origin) as page:
+        async with http.ws_connect(BASE + "/socket?scoped_nodes=4", headers=origin) as page:
             session = (await page.receive_json())["session_id"]
             yield http, page, session
 
 
 async def _reply(page, operation, action, **fields):
-    pending = asyncio.create_task(operation)
+    pending = asyncio.ensure_future(operation)
     try:
         message = await page.receive_json(timeout=3)
         assert message["action"] == action
@@ -74,7 +74,7 @@ async def _reply(page, operation, action, **fields):
 
 
 def test_canvas_tools_use_live_page_without_open_library_http_or_queue(tmp_path):
-    """A page owns the selected graph and edits only produce a single apply command."""
+    """A page owns the selected graph and edits only produce a single update command."""
     runtime = _host(tmp_path)
     registry = ConnectionRegistry()
 
@@ -99,16 +99,20 @@ def test_canvas_tools_use_live_page_without_open_library_http_or_queue(tmp_path)
             assert description.data["node_type"] == "Example"
 
             command = str(uuid4())
-            edit = {"action": "set_parameters", "node_id": 1, "values": {"linked": True}}
-            update = dict(**scope, command_id=command, commands=[edit], expected_revision=revision)
-            applied = await _reply(page, call("canvas_apply", **update), "apply", target_id=target,
-                                   revision=str(uuid4()), results=[{"index": 0, **edit}])
+            update = dict(canvas_id=target, command_id=command, node_id=1, parameters={"linked": True})
+            listing = [dict(canvas_id=target, name="A", active=True, modified=True)]
+            pending = asyncio.create_task(call("node_update", **update))
+            location = await page.receive_json(timeout=3)
+            assert location["action"] == "draft_list"
+            await page.send_json(dict(command_id=location["command_id"], state="completed", canvases=listing))
+            applied = await _reply(page, pending, "draft_update", canvas_id=target, node_id=1,
+                                   revision=str(uuid4()), render="local", parameters=update["parameters"])
             assert applied.data["command_id"] == command
             assert registry.canvas_changes() == [scope]
             assert (await call("canvas_command_status", command_id=command)).data == applied.data
             stored = await http.get(BASE + "/commands/" + command, headers=AGENT)
             assert stored.status == 200 and await stored.json() == applied.data
-            assert (await call("canvas_apply", **update)).data == applied.data
+            assert (await _reply(page, call("node_update", **update), "draft_list", canvases=listing)).data == applied.data
 
             graphs = await _reply(page, call("canvas_list_subgraphs", **scope), "canvas_list_subgraphs",
                                   graphs=[{"graph_id": "root"}])
@@ -118,7 +122,7 @@ def test_canvas_tools_use_live_page_without_open_library_http_or_queue(tmp_path)
                                   "canvas_open_subgraph", target_id=new_target, revision=str(uuid4()))
             assert opened.data["target_id"] == new_target and opened.data["command_id"] == request
             actions = [ticket.payload["action"] for ticket in runtime.canvas.commands.values()]
-            assert actions == ["inspect", "inspect", "find", "node_search", "node_describe", "apply",
+            assert actions == ["inspect", "inspect", "find", "node_search", "node_describe", "draft_list", "draft_update", "draft_list",
                                "canvas_list_subgraphs", "canvas_open_subgraph"]
             assert runtime.storage is None
 
@@ -155,8 +159,8 @@ def test_http_ticket_shared_with_mcp_and_isolated_on_restart(tmp_path):
     asyncio.run(run())
 
 
-def test_node_tools_return_real_png_and_reuse_input_across_transports(tmp_path):
-    """Compare a synthetic FITS through both transports using a real browser socket substitute."""
+def test_http_node_comparison_reuses_input_and_returns_real_png(tmp_path):
+    """Compare a synthetic FITS through HTTP using a real browser socket substitute."""
     runtime = _host(tmp_path / "library")
     source = tmp_path / "input.fit"
     fits.writeto(source, np.arange(512, dtype=np.float32).reshape(16, 32) / 512)
@@ -173,31 +177,29 @@ def test_node_tools_return_real_png_and_reuse_input_across_transports(tmp_path):
     runtime.processing_bundle = SimpleNamespace(previews=previews)
 
     async def run():
-        async with _agent(runtime) as call, _page(runtime) as (http, page, session):
+        async with _page(runtime) as (http, page, session):
             node = dict(session_id=session, target_id=str(uuid4()), node_id=4)
             fields = dict(node_id=4, target_id=node["target_id"], private_source=str(source),
                           private_result_scope=str(uuid4()), preview_capability=True, parameters={"linked": True})
-            inspected = await _reply(page, call("node_input_inspect", **node), "node_inspect", **fields)
-            assert inspected.data["current_result"]["result_id"] == job.id
-            assert "private_source" not in inspected.data
-            selection = {**node, "input_ref": inspected.data["input_ref"]}
-            comparison = await _reply(page, call("node_compare", **selection), "node_inspect", **fields)
+            post = http.post(BASE + "/commands", headers=AGENT, json=dict(session_id=session,
+                command_id=str(uuid4()), payload=dict(action="node_inspect", target_id=node["target_id"], node_id=4)))
+            inspected = await (await _reply(page, post, "node_inspect", **fields)).json()
+            assert inspected["current_result"]["result_id"] == job.id
+            assert "private_source" not in inspected
+            selection = {**node, "input_ref": inspected["input_ref"]}
             post = http.post(BASE + "/node/compare", headers=AGENT, json=selection)
             response = await _reply(page, post, "node_inspect", **fields)
             assert response.status == 200
             reference = await response.json()
-            assert comparison.structured_content["result_id"] == reference["result_id"] == job.id
-            assert [part.text for part in comparison.content if part.type == "text"] == ["input", "current"]
-            images = [part for part in comparison.content if part.type == "image"]
-            assert len(images) == 2
-            for image, expected in zip(images, reference["images"], strict=True):
-                assert image.mime_type == "image/png" and image.data == expected["data"]
-                with Image.open(BytesIO(base64.b64decode(image.data))) as png:
+            assert reference["result_id"] == job.id
+            assert [item["side"] for item in reference["images"]] == ["input", "current"]
+            for image in reference["images"]:
+                with Image.open(BytesIO(base64.b64decode(image["data"]))) as png:
                     assert png.size == (32, 16)
                     png.verify()
-            assert all("data" not in item for item in comparison.structured_content["images"])
-            partial = await _reply(page, call("node_compare", **selection, view="tl"), "node_inspect", **fields)
-            assert partial.is_error and "PREVIEW_UNALIGNED_USE_FULL" in partial.content[0].text
+            post = http.post(BASE + "/node/compare", headers=AGENT, json=dict(**selection, view="tl"))
+            partial = await (await _reply(page, post, "node_inspect", **fields)).json()
+            assert partial["error"]["code"] == "PREVIEW_UNALIGNED_USE_FULL"
 
     try:
         asyncio.run(run())
@@ -219,18 +221,17 @@ def test_offline_and_invalid_commands_do_not_fall_back_or_allocate_tickets(tmp_p
                 ("canvas_get", {}), ("canvas_find_nodes", scope),
                 ("node_search", {"query": ""}),
                 ("node_describe", {"node_type": "Example"}),
-                ("canvas_apply", dict(**scope, expected_revision=str(uuid4()), command_id=command,
-                                      commands=[{"action": "remove_node", "node_id": 1}])),
+                ("node_update", dict(canvas_id=target, command_id=command, node_id=1, parameters={"a": 1})),
                 ("canvas_list_subgraphs", scope),
                 ("canvas_open_subgraph", dict(**scope, graph_id="root", request_id=command)),
                 ("node_inspect", dict(canvas_id=target, node_id=1)),
-                ("node_input_inspect", dict(**scope, node_id=1)),
+                ("node_preview", dict(canvas_id=target, node_id=1, port="result")),
             ]:
                 failure = await call(name, **args)
                 assert failure.is_error and "CANVAS_UNAVAILABLE" in failure.content[0].text, name
             assert (await call("canvas_list_sessions")).data["sessions"] == []
             failure = await call("node_compare", **scope, node_id=1, input_ref=str(uuid4()))
-            assert failure.is_error and "INPUT_REFERENCE_EXPIRED" in failure.content[0].text
+            assert failure.is_error and "INPUT_REFERENCE_EXPIRED" not in failure.content[0].text
             failure = await call("canvas_command_status", command_id=command)
             assert failure.is_error and "CANVAS_COMMAND_UNKNOWN" in failure.content[0].text
         services = HostServices(runtime, URL)

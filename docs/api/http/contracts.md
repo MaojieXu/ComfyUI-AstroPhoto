@@ -182,16 +182,16 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 | 操作 | 契约 |
 | --- | --- |
-| `GET /canvas/socket` | 前端注册 WebSocket，服务端分配 `session_id`。命令和回执在同一连接上收发。 |
+| `GET /canvas/socket` | 前端使用 scoped_nodes=4 注册 WebSocket，服务端分配 `session_id`。命令和回执在同一连接上收发。 |
 | `GET /canvas/sessions` | 返回在线页面 ID，由 MCP 分别读取活动工作流摘要。 |
-| `POST /canvas/commands` | 接收 `session_id,command_id,payload`。支持查找、编辑、工作流文件和提交、子图切换以及节点输入检查。响应包含 `completed,rejected,partial,unconfirmed` 之一。 |
+| `POST /canvas/commands` | 接收 `session_id,command_id,payload`。移除 apply。支持查找、draft_preview 快照、draft_run、草稿编辑、工作流文件和提交、子图切换以及节点输入检查。响应包含 `completed,rejected,partial,unconfirmed` 之一。 |
 | `GET /canvas/commands/{id}` | 读取当前宿主进程内的命令回执。同一 ID 携带不同目标或请求会被拒绝。 |
 | `POST /canvas/node/{action}` | `compare`。接收画布目标、节点 ID 和宿主生成的输入引用，比较原图和节点当前结果。比较响应包含 PNG 内容、区域和显示信息；输入侧使用与节点预览相同的显示模式（`normal`），统计取自源图全分辨率抽样，因此与控件预览先缩小后统计可能有轻微差异；结果侧为处理方已拉伸的输出。 |
 | `POST /canvas/workflows` | 同源页面提交 `path,content`，在宿主工作流库内原子创建完整文件。路径已存在时返回 `WORKFLOW_EXISTS`；请求 JSON 或文本编码无效返回 `INVALID_CANVAS_REQUEST`，文件发布过程的意外异常记录诊断并返回 500 `INTERNAL_STORAGE_ERROR`。 |
 | `GET /canvas/outputs/{id}` | 本机 Agent 查询已登记正式产物的本地路径、文件名和大小。不存在或不可访问时返回错误。 |
 | `GET /workflow/status` | 根据任务 ID 或画布请求 ID 查询宿主队列状态；无法确认时保留未知状态。 |
 | `POST /workflow/jobs/{id}/cancel` | 仅取消指定任务；根据宿主回执报告结果。 |
-| `GET /workflow/artifacts/{id}` | 按任务及产物引用查询实际可用的输出，校验其所属宿主与文件位置。 |
+| `GET /workflow/artifacts/{id}` | 按任务及产物引用查询实际可用的输出，校验其所属宿主与文件位置。生成的单图 FITS 校验原运行目录及文件指纹，过期返回 missing。 |
 
 页面在画布 WebSocket 上发送 `{"cache_snapshot":{"revision":整数,"tabs":{标签实例 UUID: [节点执行 ID]}}}`。节点列表为 `null` 时保留该标签已知的节点。服务端用 `cache_result` 返回当前请求的修订号和 `error`，成功时 `error` 为 `null`。超限或无法解析的快照返回仅含错误码的 `cache_result`。标签快照与缓存归属由连接确定，连接结束后服务端清理该连接拥有的缓存。
 

@@ -173,7 +173,7 @@ class PreviewCache:
             if not version.valid(port):
                 raise StorageError("OUTPUT_NOT_FOUND", f"Preview {version.id}/{port} unavailable before {role} switch")
             ref.parent.mkdir(parents=True, exist_ok=True)
-            self.write_json(ref, {"version": version.id, "parameters": version.call.params}, (old,))
+            self.write_json(ref, {"version": version.id, "parameters": version.call.params}, (old, version))
             table[slot] = version
         if old:
             self.collect(old)

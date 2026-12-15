@@ -18,49 +18,47 @@ from tests.mcp.support import HOST_URL, canvas_services
 @pytest.fixture
 def edit():
     session, target, revision, command = (str(uuid4()) for _ in range(4))
-    services = canvas_services(session, [])
+    services = canvas_services(session, [], target)
     broker = services.canvas.runtime.canvas
     sent = asyncio.Event()
     page = broker.bridge.pages[session]
-    page.send_json = AsyncMock(side_effect=lambda _: sent.set())
+    locate = page.send_json
+    writes = AsyncMock(side_effect=lambda _: sent.set())
+
+    async def send(data):
+        if data["action"] == "draft_list":
+            await locate(data)
+        else:
+            await writes(data)
+
+    page.send_json = send
     registry = ConnectionRegistry()
     registry.record_canvas_change = Mock(wraps=registry.record_canvas_change)
     server = create_server(HOST_URL, connections=registry, services=services)
-    args = dict(session_id=session, target_id=target, expected_revision=revision, command_id=command,
-                commands=[dict(action="add_node", node_type="Example", ref="a"),
-                          dict(action="set_parameters", ref="a", values={"linked": True})])
+    args = dict(canvas_id=target, command_id=command, node_id=2, parameters={"linked": True})
 
     async def invoke():
-        return (await server.call_tool("call_tool", dict(name="canvas_apply", arguments=args))).structured_content
+        return (await server.call_tool("call_tool", dict(name="node_update", arguments=args))).structured_content
 
     async def status():
         query = dict(name="canvas_command_status", arguments={"command_id": command})
         return (await server.call_tool("call_tool", query)).structured_content
 
-    reply = dict(state="completed", revision=str(uuid4()), target_id=target, results=[
-        dict(index=0, action="add_node", ref="a", node_id=2),
-        dict(index=1, action="set_parameters", node_id=2, values={"linked": True}),
-    ])
-    return SimpleNamespace(session=session, target=target, registry=registry, page=page,
+    reply = dict(state="completed", revision=str(uuid4()), canvas_id=target, node_id=2,
+                 parameters={"linked": True}, render="local")
+    return SimpleNamespace(session=session, target=target, registry=registry, writes=writes,
                            sent=sent, invoke=invoke, status=status, reply=reply, broker=broker,
                            command=command, revision=revision, args=args)
 
 
 @pytest.mark.parametrize("defect", ["target", "revision", "missing", "index", "action", "node", "steps", "error"])
 def test_damaged_success_is_unconfirmed_on_first_call_and_lookup(edit, defect):
-    if defect == "target":
-        edit.reply["target_id"] = str(uuid4())
-    elif defect == "revision":
-        edit.reply["revision"] = True
-    elif defect == "missing":
-        del edit.reply["results"]
-    elif defect == "steps":
-        edit.reply["results"].pop()
-    elif defect == "error":
-        edit.reply["error"] = "GRAPH_CONFLICT"
+    if defect == "missing":
+        del edit.reply["parameters"]
     else:
-        edit.reply["results"][1].update({"index": {"index": True}, "action": {"action": "remove_node"},
-                                         "node": {"node_id": 3}}[defect])
+        edit.reply.update({"target": {"canvas_id": str(uuid4())}, "revision": {"revision": True},
+                           "index": {"node_id": True}, "action": {"render": "load"}, "node": {"node_id": 3},
+                           "steps": {"parameters": {"linked": 1}}, "error": {"error": "GRAPH_CONFLICT"}}[defect])
 
     async def run():
         task = asyncio.create_task(edit.invoke())
@@ -71,7 +69,7 @@ def test_damaged_success_is_unconfirmed_on_first_call_and_lookup(edit, defect):
         assert result["command_id"] == edit.command and result["session_id"] == edit.session
         assert result == await edit.status() == await edit.invoke()
         edit.registry.record_canvas_change.assert_not_called()
-        edit.page.send_json.assert_awaited_once()
+        edit.writes.assert_awaited_once()
     asyncio.run(run())
 
 
@@ -93,20 +91,20 @@ def test_only_confirmed_changed_tickets_notify_once_even_without_a_waiter(edit, 
         elif case == "partial":
             edit.reply.update(state="partial", error="NODE_NOT_FOUND")
         else:
-            edit.reply["revision"] = edit.revision
+            edit.reply.update(revision=edit.revision, render="unchanged")
         edit.registry.record_canvas_change.assert_not_called()
         edit.broker.finish(edit.session, edit.command, edit.reply)
         if case not in ("cancel", "timeout"):
             await task
         result = await edit.status()
         assert result == await edit.invoke()
-        edit.page.send_json.assert_awaited_once()
+        edit.writes.assert_awaited_once()
         if case in ("cancel", "timeout"):
             assert result["state"] == "completed"
             edit.registry.record_canvas_change.assert_called_once()
             assert edit.registry.canvas_changes() == [{"session_id": edit.session, "target_id": edit.target}]
         else:
-            assert result["state"] == {"disconnect": "unconfirmed", "partial": "partial",
+            assert result["state"] == {"disconnect": "unconfirmed", "partial": "unconfirmed",
                                        "unchanged": "completed"}[case]
             edit.registry.record_canvas_change.assert_not_called()
     asyncio.run(run())
@@ -114,8 +112,8 @@ def test_only_confirmed_changed_tickets_notify_once_even_without_a_waiter(edit, 
 
 def test_replaying_a_browser_ticket_does_not_claim_an_mcp_change(edit):
     async def run():
-        payload = {key: edit.args[key] for key in ("target_id", "expected_revision", "commands")}
-        task = asyncio.create_task(edit.broker.dispatch(edit.session, {"action": "apply", **payload}, edit.command))
+        payload = {key: edit.args[key] for key in ("canvas_id", "node_id", "parameters")}
+        task = asyncio.create_task(edit.broker.dispatch(edit.session, {"action": "draft_update", **payload}, edit.command))
         await asyncio.wait_for(edit.sent.wait(), 2)
         edit.broker.finish(edit.session, edit.command, edit.reply)
         assert await task == await edit.invoke()

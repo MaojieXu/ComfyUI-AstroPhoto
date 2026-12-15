@@ -13,7 +13,7 @@ import type { Parameters } from '../parameterBinding';
 import { GeometryEditor } from '../selectors';
 import { Inspector } from './Inspector';
 import { missingPreview, type MissingPreview } from './readiness';
-import { dependencies, graphInputs } from './graph';
+import { dependencies, graphInputs, previewSnapshot } from './graph';
 import { defaultPreviewFactor } from './settings';
 import './declared.css';
 
@@ -25,7 +25,7 @@ type Selection = { expanded:boolean; source:number; frame?:string; sequenceFrame
   members?: unknown[] };
 type Session = { views:Map<string,Selection> };
 const sessions = new WeakMap<object,Session>();
-let nextSnapshot = 0;
+
 
 function failureText(error: unknown) {
   if (!(error instanceof ApiError)) return error instanceof Error ? error.message : String(error);
@@ -175,7 +175,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
         compare_input: comparing()
           ? comparisonPort.value : undefined };
       const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
-        sequence:++nextSnapshot,tab:location.tab_id,graph,binning:defaultPreviewFactor.value,target,
+        ...previewSnapshot(host,props.bindings),tab:location.tab_id,target,
       },signal,null);
       if (signal.aborted || !active()) return;
       if (changed(observed())) { scan(); return; }
@@ -226,7 +226,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       const location = await cacheNode(host,node);
       if (signal.aborted || !location || !active()) return;
       const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
-        sequence:++nextSnapshot,tab:location.tab_id, graph:graphInputs(host,props.bindings), binning:defaultPreviewFactor.value,
+        ...previewSnapshot(host,props.bindings),tab:location.tab_id,
         target:{node:location.node_id,...source.value,frame:image.frame,
           mode:view.mode==='none'?'normal':'none',linked:view.linked},
       },signal,null);

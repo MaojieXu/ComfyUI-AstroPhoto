@@ -322,6 +322,9 @@ def test_partial_average_bad_frame_never_substituted(graph, tmp_path):
             image = asyncio.run(svc.request(tab, "3", "result"))
             assert (image.state, image.succeeded, image.total) == ("partial", 3, 4)
             assert image.failures[0].filename == "4.fit"
+            meta, images = asyncio.run(svc.observe(svc.graphs[tab], tab, "3", "result", "output", False))
+            assert len(images) == 1 and meta["failed"] == 1
+            assert meta["state"] == "partial" and meta["failures"][0]["filename"] == "4.fit"
             np.testing.assert_array_equal(pixels(svc, image), 4)
             with pytest.raises(StorageError):
                 asyncio.run(svc.request(tab, "2", "result", index=3))
@@ -587,3 +590,139 @@ def test_original_grid_conflict_hidden_by_rounding(graph, tmp_path, kind):
         asyncio.run(svc.request(tab, "1", "result"))
     with pytest.raises(StorageError, match=r"\(8, 9\)"):
         formal(svc, "1", kind, **args)
+
+
+@pytest.mark.parametrize("mode", ["none", "normal", "strong"])
+@pytest.mark.parametrize("linked", [False, True])
+def test_observe_shares_curve_and_rejects_old_choice(graph, tmp_path, mode, linked, monkeypatch):
+    from astrophoto.workflow.preview import service
+
+    svc, tab = graph
+    path = tmp_path / "gradient.fit"
+    fits.writeto(path, np.linspace(.01, .3, 192, dtype="float32").reshape(3, 8, 8))
+    source = Node("AstroPhotoFileSource", {"source": str(path)})
+    original = service.render_pixels
+    curves = []
+
+    def track(*args, **options):
+        result = original(*args, **options)
+        curves.append((options.get("curve"), result[1]))
+        return result
+
+    monkeypatch.setattr(service, "render_pixels", track)
+
+    def view(factor, compare):
+        snapshot = svc.update(tab, branch(source, factor))
+        return asyncio.run(svc.observe(snapshot, tab, "2", "result", "output", compare,
+                                       mode=mode, linked=linked, region=[1, 1, 2, 2]))
+
+    assert view(2, True)[0]["state"] == "baseline_required"
+    base, _ = view(2, False)
+    assert view(3, False)[0]["best"] == base["best"]
+    current, images = view(3, True)
+    assert curves[-1][0] is curves[0][1]
+    assert [Image.open(BytesIO(data)).size for data in images] == [(2, 2), (2, 2)]
+    with pytest.raises(StorageError) as stale:
+        asyncio.run(svc.decide(svc.graphs[tab], tab, "2", "result", current["frame_id"], "old",
+                               current["current"], "accept_current", []))
+    assert stale.value.code == "PREVIEW_STALE"
+    assert view(4, True)[0]["best"] == base["best"]
+
+
+def test_equal_size_shifted_crop_cannot_be_compared(graph, tmp_path):
+    svc, tab = graph
+    source = frame(tmp_path, "source", .2)
+
+    def crop(x):
+        return svc.update(tab, {"1": source, "2": Node("TestCrop", {"image": Link("1", "file_path"),
+                                                                  "area": [x, 0, 4, 4]})})
+
+    asyncio.run(svc.observe(crop(0), tab, "2", "result", "output", False))
+    with pytest.raises(StorageError, match="Incompatible geometry"):
+        asyncio.run(svc.observe(crop(2), tab, "2", "result", "output", True))
+
+
+def test_agent_frame_identity_and_independent_output_baselines(graph, tmp_path):
+    svc, tab = graph
+    folder = tmp_path / "frames"
+    folder.mkdir()
+    for index in range(1, 101):
+        frame(folder, f"Light_{index:04}", index)
+    snapshot = svc.update(tab, {"1": Node("AstroPhotoFolderSource", {"source": str(folder)}),
+                                "2": Node("TestSplitPlanesBatch", {"image": Link("1", "folder_path")})})
+
+    def read(node, port, **options):
+        return asyncio.run(svc.observe(snapshot, tab, node, port, "output", False, **options))[0]
+
+    for index in (0, 31, 99):
+        source = read("1", "folder_path", index=index)
+        assert not source["comparable"] and source["filename"] == f"Light_{index+1:04}.fit"
+    for options in ({}, {"index": 100}, {"frame_id": "missing"}):
+        with pytest.raises(StorageError):
+            read("2", "red", **options)
+    red = read("2", "red", index=31)
+    assert red["count"] == 100 and red["filename"] == "Light_0032.fit"
+    assert len(svc.cache.best) == 1
+    frame_id = red["frame_id"]
+    frame(folder, "A", .5)
+    blue = read("2", "blue", frame_id=frame_id)
+    assert blue["index"] == 32 and blue["current"] == red["current"]
+    assert len(svc.cache.best) == 2
+    (folder / red["filename"]).unlink()
+    with pytest.raises(StorageError):
+        read("2", "blue", frame_id=frame_id)
+
+
+def test_comparison_cancellation_waits_for_render_and_releases_readers(graph, tmp_path, monkeypatch):
+    svc, tab = graph
+    source = frame(tmp_path, "a", .1)
+    first = svc.update(tab, branch(source))
+    asyncio.run(svc.observe(first, tab, "2", "result", "output", False))
+    svc.update(tab, branch(source, 4))
+    candidate = asyncio.run(svc.request(tab, "2", "result"))
+    best = svc.cache.best[candidate.slot]
+    current = svc.cache.current[candidate.slot]
+    entered, release = Event(), Event()
+    render = svc._render
+
+    def blocked(*args):
+        entered.set()
+        assert release.wait(5)
+        return render(*args)
+
+    monkeypatch.setattr(svc, "_render", blocked)
+
+    async def exercise():
+        task = asyncio.create_task(svc.compare(candidate))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done() and best.readers and current.readers
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert best.readers == current.readers == 0
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("error,code", [(FileNotFoundError, "SOURCE_NOT_FOUND"), (PermissionError, "SOURCE_UNREADABLE")])
+def test_count_failure_preserves_other_ports(graph, tmp_path, monkeypatch, error, code):
+    svc, tab = graph
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    snapshot = svc.update(tab, {"1": Node("AstroPhotoFolderSource", {"source": str(folder)})})
+    original = Path.iterdir
+
+    def fail(path):
+        if path == folder:
+            raise error(2, "injected directory failure")
+        return original(path)
+
+    monkeypatch.setattr(Path, "iterdir", fail)
+    ports = [dict(port="folder_path", direction="output"), dict(port="absent", direction="input")]
+    rows = asyncio.run(svc.count_ports(snapshot, tab, "1", ports))
+    assert rows == [{**ports[0], "count_error": code}, {**ports[1], "count_error": "PREVIEW_UNAVAILABLE"}]
+    assert not svc.cache.current

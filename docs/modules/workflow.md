@@ -106,10 +106,10 @@ MCP 和前端经宿主公开能力操作工作流文件、在线画布和队列�
 MCP 的 20 个工作流页面工具复用画布服务。状态、取消和产物查询复用当前宿主的 `WorkflowExecution`。已取消且未进入历史的排队任务按任务号保留最近 256 条，打开素材库后仍能回查。真实队列状态优先。
 
 - **工作流文件。** 库内按相对路径搜索、分页和读取；`workflow_new` 新建草稿，`workflow_open` 复用已打开标签或其草稿，`workflow_file_get` 读取已保存文件，`workflow_save` 原位保存，`workflow_save_as` 另存并关联原标签，`workflow_import` 发布原生图新文件，目标已存在则冲突。改名、移动和删除要求只有一个在线页面且文件修订与上次读取相符；已打开文件、已有目标或版本变化均拒绝。文件写成而列表同步失败返回 `partial`；发送后断联或 5xx 返回 `unconfirmed`，先回查原宿主再决定是否重试。
-- **提交、取消与产物。** `workflow_run` 只接受在线主图目标，接收会话、目标、图修订和请求 ID，校验修订并由主图调用宿主队列；子图被拒绝，生成提交数据期间图变化报告冲突。已进入队列的任务在前端断开后继续执行，`workflow_status` 接受任务 ID 或请求 ID。`workflow_cancel` 只取消指定任务；宿主不可用时报告无法目标取消，排队任务被移除且无历史时短期保留取消状态。`artifact_get` 只返回宿主历史中符合安全文件引用格式的输出，并标记失效产物。
+- **提交、取消与产物。** `workflow_run` 只接受在线主图目标，接收 canvas_id、revision 和 request_id，校验修订并由主图调用宿主队列；子图被拒绝，生成提交数据期间图变化报告冲突。已进入队列的任务在前端断开后继续执行，`workflow_status` 接受任务 ID 或请求 ID。`workflow_cancel` 只取消指定任务；宿主不可用时报告无法目标取消，排队任务被移除且无历史时短期保留取消状态。`artifact_get` 只返回宿主历史中符合安全文件引用格式的输出，并标记失效产物。
 - **在线草稿。** 用 `workflow_canvases` 选择前台主图，按 `canvas_id` 调用 `workflow_inspect` 或 `workflow_get`。限本扩展声明式节点。整图替换与 JSON Patch 分别使用 `workflow_replace` 和 `workflow_patch`。单节点先用 `node_inspect` 读取可写参数，再以 `node_update` 写入。来源 Input 通过整图或补丁设置。编辑不主动排队，宿主自动队列可能触发。
 
-- **旧页面命令。** `canvas_list_sessions` 回读页面、工作流、图范围和可编辑状态；未指定会话时只自动选择唯一已确认可用的页面。`canvas_get` 回读当前目标、图修订、节点和连线；可列出主图和子图实例。MCP 搜索节点、读取节点定义和新增节点限于 AstroPhoto；已有混合工作流可以继续读取和编辑。`canvas_apply` 在一次有序编辑中校验目标与图修订，拖拽或输入框编辑期间拒绝写入；部分应用返回已应用步骤、失败位置和新修订，传输中断返回 `unconfirmed`，保留原记录时同标识同内容不重复发送。详见 [MCP 画布契约](../api/mcp/contracts.md)。
+- **旧页面命令。** `canvas_list_sessions` 回读页面、工作流、图范围和可编辑状态；未指定会话时只自动选择唯一已确认可用的页面。`canvas_get` 回读当前目标、图修订、节点和连线；可列出主图和子图实例。MCP 搜索节点、读取节点定义和新增节点限于 AstroPhoto；混合工作流只保留页面检查。纯主图通过 workflow_replace、workflow_patch、node_update 修改。node_preview 与 node_compare 共享声明式预览，node_decide 在回读胜者后结束。详见 [MCP 画布契约](../api/mcp/contracts.md)。
 - **完成来源。** 在线命令结果不确定时先按命令及目标查询，不能假设未执行；前端镜像和 MCP 回执不是工作流事实源。详细字段见 [MCP 契约](../api/mcp/contracts.md)。
 
 ## 状态与未完成项

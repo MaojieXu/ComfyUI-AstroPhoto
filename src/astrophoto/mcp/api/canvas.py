@@ -5,18 +5,9 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastmcp.exceptions import ToolError
-from pydantic import BaseModel, StrictBool, StrictInt, StrictStr, ValidationError
+from pydantic import BaseModel, StrictBool, StrictInt, StrictStr
 
 from ...core.errors import StorageError
-
-
-class CompareImage(BaseModel):
-    side: Literal["input", "current"]
-    data: StrictStr
-
-
-class CompareResponse(BaseModel):
-    images: list[CompareImage]
 
 
 class CommandReceipt(BaseModel):
@@ -57,7 +48,8 @@ async def dispatch(canvas, session_id, payload, command_id=None, *, on_change=No
     """Send one canvas command and validate the receipt its owner returns."""
     session = str(session_id)
     if command_id is None and payload["action"] in (
-        "apply", "canvas_open_subgraph", "workflow_new", "workflow_open", "workflow_save",
+        "draft_update", "draft_run", "draft_patch", "draft_replace", "draft_save", "draft_save_as",
+        "canvas_open_subgraph", "workflow_new", "workflow_open", "workflow_save",
         "workflow_rename", "workflow_delete", "workflow_import", "workflow_run",
     ):
         raise ToolError("INVALID_REQUEST: supply the original canvas command ID before dispatch")
@@ -98,6 +90,8 @@ async def catalog_page(canvas, canvas_id):
 
 async def online_action(canvas, canvas_id, action, command_id=None, *, connections=None, sid=None, **fields):
     """Route one tab command and retain its original receipt for reconciliation."""
+    if action in {"draft_update", "draft_replace", "draft_patch", "draft_save", "draft_save_as", "draft_run"} and not command_id:
+        raise ToolError("INVALID_REQUEST: provide the original command ID")
     command = command_id or str(uuid4())
     notify = None
     if connections is not None:
@@ -198,20 +192,80 @@ async def command_status(canvas, command_id):
     return result
 
 
-async def compare(canvas, session_id, target_id, node_id, input_ref, view):
-    """Compare one node input with the latest result the same page reports."""
-    try:
-        result = await canvas.compare({
-            "session_id": str(session_id), "target_id": str(target_id), "node_id": node_id,
-            "input_ref": str(input_ref), "view": view,
-        })
-    except StorageError as exc:
-        raise failure(exc, "the bound host could not compare this canvas node") from exc
-    try:
-        CompareResponse.model_validate(result)
-    except ValidationError:
-        raise ToolError("INVALID_RESPONSE: invalid node comparison images") from None
+async def inspect_node(canvas, canvas_id, node_id):
+    """Frame enumeration is optional when storage or a source is unavailable."""
+    result = await online_action(canvas, canvas_id, "draft_node", node_id=node_id)
+    ports = result.get("preview_ports")
+    if result["state"] == "completed" and ports:
+        try:
+            counts = await canvas.counts(canvas_id, node_id, result["revision"], ports)
+            return {**result, "preview_ports": counts}
+        except StorageError as exc:
+            return {**result, "count_error": exc.code}
     return result
+
+
+async def observe(canvas, canvas_id, node_id, port, direction, compare, index, frame_id, stretch, linked, region):
+    """Match metadata and image order before exposing pixels to the client."""
+    if index is not None and frame_id is not None:
+        raise ToolError("INVALID_REQUEST: choose index or frame_id")
+    if region is not None and (min(region[:2]) < 0 or min(region[2:]) < 1):
+        raise ToolError("INVALID_REQUEST: region requires nonnegative x,y and positive width,height")
+    try:
+        meta, images = await canvas.preview(canvas_id, node_id, port, direction, compare, index=index,
+                                            frame_id=frame_id, mode=stretch, linked=linked, region=region)
+    except StorageError as exc:
+        raise failure(exc, f"preview {canvas_id}/{node_id}/{direction}/{port}: {exc}") from exc
+    try:
+        sides = ["best", "current"] if compare else ["current"]
+        if compare and meta["state"] in {"baseline_required", "same_version"}:
+            sides = []
+        elif meta["state"] not in {"ready", "partial"}:
+            raise ValueError
+        if ((meta["canvas_id"], meta["node_id"], meta["port"], meta["direction"]) != (canvas_id, node_id, port, direction)
+                or (frame_id is not None and meta["frame_id"] != frame_id)
+                or (index is not None and meta["index"] != index)
+                or len(images) != len(sides) or [row["side"] for row in meta["images"]] != sides
+                or any(not row["version"] or row["version"] != meta[row["side"]] for row in meta["images"])
+                or (len(sides) == 2 and meta["best"] == meta["current"])
+                or any(not isinstance(data, bytes) or not data.startswith(b"\x89PNG\r\n\x1a\n") for data in images)):
+            raise ValueError
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ToolError("INVALID_RESPONSE: mismatched preview images or versions") from exc
+    tagged = _port_versions(meta, port)
+    tagged["images"] = [{**row, "version": tagged[row["side"]]} for row in meta["images"]]
+    return tagged, images
+
+
+def _port_versions(meta, port):
+    # A single physical computation can publish multiple independently judged outputs.
+    return {**meta, **{key: f"{port}:{meta[key]}" for key in ("best", "current") if key in meta}}
+
+
+async def decide(canvas, canvas_id, node_id, port, frame_id, best, current, choice, finish, names,
+                 command_id, connections, sid):
+    """Restore only names from the current tuning round."""
+    if finish:
+        if choice == "cancel" or not command_id or not names or len(set(names)) != len(names):
+            raise ToolError("INVALID_REQUEST: finish needs a command_id, unique tuned_parameters and a decision")
+    elif names is not None or command_id is not None:
+        raise ToolError("INVALID_REQUEST: only supply tuned_parameters and command_id for finish")
+
+    best_port, _, best_id = best.rpartition(":")
+    current_port, _, current_id = current.rpartition(":")
+    if best_port != port or current_port != port or not best_id or not current_id:
+        raise ToolError("PREVIEW_STALE: use both versions from the selected output port")
+
+    def notify(session):
+        if connections is not None:
+            connections.record_canvas_change(session, canvas_id, command_id, sid)
+
+    try:
+        result = await canvas.decide_preview(canvas_id, node_id, port, frame_id, best_id, current_id,
+                                             choice, names or (), command_id, notify)
+        return _port_versions(result, port)
+    except StorageError as exc:
+        raise failure(exc, f"decide {canvas_id}/{node_id}/{port}/{frame_id}: {exc}") from exc
 
 
 def failure(exc, action):

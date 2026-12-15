@@ -18890,7 +18890,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 103,
+          "source_line": 51,
           "title": "Canvas List Sessions"
         },
         {
@@ -18940,7 +18940,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 108,
+          "source_line": 56,
           "title": "Canvas Get"
         },
         {
@@ -19007,351 +19007,8 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 116,
+          "source_line": 64,
           "title": "Canvas Find Nodes"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "destructiveHint": true,
-            "idempotentHint": true,
-            "openWorldHint": false
-          },
-          "description": "Apply canvas edits. Set parameters to update the node and its current preview.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "command_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "commands": {
-                "items": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "action": {
-                          "const": "add_node",
-                          "type": "string"
-                        },
-                        "node_type": {
-                          "maxLength": 200,
-                          "minLength": 1,
-                          "type": "string"
-                        },
-                        "position": {
-                          "anyOf": [
-                            {
-                              "maxItems": 2,
-                              "minItems": 2,
-                              "prefixItems": [
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "number"
-                                }
-                              ],
-                              "type": "array"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null,
-                          "description": "Coordinates in the graph"
-                        },
-                        "ref": {
-                          "anyOf": [
-                            {
-                              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        }
-                      },
-                      "required": [
-                        "action",
-                        "node_type"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "action": {
-                          "const": "set_parameters",
-                          "type": "string"
-                        },
-                        "node_id": {
-                          "anyOf": [
-                            {
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        },
-                        "ref": {
-                          "anyOf": [
-                            {
-                              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        },
-                        "values": {
-                          "additionalProperties": {
-                            "anyOf": [
-                              {
-                                "type": "boolean"
-                              },
-                              {
-                                "type": "integer"
-                              },
-                              {
-                                "type": "number"
-                              },
-                              {
-                                "type": "string"
-                              }
-                            ]
-                          },
-                          "maxProperties": 32,
-                          "minProperties": 1,
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "action",
-                        "values"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "action": {
-                          "const": "remove_node",
-                          "type": "string"
-                        },
-                        "node_id": {
-                          "anyOf": [
-                            {
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        },
-                        "ref": {
-                          "anyOf": [
-                            {
-                              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        }
-                      },
-                      "required": [
-                        "action"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "action": {
-                          "const": "connect",
-                          "type": "string"
-                        },
-                        "from": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "node_id": {
-                              "anyOf": [
-                                {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ],
-                              "default": null
-                            },
-                            "ref": {
-                              "anyOf": [
-                                {
-                                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ],
-                              "default": null
-                            },
-                            "slot": {
-                              "minimum": 0,
-                              "type": "integer"
-                            }
-                          },
-                          "required": [
-                            "slot"
-                          ],
-                          "type": "object"
-                        },
-                        "replace": {
-                          "default": false,
-                          "type": "boolean"
-                        },
-                        "to": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "node_id": {
-                              "anyOf": [
-                                {
-                                  "minimum": 0,
-                                  "type": "integer"
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ],
-                              "default": null
-                            },
-                            "ref": {
-                              "anyOf": [
-                                {
-                                  "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ],
-                              "default": null
-                            },
-                            "slot": {
-                              "minimum": 0,
-                              "type": "integer"
-                            }
-                          },
-                          "required": [
-                            "slot"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "action",
-                        "from",
-                        "to"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "action": {
-                          "const": "disconnect",
-                          "type": "string"
-                        },
-                        "node_id": {
-                          "anyOf": [
-                            {
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        },
-                        "ref": {
-                          "anyOf": [
-                            {
-                              "pattern": "^[a-zA-Z0-9_-]{1,48}$",
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ],
-                          "default": null
-                        },
-                        "slot": {
-                          "minimum": 0,
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "slot",
-                        "action"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                },
-                "maxItems": 32,
-                "minItems": 1,
-                "type": "array"
-              },
-              "expected_revision": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "session_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "target_id": {
-                "format": "uuid",
-                "type": "string"
-              }
-            },
-            "required": [
-              "session_id",
-              "target_id",
-              "expected_revision",
-              "command_id",
-              "commands"
-            ],
-            "type": "object"
-          },
-          "name": "canvas_apply",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 147,
-          "title": "Canvas Apply"
         },
         {
           "_meta": {
@@ -19388,7 +19045,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 167,
+          "source_line": 100,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -19432,7 +19089,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 173,
+          "source_line": 106,
           "title": "Canvas Open Subgraph"
         }
       ],
@@ -22411,107 +22068,6 @@
           "title": "Library Batch Calibration"
         }
       ],
-      "node": [
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "openWorldHint": false,
-            "readOnlyHint": true
-          },
-          "description": "Read current parameters, available input reference, and any verified current result.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "node_id": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "session_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "target_id": {
-                "format": "uuid",
-                "type": "string"
-              }
-            },
-            "required": [
-              "session_id",
-              "target_id",
-              "node_id"
-            ],
-            "type": "object"
-          },
-          "name": "node_input_inspect",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 33,
-          "title": "Node Input Inspect"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "openWorldHint": false,
-            "readOnlyHint": true
-          },
-          "description": "Compare the node input with its latest completed result.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "input_ref": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "node_id": {
-                "minimum": 0,
-                "type": "integer"
-              },
-              "session_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "target_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "view": {
-                "default": "full",
-                "enum": [
-                  "full",
-                  "center",
-                  "tl",
-                  "tr",
-                  "bl",
-                  "br"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "session_id",
-              "target_id",
-              "node_id",
-              "input_ref"
-            ],
-            "type": "object"
-          },
-          "name": "node_compare",
-          "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 39,
-          "title": "Node Compare"
-        }
-      ],
       "projects": [
         {
           "_meta": {
@@ -23090,7 +22646,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 75,
+          "source_line": 23,
           "title": "Workflow Canvases"
         },
         {
@@ -23124,7 +22680,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 80,
+          "source_line": 28,
           "title": "Workflow Inspect"
         },
         {
@@ -23158,7 +22714,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 85,
+          "source_line": 33,
           "title": "Workflow Get"
         },
         {
@@ -23204,7 +22760,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 90,
+          "source_line": 38,
           "title": "Workflow Replace"
         },
         {
@@ -23254,7 +22810,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 96,
+          "source_line": 44,
           "title": "Workflow Patch"
         },
         {
@@ -23320,7 +22876,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 129,
+          "source_line": 77,
           "title": "Node Search"
         },
         {
@@ -23366,7 +22922,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 140,
+          "source_line": 88,
           "title": "Node Describe"
         },
         {
@@ -23400,7 +22956,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 162,
+          "source_line": 95,
           "title": "Canvas Command Status"
         },
         {
@@ -23896,27 +23452,25 @@
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "expected_revision": {
-                "format": "uuid",
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
                 "type": "string"
               },
               "request_id": {
-                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
                 "type": "string"
               },
-              "session_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "target_id": {
-                "format": "uuid",
+              "revision": {
+                "maxLength": 36,
+                "minLength": 36,
                 "type": "string"
               }
             },
             "required": [
-              "session_id",
-              "target_id",
-              "expected_revision",
+              "canvas_id",
+              "revision",
               "request_id"
             ],
             "type": "object"
@@ -24024,7 +23578,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Resolve an output reported by this host job; return its native view reference.",
+          "description": "Resolve a job output to a native view or managed file. Check availability before reading.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -24057,7 +23611,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Read instance values, editable parameters, adjacent edges and observed preview states.",
+          "description": "Read instance values, editable parameters, edges, preview port counts and viewer states.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -24083,7 +23637,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 21,
+          "source_line": 34,
           "title": "Node Inspect"
         },
         {
@@ -24134,8 +23688,311 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 26,
+          "source_line": 39,
           "title": "Node Update"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "description": "Fetch one PNG and establish the first computed output as best. For sequences choose zero-based index or frame_id.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "direction": {
+                "default": "output",
+                "enum": [
+                  "input",
+                  "output"
+                ],
+                "type": "string"
+              },
+              "frame_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "pattern": "^\\S+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "index": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "linked": {
+                "default": true,
+                "type": "boolean"
+              },
+              "node_id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "region": {
+                "anyOf": [
+                  {
+                    "description": "Preview pixels [x,y,width,height] from top left",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "stretch": {
+                "default": "normal",
+                "enum": [
+                  "none",
+                  "normal",
+                  "strong"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "node_id",
+              "port"
+            ],
+            "type": "object"
+          },
+          "name": "node_preview",
+          "source": "src/astrophoto/mcp/tools/node_tuning.py",
+          "source_line": 46,
+          "title": "Node Preview"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Compare best then current on one output with shared stretch. Reuse node_preview frame_id for sequences.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "frame_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "pattern": "^\\S+$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "linked": {
+                "default": true,
+                "type": "boolean"
+              },
+              "node_id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "region": {
+                "anyOf": [
+                  {
+                    "description": "Preview pixels [x,y,width,height] from top left",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "maxItems": 4,
+                    "minItems": 4,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "stretch": {
+                "default": "normal",
+                "enum": [
+                  "none",
+                  "normal",
+                  "strong"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "node_id",
+              "port"
+            ],
+            "type": "object"
+          },
+          "name": "node_compare",
+          "source": "src/astrophoto/mcp/tools/node_tuning.py",
+          "source_line": 55,
+          "title": "Node Compare"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "description": "Decide the observed pair. To restore and verify the winner set finish with tuned_parameters and command_id. No save or run.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "best": {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "choice": {
+                "enum": [
+                  "accept_current",
+                  "keep_best",
+                  "undecided",
+                  "cancel"
+                ],
+                "type": "string"
+              },
+              "command_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 36,
+                    "minLength": 36,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "current": {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "finish": {
+                "default": false,
+                "type": "boolean"
+              },
+              "frame_id": {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "node_id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "port": {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "tuned_parameters": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "pattern": "^\\S+$",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "canvas_id",
+              "node_id",
+              "port",
+              "frame_id",
+              "best",
+              "current",
+              "choice"
+            ],
+            "type": "object"
+          },
+          "name": "node_decide",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/node_tuning.py",
+          "source_line": 62,
+          "title": "Node Decide"
         }
       ]
     }

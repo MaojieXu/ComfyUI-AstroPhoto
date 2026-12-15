@@ -41,7 +41,7 @@ def test_client_receives_instructions_and_usage_guide_before_discovering_tools(m
 
                         guide = (await client.call_tool("usage_guide", {})).data
                         assert "equipment: Equipment records and groups" in guide
-                        assert "canvas: Legacy page commands" in guide
+                        assert "canvas: Page inspection" in guide
                         assert "workflow: Online drafts" in guide
                         assert "workflow_canvases" in guide and "next_cursor" in guide
                         assert "auto-queue" in guide and "canvas_command_status" in guide

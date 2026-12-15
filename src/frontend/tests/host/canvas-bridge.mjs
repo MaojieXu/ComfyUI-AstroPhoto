@@ -92,9 +92,15 @@ async function run() {
   const { session_id, target_id } = sessions.sessions.find(row => !existing.has(row.session_id) && row.state === 'completed');
   const target = { session_id, target_id };
   const graph = () => tool('canvas_get', target);
-  const commands = (revision, edits, command_id = randomUUID()) => tool('canvas_apply', {
-    ...target, expected_revision: revision, commands: edits, command_id,
-  });
+  // Mixed and native samples exercise the independent HTTP command endpoint.
+  async function runNative({session_id,target_id,expected_revision,request_id}) {
+    const response = await fetch(new URL('/astrophoto/v1/canvas/commands',url), {
+      method:'POST', headers:{'Content-Type':'application/json','X-AstroPhoto-Agent':'1'},
+      body:JSON.stringify({session_id,command_id:request_id,payload:{action:'workflow_run',target_id,expected_revision}}),
+    });
+    assert(response.ok);
+    return response.json();
+  }
   const { canvas_id } = (await tool('workflow_canvases')).canvases.find(tab => tab.active && !previousTabs.has(tab.canvas_id));
   const catalog = await tool('node_search', { canvas_id, query: '', limit: 1 });
   assert.equal(catalog.state, 'completed', JSON.stringify(catalog));
@@ -114,14 +120,22 @@ async function run() {
   const blank = await graph();
   assert.equal(blank.nodes.length, 0);
   const addId = randomUUID();
-  const add = [{ action: 'add_node', node_type: 'AstroPhotoFileSource' }];
-  const forbidden = await commands(blank.revision, [...add, { action: 'add_node', node_type: 'EmptyImage' }]);
-  assert.equal(forbidden.error, 'NODE_SOURCE_RESTRICTED');
+  const active = (await tool('workflow_canvases')).canvases.find(tab=>tab.active && !previousTabs.has(tab.canvas_id) && tab.canvas_id!==canvas_id);
+  const add = await page.evaluate(()=>{
+    const source = window.LiteGraph.createNode('AstroPhotoFileSource');
+    source.id=1;
+    return source.serialize();
+  });
+  const patch = {canvas_id:active.canvas_id,command_id:addId,patch:[
+    {op:'add',path:'/nodes/-',value:add},{op:'add',path:'/last_node_id',value:1}]};
+  const forbidden = await tool('workflow_patch',{...patch,command_id:randomUUID(),
+    patch:[{op:'add',path:'/nodes/-',value:{...add,type:'EmptyImage'}}]});
+  assert.equal(forbidden.state,'rejected');
   assert.equal((await graph()).revision, blank.revision);
-  const receipt = await commands(blank.revision, add, addId);
-  assert.equal(receipt.state, 'completed', JSON.stringify(receipt));
-  assert.deepEqual(await commands(blank.revision, add, addId), receipt);
-  assert.deepEqual(await tool('canvas_command_status', { command_id: addId }), receipt);
+  const receipt = await tool('workflow_patch',patch);
+  assert.equal(receipt.state,'completed',JSON.stringify(receipt));
+  assert.deepEqual(await tool('workflow_patch',patch),receipt);
+  assert.deepEqual(await tool('canvas_command_status',{command_id:addId}),receipt);
   const core = (await graph()).nodes[0];
   assert.equal(core.node_type, 'AstroPhotoFileSource');
   await page.evaluate(() => {
@@ -137,29 +151,25 @@ async function run() {
   const found = await tool('canvas_find_nodes', { ...target, query: 'EmptyImage' });
   const image = found.nodes[0];
   assert.deepEqual(image.position, [120, 180]);
-  const edited = await commands(seeded.revision, [
-    { action: 'set_parameters', node_id: image.id, values: { width: 64, height: 64 } },
-    { action: 'connect', from: { node_id: image.id, slot: 0 }, to: { node_id: preview, slot: 0 } },
-  ]);
-  assert.equal(edited.state, 'completed', JSON.stringify(edited));
-  assert.equal((await graph()).nodes.find(row => row.id === image.id).parameters.width, 64);
-  assert.equal((await graph()).links.length, 1);
-  const occupied = await commands(edited.revision, [
-    { action: 'connect', from: { node_id: image.id, slot: 0 }, to: { node_id: preview, slot: 0 } },
-  ]);
-  assert.equal(occupied.error, 'INPUT_OCCUPIED');
-  assert.equal((await commands(initial.revision, [
-    { action: 'set_parameters', node_id: image.id, values: { width: 96 } },
-  ])).error, 'GRAPH_CONFLICT');
+  await page.evaluate(({from,to})=>{
+    const graph=window.comfyAPI.app.app.rootGraph;
+    const source=graph.getNodeById(from);
+    for (const widget of source.widgets) if (['width','height'].includes(widget.name)) widget.value=64;
+    source.connect(0,graph.getNodeById(to),0);
+  },{from:image.id,to:preview});
+  assert.equal((await graph()).nodes.find(row=>row.id===image.id).parameters.width,64);
+  assert.equal((await graph()).links.length,1);
+  assert.equal((await tool('workflow_get',{canvas_id:active.canvas_id})).error,'NODE_SOURCE_RESTRICTED');
   if (discoveryOnly) {
     console.log(JSON.stringify({ node_count: catalog.count, node_search: 'passed', node_describe: 'passed',
-      node_add: 'passed', mixed_workflow_edit: 'passed' }));
+      node_add: 'passed', mixed_workflow_edit: 'refused' }));
     return;
   }
-  const removed = await commands((await graph()).revision, [{ action: 'remove_node', node_id: core.id }]);
-  assert.equal(removed.state, 'completed', JSON.stringify(removed));
-
-  const runWorkflow = async request_id => tool('workflow_run', { ...target,
+  await page.evaluate(id=>{
+    const graph=window.comfyAPI.app.app.rootGraph;
+    graph.remove(graph.getNodeById(id));
+  },core.id);
+  const runWorkflow = async request_id => runNative({ ...target,
     expected_revision: (await graph()).revision, request_id });
   await page.evaluate(id => {
     const app = window.comfyAPI.app.app;
@@ -170,15 +180,10 @@ async function run() {
   const firstId = randomUUID();
   const first = await runWorkflow(firstId);
   assert.equal(first.state, 'completed', JSON.stringify(first));
-  assert.deepEqual(await tool('workflow_run', { ...target, expected_revision: first.submitted_revision, request_id: firstId }), first);
-  const changed = await commands((await graph()).revision, [
-    { action: 'set_parameters', node_id: image.id, values: { width: 96 } },
-  ]);
-  assert.equal(changed.state, 'completed', JSON.stringify({ changed, browser: await page.evaluate(() => ({
-    dragging: window.comfyAPI.app.app.canvas.isDragging,
-    focus: document.activeElement?.tagName,
-    focusClass: document.activeElement?.className,
-  })) }));
+  assert.deepEqual(await runNative({ ...target, expected_revision: first.submitted_revision, request_id: firstId }), first);
+  await page.evaluate(id=>{
+    window.comfyAPI.app.app.rootGraph.getNodeById(id).widgets.find(w=>w.name==='width').value=96;
+  },image.id);
   const second = await runWorkflow(randomUUID());
   assert.equal(second.state, 'completed', JSON.stringify(second));
   assert.equal(first.task_id, firstId);
@@ -204,7 +209,7 @@ async function run() {
   }
   // Evict the broker's bounded receipts, then replay the original request ID.
   for (let index = 0; index < 260; index++) await graph();
-  const replay = await tool('workflow_run', { ...target, expected_revision: (await graph()).revision, request_id: firstId });
+  const replay = await runNative({ ...target, expected_revision: (await graph()).revision, request_id: firstId });
   assert.equal(replay.state, 'completed', JSON.stringify(replay));
   assert.equal(replay.task_id, firstId);
   assert.equal(replay.reused, true);
@@ -224,11 +229,10 @@ async function run() {
   assert.equal(moved.state, 'completed', JSON.stringify(moved));
   assert.equal((await tool('workflow_delete', { session_id, path: moved.path,
     expected_file_revision: moved.file_revision, request_id: randomUUID() })).deleted, true);
-  const deleted = await commands((await graph()).revision, [
-    { action: 'disconnect', node_id: preview, slot: 0 },
-    { action: 'remove_node', node_id: preview },
-  ]);
-  assert.equal(deleted.state, 'completed');
+  await page.evaluate(id=>{
+    const graph=window.comfyAPI.app.app.rootGraph;
+    graph.remove(graph.getNodeById(id));
+  },preview);
   assert.equal((await graph()).nodes.length, 1);
   assert.equal((await graph()).links.length, 0);
   const reopened = await tool('workflow_open', { session_id, path: workflowName, request_id: randomUUID() });
@@ -249,23 +253,6 @@ async function run() {
   assert.equal((await tool('canvas_get', rootTarget)).error, 'CANVAS_TARGET_CHANGED');
   const root = await tool('canvas_open_subgraph', { session_id, target_id: nested.target_id, graph_id: 'root', request_id: randomUUID() });
   assert.equal(root.scope, 'root');
-  if (process.env.ASTROPHOTO_AGENT_TEST_FITS) {
-    const draft = await tool('workflow_new', { session_id, request_id: randomUUID() });
-    target.target_id = draft.target_id;
-    const wired = await commands((await graph()).revision, [
-      { action: 'add_node', node_type: 'AstroPhotoFileSource', ref: 'source' },
-      { action: 'set_parameters', ref: 'source', values: { source: process.env.ASTROPHOTO_AGENT_TEST_FITS } },
-      { action: 'add_node', node_type: 'AstroPhotoSirilAutoStretch', ref: 'stretch' },
-      { action: 'connect', from: { ref: 'source', slot: 0 }, to: { ref: 'stretch', slot: 0 } },
-    ]);
-    assert.equal(wired.state, 'completed', JSON.stringify(wired));
-    const nodeTarget = { ...target, node_id: wired.results[2].node_id };
-    const inspected = await tool('node_input_inspect', nodeTarget);
-    assert.equal(inspected.input_state, 'available', JSON.stringify(inspected));
-    const baseline = await tool('node_compare', { ...nodeTarget, input_ref: inspected.input_ref }, true);
-    assert.equal(baseline.content.find(item => item.type === 'image')?.mimeType, 'image/png');
-    assert.equal(baseline.structuredContent.images[0].side, 'input');
-  }
   const anotherPage = await browser.newPage();
   await anotherPage.goto(url);
   await anotherPage.waitForFunction(() => window.comfyAPI?.app?.app?.isGraphReady);
@@ -324,7 +311,7 @@ async function run() {
   assert.equal(promoted.afterNative, 11);
   const promotedGraph = await tool('canvas_get', { session_id });
   assert.equal(promotedGraph.state, 'completed', JSON.stringify(promotedGraph));
-  const promotedRun = await tool('workflow_run', { session_id, target_id: promotedGraph.target_id,
+  const promotedRun = await runNative({ session_id, target_id: promotedGraph.target_id,
     expected_revision: promotedGraph.revision, request_id: randomUUID() });
   assert.equal(promotedRun.state, 'completed', JSON.stringify(promotedRun));
   const afterMcp = await page.evaluate(id => {
@@ -352,7 +339,7 @@ async function run() {
     app.api.addEventListener('promptQueueing', otherRun);
   });
   const raceId = randomUUID();
-  const raced = await tool('workflow_run', { session_id, target_id: beforeRace.target_id,
+  const raced = await runNative({ session_id, target_id: beforeRace.target_id,
     expected_revision: beforeRace.revision, request_id: raceId });
   assert.equal(raced.state, 'completed', JSON.stringify(raced));
   assert.equal(raced.task_id, raceId);
@@ -371,7 +358,7 @@ async function run() {
     };
     app.api.addEventListener('promptQueueing', editBeforeRun);
   });
-  const conflict = await tool('workflow_run', { session_id, target_id: beforeEdit.target_id,
+  const conflict = await runNative({ session_id, target_id: beforeEdit.target_id,
     expected_revision: beforeEdit.revision, request_id: randomUUID() });
   assert.equal(conflict.state, 'rejected', JSON.stringify(conflict));
   assert.equal(conflict.error, 'GRAPH_CONFLICT');

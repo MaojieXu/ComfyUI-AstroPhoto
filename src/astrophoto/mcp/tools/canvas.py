@@ -1,10 +1,9 @@
 """Expose current-canvas operations without controlling a browser from MCP."""
 
-from functools import partial
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
+from pydantic import Field, StrictInt
 from fastmcp import Context
 
 from ..api.canvas import catalog_page, command_status, dispatch, list_canvases, online_action, online_targets, search_nodes, select
@@ -14,58 +13,7 @@ from ..protocol.binding import canvas_binding
 from ..runtime.connections import session_id as mcp_session_id
 
 
-class Model(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
 NodeId = Annotated[StrictInt, Field(ge=0)]
-Alias = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
-Scalar = StrictBool | StrictInt | StrictFloat | StrictStr
-
-
-class NodeRef(Model):
-    node_id: NodeId | None = None
-    ref: Alias | None = None
-
-    @model_validator(mode="after")
-    def exactly_one_reference(self):
-        if (self.node_id is None) == (self.ref is None):
-            raise ValueError("Provide exactly one node_id or ref")
-        return self
-
-
-class Endpoint(NodeRef):
-    slot: NodeId
-
-
-class Add(Model):
-    action: Literal["add_node"]
-    node_type: Annotated[str, Field(min_length=1, max_length=200)]
-    ref: Alias | None = None
-    position: tuple[float, float] | None = Field(default=None, description="Coordinates in the graph")
-
-
-class Update(NodeRef):
-    action: Literal["set_parameters"]
-    values: Annotated[dict[str, Scalar], Field(min_length=1, max_length=32)]
-
-
-class Remove(NodeRef):
-    action: Literal["remove_node"]
-
-
-class Connect(Model):
-    action: Literal["connect"]
-    source: Endpoint = Field(alias="from")
-    target: Endpoint = Field(alias="to")
-    replace: StrictBool = False
-
-
-class Disconnect(Endpoint):
-    action: Literal["disconnect"]
-
-
-Command = Annotated[Add | Update | Remove | Connect | Disconnect, Field(discriminator="action")]
 Query = Annotated[str, Field(max_length=200)]
 
 
@@ -142,21 +90,6 @@ def register_canvas_tools(server, services, connections=None):
         canvas = canvas_binding(services)
         return await dispatch(canvas, await catalog_page(canvas, canvas_id),
                               {"action": "node_describe", "node_type": node_type})
-
-    @server.tool(annotations={"destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
-    async def canvas_apply(
-        session_id: UUID, target_id: UUID, expected_revision: UUID,
-        command_id: UUID, commands: Annotated[list[Command], Field(min_length=1, max_length=32)],
-        ctx: Context,
-    ) -> dict:
-        """Apply canvas edits. Set parameters to update the node and its current preview."""
-        payload = {"action": "apply", "target_id": str(target_id), "expected_revision": str(expected_revision),
-                   "commands": [edit.model_dump(mode="json", by_alias=True, exclude_none=True) for edit in commands]}
-        on_change = None
-        if connections is not None:
-            on_change = partial(connections.record_canvas_change, str(session_id), str(target_id),
-                                str(command_id), mcp_session_id(ctx))
-        return await dispatch(canvas_binding(services), session_id, payload, command_id, on_change=on_change)
 
     @server.tool(annotations=READ)
     async def canvas_command_status(command_id: CanonicalID) -> dict:

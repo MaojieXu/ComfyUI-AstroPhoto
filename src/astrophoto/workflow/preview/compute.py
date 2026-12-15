@@ -174,8 +174,12 @@ class Planner:
 
     @staticmethod
     def _directory(folder):
-        return sorted((checked_path(p) for p in folder.iterdir() if p.is_file()),
-                      key=lambda p: (p.name.casefold(), p.name))
+        try:
+            return sorted((checked_path(p) for p in folder.iterdir() if p.is_file()),
+                          key=lambda p: (p.name.casefold(), p.name))
+        except OSError as exc:
+            code = "SOURCE_NOT_FOUND" if isinstance(exc, (FileNotFoundError, NotADirectoryError)) else "SOURCE_UNREADABLE"
+            raise StorageError(code, f"Cannot list preview folder {folder.name}: {exc.strerror}") from exc
 
     def _files(self, scope, port, files):
         items = []

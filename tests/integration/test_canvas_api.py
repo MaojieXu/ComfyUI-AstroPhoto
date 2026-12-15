@@ -159,7 +159,7 @@ def test_canvas_transport_oserror_keeps_unconfirmed_receipt_without_resending():
         page = Page()
         broker = CanvasBroker(SimpleNamespace(pages={"session": page}))
         command = str(uuid4())
-        payload = {"action": "apply", "commands": []}
+        payload = {"action": "workflow_new"}
         first = await broker.dispatch("session", payload, command)
         second = await broker.dispatch("session", payload, command)
         assert first == second == {"state": "unconfirmed", "session_id": "session", "command_id": command}
@@ -177,8 +177,8 @@ def test_scoped_node_commands_require_current_browser_capability():
         async with TestClient(TestServer(app)) as client:
             origin = {"Origin": str(client.make_url("/").origin())}
             agent = {"X-AstroPhoto-Agent": "1"}
-            async with (client.ws_connect(base + "/socket?scoped_nodes=2", headers=origin) as old_page,
-                        client.ws_connect(base + "/socket?scoped_nodes=3", headers=origin) as current_page):
+            async with (client.ws_connect(base + "/socket?scoped_nodes=3", headers=origin) as old_page,
+                        client.ws_connect(base + "/socket?scoped_nodes=4", headers=origin) as current_page):
                 old = (await old_page.receive_json())["session_id"]
                 current = (await current_page.receive_json())["session_id"]
 
@@ -190,24 +190,22 @@ def test_scoped_node_commands_require_current_browser_capability():
                 for payload in (
                     {"action": "node_search", "query": ""},
                     {"action": "node_describe", "node_type": "EmptyImage"},
-                    {"action": "apply", "commands": [{"action": "add_node", "node_type": "EmptyImage"}]},
+                    {"action": "draft_preview", "canvas_id": str(uuid4()), "node_id": 1},
                 ):
                     result = await post(old, payload)
                     assert result.status == 409
                     assert (await result.json())["error"]["code"] == "CANVAS_REFRESH_REQUIRED"
+                for action in ("add_node", "remove_node", "set_parameters", "connect", "disconnect"):
+                    assert (await post(current, {"action": "apply", "commands": [{"action": action}]})).status == 400
                 for page, session, payload in (
                     (current_page, current, {"action": "node_search", "query": ""}),
-                    (old_page, old, {"action": "apply", "target_id": str(uuid4()), "expected_revision": str(uuid4()),
-                                     "commands": [{"action": "remove_node", "node_id": 1}]}),
+                    (old_page, old, {"action": "inspect"}),
                 ):
                     pending = asyncio.create_task(post(session, payload))
                     command = await page.receive_json(timeout=2)
                     assert command["action"] == payload["action"]
                     assert command.get("commands") == payload.get("commands")
                     reply = {"command_id": command["command_id"], "state": "completed"}
-                    if command["action"] == "apply":
-                        reply.update(target_id=command["target_id"], revision=str(uuid4()),
-                                     results=[{"index": 0, "action": "remove_node"}])
                     await page.send_json(reply)
                     assert (await (await pending).json())["state"] == "completed"
 
@@ -398,14 +396,6 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
                             result.update(node_id=8, target_id=target["target_id"], revision=revision,
                                           private_source=str(source), private_result_scope=scope,
                                           preview_capability=True, parameters=parameters)
-                        else:
-                            assert message["action"] == "apply"
-                            assert message["commands"] == [{"action": "set_parameters", "node_id": 8,
-                                "values": {"targetbg": .4}}]
-                            parameters.update(targetbg=.4)
-                            bundle.previews.start(scope, str(source), dict(parameters))
-                            result.update(applied=True, target_id=target["target_id"], revision=str(uuid4()),
-                                          results=[{"index": 0, **message["commands"][0]}])
                         await page.send_json(result)
 
                 relay = asyncio.create_task(browser())
@@ -428,10 +418,8 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path, monkeypatch):
                     baseline = await node("compare", **selection)
                     assert len(baseline["images"]) == 1
                     assert baseline["images"][0]["geometry"]["rendered_size"] == [1024, 512]
-                    update = {**command, "command_id": str(uuid4()), "payload": {
-                        "action": "apply", "target_id": target["target_id"], "expected_revision": revision,
-                        "commands": [{"action": "set_parameters", "node_id": 8, "values": {"targetbg": .4}}]}}
-                    assert (await (await client.post(base + "/commands", headers=agent, json=update)).json())["applied"]
+                    parameters.update(targetbg=.4)
+                    bundle.previews.start(scope, str(source), dict(parameters))
                     for _ in range(120):
                         status = await inspect()
                         if status["current_result_state"] not in {"queued", "running"}:

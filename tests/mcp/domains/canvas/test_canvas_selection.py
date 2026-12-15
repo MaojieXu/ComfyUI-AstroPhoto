@@ -69,25 +69,24 @@ def test_node_search_rejects_unpaginated_or_inconsistent_browser_receipts():
 def test_recent_canvas_changes_record_only_confirmed_commands():
     from fastmcp import Client, FastMCP
     from astrophoto.mcp.runtime.connections import ConnectionRegistry
-    from astrophoto.mcp.tools.canvas import register_canvas_tools
+    from astrophoto.mcp.tools.node_tuning import register_node_tools
     from tests.mcp.support import canvas_services
 
     session, target, revision = (str(uuid4()) for _ in range(3))
     outcomes = [
         {"state": "rejected", "error": "GRAPH_CONFLICT"},
-        {"state": "completed", "revision": revision},
+        {"state": "completed", "revision": revision, "render": "unchanged"},
         {"state": "completed", "revision": str(uuid4())},
     ]
 
     async def run():
         registry = ConnectionRegistry()
         server = FastMCP("test")
-        register_canvas_tools(server, canvas_services(session, outcomes), registry)
+        register_node_tools(server, canvas_services(session, outcomes, target), registry)
         async with Client(server, mode="legacy") as client:
-            args = {"session_id": session, "target_id": target, "expected_revision": revision,
-                    "commands": [{"action": "add_node", "node_type": "Example"}]}
+            args = dict(canvas_id=target, node_id=1, parameters={"factor": 3})
             for index in range(3):
-                await client.call_tool("canvas_apply", {**args, "command_id": str(uuid4())})
+                await client.call_tool("node_update", {**args, "command_id": str(uuid4())})
                 if index < 2:
                     assert registry.canvas_changes() == []
             assert registry.canvas_changes() == [{"session_id": session, "target_id": target}]

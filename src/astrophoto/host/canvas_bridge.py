@@ -18,7 +18,7 @@ class CanvasBridge:
         self.pages[session] = page
         try:
             await page.prepare(request)
-            if request.query.get("scoped_nodes") == "3":
+            if request.query.get("scoped_nodes") == "4":
                 self.scoped_node_pages.add(session)
             await page.send_json({"session_id": session})
             async for message in page:

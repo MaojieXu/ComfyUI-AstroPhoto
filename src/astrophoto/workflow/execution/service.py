@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from ...core.errors import FailureEvidence, StorageError
 from ..canvas.schemas import valid_id
-from .artifacts import registered_output, task_artifacts
+from .artifacts import execution_file, registered_output, task_artifacts
 from .schemas import NativeCancellation, NativeJob
 
 
@@ -74,11 +74,10 @@ class WorkflowExecution:
             task_id = request_id
             ticket = self.canvas.commands.get(request_id)
             if ticket is not None:
-                if ticket.payload["action"] != "workflow_run":
+                if ticket.payload["action"] not in {"workflow_run", "draft_run"}:
                     raise StorageError("WORKFLOW_REQUEST_UNKNOWN")
                 receipt = _workflow_receipt(self.canvas.receipt(request_id, ticket), request_id)
-                if receipt["state"] == "rejected":
-                    return {**receipt, "request_id": request_id}
+        # A newer rejected replay can outlive the original submission ticket.
         job = await self._job(host, task_id)
         cancelled = task_id in self.cancelled_pending
         if job is None and receipt is not None and receipt.get("task_id") is None and not cancelled:
@@ -109,13 +108,34 @@ class WorkflowExecution:
         return {"task_id": task_id, "cancel_requested": sent,
                 "state": job.status if job else "cancelled" if task_id in self.cancelled_pending else "unknown"}
 
-    async def artifact(self, host, artifact_id, storage):
+    async def artifact(self, host, artifact_id, storage, *, lifecycle=None):
         task_id = _artifact_task(artifact_id)
         job = await self._job(host, task_id)
-        outputs = task_artifacts(task_id, job.outputs) if job is not None else ()
+        locations = {}
+        outputs = task_artifacts(task_id, job.outputs, locations=locations) if job is not None else ()
         item = next((row for row in outputs if row["artifact_id"] == artifact_id), None)
         if item is None:
             raise StorageError("ARTIFACT_NOT_FOUND", "Output is not in this host's job history")
+        if artifact_id in locations:
+            if storage is None or lifecycle is None:
+                raise StorageError("STORAGE_NOT_OPEN")
+
+            def resolve():
+                with lifecycle.storage_request() as active:
+                    if active is not storage:
+                        raise StorageError("STORAGE_NOT_OPEN")
+                    return execution_file(active, locations[artifact_id])
+
+            try:
+                metadata = await asyncio.to_thread(resolve)
+            except StorageError as exc:
+                if exc.code not in {"OUTPUT_NOT_FOUND", "SOURCE_NOT_FOUND", "OUTPUT_UNAVAILABLE", "SOURCE_UNREADABLE",
+                                    "OPERATION_CANCELLED"}:
+                    raise
+                return {"metadata": item, "availability": "missing"}
+            except OSError:
+                return {"metadata": item, "availability": "missing"}
+            return {"metadata": {**item, **metadata}, "availability": "available"}
         if "output_id" in item:
             if storage is None:
                 raise StorageError("STORAGE_NOT_OPEN")

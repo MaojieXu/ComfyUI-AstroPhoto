@@ -1,6 +1,6 @@
 # Step 3.2 · MCP 工具与声明式节点接入
 
-**2026-12-15 业务已实施，真实页面待验。** 本步让 Agent 从同一个 workflow 分类找到在线草稿，按声明构图、调参、读回和显式保存。范围为纯 AstroPhoto 在线主图，生产用 Core，隔离宿主注入 TestBundle 与 PreviewBundle，无需 Siril。工具定义表为本步授权范围。旧对照使用 node_input_inspect 至 3.3，文件读取使用 workflow_file_get。测试代码、回归和独立审查集中到 3.5 后的 Phase 3 Test。
+**2026-12-15 业务已实施，真实页面待验。** 本步让 Agent 从同一个 workflow 分类找到在线草稿，按声明构图、调参、读回和显式保存。范围为纯 AstroPhoto 在线主图，生产用 Core，隔离宿主注入 TestBundle 与 PreviewBundle，无需 Siril。工具定义表为本步授权范围。旧对照使用 node_input_inspect 至 3.3，文件读取使用 workflow_file_get。剩余长期用例、全量回归和阶段审查归 3.3 后的 Phase 3 Test。
 
 [代码现状](#代码现状) · [开发顺序](#开发顺序与交付) · [工具与服务](#工具定义) · [测试用例](#测试用例与断言) · [测试代码](#测试代码实现顺序)
 
@@ -43,7 +43,7 @@ Agent → call_tool → mcp/tools → mcp/api/canvas.py → canvas_binding(servi
 - `mcp/tools/canvas.py` 负责列表、整图、类型查询和回执，`tools/node_tuning.py` 负责节点实例，`tools/workflow.py` 负责保存与文件读取。每个工具用明确签名，拒绝意外字段。复用 `mcp/api/contracts.py` 的 CanonicalID、`tools/canvas.py` 的严格整数 NodeId 与 Query、`tools/workflow.py` 的路径约束。parameters 是非空的具名 JSON 值映射，允许数组和 null。overwrite 用严格布尔值。
 - 建议旧文件查询改名 `workflow_file_get(path)`，内部仍用 `mcp/api/workflow.py::action(..., "workflow_get", ...)`。公开 `workflow_get(canvas_id)` 专读在线草稿。旧 workflow_save 实际只做另存，切换时将消费者分别迁到原位保存和另存。旧参数传给新工具须明确拒绝，不能猜测意图或重复注册。
 - 旧 node_compare 依赖旧 node_inspect 经 `workflow/preview/inspection.py::NodeTuning.inspect` 生成的 input_ref。建议在 3.2 让新 node_inspect 独占实例名，将旧输入观察独立命名为 node_input_inspect，供旧比较使用，到 3.3 与旧比较一同切换。另一选择是同时停用两个旧入口，代价为 3.3 前将无 MCP 对照。实施前明确这处取舍，禁止以同名双签名静默分流。
-- 五种旧编辑命令仍由 3.5 核实最后调用方并退出。3.2 的验收只要求新流程零调用 canvas_apply。独立文件管理、子图和公开 HTTP 不随分类整理删除。
+- 五种旧编辑命令由 [3.3](step-3.3.md#旧架构清理与接口统一) 核实最后调用方并退出。3.2 的验收只要求新流程零调用 canvas_apply。独立文件管理、子图和公开 HTTP 不随分类整理删除。
 
 ### 2. 先打通画布定位、只读查询和回执
 
@@ -158,7 +158,7 @@ Agent → call_tool → mcp/tools → mcp/api/canvas.py → canvas_binding(servi
 
 ### 后续步骤的接口草案
 
-3.3 提供取图、比较和决策。3.4 切换正式执行及任务接口。以下仅保留衔接信息，不能按新语义提前发布。
+[3.3](step-3.3.md) 统一交付取图、比较、决策、正式任务和旧接口清理。以下仅保留衔接信息，不能按新语义提前发布。
 
 | 工具 | 主要入参 | 返回值与副作用 |
 | --- | --- | --- |
@@ -212,11 +212,11 @@ strength = Parameter(
 | 场景 | 操作 | 验收预期 |
 | --- | --- | --- |
 | S3、S10 产品审查 P1-05 | 分别在未登记、已禁用、状态查询 404 或超时、恢复可用时，核对前端和 MCP 的搜索、详情与添加 | 未登记的软件状态请求为零。FileSource 和其他健康扩展始终可发现并添加，故障软件的节点不可误加，恢复后重新可见。记录各软件请求与实际结果 |
-| S3、S8–S10 发现到构图 | 真实 MCP 分类查询、获取目标、构图、读详情、连续两次按名改参，读取完整草稿 | 用户可见每次修改，指定目标与数值一致。软件禁用和未登记类型不出现在可新增列表。3.2 新流程不调用旧命令，3.5 再证明旧命令不可用 |
+| S3、S8–S10 发现到构图 | 真实 MCP 分类查询、获取目标、构图、读详情、连续两次按名改参，读取完整草稿 | 用户可见每次修改，指定目标与数值一致。软件禁用和未登记类型不出现在可新增列表。3.2 新流程不调用旧命令，3.3 再证明旧命令不可用 |
 
 ## 测试用例与断言
 
-以下 24 组均待执行。主责 T05、T06，同时验证 T01–T04、T10 的 MCP 接入。T12 在 3.5 证明旧命令退出，T13–T14 分开记录客户端、模型和用户验收。用例组数不等于 pytest 或 Vitest 收集数。
+以下 24 组需在 Phase 3 Test 逐项核对。主责 T05、T06，同时验证 T01–T04、T10 的 MCP 接入。T12 验证 3.3 的旧命令清理，T13–T14 分开记录客户端、模型和用户验收。用例组数不等于 pytest 或 Vitest 收集数。
 
 准备两张同名未保存画布 A、B。A 的原生主图有两条边，`AstroPhotoFileSource#1.file_path → TestMultiplyPixels#12.image` 和 `#12.result → TestResult#15.image`。加一条分支和一个未连接的同型实例 #27。#12 在 nodes 数组下标 1，默认 factor=2。B 也有 #12，factor=7。保留标题、坐标、分组、扩展字段、初始文件内容、写盘次数及队列调用次数作为对照。
 
@@ -249,7 +249,7 @@ strength = Parameter(
 
 ## 测试代码实现顺序
 
-1. **基线与迁移。** 在 `phase3-test/migration.md` 记录实施前 SHA、测试收集结果、旧断言 → 新断言 → 保留理由。3.2 触及的旧用例优先对照 `8844a377`。先补独立 HTTP、已保存文件和连接记录覆盖，再随 3.5 撤下只验证旧五命令的断言。
+1. **基线与迁移。** 在 `phase3-test/migration.md` 记录实施前 SHA、测试收集结果、旧断言 → 新断言 → 保留理由。3.2 触及的旧用例优先对照 `8844a377`。先补独立 HTTP、已保存文件和连接记录覆盖，再按 3.3 切换清单替换只验证旧五命令的断言。
 2. **声明与发现，01–02、06–09。** 扩展 `tests/nodes/test_declarative_registration.py`、`tests/integration/test_node_components.py`，同一 Registration 对照 V3、widgets 双语字段与工具结果。改 `tests/mcp/protocol/discovery/test_disclosure.py`、`connection/test_entry_handshake.py`（同一 protocol 目录），用 Client 读取真实清单。扩展 `tests/mcp/domains/canvas/test_canvas_selection.py` 验证游标、页面选择与返回校验。
 3. **服务与回执，03–05、12、17、20–23。** 改 `tests/mcp/support.py::canvas_services` 的仅 apply 替身，增加按动作响应的页面。复用 `tests/integration/test_canvas_direct.py` 的 _agent、_page 连接真实 FastMCP、HostServices、aiohttp 和票据。新增处理定位及业务两条消息的辅助函数，不能沿用只接一条消息的 _reply。
 

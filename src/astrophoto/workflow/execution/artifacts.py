@@ -1,5 +1,10 @@
 """Project task-scoped artifacts and resolve their current availability."""
 
+import re
+
+from ...storage.manager import fingerprint, source_stat
+from ...storage.node_results import NODE_NAME, WORKFLOW_NAME, node_scope
+from ...storage.paths import safe_join_workspace
 from ...core.errors import StorageError
 from ..canvas.schemas import valid_id
 
@@ -13,7 +18,40 @@ def registered_output(library, output_id):
     return {"output_id": output_id, "path": str(path), "filename": path.name, "size": size}
 
 
-def task_artifacts(task_id, outputs):
+def execution_file(storage, descriptor):
+    """Pin exactly the recorded run, never resolve a newer execution head."""
+    owner = storage.node_results.for_scope(descriptor["scope"])
+    suffix = f'execution/data/{descriptor["run_id"]}/{descriptor["port"]}/image.fit'
+    path = safe_join_workspace(owner.root, suffix)
+    with storage.node_results.read_execution(path):
+        info = source_stat(path)
+        if descriptor["fingerprint"] != fingerprint(info):
+            raise StorageError("OUTPUT_NOT_FOUND")
+        with path.open("rb") as stream:
+            if stream.read(8) != b"SIMPLE  ":
+                raise StorageError("OUTPUT_UNAVAILABLE")
+        return dict(path=str(path), size=info.st_size, filename=path.name)
+
+
+def _validate_execution(item, node_id):
+    if not isinstance(item, dict) or set(item) != {"scope", "run_id", "port", "filename", "fingerprint"}:
+        raise StorageError("INVALID_RESPONSE", "Malformed execution artifact")
+    scope = item["scope"]
+    parts = scope.split("/") if isinstance(scope, str) else []
+    valid = len(parts) == 2 and (
+        (parts[0] == "explicit" and valid_id(parts[1])) or
+        (WORKFLOW_NAME.fullmatch(parts[0]) and NODE_NAME.fullmatch(parts[1])
+         and parts[1] == node_scope("job", node_id).split("/")[1])
+    )
+    if (not valid or item["filename"] != "image.fit"
+            or not isinstance(item["port"], str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", item["port"])
+            or not isinstance(item["run_id"], str) or not re.fullmatch(r"run-[a-f0-9]{32}", item["run_id"])
+            or not isinstance(item["fingerprint"], list) or len(item["fingerprint"]) != 5
+            or not all(type(value) is int for value in item["fingerprint"])):
+        raise StorageError("INVALID_RESPONSE", "Invalid execution output identity")
+
+
+def task_artifacts(task_id, outputs, *, locations=None):
     if not isinstance(outputs, dict):
         return []
     result = []
@@ -21,11 +59,18 @@ def task_artifacts(task_id, outputs):
         if not isinstance(media, dict):
             continue
         for media_type, entries in media.items():
-            if media_type in {"astrophoto_output", "astrophoto_artifacts"} and not isinstance(entries, list):
+            if media_type in {"astrophoto_output", "astrophoto_artifacts", "astrophoto_execution"} and not isinstance(entries, list):
                 raise StorageError("INVALID_RESPONSE", "ComfyUI returned invalid AstroPhoto outputs")
             if not isinstance(entries, list):
                 continue
             for item in entries:
+                if media_type == "astrophoto_execution":
+                    _validate_execution(item, node_id)
+                    artifact_id = f"{task_id}:{len(result)}"
+                    if locations is not None:
+                        locations[artifact_id] = item
+                    result.append(dict(artifact_id=artifact_id, node_id=node_id, media_type="fits", port=item["port"]))
+                    continue
                 if media_type == "astrophoto_output":
                     if not valid_id(item):
                         raise StorageError("INVALID_RESPONSE", "ComfyUI returned an invalid AstroPhoto output")

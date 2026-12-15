@@ -9,16 +9,15 @@ from typing import Annotated, Literal
 from aiohttp import web
 from pydantic import Field, StrictBool, field_validator
 
-from ...api.contract import CanonicalId, Empty, InputModel, OutputModel, RouteSpec
+from ...api.contract import Empty, InputModel, OutputModel, RouteSpec
 from ...assets.fits import inspect_fits
 from ...core.errors import FailureEvidence, StorageError
 from ..execution.inputs import resolve_file
-from ...storage.node_results import tab_node_scope
 from ..registry import Registration
-from .service import Link, Node, PreviewService
+from .service import get_preview_service, snapshot_graph
 from . import file_chain, settings
 from .display import DisplayRequest, render_source
-from .schemas import PreviewSettings, ResultOwner, UpdatePreviewSettings
+from .schemas import Snapshot, PreviewSettings, ResultOwner, UpdatePreviewSettings
 
 
 class NodeWidget(OutputModel):
@@ -170,16 +169,6 @@ def _settings_error(exc, _location):
     return StorageError("INVALID_REQUEST")
 
 
-class Edge(InputModel):
-    node: str
-    port: str
-
-
-class SnapshotNode(InputModel):
-    type: str
-    inputs: dict[str, Edge | list[Edge] | str | bool | int | float | list[int] | list[list[int]] | None]
-
-
 class PreviewTarget(InputModel):
     node: str
     port: str
@@ -191,11 +180,7 @@ class PreviewTarget(InputModel):
     compare_input: str | None = None
 
 
-class PreviewRequest(InputModel):
-    tab: CanonicalId
-    sequence: int | None = Field(default=None, ge=0)
-    graph: dict[str, SnapshotNode]
-    binning: Literal[1, 2, 4, 8, 16]
+class PreviewRequest(Snapshot):
     target: PreviewTarget
 
 
@@ -217,18 +202,8 @@ class PreviewResponse(OutputModel):
 async def declared_preview(storage, call, request, *, previews):
     """Sync the declared graph and serve one selected frame under the request lease."""
     body = call.body
-    store = storage.node_results
-    with store.lock:
-        store.check_active(tab_node_scope(body.tab, body.target.node))
-        service = getattr(store, "declared_preview", None)
-        if service is None:
-            entries = tuple(item for item in previews.values() if isinstance(item, Registration))
-            store.declared_preview = service = PreviewService(storage, entries)
-    graph = {key: Node(item.type, {
-        name: Link(value.node, value.port) if isinstance(value, Edge) else
-        tuple(Link(edge.node, edge.port) for edge in value) if isinstance(value, list) and value and isinstance(value[0], Edge) else value
-        for name, value in item.inputs.items()
-    }) for key, item in body.graph.items()}
+    service = get_preview_service(storage, previews, body.tab, body.target.node)
+    graph = snapshot_graph(body)
     if body.target.members_only:
         items = await service.candidates(body.tab, body.target.node, body.target.port, (graph, body.binning))
         return PreviewResponse(frames=items, total=len(items))

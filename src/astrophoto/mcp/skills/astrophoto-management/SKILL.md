@@ -39,3 +39,5 @@ Read back the relevant asset, device, group, or project after a change. For remo
 ## Online workflow drafts
 
 Discover workflow tools and choose an active canvas_id from workflow_canvases. Inspect the draft before editing. Use node_describe for constraints and node_inspect for writable instance values. Apply node_update for parameters or workflow_patch for graph edits. Save explicitly. On unconfirmed edits use canvas_command_status with the original command_id and check the draft before any further write.
+
+Use node_preview to establish a baseline on a computed output. After tuning, node_compare returns best then current with the same display curve. Keep the frame_id and both version IDs for node_decide. Finish with the names you tuned and a command_id. Verify finished before reporting a restore. Run only on explicit request using the active canvas_id, revision and a new request_id. Recover an uncertain submission with workflow_status(request_id), never by resubmitting.

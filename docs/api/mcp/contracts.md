@@ -163,7 +163,7 @@ workflow 分类按标签实例定位纯 AstroPhoto 声明式主图。关闭再�
 | `workflow_save_as` | 另存并关联原标签，默认禁止覆盖。多页面连接时拒绝 overwrite=true，返回 WORKFLOW_PAGE_AMBIGUOUS。 |
 | `workflow_file_get` | 用 path 读取磁盘文件及文件修订。 |
 
-`canvas_apply` 的成功回执必须匹配目标、修订号格式和每个有序编辑步骤。回执损坏时返回 `unconfirmed` 和 `INVALID_RESPONSE`，应按原命令号回查并核对画布，禁止自动重发。即使调用者已取消等待，票据有效期内到达的成功回执仍会在修订变化时记录一次修改。
+`node_update` 回执核对画布、节点、参数、修订和渲染结果。损坏时返回 `unconfirmed`，按原 command_id 回查，不自动重发。
 
 | 工具 | 输入和结果 |
 | --- | --- |
@@ -172,7 +172,6 @@ workflow 分类按标签实例定位纯 AstroPhoto 声明式主图。关闭再�
 | `canvas_find_nodes` | 按名称、类型或 ID 查找当前图的实例。 |
 | `node_search` | 搜索 AstroPhoto 节点类型，每页最多 10 项。 |
 | `node_describe` | 获取指定 AstroPhoto 节点类型的宿主定义。 |
-| `canvas_apply` | 在指定页面和图版本应用有序编辑，返回每步结果。 |
 | `canvas_command_status` | 按命令 ID 查询回执。 |
 | `canvas_list_subgraphs` | 列出主图与子图实例的路径和名称。 |
 | `canvas_open_subgraph` | 进入指定子图或返回主图，返回新的画布目标和修订。 |
@@ -183,7 +182,7 @@ workflow 分类按标签实例定位纯 AstroPhoto 声明式主图。关闭再�
 
 搜索与详情只返回已注册的声明式节点。多个页面时提供 canvas_id。软件状态查询失败时搜索通过 warnings 标明受影响软件，详情和新增拒绝该软件。旧软件的侧栏入口单独保留。
 
-`node_describe` 返回来源、预览能力和节点定义。`canvas_apply` 的新增动作只允许 AstroPhoto 节点，整批通过来源预检后才开始修改画布。已有混合工作流仍可读取、修改节点参数和连线。非 AstroPhoto 或来源不明的节点在查询详情或新增时返回 `NODE_SOURCE_RESTRICTED`。扩展身份无法确定时返回 `NODE_SOURCE_UNAVAILABLE`。收到 `CANVAS_REFRESH_REQUIRED` 时，刷新选定的 ComfyUI 页面再试。
+`node_describe` 返回来源、预览能力和节点定义。只允许编辑纯 AstroPhoto 在线主图。非 AstroPhoto 或来源不明的节点在查询详情或新增时返回 `NODE_SOURCE_RESTRICTED`。扩展身份无法确定时返回 `NODE_SOURCE_UNAVAILABLE`。收到 `CANVAS_REFRESH_REQUIRED` 时，刷新选定的 ComfyUI 页面再试。
 
 ## 工作流与执行
 
@@ -199,7 +198,7 @@ workflow 分类按标签实例定位纯 AstroPhoto 声明式主图。关闭再�
 | `workflow_rename` | 改名或移动已关闭工作流。 |
 | `workflow_delete` | 删除已关闭工作流。 |
 | `workflow_import` | 导入原生工作流。 |
-| `workflow_run` | 以当前主图修订生成一次提交，返回宿主确认的 `task_id`。提交和回查共享请求 ID。 |
+| `workflow_run` | 传 canvas_id、revision 和 request_id 生成一次主图提交，返回宿主确认的 `task_id`。提交和回查共享请求 ID。 |
 | `workflow_status` | 按任务或提交请求查状态及产物。 |
 | `workflow_cancel` | 调用宿主单任务取消接口。 |
 | `artifact_get` | 根据任务历史返回产物元数据和可读状态。宿主 View 产物返回相对地址，AstroPhoto 正式 FITS 返回已登记的本地路径；Siril 会话产物包含布尔 `cleanup_pending`，表示结果已发布但恢复标记待清理。 |
@@ -222,12 +221,14 @@ MCP 核对提交回执的 `command_id`、状态和任务 ID；已确认任务的
 
 ## 单节点调参
 
-自动拉伸通过 `node_input_inspect` 返回节点参数、输入引用和当前计算状态。使用 `canvas_apply` 的 `set_parameters` 编辑该节点，画布会按当前参数更新结果。用 `node_input_inspect` 查询 `missing`、`queued`、`running`、`ready`、`failed` 或 `cancelled` 状态。就绪时返回当前版本 ID。用 `node_compare` 读取原图及可用的当前结果。引用过期、被淘汰或目标不匹配时返回 `INPUT_REFERENCE_EXPIRED`，需重新检查节点。来源变化与读取失败分别保留实际错误码。保存工作流使用 `workflow_save`。
-
-比较工具以 PNG 返回全图或局部。全图最长边最多 1024 像素。中心及四角取 512×512 原始像素区域，小图按实际尺寸取值。输入变更使旧的输入引用失效。未就绪时比较只返回输入图像。
-
+在 workflow 分类中对同一前台主图使用 canvas_id、node_id 和端口 ID。node_inspect 返回可用帧数或计数错误，不运行算法。
 
 | 工具 | 返回 |
 | --- | --- |
-| `node_input_inspect` | 节点参数、输入引用和当前结果状态。 |
-| `node_compare` | 输入及当前结果的 PNG 和几何信息。 |
+| `node_preview` | 单张 PNG。多帧选择零基 index 或 frame_id。仅本节点生成的输出建立首次基准，输入及转交像素只查看。 |
+| `node_compare` | 固定输出与 frame_id，共用 best 的显示曲线，图 1 best、图 2 current。缺基准返回 baseline_required，同版返回 same_version，均无图片。 |
+| `node_decide` | 回传 frame_id、best、current 和 choice。accept_current 采纳，keep_best 或 undecided 保留，cancel 停止尝试。finish=true 同时提供 tuned_parameters 和 command_id，按需写回并核验，单独查询未确认写入。 |
+
+MCP 版本标识带端口前缀，例如 `result:v1`，应原样回传。跨端口判断返回 PREVIEW_STALE。恢复派发前拒绝为 rejected，发送后失联为 unconfirmed，已确认写入但核验失败为 completed、finished=false 和 verify_restore。查询原号时，已有原生任务优先于拒绝回执。目录扫描失败只为受影响端口返回 count_error。
+
+stretch 取 none、normal、strong，默认 normal。linked 默认 true。region 为左上原点的预览像素 x、y、宽、高。图像以 image/png 内容块返回，结构化结果标明版本和实际参数。修改不自动保存或显式排队。正式任务的受管 FITS 按任务和原运行目录核对指纹，失效返回 missing。

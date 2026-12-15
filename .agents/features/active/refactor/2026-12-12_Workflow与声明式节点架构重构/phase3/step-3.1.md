@@ -9,7 +9,7 @@
 3. `canvasBridge.ts` 分发至 `onlineCanvas.ts`。draft_inspect 取概览，draft_node 取参数、可写项、直接邻边及已挂载 Preview 的状态，draft_get 从根图读出未保存的原生 JSON。没有额外保存或排队。
 4. draft_replace 提交 workflow，draft_patch 提交 patch。`workflowDocument.ts` 用 fast-json-patch 3.1.3 和 JSON Pointer 边界检查处理副本。验证最终图的类型、槽位、控件、全局边及两端引用。异步查询后复核前台并使用当时草稿。整图加载核对返回状态与实际图，失败时尝试恢复，仅对同一画布恢复。
 5. 纯位置、标题和可映射控件变化原位更新，混合结构统一加载。draft_update 按声明 ID 预校验全部参数，复用 parameterBinding.ts 的写回与回调。举例 `await services.canvas.online(canvas_id, "draft_update", command_id, node_id=12, parameters={"strength": 0.45})`。写回不等同于已取得新图。已有预览沿用可见时自动刷新，不新增按钮。
-6. draft_save 原位保存，draft_save_as 接收 path 和可选 overwrite。由宿主 storeUserData 写文件，成功后核对列表和关联。文件落盘但同步失败返回 partial。分发结果不确定时调用 `await services.canvas.receipt(command_id)`，不重发。旧文件读取、五种编辑命令和 MCP 消费者仍由 3.2、3.5 分步接替。
+6. draft_save 原位保存，draft_save_as 接收 path 和可选 overwrite。由宿主 storeUserData 写文件，成功后核对列表和关联。文件落盘但同步失败返回 partial。分发结果不确定时调用 `await services.canvas.receipt(command_id)`，不重发。[3.2](step-3.2.md) 已分离文件读取并接入新工具，[3.3](step-3.3.md#旧架构清理与接口统一) 负责迁移剩余消费者并撤下五种编辑命令。
 
 ### 2026-12-15 独立审查修复
 

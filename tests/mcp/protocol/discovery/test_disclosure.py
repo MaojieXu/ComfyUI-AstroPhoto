@@ -55,7 +55,7 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             })
             canvas = await client.call_tool('list_category_tools', {'category': 'canvas'})
             assert {tool['name'] for tool in canvas.data['tools']} == (set() if address == 'http://example.test' else {
-                'canvas_list_sessions', 'canvas_get', 'canvas_find_nodes', 'canvas_apply',
+                'canvas_list_sessions', 'canvas_get', 'canvas_find_nodes',
                 'canvas_list_subgraphs', 'canvas_open_subgraph',
             })
             workflow = (await client.call_tool('list_category_tools', {'category': 'workflow'})).data
@@ -63,5 +63,10 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             if address != 'http://example.test':
                 assert {'canvas_command_status', 'node_search', 'node_describe', 'workflow_canvases',
                         'workflow_inspect', 'workflow_get', 'workflow_replace', 'workflow_patch',
-                        'node_inspect', 'node_update', 'workflow_save', 'workflow_save_as'} <= current
+                        'node_inspect', 'node_update', 'workflow_save', 'workflow_save_as',
+                        'node_preview', 'node_decide', 'node_compare'} <= current
+                assert len(current) == 26
+                for name in ('canvas_apply', 'node_input_inspect'):
+                    removed = await client.call_tool('call_tool', {'name': name}, raise_on_error=False)
+                    assert removed.is_error and 'UNKNOWN_TOOL' in removed.content[0].text
     asyncio.run(run())

@@ -263,7 +263,7 @@ def test_declared_folder_and_selection_reuse_frames(extension):
     async def exercise():
         async with TestClient(TestServer(app)) as client:
             origin = {"Origin": str(client.make_url("/").origin())}
-            async with client.ws_connect(api.BASE + "/canvas/socket", headers=origin) as page:
+            async with client.ws_connect(api.BASE + "/canvas/socket?scoped_nodes=4", headers=origin) as page:
                 await page.receive_json(timeout=3)
                 await page.send_json({"cache_snapshot": {"revision": 1, "tabs": {tab: list(graph)}}})
                 assert (await page.receive_json(timeout=3))["cache_result"]["error"] is None
@@ -303,6 +303,26 @@ def test_declared_folder_and_selection_reuse_frames(extension):
                     second = await preview(node, frame=first["frames"][1]["id"])
                     assert second["version"] != first["version"]
                     assert (await preview(node, frame=first["frame"]))["version"] == first["version"]
+                from tests.integration.test_canvas_direct import _agent
+
+                async with _agent(runtime) as call:
+                    for sequence, index in enumerate((0, 2), 1):
+                        operation = asyncio.create_task(call("node_preview", canvas_id=tab, node_id=3,
+                                                             port="result", index=index))
+                        locate = await page.receive_json(timeout=3)
+                        assert locate["action"] == "draft_list"
+                        await page.send_json(dict(state="completed", command_id=locate["command_id"],
+                                                  canvases=[dict(canvas_id=tab, name="A", active=True, modified=False)]))
+                        read = await page.receive_json(timeout=3)
+                        assert read["action"] == "draft_preview"
+                        await page.send_json(dict(state="completed", command_id=read["command_id"], canvas_id=tab,
+                                                  revision=str(uuid4()), sequence=sequence, node_id=3, graph=graph, binning=2))
+                        observed = (await operation).structured_content
+                        assert observed["index"] == index and observed["count"] == 3
+                        if index == 0:
+                            assert observed["current"] == "result:" + first["version"]
+                        shared = await preview("3", frame=observed["frame_id"])
+                        assert "result:" + shared["version"] == observed["current"]
                 await page.send_json({"cache_snapshot": {"revision": 2, "tabs": {}}})
                 assert (await page.receive_json(timeout=3))["cache_result"]["error"] is None
                 assert not (runtime.storage.node_results.root / f"tab-{tab}").exists()

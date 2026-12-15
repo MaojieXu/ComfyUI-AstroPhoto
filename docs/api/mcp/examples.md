@@ -364,12 +364,6 @@
 {"node_type":"AstroPhotoFileSource"}
 ```
 
-### canvas-apply
-
-```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000002","expected_revision":"00000000-0000-4000-8000-000000000003","command_id":"00000000-0000-4000-8000-000000000004","commands":[{"action":"add_node","node_type":"AstroPhotoFileSource"}]}
-```
-
 ### canvas-command-status
 
 ```json
@@ -418,7 +412,7 @@
 
 ### workflow-run
 
-从主图读取 `session_id,target_id,revision`，提交前三个对应字段和新 `request_id`。成功回执包含任务 ID。
+从主图读取 `canvas_id,revision`，提交这两个字段和新 `request_id`。成功回执包含任务 ID。
 
 ### workflow-status
 
@@ -431,14 +425,6 @@
 ### artifact-get
 
 传状态工具返回的 `artifact_id`。可用时从返回的宿主视图引用查看产物。
-
-### node-input-inspect
-
-从当前画布读取 `session_id,target_id,node_id`。以连接 FITS 的自动拉伸节点获得 `input_ref`。
-
-### node-compare
-
-用 `canvas_apply` 提交节点的 `set_parameters` 命令，然后用 `node_input_inspect` 查询当前结果。就绪后传节点目标和最新的 `input_ref`，对照原图和当前图。可指定 `view: "center"` 检查原始像素。
 
 ## 工作流、子图与节点示例
 
@@ -513,7 +499,7 @@
 ### workflow-run
 
 ```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","expected_revision":"00000000-0000-4000-8000-000000000001","request_id":"00000000-0000-4000-8000-000000000001"}
+{"canvas_id":"00000000-0000-4000-8000-000000000001","revision":"00000000-0000-4000-8000-000000000001","request_id":"00000000-0000-4000-8000-000000000002"}
 ```
 
 ### workflow-status
@@ -534,16 +520,22 @@
 {"artifact_id":"00000000-0000-4000-8000-000000000001:0"}
 ```
 
-### node-input-inspect
+### node-preview
 
 ```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1}
+{"canvas_id":"00000000-0000-4000-8000-000000000001","node_id":12,"port":"result","index":0}
 ```
 
 ### node-compare
 
 ```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1,"input_ref":"00000000-0000-4000-8000-000000000001"}
+{"canvas_id":"00000000-0000-4000-8000-000000000001","node_id":12,"port":"result","frame_id":"frame-32"}
+```
+
+### node-decide
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001","node_id":12,"port":"result","frame_id":"frame-32","best":"result:v1","current":"result:v2","choice":"accept_current"}
 ```
 
 ## 在线声明式主图

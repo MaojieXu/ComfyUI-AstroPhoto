@@ -153,16 +153,16 @@ def test_workflow_status_rejects_invalid_submission_receipt(receipt):
 def test_workflow_run_rejects_receipt_for_another_task():
     request_id, other_id, session_id, target_id, revision = (str(uuid4()) for _ in range(5))
 
-    async def dispatch(page, payload, identifier):
+    async def online(page, action, identifier, **fields):
         assert identifier == request_id
-        assert page == session_id
+        assert page == target_id and action == "draft_run"
         return {"command_id": request_id, "action": "workflow_run", "state": "completed",
                                          "session_id": session_id, "task_id": other_id}
 
     async def run():
-        async with Client(server_for(dispatch=dispatch)) as client:
+        async with Client(server_for(online=online)) as client:
             result = await client.call_tool("call_tool", {"name": "workflow_run", "arguments": {
-                "session_id": session_id, "target_id": target_id, "expected_revision": revision,
+                "canvas_id": target_id, "revision": revision,
                 "request_id": request_id}}, raise_on_error=False)
             assert result.is_error and "INVALID_RESPONSE" in str(result.content)
             assert "original host" in str(result.content)

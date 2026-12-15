@@ -13,6 +13,7 @@ from ...core.config import write_json_atomically
 from ...assets.fits import SUFFIXES
 from ...core.errors import FailureEvidence, StorageError, classify_failure
 from ...storage.aggregation import omitted_members
+from ...storage.manager import fingerprint, source_stat
 from ...storage.paths import checked_path, safe_join_workspace
 from ..definition import Output
 from ..registry import Registration
@@ -90,7 +91,16 @@ def execute_node(entry: Registration, inputs: dict[str, object], storage: AstroP
                         raise StorageError("INVALID_RESPONSE", f"{port.id} cannot retain a superseded result outside a prompt")
             if generated:
                 results.update(_publish(entry, ctx, storage, owner, run, failures))
-            return _receipt(entry, results, attrs, failures)
+            receipt = _receipt(entry, results, attrs, failures)
+            files = []
+            for port in generated:
+                if entry.port_type(port) == "IMAGE_PATH":
+                    path = Path(results[port])
+                    files.append(dict(scope=owner.scope, run_id=path.parent.parent.name, port=port.id,
+                                      filename=path.name, fingerprint=fingerprint(source_stat(path))))
+            if files:
+                receipt.ui["astrophoto_execution"] = files
+            return receipt
     except Exception as exc:
         failure = exc if isinstance(exc, StorageError) else classify_failure(exc)
         code = failure.code if failure else "INTERNAL_STORAGE_ERROR"

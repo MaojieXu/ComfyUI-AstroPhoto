@@ -3,11 +3,11 @@
 from typing import Literal
 
 from fastmcp.exceptions import ToolError
-from pydantic import StrictBool, StrictStr, ValidationError
+from pydantic import StrictInt, StrictBool, StrictStr, ValidationError
 
 from ...core.errors import StorageError
 from ..protocol.binding import canvas_binding
-from .canvas import dispatch, failure, select
+from .canvas import dispatch, failure, online_action, select
 from .contracts import CanonicalID, HTTPModel, Nonempty
 
 
@@ -31,6 +31,9 @@ class Artifact(HTTPModel):
     artifact_id: Nonempty
     node_id: StrictStr
     media_type: StrictStr
+    size: StrictInt | None = None
+    path: Nonempty | None = None
+    port: Nonempty | None = None
     output_id: CanonicalID | None = None
     cleanup_pending: StrictBool | None = None
     filename: Nonempty | None = None
@@ -71,9 +74,8 @@ async def action(services, name, session_id=None, request_id=None, **fields):
     return await dispatch(canvas, await select(canvas, session_id), payload, request_id)
 
 
-async def run(services, session_id, target_id, expected_revision, request_id):
-    result = await action(services, "workflow_run", session_id, request_id, target_id=str(target_id),
-                          expected_revision=str(expected_revision))
+async def run(services, canvas_id, revision, request_id):
+    result = await online_action(canvas_binding(services), canvas_id, "draft_run", request_id, revision=revision)
     validate_run_receipt(result, request_id)
     return {**result, "request_id": str(request_id)}
 

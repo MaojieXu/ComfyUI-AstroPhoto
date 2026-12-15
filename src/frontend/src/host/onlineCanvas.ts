@@ -4,7 +4,9 @@ import { nodeBindings, previewStatus, type Definition } from '../node_components
 import { validParameter, writeWidget } from '../node_components/parameterBinding';
 import type { ComfyApp } from './comfy';
 import { equalValue, resolvePatch, snapshot, validateWorkflow, type Draft } from './workflowDocument';
-import { workflowCache } from './workflowCache';
+import { runCanvas } from './canvasRun';
+import { previewSnapshot } from '../node_components/preview/graph';
+import { cacheNode, workflowCache } from './workflowCache';
 import { saveDraft } from './workflowActions';
 
 type Request = Record<string,unknown>;
@@ -128,7 +130,7 @@ function planPatch(host:ComfyApp, before:Draft, after:Draft, definitions:Map<str
   return { reload, changes, layout };
 }
 
-export async function onlineCanvas(host:ComfyApp, request:Request, access:Access, connected:()=>boolean, beforeEdit:()=>void) {
+export async function onlineCanvas(host:ComfyApp, request:Request, access:Access, connected:()=>boolean, beforeEdit:()=>void, revision?:()=>string|undefined) {
   const cache = workflowCache(host);
   if (!cache) throw new Error('CANVAS_UNAVAILABLE');
   const {action,canvas_id,node_id} = request;
@@ -156,6 +158,18 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
   const initial = snapshot(host);
   const owned = (type:string)=>definitions.has(type);
   if (initial.nodes.some(n=>!owned(n.type))) throw new Error('NODE_SOURCE_RESTRICTED');
+  if (action==='draft_run') {
+    if (typeof request.command_id!=='string' || typeof request.revision!=='string')
+      throw new Error('INVALID_CANVAS_COMMAND');
+    const check = (verify=true)=>{
+      guard(false);
+      if (graph!==host.rootGraph || workflow!==store.activeWorkflow) throw new Error('CANVAS_TARGET_CHANGED');
+      if (verify && revision?.()!==request.revision) throw new Error('GRAPH_CONFLICT');
+    };
+    check();
+    const receipt = await runCanvas(host,request.command_id,check);
+    return {...receipt,canvas_id,...(receipt.reused ? {} : {submitted_revision:request.revision})};
+  }
   if (action==='draft_save' || action==='draft_save_as') {
     guard();
     return {...result,...await saveDraft(host,request,guard)};
@@ -166,11 +180,25 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
   if (action==='draft_inspect') return {...meta,...inspect(initial,definitions)};
   let changes:Change[] = [];
   let layout:(()=>void)[] = [];
-  if (action==='draft_node' || action==='draft_update') {
+  if (action==='draft_preview' || action==='draft_node' || action==='draft_update') {
     const node = graph.nodes.find(n=>String(n.id)===String(node_id));
     if (!node) throw new Error('NODE_NOT_FOUND');
     const definition = definitions.get(node.comfyClass || node.type);
     if (!definition) throw new Error('NODE_NOT_REGISTERED');
+    if (action==='draft_preview') {
+      const type = node.comfyClass || node.type;
+      const available = await access([type]);
+      if (!available(type)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
+      const location = await cacheNode(host,node);
+      guard(false);
+      if (!location) throw new Error('STORAGE_NOT_OPEN');
+      if (location.tab_id!==canvas_id || location.node_id!==String(node_id) ||
+          graph!==host.rootGraph || !graph.nodes.includes(node) || (node.comfyClass || node.type)!==type)
+        throw new Error('CANVAS_TARGET_CHANGED');
+      if (node.mode===2 || node.mode===4) throw new Error('PREVIEW_UNAVAILABLE');
+      if (graph.nodes.some(item=>!owned(item.comfyClass || item.type))) throw new Error('NODE_SOURCE_RESTRICTED');
+      return {...result,node_id,...previewSnapshot(host,bindings)};
+    }
     if (action==='draft_node') {
       const controls = widgets(node);
       return {...meta,...inspect(initial,definitions,node_id),node_id,type:node.comfyClass || node.type,

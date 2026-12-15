@@ -25,7 +25,7 @@ def test_workflow_status_and_cancellation_use_the_same_native_host(tmp_path):
                 raise StorageError("OUTPUT_NOT_FOUND")
             return output
 
-        runtime = SimpleNamespace(trusted_local=True, runlog=None, storage=SimpleNamespace(
+        runtime = SimpleNamespace(lifecycle=None, trusted_local=True, runlog=None, storage=SimpleNamespace(
             workspaces=SimpleNamespace(instance_id=instance),
             library=SimpleNamespace(resolve_output=resolve_output),
         ))
@@ -106,7 +106,7 @@ def test_workflow_status_and_cancellation_use_the_same_native_host(tmp_path):
 def test_workflow_status_recovers_the_original_canvas_receipt_and_then_native_job():
     async def exercise():
         instance = str(uuid4())
-        runtime = SimpleNamespace(trusted_local=True, runlog=None, storage=SimpleNamespace(
+        runtime = SimpleNamespace(lifecycle=None, trusted_local=True, runlog=None, storage=SimpleNamespace(
             workspaces=SimpleNamespace(instance_id=instance),
         ))
         jobs = {}
@@ -127,13 +127,16 @@ def test_workflow_status_recovers_the_original_canvas_receipt_and_then_native_jo
             origin = {"Origin": str(client.make_url("/").origin())}
             agent = {"X-AstroPhoto-Agent": "1", "X-AstroPhoto-Instance-ID": instance}
             base = "/astrophoto/v1"
-            async with client.ws_connect(base + "/canvas/socket", headers=origin) as page:
+            async with client.ws_connect(base + "/canvas/socket?scoped_nodes=4", headers=origin) as page:
                 session = (await page.receive_json())["session_id"]
 
                 async def send(action, reply):
                     request_id = str(uuid4())
+                    payload = {"action": action}
+                    if action == "draft_run":
+                        payload.update(canvas_id=str(uuid4()), revision=str(uuid4()))
                     pending = asyncio.create_task(client.post(base + "/canvas/commands", headers=agent, json={
-                        "session_id": session, "command_id": request_id, "payload": {"action": action},
+                        "session_id": session, "command_id": request_id, "payload": payload,
                     }))
                     wire = await page.receive_json(timeout=2)
                     assert wire["command_id"] == request_id
@@ -151,7 +154,10 @@ def test_workflow_status_recovers_the_original_canvas_receipt_and_then_native_jo
                 rejected = await send("workflow_run", {"state": "rejected", "error": "REVISION_CONFLICT"})
                 _, receipt = await status(rejected)
                 assert receipt["state"] == "rejected" and receipt["error"] == "REVISION_CONFLICT"
-                assert native_requests == []
+                assert native_requests == [rejected]
+                jobs[rejected] = {"id": rejected, "status": "completed", "outputs": {}}
+                _, recovered = await status(rejected)
+                assert recovered["task_id"] == rejected and recovered["state"] == "completed"
 
                 uncertain = await send("workflow_run", {"state": "unconfirmed"})
                 _, receipt = await status(uncertain)
@@ -160,6 +166,11 @@ def test_workflow_status_recovers_the_original_canvas_receipt_and_then_native_jo
                 jobs[uncertain] = {"id": uncertain, "status": "pending"}
                 _, result = await status(uncertain)
                 assert result == {"request_id": uncertain, "task_id": uncertain, "state": "pending", "outputs": []}
-                assert native_requests == [uncertain, uncertain]
+                assert native_requests == [rejected, rejected, uncertain, uncertain]
+                draft = await send("draft_run", {"state": "unconfirmed"})
+                _, response = await status(draft)
+                assert response["state"] == "unconfirmed" and response["action"] == "workflow_run"
+                jobs[draft] = {"id": draft, "status": "in_progress"}
+                assert (await status(draft))[1]["task_id"] == draft
 
     asyncio.run(exercise())

@@ -1,3 +1,4 @@
+import { defaultPreviewFactor } from './settings';
 import { canvasFactory } from '@/host/canvas';
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types';
 import type { ComfyApp } from '@/host/comfy';
@@ -112,4 +113,11 @@ export function dependencies(root: LGraphNode, port?: string, local?: unknown[],
   }
   visit(root, port);
   return values;
+}
+
+let sequence = 0;
+
+/** Capture the graph and sequence together for both viewers and the online bridge. */
+export function previewSnapshot(host: ComfyApp, bindings: Map<string, NodeBinding>) {
+  return {graph: graphInputs(host,bindings), binning: defaultPreviewFactor.value, sequence: ++sequence};
 }

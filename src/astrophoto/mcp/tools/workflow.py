@@ -72,9 +72,9 @@ def register_workflow_tools(server, services):
         return await protocol.action(services, "workflow_import", session_id, request_id, path=path, workflow=workflow)
 
     @server.tool(annotations=WRITE_IDEMPOTENT)
-    async def workflow_run(session_id: UUID, target_id: UUID, expected_revision: UUID, request_id: UUID) -> dict:
+    async def workflow_run(canvas_id: CanonicalID, revision: CanonicalID, request_id: CanonicalID) -> dict:
         """Submit one snapshot of the current main graph. Keep request_id to recover the receipt."""
-        return await protocol.run(services, session_id, target_id, expected_revision, request_id)
+        return await protocol.run(services, canvas_id, revision, request_id)
 
     @server.tool(annotations=READ)
     async def workflow_status(task_id: UUID | None = None, request_id: UUID | None = None) -> dict:
@@ -88,5 +88,5 @@ def register_workflow_tools(server, services):
 
     @server.tool(annotations=READ)
     async def artifact_get(artifact_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}:[0-9]{1,8}$")]) -> dict:
-        """Resolve an output reported by this host job; return its native view reference."""
+        """Resolve a job output to a native view or managed file. Check availability before reading."""
         return await protocol.artifact(services, artifact_id)

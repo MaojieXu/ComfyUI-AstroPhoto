@@ -43,15 +43,15 @@ def test_canvas_binding_rechecked_before_each_operation(bound, field, value, cod
     assert asyncio.run(services.canvas.sessions()) == {"sessions": []}
     setattr(runtime, field, value)
     for operation, arguments in (
-        ("sessions", ()), ("receipt", (uuid4(),)), ("compare", ({},)), ("output", (uuid4(),)),
-        ("dispatch", (uuid4(), {"action": "apply"}, uuid4())),
+        ("sessions", ()), ("receipt", (uuid4(),)), ("preview", (str(uuid4()), 1, "result", "output", True)), ("output", (uuid4(),)),
+        ("dispatch", (uuid4(), {"action": "draft_update"}, uuid4())),
     ):
         with pytest.raises(StorageError, match=code):
             asyncio.run(getattr(services.canvas, operation)(*arguments))
     assert not runtime.canvas.commands
 
 
-@pytest.mark.parametrize("action", ["apply", "canvas_open_subgraph", "workflow_run"])
+@pytest.mark.parametrize("action", ["draft_update", "canvas_open_subgraph", "workflow_run"])
 @pytest.mark.parametrize("missing", [None, ""])
 def test_missing_command_never_gets_a_fresh_write_id(bound, action, missing):
     runtime, services = bound
@@ -68,10 +68,9 @@ def test_missing_command_never_gets_a_fresh_write_id(bound, action, missing):
 def test_compare_preserves_domain_evidence_or_uses_comparison_stage(bound, specific):
     runtime, services = bound
     detail = FailureEvidence("read_fits_views", "source_changed") if specific else None
-    runtime.node_tuning.compare = AsyncMock(side_effect=StorageError("SOURCE_CHANGED", diagnostic=detail))
-    body = dict(session_id=str(uuid4()), target_id=str(uuid4()), node_id=1, input_ref=str(uuid4()))
+    services.canvas.online = AsyncMock(side_effect=StorageError("SOURCE_CHANGED", diagnostic=detail))
     with pytest.raises(StorageError, match="SOURCE_CHANGED") as error:
-        asyncio.run(services.canvas.compare(body))
+        asyncio.run(services.canvas.preview(str(uuid4()), 1, "result", "output", True))
     assert error.value.diagnostic == (detail or FailureEvidence("compare_canvas_inputs", "canvas_comparison_rejected"))
 
 

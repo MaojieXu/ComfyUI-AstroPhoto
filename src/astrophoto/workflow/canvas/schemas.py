@@ -23,18 +23,18 @@ def canonical_id(value: str) -> str:
 CanvasID = Annotated[str, AfterValidator(canonical_id)]
 
 
-DRAFT_READ = {"draft_list", "draft_get", "draft_inspect", "draft_node"}
-DRAFT_WRITE = {"draft_replace", "draft_patch", "draft_update", "draft_save", "draft_save_as"}
+DRAFT_READ = {"draft_list", "draft_get", "draft_inspect", "draft_node", "draft_preview"}
+DRAFT_WRITE = {"draft_run", "draft_replace", "draft_patch", "draft_update", "draft_save", "draft_save_as"}
 
 
 class CanvasCommand(BaseModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
     action: Literal[
-        "inspect", "find", "apply", "node_search", "node_describe", "canvas_list_subgraphs", "canvas_open_subgraph",
+        "inspect", "find", "node_search", "node_describe", "canvas_list_subgraphs", "canvas_open_subgraph",
         "workflow_list", "workflow_get", "workflow_new", "workflow_open", "workflow_save", "workflow_rename",
         "workflow_delete", "workflow_import", "workflow_run", "node_inspect",
-        "draft_list", "draft_inspect", "draft_get", "draft_node", "draft_update",
+        "draft_preview", "draft_run", "draft_list", "draft_inspect", "draft_get", "draft_node", "draft_update",
         "draft_replace", "draft_patch", "draft_save", "draft_save_as",
     ]
 
@@ -49,7 +49,11 @@ class CanvasCommand(BaseModel):
             allowed.add("canvas_id")
             if not valid_id(fields.get("canvas_id")):
                 raise ValueError("Missing canvas ID")
-        if self.action in {"draft_node", "draft_update"}:
+        if self.action == "draft_run":
+            allowed.add("revision")
+            if not valid_id(fields.get("revision")):
+                raise ValueError("Missing draft revision")
+        if self.action in {"draft_node", "draft_preview", "draft_update"}:
             allowed.add("node_id")
             if type(fields.get("node_id")) is not int or fields["node_id"] < 0:
                 raise ValueError("Invalid node ID")

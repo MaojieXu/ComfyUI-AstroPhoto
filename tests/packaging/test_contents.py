@@ -112,12 +112,14 @@ async def discover():
         assert {item.name for item in await client.list_tools()} == {
             "usage_guide", "list_tool_categories", "list_category_tools", "call_tool"}
         categories = (await client.call_tool("list_tool_categories", {})).data["categories"]
-        assert len(categories) == 6
+        assert len(categories) == 5
         names = set()
         for category in categories:
             page = await client.call_tool("list_category_tools", {"category": category["name"]})
             names.update(item["name"] for item in page.data["tools"])
         assert len(names) == 69
+        assert {"node_preview", "node_decide", "node_compare"} <= names
+        assert not names.intersection({"canvas_apply", "node_input_inspect"})
         assert {"equipment_update", "equipment_group_update"} <= names
 
 asyncio.run(discover())

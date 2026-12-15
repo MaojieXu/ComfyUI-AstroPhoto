@@ -3,7 +3,12 @@
 from typing import NoReturn
 from uuid import uuid4
 
+from pydantic import ValidationError
+from pydantic_core import to_jsonable_python
+
 from ...core.errors import FailureEvidence, StorageError
+from ...workflow.preview.schemas import Snapshot
+from ...workflow.preview.service import get_preview_service, snapshot_graph
 from ...workflow.canvas import service as canvas_service
 from ...workflow.canvas.schemas import DRAFT_READ, DRAFT_WRITE, valid_id
 
@@ -98,14 +103,84 @@ class CanvasCalls:
         except StorageError as exc:
             _report(exc, "resolve_canvas_output", "lookup_missing")
 
-    async def compare(self, body):
-        """Compare one node input with the latest result the same page reports."""
+    async def _snapshot(self, canvas_id, node_id):
         try:
-            return await canvas_service.compare_node(self._broker, self._tuning, body)
-        except canvas_service.CanvasError as exc:
-            raise _refused(exc) from exc
+            reply = await self.online(canvas_id, "draft_preview", node_id=node_id)
         except StorageError as exc:
             _report(exc, "compare_canvas_inputs", "canvas_comparison_rejected")
+        if reply["state"] != "completed":
+            raise StorageError(canvas_service.receipt_error(reply))
+        try:
+            body = Snapshot(tab=canvas_id, sequence=reply["sequence"], binning=reply["binning"], graph=reply["graph"])
+        except ValidationError as exc:
+            raise StorageError("INVALID_RESPONSE", "Invalid draft preview graph") from exc
+        return body, reply["revision"]
+
+    async def counts(self, canvas_id, node_id, revision, ports):
+        """Count candidates without updating preview pointers or running the algorithm."""
+        body, actual = await self._snapshot(canvas_id, node_id)
+        if revision != actual:
+            raise StorageError("PREVIEW_STALE")
+        node = str(node_id)
+        with self.runtime.lifecycle.storage_request() as storage:
+            service = get_preview_service(storage, self.runtime.previews, canvas_id, node)
+            snapshot = snapshot_graph(body), body.binning
+            return await service.count_ports(snapshot, canvas_id, node, ports)
+
+    async def preview(self, canvas_id, node_id, port, direction, compare, **view):
+        """Resolve the visible draft before borrowing storage for the render."""
+        body, revision = await self._snapshot(canvas_id, node_id)
+        node = str(node_id)
+        with self.runtime.lifecycle.storage_request() as storage:
+            service = get_preview_service(storage, self.runtime.previews, canvas_id, node)
+            snapshot = service.update(canvas_id, snapshot_graph(body), binning=body.binning, sequence=body.sequence)
+            meta, images = await service.observe(snapshot, canvas_id, node, port, direction, compare, **view)
+            return dict(meta, canvas_id=canvas_id, node_id=node_id, revision=revision, port=port, direction=direction,
+                        stretch=view["mode"], linked=view["linked"], region=view["region"]), images
+
+    async def decide_preview(self, canvas_id, node_id, port, frame_id, best, current, choice, names, command_id, notify):
+        """Apply one decision and confirm restoration without holding storage across page calls."""
+        result = dict(canvas_id=canvas_id, node_id=node_id, port=port, frame_id=frame_id,
+                      state="completed", finished=False, write="skipped")
+        node = str(node_id)
+        if names:
+            info = await self.online(canvas_id, "draft_node", node_id=node_id)
+            if info["state"] != "completed":
+                raise StorageError(canvas_service.receipt_error(info))
+            if not set(names) <= set(info.get("editable_parameters", ())):
+                raise StorageError("INVALID_REQUEST", "Only editable parameters can be restored")
+        body, revision = await self._snapshot(canvas_id, node_id)
+        if names and revision != info["revision"]:
+            raise StorageError("PREVIEW_STALE")
+        with self.runtime.lifecycle.storage_request() as storage:
+            service = get_preview_service(storage, self.runtime.previews, canvas_id, node)
+            snapshot = service.update(canvas_id, snapshot_graph(body), binning=body.binning, sequence=body.sequence)
+            decision, updates = await service.decide(snapshot, canvas_id, node, port, frame_id,
+                                                     best, current, choice, names)
+        result.update(decision, revision=revision)
+        if not names or not updates:
+            return dict(result, finished=bool(names))
+        result.update(command_id=command_id)
+        try:
+            receipt = await self.online(canvas_id, "draft_update", command_id, on_change=notify,
+                                        node_id=node_id, parameters=to_jsonable_python(updates))
+        except StorageError as exc:
+            # Transport uncertainty is represented by a broker receipt, not a dispatch refusal.
+            return dict(result, state="rejected", write="rejected", error=exc.code, stage="dispatch_restore")
+        result.update(write=receipt["state"], receipt=receipt)
+        if receipt["state"] != "completed":
+            return dict(result, state=receipt["state"])
+        try:
+            body, revision = await self._snapshot(canvas_id, node_id)
+            with self.runtime.lifecycle.storage_request() as storage:
+                service = get_preview_service(storage, self.runtime.previews, canvas_id, node)
+                snapshot = service.update(canvas_id, snapshot_graph(body), binning=body.binning, sequence=body.sequence)
+                await service.confirm_restore(snapshot, canvas_id, node, port, frame_id, result["best"])
+                return dict(result, revision=revision, current=result["best"], finished=True)
+        except StorageError as exc:
+            return dict(result, error=exc.code, stage="verify_restore")
+        except OSError:
+            return dict(result, error="OUTPUT_UNAVAILABLE", stage="verify_restore")
 
     @property
     def _broker(self):
@@ -114,13 +189,6 @@ class CanvasCalls:
         if self.runtime.canvas is None:
             raise _not_registered()
         return self.runtime.canvas
-
-    @property
-    def _tuning(self):
-        """Return the node tuning state that belongs to the same runtime."""
-        if self.runtime.node_tuning is None:
-            raise _not_registered()
-        return self.runtime.node_tuning
 
 
 def _not_registered():

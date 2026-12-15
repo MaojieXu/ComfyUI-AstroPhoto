@@ -86,7 +86,7 @@ async def socket(request, *, runtime, broker, tuning):
 
         action = ticket.payload["action"]
         evidence = None
-        if action not in {"workflow_get", "draft_get"} and size > MAX_MESSAGE:
+        if action not in {"workflow_get", "draft_get", "draft_preview"} and size > MAX_MESSAGE:
             result = {"state": "rejected", "error": "CANVAS_RESULT_TOO_LARGE"}
             evidence = FailureEvidence("read_canvas_reply", "canvas_message_too_large")
         if action == "workflow_list" and result["state"] == "completed":

@@ -1,5 +1,5 @@
 import { ApiError, isRecord } from '../api/client';
-import { applyEdits, describeNode, editFingerprint, errorCode, inputLink } from './canvasActions';
+import { describeNode, editFingerprint, errorCode, inputLink } from './canvasActions';
 import { canvasFactory } from './canvas';
 import type { ComfyApp } from './comfy';
 import type { LGraph, SubgraphNode } from '@comfyorg/comfyui-frontend-types';
@@ -28,7 +28,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
   let queueNotice: ReturnType<typeof notifyHost> | undefined;
   const url = new URL(host.api.apiURL('/astrophoto/v1/canvas/socket'), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.searchParams.set('scoped_nodes', '3');
+  url.searchParams.set('scoped_nodes', '4');
   let socket: WebSocket | undefined;
   let session = '';
   let reconnect: number | undefined;
@@ -124,9 +124,9 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
             editing = true;
             host.api.addEventListener('autoQueueGraphChanged',warn);
             if (host.ui.autoQueueEnabled && host.ui.autoQueueMode==='change') warn();
-          });
+          },()=>{ const active=current(); return active && revision(active); });
         const notice = warning ? {warning_code:'AUTO_QUEUE_ON_CHANGE',warning} : {};
-        if (request.action==='draft_list' || result.state!=='completed')
+        if (request.action==='draft_run' || request.action==='draft_list' || result.state!=='completed')
           return {...result,...notice};
         try {
           const active = current();
@@ -262,46 +262,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       if (!active) throw new Error('CANVAS_UNAVAILABLE');
       return { state: 'completed', target_id: active.identity.target, revision: revision(active), scope: active.scope };
     }
-    if (request.action === 'apply') {
-      if (!target.editable) throw new Error('CANVAS_READ_ONLY');
-      if (request.target_id !== target.identity.target || !currentRevision || currentRevision !== request.expected_revision)
-        return { state: 'rejected', error: 'GRAPH_CONFLICT', ...meta, revision: currentRevision };
-      let nodeAccess: ((id: string) => void) | undefined;
-      const connection = socket;
-      const addedTypes = Array.isArray(request.commands) ? request.commands.flatMap(edit =>
-        isRecord(edit) && edit.action === 'add_node' && typeof edit.node_type === 'string' ? [edit.node_type] : []) : [];
-      if (addedTypes.length) {
-        const source = nodeSource();
-        const definitions = await readNodeDefinitions(host);
-        const owns = (id: string) => Object.hasOwn(definitions, id) && definitions[id].python_module === source;
-        const isAvailable = await readNodeAvailability(request, addedTypes.filter(owns));
-        nodeAccess = id => {
-          if (!owns(id)) throw new Error('NODE_SOURCE_RESTRICTED');
-          if (!isAvailable(id)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
-        };
-        if (connection !== socket || connection?.readyState !== WebSocket.OPEN)
-          throw new Error('CANVAS_UNAVAILABLE');
-        if (typeof request.expires_at !== 'number' || Date.now() > request.expires_at)
-          throw new Error('CANVAS_COMMAND_EXPIRED');
-        ensureCurrent();
-        if (!current()?.editable) throw new Error('CANVAS_READ_ONLY');
-      }
-      const input = document.activeElement?.closest('input,textarea,select,[contenteditable="true"]');
-      if (host.canvas.isDragging || (input && (host.canvasContainer?.contains(input) ||
-        input.closest('.ap-inspector, .graphdialog'))))
-        throw new Error('CANVAS_EDIT_IN_PROGRESS');
-      const receipt = applyEdits(host, target.graph, request.commands, nodeAccess);
-      const parameterNodes = new Set(receipt.results.filter(result => result.action === 'set_parameters'
-        && isRecord(result.values) && Object.keys(result.values).length > 0).map(result => result.node_id));
-      for (const node of target.graph.nodes) {
-        if (!parameterNodes.has(Number(node.id))) continue;
-        for (const bundle of bundles) {
-          try { bundle.onNodeParametersApplied?.(node); }
-          catch (error) { console.error('Could not request preview after applying node parameters', error); }
-        }
-      }
-      return { ...receipt, ...meta, revision: revision(target) };
-    }
+    if (request.action !== 'inspect' && request.action !== 'find') throw new Error('INVALID_CANVAS_COMMAND');
     const query = request.action === 'find' && typeof request.query === 'string' ? request.query.toLocaleLowerCase() : '';
     const nodes = target.graph.nodes.filter(node => request.node_id !== undefined ? Number(node.id) === request.node_id
       : [node.title, node.comfyClass, node.type].some(value => value?.toLocaleLowerCase().includes(query))).map(describeNode);
@@ -318,7 +279,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     const connection = new WebSocket(url);
     socket = connection;
     const mutations = new Set(['draft_save','draft_save_as','draft_update','draft_replace','draft_patch',
-      'apply', 'workflow_new', 'workflow_open', 'workflow_save', 'workflow_rename',
+      'draft_run', 'workflow_new', 'workflow_open', 'workflow_save', 'workflow_rename',
       'workflow_delete', 'workflow_import', 'workflow_run', 'canvas_open_subgraph']);
     let writing = false;
     connection.onmessage = async event => {
@@ -354,7 +315,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         }
         if (connection.readyState !== WebSocket.OPEN) return;
         const response = JSON.stringify({ ...result, command_id });
-        const limit = request.action === 'workflow_get' || request.action==='draft_get' ? 4 * 1024 * 1024 - 1 : 240 * 1024;
+        const limit = request.action === 'workflow_get' || request.action==='draft_get' || request.action==='draft_preview' ? 4 * 1024 * 1024 - 1 : 240 * 1024;
         connection.send(new TextEncoder().encode(response).length <= limit ? response
           : JSON.stringify({ command_id, state: mutations.has(String(request.action)) && result.state!=='rejected'
             ? 'unconfirmed' : 'rejected', error: 'CANVAS_RESULT_TOO_LARGE' }));

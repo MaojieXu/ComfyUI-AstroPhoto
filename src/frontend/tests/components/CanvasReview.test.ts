@@ -1,40 +1,30 @@
 import { expect, test, vi } from 'vitest';
-import { applyEdits } from '../../src/host/canvasActions';
+import { resolvePatch } from '../../src/host/workflowDocument';
+import * as preflight from '../../src/host/importPreflight';
 import { runCanvas } from '../../src/host/canvasRun';
 import type { ComfyApp } from '../../src/host/comfy';
 
-test('an ordered batch can disconnect an input and then edit its widget', () => {
-  const litegraph = { registered_node_types: { EmptyImage: {} }, isValidConnection: () => true };
-  Object.assign(window, { LiteGraph: litegraph });
-  let connected = true;
-  const widget = { name: 'width', type: 'number', value: 64, options: {} };
-  const node = {
-    id: 1, title: 'Image', type: 'test', pos: [0, 0], widgets: [widget],
-    inputs: [{ name: 'width', type: 'INT' }], outputs: [], graph: null as unknown,
-    isInputConnected: () => connected,
-    getInputLink: () => connected ? { id: 7 } : null,
-    disconnectInput: () => { connected = false; return true; },
-  };
-  const graph = { nodes: [node], links: new Map(), serialize: () => ({ connected, width: widget.value }),
-    beforeChange: vi.fn(), afterChange: vi.fn(), change: vi.fn() };
-  node.graph = graph;
-  const canvas = { graph, emitBeforeChange: vi.fn(), emitAfterChange: vi.fn(), setDirty: vi.fn() };
-  const host = { canvas, configuringGraph: false } as unknown as ComfyApp;
-  expect(() => applyEdits(host, graph as never, [
-    { action: 'disconnect', node_id: 1, slot: 0 },
-    { action: 'add_node', node_type: 'EmptyImage' },
-  ])).toThrow('NODE_SOURCE_RESTRICTED');
-  expect(connected).toBe(true);
-  const result = applyEdits(host, graph as never, [
-    { action: 'disconnect', node_id: 1, slot: 0 },
-    { action: 'set_parameters', node_id: 1, values: { width: 96 } },
-  ]);
-  expect(result.state).toBe('completed');
-  expect(connected).toBe(false);
-  expect(widget.value).toBe(96);
+test('disconnect and change a widget atomically on a detached draft', () => {
+  const before = {version:0.4,nodes:[{id:1,type:'Scale',pos:[0,0],inputs:[{name:'width',type:'INT',link:1}],
+    widgets_values:[64]}],links:[[1,2,0,1,0,'INT']]};
+  const patch = [{op:'remove',path:'/links/0'}, {op:'replace',path:'/nodes/0/inputs/0/link',value:null},
+    {op:'replace',path:'/nodes/0/widgets_values/0',value:96}];
+  expect(resolvePatch(before,[...patch,{op:'remove',path:'/nodes/2'}])).toMatchObject({state:'rejected',failed_index:3});
+  expect(resolvePatch(before,patch)).toMatchObject({state:'ready',graph:{links:[],nodes:[{inputs:[{link:null}],widgets_values:[96]}]}});
+  expect(before.nodes[0].widgets_values).toEqual([64]);
+  expect(before.links).toHaveLength(1);
 });
 
-test('workflow execution uses the host queue and its promoted-widget callbacks', async () => {
+vi.mock('../../src/host/importPreflight', { spy: true });
+
+test.each(['native','edit','switch'])('promoted callbacks and preflight boundary %s', async mode => {
+  let active = true;
+  let observed = 0;
+  const check = vi.mocked(preflight.checkImports).mockImplementation(async output=>{
+    observed = Number(output['1'].inputs.factor);
+    if (mode==='switch') active=false;
+    else promotedValue=20;
+  });
   let promotedValue = 11;
   const transmitted: Record<string, unknown>[] = [];
   const api = {
@@ -51,7 +41,8 @@ test('workflow execution uses the host queue and its promoted-widget callbacks',
   const host = {
     api, processingQueue: false, queueItems: [] as { requestId: number; batchCount: number }[], nextQueueRequestId: 1,
     rootGraph: { serialize: () => ({}) },
-    graphToPrompt: vi.fn(async () => ({ output: { value: promotedValue }, workflow: {} })),
+    graphToPrompt: vi.fn(async () => ({ output: mode==='native' ? { value: promotedValue } :
+      {'1':{class_type:'AstroPhotoCollectResult',inputs:{factor:promotedValue}}}, workflow: {} })),
     queuePrompt: vi.fn(async function (this: { queueItems: { requestId: number; batchCount: number }[];
       nextQueueRequestId: number; graphToPrompt: () => Promise<{ output: unknown }> }) {
       this.queueItems.push({ requestId: this.nextQueueRequestId++, batchCount: 1 });
@@ -64,11 +55,30 @@ test('workflow execution uses the host queue and its promoted-widget callbacks',
       return true;
     }),
   } as unknown as ComfyApp;
-  const receipt = await runCanvas(host, 'request-1', vi.fn());
-  expect(receipt).toEqual({ state: 'completed', task_id: 'request-1' });
-  expect(transmitted).toEqual([{ prompt: { value: 12 }, prompt_id: 'request-1' }]);
-  expect(promotedValue).toBe(13);
-  expect(host.queuePrompt).toHaveBeenCalledOnce();
+  const original=host.api.queuePrompt;
+  const submit=runCanvas(host,'request-1',()=>{if (!active) throw new Error('CANVAS_TARGET_CHANGED');});
+  try {
+    if (mode==='switch') {
+      await expect(submit).rejects.toThrow('CANVAS_TARGET_CHANGED');
+      expect(transmitted).toEqual([]);
+      return;
+    }
+    const receipt=await submit;
+    if (mode==='edit') {
+      // P1-02 characterization: preflight currently forwards the already converted graph.
+      expect(observed).toBe(12);
+      expect(promotedValue).toBe(21);
+      expect(transmitted).toEqual([{prompt:{'1':{class_type:'AstroPhotoCollectResult',inputs:{factor:12}}},prompt_id:'request-1'}]);
+      return;
+    }
+    expect(receipt).toEqual({ state: 'completed', task_id: 'request-1' });
+    expect(transmitted).toEqual([{ prompt: { value: 12 }, prompt_id: 'request-1' }]);
+    expect(promotedValue).toBe(13);
+    expect(host.queuePrompt).toHaveBeenCalledOnce();
+  } finally {
+    check.mockRestore();
+    expect(host.api.queuePrompt).toBe(original);
+  }
 });
 
 test('a later native run retains its own ID when the host processes its queue LIFO', async () => {

@@ -145,40 +145,6 @@ def _expire(result):
         result.set_result({"state": "unconfirmed"})
 
 
-def _valid_edit(payload, reply):
-    """A page must confirm the requested target and every step before reporting success."""
-    edits, results = payload.get("commands"), reply.get("results")
-    if (not valid_id(reply.get("target_id")) or reply["target_id"] != payload.get("target_id")
-            or not valid_id(reply.get("revision")) or reply.get("error") is not None
-            or not isinstance(edits, list) or not edits or not isinstance(results, list)
-            or len(results) != len(edits)):
-        return False
-    aliases = {}
-    for index, (edit, result) in enumerate(zip(edits, results)):
-        if (not isinstance(edit, dict) or not isinstance(result, dict)
-                or type(result.get("index")) is not int or result["index"] != index
-                or result.get("action") != edit.get("action")):
-            return False
-        action = edit.get("action")
-        if action in ("add_node", "set_parameters"):
-            node = result.get("node_id")
-            if type(node) is not int or node < 0:
-                return False
-            ref = edit.get("ref")
-            if ref is not None and not isinstance(ref, str):
-                return False
-            if action == "add_node":
-                if result.get("ref") != ref:
-                    return False
-                if ref is not None:
-                    aliases[ref] = node
-            elif node != edit.get("node_id", aliases.get(ref)) or not isinstance(result.get("values"), dict):
-                return False
-        elif action not in ("connect", "disconnect", "remove_node"):
-            return False
-    return True
-
-
 class CanvasBroker:
     def __init__(self, bridge):
         self.bridge = bridge
@@ -197,11 +163,7 @@ class CanvasBroker:
             if page is None or page.closed:
                 raise CanvasError("CANVAS_UNAVAILABLE", 404)
             action = payload["action"]
-            edits = payload.get("commands")
-            adds_node = action == "apply" and isinstance(edits, list) and any(
-                isinstance(edit, dict) and edit.get("action") == "add_node" for edit in edits
-            )
-            requires_scope = action in DRAFT_READ | DRAFT_WRITE | {"node_search", "node_describe"} or adds_node
+            requires_scope = action in DRAFT_READ | DRAFT_WRITE | {"node_search", "node_describe"}
             if requires_scope and session not in self.bridge.scoped_node_pages:
                 raise CanvasError("CANVAS_REFRESH_REQUIRED", 409)
             if len(self.commands) >= MAX_COMMANDS:
@@ -229,7 +191,7 @@ class CanvasBroker:
     def receipt(self, command_id, ticket):
         reply = ticket.result.result() if ticket.result.done() else {"state": "unconfirmed"}
         receipt = {**reply, "session_id": ticket.session, "command_id": command_id}
-        if ticket.payload["action"] == "workflow_run":
+        if ticket.payload["action"] in {"draft_run", "workflow_run"}:
             receipt["action"] = "workflow_run"
         return receipt
 
@@ -238,17 +200,10 @@ class CanvasBroker:
         if ticket and ticket.session == session and not ticket.result.done():
             action = ticket.payload["action"]
             if action in DRAFT_READ | DRAFT_WRITE and reply["state"] in {"completed", "partial"}:
-                if not _valid_draft(ticket.payload, reply):
+                if not _valid_draft(ticket.payload, reply, command_id):
                     reply = {"state": "unconfirmed", "error": "INVALID_RESPONSE",
                              "stage": "validate_receipt", "reason_code": "response_contract_invalid"}
                 elif action in {"draft_replace", "draft_patch", "draft_update"} and ticket.on_change and reply.get("render") != "unchanged":
-                    ticket.on_change()
-            # The ticket outlives a cancelled or timed-out caller. Only its creator owns the notification.
-            if ticket.payload["action"] == "apply" and reply["state"] == "completed":
-                if not _valid_edit(ticket.payload, reply):
-                    reply = {"state": "unconfirmed", "error": "INVALID_RESPONSE",
-                             "stage": "validate_receipt", "reason_code": "response_contract_invalid"}
-                elif ticket.on_change and reply["revision"] != ticket.payload.get("expected_revision"):
                     ticket.on_change()
             ticket.result.set_result(reply)
 
@@ -258,7 +213,7 @@ class CanvasBroker:
                 self.finish(session, command_id, {"state": "unconfirmed"})
 
 
-def _valid_draft(payload, reply):
+def _valid_draft(payload, reply, command_id):
     action = payload["action"]
     if reply["state"] == "completed" and reply.get("error"):
         return False
@@ -270,6 +225,9 @@ def _valid_draft(payload, reply):
         )
     if reply.get("canvas_id") != payload["canvas_id"]:
         return False
+    if action == "draft_run":
+        return (reply["state"] == "completed" and reply.get("task_id") == command_id
+                and (reply.get("reused") is True or reply.get("submitted_revision") == payload["revision"]))
     # A saved file has its own revision even when the page can no longer read the original tab.
     if reply["state"] == "completed" and not valid_id(reply.get("revision")):
         return False
@@ -279,6 +237,19 @@ def _valid_draft(payload, reply):
                 and reply.get("sync_state") == ("synced" if reply["state"] == "completed" else "failed"))
     if reply["state"] != "completed":
         return False
+    if action == "draft_preview":
+        return (type(reply.get("node_id")) is int and reply["node_id"] == payload["node_id"]
+                and type(reply.get("sequence")) is int and reply["sequence"] >= 0
+                and type(reply.get("binning")) is int and reply["binning"] in (1, 2, 4, 8, 16)
+                and isinstance(reply.get("graph"), dict) and str(payload["node_id"]) in reply["graph"])
+    if action == "draft_node":
+        ports = reply.get("preview_ports", [])
+        editable = reply.get("editable_parameters", [])
+        if (not isinstance(ports, list) or not all(
+                isinstance(item, dict) and item.get("direction") in ("input", "output")
+                and isinstance(item.get("port"), str) and bool(item["port"]) for item in ports)
+                or not isinstance(editable, list) or not all(isinstance(name, str) for name in editable)):
+            return False
     if action in {"draft_node", "draft_update"}:
         return (type(reply.get("node_id")) is int and reply["node_id"] == payload["node_id"]
                 and isinstance(reply.get("parameters"), dict)

@@ -15,6 +15,7 @@ from ...core.config import validate_preview_input_factor
 from ...core.errors import StorageError
 from ...storage.node_results import tab_node_scope
 from ...storage.paths import safe_join_workspace
+from .schemas import Edge
 from .cache import PreviewCache, Version
 from .compute import Link, Node, Planner, SkippedFrame, execute, image_members, revision, source_pixels
 from .display import DisplayRequest, render_pixels
@@ -67,6 +68,29 @@ async def _plan_in_thread(func, *args):
     except asyncio.CancelledError:
         await asyncio.gather(task, return_exceptions=True)
         raise
+
+
+def get_preview_service(storage, previews, tab, node):
+    """Use the same lifecycle and version store for the browser and the agent."""
+    if storage is None:
+        raise StorageError("STORAGE_NOT_OPEN")
+    store = storage.node_results
+    with store.lock:
+        store.check_active(tab_node_scope(tab, node))
+        service = getattr(store, "declared_preview", None)
+        if service is None:
+            entries = tuple(item for item in previews.values() if isinstance(item, Registration))
+            store.declared_preview = service = PreviewService(storage, entries)
+        return service
+
+
+def snapshot_graph(body):
+    """Preserve ordered links and distinguish them from rectangle and point controls."""
+    return {key: Node(item.type, {
+        name: Link(value.node, value.port) if isinstance(value, Edge) else
+        tuple(Link(edge.node, edge.port) for edge in value) if isinstance(value, list) and value and isinstance(value[0], Edge) else value
+        for name, value in item.inputs.items()
+    }) for key, item in body.graph.items()}
 
 
 class PreviewService:
@@ -609,7 +633,7 @@ class PreviewService:
 
     async def compare(self, image: PreviewImage) -> tuple[bytes, bytes]:
         """Return best then current using the same actual display curve."""
-        return await asyncio.to_thread(self._compare, image)
+        return (await _plan_in_thread(self._compare, image))[:2]
 
     def _compare(self, image):
         scope, _, port, _ = image.slot
@@ -631,7 +655,104 @@ class PreviewService:
             with self.store.lock:
                 if best is not self._best(image):
                     raise StorageError("SOURCE_CHANGED", "Preview baseline changed during comparison")
-            return before, after
+            return before, after, best, current
+
+    async def count_ports(self, snapshot, tab, node, ports):
+        """Count only, without publishing a new graph or allocating version files."""
+        def count():
+            rows = []
+            for item in ports:
+                try:
+                    _, frames = self._plan(tab, node, item["port"], item["direction"], snapshot)
+                    rows.append({**item, "count": len(frames)})
+                except StorageError as exc:
+                    rows.append({**item, "count_error": exc.code})
+            return rows
+
+        return await _plan_in_thread(count)
+
+    async def confirm_restore(self, snapshot, tab, node, port, frame_id, winner):
+        """Re-read the winning pixels and close only this exact comparison group."""
+        plan = await _plan_in_thread(self._plan, tab, node, port, "output", snapshot)
+        image = await self.request(tab, node, port, frame_id=frame_id, planned=plan)
+        if (image.version != winner or image.slot != (tab_node_scope(tab, node), "output", port, frame_id)):
+            raise StorageError("PREVIEW_STALE")
+        await _plan_in_thread(self.finish, image)
+
+    async def observe(self, snapshot, tab, node, port, direction, compare, **view):
+        """Render an explicit target without touching the browser's viewer selection."""
+        planned = await _plan_in_thread(self._plan, tab, node, port, direction, snapshot)
+        image = await self.request(tab, node, port, direction=direction, planned=planned, **view)
+        call = planned[1][image.index][0]
+        own = direction == "output" and image.slot[:3] == (tab_node_scope(tab, node), "output", port)
+        meta = dict(state=image.state, index=image.index, count=image.count, frame_id=image.frame_id,
+                    filename=image.filename, binning=snapshot[1], total=image.total, succeeded=image.succeeded,
+                    failed=len(image.failures), failures=[asdict(f) for f in image.failures[:10]], comparable=own,
+                    current=image.version, images=[])
+        if not own:
+            if compare:
+                raise StorageError("PREVIEW_UNAVAILABLE", f"{node}/{port} only forwards pixels")
+            meta["images"] = [dict(side="current", version=image.version, parameters={})]
+            return meta, [image.png]
+        return await _plan_in_thread(self._observed, image, call, compare, meta)
+
+    def _observed(self, image, call, compare, meta):
+        with self.store.use(image.slot[0]), self.store.lock:
+            current = self._current(image)
+            if call.key != current.call.key:
+                raise StorageError("PREVIEW_STALE")
+            try:
+                best = self._best(image)
+            except StorageError as exc:
+                if exc.code != "OUTPUT_NOT_FOUND":
+                    raise
+                if compare:
+                    return {**meta, "state": "baseline_required"}, []
+                self.cache.point("best", image.slot, current)
+                best = current
+            meta["best"] = best.id
+            if not compare:
+                meta["images"] = [_side("current", current)]
+                return meta, [image.png]
+            if best is current:
+                return {**meta, "state": "same_version"}, []
+            _aligned(best, current, image.slot[2])
+        before, after, observed, current = self._compare(image)
+        if observed is not best:
+            raise StorageError("PREVIEW_STALE")
+        meta["images"] = [_side("best", best), _side("current", current)]
+        return meta, [before, after]
+
+    async def decide(self, snapshot, tab, node, port, frame, best, current, choice, names):
+        """Validate both existing references against the live computation, without rendering."""
+        return await _plan_in_thread(self._decide, snapshot, tab, node, port, frame, best, current, choice, names)
+
+    def _decide(self, snapshot, tab, node, port, frame, best, current, choice, names):
+        _, items = self._plan(tab, node, port, "output", snapshot)
+        call = next((item for item, output in items if item.frame == frame and output == port), None)
+        scope = tab_node_scope(tab, node)
+        if call is None or call.source or call.scope != scope:
+            raise StorageError("PREVIEW_UNAVAILABLE", f"No own output {node}/{port}/{frame}")
+        image = PreviewImage((scope, "output", port, frame), current, call.name, 0, len(items), b"", (), "output",
+                             target=(tab, node, snapshot[0][node]))
+        with self.store.use(scope), self.store.lock:
+            candidate = self._current(image)
+            winner = self._best(image)
+            if candidate.call.key != call.key or winner.id != best:
+                raise StorageError("PREVIEW_STALE", f"Version pair changed for {node}/{port}/{frame}")
+            if choice == "accept_current":
+                _aligned(winner, candidate, port)
+                winner = candidate
+            if not set(names) <= {p.id for p in call.entry.node.parameters}:
+                raise StorageError("INVALID_REQUEST", "Unknown tuning parameter")
+            changes = {k: value for k, value in winner.call.params.items() if value != candidate.call.params.get(k)}
+            if names and not changes.keys() <= set(names):
+                raise StorageError("PREVIEW_STALE", "Other parameters differ from the selected result")
+            if choice == "accept_current":
+                self.cache.point("best", image.slot, candidate)
+            if names and not changes:
+                self.finish(image)
+            return dict(choice=choice, best=winner.id, current=current, parameters=_side("best", winner)["parameters"]), changes
 
     def restore_best(self, image):
         """Return winning parameters for the caller to apply to the visible graph."""
@@ -644,3 +765,16 @@ class PreviewService:
             if self._best(image).id != image.version:
                 raise StorageError("INVALID_REQUEST", "Apply the winning parameters before finishing preview comparison")
             return self.restore_best(image)
+
+
+def _side(side, version):
+    return dict(side=side, version=version.id, parameters={
+        field.id: version.call.params[field.id] for field in version.call.entry.node.parameters
+    })
+
+
+def _aligned(best, current, port):
+    if (best.original[port] != current.original[port] or best.dimensions[port] != current.dimensions[port]
+            or best.display_ranges[port] != current.display_ranges[port]
+            or (best.call.entry.node.output_size and best.call.params != current.call.params)):
+        raise StorageError("PREVIEW_UNAVAILABLE", f"Incompatible geometry or display range for {port}")

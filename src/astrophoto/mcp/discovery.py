@@ -8,14 +8,13 @@ from fastmcp.server.transforms.catalog import CatalogTransform
 from fastmcp.server.transforms.search import serialize_tools_for_output_json
 from fastmcp.tools import ToolResult
 
-Category = Literal['equipment', 'library', 'projects', 'canvas', 'workflow', 'node', 'diagnostics']
+Category = Literal['equipment', 'library', 'projects', 'canvas', 'workflow', 'diagnostics']
 DESCRIPTIONS = {
     'equipment': 'Equipment records and groups: cameras, optics, filters, accessories and their combinations.',
     'library': 'Assets, imports, subframes, source folders and calibration bindings.',
     'projects': 'Projects, logical folders and asset references.',
-    'canvas': 'Legacy page commands and edits to an open graph.',
-    'workflow': 'Online drafts, declared nodes, files, submissions, task status and job outputs.',
-    'node': 'One node input at a time, one parameter preview compared per call.',
+    'canvas': 'Page inspection and subgraph navigation.',
+    'workflow': 'Online drafts, node tuning and PNG comparison, files, submissions, task status and job outputs.',
     'diagnostics': 'Recent failures and one diagnostic chain by its exact id.',
 }
 ENTRY_POINTS = {'usage_guide', 'list_tool_categories', 'list_category_tools', 'call_tool'}
@@ -33,7 +32,7 @@ Rules
 - Deletions remove managed copies and keep external originals; inspect impact and obtain explicit user approval before confirming.
 - Use workflow_canvases and the active canvas_id. node_search pages use next_cursor with unchanged query and limit.
 - Inspect before editing. Save explicitly. Host auto-queue may run after edits even without workflow_run.
-- On unconfirmed writes query canvas_command_status with the original command_id. Never resend automatically.
+- On unconfirmed writes query canvas_command_status with the original command_id. For submissions use workflow_status(request_id). Never resend automatically.
 - For import, calibration and deletion detail, read the astrophoto-management skill.'''
 
 
@@ -48,14 +47,12 @@ def category_for(name: str) -> str | None:
                              ('library_', 'library'), ('project_', 'projects')):
         if name.startswith(prefix):
             return category
-    if name in {'node_search', 'node_describe', 'node_inspect', 'node_update', 'canvas_command_status'}:
+    if name.startswith('node_') or name == 'canvas_command_status':
         return 'workflow'
     if name.startswith('canvas_'):
         return 'canvas'
     if name.startswith('workflow_') or name == 'artifact_get':
         return 'workflow'
-    if name.startswith('node_'):
-        return 'node'
     if name.startswith('diagnostics_'):
         return 'diagnostics'
     return None

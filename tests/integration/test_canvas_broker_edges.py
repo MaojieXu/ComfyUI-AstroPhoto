@@ -62,10 +62,7 @@ def test_direct_limit_matches_compact_utf8_envelope(tmp_path, action, limit, uni
 
 @pytest.mark.parametrize("number", ["NaN", "1e400", "-1e400"])
 def test_nonfinite_coordinate_rejected_before_dispatch(number):
-    from astrophoto.mcp.tools.canvas import Add
-
-    edit = Add(action="add_node", node_type="Example", position=[number, 0])
-    body = envelope("apply", commands=[edit.model_dump(mode="json")])
+    body = envelope("draft_replace", canvas_id=str(uuid4()), workflow={"nodes": [{"pos": [float(number), 0]}]})
     broker = service.CanvasBroker(None)
     with pytest.raises(service.CanvasError, match="INVALID_REQUEST"):
         asyncio.run(service.dispatch_command(None, broker, body))

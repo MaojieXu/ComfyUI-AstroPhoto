@@ -61,7 +61,7 @@ async def _handle(request, *, runtime, service, action):
             elif action == "cancel":
                 body = await service.cancel(host, request.match_info["id"])
             else:
-                body = await service.artifact(host, request.match_info["id"], storage)
+                body = await service.artifact(host, request.match_info["id"], storage, lifecycle=runtime.lifecycle)
         finally:
             await host.close()
     except StorageError as exc:

@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+**2026-12-15 [Step 3.3](phase3/step-3.3.md) 已实现，原审查四项已修复并复核、两项接受限制，阶段实机验收待完成。** 已授权并实施 node_preview、node_compare、node_decide 经 HostServices.canvas 直连，workflow_run 采用 canvas_id、revision、request_id。保留独立 HTTP 对照。详见[实施记录](phase3/step-3.3-progress.md)、[测试报告](phase3-test/report.md)和[独立审查](phase3-test/review.md)。
+
 **Step 3.2 审查修复。** 已修复多页面显式覆盖、文件多选回读、旧页面隔离、落盘后的 partial 保留和节点定义 HTTP 错误识别。同步协议 3、工具发现和旧 HTTP 快照测试，新增页面替身与控件回归。共享工作树 pytest 1888 通过、59 跳过（.artifact/step32-verified.xml），Vitest 62 文件 485 通过。Ruff、类型、lint、构建、代理和设计检查通过。8188 开发宿主已重启，未运行真实浏览器画布脚本。剩余验收归 Phase 3 Test。
 
 **2026-12-15 [Step 3.2](phase3/step-3.2.md) 业务已实现，真实页面待验。** workflow 分类 23 项，含本步 12 项。真实 MCP 与 WebSocket 页面替身确认调参路由及原号回查。24 组长期用例归 Phase 3 Test。
@@ -205,6 +207,8 @@ components=(Slider(bind=factor), Preview(image, result, default=result))
 
 [1.1](phase1/step-1.1.md) 建立迁移基线，[1.2](phase1/step-1.2.md#实施结果) 实现声明和登记，[1.3](phase1/step-1.3.md) 接通正式执行。已迁移 FileSource，测试扩展未加入生产。
 
+**Phase 3 剩余交付。** 在 3.2 指定的画布上，`node_preview → node_update → node_compare → 选择 → 恢复并回读`。例如 factor 依次试 2、3、4、3.5，若 3 胜出，收尾时参数、current 和 best 均对应 3。保存和正式提交仍由用户分别触发。提交断线按 request_id 回查，取得 task_id 后核对终态与产物。最后切换调用方，撤下旧五命令及旧 MCP 对照，保留 Inspector 输入输出对照和独立 HTTP。
+
 ## 验收场景
 
 **以下场景待完整验收。** Step 1.3 已用隔离执行器演示两条正常路径。真实软件、浏览器、模型与用户确认单独记录。历史 I-020、CLI 失败与软件专项回归由 Phase 4 及 Closure 承接。
@@ -338,11 +342,19 @@ Step 2.3 已在隔离库取得 CollectResult、CollectFolder 的任务回执，�
 
 ## 影响文件
 
+- 2026-12-15｜Step 3.3 全部源码、清单、构建与测试路径见[迁移明细](phase3-test/migration.md)。
+
+- 2026-12-15｜合并｜本 Feature 的 `phase3/step-3.4.md`、`phase3/step-3.5.md` → [phase3/step-3.3.md](phase3/step-3.3.md)，原两份计划移除。同步 `log.md`、`plan.md`、`phase3/plan.md`、`phase3/step-3.1.md`、`phase3/step-3.2.md`、`phase3-test/plan.md`、`phase3-test/test-matrix.md`、`closure/test-matrix.md` 的交接顺序和测试归属。
 - 在线主图与 MCP 涉及 `src/astrophoto/host/`、`src/astrophoto/workflow/canvas/`、`src/astrophoto/mcp/`，以及 `src/frontend/src/host/`、`node_components/` 和对应测试。
 - [文件变更明细](evidence/document-changes.md)保留逐轮路径与原因。[原规划稿](evidence/history/step-00-11.md)用于追溯早期方案。
 
 ## 关键变化
 
+- 2026-12-15 复核后保留单用户、单 Agent、单宿主边界，写入 AGENTS.md。修复端口判断、原生任务优先、恢复状态及目录扫描。详见[复核](phase3-test/review.md#修复与复核)。
+
+- 2026-12-15 合并交付 3.3。首次输出建基准 → 对照同一输出 best/current → 判断并按需写回 → 核对胜者。正式执行独立提交。最终 pytest 1958 通过、59 跳过，Vitest 491 通过。预检中同图编辑 P1-02 已复现，按既有决定延期。
+
+- 2026-12-15 用户要求将原 3.3、3.4、3.5 合并。保留 3.3 编号，统一交付取图到任务结果及旧接口切换。T07–T09、T11、T12 归入 3.3，T13–T14 仍跨步骤验收。Phase 3 Test 保留 T00–T14。
 - Step 3.2 已接入在线草稿、节点发现、调参与显式保存。审查修复和回归结果见[当前状态](#当前状态)，真实页面待验。
 - [Phase 2 复核](phase2-test/review.md)中关于异步预检期间改图的 P1-02 由 Phase 3 重新评估。
 - 本轮将逐次记录移至[实施与决策历史](evidence/document-changes.md#实施与决策历史)。按阶段查阅 [Phase 3](evidence/document-changes.md#phase-3-画布与工具)、[Phase 2](evidence/document-changes.md#phase-2-预览与文件流转)、[Phase 1](evidence/document-changes.md#phase-1-声明与执行)及[早期决定](evidence/document-changes.md#方案演进与原始决定)。

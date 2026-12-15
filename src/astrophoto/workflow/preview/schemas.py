@@ -40,3 +40,20 @@ class UpdatePreviewSettings(InputModel):
 
 class ResultOwner(InputModel):
     owner: CanonicalId
+
+
+class Edge(InputModel):
+    node: str
+    port: str
+
+
+class SnapshotNode(InputModel):
+    type: str
+    inputs: dict[str, Edge | list[Edge] | str | bool | int | float | list[int] | list[list[int]] | None]
+
+
+class Snapshot(InputModel):
+    tab: CanonicalId
+    sequence: int | None = Field(default=None, ge=0)
+    graph: dict[str, SnapshotNode]
+    binning: Literal[1, 2, 4, 8, 16]

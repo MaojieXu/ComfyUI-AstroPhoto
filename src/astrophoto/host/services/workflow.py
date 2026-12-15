@@ -72,4 +72,4 @@ class WorkflowCalls:
     async def artifact(self, artifact_id):
         """Resolve an artifact within the job history of this host."""
         async with self._queue("artifact") as (execution, queue, storage):
-            return await execution.artifact(queue, artifact_id, storage)
+            return await execution.artifact(queue, artifact_id, storage, lifecycle=self._canvas.runtime.lifecycle)

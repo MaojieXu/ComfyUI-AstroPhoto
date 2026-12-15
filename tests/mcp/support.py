@@ -124,7 +124,7 @@ class ProjectCalls:
         return await self._call("project_remove", project_id, node_id, expected_impact)
 
 
-def canvas_services(session, outcomes):
+def canvas_services(session, outcomes, target=None):
     """Run an actual canvas edit service against a scripted browser page."""
     from astrophoto.host.canvas_bridge import CanvasBridge
     from astrophoto.host.services.canvas import CanvasCalls
@@ -139,10 +139,13 @@ def canvas_services(session, outcomes):
         closed = False
 
         async def send_json(self, data):
-            assert data["action"] == "apply"
-            reply = {"target_id": data["target_id"], **next(replies)}
-            if reply["state"] == "completed":
-                reply["results"] = [{"index": 0, "action": "add_node", "node_id": 1}]
+            if data["action"] == "draft_list":
+                reply = dict(state="completed", canvases=[dict(canvas_id=target, active=True, name="A", modified=True)])
+            else:
+                assert data["action"] == "draft_update"
+                reply = dict(canvas_id=target, node_id=data["node_id"], parameters=data["parameters"],
+                             render="local")
+                reply.update(next(replies))
             broker.finish(session, data["command_id"], reply)
 
     broker.bridge.pages[session] = Page()

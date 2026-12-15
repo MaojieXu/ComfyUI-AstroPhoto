@@ -63,6 +63,13 @@ async def exercise(temp: Path) -> None:
             assert result["width"] == result["height"] == 2
             path = Path(result["result"])
             assert path.is_relative_to(temp / "data")
+            from astrophoto.workflow.execution.artifacts import execution_file, task_artifacts
+
+            locations = {}
+            artifacts = task_artifacts(name, receipts, locations=locations)
+            generated = [row for row in artifacts if row["node_id"] == str(int(end) - 1)]
+            assert len(generated) == 1 and not any(row["node_id"] == end for row in artifacts)
+            assert execution_file(runtime.storage, locations[generated[0]["artifact_id"]])["path"] == str(path)
             assert receipts[str(int(end) - 1)]["astrophoto_paths"] == [str(path)]
             np.testing.assert_array_equal(fits.getdata(path), x * scale)
             if name == "sequence":

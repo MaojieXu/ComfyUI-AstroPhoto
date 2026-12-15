@@ -42,8 +42,9 @@ LAYER_RULES = (
 )
 
 TOOL_STEP = {
+    "node_preview": "12", "node_decide": "12",
     **{name: "10" for name in ("workflow_canvases", "workflow_file_get", "workflow_inspect", "workflow_patch",
-                               "workflow_replace", "workflow_save_as", "node_input_inspect", "node_update")},
+                               "workflow_replace", "workflow_save_as", "node_update")},
     "equipment_update": "11", "equipment_group_update": "11",
     "equipment_get": "01",
     **{name: "02" for name in (
@@ -65,7 +66,7 @@ TOOL_STEP = {
     )},
     **{name: "07" for name in (
         "canvas_list_sessions", "canvas_get", "canvas_find_nodes", "node_search", "node_describe",
-        "canvas_apply", "canvas_command_status", "canvas_list_subgraphs", "canvas_open_subgraph",
+        "canvas_command_status", "canvas_list_subgraphs", "canvas_open_subgraph",
         "node_inspect", "node_compare",
     )},
     **{name: "08" for name in (
@@ -76,8 +77,8 @@ TOOL_STEP = {
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
 MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59,
-                      "10": 67, "11": 69}
-MIGRATED_THROUGH = "11"
+                      "10": 67, "11": 69, "12": 69}
+MIGRATED_THROUGH = "12"
 
 
 def display(path):

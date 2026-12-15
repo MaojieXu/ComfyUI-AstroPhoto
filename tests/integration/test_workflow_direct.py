@@ -44,7 +44,7 @@ def test_workflow_commands_share_browser_and_ticket(tmp_path, action, fields):
             args = {"session_id": session, **fields}
             if write:
                 args["request_id"] = request
-            if action == "workflow_save":
+            if action in ("workflow_save", "workflow_run"):
                 # The legacy page command remains available over HTTP only.
                 task = asyncio.create_task(http.post(BASE + "/commands", headers=AGENT, json={
                     "session_id": session, "command_id": request, "payload": {"action": action, **fields}}))
@@ -62,13 +62,12 @@ def test_workflow_commands_share_browser_and_ticket(tmp_path, action, fields):
             if action == "workflow_run":
                 reply["task_id"] = request
             await page.send_json(reply)
-            result = await (await task).json() if action == "workflow_save" else (await task).data
+            result = await (await task).json() if action in ("workflow_save", "workflow_run") else (await task).data
             assert result["state"] == "completed" and result["command_id"] == command
             if action == "workflow_run":
-                assert result["task_id"] == result["request_id"] == request
-                assert (await call(action, **args)).data == result
-                conflict = await call(action, **{**args, "expected_revision": str(uuid4())})
-                assert conflict.is_error and "COMMAND_ID_CONFLICT" in conflict.content[0].text
+                assert result["task_id"] == request
+                legacy = await call(action, **args)
+                assert legacy.is_error
             receipt = await http.get(BASE + "/commands/" + command, headers=AGENT)
             assert await receipt.json() == {k: v for k, v in result.items() if k != "request_id"}
             replay = await http.post(BASE + "/commands", headers=AGENT, json={
@@ -201,5 +200,34 @@ def test_cancelled_history_is_bounded_and_native_job_takes_priority(tmp_path):
         assert running not in execution.cancelled_pending
         queue.job.return_value = {"id": running, "status": "cancelled", "outputs": {}}
         assert (await execution.status(queue, StatusQuery(request_id=running)))["state"] == "cancelled"
+
+    asyncio.run(run())
+
+
+def test_run_active_draft_once_and_recover_by_request(tmp_path):
+    runtime = _host(tmp_path)
+    canvas, revision, request = (str(uuid4()) for _ in range(3))
+
+    async def run():
+        async with _page(runtime) as (_, page, _), _agent(runtime) as call:
+            async def submit(rev):
+                pending = asyncio.create_task(call("workflow_run", canvas_id=canvas, revision=rev, request_id=request))
+                lookup = await page.receive_json(timeout=3)
+                assert lookup["action"] == "draft_list"
+                await page.send_json(dict(state="completed", command_id=lookup["command_id"],
+                                          canvases=[dict(canvas_id=canvas, active=True, modified=True, name="A")]))
+                return pending
+
+            task = await submit(revision)
+            message = await page.receive_json(timeout=3)
+            assert message["action"] == "draft_run" and message["revision"] == revision
+            assert message["canvas_id"] == canvas and message["command_id"] == request
+            await page.send_json(dict(state="completed", command_id=request, task_id=request,
+                                      submitted_revision=revision, canvas_id=canvas))
+            receipt = (await task).data
+            assert receipt["request_id"] == receipt["task_id"] == request
+            assert (await (await submit(revision))).data == receipt
+            assert (await (await submit(str(uuid4())))).is_error
+            assert sum(t.payload["action"] == "draft_run" for t in runtime.canvas.commands.values()) == 1
 
     asyncio.run(run())
