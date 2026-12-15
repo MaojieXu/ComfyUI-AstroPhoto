@@ -4,7 +4,7 @@ import MultiSelect from '@comfyorg/design-system/multi-select/MultiSelect';
 import { allCollectionAssets } from '@/features/assets/api';
 import { nodeBindings } from './bindings';
 import { graphInputs, dependencies } from './preview/graph';
-import { cacheNode } from '@/host/workflowCache';
+import { cacheNode, workflowCache } from '@/host/workflowCache';
 import { requestJson, isRecord } from '@/api/client';
 import { Button } from '@/shared/designSystem';
 import { browseDirectory } from '@/api/storage';
@@ -105,7 +105,7 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
         selection.value = names;
         widget.value = single ? (names[0] ?? '') : JSON.stringify(names); node.graph?.change();
       }
-      watch(reconcileRequest, () => { void show(true); }, { immediate: true });
+      watch([reconcileRequest, () => workflowCache(host)?.generation.value], () => { void show(true); }, { immediate: true });
       const loadOnPointer = () => { void show(); };
       const loadOnKey = (event: KeyboardEvent) => {
         if (event.key === 'Enter' || event.key === ' ') void show();

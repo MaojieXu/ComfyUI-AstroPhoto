@@ -13,7 +13,7 @@ import { formatBytes } from '../storage/format';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import {
   canCancelTask, canRetryTask, hasBindingFailure, notifyTask, refreshTaskNotifications, retryTask, setTaskPanelOpen,
-  startTaskTracking, suspendTaskTracking, taskLocalErrors, taskPollError, taskReceipts,
+  taskLocalErrors, taskPollError, taskReceipts,
 } from './taskState';
 import type { StorageLifecycleController } from '../storage/useStorageLifecycle';
 import './tasks.css';
@@ -224,15 +224,10 @@ function openSettings() {
   emit('settings');
 }
 onMounted(() => {
-  setTaskPanelOpen(true);
-  watch(() => props.enabled && (props.lifecycle?.ready.value ?? true), enabled => {
-    if (enabled) startTaskTracking((key, values, fallback) => t(key, values || {}, fallback ?? ''));
-    else suspendTaskTracking();
-  }, { immediate: true, flush: 'sync' });
+  watch(() => props.enabled && (props.lifecycle?.ready.value ?? true), setTaskPanelOpen, { immediate: true, flush: 'sync' });
 });
 onScopeDispose(() => {
   lifetime.abort();
-  suspendTaskTracking();
   setTaskPanelOpen(false);
 });
 </script>

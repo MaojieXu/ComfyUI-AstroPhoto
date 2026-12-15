@@ -94,6 +94,8 @@ export function mountDeclared(host: ComfyApp, node: LGraphNode, config: Declared
     };
   });
   const dispose = mountWidget(host,element,View,{});
+  const remove = widget.onRemove;
+  widget.onRemove = ()=>{dispose();remove?.call(widget);};
   const observer = new ResizeObserver(([entry])=>{
     const next = Math.ceil(entry.contentRect.height)+8;
     if (next !== height && node.graph && next>8) {
@@ -102,6 +104,5 @@ export function mountDeclared(host: ComfyApp, node: LGraphNode, config: Declared
     }
   });
   observer.observe(element.firstElementChild ?? element);
-  const remove = widget.onRemove;
   widget.onRemove = ()=>{observer.disconnect();dispose();remove?.call(widget);};
 }

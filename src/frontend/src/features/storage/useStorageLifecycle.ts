@@ -3,8 +3,6 @@ import { useI18n } from 'vue-i18n';
 import type { ToastId } from '@comfyorg/comfyui-frontend-types';
 import {
   acknowledgeNotices as acknowledgeStorageNotices,
-  fetchStorageLifecycle,
-  openPanelStorage,
   resetStorage,
   type StorageLifecycle,
 } from '../../api/status';
@@ -12,15 +10,11 @@ import { displayError } from '../../api/client';
 import { showDetails, showReactiveDialog } from '../../host/dialog';
 import { buttonVariants } from '@comfyorg/design-system/button.variants';
 import { dismissNotification, notifyHost } from '../../host/notify';
-import { getPreviewSettings } from '@/node_components/preview/settings';
-import { workflowCache } from '../../host/workflowCache';
+import { endImportSession } from '../assets/importSession';
+import { startStorageSession } from './storageSession';
 import { app } from '../../host/comfy';
 import { errorText as resolveErrorText } from '../../i18n/errorText';
 
-const OPENING_MS = 1000;
-const RETRY_MS = 5000;
-const WAITING_USER_MS = 10000;
-const READY_MS = 10000;
 /** Stable failure facts of one presented failure, independent of the shown language. */
 type FailureFacts = { code?: string; stage?: string; reasonCode?: string };
 let notifiedFailure = '';
@@ -37,32 +31,16 @@ let acknowledgingNotices = false;
 let currentRecovery: (() => void) | undefined;
 let pollFailure: (FailureFacts & { titleKey: string }) | undefined;
 
-function intervalFor(phase: string): number | undefined {
-  if (phase === 'opening' || phase === 'not_open' || phase === 'closing') return OPENING_MS;
-  if (phase === 'waiting_retry') return RETRY_MS;
-  if (phase === 'waiting_user') return WAITING_USER_MS;
-  if (phase === 'resetting') return OPENING_MS;
-  if (phase === 'ready') return READY_MS;
-  return undefined;
-}
-
-/** Owns the storage lifecycle query, retry loop, recovery, notices and failure notification. */
 export function useStorageLifecycle() {
   const { t, locale } = useI18n();
-  const lifecycle = shallowRef<StorageLifecycle | null>(null);
-  const ready = shallowRef(false);
+  const session = startStorageSession(app);
+  const { lifecycle, ready, refresh: poll } = session;
   const recoveryBusy = shallowRef(false);
   const confirmingReset = shallowRef(false);
   const phase = computed(() => lifecycle.value?.lifecycle_status ?? 'not_open');
   const canReset = computed(() => ['ready', 'waiting_user', 'waiting_retry'].includes(phase.value));
-  let pollTimer: ReturnType<typeof setTimeout> | undefined;
-  let controller: AbortController | undefined;
-  let disposed = false;
-  let visible = document.visibilityState !== 'hidden';
-  let suspended = false;
-  let hostConnected = true;
   let currentStorageFailureLines: string[] = [];
-  const cache = workflowCache(app);
+
 
   function notifyFailure(title: string, reason: string | undefined, lines: string[] | (() => string[]), signature: string, recovery = false) {
     if (signature === notifiedFailure) return;
@@ -206,56 +184,18 @@ export function useStorageLifecycle() {
     }
   }
 
-  function schedule(phase: string | undefined) {
-    if (pollTimer) clearTimeout(pollTimer);
-    pollTimer = undefined;
-    if (disposed || !visible || suspended || !hostConnected) return;
-    const delay = intervalFor(phase ?? 'not_open');
-    if (delay === undefined) return;
-    pollTimer = setTimeout(() => { void poll(); }, delay);
-  }
-
-  async function poll(start = false) {
-    if (!hostConnected || suspended || disposed) return;
-    controller?.abort();
-    const current = controller = new AbortController();
-    if (pollTimer) clearTimeout(pollTimer);
-    pollTimer = undefined;
-    try {
-      let state = await fetchStorageLifecycle(current.signal);
-      if (current.signal.aborted || disposed) return;
-      if (state.lifecycle_status === 'not_open' ||
-          (start && ['waiting_retry', 'waiting_user'].includes(state.lifecycle_status))) {
-        await openPanelStorage(current.signal);
-        state = await fetchStorageLifecycle(current.signal);
-      }
-      if (current.signal.aborted || disposed) return;
-      const becameReady = state.lifecycle_status === 'ready' && !ready.value;
-      if (becameReady) {
-        void getPreviewSettings(current.signal).catch(error => {
-          if (!current.signal.aborted) console.warn('AstroPhoto preview settings are unavailable; the canvas keeps its defaults',
-            displayError(error).code);
-        });
-      }
-      lifecycle.value = state;
-      ready.value = state.lifecycle_status === 'ready';
-      workflowCache(app)?.setStorageReady(ready.value);
-      pollFailure = undefined;
-      syncNotifications(state);
-      schedule(state.lifecycle_status);
-    } catch (error) {
-      if (current.signal.aborted || disposed) return;
-      ready.value = false;
-      workflowCache(app)?.setStorageReady(false);
-      const titleKey = lifecycle.value ? 'storageLifecycle.stale' : 'storageLifecycle.error';
-      const failure = displayError(error);
+  watch([lifecycle, session.failure], ([state, failure]) => {
+    if (failure) {
+      const titleKey = state ? 'storageLifecycle.stale' : 'storageLifecycle.error';
       pollFailure = { titleKey, code: failure.code, stage: failure.stage, reasonCode: failure.reasonCode };
       notifyFailure(t(titleKey), errorText(failure),
         [errorText(failure), failure.code, ...failureFactLines(failure)].filter((line): line is string => Boolean(line)),
         'poll');
-      schedule(undefined);
+    } else if (state) {
+      pollFailure = undefined;
+      syncNotifications(state);
     }
-  }
+  }, { immediate: true });
 
   async function acknowledgeNotices(ids: string[]) {
     if (acknowledgingNotices || ids.length === 0) return;
@@ -281,21 +221,20 @@ export function useStorageLifecycle() {
   async function reset() {
     if (recoveryBusy.value) return;
     recoveryBusy.value = true;
-    ready.value = false;
-    workflowCache(app)?.setStorageReady(false);
+    session.beginReset();
     clearFailure();
     try {
       await resetStorage();
-      await poll();
+      endImportSession();
       return undefined;
     } catch (error) {
       const failure = displayError(error);
       notifyFailure(t('storageLifecycle.resetSteps.failed'), errorText(failure),
         [errorText(failure), failure.code, ...failureFactLines(failure)].filter((line): line is string => Boolean(line)),
         'reset-request:' + failure.code, true);
-      void poll();
       return failure.code;
     } finally {
+      session.endReset();
       recoveryBusy.value = false;
     }
   }
@@ -328,82 +267,10 @@ export function useStorageLifecycle() {
   }
   currentRecovery = confirmReset;
 
-  function pause() {
-    suspended = true;
-    ready.value = false;
-    workflowCache(app)?.setStorageReady(false);
-    controller?.abort();
-    controller = undefined;
-    if (pollTimer) clearTimeout(pollTimer);
-    pollTimer = undefined;
-  }
-
-  function resume() {
-    if (!suspended || disposed) return;
-    suspended = false;
-    visible = true;
-    void poll();
-  }
-
-  function onVisibilityChange() {
-    if (document.visibilityState === 'hidden') {
-      visible = false;
-      pause();
-    } else if (!visible) {
-      visible = true;
-      suspended = false;
-      void poll();
-    }
-  }
-
-  function onPageHide() {
-    visible = false;
-    pause();
-  }
-
-  function onPageShow() {
-    visible = true;
-    resume();
-  }
-
-  function onHostReconnected() {
-    hostConnected = true;
-    pause();
-    if (visible) resume();
-  }
-
-  function onHostReconnecting() {
-    hostConnected = false;
-    pause();
-  }
-
-  if (cache) watch(cache.connected, connected => {
-    if (!connected) pause();
-    else if (visible && hostConnected) resume();
-  }, { flush: 'sync' });
-
   function stop() {
-    disposed = true;
-    // Unmounting the sidebar ends its polling, but the connected canvas still owns its cache.
-    ready.value = false;
     if (currentRecovery === confirmReset) currentRecovery = undefined;
-    controller?.abort();
-    if (pollTimer) clearTimeout(pollTimer);
-    pollTimer = undefined;
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-    window.removeEventListener('pagehide', onPageHide);
-    window.removeEventListener('pageshow', onPageShow);
-    app.api.removeEventListener('reconnecting', onHostReconnecting);
-    app.api.removeEventListener('reconnected', onHostReconnected);
   }
-
-  document.addEventListener('visibilitychange', onVisibilityChange);
-  window.addEventListener('pagehide', onPageHide);
-  window.addEventListener('pageshow', onPageShow);
-  app.api.addEventListener('reconnecting', onHostReconnecting);
-  app.api.addEventListener('reconnected', onHostReconnected);
   onScopeDispose(stop);
-  if (visible) void poll();
 
   return {
     lifecycle,

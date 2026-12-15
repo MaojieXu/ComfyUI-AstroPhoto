@@ -20,7 +20,8 @@ import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import { useMutation } from '../../shared/useMutation';
 import AssetEditor from './AssetEditor.vue';
 import LibraryError from './LibraryError.vue';
-import ImportAssets from './ImportAssets.vue';
+import type ImportAssets from './ImportAssets.vue';
+import { ImportSessionView, hasImportSession } from './importSession';
 import CatalogDetails from './CatalogDetails.vue';
 import CatalogProjects from './CatalogProjects.vue';
 import AssetFilterPopover from './AssetFilterPopover.vue';
@@ -49,7 +50,7 @@ let advancedRefreshController: AbortController | undefined;
 const advancedFilters = ref<InstanceType<typeof AdvancedFilters>>();
 const advancedState = reactive<{ project: string; camera: string; values: Record<string, string | number>; unknown: string[] }>({ project: '', camera: '', values: {}, unknown: [] });
 const { resource: importStorage, refresh: refreshImportStorage } = useResource(fetchStorage);
-const form = shallowRef<Form>();
+const form = shallowRef<Form | undefined>(hasImportSession() ? { kind: 'import' } : undefined);
 const heading = ref<HTMLElement>();
 const assetEditor = ref<InstanceType<typeof AssetEditor>>();
 const catalogDetails = ref<InstanceType<typeof CatalogDetails>>();
@@ -296,7 +297,7 @@ function assetType(asset: Asset) {
         <BackButton @back="requestClose" />
         <h2 id="ap-assets-editor-title" ref="heading" tabindex="-1" :class="{ 'ap-catalog-hidden-title': form.kind === 'detail' && !form.asset.import_group_id }">{{ editorTitle }}</h2>
       </div>
-      <ImportAssets v-if="form.kind === 'import'" ref="importEditor" :active="active" :resume-task-id="form.resumeTaskId"
+      <ImportSessionView v-if="form.kind === 'import'" ref="importEditor" :active="active" :resume-task-id="form.resumeTaskId"
         @changed="reload()" @close="close" @completed="finishImport" />
       <CatalogDetails v-else-if="form.kind === 'detail'" ref="catalogDetails" :asset="form.asset" @group="selectedImportGroup = $event; close()" @changed="detailChanged" @removed="reload(); close(); if ($event) showNotice(t('assetLibrary.deletionCleanupPending'))" />
       <AssetEditor v-else-if="form.kind === 'asset'" ref="assetEditor"

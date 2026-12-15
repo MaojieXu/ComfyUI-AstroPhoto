@@ -61,8 +61,14 @@ export async function setCanvasPreview(axis: keyof CanvasPreview, value: number,
   }, signal));
 }
 
+export function invalidatePreviewSettings() {
+  current = undefined;
+}
+
 export async function getPreviewSettings(signal?: AbortSignal) {
-  return applySettings(await getJson(route, signal));
+  const settings = await getJson(route, signal);
+  signal?.throwIfAborted();
+  return applySettings(settings);
 }
 
 export async function setDefaultPreviewFactor(factor: DisplayFactor, signal: AbortSignal) {

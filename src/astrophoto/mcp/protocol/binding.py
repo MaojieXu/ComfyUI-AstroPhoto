@@ -4,14 +4,14 @@ from fastmcp.exceptions import ToolError
 
 # Guidance follows the lifecycle phase so automatic retries are not reported as a manual action.
 NEXT_ACTION = {
-    "not_open": "Open the AstroPhoto panel in ComfyUI.",
+    "not_open": "Wait for automatic library startup, then check connection status again.",
     "opening": "Wait for the AstroPhoto library to finish opening, then check connection status again.",
     "waiting_retry": "AstroPhoto retries opening the library automatically; wait, then check connection status again.",
     "waiting_user": "Open the AstroPhoto panel in ComfyUI and follow the storage error and recovery actions there.",
     "resetting": "Wait for the AstroPhoto data reset to finish, then check connection status again.",
     "degraded": "Open the AstroPhoto panel in ComfyUI and check the storage error.",
     "closing": "The ComfyUI host is shutting down; check connection status after it restarts.",
-    "closed": "The ComfyUI host closed the AstroPhoto library; restart ComfyUI and open the AstroPhoto panel.",
+    "closed": "The ComfyUI host closed the AstroPhoto library; restart ComfyUI and check connection status again.",
 }
 
 

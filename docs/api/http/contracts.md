@@ -18,7 +18,7 @@
 | `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库。前端按状态低频查询，页面隐藏时暂停，重新显示或用户操作时立即刷新。 |
 | `POST /storage/reset` | 空对象 | 可信本机浏览器发起重建。后端将完整数据根改名为同级的 `.astrophoto.backup-N`，再在原位置初始化空库。202 表示受理；通过生命周期查询 `reset` 回执和实际备份路径。宿主下次开库时自动继续已经确认的重建。 |
 | `GET /storage` | 无 | 返回数据目录生命周期状态、步骤、最近错误、下次重试时间及未确认通知；通知读取异常单独报告 `notice_error`。开库后另返回存储能力、工作区和近期任务。远程或不受信调用得到受限状态。 |
-| `POST /storage/open` | 空对象 | 可信本机前端发起或复用后台开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage` 查询。 |
+| `POST /storage/open` | 空对象 | 宿主自动发起首次开库。可信本机前端可显式重试或复用进行中的开库，受理返回 202，已就绪返回 200；后续状态通过 `GET /storage/lifecycle` 查询。 |
 | `POST /storage/recovery/database` | `source_path` | 可信本机前端提交宿主数据库路径；受理返回 202，后台验证并复制，源文件保留。状态通过 `GET /storage` 查询。 |
 | `POST /storage/notices/acknowledge` | `notice_ids` | 确认指定且已发布的通知，忽略未知或待发布 ID。重复确认安全，未指定的新通知保留。 |
 | `GET /storage/operations` | 无 | `operations` 包含进行中及近期已结束任务，供进度回读。阶段为 `queued,preparing,copying,verifying,publishing,importing,paused,committed,completed,failed,cancelled` 之一；处理数量为非负整数，错误条目序号从 1 开始，错误码非空；`cancel_requested` 表示已请求取消但尚未确认，`cancellable` 表示当前任务是否支持取消，`uncertain` 表示结果可能已提交但无法确认，`created_ns` 为任务创建时间，`receipt.finished_ns` 为终态完成时间。列表返回全部进行中及已结束任务摘要，供任务面板保留到用户清除显示；摘要不因面板清除而删除。 |

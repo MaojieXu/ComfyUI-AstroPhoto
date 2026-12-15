@@ -19,8 +19,8 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 
 ## 生命周期与数据流
 
-1. ComfyUI 调用 `comfy_entrypoint()` 获得扩展。宿主调用 `on_load()` 装配运行时并注册路由，通过 `get_node_list()` 取得待注册的 V3 节点；此时状态 API 已可查询，数据目录仍未打开。宿主同时尝试启动固定本机端口的 MCP 服务，失败不阻止其他功能加载。重复加载时复用已注册路由的运行时。
-2. 用户打开 AstroPhoto 面板时，前端查询状态，需要时调用 `POST /astrophoto/v1/storage/open`。存储生命周期负责首次创建或打开已有数据目录；数据根固定为当前用户目录的 `~/.src/astrophoto/`，产品不再读取 `ASTROPHOTO_HOME`。外部素材位置仍可独立登记和移除。扩展维护配置、`database/assets.db`、工作区和运行时文件，受管大文件和缓存存放在文件系统中。规则见[存储模块](modules/storage.md)。
+1. ComfyUI 调用 `comfy_entrypoint()` 获得扩展。宿主调用 `on_load()` 装配运行时并注册路由，通过 `get_node_list()` 取得待注册的 V3 节点；新建的运行时在路由注册和清理回调安装成功后异步发起首次开库。宿主同时尝试启动固定本机端口的 MCP 服务，失败不阻止其他功能加载。重复加载时复用已注册路由的运行时。
+2. 前端启动后独立观察存储状态，侧栏仅提供状态展示和显式恢复。存储生命周期负责首次创建或打开已有数据目录；数据根默认使用 `~/.astrophoto/`，可由 `ASTROPHOTO_DATA_HOME` 指定，产品不再读取 `ASTROPHOTO_HOME`。外部素材位置仍可独立登记和移除。扩展维护配置、`database/assets.db`、工作区和运行时文件，受管大文件和缓存存放在文件系统中。规则见[存储模块](modules/storage.md)。
 3. 数据目录就绪后，前端和 MCP 通过共用业务 API 导入素材、管理设备和项目。浏览器上传文件，MCP 提供宿主已可访问的文件路径；业务服务维护受管副本、项目引用和校准关系，保留导入原件。见[素材模块](modules/assets.md)和[设备模块](modules/equipment.md)。
 4. 工作流来源节点解析文件或素材并以 `IMAGE_PATH` 传递绝对路径，处理节点读取文件并输出结果路径。候选使用 Cache，正式结果写入 Workspace；只有显式收录才登记素材。见[工作流模块](modules/workflow.md)和 [Siril 模块](modules/siril.md)。
 5. Agent 通过本机 HTTP 连接 MCP。MCP 使用宿主注入的 `HostServices`，由存储工作线程持有租约。在线命令通过共享画布服务发到浏览器，执行状态、取消与产物由宿主原生队列 API 提供。见 [MCP 模块](modules/mcp.md)。
@@ -45,7 +45,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 | `src/astrophoto/nodes/` | 内置节点声明和注册入口，调用工作流服务解析路径、汇集、提取和收录结果 | ComfyUI 工作流 |
 | 公共节点组件 | `src/astrophoto/workflow/` 提供声明和预览服务，`src/astrophoto/host/` 提供节点宿主适配，`src/frontend/src/node_components/` 按声明挂载控件 | Core 与处理扩展 |
 | `src/astrophoto_software/siril` | 已知软件和命令探测、受控 CLI 会话、候选及正式处理；持有进程、临时目录和结果发布责任 | Siril 节点、路由、预览和前端 Bundle |
-| `src/frontend/src/` | 宿主适配、界面局部状态、请求和交互；前端负责发起开库，开库结果与业务状态由服务端 API 提供 | 宿主浏览器与用户 |
+| `src/frontend/src/` | 宿主适配、界面局部状态、请求和交互；页面统一观察存储生命周期，开库结果与业务状态由服务端 API 提供 | 宿主浏览器与用户 |
 | `src/astrophoto/mcp/` | Agent 协议、服务就绪检查、工具定义。`protocol/` 持有分页、会话、就绪检查和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具 | 外部 MCP 客户端 |
 
 ### 素材与设备的调用边界

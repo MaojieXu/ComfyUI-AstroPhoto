@@ -2,7 +2,7 @@ import type { LGraphNode } from '@comfyorg/comfyui-frontend-types';
 import type { ComfyApp } from './comfy';
 import { getJson, isRecord } from '../api/client';
 
-const isId = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
+export const isManagedSource = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 
 export function nodeResultKey(host: ComfyApp, node: LGraphNode): string {
   return host.extensionManager.workflow.nodeToNodeLocatorId(node);
@@ -17,7 +17,7 @@ export async function sourcePath(host: ComfyApp, source: LGraphNode, type: strin
   if (widget) {
     const value = widget.value;
     if (typeof value !== 'string' || !value) throw new Error('SOURCE_UNAVAILABLE');
-    if (!isId(value)) return value;
+    if (!isManagedSource(value)) return value;
     const path = type === 'FOLDER_PATH'
       ? '/astrophoto/v1/storage/collection-folder/' : '/astrophoto/v1/assets/';
     const response = await getJson(path + encodeURIComponent(value) + (type === 'IMAGE_PATH' ? '/path' : ''), signal);

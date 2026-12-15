@@ -21,7 +21,7 @@ import { taskReceipts } from '../tasks/taskState';
 const props = defineProps<{ active: boolean; resumeTaskId?: string }>();
 const emit = defineEmits<{ changed: []; close: []; completed: [] }>();
 const { t } = useI18n();
-const { resource: storage, refresh } = useResource(fetchStorage);
+const { resource: storage, refresh } = useResource(fetchStorage, true);
 const form = ref<ImportFormState>(emptyForm());
 const importForm = ref<{ pending: boolean }>();
 type PendingEntry = { id: string; name: string; file: File };

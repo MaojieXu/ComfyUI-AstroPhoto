@@ -35,6 +35,7 @@ function createCachePage(host: ComfyApp) {
   const storageReady = ref(false);
   let receipt: { revision: number; resolve: () => void; reject: (error: ApiError) => void } | undefined;
   const generation = ref(0);
+  const confirmed = ref(-1);
 
   const changed = () => { dirty = true; };
 
@@ -177,7 +178,10 @@ function createCachePage(host: ComfyApp) {
             socket.send(JSON.stringify({ cache_snapshot: { revision: snapshot, tabs: open } }));
             receipt = { revision: snapshot, resolve, reject };
           });
-          if (storageReady.value && connection === socket) sent = snapshot;
+          if (storageReady.value && connection === socket) {
+            sent = snapshot;
+            confirmed.value = snapshot;
+          }
         }
       })().finally(() => { pending = undefined; });
     }
@@ -209,7 +213,7 @@ function createCachePage(host: ComfyApp) {
         sent === revision && workflow === workflowStore.activeWorkflow) return tabs.get(workflow.instanceId)?.id;
   }
 
-  return { tabId, setConnection, setStorageReady, storageReady: readonly(storageReady), connected: readonly(connected),
+  return { tabId, confirmed: readonly(confirmed), setConnection, setStorageReady, storageReady: readonly(storageReady), connected: readonly(connected),
     acknowledge, resync, generation, changed: () => { changed(); poll(); } };
 }
 

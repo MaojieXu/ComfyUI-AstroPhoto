@@ -1,4 +1,4 @@
-import { shallowRef } from 'vue';
+import { ref, shallowRef, watch, type Ref } from 'vue';
 import { dismissNotification, notifyHost } from '../../host/notify';
 import { showDetails } from '../../host/dialog';
 import { displayError, isRecord } from '../../api/client';
@@ -19,7 +19,32 @@ const seen = new Map<string, string>();
 let initialized = false;
 let controller: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
-let panelOpen = false;
+const panelEnabled = ref(false);
+const panelObserved = new Set<string>();
+const tracked = new Set<string>();
+const activeCount = ref(0);
+export const missingReceipts = shallowRef(new Set<string>());
+
+export function trackImport(id: string, job?: Receipt) {
+  if (job) {
+    taskReceipts.value = [job, ...taskReceipts.value.filter(row => row.operation_id !== id)];
+    if (missingReceipts.value.has(id)) {
+      const missing = new Set(missingReceipts.value);
+      missing.delete(id);
+      missingReceipts.value = missing;
+    }
+  }
+  if (job && ['completed','failed','cancelled'].includes(job.phase)) tracked.delete(id);
+  else tracked.add(id);
+  activeCount.value = tracked.size;
+}
+
+export function bindTaskTracking(ready: Ref<boolean>, foreground: Ref<boolean>, t: Translate) {
+  watch(() => ready.value && foreground.value && (panelEnabled.value || activeCount.value > 0), enabled => {
+    if (enabled) startTaskTracking(t);
+    else suspendTaskTracking();
+  }, { immediate: true });
+}
 let translate: Translate | undefined;
 
 // A task may be observed by both its initiating page and the global panel.
@@ -28,7 +53,8 @@ const openNotices = new Map<string, ReturnType<typeof notifyHost>>();
 const retrying = new Set<string>();
 
 export function setTaskPanelOpen(open: boolean) {
-  panelOpen = open;
+  if (!open) panelObserved.clear();
+  panelEnabled.value = open;
 }
 
 export function observeTask(id: string) {
@@ -140,7 +166,7 @@ function reportOutcome(job: Receipt) {
   } else if (job.phase === 'completed') {
     // Agent imports only notify when the panel was already open and had observed
     // this task before it reached its terminal state. Reopening never replays it.
-    if (job.origin === 'agent' && (!panelOpen || !seen.has(job.operation_id))) return;
+    if (job.origin === 'agent' && !panelObserved.has(job.operation_id)) return;
     notifyTask(job.operation_id, 'completed', 'success', translate('taskPanel.completed', { name }));
   }
 }
@@ -174,14 +200,19 @@ export function startTaskTracking(t: Translate) {
 
   async function poll() {
     try {
+      const absent = new Set(tracked);
       const next = await fetchOperations(signal);
       if (signal.aborted) return;
       for (const job of next) {
+        const tracking = absent.delete(job.operation_id);
+        if (['completed','failed','cancelled'].includes(job.phase)) tracked.delete(job.operation_id);
         const partial = isPartialReceipt(job);
         const firstError = job.receipt.direct_import === true && Array.isArray(job.receipt.errors) ? job.receipt.errors[0] : undefined;
         const state = job.error || firstError ? `error:${job.error?.code || firstError.code}`
           : hasBindingFailure(job) ? 'partial:binding' : partial ? 'partial' : job.phase;
-        if ((initialized || seen.has(job.operation_id)) && seen.get(job.operation_id) !== state) {
+        // A reopened view must not replay completions that nobody observed.
+        if ((initialized || seen.has(job.operation_id)) && seen.get(job.operation_id) !== state
+            && (state !== 'completed' || panelObserved.has(job.operation_id) || tracking)) {
           const previous = seen.get(job.operation_id);
           if (previous) notifications.delete(`${job.operation_id}:${previous}`);
           dismissNotification(openNotices.get(job.operation_id));
@@ -189,7 +220,11 @@ export function startTaskTracking(t: Translate) {
           reportOutcome(job);
         }
         seen.set(job.operation_id, state);
+        if (panelEnabled.value) panelObserved.add(job.operation_id);
       }
+      for (const id of absent) tracked.delete(id);
+      missingReceipts.value = new Set([...missingReceipts.value, ...absent].filter(id => !next.some(row => row.operation_id === id)));
+      activeCount.value = tracked.size;
       initialized = true;
       taskReceipts.value = [...next].sort((left, right) => {
         const leftActive = !['completed', 'failed', 'cancelled'].includes(left.phase);
@@ -212,6 +247,7 @@ export function startTaskTracking(t: Translate) {
 }
 
 export function suspendTaskTracking() {
+  panelObserved.clear();
   controller?.abort();
   controller = undefined;
   clearTimeout(timer);
@@ -227,7 +263,10 @@ export function stopTaskTracking() {
   openNotices.forEach(dismissNotification);
   openNotices.clear();
   initialized = false;
-  panelOpen = false;
+  setTaskPanelOpen(false);
+  tracked.clear();
+  activeCount.value = 0;
+  missingReceipts.value = new Set();
   taskReceipts.value = [];
   taskPollError.value = null;
   taskLocalErrors.value = {};

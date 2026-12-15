@@ -177,7 +177,7 @@ Start-Process -FilePath $comfyPython -WorkingDirectory $comfyHostRoot -ArgumentL
     -RedirectStandardError (Join-Path $previewRoot 'comfy-stderr.log') -PassThru
 ```
 
-等待 `comfy-stderr.log` 出现 `Starting server` 和 GUI 地址后，检查首页与扩展资源返回 200，打开侧栏触发开库，通过 `GET /astrophoto/v1/status` 确认 `storage.status` 为 `ready` 并核对数据根：
+等待 `comfy-stderr.log` 出现 `Starting server` 和 GUI 地址后，检查首页与扩展资源返回 200，保持侧栏关闭，通过 `GET /astrophoto/v1/status` 确认 `storage.status` 为 `ready` 并核对数据根：
 
 ```powershell
 Get-Content .artifact/frontend-preview/comfy-stderr.log -Tail 20
@@ -296,4 +296,4 @@ Registry 包包含科学节点、Astropy/Pillow 依赖声明、共享 JS/CSS 及
 
 开发验证从独立的 V1 Data Root 初始化。数据根固定为当前用户目录的 `~/.src/astrophoto/`，产品不提供自定义根；测试与开发宿主通过重定向 `HOME`/`USERPROFILE` 获得隔离数据根。遇到开发期数据库，按[存储模块](modules/storage.md#v1-数据与接口)换用新的隔离用户目录。
 
-宿主在 V3 `on_load` 注册路由，通过状态接口可观察数据目录未打开。使用隔离空根打开侧栏，开库成功后核对 `config/`、`database/assets.db`、`storage/{objects,.staging}/` 和 `runtime/{cache,logs,locks}/`；保留已有目录，另选空根验证首次创建。扩展侧的初始化测试入口为 `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` 和 `tests/integration/test_storage_init.py`。
+宿主在 V3 `on_load` 注册路由，安装清理回调后异步开库。使用隔离空根启动，不打开浏览器，通过状态接口确认就绪，开库成功后核对 `config/`、`database/assets.db`、`storage/{objects,.staging}/` 和 `runtime/{cache,logs,locks}/`；保留已有目录，另选空根验证首次创建。扩展侧的初始化测试入口为 `tests/backend/test_storage_init.py`、`tests/integration/test_storage_api.py` 和 `tests/integration/test_storage_init.py`。

@@ -4,6 +4,7 @@ import TabList from '@comfyorg/design-system/tab/TabList';
 import Tab from '@comfyorg/design-system/tab/Tab';
 import { useI18n } from 'vue-i18n';
 import { NodeCatalogView } from '../nodes/NodeCatalogView';
+import { hasImportSession } from '../assets/importSession';
 import AssetsPanel from '../assets/AssetsPanel.vue';
 import type { FrontendBundle } from '../../bundles/types';
 import { SettingsPage } from './SettingsPage';
@@ -23,7 +24,7 @@ export const Sidebar = defineComponent(
     (props: Props) => {
         const { t } = useI18n();
         const storageLifecycle = useStorageLifecycle();
-        const selected = shallowRef<View>(props.equipmentSession.current ? 'settings' : 'assets');
+        const selected = shallowRef<View>(props.equipmentSession.current && !hasImportSession() ? 'settings' : 'assets');
         const { resource: statusResource, refresh: refreshStatus } = useResource(fetchStatus, true);
         const compatibility = computed(() => statusResource.value.state === 'ready' ? statusResource.value.data.compatibility : null);
         const equipmentGuard = shallowRef<(() => Promise<boolean>) | null>(null);
@@ -54,7 +55,7 @@ export const Sidebar = defineComponent(
             try {
                 if (guard && !await guard()) return;
                 if (disposed) return;
-                if (view === 'assets' && assetsPanel.value && !preserveAssets) {
+                if (view === 'assets' && assetsPanel.value && !preserveAssets && (previous === 'assets' || !hasImportSession())) {
                     const home = assetsPanel.value.goHome();
                     if (home !== true && !await home) return;
                 }

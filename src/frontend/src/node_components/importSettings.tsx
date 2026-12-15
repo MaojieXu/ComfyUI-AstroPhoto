@@ -11,8 +11,10 @@ import type { DOMWidget } from '@comfyorg/comfyui-frontend-types';
 import type { ComfyApp } from '@/host/comfy';
 import { mountWidget } from '@/host/mountWidget';
 import { trackDomWidget } from '@/host/domWidgetMounts';
-import { sourcePath, sourceWidget } from '@/host/runFileNode';
-import { taskReceipts } from '@/features/tasks/taskState';
+import { isManagedSource, sourcePath, sourceWidget } from '@/host/runFileNode';
+import { storageSession } from '@/features/storage/storageSession';
+import { workflowImports } from '@/host/importReceipts';
+import { taskReceipts, trackImport, taskPollError, missingReceipts } from '@/features/tasks/taskState';
 import { fetchReceipt, isPartialReceipt } from '@/api/storage';
 import { showDetails } from '@/host/dialog';
 import { isRecord } from '@/api/client';
@@ -82,56 +84,33 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
       ? {catalog:{kind:'subframe_collection',name:''}} : saved;
   };
   const settings = ref<Settings>(read());
-  const operation = ref('');
-  const receipt = computed(()=>taskReceipts.value.find(r=>r.operation_id===operation.value));
-  const submission = ref<'idle' | 'pending' | 'unconfirmed'>('idle');
-  let promptId: string | undefined;
-  const started = (event: CustomEvent) => { promptId = event.detail?.prompt_id; };
-  function matches(event: CustomEvent) {
-    const detail = event.detail;
-    if (!detail || (detail.prompt_id && promptId && detail.prompt_id !== promptId)) return false;
-    const id = props.host.extensionManager.workflow.executionIdToCurrentId(
-      String(typeof detail === 'string' ? detail : detail.node));
-    return id !== undefined && String(id) === String(props.node.id)
-      && props.node.graph === props.host.rootGraphOrUndefined;
-  }
-  const executing = (event: CustomEvent) => {
-    if (!matches(event)) return;
-    operation.value = '';
-    submission.value = 'pending';
+  const storage = storageSession(props.host);
+  const workflow = props.host.extensionManager.workflow;
+  const key = ref(String(props.node.id));
+  const added = props.node.onAdded;
+  props.node.onAdded = function (graph) {
+    added?.call(this, graph);
+    key.value = String(this.id);
   };
-  const executed = (event: CustomEvent) => {
-    if (!matches(event)) return;
-    const jobs = event.detail.output?.astrophoto_import_task;
-    const job = Array.isArray(jobs) && jobs.length === 1 ? jobs[0] : null;
-    operation.value = typeof job === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(job) ? job : '';
-    submission.value = operation.value ? 'idle' : 'unconfirmed';
-  };
-  const finished = (event: CustomEvent) => {
-    if (event.detail?.prompt_id && promptId && event.detail.prompt_id !== promptId) return;
-    if (submission.value === 'pending') submission.value = 'unconfirmed';
-  };
-  const ends = ['execution_success', 'execution_error', 'execution_interrupted'] as const;
-  for (const name of ends) props.host.api.addEventListener(name, finished);
-  props.host.api.addEventListener('execution_start', started);
-  props.host.api.addEventListener('executing', executing);
-  props.host.api.addEventListener('executed', executed);
-  const lookup = new AbortController();
-  onScopeDispose(()=>{
-    props.host.api.removeEventListener('execution_start', started);
-    props.host.api.removeEventListener('executing', executing);
-    props.host.api.removeEventListener('executed', executed);
-    for (const name of ends) props.host.api.removeEventListener(name, finished);
-    lookup.abort();
+  const result = computed(() => {
+    const owner = workflow.activeWorkflow;
+    return owner && workflowImports(owner).get(key.value);
   });
+  const operation = computed(() => result.value?.status === 'submitted' ? result.value.operation : '');
+  const submission = computed(() => result.value?.status);
+  const receipt = computed(()=>taskReceipts.value.find(r=>r.operation_id===operation.value));
+  const lookup = new AbortController();
+  onScopeDispose(() => lookup.abort());
   async function details() {
     const id=operation.value;
     try {
       const job=await fetchReceipt({kind:'import',operation_id:id,phase:'queued'},lookup.signal);
-      if (!lookup.signal.aborted && operation.value === id) showDetails(t('taskPanel.import'),[id,t('storage.phases.'+(isPartialReceipt(job)?'partial':job.phase),job.phase),
+      if (lookup.signal.aborted || operation.value !== id) return;
+      trackImport(id, job);
+      showDetails(t('taskPanel.import'),[id,t('storage.phases.'+(isPartialReceipt(job)?'partial':job.phase),job.phase),
         job.error?.code??'',t('taskPanel.count',{processed:job.receipt.processed??0,total:job.receipt.total??0})]);
-    } catch {
-      if (!lookup.signal.aborted && operation.value === id) showDetails(t('taskPanel.unconfirmed'),[id,t('taskPanel.loadFailed')]);
+    } catch (cause) {
+      if (!lookup.signal.aborted && operation.value === id) showDetails(t('taskPanel.unconfirmed'),[id,t('taskPanel.loadFailed'),String(cause)]);
     }
   }
   const reading = ref(true);
@@ -154,8 +133,17 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
     const index = portName(props.node, props.widget);
     const upstream = index >= 0 ? props.node.getInputNode(index) : null;
     // The source DOM widget reads a Vue ref. A new file does not change the link.
-    return [revision.value, upstream && sourceWidget(upstream)?.value];
-  }, (_value, _old, cleanup) => {
+    const value = upstream && sourceWidget(upstream)?.value;
+    const managed = typeof value === 'string' && isManagedSource(value);
+    const paused = managed && (!storage?.ready.value || !storage.foreground.value);
+    return [revision.value, paused, value] as const;
+  }, ([, paused], _old, cleanup) => {
+    if (paused) {
+      source.value = undefined;
+      reading.value = true;
+      failure.value = false;
+      return;
+    }
     const controller = new AbortController();
     cleanup(() => controller.abort());
     reading.value = true;
@@ -194,6 +182,11 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
     props.node.graph?.change();
   }
 
+  const counts = computed(() => {
+    const row = receipt.value?.receipt;
+    return typeof row?.total === 'number' && typeof row.processed === 'number'
+      ? t('taskPanel.count', {processed: row.processed, total: row.total}) : '';
+  });
   return () => <>
     <div class="ap-import-source">
       {reading.value
@@ -218,6 +211,9 @@ const ImportSettings = defineComponent((props: { host: ComfyApp; node: Node; wid
     {operation.value && <Button size="sm" variant="secondary" {...{type:'button',onClick:details}}>
       {t('taskPanel.details')} · IMP-{operation.value.replaceAll('-','').slice(0,8).toUpperCase()} · {receipt.value ? t('storage.phases.'+(isPartialReceipt(receipt.value)?'partial':receipt.value.phase)) : t('nodeImport.submitted')}
     </Button>}
+    {counts.value && <small role="status">{counts.value}</small>}
+    {operation.value && (missingReceipts.value.has(operation.value) || taskPollError.value && !['completed','failed','cancelled'].includes(receipt.value?.phase ?? '')) &&
+      <small role="status">{[t('taskPanel.unconfirmed'),taskPollError.value?.code,taskPollError.value?.requestId].filter(Boolean).join(' · ')}</small>}
     {open.value && <SettingsDialog form={formFromSettings(settings.value)} onClose={(next?: Settings) => apply(next)} />}
   </>;
 }, { props: ['host', 'node', 'widget', 'loaded', 'read'] });

@@ -1,11 +1,18 @@
 import './styles/theme.css';
 import type { ComfyApp } from './host/comfy';
 import type { FrontendBundle } from './bundles/types';
+import { createFrontendI18n } from './i18n';
+import { watchLocale } from './host/locale';
+import { watch } from 'vue';
+import { endImportSession } from './features/assets/importSession';
+import { bindTaskTracking } from './features/tasks/taskState';
+import { startStorageSession } from './features/storage/storageSession';
 import { registerSidebar } from './host/sidebar';
 import { registerNodeErrors } from './features/nodes/errors/register';
 import { restoreDomWidgetMounts } from './host/domWidgetMounts';
 import { loadStylesheet } from './styles/load';
 import { invalidateCanvasDrop } from './host/dragDrop';
+import { bindImportReceipts } from './host/importReceipts';
 import { startCanvasBridge } from './host/canvasBridge';
 import { startWorkflowCache, workflowCache } from './host/workflowCache';
 import { configureResultScope } from './host/nodeResultScope';
@@ -17,6 +24,14 @@ export function initializeFrontend(host: ComfyApp, bundles: readonly FrontendBun
     name: 'AstroPhoto.Sidebar',
     setup() {
       startWorkflowCache(host);
+      bindImportReceipts(host);
+      const session = startStorageSession(host);
+      watch(session.lifecycle, state => {
+        if (state && ['resetting','closing','closed'].includes(state.lifecycle_status)) endImportSession();
+      });
+      const { global } = createFrontendI18n(bundles);
+      watchLocale(host, document.documentElement, locale => { global.locale.value = locale; });
+      bindTaskTracking(session.ready, session.foreground, (key, values, fallback) => global.t(key, values ?? {}, fallback ?? ''));
       registerSidebar(host, bundles);
       startCanvasBridge(host, bundles);
       void requestJson('/astrophoto/v1/diagnostics/frontend-started', 'POST', {}).catch(error => {

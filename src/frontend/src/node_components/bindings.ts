@@ -45,6 +45,10 @@ function isNodeBinding(value: unknown): value is NodeBinding {
     (value.mode !== 'both' || typeof value.output_port === 'string');
 }
 
+export function invalidateBindings(host: ComfyApp) {
+  bindings.delete(host);
+}
+
 export function nodeBindings(host: ComfyApp) {
   const pending = bindings.get(host);
   if (pending) return pending;

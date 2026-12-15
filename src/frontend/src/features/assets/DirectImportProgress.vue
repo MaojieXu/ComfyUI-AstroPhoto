@@ -6,6 +6,8 @@ import { computed, onMounted, onScopeDispose, ref, shallowReactive, shallowRef, 
 import { useI18n } from 'vue-i18n';
 import { ApiError, displayError } from '../../api/client';
 import { cancelDirectImport, readDirectImport, startDirectImport, type DirectEntry, type DirectJob, type ImportTicket } from './imports/api';
+import { app } from '../../host/comfy';
+import { storageSession } from '../storage/storageSession';
 import { notifyHost } from '../../host/notify';
 import { errorText } from '../../i18n/errorText';
 import LibraryError from './LibraryError.vue';
@@ -159,11 +161,17 @@ function leave() {
 }
 defineExpose({ leave });
 onMounted(() => void synchronize(!!props.files.length));
+const session = storageSession(app);
+if (session) watch(() => session.foreground.value && session.ready.value, online => {
+  // An in-flight transfer already reads back this job after the last file.
+  if (online && job.value && !busy.value && !terminal.value) void synchronize(false);
+});
 </script>
 
 <template>
   <section class="ap-operation" :aria-label="t('storage.operation')">
     <template v-if="job">
+      <p role="status">{{ t('assetLibrary.directProgress', { copied, total: job.entries.length }) }}</p>
       <p v-if="job.phase === 'cancelled'">{{ t('storage.phases.cancelled') }}</p>
       <RetryCalibrationBinding v-if="job.group_id && job.binding_error" :collection-id="job.group_id"
         :master-ids="job.binding_error.master_ids" @changed="emit('changed')" />

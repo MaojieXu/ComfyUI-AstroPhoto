@@ -8,13 +8,13 @@
 
 **[Step 2.3 七个 Core 节点](phase2/step-2.3.md#实施记录) 已实现并完成隔离联调，用户反馈人工验收基本通过。** 本步 Q1–Q3 均选 B，详见[七份声明与线框](phase2/step-2.3.md#core-迁移清单)、[成员解析与目录交付](phase2/step-2.3.md#只读预览与正式发布)和[开发流程](phase2/step-2.3.md#开发流程)。本步编号独立于下文 Feature 全局 Q1–Q3。
 
-**[Phase1 Test](phase1-test/plan.md) 自动化回归和独立复核通过，Step 2.4 未启动。** [测试报告](phase1-test/report.md) · [需求用例映射](phase1-test/test-matrix.md) · [旧断言承接](phase1-test/migration.md) · [独立审查](phase1-test/review.md)。Python 1878 通过、59 跳过，Chromium 54 文件 447 通过。CPU 原生执行器验证 5X、4X 和 18 → 13 → 64，8188 状态测试单独通过。按用户决定，先裁剪再筛选仍检查裁剪收到的整组，先筛选再裁剪只检查选集，单帧按需预览不变。第二次审查的两项 P1、三项 P2 均已修复并独立复核，用户已授权本地提交。
+**[Phase1 Test](phase1-test/plan.md) 自动化回归和独立复核通过，已本地提交 `cd442604`。** [测试报告](phase1-test/report.md) · [需求用例映射](phase1-test/test-matrix.md) · [旧断言承接](phase1-test/migration.md) · [独立审查](phase1-test/review.md)。Python 1878 通过、59 跳过，Chromium 54 文件 447 通过。CPU 原生执行器验证 5X、4X 和 18 → 13 → 64，8188 状态测试单独通过。按用户决定，先裁剪再筛选仍检查裁剪收到的整组，先筛选再裁剪只检查选集，单帧按需预览不变。第二次审查的两项 P1、三项 P2 均已修复并独立复核，用户已授权本地提交。
 
 ```text
 2.3 → Phase1 Test（第一次测试闭环）→ 2.4 → 2.5 → 第二次测试闭环 → 3.1
 ```
 
-第一次按现行侧栏开库流程验证已交付行为。随后实施 [2.4 后端自动开库与侧栏解耦](phase2/step-2.4.md) 和 [2.5 节点交互与执行一致性](phase2/step-2.5.md)，在[第二次测试闭环](phase2/plan.md#phase-12-测试闭环)复跑首轮覆盖、迁移开库断言并补测新增行为。Phase 4 后保留最终 Closure。
+[Step 2.4 业务已实现](phase2/step-2.4.md#实施记录)。用户确认宿主自动开库，页面持有存储状态、导入编辑器和任务追踪。隔离 V3 冷启动、重复加载及内存 MCP 设备查询通过，8188 和用户验收待完成。完成 [2.5 节点交互与执行一致性](phase2/step-2.5.md) 后，在[第二次测试闭环](phase2/plan.md#phase-12-测试闭环)复跑首轮覆盖、迁移开库断言并补测新增行为。Phase 4 后保留最终 Closure。
 
 | 文档 | 维护内容 | 快速定位 |
 | --- | --- | --- |

@@ -2,6 +2,7 @@ import { computed, defineComponent, onUnmounted, reactive, ref, shallowRef, useI
 import { useI18n } from 'vue-i18n';
 import type { LGraphNode } from '@comfyorg/comfyui-frontend-types';
 import type { ComfyApp } from '@/host/comfy';
+import { storageSession } from '@/features/storage/storageSession';
 import { cacheNode, workflowCache } from '@/host/workflowCache';
 import { ApiError, isRecord, requestJson } from '@/api/client';
 import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
@@ -51,7 +52,8 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const comparing = ()=>compare.value && inspector.value && source.value.direction==='output';
   const selected = reactive({index:0});
   const visible = ()=>view.expanded || inspector.value;
-  const active = ()=>workflow===store.activeWorkflow && !store.isBusy && !host.configuringGraph && !!node.graph;
+  const storage = storageSession(host);
+  const active = ()=>(storage?.foreground.value ?? true) && workflow===store.activeWorkflow && !store.isBusy && !host.configuringGraph && !!node.graph;
   const source = computed(()=>viewer.sources[view.source]);
   const sequenceSource = computed(()=>{
     const current = source.value;
@@ -81,7 +83,22 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   let debounce = 0;
   let previous: ReturnType<typeof observed> | undefined;
   let foreground = false;
+  let awaitingTab = false;
   const cache = workflowCache(host);
+  function waiting() {
+    if (!storage) return '';
+    const state = storage.lifecycle.value;
+    const error = storage.failure.value ?? (storage.ready.value ? storage.settingsFailure.value : undefined);
+    if (error) return [t(storage.failure.value ? 'storageLifecycle.stale' : 'declaredPreview.settings'),failureText(error)].join(' · ');
+    if (!storage.ready.value) {
+      const phase = state?.lifecycle_status;
+      const key = phase && ['waiting_user','waiting_retry','resetting','closing','closed'].includes(phase) ? phase : 'opening';
+      const cause = state?.error;
+      return [t('storageLifecycle.' + key),cause?.code,cause?.stage,cause?.reason_code,cause?.details?.request_id].filter(Boolean).join(' · ');
+    }
+    if (!cache?.storageReady.value) return t('declaredPreview.settings');
+    return cache.connected.value ? '' : t('declaredPreview.notReady');
+  }
   function observed() {
     const local: unknown[] = [defaultPreviewFactor.value, cache?.generation.value, cache?.storageReady.value];
     const members = memberFields.map(field => node.widgets?.find(widget => widget.name === field.id)?.value);
@@ -110,6 +127,8 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   async function load() {
     if (!active() || !visible()) return;
     stop();
+    if (waiting()) { foreground = false; loading.value = false; return; }
+    awaitingTab = false;
     const snapshot = observed();
     syncMembers(snapshot.members);
     previous = snapshot;
@@ -120,9 +139,12 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     status.value = '';
     const current = source.value;
     try {
+      if (!data.value) status.value = t('declaredPreview.notReady');
       const location = await cacheNode(host,node);
       if (signal.aborted || !active()) return;
-      if (!location) {data.value = undefined; status.value = t('declaredPreview.notReady'); return;}
+      if (changed(observed())) { scan(); return; }
+      status.value = '';
+      if (!location) {awaitingTab = true; data.value = undefined; status.value = t('declaredPreview.notReady'); return;}
       const target = { node:location.node_id,...current, frame:sequenceSource.value ? view.frame : undefined, mode:view.mode, linked:view.linked,
         compare_input: comparing()
           ? viewer.sources.find(s=>s.direction==='input')?.port : undefined };
@@ -154,11 +176,11 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     }
   }
   // Compare display modes on the same frame unless the user chose input/output comparison.
-  watch([inspector, data, comparing, editing], async (_, __, cleanup) => {
+  watch([inspector, data, comparing, editing, active, waiting], async (_, __, cleanup) => {
     reference.value = undefined;
     referenceError.value = '';
     const image = data.value;
-    if (loading.value || !inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
+    if (!active() || waiting() || loading.value || !inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
     const request = new AbortController();
     cleanup(() => request.abort());
     const signal = request.signal;
@@ -182,7 +204,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     }
   });
   function scan() {
-    if (!active() || !visible()) {
+    if (!active() || !visible() || waiting()) {
       if (foreground) stop();
       foreground = false;
       return;
@@ -215,6 +237,10 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     else debounce = window.setTimeout(() => void load(), 200);
   }
   const timer = window.setInterval(scan,150);
+  watch(() => cache?.confirmed?.value, () => {
+    if (awaitingTab && active() && visible()) void load();
+  });
+  watch([active,waiting],scan);
   watch(()=>store.activeWorkflow,scan);
   watch(defaultPreviewFactor,scan);
   watch(()=>model.tick.value,scan);
@@ -283,7 +309,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   }
   if (view.expanded) queueMicrotask(scan);
   return ()=>{
-    const response = data.value;
+    const response = waiting() ? undefined : data.value;
     const src = response?.image ? 'data:image/png;base64,'+response.image : '';
     const comparison = comparing() ? response?.before : reference.value?.image;
     const before = comparison ? 'data:image/png;base64,'+comparison : undefined;
@@ -296,7 +322,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       model={model} selected={selected} size={response.original} fields={fields}/>;
     const comparisonStatus = response?.independent_stretch ? t('declaredPreview.independent')
       : comparing() && src && !before ? t('nodePreview.unaligned') : '';
-    const issue = loading.value ? (src ? '' : t('nodePreview.loading')) : status.value || referenceError.value || comparisonStatus;
+    const issue = waiting() || (loading.value ? (src ? '' : status.value || t('nodePreview.loading')) : status.value || referenceError.value || comparisonStatus);
     const progress = () => loading.value && src
       ? <div class="ap-preview-progress" role="status">{t('nodePreview.loading')}</div> : null;
     const failures = response?.failures ?? [];

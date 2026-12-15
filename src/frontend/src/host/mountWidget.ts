@@ -11,6 +11,26 @@ export function mountWidget(host: ComfyApp, content: HTMLElement, view: Componen
   const stop = watchLocale(host, content, locale => { i18n.global.locale.value = locale; });
   const root = createApp(view, props);
   reportComponentErrors(root, 'nodes');
-  root.use(i18n).mount(content);
-  return () => { stop(); root.unmount(); };
+  // Vue handles setup/render failures internally. Report them as usual, then let
+  // the node owner roll back the initial mount and offer a fresh attempt.
+  const report = root.config.errorHandler;
+  let failure: { error: unknown } | undefined;
+  root.config.errorHandler = (error, instance, info) => {
+    failure ??= { error };
+    report?.(error, instance, info);
+  };
+  try {
+    root.use(i18n).mount(content);
+  } catch (error) {
+    stop();
+    throw error;
+  } finally {
+    root.config.errorHandler = report;
+  }
+  const dispose = () => { stop(); root.unmount(); };
+  if (failure) {
+    dispose();
+    throw failure.error;
+  }
+  return dispose;
 }

@@ -119,6 +119,7 @@ class AstroPhotoExtension(ComfyExtension):
                                   attrs={"comfyui_version": components.get("backend"),
                                         "frontend_version": components.get("frontend")})
             _install_cleanup(host, runtime, caching, provider)
+            runtime.lifecycle.start()
             await runtime.mcp.start()
             elapsed = (monotonic() - startup_started) * 1000
             if elapsed >= SLOW_HOST_STARTUP_MS:

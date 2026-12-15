@@ -264,6 +264,12 @@ class StorageLifecycle:
         Thread(target=copy_context().run, args=(self._finish_open, attempt, source, automatic), daemon=True,
                name="astrophoto-storage-open").start()
 
+    def start(self) -> None:
+        """Schedule the initial open without reading status files on the host event loop."""
+        with self._lock:
+            if self._phase == "not_open":
+                self._start_locked()
+
     def open(self) -> dict:
         with self._lock:
             if self._phase in {"closing", "closed"}:
