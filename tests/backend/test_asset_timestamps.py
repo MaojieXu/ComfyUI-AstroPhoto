@@ -101,7 +101,20 @@ def test_project_reference_does_not_change_asset_timestamps(runtime):
 
 
 @pytest.mark.parametrize("model", [Video, ImageResult, CalibrationMaster])
-def test_typed_catalog_rows_receive_timestamps_from_the_schema(runtime, model):
+def test_typed_catalog_rows_receive_timestamps_from_the_schema(runtime, model, monkeypatch):
+    from datetime import timedelta
+    from itertools import count
+    from astrophoto.core import clock
+
+    # Ensure consecutive clock reads never coincide, even on coarse host clocks.
+    ticks = count()
+
+    class AdvancingClock:
+        @staticmethod
+        def now(zone):
+            return datetime(2026, 1, 1, tzinfo=zone) + timedelta(microseconds=next(ticks))
+
+    monkeypatch.setattr(clock, "datetime", AdvancingClock)
     ident = str(uuid4())
     values = {"name": "row"}
     if model is CalibrationMaster:
@@ -111,8 +124,9 @@ def test_typed_catalog_rows_receive_timestamps_from_the_schema(runtime, model):
         session.flush()
         session.add(model(id=ident, **values))
     with runtime.db.session(transaction="read") as session:
-        row = session.get(model, ident)
-        assert catalog_time(row.created_at_utc) == catalog_time(row.updated_at_utc)
+        for kind in (model, Asset):
+            row = session.get(kind, ident)
+            assert catalog_time(row.created_at_utc) == catalog_time(row.updated_at_utc)
 
 
 def test_asset_projection_and_wire_contract_expose_timestamps(runtime):

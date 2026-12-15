@@ -377,8 +377,9 @@ def test_node_cache_budget_preserves_previous_result_and_releases_failed_staging
         with scope.prepare() as temporary:
             result = write_result(temporary, b"new")
             assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 9
-            with pytest.raises(StorageError, match="CACHE_LIMIT_EXCEEDED"):
+            with pytest.raises(StorageError) as caught:
                 scope.publish(Path(temporary), files=(result,))
+            assert caught.value.code == "CACHE_LIMIT_EXCEEDED"
         assert scope.output(scope.root, "image", "result.fit").read_bytes() == b"old"
         assert runtime.cache.status(small_budget(tmp_path))["used_bytes"] == 6
         with scope.prepare() as temporary:

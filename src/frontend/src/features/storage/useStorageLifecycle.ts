@@ -384,8 +384,8 @@ export function useStorageLifecycle() {
 
   function stop() {
     disposed = true;
+    // Unmounting the sidebar ends its polling, but the connected canvas still owns its cache.
     ready.value = false;
-    workflowCache(app)?.setStorageReady(false);
     if (currentRecovery === confirmReset) currentRecovery = undefined;
     controller?.abort();
     if (pollTimer) clearTimeout(pollTimer);

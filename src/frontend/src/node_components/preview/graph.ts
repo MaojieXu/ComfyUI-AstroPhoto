@@ -53,20 +53,24 @@ export function graphInputs(host: ComfyApp, bindings: Map<string, NodeBinding>):
 }
 
 /** Track relevant upstream widget values and edges without serializing the workflow. */
-export function dependencies(root: LGraphNode, port?: string) {
+export function dependencies(root: LGraphNode, port?: string, local?: unknown[], connections?: unknown[]) {
   const values: unknown[] = [];
   const visited = new Set<LGraphNode>();
   function visit(node: LGraphNode, selected?: string) {
     if (visited.has(node)) return;
     visited.add(node);
-    values.push(node.id, node.comfyClass);
+    const target = node === root && local ? local : values;
+    target.push(node.id, node.comfyClass);
     for (const w of node.widgets ?? []) {
-      if (w.serialize !== false && (!selected || w.name === selected)) values.push(w.value);
+      if (w.serialize !== false && (!selected || w.name === selected)) target.push(w.value);
     }
     for (const [i, input] of (node.inputs ?? []).entries()) {
       if (selected && selected !== input.name) continue;
-      values.push(input.link);
+      target.push(input.link);
       const parent = node.getInputNode(i);
+      const slot = parent ? node.getInputLink(i)?.origin_slot : undefined;
+      target.push(parent?.id, slot);
+      if (node === root) connections?.push(input.name, parent?.id, slot);
       if (parent) visit(parent);
     }
   }

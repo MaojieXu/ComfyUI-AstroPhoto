@@ -61,7 +61,9 @@ def test_v3_load_registers_once_and_browser_opens_the_library(extension, monkeyp
             widgets = await client.get("/astrophoto/v1/node-components/widgets", headers={"Sec-Fetch-Site": "same-origin"})
             assert widgets.status == 200
             widget = next(row for row in (await widgets.json())["nodes"] if row["node_type"] == "AstroPhotoFileSource")
-            assert (widget["port"], widget["source_slot"], widget["cached"]) == ("file_path", 0, True)
+            assert widget["mode"] == "declared"
+            assert widget["definition"] == node.astrophoto_registration.describe()
+            assert widget["definition"]["components"][0]["sources"][0]["port"] == "file_path"
             extension.registry["AstroPhotoFileSource"] = node
             response = await client.get(STATUS_PATH)
             online = await response.json()

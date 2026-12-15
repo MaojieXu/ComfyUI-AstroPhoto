@@ -2,7 +2,7 @@
 
 [开发总览](../plan.md) · [需求与验收](../log.md) · [下一阶段](../phase2/plan.md)
 
-**当前进度：三个步骤均已实现，完整验收留在 Closure。** 两条数学工作流已通过本机 ComfyUI 隔离执行器，结果分别为原图的 5 倍和 4 倍。生产入口不加载测试扩展。
+**当前进度：三个步骤均已实现，已有[首次回归记录](../closure/phase1-review.md)。** Step 2.3 后的定向复测发现部分旧断言已失配，进入 [Phase1 Test](../phase1-test/plan.md)。两条数学工作流已再次通过本机 ComfyUI 隔离执行器，结果分别为原图的 5 倍和 4 倍。生产入口不加载测试扩展。
 
 ## 三个交付步骤
 
@@ -27,4 +27,4 @@ FolderSource → Batch Multiply → Average → TestResult
 
 静态盘点基于 `9320b5ca`。[迁移底稿](migration-map.md)记录节点与调用方，[验证底稿](verification-map.md)记录已有断言和待补证据。后续按实际变更回填，不重复盘点。每个步骤的独立文档包含相应接口、样例、业务约束和验收条件。
 
-Phase 1 对预览和反馈只交付声明。Phase 2 实现预览、缓存和交互，Phase 3 接入在线画布和 Agent，Phase 4 完成软件迁移。两条执行记录见 [Step 1.3](step-1.3.md#执行记录)，全量测试、实机界面验收与独立审查留在 [Closure](../closure/plan.md)。
+Phase 1 对预览和反馈只交付声明。Phase 2 实现预览、缓存和交互，Phase 3 接入在线画布和 Agent，Phase 4 完成软件迁移。两条执行记录见 [Step 1.3](step-1.3.md#执行记录)。Step 2.3 后在 [Phase1 Test](../phase1-test/plan.md) 复核已有用例、补测并完成全量回归、独立审查及实机验收。Step 2.5 后[再次回归](../phase2/plan.md#phase-12-测试闭环)。最终整体验收见 [Closure](../closure/plan.md)。

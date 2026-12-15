@@ -229,12 +229,12 @@ def test_generic_scientific_nodes_and_routes_without_siril(extension, tmp_path):
         plugin.runtime.lifecycle.open()
         await asyncio.to_thread(plugin.runtime.lifecycle.wait)
         plugin.runtime.trusted_local = True
-        source, folder, collection, extract, collect_result = await plugin.get_node_list()
-        extension.registry["AstroPhotoFileSource"] = source
-        assert [node.define_schema().node_id for node in (source, folder, collection, extract, collect_result)] == [
-            "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
-            "AstroPhotoCollectResult",
+        nodes = await plugin.get_node_list()
+        assert [node.define_schema().node_id for node in nodes] == [
+            "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFile",
+            "AstroPhotoExtractFiles", "AstroPhotoCollectResult", "AstroPhotoCollectFolder",
         ]
+        source = extension.registry["AstroPhotoFileSource"] = nodes[0]
         assert source.execute(source=str(frame)).result == (str(frame),)
         app = web.Application()
         app.add_routes(extension.routes)

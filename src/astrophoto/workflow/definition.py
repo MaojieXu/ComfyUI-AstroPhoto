@@ -148,6 +148,8 @@ class NodeDefinition:
     components: tuple[Component, ...] | None = None
     feedback: tuple[Feedback, ...] = ()
     execution: Batch | None = None
+    # Compare delivered image grids within one invocation, before preview rounding.
+    require_same_size: bool = False
     # Geometry-changing nodes project output dimensions without executing a full-resolution run.
     output_size: Callable[[str, dict[str, tuple[int, int]], dict], tuple[int, int]] | None = None
     translations: Translations = field(default_factory=dict)
@@ -207,6 +209,8 @@ def validate_definition(node: NodeDefinition) -> None:
     if node.receipt_key and (node.outputs or not node.is_output_node):
         raise ValueError(f"{node.node_id}: submission receipt requires a terminal node without outputs")
     batch = node.execution
+    if type(node.require_same_size) is not bool:
+        raise ValueError(f"{node.node_id}: require_same_size must be a boolean")
     if "astrophoto_result_scope" in inputs or any(p.id == "astrophoto_result_scope" for p in node.parameters):
         raise ValueError(f"{node.node_id}: astrophoto_result_scope is reserved for result ownership")
     if batch is not None:

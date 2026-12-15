@@ -1,6 +1,6 @@
 # Step 2.3 · 七个 Core 节点设计与 Python 联调
 
-[阶段概览](plan.md) · [组件与交互](step-2.2.md) · [迁移底稿](../phase1/migration-map.md) · [下一步 · 后端自动开库](step-2.4.md)
+[阶段概览](plan.md) · [组件与交互](step-2.2.md) · [迁移底稿](../phase1/migration-map.md) · [下一步 · Phase1 Test](../phase1-test/plan.md)
 
 **2026-12-14 · 已实现，隔离联调通过，真实界面待验收。** 用户可以在 100 张图中浏览第 32 张，把第 32 张单独送去处理，也可以勾选 17 张交给批处理。翻页、修改选集、正式运行是三个独立动作。验收使用 Core 与隔离的 Python 样本，全程无需 Siril。下文保留设计示例，实际接口和验证范围见[实施记录](#实施记录)。
 
@@ -438,7 +438,7 @@ flowchart TD
 | S12 目录发布 | 复制途中取消、空间不足、源变化、旧目录仍有读者时发布新目录 | 未完成版本已清理，原件与上次完整结果可读。成功切换后等读者释放再回收 |
 | S10、S12 入库 | 两个终点分别预览 10 次，再逐个正式执行一次。试错误来源、无效设置和回执中断 | 预览合计 0 次提交。每个有效终点各提交一次，一个单文件任务和一个含 17 张的集合任务。任务可回查，已入库素材独立可读。错误设置不入队，未确认不自动重发 |
 
-部分场景已在隔离宿主演示。Closure 更新 `tests/nodes/test_sources.py`、`tests/nodes/test_extract_failures.py`、`tests/backend/test_workflow_execution.py`、`tests/integration/test_node_components.py` 及 `src/frontend/tests/components/CoreFilePreview.test.ts` 等受影响用例。替换旧双槽断言，保留失败阶段、原件、选集与旧读者保护。完整回归、实机界面和独立审查分开记录，用户确认后再标记界面验收。
+部分场景已在隔离宿主演示。[Phase1 Test](../phase1-test/plan.md) 更新 `tests/nodes/test_sources.py`、`tests/nodes/test_extract_failures.py`、`tests/backend/test_workflow_execution.py`、`tests/integration/test_node_components.py` 及 `src/frontend/tests/components/CoreFilePreview.test.ts` 等受影响用例。替换旧双槽断言，保留失败阶段、原件、选集与旧读者保护。完整回归、实机界面和独立审查分开记录，用户确认后再标记界面验收。
 
 ## 实施记录
 
@@ -465,10 +465,10 @@ flowchart TD
 | 8188 与前端 | 重启原 CPU 隔离宿主。七个 Core 和 15 个隔离类型。逐个检查 Core 的 object_info 和 declared 描述。用实机描述与模拟连线运行 graphInputs，验证 P1-02 的来源及连线、动态槽 2 排在 10 前 |
 | 静态检查 | Ruff、节点翻译、前端 typecheck、lint、check:build、check:design、check:proxy 通过。Vite 监听已更新构件 |
 
-真实画布操作、保存重开、两种主题与窄栏、失败及中断矩阵、实机入库和全量测试未验收。按项目规则交由用户预览及 Closure 复测。旧双槽图请重建选择节点和连线。
+真实画布操作、保存重开、两种主题与窄栏、失败及中断矩阵、实机入库和全量测试未验收。由 Phase1 Test 组织复测及用户预览。旧双槽图请重建选择节点和连线。
 
 ## 交接给 Step 2.4 和 Phase 3
 
-Step 2.4 使用本步的 Core 样本验证冷启动后无需打开侧栏就能取图和执行。
+先在 [Phase1 Test](../phase1-test/plan.md) 按当前侧栏开库流程验收并完成本地提交。放行后，[Step 2.4](step-2.4.md) 复用同一组 Core 样本验证冷启动后无需打开侧栏就能取图和执行。
 
 回填七个 Core 类型和端口、样本准备步骤、预览参数、已知输出、失败路径和未验证项。将生产可用的 Core 主图与需显式注入的数学调参主图分别交接。Phase 3 用隔离图验证模型调参，不能放开生产发现范围。真实外部软件参数与命令统一由 Phase 4 核对。

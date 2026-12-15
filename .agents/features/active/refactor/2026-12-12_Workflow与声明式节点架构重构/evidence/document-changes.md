@@ -1,5 +1,17 @@
 # Workflow 与声明式节点架构重构 · 文件变更明细
 
+## 2026-12-14 · 第一轮自动化回归
+
+在 phase1-test/plan.md 补八步执行顺序，新增同目录 migration.md、test-matrix.md、report.md，更新 log.md。修订双语输出提示及非目录诊断。pytest、Chromium 和 CPU 执行器的文件、失败原因、用例及复测证据见[本轮报告](../phase1-test/report.md)及其关联表。
+
+## 2026-12-14 · Phase1 Test 与两次阶段验收
+
+以下路径相对本 Feature。新增 `phase1-test/plan.md`，登记 1.1–2.3 的定向复测、失败清单、长期用例、全量回归、独立审查、实机验收和提交条件。更新 `log.md`、`plan.md`、`phase1/plan.md`、`phase2/plan.md`、`phase2/step-2.3.md`、`phase2/step-2.4.md`、`closure/test-matrix.md` 与本记录 `evidence/document-changes.md`。首次闭环前移至 2.4 之前，原 2.5 后的闭环复用首轮用例并补验 2.4–2.5。未修改业务代码或测试。
+
+## 2026-12-14 · 产品审查需求与交接
+
+以下路径相对本 Feature。扩充 `phase2/step-2.4.md`，新增 `phase2/step-2.5.md`。修改 `log.md`、`plan.md`、`phase2/plan.md`、`phase3/plan.md`、`closure/test-matrix.md`、`04-frontend/02-node-components.md` 和本记录 `evidence/document-changes.md`。登记十项产品需求、对比输入和大图布局，首次测试闭环排在 2.5 后，软件可用性隔离交给 3.6a。未改业务代码或测试。
+
 ## 2026-12-14 · Step 2.3 实施
 
 - `src/astrophoto/nodes/` 新增 `extract_file.py`、`collect_folder.py`，重构 `{_dependencies,aggregate,bundle,collect_result,extract_files,file_source,folder_source,registry}.py`。七个固定接口统一登记。

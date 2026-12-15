@@ -1,4 +1,12 @@
 .ap-declared-node { container-type: inline-size; min-width: 0; }
+.ap-declared-node .ap-canvas-preview { position: relative; }
+.astrophoto-ui .ap-preview-progress {
+  pointer-events: none; padding: 4px 8px; border-radius: 4px;
+  background: var(--ap-bg); color: var(--ap-fg); overflow-wrap: anywhere;
+}
+.ap-declared-node .ap-canvas-preview > .ap-preview-progress {
+  position: absolute; inset-block-start: 8px; inset-inline-end: 8px;
+}
 .astrophoto-ui .ap-declared-field, .astrophoto-ui .ap-editor-fields {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-block: 4px;
 }

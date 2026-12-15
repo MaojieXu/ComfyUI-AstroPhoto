@@ -34,7 +34,7 @@ class Asset(Base):
     size_bytes: Mapped[int] = mapped_column(Integer)
     mtime_ns: Mapped[int] = mapped_column(Integer)
     created_at_utc: Mapped[str] = mapped_column(String, default=utc_now)
-    updated_at_utc: Mapped[str] = mapped_column(String, default=utc_now)
+    updated_at_utc: Mapped[str] = mapped_column(String, default=lambda ctx: ctx.get_current_parameters()["created_at_utc"])
 
 
 class AssetLocation(Base):

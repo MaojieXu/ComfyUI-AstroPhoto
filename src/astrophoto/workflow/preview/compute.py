@@ -79,6 +79,9 @@ class Planner:
         self.graph, self.binning = graph, binning
         self.memo = {}
         self.visiting = set()
+        # Keep one reference per producer in the request, never in cached frame versions.
+        self.batch_inputs: dict[str, list[tuple[Call, str]]] = {}
+        self.sequences: dict[str, list[tuple[Call, str]]] = {}
 
     def frames(self, node_id, port, direction="output"):
         """List candidates without loading pixels or submitting a prompt."""
@@ -224,6 +227,10 @@ class Planner:
             if field.type == "IMAGE_PATH" and field.id != batch and len(items) != 1:
                 raise StorageError("INVALID_REQUEST", f"Expected one frame for {field.id}, received {len(items)}")
             edges[field.id] = items
+            if field.id == batch:
+                self.batch_inputs[scope] = items
+            elif field.type == "FOLDER_PATH":
+                self.sequences.setdefault(scope, []).extend(items)
         results = []
         for index in range(len(edges[batch]) if batch else 1):
             inputs = {name: [items[index]] if name == batch else items for name, items in edges.items()}
@@ -239,38 +246,45 @@ class Planner:
             results.append((Call(scope, frame, name, entry, params, inputs, sources, group, key, on_error=mode), port))
         return results
 
+    def check_sequence_dimensions(self, consumers: set[str], checkpoint, delivered_size):
+        """Check each batch's own input before using even a cached aggregate."""
+        if not self.batch_inputs:
+            return
+        visited = set()
+        def check(items):
+            for call, _ in items:
+                if call.scope in visited or call.scope not in self.batch_inputs:
+                    continue
+                visited.add(call.scope)
+                sources = self.batch_inputs[call.scope]
+                check(sources)
+                if call.entry.node.execution.require_same_size:
+                    require_uniform_dimensions(call.entry.node_id, (
+                        (source.name, size) for source, port in sources
+                        if (size := _original_size(source, port, checkpoint, delivered_size)) is not None
+                    ))
+
+        for scope in consumers:
+            check(self.sequences[scope])
+
 
 def image_members(items):
     """Keep ordinary files in collections but exclude them from FITS computation."""
     return [(call, port) for call, port in items if not call.source or call.source.suffix.lower() in SUFFIXES]
 
 
-def _original_size(call, output, checkpoint):
+def _original_size(call, output, checkpoint, delivered_size):
     checkpoint()
+    if call.on_error == "skip":
+        return delivered_size(call, output)
     if call.source:
         info, _ = inspect_fits(call.source)
         return info.width, info.height
-    sizes = {name: _original_size(*items[0], checkpoint) for name, items in call.inputs.items() if items}
+    sizes = {name: _original_size(*items[0], checkpoint, delivered_size) for name, items in call.inputs.items() if items}
+    if None in sizes.values():
+        return None
     project = call.entry.node.output_size
     return project(output, sizes, call.params) if project else next(iter(sizes.values()))
-
-
-def check_sequence_dimensions(items, checkpoint):
-    """Walk the consumed sequence back through its frame-wise producers, not single-frame views."""
-    while items:
-        batches = {}
-        for call, _ in items:
-            if call.entry and call.entry.batch:
-                policy = call.entry.node.execution
-                _, sources = batches.setdefault(call.scope, (call.entry, []))
-                sources.append(call.inputs[policy.source.id][0])
-        items = []
-        for producer, sources in batches.values():
-            items.extend(sources)
-            if producer.node.execution.require_same_size:
-                require_uniform_dimensions(producer.node_id, (
-                    (source.name, _original_size(source, port, checkpoint)) for source, port in sources
-                ))
 
 
 def source_pixels(call, binning, checkpoint):

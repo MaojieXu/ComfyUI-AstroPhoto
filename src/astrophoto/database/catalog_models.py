@@ -16,7 +16,7 @@ class NamedRecord:
 
 class Timestamped:
     created_at_utc: Mapped[str] = mapped_column(default=utc_now)
-    updated_at_utc: Mapped[str] = mapped_column(default=utc_now)
+    updated_at_utc: Mapped[str] = mapped_column(default=lambda ctx: ctx.get_current_parameters()["created_at_utc"])
 
 
 class CaptureParameters:

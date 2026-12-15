@@ -1,6 +1,7 @@
 """Run both TestBundle graphs with ComfyUI's CPU executor in a disposable data root."""
 
 import asyncio
+import json
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -68,6 +69,35 @@ async def exercise(temp: Path) -> None:
                 assert {p.name for p in frames.iterdir()} == set(original)
             assert {p.name: p.read_bytes() for p in source.iterdir()} == original
             print(f"{name}: {scale}X verified")
+
+        sequence = temp / "hundred"
+        sequence.mkdir()
+        for i in range(1, 101):
+            fits.writeto(sequence / f"Light_{i:04}.fit", np.full((8, 8), i, dtype="float32"))
+        names = sorted(p.name for p in sequence.iterdir())
+        for selected, expected in [(names[:17], 18), (names[:12], 13), (names[31:32], 64)]:
+            graph = {
+                "1": {"class_type": "AstroPhotoFolderSource", "inputs": {"source": str(sequence)}},
+                "2": {"class_type": "AstroPhotoExtractFiles", "inputs": {
+                    "folder_path": ["1", 0], "selection": json.dumps(selected)}},
+                "3": {"class_type": "TestMultiplyPixelsBatch", "inputs": {"image": ["2", 0], "factor": 2.0}},
+                "4": {"class_type": "TestAverage", "inputs": {"frames": ["3", 0]}},
+                "5": {"class_type": "TestResult", "inputs": {"image": ["4", 0]}},
+            }
+            name = f"selection-{len(selected)}"
+            valid, error, outputs, errors = await execution.validate_prompt(name, graph, None)
+            assert valid and "5" in outputs, (error, errors, outputs)
+            await executor.execute_async(graph, name, extra_data={"extra_pnginfo": {"workflow": {"id": "selection"}}},
+                                         execute_outputs=outputs)
+            assert executor.success, executor.status_messages
+            receipts = executor.history_result["outputs"]
+            for key in ("2", "3"):
+                path = Path(receipts[key]["astrophoto_paths"][0])
+                assert sorted(p.name for p in path.iterdir()) == selected
+            result, = receipts["5"]["astrophoto_results"]
+            np.testing.assert_array_equal(fits.getdata(result["result"]), np.full((8, 8), expected))
+            print(f"{name}: {expected} verified")
+        assert sorted(p.name for p in sequence.iterdir()) == names
     finally:
         await caching.unregister_provider(provider)
         runtime.lifecycle.close()

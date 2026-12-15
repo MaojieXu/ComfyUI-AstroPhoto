@@ -30,7 +30,7 @@ def average(env, folder: str, destination: str, checkpoint) -> None:
 frames = Input("frames", "FOLDER_PATH", preview=True, display_name="Frames")
 result = Output("result", "IMAGE_PATH", generated=True, preview=True)
 NODE = NodeDefinition(
-    category=CATEGORY,
+    category=CATEGORY, require_same_size=True,
     node_id="TestAverage", display_name="Average", inputs=(frames,), outputs=(result,),
     components=(Preview(frames, result, default=result),),
     backend=lambda ctx: average(ctx.env, ctx[frames], ctx.output_path(result), ctx.checkpoint),

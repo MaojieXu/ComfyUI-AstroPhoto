@@ -24,8 +24,9 @@ def test_file_import_queues_the_node_settings(tmp_path, monkeypatch):
     source.write_bytes(b"image bytes")
     runtime = _runtime(tmp_path, monkeypatch)
     try:
-        operation_id = import_source(runtime, str(source), '{"catalog": {"kind": "image_result", "name": "M42"}}')
+        operation_id, evidence = import_source(runtime, str(source), '{"catalog": {"kind": "image_result", "name": "M42"}}', expected="image")
         status = _status(runtime, operation_id)
+        assert evidence == {"catalog_kind": "image_result"}
         assert status["kind"] == "import"
         assert status["origin"] == "browser"
         assert status["phase"] == "queued"
@@ -47,9 +48,10 @@ def test_folder_import_queues_a_subframe_collection(tmp_path, monkeypatch):
         ))
         runtime.optical_trains.create_train(CreateTrain(name="Imaging group", camera_id=camera["id"]))
         settings = '{"catalog": {"kind": "subframe_collection", "name": "M42 lights", "frame_type": "light", "equipment_group": "Imaging group"}}'
-        operation_id = import_source(runtime, str(folder), settings)
+        operation_id, evidence = import_source(runtime, str(folder), settings, expected="folder")
         request = runtime.operations.get(operation_id, "import").request
         assert request["sources"] == [str(folder)]
+        assert evidence == {"catalog_kind": "subframe_collection"}
         assert request["catalog"]["kind"] == "subframe_collection"
         assert request["catalog"]["frame_type"] == "light"
     finally:
@@ -69,7 +71,7 @@ def test_catalog_kind_must_match_the_connected_path(tmp_path, monkeypatch, catal
     try:
         source = folder if '"image_result"' in catalog else file
         with pytest.raises(StorageError) as mismatch:
-            import_source(runtime, str(source), catalog)
+            import_source(runtime, str(source), catalog, expected="image" if source == folder else "folder")
         assert mismatch.value.code == "INVALID_REQUEST"
         assert runtime.operations.recent() == []
     finally:
@@ -83,7 +85,7 @@ def test_missing_or_invalid_settings_are_rejected(tmp_path, monkeypatch):
     try:
         for settings in ("", "{}", '{"catalog": {"kind": "unknown", "name": "x"}}'):
             with pytest.raises(StorageError) as invalid:
-                import_source(runtime, str(source), settings)
+                import_source(runtime, str(source), settings, expected="image")
             assert invalid.value.code == "INVALID_REQUEST"
     finally:
         runtime.close()
@@ -93,7 +95,7 @@ def test_missing_source_keeps_the_library_untouched(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path, monkeypatch)
     try:
         with pytest.raises(StorageError):
-            import_source(runtime, str(Path(tmp_path) / "missing.fit"), '{"catalog": {"kind": "image_result", "name": "x"}}')
+            import_source(runtime, str(Path(tmp_path) / "missing.fit"), '{"catalog": {"kind": "image_result", "name": "x"}}', expected="image")
         assert runtime.operations.recent() == []
     finally:
         runtime.close()

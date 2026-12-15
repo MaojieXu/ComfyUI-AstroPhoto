@@ -39,14 +39,13 @@ def test_v3_registration_and_definition(extension):
     assert len(by_id) == len(classes)
     native = {node_id for node_id in by_id if not node_id.startswith("AstroPhotoSiril")}
     assert native == {"AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
-                      "AstroPhotoExtractFiles", "AstroPhotoCollectResult"}
+                      "AstroPhotoExtractFiles", "AstroPhotoCollectResult", "AstroPhotoExtractFile", "AstroPhotoCollectFolder"}
     from scripts.node_locales import sync
 
     assert sync(check=True)
-    assert all(by_id[node_id].define_schema().category == "AstroPhoto/Common Nodes" for node_id in (
-        "AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate", "AstroPhotoExtractFiles",
-        "AstroPhotoCollectResult",
-    ))
+    assert all(by_id[node_id].define_schema().category == "AstroPhoto/Common Nodes" for node_id in native)
+    for name, kind in (("ExtractFile", "IMAGE_PATH"), ("ExtractFiles", "FOLDER_PATH")):
+        assert [p.io_type for p in by_id["AstroPhoto" + name].define_schema().outputs] == [kind]
     file = by_id["AstroPhotoFileSource"].define_schema()
     folder = by_id["AstroPhotoFolderSource"].define_schema()
     aggregate = by_id["AstroPhotoAggregate"].define_schema()

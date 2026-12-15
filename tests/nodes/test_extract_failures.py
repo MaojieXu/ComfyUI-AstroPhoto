@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from threading import Event, Lock
 from types import SimpleNamespace
 
@@ -27,8 +28,7 @@ def test_selection_failure(storage, tmp_path, selection, reason):
     folder = tmp_path / "source"
     folder.mkdir()
     with pytest.raises(StorageError) as caught:
-        inputs.extract_files(storage, str(folder), selection, "00000000-0000-4000-8000-000000000001",
-                             lambda: None, lambda *_: None)
+        inputs.selected_paths(folder, inputs.selection_names(selection, "FileSelections"))
     assert caught.value.diagnostic.reason_code == reason
     assert reason in str(extract_failure_for_host(caught.value))
     if reason == "selected_files_missing":
@@ -40,7 +40,7 @@ def test_input_folder_failures(storage, tmp_path):
     file.write_text("data")
     for path, reason in [(tmp_path / "missing", "source_folder_missing"), (file, "source_path_not_folder")]:
         with pytest.raises(StorageError) as caught:
-            inputs.extract_files(storage, str(path), '["a"]', "scope", lambda: None, lambda *_: None)
+            inputs.resolve_folder(storage, str(path))
         assert caught.value.diagnostic.reason_code == reason
 
 
@@ -70,11 +70,19 @@ def test_single_and_multiple_files(storage, tmp_path):
     folder.mkdir()
     for name in ("one.fit", "two.fit"):
         (folder / name).write_bytes(name.encode())
-    scope = "00000000-0000-4000-8000-000000000001"
-    directory, single = inputs.extract_files(storage, str(folder), json.dumps(["one.fit"]), scope,
-                                              lambda: None, lambda *_: None)
-    assert single.read_bytes() == b"one.fit"
-    directory, single = inputs.extract_files(storage, str(folder), json.dumps(["one.fit", "two.fit"]), scope,
-                                              lambda: None, lambda *_: None)
-    assert single is None
-    assert sorted(path.name for path in directory.iterdir()) == ["one.fit", "two.fit"]
+    from astrophoto.nodes.registry import NODE_DEFINITIONS
+    from astrophoto.workflow.execution.executor import execute_node
+
+    entry = next(item for item in NODE_DEFINITIONS if item.node_id == "AstroPhotoExtractFiles")
+    for names in (["one.fit"], ["one.fit", "two.fit"]):
+        result = execute_node(entry, {"folder_path": str(folder), "selection": json.dumps(names)}, storage,
+                              node_id="5", metadata={"workflow": {"id": "demo"}}, checkpoint=lambda: None)
+        directory, = result.values
+        assert {p.name: p.read_bytes() for p in Path(directory).iterdir()} == {n: n.encode() for n in names}
+
+
+@pytest.mark.parametrize("name", ["", "../other.fit", "ONE.fit", "missing.fit"])
+def test_single_rejects_invalid_member(tmp_path, name):
+    (tmp_path / "one.fit").touch()
+    with pytest.raises(StorageError):
+        inputs.selected_paths(tmp_path, inputs.selection_names(name, "FileSelection"))

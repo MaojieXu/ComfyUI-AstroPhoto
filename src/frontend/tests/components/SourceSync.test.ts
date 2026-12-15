@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { registerFileWidgets as registerFitsSource } from '../../src/node_components/fileWidgets';
 import { mountCollectLabels } from '../../src/node_components/nodeActions';
 import type { ComfyApp } from '../../src/host/comfy';
@@ -68,6 +68,12 @@ test('folder picker keeps a local source without loading a separate file list', 
 test('folder picker shows a registered collection folder without loading a file list', async () => {
   const id = '00000000-0000-4000-8000-000000000002';
   app.api.fetchApi.mockImplementation(async (path: string) => {
+    if (path.includes('/library/import-groups')) return Response.json({
+      items: ['Group_10', 'Group_2', 'Group_1'].map((name, index) => ({
+        id: index === 0 ? id : crypto.randomUUID(), name, frame_type: 'light', available: true, revision: 1, count: 1,
+        workspaces: [{ id: 'd', name: 'Disk D', count: 1 }],
+      })), next: null,
+    });
     if (path.includes('/storage/collection-folder/')) return Response.json({ path: 'C:/library/Group' });
     throw new Error(`Unexpected request: ${path}`);
   });
@@ -86,6 +92,13 @@ test('folder picker shows a registered collection folder without loading a file 
   registerFitsSource(host);
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FOLDER_SOURCE(node as never, 'source', {} as never, host).widget;
   options!.setValue(id);
+  await vi.waitFor(() => expect(element!.textContent).toContain('Group_10'));
+  await page.getByRole('combobox').click();
+  await vi.waitFor(() => expect([...document.querySelectorAll('[role=option]')].map(option => option.textContent?.trim()))
+    .toEqual(['Group_1', 'Group_2', 'Group_10']));
+  await userEvent.keyboard('{Escape}');
+  expect(options!.getValue()).toBe(id);
+  await page.getByRole('button', { name: 'Local', exact: true }).click();
   await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/library/Group'));
   expect(element!.querySelector('.ap-source-files')).toBeNull();
   expect(element!.querySelector('[role=combobox]')).toBeNull();
@@ -129,7 +142,12 @@ test('extract picker selects registered collection members', async () => {
   await vi.waitFor(() => expect(JSON.parse(options!.getValue())).toEqual(['one.fit']));
   await page.getByRole('option', { name: 'two.fit' }).click();
   await vi.waitFor(() => expect(JSON.parse(options!.getValue())).toEqual(['one.fit', 'two.fit']));
-  expect(element!.textContent).not.toContain('Select all');
+  for (const [name, values] of [['Invert', []], ['Select all', ['one.fit', 'two.fit']], ['Clear', []]] as const) {
+    const button = Array.from(element!.querySelectorAll('button')).find(b => b.textContent?.trim() === name);
+    expect(button).toBeDefined();
+    button!.click();
+    await vi.waitFor(() => expect(JSON.parse(options!.getValue())).toEqual(values));
+  }
   expect(element!.querySelector<HTMLButtonElement>('[aria-label="Select files…"]')?.textContent).not.toContain('one.fit');
   widget.onRemove?.(); element!.remove();
 });
@@ -162,6 +180,8 @@ test('a missing file clears its old displayed path while a network error is not 
   const widget = registerExtension.mock.calls[0][0].getCustomWidgets!(host).ASTRO_FILE_SOURCE(node as never, 'source', {} as never, host).widget;
   expect(element!.querySelector('[role=combobox]')).toBeNull();
   options!.setValue(id);
+  await vi.waitFor(() => expect(element!.querySelector('input[readonly]')).toBeNull());
+  await page.getByRole('button', { name: '本地', exact: true }).click();
   await vi.waitFor(() => expect(element!.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe('C:/image.fit'));
   expect(element!.textContent).not.toContain('暂无素材文件');
   state = 'offline'; app.api.dispatchEvent(new Event('astrophoto.library_changed'));

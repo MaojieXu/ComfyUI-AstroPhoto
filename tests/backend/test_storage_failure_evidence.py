@@ -122,6 +122,7 @@ def test_task_transition_uses_the_worker_evidence_as_the_primary_event(monkeypat
     monkeypatch.setattr(module.runlog, "record", record)
     monkeypatch.setattr(module, "write_operation", lambda *_args, **_kwargs: None)
     ops = module.Operations.__new__(module.Operations)
+    ops._node_readers = {}
     row = SimpleNamespace(kind="import", plan={}, receipt={})
     ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(
         SimpleNamespace(get=lambda _model, _key: row),
@@ -152,6 +153,7 @@ def test_worker_failure_logs_one_terminal_event_with_original_evidence(monkeypat
     monkeypatch.setattr(module.runlog, "record", record)
     monkeypatch.setattr(module, "write_operation", lambda *_args, **_kwargs: None)
     ops = module.Operations.__new__(module.Operations)
+    ops._node_readers = {}
     row = SimpleNamespace(id="operation", kind="import", phase="importing", plan={}, receipt={})
     ops.db = SimpleNamespace(session=lambda **_kwargs: nullcontext(
         SimpleNamespace(get=lambda _model, _key: row),

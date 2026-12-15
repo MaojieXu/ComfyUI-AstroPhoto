@@ -16,7 +16,7 @@ from ...core.errors import StorageError
 from ...storage.node_results import tab_node_scope
 from ...storage.paths import safe_join_workspace
 from .cache import PreviewCache, Version
-from .compute import Link, Node, Planner, SkippedFrame, check_sequence_dimensions, execute, image_members, revision, source_pixels
+from .compute import Link, Node, Planner, SkippedFrame, execute, image_members, revision, source_pixels
 from .display import DisplayRequest, render_pixels
 from .stretch import DisplayStretch
 from ..registry import Registration
@@ -274,14 +274,27 @@ class PreviewService:
             checkpoint()
             with self.store.lock:
                 keys = set()
+                consumers = set()
                 stack = [call]
                 while stack:
                     dependency = stack.pop()
                     if dependency.key not in keys:
                         keys.add(dependency.key)
+                        if dependency.scope in planner.sequences:
+                            consumers.add(dependency.scope)
                         self.demands.setdefault(dependency.key, set()).add(stop)
                         stack.extend(c for items in dependency.inputs.values() for c, _ in items)
                 resources.callback(self._release_demand, keys, stop)
+            if consumers:
+                def delivered_size(producer, port):
+                    # Only the upstream skip policy can decide if this member is delivered.
+                    with ExitStack() as reader:
+                        try:
+                            return self._compute(producer, port, planner.binning, reader, checkpoint).original[port]
+                        except SkippedFrame:
+                            return None
+
+                planner.check_sequence_dimensions(consumers, checkpoint, delivered_size)
             if call.source:
                 return self._view_source(call, output, planner.binning, index, len(items), view, checkpoint, resources, direction, curve)
             version = self._compute(call, output, planner.binning, resources, checkpoint)
@@ -444,6 +457,7 @@ class PreviewService:
 
         paths = {}
         geometry = {}
+        expected_size = None
         scratch = version.directory / "inputs"
         inherited_range = None
         input_bytes = 0
@@ -455,7 +469,6 @@ class PreviewService:
                 largest = 0
                 folder = field.type == "FOLDER_PATH"
                 if folder:
-                    check_sequence_dimensions(items, checkpoint)
                     members = []
                     path = safe_join_workspace(scratch, field.id)
                     path.mkdir(parents=True)
@@ -487,6 +500,13 @@ class PreviewService:
                         path = data.paths[output]
                         version.members.update(data.members)
                         version.failures.extend(data.failures)
+                    if call.entry.node.require_same_size:
+                        width, height = data.original[output]
+                        if expected_size is not None and expected_size != (width, height):
+                            raise StorageError("INVALID_REQUEST", f"{call.entry.node_id}: original shape for "
+                                               f"{field.id}/{upstream.name} is {width}x{height}, expected "
+                                               f"{expected_size[0]}x{expected_size[1]}")
+                        expected_size = width, height
                     geometry.setdefault(field.id, (data.original[output], data.dimensions[output]))
                     largest = max(largest, data.frame_bytes[output])
                     if inherited_range is None:

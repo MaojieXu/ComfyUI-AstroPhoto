@@ -18,8 +18,9 @@ type Props = { host: ComfyApp; node: LGraphNode; bindings: Map<string,NodeBindin
   def: Definition; model: Parameters; controls: ()=>VNodeChild };
 type Result = { independent_stretch?: boolean; frames: {id:string;name:string}[]; image?: string; before?: string; aligned: boolean;
   frame?: string; version:string; original:number[]; dimensions:number[]; total:number; failures:{filename:string;reason:string}[] };
-type Selection = { expanded:boolean; source:number; frame?:string; sequenceFrame?:string; mode:string; linked:boolean };
-type Session = { live:string; views:Map<string,Selection> };
+type Selection = { expanded:boolean; source:number; frame?:string; sequenceFrame?:string; mode:string; linked:boolean;
+  members?: unknown[] };
+type Session = { views:Map<string,Selection> };
 const sessions = new WeakMap<object,Session>();
 let nextSnapshot = 0;
 
@@ -37,14 +38,13 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const store = host.extensionManager.workflow;
   const workflow = store.activeWorkflow;
   const tab = workflow ?? node;
-  if (!sessions.has(tab)) sessions.set(tab,reactive({live:'',views:new Map<string,Selection>()}));
+  if (!sessions.has(tab)) sessions.set(tab,reactive({views:new Map<string,Selection>()}));
   const session = sessions.get(tab)!;
   const owner = String(node.id)+'/'+viewer.id;
   if (!session.views.has(owner)) session.views.set(owner,{ expanded:false,
     source:viewer.sources.findIndex(s=>s.port===viewer.default.port && s.direction===viewer.default.direction),
     mode:'normal', linked:true });
   const view = session.views.get(owner)!;
-  const live = computed(()=>session.live===owner);
   const inspector = ref(false);
   const editing = ref(true);
   const compare = ref(false);
@@ -59,6 +59,8 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const ports = current.direction==='input' ? [...def.inputs,...def.extra_inputs] : def.outputs;
     return ports.find(field=>field.id===current.port)?.type==='FOLDER_PATH';
   });
+  const memberFields = [...props.def.inputs, ...props.def.parameters]
+    .filter(p => ['FileSelections', 'FileSelection', 'ASTRO_FOLDER_SOURCE', 'ASTRO_FILE_SOURCE'].includes(p.type));
   const candidates = shallowRef<Result['frames']>([]);
   const editor = computed(()=> {
     const current = source.value;
@@ -74,48 +76,53 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const reference = shallowRef<Result>();
   const referenceError = ref('');
   const status = ref('');
-  const busy = ref(false);
+  const loading = ref(false);
   let controller: AbortController | undefined;
   let debounce = 0;
-  let previous: unknown[] = [];
+  let previous: ReturnType<typeof observed> | undefined;
   let foreground = false;
   const cache = workflowCache(host);
   function observed() {
-    return [defaultPreviewFactor.value,cache?.generation.value,cache?.storageReady.value,
-      ...dependencies(node,source.value.direction==='input'?source.value.port:undefined)];
+    const local: unknown[] = [defaultPreviewFactor.value, cache?.generation.value, cache?.storageReady.value];
+    const members = memberFields.map(field => node.widgets?.find(widget => widget.name === field.id)?.value);
+    const upstream = dependencies(node, source.value.direction === 'input' ? source.value.port : undefined, local, members);
+    return { local, upstream, members };
   }
-  function changed(next: unknown[]) {
-    return next.length!==previous.length || next.some((v,i)=>v!==previous[i]);
+  function syncMembers(members: unknown[]) {
+    if (view.members && differs(members, view.members)) {
+      view.frame = view.sequenceFrame = undefined;
+      candidates.value = [];
+    }
+    view.members = members;
+  }
+  function differs(values: unknown[], old?: unknown[]) {
+    return !old || values.length !== old.length || values.some((v, i) => v !== old[i]);
+  }
+  function changed(next: ReturnType<typeof observed>) {
+    return differs(next.local, previous?.local) || differs(next.upstream, previous?.upstream);
   }
   function stop() {
     window.clearTimeout(debounce);
     debounce = 0;
     controller?.abort();
     controller = undefined;
-    busy.value = false;
   }
-  function invalidate() {
-    stop();
-    data.value = undefined;
-    status.value = t('declaredPreview.stale');
-    if (live.value && active() && visible()) debounce = window.setTimeout(()=>void load(true),200);
-  }
-  let automatic = false;
-  async function load(fromLive=false) {
+  async function load() {
     if (!active() || !visible()) return;
     stop();
-    automatic = fromLive;
-    previous = observed();
+    const snapshot = observed();
+    syncMembers(snapshot.members);
+    previous = snapshot;
     foreground = true;
     controller = new AbortController();
     const {signal} = controller;
-    busy.value = true;
-    status.value = t('nodePreview.loading');
+    loading.value = true;
+    status.value = '';
     const current = source.value;
     try {
       const location = await cacheNode(host,node);
       if (signal.aborted || !active()) return;
-      if (!location) {status.value = t('declaredPreview.notReady'); return;}
+      if (!location) {data.value = undefined; status.value = t('declaredPreview.notReady'); return;}
       const target = { node:location.node_id,...current, frame:sequenceSource.value ? view.frame : undefined, mode:view.mode, linked:view.linked,
         compare_input: comparing()
           ? viewer.sources.find(s=>s.direction==='input')?.port : undefined };
@@ -143,7 +150,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
         status.value = [t('nodePreview.failed'),node.id,current.port,failureText(error)].join(' · ');
       }
     } finally {
-      if (!signal.aborted) busy.value = false;
+      if (!signal.aborted && active()) loading.value = false;
     }
   }
   // Compare display modes on the same frame unless the user chose input/output comparison.
@@ -151,7 +158,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     reference.value = undefined;
     referenceError.value = '';
     const image = data.value;
-    if (!inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
+    if (loading.value || !inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
     const request = new AbortController();
     cleanup(() => request.abort());
     const signal = request.signal;
@@ -181,42 +188,47 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       return;
     }
     const next = observed();
-
-    if (!foreground) {
-      foreground = true;
-      if (live.value || !previous.length) {void load(live.value);return;}
+    const resumed = !foreground;
+    foreground = true;
+    if (!changed(next)) {
+      if (resumed && (loading.value || !data.value)) void load();
+      return;
     }
-    if (changed(next)) {
-      if (!sequenceSource.value) view.frame=undefined;
-      const ready = next[2] && !previous[2];
-      previous = next;
-      if (ready) void load();
-      else invalidate();
+    const localChange = differs(next.local, previous?.local);
+    const retain = localChange && !differs(next.members, previous?.members) && !differs(next.upstream, previous?.upstream)
+      && next.local[1] === previous?.local[1] && next.local[2] === previous?.local[2];
+    previous = next;
+    stop();
+    loading.value = localChange;
+    if (!retain) data.value = undefined;
+    syncMembers(next.members);
+    if (!retain && !sequenceSource.value) {
+      view.frame = undefined;
+      candidates.value = [];
     }
+    if (!localChange) {
+      status.value = t('declaredPreview.stale');
+      return;
+    }
+    status.value = '';
+    if (resumed) void load();
+    else debounce = window.setTimeout(() => void load(), 200);
   }
   const timer = window.setInterval(scan,150);
   watch(()=>store.activeWorkflow,scan);
   watch(defaultPreviewFactor,scan);
   watch(()=>model.tick.value,scan);
-  watch(live,enabled=>{
-    if (enabled) void load(true);
-    else if (automatic || debounce) {
-      stop();
-      if (!data.value) status.value=t('declaredPreview.stale');
-    }
-  });
   onUnmounted(()=>{
     stop();
     window.clearInterval(timer);
     if (workflow===store.activeWorkflow && !host.configuringGraph && !store.isBusy) {
       session.views.delete(owner);
-      if (live.value) session.live='';
     }
   });
   function closeIfHidden() {
     if (!visible()) {
       stop();
-      if (live.value) session.live='';
+      loading.value = false;
       data.value = undefined;
       foreground = false;
     }
@@ -227,7 +239,6 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     return <Button size="sm" aria-label={aria} variant={pressed?'primary':'secondary'} aria-pressed={pressed} disabled={disabled}
       {...{type:'button',onClick:action}}>{label}</Button>;
   }
-  const liveButton = ()=>button(t('declaredPreview.live'),()=>{session.live=live.value?'':owner;},live.value);
   function chooseFrame(frame:string) {view.frame=frame;refresh();}
   function toolbar(suffix:string) {
     const def = props.def;
@@ -254,7 +265,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       </div> : sources.length>2 && <div class="ap-declared-field"><label for={uid}>{t('declaredPreview.source')}</label>
         <ComfySingleSelect compact id={uid} label={t('declaredPreview.source')} value={String(view.source)}
           options={sources} onChange={chooseSource}/></div>}
-      {(frames.length>1 || (frames.length && index<0)) ? <div class="ap-declared-field">
+      {sequenceSource.value && (frames.length>1 || (frames.length && index<0)) ? <div class="ap-declared-field">
         <label for={uid+'f'}>{t('nodeComponents.previewFile')}</label>
         <ComfySingleSelect compact id={uid+'f'} label={t('nodeComponents.previewFile')} value={view.frame??''}
           options={frames.map(f=>({value:f.id,label:f.name}))} onChange={chooseFrame}/>
@@ -285,7 +296,9 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       model={model} selected={selected} size={response.original} fields={fields}/>;
     const comparisonStatus = response?.independent_stretch ? t('declaredPreview.independent')
       : comparing() && src && !before ? t('nodePreview.unaligned') : '';
-    const issue = status.value || referenceError.value || comparisonStatus;
+    const issue = loading.value ? (src ? '' : t('nodePreview.loading')) : status.value || referenceError.value || comparisonStatus;
+    const progress = () => loading.value && src
+      ? <div class="ap-preview-progress" role="status">{t('nodePreview.loading')}</div> : null;
     const failures = response?.failures ?? [];
     const partial = failures.length && response ? <details><summary>{t('declaredPreview.partial',
       {ok:response.total-failures.length,total:response.total})}</summary>
@@ -297,29 +310,29 @@ export const DeclaredPreview = defineComponent((props:Props) => {
           if (view.expanded) {if (!inspector.value) void load();}
           else closeIfHidden();
         })}
-        {view.expanded && liveButton()}
-        {view.expanded && button(t('actions.refresh'),refresh,undefined,busy.value)}
         {view.expanded && button(t('nodePreview.openImage'),()=>{
           inspector.value=true;
+          if (!data.value && !controller) void load();
         })}
       </div>
       {view.expanded && <>{toolbar('n')}
         <div class="ap-canvas-preview">
           {src ? (overlay() || <img src={src} alt={source.value.port} draggable={false}/>) : <span role="status">{issue}</span>}
+          {progress()}
         </div>
         {overlay(true)}{partial}
       </>}
       {inspector.value && <Inspector title={props.def.display_name}
         preview={{before,after:src,labels,aligned:comparing()?response?.aligned:!!before,width:response?.dimensions?.[0],height:response?.dimensions?.[1]}}
         imageEditor={editing.value?overlay():undefined} status={issue}
-        tools={<>{liveButton()}
+        tools={<>
+          {progress()}
           {source.value.direction==='output' && viewer.sources.some(s=>s.direction==='input') &&
             button(t('nodePreview.compare'),()=>{compare.value=!compare.value;refresh();},compare.value)}
           {field && button(t(editing.value?'declaredPreview.view':'declaredPreview.edit'),
           ()=>{editing.value=!editing.value;})}</>}
         parameters={<>{toolbar('i')}{props.controls()}{overlay(true)}{partial}</>}
         onReset={()=>{for (const f of props.def.parameters) model.write(f.id,f.default);}}
-        onRefresh={refresh} refreshDisabled={busy.value}
         onClose={()=>{inspector.value=false;closeIfHidden();}}/>}
     </section>;
   };

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from ...core.config import write_json_atomically
 from ...assets.fits import SUFFIXES
 from ...core.errors import FailureEvidence, StorageError, classify_failure
+from ...storage.aggregation import omitted_members
 from ...storage.paths import checked_path, safe_join_workspace
 from ..definition import Output
 from ..registry import Registration
@@ -69,6 +70,10 @@ def execute_node(entry: Registration, inputs: dict[str, object], storage: AstroP
                 if not generated:
                     raise StorageError("INVALID_REQUEST", "Batch has no enabled image destinations")
                 failures = run_batch(entry.node, ctx)
+                omitted = omitted_members(Path(ctx[entry.node.execution.source]), storage.node_results.root)
+                omitted.extend(failure.filename for failure in failures)
+                if omitted:
+                    write_json_atomically(run / "omitted.json", {"names": omitted})
                 returned = None
             else:
                 returned = entry.backend(ctx)

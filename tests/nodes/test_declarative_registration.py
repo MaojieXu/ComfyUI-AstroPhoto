@@ -58,10 +58,28 @@ def test_registration_with_host_double_without_processing_bundle(extension):
     classes = asyncio.run(plugin.get_node_list())
     by_id = {node.define_schema().node_id: node for node in classes}
     assert len(BUNDLE.nodes) == 4 and len(BUNDLE.registrations) == 5
-    assert len(classes) == len(by_id) == 10
+    assert len(classes) == len(by_id) == 12
+    assert {key for key, cls in by_id.items() if cls.astrophoto_registration.bundle_id == "test"} == {
+        "TestMultiplyPixels", "TestMultiplyPixelsBatch", "TestResult", "TestAverage", "TestAdd"}
     assert by_id["TestMultiplyPixels"].astrophoto_registration.node is multiply.NODE
     assert by_id["AstroPhotoFileSource"].astrophoto_registration.bundle_id == "core"
     assert plugin.processing_bundle is None
     with pytest.raises(ValueError, match="conflicts"):
         conflict = SoftwareBundle("demo", (replace(multiply.NODE, node_id="AstroPhotoFileSource"),))
         asyncio.run(extension.module.AstroPhotoExtension(node_bundles=(conflict,)).get_node_list())
+
+
+def test_registration_is_inert_and_default_changes_reach_both_consumers(extension):
+    calls = []
+    factor = replace(multiply.factor, default=4.0)
+    node = replace(multiply.NODE, parameters=(factor,), components=(Slider(factor), multiply.viewer),
+                   backend=lambda ctx: calls.append(ctx))
+    registration, batch = SoftwareBundle("demo", (node,), lambda: calls.append("env")).registrations
+    for entry in (registration, batch):
+        schema = entry.node_type.define_schema()
+        field, = [field for field in schema.inputs if field.id == "factor"]
+        assert field.options["default"] == 4
+        assert entry.describe()["parameters"][0]["default"] == 4
+        assert entry.describe()["components"][0]["bind"] == "factor"
+        assert not entry.describe().get("feedback")
+    assert calls == []

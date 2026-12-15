@@ -101,13 +101,20 @@ def resolve_folder(storage, source):
                                                           {"source_kind": "registered_collection"}))
         return path
     try:
-        path = canonicalize_root(source)
+        path = checked_path(source)
+        if path.is_file():
+            raise NotADirectoryError
+        path = canonicalize_root(path)
+    except NotADirectoryError as exc:
+        raise StorageError("SOURCE_NOT_FOUND", "The selected path is a file, expected a folder",
+                           diagnostic=FailureEvidence("resolve_source", "source_path_not_folder",
+                                                      {"source_kind": "local_folder"})) from exc
     except StorageError as exc:
         raise StorageError(exc.code, "The folder path is not a usable local path",
                            details=exc.details,
                            diagnostic=FailureEvidence("resolve_source", "source_path_invalid")) from exc
     if not path.is_dir():
-        raise StorageError("SOURCE_NOT_FOUND", "The selected folder is missing or is not a directory",
+        raise StorageError("SOURCE_NOT_FOUND", "The selected folder is missing",
                            diagnostic=FailureEvidence("resolve_source", "source_folder_missing",
                                                       {"source_kind": "local_folder"}))
     return path
@@ -144,11 +151,11 @@ def selected_paths(folder, names):
         return paths
 
 
-def copy_collection(entries, destination, checkpoint, progress):
+def copy_collection(entries, destination, checkpoint, progress, *, results_root=None):
     """Stage one collection in the executor's private run, leaving publication to Core."""
     target = Path(destination)
     with extract_stage("copy"):
-        lease, mapping = aggregate(entries, target.parent, checkpoint, progress)
+        lease, mapping = aggregate(entries, target.parent, checkpoint, progress, results_root=results_root)
         with lease:
             checkpoint()
             if {Path(item).name for _, item in mapping} != {item.name for item in Path(lease.name).iterdir()}:

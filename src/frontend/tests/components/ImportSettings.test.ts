@@ -8,13 +8,14 @@ type Node = Parameters<NonNullable<Extension['nodeCreated']>>[0];
 
 function settingsWidget() {
   const registerExtension = vi.fn<(extension: Extension) => void>();
-  const host = { ...app, registerExtension } as unknown as ComfyApp;
+  const graph = {};
+  const host = { ...app, registerExtension, rootGraphOrUndefined: graph } as unknown as ComfyApp;
   registerFileWidgets(host);
   const widgets = registerExtension.mock.calls.map(([value]) => value)
     .find(value => value.name === 'AstroPhoto.ScientificNodes')!.getCustomWidgets!() as Record<
-      string, (node: Node, name: string) => { widget: { value: unknown; element: HTMLElement; setValue?: (value: unknown) => void } }>;
+      string, (node: Node, name: string) => { widget: { value: unknown; element: HTMLElement; onRemove?: () => void; setValue?: (value: unknown) => void } }>;
   const node = {
-    id: 1, comfyClass: 'AstroPhotoCollectResult', graph: null,
+    id: 1, comfyClass: 'AstroPhotoCollectResult', graph,
     widgets: [] as { name: string; value: unknown }[], inputs: [],
     size: [320, 200], computeSize: () => [320, 200], setSize: vi.fn(),
     getInputLink: () => null, getInputNode: () => null,
@@ -61,4 +62,29 @@ describe('collect node import settings', () => {
     });
     expect(JSON.parse(String(widget.value)).catalog.kind).toBe('image_result');
   });
+});
+
+it.each(['missing', 'invalid', 'multiple'])('a %s receipt clears the previous task and never triggers resubmission', async kind => {
+  const { widget } = settingsWidget().create();
+  const operation = 'abcdef12-3456-4789-abcd-123456789abc';
+  const send = (event: string, prompt: string, ids?: string[]) =>
+    app.api.dispatchEvent(new CustomEvent(event, { detail: { node: '1', prompt_id: prompt,
+      output: { astrophoto_import_task: ids } } }));
+  try {
+    app.api.fetchApi.mockClear();
+    send('execution_start', 'first');
+    send('executing', 'first');
+    send('executed', 'first', [operation]);
+    await vi.waitFor(() => expect(widget.element.textContent).toContain('IMP-ABCDEF12'));
+    send('execution_start', 'next');
+    send('executing', 'next');
+    send('executed', 'first', [operation]);
+    if (kind !== 'missing') send('executed', 'next', kind === 'invalid' ? ['bad'] : [operation, operation]);
+    send('execution_success', 'next');
+    await vi.waitFor(() => expect(widget.element.textContent).toContain('Result unconfirmed'));
+    expect(widget.element.textContent).not.toContain('IMP-');
+    expect(app.api.fetchApi).not.toHaveBeenCalled();
+  } finally {
+    widget.onRemove?.();
+  }
 });

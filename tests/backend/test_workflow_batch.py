@@ -111,3 +111,23 @@ def test_native_partial_receipt_requires_exact_frame_set(batch, bad):
             call(node, "skip")
     else:
         assert call(node, "skip").ui["astrophoto_batch_status"] == ["partial"]
+
+
+def test_native_runs_once_and_empty_input_never_starts(batch):
+    folder, call = batch
+    calls = []
+
+    def native(ctx):
+        calls.append(ctx[multiply.factor])
+        for path in Path(ctx[multiply.image]).iterdir():
+            fits.writeto(Path(ctx.output_path(multiply.result)) / path.name, fits.getdata(path) * ctx[multiply.factor])
+
+    node = replace(multiply.NODE, execution=Batch(multiply.image, native=native))
+    result = call(node)
+    assert calls == [2]
+    np.testing.assert_array_equal(fits.getdata(Path(result.values[0]) / "2.fit"), 4)
+    for path in folder.iterdir():
+        path.unlink()
+    with pytest.raises(StorageError, match="no FITS"):
+        call(node)
+    assert calls == [2]

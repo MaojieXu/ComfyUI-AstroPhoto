@@ -19,6 +19,8 @@ import '@/styles/fits-source.css';
 const isId = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 type SourceProps = { source: string; folder: boolean; select: (value: string) => void };
 
+const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 const SourcePicker = defineComponent((props: SourceProps) => {
   const { t } = useI18n();
   const library = ref(isId(props.source));
@@ -64,7 +66,10 @@ const SourcePicker = defineComponent((props: SourceProps) => {
     cleanup(()=>controller.abort());
     try {
       const rows = await allDocuments(props.folder?'import-groups':'assets',{},controller.signal);
-      if (!controller.signal.aborted) options.value = rows.map(row=>({value:row.id,label:row.name}));
+      if (!controller.signal.aborted) {
+        options.value = rows.map(row => ({ value: row.id, label: row.name }))
+          .sort((a, b) => nameOrder.compare(a.label, b.label));
+      }
     } catch {if (!controller.signal.aborted) selectedError.value=true;}
   },{immediate:true});
   watch(()=>props.source,value=>{library.value=isId(value);});

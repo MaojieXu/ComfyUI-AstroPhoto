@@ -77,6 +77,7 @@ def extension(monkeypatch, tmp_path):
         state.providers.remove(provider)
         state.cache_provider = state.providers[-1] if state.providers else None
 
+    latest.ComfyAPISync = lambda: SimpleNamespace(execution=SimpleNamespace(set_progress=lambda *_: None))
     latest.ComfyAPI = lambda: SimpleNamespace(caching=SimpleNamespace(
         CacheProvider=object, register_provider=register_provider, unregister_provider=unregister_provider))
     latest.io = SimpleNamespace(ComfyNode=type("ComfyNode", (), {}), Schema=SimpleNamespace,
