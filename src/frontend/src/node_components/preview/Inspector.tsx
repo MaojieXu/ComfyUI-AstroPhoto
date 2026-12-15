@@ -24,6 +24,7 @@ import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 import './inspector.css';
 
 export type ComparisonImages = {
+    placeholder?: VNodeChild;
     labels?: { before: string; after: string };
     before?: string;
     after?: string;
@@ -337,6 +338,7 @@ export const Inspector = defineComponent(
                                         scale(event.deltaY < 0 ? 1.12 : 1 / 1.12);
                                     }}
                                 >
+                                    {preview?.placeholder}
                                     {imageEditor && panel('after')}
                                     {!imageEditor && activeMode === 'side' && (
                                         <>
@@ -344,7 +346,7 @@ export const Inspector = defineComponent(
                                             {panel('after')}
                                         </>
                                     )}
-                                    {!imageEditor && activeMode === 'single' && panel(singleOnly ? 'after' : single.value)}
+                                    {!preview?.placeholder && !imageEditor && activeMode === 'single' && panel(singleOnly ? 'after' : single.value)}
                                     {!imageEditor && activeMode === 'wipe' && (
                                         <div
                                             class="ap-inspector-pane"

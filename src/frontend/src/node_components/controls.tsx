@@ -1,13 +1,7 @@
-import { defineComponent, useId, type Ref } from 'vue';
-import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
-import { Switch } from '@/shared/designSystem';
+import { defineComponent, useId } from 'vue';
+import { Input, NumberField, NumberFieldInput, NumberFieldIncrement, NumberFieldDecrement, Slider, Switch, SingleSelect } from '@/shared/designSystem';
 import type { Field } from './bindings';
-
-export interface Parameters {
-  tick: Ref<number>;
-  read: (key: string) => unknown;
-  write: (key: string, value: unknown) => void;
-}
+import type { Parameters } from './parameterBinding';
 
 type Props = { field: Field; kind?: string; model: Parameters };
 
@@ -18,22 +12,25 @@ export const ParameterControl = defineComponent((props: Props) => {
     const label = field.display_name;
     const value = model.read(field.id);
     const update = (next: unknown) => model.write(field.id, next);
-    const number = (slider: boolean) => <input class={slider ? '' : 'ap-input'} type={slider ? 'range' : 'number'}
-      id={slider ? undefined : id} aria-label={slider ? label : undefined} min={field.min} max={field.max}
-      step={field.step ?? (field.type === 'Int' ? 1 : 'any')} value={Number(value)}
-      onInput={event => {
-        const input = event.target as HTMLInputElement;
-        if (input.validity.valid && Number.isFinite(input.valueAsNumber)) update(input.valueAsNumber);
-      }}
-      onBlur={event => { (event.target as HTMLInputElement).value = String(model.read(field.id)); }} />;
+    const step = field.step ?? (field.type === 'Int' ? 1 : 0.01);
+    const numeric = {min:field.min,max:field.max,step};
+    const sliding = kind === 'Slider';
     return <div class="ap-declared-field">
       <label for={id}>{label}</label>
-      {field.options ? <ComfySingleSelect id={id} compact label={label} value={String(value)}
-        options={field.options.map(key => ({ value: key, label: key }))} onChange={update} />
+      {field.options ? <SingleSelect accessibleLabel={label} modelValue={String(value)}
+        options={field.options.map(key=>({value:key,name:key}))} onUpdate:modelValue={v=>{if(v!==undefined) update(v);}}/>
         : field.type === 'Boolean' ? <Switch {...{id}} aria-label={label} modelValue={Boolean(value)} onUpdate:modelValue={update} />
-        : field.type === 'String' ? <input id={id} class="ap-input" value={String(value ?? '')}
-            onChange={event => update((event.target as HTMLInputElement).value)} />
-        : <div class="ap-declared-numeric">{kind === 'Slider' && number(true)}{number(false)}</div>}
+        : field.type === 'String' ? <Input {...{id}} aria-label={label} modelValue={String(value ?? '')} onUpdate:modelValue={update}/>
+        : <div class="ap-declared-numeric">
+            {sliding && <Slider {...numeric} aria-label={label} modelValue={[Number(value)]}
+              onUpdate:modelValue={values=>{if(values?.length) update(values[0]);}}/>}
+            <NumberField {...numeric} modelValue={Number(value)} onUpdate:modelValue={update}
+              formatOptions={{useGrouping:false, maximumFractionDigits:Math.max(3, String(step).split('.')[1]?.length ?? 0)}}>
+              {!sliding && <NumberFieldDecrement/>}
+              <NumberFieldInput {...{id}} aria-label={label}/>
+              {!sliding && <NumberFieldIncrement/>}
+            </NumberField>
+          </div>}
     </div>;
   };
-}, {props: ['field', 'kind', 'model']});
+},{props: ['field', 'kind', 'model']});

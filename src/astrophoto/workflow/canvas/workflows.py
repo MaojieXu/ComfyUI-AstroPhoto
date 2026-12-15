@@ -9,6 +9,9 @@ from .schemas import WORKFLOW_LIST_OPTIONS
 
 def validate_workflow_command(runtime, payload):
     action = payload["action"]
+    if action == "draft_save_as":
+        workflow_path(runtime, payload["path"])
+        return
     if not action.startswith("workflow_") or action in {"workflow_new", "workflow_run"}:
         return
     if action == "workflow_list":

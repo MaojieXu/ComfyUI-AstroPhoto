@@ -1,5 +1,6 @@
 {
   "canvasBridge": {
+    "autoQueue": "ComfyUI 已开启变更时自动执行。Agent 的修改可能触发工作流运行。",
     "label": "画布",
     "connected": "画布已连接",
     "disconnected": "画布未连接",
@@ -717,6 +718,15 @@
     "previewFile": "预览文件"
   },
   "declaredPreview": {
+    "input": "等待图像输入",
+    "connect": "请连接{ports}端口",
+    "file": "请选择图像文件",
+    "folder": "请选择图像文件夹",
+    "selection": "请先选择要处理的文件",
+    "invalidFits": "无法读取 FITS 图像",
+    "failure": "无法生成预览",
+    "diagnostics": "诊断详情",
+    "notFound": "未找到图像，请检查文件路径",
     "disconnected": "输入 {port} 没有有效连线",
     "retryList": "重新读取",
     "matches": "，匹配 {count}，其中已选 {selected}",

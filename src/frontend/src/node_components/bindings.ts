@@ -15,7 +15,7 @@ export type FileNodeWidget = {
 
 export type Source = { direction: 'input' | 'output'; port: string };
 export type Field = { id: string; display_name: string; type: string; prefix?: string; default?: unknown; min?: number; max?: number;
-  step?: number; options?: string[]; relative_to?: Source };
+  required?: boolean; step?: number; options?: string[]; relative_to?: Source };
 export type Viewer = { type: 'Preview'; id: string; default: Source; sources: Source[] };
 export type Control = { type: 'Slider' | 'Toggle' | 'Select' | 'NumberField'; bind: string };
 export type Selector = { type: 'RectSelector' | 'PointsSelector'; view: string; bind: string };
@@ -24,6 +24,7 @@ export type Definition = { display_name: string; inputs: Field[]; extra_inputs: 
 export type Declared = { mode: 'declared'; node_type: string; definition: Definition; zh: Definition };
 export type NodeBinding = NodeWidget | FileNodeWidget | Declared;
 const bindings = new WeakMap<ComfyApp, Promise<Map<string, NodeBinding>>>();
+export const previewStatus = new WeakMap<object,Map<string,()=>{port:string;direction:string;state:string;version?:string;frame?:string}>>();
 const optionalString = (value: unknown) => value === null || typeof value === 'string';
 const stringList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string');
 const optionalInspector = (value: unknown) => value === null ||

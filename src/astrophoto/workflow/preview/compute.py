@@ -326,7 +326,11 @@ def execute(storage, call, directory, paths, checkpoint, geometry, inherited_ran
     with ExitStack() as resources:
         values = bind_inputs(entry, {**preview_parameters(call, geometry), **paths}, storage, resources, {})
         env = entry.get_env() if entry.get_env else None
-        ctx = ExecutionContext(values, {}, env, checkpoint, on_error=call.on_error)
+        scale = 1.0
+        if geometry:
+            (width, height), (pw, ph) = next(iter(geometry.values()))
+            scale = (pw / width + ph / height) / 2
+        ctx = ExecutionContext(values, {}, env, checkpoint, on_error=call.on_error, preview_scale=scale)
         for port in entry.node.outputs:
             if port.enabled_when and not port.enabled_when(ctx):
                 continue

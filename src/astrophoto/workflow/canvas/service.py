@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from ...core.errors import FailureEvidence, StorageError
 from ..execution.artifacts import registered_output
 from ..preview.schemas import CompareInput
-from .schemas import CanvasEnvelope, valid_id
+from .schemas import DRAFT_READ, DRAFT_WRITE, CanvasEnvelope, valid_id
 from .workflows import validate_workflow_command
 
 MAX_COMMANDS = 256
@@ -68,7 +68,8 @@ async def dispatch_command(runtime, broker, body, *, size=None, on_change=None):
             size = len(json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
         except (ValueError, TypeError, RecursionError):
             raise CanvasError("INVALID_REQUEST", 400, "validate_canvas_request", "validate_input") from None
-    if size > MAX_WORKFLOW_MESSAGE or (size > MAX_MESSAGE and payload["action"] != "workflow_import"):
+    large = payload["action"] in {"workflow_import", "draft_replace", "draft_patch"}
+    if size > (MAX_WORKFLOW_MESSAGE if large else MAX_MESSAGE):
         raise CanvasError("CANVAS_REQUEST_TOO_LARGE", 413, "read_canvas_request", "canvas_message_too_large")
     try:
         validate_workflow_command(runtime, payload)
@@ -233,6 +234,13 @@ class CanvasBroker:
     def finish(self, session, command_id, reply):
         ticket = self.commands.get(command_id)
         if ticket and ticket.session == session and not ticket.result.done():
+            action = ticket.payload["action"]
+            if action in DRAFT_READ | DRAFT_WRITE and reply["state"] in {"completed", "partial"}:
+                if not _valid_draft(ticket.payload, reply):
+                    reply = {"state": "unconfirmed", "error": "INVALID_RESPONSE",
+                             "stage": "validate_receipt", "reason_code": "response_contract_invalid"}
+                elif action in DRAFT_WRITE and ticket.on_change and reply.get("render") != "unchanged":
+                    ticket.on_change()
             # The ticket outlives a cancelled or timed-out caller. Only its creator owns the notification.
             if ticket.payload["action"] == "apply" and reply["state"] == "completed":
                 if not _valid_edit(ticket.payload, reply):
@@ -246,3 +254,32 @@ class CanvasBroker:
         for command_id, ticket in self.commands.items():
             if ticket.session == session:
                 self.finish(session, command_id, {"state": "unconfirmed"})
+
+
+def _valid_draft(payload, reply):
+    action = payload["action"]
+    if reply["state"] == "completed" and reply.get("error"):
+        return False
+    if action == "draft_list":
+        items = reply.get("canvases")
+        return reply["state"] == "completed" and isinstance(items, list) and all(
+            isinstance(item, dict) and valid_id(item.get("canvas_id")) and type(item.get("active")) is bool
+            and isinstance(item.get("name"), str) and type(item.get("modified")) is bool for item in items
+        )
+    if reply.get("canvas_id") != payload["canvas_id"] or not valid_id(reply.get("revision")):
+        return False
+    if action in {"draft_save", "draft_save_as"}:
+        return (isinstance(reply.get("path"), str) and reply["path"] == payload.get("path", reply["path"])
+                and re.fullmatch("[a-f0-9]{64}", str(reply.get("file_revision"))) is not None
+                and reply.get("sync_state") == ("synced" if reply["state"] == "completed" else "failed"))
+    if reply["state"] != "completed":
+        return False
+    if action in {"draft_node", "draft_update"}:
+        return (type(reply.get("node_id")) is int and reply["node_id"] == payload["node_id"]
+                and isinstance(reply.get("parameters"), dict)
+                and payload.get("parameters", {}).keys() <= reply["parameters"].keys())
+    if action == "draft_get":
+        return isinstance(reply.get("workflow"), dict) and isinstance(reply["workflow"].get("nodes"), list)
+    if action == "draft_inspect":
+        return isinstance(reply.get("nodes"), list) and isinstance(reply.get("edges"), list)
+    return reply.get("render") in {"load", "local", "unchanged"}

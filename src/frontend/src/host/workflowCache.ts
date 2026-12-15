@@ -1,12 +1,12 @@
 import type { LGraph, LGraphNode, Subgraph } from '@comfyorg/comfyui-frontend-types';
 import { ApiError, isRecord } from '../api/client';
 import type { ComfyApp } from './comfy';
-import { readonly, ref } from 'vue';
+import { readonly, ref, watch } from 'vue';
 
 type Workflow = ComfyApp['extensionManager']['workflow']['openWorkflows'][number];
 export type CacheNode = { tab_id: string; node_id: string };
 
-type Tab = { id: string; nodes: string[] | null; graphState: Workflow['activeState'] };
+type Tab = { id: string; nodes: string[] | null; graphState: Workflow['activeState']; tracker: Workflow['changeTracker'] };
 type CachePage = ReturnType<typeof createCachePage>;
 const pages = new WeakMap<ComfyApp, CachePage>();
 
@@ -21,6 +21,10 @@ export function workflowCache(host: ComfyApp) {
 function createCachePage(host: ComfyApp) {
   const workflowStore = host.extensionManager.workflow;
   const tabs = new Map<string, Tab>();
+  const viewOwners = new WeakMap<Workflow,object>();
+  function viewOwner(workflow:Workflow) {
+    return viewOwners.get(workflow) ?? workflow;
+  }
   const observedGraphs = new Set<LGraph | Subgraph>();
   let revision = 0;
   let sent = -1;
@@ -38,6 +42,29 @@ function createCachePage(host: ComfyApp) {
   const confirmed = ref(-1);
 
   const changed = () => { dirty = true; };
+  const loading = ref(false);
+  const busy = () => loading.value || host.configuringGraph || workflowStore.isBusy;
+  function beginLoad() {
+    loading.value = true;
+    dirty = true;
+  }
+  function endLoad() {
+    loading.value = false;
+    dirty = true;
+    poll();
+  }
+
+  function retireClosed(open: Set<string>) {
+    for (const key of tabs.keys()) {
+      if (!open.has(key)) {
+        tabs.delete(key);
+        revision++;
+      }
+    }
+  }
+  watch(() => workflowStore.openWorkflows?.map(w => w.instanceId) ?? [], ids => {
+    if (!workflowStore.isBusy) retireClosed(new Set(ids));
+  }, {flush:'sync'});
 
   function collectLiveNodes(root: LGraph) {
     const graphSet = new Set<LGraph | Subgraph>();
@@ -71,7 +98,7 @@ function createCachePage(host: ComfyApp) {
   }
 
   function scan() {
-    if (host.configuringGraph || workflowStore.isBusy) return;
+    if (busy()) return;
     const active = workflowStore.activeWorkflow;
     const root = host.rootGraphOrUndefined;
     const open = new Set<string>();
@@ -80,12 +107,14 @@ function createCachePage(host: ComfyApp) {
       if (!key) continue;
       open.add(key);
       let tab = tabs.get(key);
-      if (!tab) {
-        tab = { id: crypto.randomUUID(), nodes: null, graphState: null };
+      // A persisted file can reuse its workflow object after unload and reopen.
+      if (!tab || (tab.tracker && workflow.changeTracker !== tab.tracker)) {
+        tab = { id: crypto.randomUUID(), nodes: null, graphState: null, tracker:workflow.changeTracker };
         tabs.set(key, tab);
         revision++;
         if (active === workflow) dirty = true;
       }
+      tab.tracker = workflow.changeTracker;
       let ids: string[] | undefined;
       if (active === workflow && root && host.isGraphReady) {
         if (dirty || root !== liveGraph || activeInstance !== key) ids = collectLiveNodes(root);
@@ -105,12 +134,7 @@ function createCachePage(host: ComfyApp) {
         }
       }
     }
-    for (const key of tabs.keys()) {
-      if (!open.has(key)) {
-        tabs.delete(key);
-        revision++;
-      }
-    }
+    retireClosed(open);
   }
 
   function setConnection(next?: WebSocket) {
@@ -119,8 +143,7 @@ function createCachePage(host: ComfyApp) {
     receipt?.reject(new ApiError('network'));
     receipt = undefined;
     connection = next;
-    // Each connection owns its directories. A reconnect must publish fresh tab IDs.
-    tabs.clear();
+    // Re-publish the same open tabs to the new connection after storage is ready.
     dirty = true;
     sent = -1;
     retryAt = 0;
@@ -167,11 +190,11 @@ function createCachePage(host: ComfyApp) {
 
   async function sync() {
     const socket = connection;
-    if (!storageReady.value || !socket || socket.readyState !== WebSocket.OPEN) return;
+    if (busy() || !storageReady.value || !socket || socket.readyState !== WebSocket.OPEN) return;
     scan();
     if (!pending && sent !== revision) {
       pending = (async () => {
-        while (storageReady.value && connection === socket && socket.readyState === WebSocket.OPEN && sent !== revision) {
+        while (!busy() && storageReady.value && connection === socket && socket.readyState === WebSocket.OPEN && sent !== revision) {
           const snapshot = revision;
           const open = Object.fromEntries([...tabs.values()].map(tab => [tab.id, tab.nodes]));
           await new Promise<void>((resolve, reject) => {
@@ -189,7 +212,7 @@ function createCachePage(host: ComfyApp) {
   }
 
   function poll() {
-    if (!storageReady.value || !connection) return;
+    if (busy() || !storageReady.value || !connection) return;
     scan();
     if (!pending && Date.now() >= retryAt && sent !== revision) {
       void sync().catch(error => {
@@ -207,13 +230,36 @@ function createCachePage(host: ComfyApp) {
   async function tabId() {
     const workflow = workflowStore.activeWorkflow;
     const socket = connection;
-    if (!storageReady.value || !workflow || !socket) return;
+    if (busy() || !storageReady.value || !workflow || !socket) return;
     await sync();
-    if (storageReady.value && connection === socket && socket.readyState === WebSocket.OPEN &&
+    if (!busy() && storageReady.value && connection === socket && socket.readyState === WebSocket.OPEN &&
         sent === revision && workflow === workflowStore.activeWorkflow) return tabs.get(workflow.instanceId)?.id;
   }
 
-  return { tabId, confirmed: readonly(confirmed), setConnection, setStorageReady, storageReady: readonly(storageReady), connected: readonly(connected),
+  function canvases() {
+    if (busy()) throw new Error('CANVAS_BUSY');
+    scan();
+    return workflowStore.openWorkflows.map(workflow => {
+      const tab = tabs.get(workflow.instanceId);
+      if (!tab) throw new Error('CANVAS_UNAVAILABLE');
+      return { canvas_id: tab.id, active: workflow === workflowStore.activeWorkflow,
+        name: workflow.filename ?? workflow.path, modified: workflow.isModified || workflow.isTemporary };
+    });
+  }
+
+  function rebind(previous: Workflow, current: Workflow) {
+    const tab = tabs.get(previous.instanceId);
+    if (!tab) throw new Error('CANVAS_TARGET_CHANGED');
+    tabs.delete(previous.instanceId);
+    tab.tracker = current.changeTracker;
+    tabs.set(current.instanceId, tab);
+    viewOwners.set(current,viewOwner(previous));
+    dirty = true;
+    revision++;
+  }
+
+  return { tabId, canvases, rebind, viewOwner, beginLoad, endLoad, loading:readonly(loading),
+    confirmed: readonly(confirmed), setConnection, setStorageReady, storageReady: readonly(storageReady), connected: readonly(connected),
     acknowledge, resync, generation, changed: () => { changed(); poll(); } };
 }
 

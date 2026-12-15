@@ -36,6 +36,22 @@ def test_reject_duplicate_ids_and_wrong_field_identity():
             SoftwareBundle("demo", (replace(multiply.NODE, components=(invalid,)),))
 
 
+def test_native_number_display_and_fits_range(extension):
+    from astrophoto_software.test.bundle import PreviewBundle
+
+    entries = {entry.node_id: entry for entry in PreviewBundle.registrations}
+    for suffix in ("", "Batch"):
+        schema = entries["TestGaussianDenoise" + suffix].node_type.define_schema()
+        controls = {field.id: field.options for field in schema.inputs}
+        assert controls["sigma"]["display_mode"] == "slider"
+        assert controls["strength"]["step"] == 0.05
+        schema = entries["TestLinearStretch" + suffix].node_type.define_schema()
+        controls = {field.id: field.options for field in schema.inputs}
+        for name in ("black", "white"):
+            assert controls[name]["display_mode"] == "number"
+            assert controls[name]["min"] < -65535 and controls[name]["max"] > 65535
+
+
 def test_extra_inputs_and_group_provider(extension):
     ref = Input("reference", "IMAGE_PATH", preview=True)
     area = Parameter("area", "Rect", relative_to=ref)

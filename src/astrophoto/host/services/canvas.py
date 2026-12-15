@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from ...core.errors import FailureEvidence, StorageError
 from ...workflow.canvas import service as canvas_service
+from ...workflow.canvas.schemas import DRAFT_READ, DRAFT_WRITE, valid_id
 
 
 class CanvasCalls:
@@ -22,9 +23,35 @@ class CanvasCalls:
         """Return the pages a canvas caller may target."""
         return canvas_service.sessions(self._broker)
 
+    async def canvases(self):
+        """Discover open drafts without exposing the transport as a target."""
+        pages = await self.sessions()
+        result = []
+        for session in pages["sessions"]:
+            reply = await self.dispatch(session, {"action": "draft_list"})
+            if reply["state"] != "completed":
+                raise StorageError(canvas_service.receipt_error(reply))
+            result.extend(reply["canvases"])
+        return result
+
+    async def online(self, canvas_id, action, command_id=None, **fields):
+        """Route a draft operation only to its owning page, without selecting another tab."""
+        if (action not in (DRAFT_READ | DRAFT_WRITE) - {"draft_list"} or not valid_id(canvas_id)
+                or (action in DRAFT_WRITE and not valid_id(str(command_id)))):
+            raise StorageError("INVALID_CANVAS_REQUEST")
+        pages = await self.sessions()
+        for session in pages["sessions"]:
+            reply = await self.dispatch(session, {"action": "draft_list"})
+            if reply["state"] != "completed":
+                raise StorageError(canvas_service.receipt_error(reply))
+            if any(item["canvas_id"] == canvas_id for item in reply["canvases"]):
+                return await self.dispatch(session, {"action": action, "canvas_id": canvas_id, **fields}, command_id)
+        raise StorageError("CANVAS_TARGET_CHANGED" if pages["sessions"] else "CANVAS_UNAVAILABLE")
+
     async def dispatch(self, session_id, payload, command_id=None, *, on_change=None):
         """Send one canvas command after the same envelope and path checks its route applies."""
         if command_id is None and isinstance(payload, dict) and payload.get("action") in (
+            *DRAFT_READ,
             "inspect", "find", "node_search", "node_describe", "canvas_list_subgraphs",
             "node_inspect", "workflow_list", "workflow_get",
         ):

@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from typing_extensions import TypedDict
 
 
@@ -23,6 +23,10 @@ def canonical_id(value: str) -> str:
 CanvasID = Annotated[str, AfterValidator(canonical_id)]
 
 
+DRAFT_READ = {"draft_list", "draft_get", "draft_inspect", "draft_node"}
+DRAFT_WRITE = {"draft_replace", "draft_patch", "draft_update", "draft_save", "draft_save_as"}
+
+
 class CanvasCommand(BaseModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
@@ -30,7 +34,38 @@ class CanvasCommand(BaseModel):
         "inspect", "find", "apply", "node_search", "node_describe", "canvas_list_subgraphs", "canvas_open_subgraph",
         "workflow_list", "workflow_get", "workflow_new", "workflow_open", "workflow_save", "workflow_rename",
         "workflow_delete", "workflow_import", "workflow_run", "node_inspect",
+        "draft_list", "draft_inspect", "draft_get", "draft_node", "draft_update",
+        "draft_replace", "draft_patch", "draft_save", "draft_save_as",
     ]
+
+    @model_validator(mode="after")
+    def validate_draft(self):
+        """Validate online actions separately from file and legacy commands."""
+        if self.action not in DRAFT_READ | DRAFT_WRITE:
+            return self
+        fields = self.model_extra or {}
+        allowed = set()
+        if self.action != "draft_list":
+            allowed.add("canvas_id")
+            if not valid_id(fields.get("canvas_id")):
+                raise ValueError("Missing canvas ID")
+        if self.action in {"draft_node", "draft_update"}:
+            allowed.add("node_id")
+            if type(fields.get("node_id")) is not int or fields["node_id"] < 0:
+                raise ValueError("Invalid node ID")
+        for action, key, kind in (("draft_update", "parameters", dict), ("draft_replace", "workflow", dict),
+                                  ("draft_patch", "patch", list), ("draft_save_as", "path", str)):
+            if self.action == action:
+                allowed.add(key)
+                if not isinstance(fields.get(key), kind):
+                    raise ValueError(f"Invalid {key}")
+        if self.action == "draft_save_as":
+            allowed.add("overwrite")
+            if type(fields.get("overwrite", False)) is not bool:
+                raise ValueError("Invalid overwrite")
+        if fields.keys() - allowed:
+            raise ValueError("Unexpected draft fields")
+        return self
 
 
 class CanvasEnvelope(BaseModel):

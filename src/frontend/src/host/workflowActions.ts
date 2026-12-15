@@ -1,7 +1,65 @@
 import type { ComfyApp } from './comfy';
 import { httpError, isRecord } from '../api/client';
+import { workflowCache } from './workflowCache';
 
 const prefix = 'workflows/';
+
+export async function saveDraft(host:ComfyApp, request:Record<string,unknown>, guard:()=>void) {
+  const store = host.extensionManager.workflow;
+  const original = store.activeWorkflow;
+  if (!original) throw new Error('CANVAS_UNAVAILABLE');
+  const saveAs = request.action==='draft_save_as';
+  if (!saveAs && (!original.isPersisted || !original.path.startsWith(prefix))) throw new Error('WORKFLOW_PATH_REQUIRED');
+  const path = safePath(saveAs ? request.path : original.path.slice(prefix.length));
+  const destination = prefix+path;
+  if (store.openWorkflows.some(w=>w!==original && w.path.toLowerCase()===destination.toLowerCase()))
+    throw new Error('WORKFLOW_OPEN');
+  original.changeTracker?.prepareForSave();
+  const data = host.rootGraph.serialize();
+  const content = JSON.stringify(data);
+  guard();
+  let response:Response;
+  try {
+    response = await host.api.storeUserData(destination,content,{
+      overwrite:!saveAs || request.overwrite===true, stringify:false, throwOnError:false, full_info:true,
+    });
+  } catch (error) {
+    console.error('Workflow write response lost',error);
+    return {state:'unconfirmed',path,error:'WORKFLOW_RESULT_UNCONFIRMED'};
+  }
+  if (response.status>=500) return {state:'unconfirmed',path,error:'WORKFLOW_RESULT_UNCONFIRMED'};
+  check(response);
+  const saved = {path,file_revision:await revision(content)};
+  try {
+    // syncWorkflows excludes temporary entries, including a first save to the same name.
+    if (original.isTemporary && original.path===destination) {
+      const info:unknown = await response.json();
+      if (!isRecord(info) || info.path!==destination || typeof info.size!=='number' || info.size<0 ||
+          typeof info.modified!=='number') throw new Error('WORKFLOW_METADATA_INVALID');
+      original.lastModified=info.modified;
+      original.size=info.size;
+    }
+    await store.syncWorkflows();
+    guard();
+    const target = store.getWorkflowByPath(destination);
+    if (!target?.isPersisted || store.activeWorkflow!==original) throw new Error('WORKFLOW_SYNC_FAILED');
+    if (target!==original) {
+      await target.load();
+      guard();
+      const current = await store.openWorkflow(target);
+      workflowCache(host)!.rebind(original,current);
+      await store.closeWorkflow(original);
+    }
+    target.content=target.originalContent=content;
+    target.changeTracker?.reset(JSON.parse(content));
+    target.isModified=false;
+    target.changeTracker?.captureCanvasState();
+    return {...saved,sync_state:'synced',modified:target.isModified};
+  } catch (error) {
+    console.error('Workflow written, association or list not synchronized',error);
+    return {...saved,state:'partial',sync_state:'failed',error:'WORKFLOW_SYNC_FAILED'};
+  }
+}
 const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
 function safePath(value: unknown, folder = false): string {
   if (typeof value !== 'string' || value.length > 240 || (!folder && !value.endsWith('.json')) ||

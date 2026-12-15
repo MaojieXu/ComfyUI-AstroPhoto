@@ -6,11 +6,13 @@ import { storageSession } from '@/features/storage/storageSession';
 import { cacheNode, workflowCache } from '@/host/workflowCache';
 import { ApiError, isRecord, requestJson } from '@/api/client';
 import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
-import { Button } from '@/shared/designSystem';
+import { Button, Switch } from '@/shared/designSystem';
 import type { Definition, NodeBinding, Viewer } from '../bindings';
-import type { Parameters } from '../controls';
+import { previewStatus } from '../bindings';
+import type { Parameters } from '../parameterBinding';
 import { GeometryEditor } from '../selectors';
 import { Inspector } from './Inspector';
+import { missingPreview, type MissingPreview } from './readiness';
 import { dependencies, graphInputs } from './graph';
 import { defaultPreviewFactor } from './settings';
 import './declared.css';
@@ -34,11 +36,12 @@ function failureText(error: unknown) {
 
 export const DeclaredPreview = defineComponent((props:Props) => {
   const {host,node,viewer,model} = props;
-  const {t} = useI18n();
+  const {t,locale} = useI18n();
   const id = useId();
   const store = host.extensionManager.workflow;
   const workflow = store.activeWorkflow;
-  const tab = workflow ?? node;
+  const cache = workflowCache(host);
+  const tab = workflow ? cache?.viewOwner?.(workflow) ?? workflow : node;
   if (!sessions.has(tab)) sessions.set(tab,reactive({views:new Map<string,Selection>()}));
   const session = sessions.get(tab)!;
   const owner = String(node.id)+'/'+viewer.id;
@@ -48,16 +51,17 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const view = session.views.get(owner)!;
   const inspector = ref(false);
   const editing = ref(true);
-  const compare = ref(false);
+  const firstOutput = viewer.sources.findIndex(s=>s.direction==='output');
   const inputs = viewer.sources.filter(s=>s.direction==='input').map(s=>({
     value:s.port,label:[...props.def.inputs,...props.def.extra_inputs].find(f=>f.id===s.port)?.display_name ?? s.port,
   }));
   const comparisonPort = ref(inputs[0]?.value);
-  const comparing = ()=>compare.value && inspector.value && source.value.direction==='output';
+  const comparing = ()=>inspector.value && inputs.length>0 && source.value.direction==='output';
   const selected = reactive({index:0});
   const visible = ()=>view.expanded || inspector.value;
   const storage = storageSession(host);
-  const active = ()=>(storage?.foreground.value ?? true) && workflow===store.activeWorkflow && !store.isBusy && !host.configuringGraph && !!node.graph;
+  const sameTab = ()=>workflow===store.activeWorkflow || (store.activeWorkflow && cache?.viewOwner?.(store.activeWorkflow)===tab);
+  const active = ()=>(storage?.foreground.value ?? true) && sameTab() && !cache?.loading?.value && !store.isBusy && !host.configuringGraph && !!node.graph;
   const source = computed(()=>viewer.sources[view.source]);
   const sequenceSource = computed(()=>{
     const current = source.value;
@@ -82,13 +86,21 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const reference = shallowRef<Result>();
   const referenceError = ref('');
   const status = ref('');
+  const missing = shallowRef<MissingPreview>();
+  const diagnostic = ref('');
   const loading = ref(false);
   let controller: AbortController | undefined;
   let debounce = 0;
   let previous: ReturnType<typeof observed> | undefined;
   let foreground = false;
   let awaitingTab = false;
-  const cache = workflowCache(host);
+  let stale = false;
+  if (!previewStatus.has(node)) previewStatus.set(node,new Map());
+  previewStatus.get(node)!.set(viewer.id,()=>{
+    const state = !visible() ? 'hidden' : waiting() ? 'waiting' : stale || changed(observed()) ? 'stale' :
+      loading.value ? 'pending' : missing.value ? 'missing' : diagnostic.value ? 'failed' : data.value?.image ? 'ready' : 'empty';
+    return {...source.value,state,...(state==='ready' ? {version:data.value?.version,frame:data.value?.frame} : {})};
+  });
   function waiting() {
     if (!storage) return '';
     const state = storage.lifecycle.value;
@@ -133,6 +145,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     stop();
     if (waiting()) { foreground = false; loading.value = false; return; }
     awaitingTab = false;
+    stale = false;
     const snapshot = observed();
     syncMembers(snapshot.members);
     previous = snapshot;
@@ -141,8 +154,17 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const {signal} = controller;
     loading.value = true;
     status.value = '';
+    diagnostic.value = '';
     const current = source.value;
     try {
+      const graph = graphInputs(host,props.bindings);
+      missing.value = missingPreview(graph,props.bindings,String(node.id),current,locale.value.startsWith('zh'));
+      if (missing.value) {
+        data.value=undefined;
+        candidates.value=[];
+        view.frame=view.sequenceFrame=undefined;
+        return;
+      }
       if (!data.value) status.value = t('declaredPreview.notReady');
       const location = await cacheNode(host,node);
       if (signal.aborted || !active()) return;
@@ -153,7 +175,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
         compare_input: comparing()
           ? comparisonPort.value : undefined };
       const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
-        sequence:++nextSnapshot,tab:location.tab_id,graph:graphInputs(host,props.bindings),binning:defaultPreviewFactor.value,target,
+        sequence:++nextSnapshot,tab:location.tab_id,graph,binning:defaultPreviewFactor.value,target,
       },signal,null);
       if (signal.aborted || !active()) return;
       if (changed(observed())) { scan(); return; }
@@ -173,20 +195,30 @@ export const DeclaredPreview = defineComponent((props:Props) => {
           candidates.value = details.frames;
           if (typeof details.frame==='string') view.frame = details.frame;
         }
-        const gap = details?.missing_node && details?.missing_port
-          ? t('declaredPreview.disconnected',{port:String(details.missing_node)+' / '+String(details.missing_port)}) : '';
-        status.value = [t('nodePreview.failed'),node.id,current.port,gap,failureText(error)].filter(Boolean).join(' · ');
+        if (details?.missing_port) {
+          const owner=host.rootGraphOrUndefined?.nodes.find(n=>String(n.id)===String(details.missing_node));
+          const binding=owner && props.bindings.get(owner.comfyClass ?? '');
+          const def=binding?.mode==='declared' ? (locale.value.startsWith('zh') ? binding.zh : binding.definition) : undefined;
+          const port=def && [...def.inputs,...def.extra_inputs].find(f=>f.id===details.missing_port);
+          missing.value={kind:'input',ports:[port && def ? def.display_name+' · '+port.display_name :
+            String(details.missing_node)+' / '+String(details.missing_port)]};
+          return;
+        }
+        diagnostic.value=[props.def.display_name,node.id,current.port,failureText(error)].join(' · ');
+        const code=error instanceof ApiError ? error.code : '';
+        status.value=typeof details?.preview_reason==='string' ? details.preview_reason :
+          t('declaredPreview.'+(code==='FITS_INVALID'?'invalidFits':code==='SOURCE_NOT_FOUND'?'notFound':'failure'));
       }
     } finally {
       if (!signal.aborted && active()) loading.value = false;
     }
   }
-  // Compare display modes on the same frame unless the user chose input/output comparison.
+  // Only unpaired sources compare two display modes.
   watch([inspector, data, comparing, editing, active, waiting], async (_, __, cleanup) => {
     reference.value = undefined;
     referenceError.value = '';
     const image = data.value;
-    if (!active() || waiting() || loading.value || !inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
+    if ((inputs.length && firstOutput>=0) || !active() || waiting() || loading.value || !inspector.value || comparing() || !image?.image || (editor.value && editing.value)) return;
     const request = new AbortController();
     cleanup(() => request.abort());
     const signal = request.signal;
@@ -215,6 +247,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       foreground = false;
       return;
     }
+    if (inspector.value) model.sync();
     const next = observed();
     const resumed = !foreground;
     foreground = true;
@@ -234,14 +267,21 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       view.frame = undefined;
       candidates.value = [];
     }
-    if (!localChange) {
+    if (!localChange && !missing.value) {
+      if (missingPreview(graphInputs(host,props.bindings),props.bindings,String(node.id),source.value,locale.value.startsWith('zh'))) {
+        void load();
+        return;
+      }
+      diagnostic.value='';
       candidates.value=[];
       view.frame=view.sequenceFrame=undefined;
+      stale = true;
       status.value = t('declaredPreview.stale');
       return;
     }
+    stale = false;
     status.value = '';
-    if (resumed) void load();
+    if (resumed || missing.value) void load();
     else debounce = window.setTimeout(() => void load(), 200);
   }
   const timer = window.setInterval(scan,150);
@@ -255,7 +295,8 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   onUnmounted(()=>{
     stop();
     window.clearInterval(timer);
-    if (workflow===store.activeWorkflow && !host.configuringGraph && !store.isBusy) {
+    previewStatus.get(node)?.delete(viewer.id);
+    if (sameTab() && !host.configuringGraph && !store.isBusy) {
       session.views.delete(owner);
     }
   });
@@ -274,6 +315,14 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       {...{type:'button',onClick:action}}>{label}</Button>;
   }
   function chooseFrame(frame:string) {view.frame=frame;refresh();}
+  function chooseSource(index:number) {
+    if (sequenceSource.value) view.sequenceFrame=view.frame;
+    candidates.value=[];
+    view.source=index;
+    view.frame=sequenceSource.value ? view.sequenceFrame : undefined;
+    selected.index=0;
+    refresh();
+  }
   function toolbar(suffix:string) {
     const def = props.def;
     const frames = candidates.value;
@@ -281,24 +330,15 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const sources = viewer.sources.map((s,i)=>{
       const fields = s.direction==='input'?[...def.inputs,...def.extra_inputs]:def.outputs;
       const field = fields.find(f=>f.id===s.port);
-      return {value:String(i),label:field?.display_name ?? s.port,sequence:field?.type==='FOLDER_PATH'};
+      return {value:String(i),label:field?.display_name ?? s.port};
     });
     const uid = id+suffix;
-    const chooseSource = (value:string) => {
-      // Only sequences share a frame cursor. Independent single-image ports resolve their own identity.
-      if (sources[view.source].sequence) view.sequenceFrame=view.frame;
-      candidates.value=[];
-      view.source=Number(value);
-      view.frame=sources[view.source].sequence ? view.sequenceFrame : undefined;
-      selected.index=0;
-      refresh();
-    };
     return <div class="ap-view-controls">
       {sources.length===2 ? <div class="ap-node-preview-toolbar" role="group" aria-label={t('declaredPreview.source')}>
-        {sources.map(s=>button(s.label,()=>{if (s.value!==String(view.source)) chooseSource(s.value);},s.value===String(view.source)))}
+        {sources.map((s,i)=>button(s.label,()=>{if (i!==view.source) chooseSource(i);},i===view.source))}
       </div> : sources.length>2 && <div class="ap-declared-field"><label for={uid}>{t('declaredPreview.source')}</label>
         <ComfySingleSelect compact id={uid} label={t('declaredPreview.source')} value={String(view.source)}
-          options={sources} onChange={chooseSource}/></div>}
+          options={sources} onChange={value=>chooseSource(Number(value))}/></div>}
       {suffix==='i' && comparing() && inputs.length>1 && <div class="ap-declared-field">
         <label for={uid+'c'}>{t('declaredPreview.comparison')}</label>
         <ComfySingleSelect compact id={uid+'c'} label={t('declaredPreview.comparison')} value={comparisonPort.value}
@@ -314,12 +354,15 @@ export const DeclaredPreview = defineComponent((props:Props) => {
           {index+1} / {frames.length}
           {button('▶',()=>chooseFrame(frames[index+1].id),undefined,index<0 || index>=frames.length-1)}</div>
       </div> : null}
-      <div class="ap-node-preview-toolbar">
+      {!missing.value && <div class="ap-node-preview-toolbar">
         {['none','normal','strong'].map(mode=>button(t('nodePreview.stretchModes.'+mode),()=>{
           if (view.mode!==mode) {view.mode=mode;refresh();}
         },view.mode===mode))}
-        {button(t('nodePreview.linkChannels'),()=>{view.linked=!view.linked;refresh();},view.linked,view.mode==='none')}
-      </div>
+        <label class="ap-declared-field">{t('nodePreview.linkChannels')}
+          <Switch aria-label={t('nodePreview.linkChannels')} disabled={view.mode==='none'} modelValue={view.linked}
+            onUpdate:modelValue={value=>{view.linked=value;refresh();}}/>
+        </label>
+      </div>}
     </div>;
   }
   if (view.expanded) queueMicrotask(scan);
@@ -331,6 +374,8 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const labels = comparing() ? {
       before:inputs.find(input=>input.value===comparisonPort.value)?.label ?? comparisonPort.value,
       after:props.def.outputs.find(f=>f.id===source.value.port)?.display_name ?? source.value.port,
+    } : firstOutput>=0 && source.value.direction==='input' ? {
+      before:'', after:inputs.find(input=>input.value===source.value.port)?.label ?? source.value.port,
     } : {
       before:t(view.mode==='none'?'nodePreview.stretchModes.normal':'nodePreview.stretchModes.none'),
       after:t('nodePreview.stretchModes.'+view.mode),
@@ -341,6 +386,18 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     const comparisonStatus = response?.independent_stretch ? t('declaredPreview.independent')
       : comparing() && src && !before ? t('declaredPreview.pair',{port:comparisonPort.value}) : '';
     const issue = waiting() || (loading.value ? (src ? '' : status.value || t('nodePreview.loading')) : status.value || referenceError.value || comparisonStatus);
+    const placeholder = () => {
+      const gap=waiting() ? undefined : missing.value;
+      const icon=gap?.kind==='input' ? 'icon-[lucide--link-2-off]' : gap?.kind==='selection' ? 'icon-[lucide--list-checks]'
+        : gap?.kind==='folder' ? 'icon-[lucide--folder]' : gap ? 'icon-[lucide--image]'
+        : loading.value ? 'icon-[lucide--loader-circle] animate-spin' : diagnostic.value ? 'icon-[lucide--triangle-alert]' : 'icon-[lucide--image]';
+      return <div class="ap-preview-placeholder text-muted-foreground" role="status">
+        <i class={[icon,'size-5']} aria-hidden="true"/>
+        <span>{gap ? t('declaredPreview.'+gap.kind) : issue}</span>
+        {gap?.kind==='input' && <small>{t('declaredPreview.connect',{ports:gap.ports.join(locale.value.startsWith('zh')?'、':', ')})}</small>}
+        {!gap && !waiting() && diagnostic.value && <details><summary>{t('declaredPreview.diagnostics')}</summary>{diagnostic.value}</details>}
+      </div>;
+    };
     const progress = () => loading.value && src
       ? <div class="ap-preview-progress" role="status">{t('nodePreview.loading')}</div> : null;
     const failures = response?.failures ?? [];
@@ -356,27 +413,26 @@ export const DeclaredPreview = defineComponent((props:Props) => {
         })}
         {view.expanded && button(t('nodePreview.openImage'),()=>{
           inspector.value=true;
-          if (!data.value && !controller) void load();
+          if (source.value.direction==='input' && firstOutput>=0) chooseSource(firstOutput);
+          else if (comparing() || (!data.value && !controller)) void load();
         })}
       </div>
       {view.expanded && <>{toolbar('n')}
         <div class="ap-canvas-preview">
-          {src ? (overlay() || <img src={src} alt={source.value.port} draggable={false}/>) : <span role="status">{issue}</span>}
+          {src ? (overlay() || <img src={src} alt={source.value.port} draggable={false}/>) : placeholder()}
           {progress()}
         </div>
         {overlay(true)}{partial}
       </>}
       {inspector.value && <Inspector title={props.def.display_name}
-        preview={{before,after:src,labels,aligned:comparing()?response?.aligned:!!before,width:response?.dimensions?.[0],height:response?.dimensions?.[1]}}
-        imageEditor={editing.value?overlay():undefined} status={issue}
+        preview={{placeholder:src ? undefined : placeholder(),before,after:src,labels,aligned:comparing()?response?.aligned:!!before,width:response?.dimensions?.[0],height:response?.dimensions?.[1]}}
+        imageEditor={editing.value?overlay():undefined} status={src ? issue : undefined}
         tools={<>
           {progress()}
-          {source.value.direction==='output' && viewer.sources.some(s=>s.direction==='input') &&
-            button(t('nodePreview.compare'),()=>{compare.value=!compare.value;refresh();},compare.value)}
           {field && button(t(editing.value?'declaredPreview.view':'declaredPreview.edit'),
           ()=>{editing.value=!editing.value;})}</>}
         parameters={<>{toolbar('i')}{props.controls()}{overlay(true)}{partial}</>}
-        onReset={()=>{for (const f of props.def.parameters) model.write(f.id,f.default);}}
+        onReset={model.resetAll}
         onClose={()=>{inspector.value=false;closeIfHidden();}}/>}
     </section>;
   };

@@ -83,6 +83,7 @@ def extension(monkeypatch, tmp_path):
     latest.io = SimpleNamespace(ComfyNode=type("ComfyNode", (), {}), Schema=SimpleNamespace,
                                 Custom=custom, Image=SimpleNamespace(Output=Output), NodeOutput=NodeOutput,
                                 MultiType=SimpleNamespace(Input=MultiTypeInput),
+                                NumberDisplay=SimpleNamespace(number="number", slider="slider"),
                                 Float=custom("FLOAT"), Int=custom("INT"), Boolean=custom("BOOLEAN"), String=custom("STRING"), Combo=custom("COMBO"), AnyType=custom("*"),
                                 Autogrow=SimpleNamespace(Input=Input, TemplatePrefix=lambda *args, **kwargs: None),
                                 Hidden=SimpleNamespace(unique_id="UNIQUE_ID", extra_pnginfo="EXTRA_PNGINFO"))

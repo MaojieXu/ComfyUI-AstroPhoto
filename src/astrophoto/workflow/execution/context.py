@@ -29,6 +29,7 @@ class ExecutionContext:
     checkpoint: Callable[[], None]
     on_error: str = "stop"
     progress: Callable[[int, int], None] = lambda _done, _total: None
+    preview_scale: float = 1.0
 
     def __getitem__(self, key: Input | Parameter) -> Value:
         return self.values[key]

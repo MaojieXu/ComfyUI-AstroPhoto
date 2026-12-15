@@ -6,6 +6,7 @@ from comfy_api.latest import io
 
 from ..core.errors import StorageError
 from ..host.scientific_node import ScientificNode
+from .components import Slider
 from .definition import Input, MultiInput, Parameter
 from .execution.extract_failures import extract_failure_for_host
 from .execution.executor import execute_node
@@ -24,7 +25,8 @@ def build_node_type(entry: Registration) -> type[io.ComfyNode]:
         def define_schema(cls) -> io.Schema:
             """Build fresh native descriptors because the host finalizes them in place."""
             inputs = [_wired_input(port, entry) for port in node.inputs]
-            inputs.extend(_parameter_input(param) for param in node.parameters)
+            sliders = {control.bind for control in node.components or () if isinstance(control, Slider)}
+            inputs.extend(_parameter_input(param, sliders) for param in node.parameters)
             if entry.batch:
                 inputs.append(io.Combo.Input("on_error", options=list(node.execution.error_modes), default=node.execution.on_error, optional=True))
             hidden = [getattr(io.Hidden, name) for name in node.hidden]
@@ -105,7 +107,7 @@ def _wired_input(port: Input, entry: Registration) -> io.Input:
                                   optional=not port.required, **options)
 
 
-def _parameter_input(param: Parameter) -> io.Input:
+def _parameter_input(param: Parameter, sliders: set[Parameter]) -> io.Input:
     options = {"display_name": param.display_name, "tooltip": param.description}
     custom = {"FileSelection": "ASTRO_SINGLE_FILE", "FileSelections": "ASTRO_FILE_SELECTION",
               "ImportCatalog": "ASTRO_IMPORT_CATALOG"}
@@ -115,7 +117,11 @@ def _parameter_input(param: Parameter) -> io.Input:
         # Geometry is a single widget value, even when its editor overlays a Preview.
         return io.Custom(f"ASTRO_{param.type.upper()}").Input(param.id, **options, extra_dict={"default": param.default})
     if param.type in ("Int", "Float"):
-        options.update(min=param.min, max=param.max, step=param.step)
+        # The native float widget otherwise silently defaults to 0..2048 for physical FITS values.
+        limit = 3.4028234663852886e38 if param.type == "Float" else 2**53 - 1
+        options.update(min=param.min if param.min is not None else -limit,
+                       max=param.max if param.max is not None else limit, step=param.step,
+                       display_mode=io.NumberDisplay.slider if param in sliders else io.NumberDisplay.number)
     elif param.type == "Combo":
         options["options"] = list(param.options)
     return _port_type(param.type).Input(param.id, default=param.default, **options)

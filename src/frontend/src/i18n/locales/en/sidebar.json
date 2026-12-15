@@ -1,5 +1,6 @@
 {
   "canvasBridge": {
+    "autoQueue": "ComfyUI is set to run on change. Agent edits may run the workflow.",
     "label": "Canvas",
     "connected": "Canvas connected",
     "disconnected": "Canvas disconnected",
@@ -717,6 +718,15 @@
     "previewFile": "Preview file"
   },
   "declaredPreview": {
+    "input": "Waiting for input",
+    "connect": "Connect the following inputs: {ports}",
+    "file": "Choose an image file",
+    "folder": "Choose an image folder",
+    "selection": "Select files to process",
+    "invalidFits": "Cannot read the FITS image",
+    "failure": "Cannot generate preview",
+    "diagnostics": "Diagnostic details",
+    "notFound": "Image not found. Check the file path.",
     "disconnected": "No active link for {port}",
     "retryList": "Retry listing",
     "matches": ", matches {count}, selected within matches {selected}",

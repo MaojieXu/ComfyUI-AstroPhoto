@@ -7,6 +7,8 @@ import type { FrontendBundle } from '../bundles/types';
 import { runCanvas } from './canvasRun';
 import { workflowAction } from './workflowActions';
 import { workflowCache } from './workflowCache';
+import { onlineCanvas } from './onlineCanvas';
+import { notifyHost, dismissNotification } from './notify';
 import { extensionModuleName } from './extensionIdentity';
 import { searchExtensionNodes } from './nodeSearch';
 import { checkNodeAvailability, isNodeAvailable } from '../bundles/nodeAvailability';
@@ -17,9 +19,10 @@ function nodeSource() {
   return source;
 }
 
-export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[]) {
+export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[], autoQueueMessage:()=>string) {
   if (typeof host.api.apiURL !== 'function') return;
   const cache = workflowCache(host);
+  let queueNotice: ReturnType<typeof notifyHost> | undefined;
   const url = new URL(host.api.apiURL('/astrophoto/v1/canvas/socket'), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('scoped_nodes', '2');
@@ -47,7 +50,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       surface?.addEventListener('litegraph:set-graph', invalidate);
       invalidate();
     }
-    if (!host.isGraphReady || host.configuringGraph || !canvas?.graph) return undefined;
+    if (!host.isGraphReady || host.configuringGraph || cache?.loading.value || !canvas?.graph) return undefined;
     const graph = canvas.graph;
     const workflow = host.extensionManager.workflow?.activeWorkflow;
     if (previous?.graph !== graph || previous.workflow !== workflow) {
@@ -79,6 +82,48 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
   }
 
   async function handle(request: Record<string, unknown>) {
+    if (typeof request.action==='string' && request.action.startsWith('draft_')) {
+      const connection = socket;
+      const availableTypes = async (ids:string[])=>{
+        const defs = await host.api.getNodeDefs();
+        const source = nodeSource();
+        const available = await readNodeAvailability(request,ids);
+        return (id:string)=>defs[id]?.python_module===source && available(id);
+      };
+      let warning: string | undefined;
+      const warn = () => {
+        if (warning) return;
+        warning = autoQueueMessage();
+        try {
+          dismissNotification(queueNotice);
+          queueNotice = notifyHost('warning',warning);
+        } catch (error) { console.warn('Could not display the auto-queue notice',error); }
+      };
+      // Modern ComfyUI signals change-mode execution through its public event.
+      let editing = false;
+      try {
+        const result = await onlineCanvas(host,request,availableTypes,
+          ()=>connection===socket && socket?.readyState===WebSocket.OPEN,()=>{
+            editing = true;
+            host.api.addEventListener('autoQueueGraphChanged',warn);
+            if (host.ui.autoQueueEnabled && host.ui.autoQueueMode==='change') warn();
+          });
+        const notice = warning ? {warning_code:'AUTO_QUEUE_ON_CHANGE',warning} : {};
+        if (request.action==='draft_list' || result.state==='rejected' || result.state==='unconfirmed')
+          return {...result,...notice};
+        try {
+          const active = current();
+          if (!active || !cache?.canvases().some(c=>c.active && c.canvas_id===request.canvas_id))
+            throw new Error('CANVAS_TARGET_CHANGED');
+          return {...result,revision:revision(active),...notice};
+        } catch (error) {
+          console.error('Cannot confirm the edited canvas revision',error);
+          return {...result,...notice,state:'unconfirmed',error:'CANVAS_REVISION_UNAVAILABLE'};
+        }
+      } finally {
+        if (editing) host.api.removeEventListener('autoQueueGraphChanged',warn);
+      }
+    }
     if (request.action === 'node_search' || request.action === 'node_describe') {
       const definitions = await host.api.getNodeDefs();
       const registered = canvasFactory()?.registered_node_types;
@@ -227,7 +272,8 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
   function connect() {
     const connection = new WebSocket(url);
     socket = connection;
-    const mutations = new Set(['apply', 'workflow_new', 'workflow_open', 'workflow_save', 'workflow_rename',
+    const mutations = new Set(['draft_save','draft_save_as','draft_update','draft_replace','draft_patch',
+      'apply', 'workflow_new', 'workflow_open', 'workflow_save', 'workflow_rename',
       'workflow_delete', 'workflow_import', 'workflow_run', 'canvas_open_subgraph']);
     let writing = false;
     connection.onmessage = async event => {
@@ -263,9 +309,10 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         }
         if (connection.readyState !== WebSocket.OPEN) return;
         const response = JSON.stringify({ ...result, command_id });
-        const limit = request.action === 'workflow_get' ? 4 * 1024 * 1024 - 1 : 240 * 1024;
+        const limit = request.action === 'workflow_get' || request.action==='draft_get' ? 4 * 1024 * 1024 - 1 : 240 * 1024;
         connection.send(new TextEncoder().encode(response).length <= limit ? response
-          : JSON.stringify({ command_id, state: 'rejected', error: 'CANVAS_RESULT_TOO_LARGE' }));
+          : JSON.stringify({ command_id, state: mutations.has(String(request.action)) && result.state!=='rejected'
+            ? 'unconfirmed' : 'rejected', error: 'CANVAS_RESULT_TOO_LARGE' }));
       } catch { /* The broker expires commands without a valid reply. */ }
     };
     connection.onclose = () => {

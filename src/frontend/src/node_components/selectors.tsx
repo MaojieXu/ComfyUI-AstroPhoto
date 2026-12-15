@@ -2,7 +2,7 @@ import { computed, defineComponent, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button } from '@/shared/designSystem';
 import type { Field } from './bindings';
-import type { Parameters } from './controls';
+import type { Parameters } from './parameterBinding';
 
 type Props = { model: Parameters; field: Field; size: number[]; src: string; selected: { index: number }; fields?: boolean };
 

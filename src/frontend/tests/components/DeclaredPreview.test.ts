@@ -2,6 +2,7 @@ import { page } from 'vitest/browser';
 import { afterEach, expect, test, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
 import { app } from '../host';
+import { bindParameters } from '../../src/node_components/parameterBinding';
 import { mountDeclared } from '../../src/node_components/renderer';
 import { graphInputs } from '../../src/node_components/preview/graph';
 import type { Declared, Definition, NodeBinding, Source } from '../../src/node_components/bindings';
@@ -61,7 +62,7 @@ function setup(batch = false, selectionMode = false, rgb=false) {
     config.definition.parameters = [{ ...field('selection', 'FileSelections'), relative_to: input }];
     config.definition.components = [{ type: 'Preview', id: 'viewer', default: result, sources: [input, result] }];
   }
-  const requests: { target: { node: string; mode: string; frame?: string; linked: boolean };
+  const requests: { target: { node: string; mode: string; frame?: string; linked: boolean; compare_input?:string };
     graph: ReturnType<typeof graphInputs> }[] = [];
   const frames = ['a', 'b', 'c'].slice(0, batch ? 3 : 1).map(id => ({ id, name: id + '.fit' }));
   const image = document.createElement('canvas').toDataURL().split(',')[1];
@@ -72,7 +73,7 @@ function setup(batch = false, selectionMode = false, rgb=false) {
     if (request.target.frame === 'b') return Response.json({ error: { code: 'FITS_INVALID',
       details: { preview_reason: 'broken header', frame: 'b', frames } } }, { status: 422 });
     return Response.json({ frames, image, before:request.target.compare_input?image:undefined,frame: request.target.frame ?? 'a', version: 'v1',
-      dimensions: [300, 150], original: [600, 300], total: frames.length });
+      aligned:true,dimensions: [300, 150], original: [600, 300], total: frames.length });
   });
   function mount(id: number) {
     const root = document.body.appendChild(document.createElement('div'));
@@ -90,6 +91,8 @@ function setup(batch = false, selectionMode = false, rgb=false) {
     nodes.push(node);
     const bindings = new Map([[type, config]]);
     mountDeclared(host, node as never, config, bindings);
+    const binding = bindParameters(host,node as never,config.definition.parameters);
+    writeNative.set(root, value=>binding.write('factor', value));
     dispose.push(() => { widget.onRemove(); root.remove(); });
     const toggle = () => root.querySelector<HTMLButtonElement>('.ap-node-preview-toolbar button')!.click();
     return { root, toggle, factor, widget, node, bindings };
@@ -97,10 +100,15 @@ function setup(batch = false, selectionMode = false, rgb=false) {
   return { workflow, requests, mount, host };
 }
 
+const writeNative = new WeakMap<ParentNode,(value:number)=>void>();
 function setNumber(root: ParentNode, value: number) {
-  const input = root.querySelector<HTMLInputElement>('input[type=number]')!;
-  input.valueAsNumber = value;
+  const write = writeNative.get(root);
+  if (write) return write(value);
+  const input = root.querySelector<HTMLInputElement>('input[data-slot=number-field-input]')!;
+  input.focus();
+  input.value = String(value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.blur();
 }
 
 test('declared preview loads on demand, invalidates and shares one value with Inspector', async () => {
@@ -115,9 +123,8 @@ test('declared preview loads on demand, invalidates and shares one value with In
   expect(root.textContent).not.toMatch(/Live|Refresh/);
   const previous = root.querySelector('img');
   setNumber(root, 3);
-  await nextTick();
+  await vi.waitFor(()=>expect(root.querySelector('.ap-preview-progress')?.textContent).toContain('Generating preview'));
   expect(root.querySelector('img')).toBe(previous);
-  expect(root.querySelector('.ap-preview-progress')?.textContent).toContain('Generating preview');
   expect(root.textContent).not.toContain('0 / 1');
   expect(root.querySelector('[role=combobox]')).toBeNull();
   expect(requests).toHaveLength(1);
@@ -125,14 +132,16 @@ test('declared preview loads on demand, invalidates and shares one value with In
   await vi.waitFor(() => expect(requests[1]?.graph['1'].inputs.factor).toBe(3));
   await vi.waitFor(() => expect(root.querySelector('.ap-preview-progress')).toBeNull());
   button(root, 'Open image').click();
-  await vi.waitFor(() => expect(document.querySelector('.ap-inspector input[type=number]')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('.ap-inspector input[data-slot=number-field-input]')).not.toBeNull());
   const inspector = document.querySelector<HTMLElement>('.ap-inspector')!;
-  expect(inspector.querySelector<HTMLInputElement>('input[type=number]')!.valueAsNumber).toBe(3);
+  expect(inspector.querySelector<HTMLInputElement>('input[data-slot=number-field-input]')!.value).toBe('3');
   setNumber(inspector, 4);
   await nextTick();
   expect(inspector.querySelector('.ap-preview-progress')).not.toBeNull();
   expect(inspector.querySelector('img')).not.toBeNull();
-  expect(root.querySelector<HTMLInputElement>('input[type=range]')!.valueAsNumber).toBe(4);
+  expect(factor.value).toBe(4);
+  expect(root.querySelector('.ap-declared-numeric')).toBeNull();
+  expect(factor).not.toHaveProperty('hidden',true);
   expect(factor.callback).toHaveBeenCalledTimes(2);
   inspector.querySelector<HTMLButtonElement>('header button')!.click();
   await nextTick();
@@ -141,6 +150,21 @@ test('declared preview loads on demand, invalidates and shares one value with In
     await vi.waitFor(() => expect(requests.at(-1)?.target.mode).toBe(mode));
   }
   expect(factor.value).toBe(4);
+});
+
+test('native widget edits and undo are reflected in the open Inspector without writing back', async () => {
+  const {mount}=setup();
+  const {root,toggle,factor}=mount(1);
+  toggle();
+  await vi.waitFor(()=>expect(root.querySelector('img')).not.toBeNull());
+  button(root,'Open image').click();
+  const read=()=>document.querySelector<HTMLInputElement>('.ap-inspector input[data-slot=number-field-input]')?.value;
+  await vi.waitFor(()=>expect(read()).toBe('2'));
+  for(const value of [3.2,2]) {
+    factor.value=value;
+    await vi.waitFor(()=>expect(read()).toBe(String(value)));
+  }
+  expect(factor.callback).not.toHaveBeenCalled();
 });
 
 test('pending parameter edits retain the previous image until success and expose failures', async () => {
@@ -165,6 +189,9 @@ test('pending parameter edits retain the previous image until success and expose
   app.api.fetchApi.mockResolvedValueOnce(Response.json({ error: { code: 'FITS_INVALID' } }, { status: 422 }));
   setNumber(root, 6);
   await vi.waitFor(() => expect(root.textContent).toContain('FITS_INVALID'));
+  expect(root.querySelector('details')?.open).toBe(false);
+  expect(root.innerText).not.toContain('FITS_INVALID');
+  expect(root.innerText).toContain('Cannot read the FITS image');
   expect(root.querySelector('img')).toBeNull();
   expect(root.querySelector('.ap-preview-progress')).toBeNull();
 });
@@ -251,14 +278,15 @@ test.each([true, false])('only the final view closing stops auto preview, inspec
 });
 
 
-test('Inspector renders side, wipe and single using the same version and opposite stretch', async () => {
+test('Inspector requests input and result together for every stretch and supports all layouts', async () => {
   const { mount, requests } = setup();
   const { root, toggle } = mount(1);
   toggle();
   await vi.waitFor(() => expect(root.querySelector('img')).not.toBeNull());
   button(root, 'Open image').click();
   await vi.waitFor(() => expect(document.querySelector('.ap-inspector [data-mode="side"]')).not.toBeNull());
-  expect(requests.map(r => r.target.mode)).toEqual(['normal', 'none']);
+  expect(requests.map(r => r.target.mode)).toEqual(['normal', 'normal']);
+  expect(requests[1].target.compare_input).toBe('image');
   const inspector = document.querySelector<HTMLElement>('.ap-inspector')!;
   const modes = inspector.querySelectorAll<HTMLButtonElement>('.ap-inspector-modes button');
   expect(modes).toHaveLength(3);
@@ -268,6 +296,11 @@ test('Inspector renders side, wipe and single using the same version and opposit
     expect(inspector.querySelector('[data-mode]')!.getAttribute('data-mode')).toBe(name);
   }
   expect(requests).toHaveLength(2);
+  for (const [label, mode] of [['No stretch','none'],['Strong stretch','strong'],['Stretch','normal']]) {
+    button(inspector,label).click();
+    await vi.waitFor(()=>expect(requests.at(-1)?.target).toMatchObject({mode,compare_input:'image'}));
+  }
+  expect(requests).toHaveLength(5);
   inspector.querySelector<HTMLButtonElement>('header button')!.click();
 });
 
@@ -436,7 +469,7 @@ test('RGB Inspector changes comparison port and label without changing the algor
   await vi.waitFor(()=>expect(root.querySelector('img')).not.toBeNull());
   button(root,'Open image').click();
   await vi.waitFor(()=>expect(document.querySelector('.ap-inspector')).not.toBeNull());
-  button(document.querySelector('.ap-inspector')!,'Image comparison').click();
+  expect(document.querySelector('.ap-inspector')!.textContent).not.toContain('Image comparison');
   for(const port of ['red','green','blue']){
     if(port!=='red'){
       await page.getByRole('combobox',{name:'Comparison input'}).click();
@@ -479,4 +512,52 @@ test('muted upstream reports the actual missing input and clears the old image',
     details:{missing_node:'12',missing_port:'image'}}},{status:404}));
   await vi.waitFor(()=>expect(b.root.querySelector('img')).toBeNull());
   await vi.waitFor(()=>expect(b.root.textContent).toContain('12 / image'));
+});
+
+test('required links wait locally in both views and resume when wired',async()=>{
+  const {mount,requests}=setup();
+  const a=mount(1), b=mount(2);
+  const config=b.bindings.get(b.node.comfyClass) as Declared;
+  a.node.comfyClass='Source';
+  b.bindings.set('Source', binding('Source',{outputs:[field('result','IMAGE_PATH')]}));
+  config.definition.inputs[0].required=true;
+  b.toggle();
+  await vi.waitFor(()=>expect(b.root.textContent).toContain('Waiting for input'));
+  expect(b.root.textContent).not.toContain('Strong stretch');
+  button(b.root,'Open image').click();
+  await vi.waitFor(()=>expect(document.querySelector('.ap-inspector')?.textContent).toContain('Waiting for input'));
+  expect(requests).toHaveLength(0);
+  Object.assign(b.node,{inputs:[{name:'image',link:1}],getInputNode:()=>a.node,getInputLink:()=>({origin_slot:0})});
+  await vi.waitFor(()=>expect(b.root.querySelector('img')).not.toBeNull());
+  expect(requests).toHaveLength(1);
+  expect(b.root.textContent).toContain('Strong stretch');
+});
+
+test('empty source and empty selection wait without posting, then resume',async()=>{
+  const {mount,requests}=setup();
+  const b=mount(1);
+  const config=b.bindings.get(b.node.comfyClass) as Declared;
+  config.definition.inputs=[{...field('source','ASTRO_FILE_SOURCE'),required:true}];
+  config.definition.parameters=[field('selection','FileSelection')];
+  const source={name:'source',value:'',callback:vi.fn()};
+  const selection={name:'selection',value:'',callback:vi.fn()};
+  b.node.widgets.push(source as unknown as typeof b.factor,selection as unknown as typeof b.factor);
+  b.toggle();
+  await vi.waitFor(()=>expect(b.root.textContent).toContain('Choose an image file'));
+  source.value='C:/a.fit';
+  await vi.waitFor(()=>expect(b.root.textContent).toContain('Select files to process'));
+  expect(requests).toHaveLength(0);
+  selection.value='a.fit';
+  await vi.waitFor(()=>expect(b.root.querySelector('img')).not.toBeNull());
+  expect(requests).toHaveLength(1);
+});
+
+test('missing RGB channels are named together without a server error',async()=>{
+  const {mount,requests}=setup(false,false,true);
+  const b=mount(1);
+  const config=b.bindings.get(b.node.comfyClass) as Declared;
+  for(const field of config.definition.inputs) field.required=true;
+  b.toggle();
+  await vi.waitFor(()=>expect(b.root.textContent).toContain('red, green, blue'));
+  expect(requests).toHaveLength(0);
 });

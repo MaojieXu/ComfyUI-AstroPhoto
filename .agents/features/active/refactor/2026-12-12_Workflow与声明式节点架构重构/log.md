@@ -2,6 +2,8 @@
 
 ## 当前状态
 
+**2026-12-15 [Step 3.1](phase3/step-3.1.md#实施记录) 业务已实现，页面替身和真实服务分别验证。** 按用户要求先实施，Phase 2 的人工验收未代签。新公共服务尚未注册到 MCP。长期测试归 Phase 3 Test。
+
 **U07 最新决定优先于下文和各阶段的历史 Live 方案。** 用户选择 A，取消声明式 Preview 及 Inspector 的实时和刷新按钮。当前节点可见时自动响应直接修改，连续操作防抖 200 ms。下游只标记过期，重新展开按需取图。不增加固定观察目标。详见[验收更新](phase1-test/report.md#实机与剩余验证)。
 
 **Phase 1、[Step 2.1](phase2/step-2.1.md#实施记录) 和 [Step 2.2](phase2/step-2.2.md#实施记录) 已实现。用户确认 2.2 验收通过，[代码审查](phase2/review-2.2.md)的 13 项中已修复 11 项，接受一项限制，P1-02 已由 2.3 承接。** [开发计划](plan.md) · [数学工作流实测](phase1/step-1.3.md#执行记录) · [验收矩阵](closure/test-matrix.md)。
@@ -91,7 +93,7 @@ FolderSource ─┘              └─ ExtractFiles → FOLDER_PATH → Collect
 | --- | --- | --- |
 | [2.4](phase2/step-2.4.md) | P1-01 切换浏览器标签保留选中素材、草稿与上传。P1-03 节点按操作号追踪入库终态，不依赖任务面板。P2-04 组件加载失败可在原节点重试 | R4、R8、R11、R12 |
 | [2.5](phase2/step-2.5.md) | P1-02 按有效连线预览。P1-04 更换来源后刷新候选，区分全选搜索结果与全选目录。P1-06 运行前显示入库缺项。P2-01 选择对比输入。P2-02 隐藏空分析区。P2-03 提取单图只接受支持的图像 | R2–R4、R8、R11、R12 |
-| [3.6a](phase3/plan.md#开发步骤) | P1-05 随 MCP 节点发现统一处理软件可用性。未登记的软件不查询，单个软件故障不影响其他节点的搜索、详情和添加 | R1、R7、R9 |
+| [3.2](phase3/step-3.2.md) | P1-05 随 MCP 节点发现统一处理软件可用性。未登记的软件不查询，单个软件故障不影响其他节点的搜索、详情和添加 | R1、R7、R9 |
 
 ```text
 宿主后台开库 → 页面确认就绪 → 同步画布 → 不开侧栏即可预览与执行
@@ -193,7 +195,7 @@ components=(Slider(bind=factor), Preview(image, result, default=result))
 
 ### 分阶段实施计划
 
-**已确认方案 B。** [Phase 1](phase1/plan.md) 建立迁移基线、统一声明并交付正式处理 → [Phase 2](phase2/plan.md) 交付预览计算与缓存、声明式组件、Core 迁移与 Python 联调 → [Phase 3](phase3/plan.md) 完成在线构图与视觉调参 → [Phase 4](phase4/plan.md) 迁移全部 66 项 Siril 能力并清理旧入口。
+**已确认方案 B。** [Phase 1](phase1/plan.md) 建立迁移基线、统一声明并交付正式处理 → [Phase 2](phase2/plan.md) 交付预览计算与缓存、声明式组件、Core 迁移与 Python 联调 → [Phase 3](phase3/plan.md) 完成在线构图与视觉调参 → [Phase 3 Test](phase3-test/plan.md) 完成回归与实机验收 → [Phase 4](phase4/plan.md) 迁移全部 66 项 Siril 能力并清理旧入口。
 
 [1.1](phase1/step-1.1.md) 建立迁移基线，[1.2](phase1/step-1.2.md#实施结果) 实现声明和登记，[1.3](phase1/step-1.3.md) 接通正式执行。已迁移 FileSource，测试扩展未加入生产。
 
@@ -290,7 +292,7 @@ Step 2.3 隔离演示已核对七个类型登记、目录连线快照、汇集�
 
 ### S10：同组发现与渲染路径（R5–R7）
 
-- Step 3.6a 验证无对应登记时不查询该软件。模拟一个软件状态接口 404、超时及恢复，Core 搜索、详情与添加仍可用。未执行。
+- Step 3.2 验证无对应登记时不查询该软件。模拟一个软件状态接口 404、超时及恢复，Core 搜索、详情与添加仍可用。未执行。
 
 - 一次分类查询可同时发现构图和单节点工具。验证节点检索仅列出当前可用的 AstroPhoto 节点。用含分支与未保存修改的纯 AstroPhoto 主图验证概览只含结构，节点详情按需读取，取图按需触发，完整 JSON 与当前草稿一致。验证前端基本说明与 Agent 调参提示来自同一参数声明，缺少提示时只返回已知内容。读取实际值后按名称调参两次，用同源预览验证效果。用户能看到每次控件变化，整图读回值一致。单节点工具只修改指定节点的声明参数。
 - 分别修改参数、坐标和标题，检查没有整图重载。再提交包含新增节点及连线的结构补丁，核对原有未保存编辑和新增内容均可见，记录视角、撤销历史及其他标签草稿的实际变化。
@@ -330,12 +332,23 @@ Step 2.3 已在隔离库取得 CollectResult、CollectFolder 的任务回执，�
 
 ## 影响文件
 
+- 2026-12-15 新增 `src/frontend/src/host/onlineCanvas.ts`、`src/frontend/src/host/workflowDocument.ts`。修改 `src/frontend/src/host/canvasBridge.ts`、`src/frontend/src/host/workflowCache.ts`、`src/frontend/src/host/workflowActions.ts`、`src/frontend/src/node_components/bindings.ts`、`src/frontend/src/node_components/parameterBinding.ts`、`src/frontend/src/node_components/preview/DeclaredPreview.tsx`、`src/frontend/package.json`、`src/frontend/pnpm-lock.yaml`、`js/main.js`，接入画布定位、编辑、预览状态和保存。
+- 2026-12-15 修改 `src/astrophoto/host/services/canvas.py`、`src/astrophoto/workflow/canvas/schemas.py`、`src/astrophoto/workflow/canvas/routes.py`、`src/astrophoto/workflow/canvas/service.py`、`src/astrophoto/workflow/canvas/workflows.py`、`docs/modules/workflow.md`、本目录 `phase3/plan.md`、`phase3/step-3.1.md` 与 `log.md`，增加草稿动作、消息容量、回执与验证记录。
+
 [完整文件变更记录](evidence/document-changes.md)按轮次保留增删改、移动路径及原因。此处维护涉及范围和当前入口，后续文件明细追加到该记录。
 
 Phase 1 的三份步骤文档和其余阶段的 `plan.md` 已直接收录所需接口、数据样例、流程和验收条件，链接用于追溯。原规划稿保存在 [evidence/history](evidence/history/step-00-11.md)。
 
 ## 关键变化
 
+- 2026-12-15 [Step 3.1 独立审查修复](phase3/step-3.1.md#2026-12-15-独立审查修复) 已处理 5 项 P1、2 项 P2。用户选择沿用宿主自动执行并提示。新增修改 `src/frontend/src/main.ts`、`src/frontend/src/i18n/locales/zh/sidebar.json`、`src/frontend/src/i18n/locales/en/sidebar.json`，同步上列画布、保存、参数、预览和工作流文档。自动执行提示和前六项经过页面替身验证，stale 状态及真实界面待验收。
+
+- 2026-12-15 Step 3.1 使用 `canvas.canvases() → online(canvas_id, "draft_update", command_id, node_id=12, parameters={"strength":0.45}) → receipt(command_id)`。本地参数写回共享 Widget，结构变化整批加载，显式保存。Ruff、前端类型、lint、构建产物、代理与设计检查通过。T01–04、T10 已有隔离探针，真实页面和长期用例待验。
+
+- 2026-12-14 [Step 3.0.2](phase3/step-3.0.2.md) 节点与 Inspector 共用等待提示和诊断详情，前端 477 项通过。真实界面待验收。
+- 2026-12-14 [Step 3.0.1](phase3/step-3.0.1.md) 按方案 A 保留宿主标准参数，在其后装配 Preview。Inspector 读写同一 Widget。自动化与在线 Schema 已核对，用户界面待验收。
+- 2026-12-14 新增 [Step 3.0](phase3/step-3.0.md)。隔离宿主测试目录新增 15 个声明和 13 个批量变体。合成 FITS 正式执行与预览探针通过，定向回归 50 通过。长期测试归 T00，3.1 未启动。
+- 2026-12-14 确认 Phase 3 按画布、工具、视觉调参、正式任务、旧协议退出五步实施，原 3.6a 归入 3.2。新增独立测试阶段 T01–T14，仅整理计划。
 - 2026-12-14 [独立复核](phase2-test/review.md)修复断线回执、收起后换源游标和静音缺口，新增同图双快照实际执行测试。按单用户约定延期 P1-02，同一画布在 MCP 预检期间被修改时可能执行旧图，Phase 3 重新评估。用户界面验收未代签。
 
 - 2026-12-14 已实现 Step 2.5，按 U07 替代手动刷新。共享有效连线，搜索只作用于匹配项，单图限制 FITS，运行前核对入库终点，Inspector 按端口比较并隐藏空分析区。见[实施记录](phase2/step-2.5.md#实际调用链)、[测试矩阵](phase2-test/test-matrix.md)和[实机验收](phase2-test/acceptance.md)。

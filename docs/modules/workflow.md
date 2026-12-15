@@ -95,6 +95,12 @@
 
 ## 画布与工作流操作
 
+宿主公开服务 `HostServices.canvas.canvases()` 发现打开的工作流，`online(canvas_id, action, command_id=None, **fields)` 操作指定前台的纯声明式 AstroPhoto 主图。标签身份贯穿切换、改名和另存，关闭后失效。连接号只用于内部路由。
+
+页面动作 `draft_inspect`、`draft_node`、`draft_get` 分别读取概览、实例及完整在线草稿。写操作带独立命令号。通过 `draft_replace` 提交完整图，通过 `draft_patch` 提交以图为根的 JSON Patch，通过 `draft_update` 按实例和参数名调参。修改不要求旧修订，不自动保存。局部补丁返回摘要，详细内容按需读回。`draft_save` 使用当前关联，`draft_save_as` 默认拒绝覆盖。结果不确定时用原命令号查 `receipt`。这些服务动作尚未注册为同名 MCP 工具。
+
+编辑保留用户在 ComfyUI 中的自动执行设置。宿主开启变更时执行或发出相应队列事件时，页面提示用户并在编辑回执中提供 `warning_code=AUTO_QUEUE_ON_CHANGE`。此提示不确认正式任务已经入队。AstroPhoto 不额外提交任务。
+
 MCP 和前端经宿主公开能力操作工作流文件、在线画布和队列；工作流的图、序列化、保存、撤销和队列仍由 ComfyUI 持有。
 
 MCP 的 9 个工作流页面命令复用画布服务。状态、取消和产物查询复用当前宿主的 `WorkflowExecution`。已取消且未进入历史的排队任务按任务号保留最近 256 条，打开素材库后仍能回查。真实队列状态优先。
