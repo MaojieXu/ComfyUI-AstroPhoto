@@ -117,7 +117,8 @@ async def discover():
         for category in categories:
             page = await client.call_tool("list_category_tools", {"category": category["name"]})
             names.update(item["name"] for item in page.data["tools"])
-        assert len(names) == 67
+        assert len(names) == 69
+        assert {"equipment_update", "equipment_group_update"} <= names
 
 asyncio.run(discover())
 from astrophoto.api import routes
@@ -130,7 +131,9 @@ routes.register_routes(table, SimpleNamespace(processing_bundle=None, mcp=None))
 registered = {(item.method, item.path) for item in table}
 assert ('POST', '/astrophoto/v1/library/direct-imports') in registered
 assert {('POST', '/astrophoto/v1/equipment'), ('DELETE', '/astrophoto/v1/equipment/{id}')} <= registered
-assert ('PATCH', '/astrophoto/v1/equipment/{id}') not in registered
+assert ('PATCH', '/astrophoto/v1/equipment/{id}') in registered
+assert ('PATCH', '/astrophoto/v1/optical-trains/{id}') in registered
+assert ('POST', '/astrophoto/v1/catalog/{resource}/{id}/edit-preview') in registered
 """
     subprocess.run([sys.executable, "-I", "-c", smoke, str(installed)], cwd=tmp_path, check=True)
 

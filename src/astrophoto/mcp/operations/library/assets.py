@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from ...api.library.views import comparison_view, public, validate_summary
 from ....core.errors import StorageError, WriteUnconfirmed
 from ...protocol.annotations import UNSET
+from ...protocol.confirmations import confirm, preview
 from ...protocol.binding import require_library
 from ...protocol.naming import key
 from ...protocol.pagination import load_page, page_arguments, page_with_cursor, prepare_query, save_page
@@ -86,15 +87,55 @@ async def get_asset(services, name):
 
 
 async def update_asset(services, *, name, new_name, notes, equipment, frame_type, calibration_state,
-                       master_type, capture):
+                       master_type, capture, ctx=None, master_names=None, confirmation=None, confirmed=False, continue_with=None):
     require_library(services)
     changes = {**patch(name=new_name, notes=notes, frame_type=frame_type, calibration_state=calibration_state,
                        master_type=master_type),
                **capture_fields(capture), **equipment_fields(equipment)}
-    if not changes:
-        raise ToolError('INVALID_ARGUMENT: provide at least one field to update')
+    if master_names:
+        changes["master_names"] = master_names
+    if continue_with is not None:
+        if changes or confirmation is not None or confirmed:
+            raise ToolError("CONTINUATION_MISMATCH: pass only name and continue_with for the next impact page")
+        saved, offset = await load_page(ctx, continue_with, "library_update", {"name": name})
+        changes = saved["patch"]
+    elif not changes:
+        raise ToolError("INVALID_ARGUMENT: provide at least one field to update")
+    request = {"name": name, "patch": changes}
+    record = await confirm(ctx, "library_update", "preview library_update", confirmation, confirmed, request)
+    if record:
+        request.update(expected_id=record["target"], confirmation_token=record["token"])
+    elif continue_with is not None or changes.keys() & {"equipment_group", "camera", "frame_type", "master_type", "master_names"}:
+        try:
+            impact = await services.library.preview_update(request)
+        except StorageError as exc:
+            raise failure(exc) from exc
+        except ValidationError as exc:
+            raise unexpected_output("edit preview") from exc
+        token = impact["confirmation_token"]
+        if continue_with is not None and (saved["token"] != token or saved["target"] != impact["id"]):
+            raise ToolError("REVISION_CONFLICT: affected bindings changed; preview library_update again from the start")
+        if impact["detach"]:
+            start = offset if continue_with is not None else 0
+            end = start + 50
+            total = max(len(impact["detach"]), len(impact["keep"]))
+            if start >= total:
+                raise ToolError("CONTINUATION_EXPIRED: preview library_update again")
+            result = {"status": "preview", "name": name, "detach": impact["detach"][start:end],
+                      "keep": impact["keep"][start:end], "attach": impact["attach"],
+                      "detach_count": len(impact["detach"]), "keep_count": len(impact["keep"])}
+            if end < total:
+                page = await save_page(ctx, "library_update", {"name": name},
+                                       {"target": impact["id"], "token": token, "patch": changes},
+                                       {"next_cursor": end, "items": result["detach"]})
+                if not page["continue_with"]:
+                    raise ToolError("SESSION_SCOPE_UNAVAILABLE: impact continuation requires a session")
+                return {**result, "continue_with": page["continue_with"]}
+            result["confirmation"] = await preview(ctx, "library_update", request, target=impact["id"], token=token)
+            return result
+        request.update(expected_id=impact["id"], confirmation_token=impact["confirmation_token"])
     try:
-        result = await services.library.update_asset({'name': name, 'patch': changes})
+        result = await services.library.update_asset(request)
     except (WriteUnconfirmed, ValidationError) as exc:
         raise update_unconfirmed(name, changes.get("name")) from exc
     except StorageError as exc:
@@ -107,6 +148,10 @@ async def update_asset(services, *, name, new_name, notes, equipment, frame_type
             raise unexpected_output("update receipt")
         updated["updated_fields"] = result["updated_fields"]
         updated["cleared_fields"] = result["cleared_fields"]
+        for field in ("detach", "attach"):
+            if result.get(field):
+                updated[field] = result[field][:50]
+                updated[field + "_count"] = len(result[field])
         return updated
     except (ToolError, KeyError, TypeError, ValueError, AttributeError) as exc:
         raise update_unconfirmed(name, changes.get("name")) from exc

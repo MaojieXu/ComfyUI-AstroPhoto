@@ -13,6 +13,17 @@ from ...database.models import Asset
 from .rules import CAPTURE_PROPERTY_NAMES, OPTICAL_FIELDS, date_fields, name_key, subframe_usage
 
 
+def detach_confirmed(session, target_id, removed):
+    """Remove only reviewed edges before changing an existing purpose."""
+    for link, group in removed:
+        session.delete(link)
+        if group.id != target_id:
+            touch_dates(session, group.id)
+            revise_record(session, group, {})
+    if removed:
+        session.flush()
+
+
 def touch_assets(session, asset_ids):
     """Record a change on the file identity rows behind a catalog resource."""
     ids = list(asset_ids)
@@ -92,13 +103,6 @@ def add_bindings(session, collection_id, new_masters):
         touch_dates(session, collection_id)
 
 
-def change_frame_type(session, group, frame_type, compatible_types):
-    incompatible_masters = select(CalibrationMaster.id).where(CalibrationMaster.type.not_in(compatible_types))
-    session.execute(delete(CalibrationBinding).where(
-        CalibrationBinding.collection_id == group.id, CalibrationBinding.master_id.in_(incompatible_masters)))
-    group.frame_type = frame_type
-
-
 def sync_member_usage(session, group):
     records = select(AssetAttributes).join(Subframe, Subframe.id == AssetAttributes.asset_id).where(
         Subframe.collection_id == group.id)
@@ -123,7 +127,6 @@ def revise_record(session, row, values):
 
 
 def remove_master_role(session, image, master):
-    remove_master_bindings(session, [master.id])
     image.revision = master.revision
     for key in (*CAPTURE_PROPERTY_NAMES, "binning_confirmed", "camera_id", "camera_snapshot"):
         setattr(image, key, getattr(master, key))

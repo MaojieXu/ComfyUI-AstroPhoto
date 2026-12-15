@@ -3,7 +3,8 @@ import { app } from './comfy';
 import { workflowCache } from './workflowCache';
 
 /** Coalesce library changes while the current storage is ready. */
-export function subscribeLibraryChanges(callback: () => void) {
+export function subscribeLibraryChanges(callback: () => void, scope: 'equipment' | 'library' = 'library') {
+  const event = scope === 'library' ? 'astrophoto.library_changed' : 'astrophoto.equipment_changed';
   let timer: ReturnType<typeof setTimeout> | undefined;
   const ready = workflowCache(app)?.storageReady;
   const stopWatching = ready && watch(ready, value => {
@@ -17,10 +18,10 @@ export function subscribeLibraryChanges(callback: () => void) {
     }, 250);
   };
   const events: EventTarget = app.api;
-  events.addEventListener('astrophoto.library_changed', changed);
+  events.addEventListener(event, changed);
   return () => {
     clearTimeout(timer);
     stopWatching?.();
-    events.removeEventListener('astrophoto.library_changed', changed);
+    events.removeEventListener(event, changed);
   };
 }

@@ -27,6 +27,7 @@ from .models import Base
 
 SCHEMA_REVISION = 3
 logger = logging.getLogger(__name__)
+EQUIPMENT_TABLES = frozenset({"equipment", "optical_trains"})
 LIBRARY_TABLES = frozenset({"assets", "asset_locations", "asset_attributes", "asset_import_frames",
                             "subframe_collections", "subframes", "videos", "image_results",
                             "calibration_masters", "calibration_bindings"})
@@ -83,6 +84,7 @@ class DatabaseManager:
         )
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
         self.on_library_changed = None
+        self.on_equipment_changed = None
 
         @event.listens_for(self.sessions, "before_flush")
         def mark_library_changes(session, _context, _instances):
@@ -90,7 +92,8 @@ class DatabaseManager:
                 table = getattr(row, "__tablename__", "")
                 if table in LIBRARY_TABLES or (table == "library_records" and row.kind == "import_group"):
                     session.info["library_changed"] = True
-                    break
+                if table in EQUIPMENT_TABLES:
+                    session.info["equipment_changed"] = True
 
         @event.listens_for(self.sessions, "do_orm_execute")
         def mark_bulk_changes(state):
@@ -98,6 +101,8 @@ class DatabaseManager:
                 table = getattr(getattr(state.statement, "table", None), "name", None)
                 if table in LIBRARY_TABLES:
                     state.session.info["library_changed"] = True
+                if table in EQUIPMENT_TABLES:
+                    state.session.info["equipment_changed"] = True
 
         @event.listens_for(self.engine, "connect")
         def configure(connection, _record):
@@ -213,6 +218,11 @@ class DatabaseManager:
                 if transaction == "write" and commit_started.get() is False:
                     commit_started.set(True)
             change_log.publish(session)
+            if session.info.get("equipment_changed") and self.on_equipment_changed is not None:
+                try:
+                    self.on_equipment_changed()
+                except Exception:
+                    logger.exception("Could not publish equipment change notification")
             if session.info.get("library_changed") and self.on_library_changed is not None:
                 try:
                     self.on_library_changed()

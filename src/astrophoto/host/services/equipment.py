@@ -2,10 +2,10 @@
 
 from pydantic import ValidationError
 
-from ...equipment.devices.schemas import CreateDevice, DeviceDetail, DevicePage, DeviceQuery
+from ...equipment.devices.schemas import CreateDevice, DeviceDetail, DevicePage, DeviceQuery, DeviceUpdateResult, UpdateDeviceByName
 from ...equipment.http_errors import validation_error
 from ...equipment.schemas import DeleteConfirmation, DeletionImpact, NameLookup
-from ...equipment.trains.schemas import CreateTrain, TrainDetail, TrainPage, TrainQuery
+from ...equipment.trains.schemas import CreateTrain, TrainDetail, TrainPage, TrainQuery, TrainUpdateResult, UpdateTrainByName
 
 
 class DeviceImpact(DeletionImpact):
@@ -40,6 +40,16 @@ class EquipmentCalls:
         """Register one device or group."""
         return await self.services._invoke(lambda storage: _create(storage, kind, body),
                                            response_model=DETAIL[kind])
+
+    async def update(self, kind, body):
+        """Apply the named patch within this host's active storage lease."""
+        if kind == "equipment":
+            return await self.services._invoke(
+                lambda storage: storage.equipment.update_by_name(_parse(UpdateDeviceByName, body)),
+                response_model=DeviceUpdateResult)
+        return await self.services._invoke(
+            lambda storage: storage.optical_trains.update_by_name(_parse(UpdateTrainByName, body)),
+            response_model=TrainUpdateResult)
 
     async def impact(self, kind, record_id):
         """Describe the current deletion impact of one device or group."""

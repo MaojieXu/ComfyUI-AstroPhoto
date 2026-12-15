@@ -49,7 +49,7 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             assert retired.is_error and 'UNKNOWN_TOOL: optical_train_get' in retired.content[0].text
             equipment = await client.call_tool('list_category_tools', {'category': 'equipment'})
             assert {tool['name'] for tool in equipment.data['tools']} == (set() if address == 'http://example.test' else {
-                'equipment_list', 'equipment_get', 'equipment_create', 'equipment_deletion_impact', 'equipment_delete',
+                'equipment_list', 'equipment_get', 'equipment_update', 'equipment_group_update', 'equipment_create', 'equipment_deletion_impact', 'equipment_delete',
                 'equipment_group_list', 'equipment_group_get', 'equipment_group_create',
                 'equipment_group_deletion_impact', 'equipment_group_delete',
             })

@@ -6,6 +6,13 @@ from ..queries import columns
 from ..writes import insert_record, now, revise_record
 
 
+def update(session, row, changes):
+    """Stage the actual change alongside the versioned row."""
+    before = columns(row)
+    revise_record(session, row, "REVISION_CONFLICT", "update_group", **changes)
+    change_log.stage_equipment(session, "group", "update", before=before, after=columns(row))
+
+
 def create(session, values):
     train = insert_record(session, OpticalTrain, values)
     change_log.stage_equipment(session, "group", "create", after=columns(train))

@@ -28,6 +28,12 @@ class LibraryCalls:
             lambda storage: _resolve(storage, request),
             response_model=resolution.ResolveResult)
 
+    async def preview_update(self, request):
+        """Inspect link losses while resolving the named target."""
+        return await self.services._invoke(
+            lambda storage: named.preview_update(storage, _body(named.UpdateInput, request)),
+            response_model=catalog_schemas.EditImpact)
+
     async def update_asset(self, request):
         """Update explicitly supplied fields of one named asset."""
         return await self.services._invoke(

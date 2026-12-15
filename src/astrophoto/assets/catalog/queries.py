@@ -17,8 +17,21 @@ from ..library.queries import location as asset_location
 from ..library_rules import identifier
 from ..pagination import filtered_page
 from .rules import (
-    CAPTURE_PROPERTY_NAMES, calibration_candidate, choice, comparison, data, date_fields, name_key, result_type_from_attributes,
+    CAPTURE_PROPERTY_NAMES, binding_issue, binding_types, calibration_candidate, choice, comparison, data, date_fields, name_key, result_type_from_attributes,
 )
+
+
+def master_identities(session, ids):
+    """Freeze each selected role and the historical device that qualifies it."""
+    identities = {}
+    for key in ids:
+        master = require(session, CalibrationMaster, key)
+        snapshot = master.equipment_snapshot if master.type == "flat" else master.camera_snapshot
+        if not isinstance(snapshot, dict) or not snapshot.get("id"):
+            raise StorageError("RECOVERY_REQUIRED", "Missing master identity",
+                               diagnostic=FailureEvidence("compare_calibration_masters", "read_failed"))
+        identities[key] = {"purpose": master.type, "device": snapshot["id"]}
+    return identities
 
 
 def read_dates(session, resource_id):
@@ -151,6 +164,11 @@ def comparisons(session, plan):
         CalibrationBinding, CalibrationBinding.master_id == CalibrationMaster.id
     ).where(CalibrationBinding.collection_id == collection_id))) if collection_id else []
     for master in masters:
+        issue = binding_issue(plan["fields"], master.type, master.equipment_snapshot, master.camera_snapshot)
+        if issue:
+            raise StorageError("INVALID_CALIBRATION_MASTER", details={
+                "field": "master_ids", "reason": issue, "master_type": master.type, "name": master.name,
+            }, diagnostic=FailureEvidence("compare_calibration_masters", "state_conflict"))
         previous = next((row for row in bound if row.type == master.type and row.id != master.id), None)
         result.append({"id": master.id, "name": master.name, "fields": comparison(plan["fields"], master),
                        "previous_master_id": previous.id if previous else None,
@@ -331,7 +349,19 @@ def calibration_candidates(session, fields, selected_ids, query):
         item = view(session, "calibration_master", records[summary["id"]])
         item.update(comparison=summary["comparison"], status=summary["status"], warnings=summary["warnings"])
         items.append(item)
+    if not rows:
+        result["empty_reason"] = _empty_reason(fields)
     return {**result, "items": items}
+
+
+def _empty_reason(fields):
+    if not binding_types(fields["frame_type"]):
+        return "no_applicable_type"
+    if not (fields.get("camera_snapshot") or {}).get("id") and not (fields.get("equipment_snapshot") or {}).get("camera_id"):
+        return "missing_camera"
+    if fields["frame_type"] == "light" and not fields.get("equipment_snapshot"):
+        return "missing_group"
+    return "no_match"
 
 
 def list_resources(session, kind, query):
@@ -377,8 +407,8 @@ def list_resources(session, kind, query):
         bound = set(session.scalars(select(CalibrationBinding.master_id).where(
             CalibrationBinding.collection_id == collection.id)))
         capture = data(collection)
-        rows = [row for row in rows if row["id"] not in bound
-                and calibration_candidate(capture, records[row["id"]][1])]
+        eligible = [row for row in rows if calibration_candidate(capture, records[row["id"]][1])]
+        rows = [row for row in eligible if row["id"] not in bound]
         for summary in rows:
             describe_candidate(summary, records[summary["id"]][1], capture)
         rows.sort(key=lambda row: (name_key(row["name"]), row["id"]))
@@ -390,6 +420,8 @@ def list_resources(session, kind, query):
         if "comparison" in summary:
             item.update(comparison=summary["comparison"], status=summary["status"], warnings=summary["warnings"])
         items.append(item)
+    if collection_id and not result["total"]:
+        result["empty_reason"] = "all_bound" if eligible and not rows else _empty_reason(capture)
     return {**result, "items": items, **({"collection_id": collection_id} if collection_id else {})}
 
 

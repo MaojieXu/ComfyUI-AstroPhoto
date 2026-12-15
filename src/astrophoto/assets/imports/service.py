@@ -24,7 +24,7 @@ from ...storage.operations import write_operation
 from ...storage.paths import checked_path, ensure_local_volume, overlaps, safe_join_workspace, system_roots
 from ...system import runlog
 from ..catalog import queries as catalog_queries, rules as catalog_rules, service as catalog_service, writes as catalog_writes
-from ..catalog.planning import preflight, require_classified_capture
+from ..catalog.planning import check_frozen_train, preflight, require_classified_capture
 from ..groups.writes import create_group
 from ..library.managed_paths import managed_relative_key
 from . import MAX_FILES, queries, writes
@@ -696,6 +696,8 @@ class AssetImportService:
             try:
                 if typed:
                     group = queries.collection(session, plan["group_id"]) if plan.get("group_id") else None
+                    if group is None:
+                        check_frozen_train(session, typed["fields"])
                     if (plan.get("append_collection_id") and group is None
                             or group is not None and group.name != typed["fields"]["name"]):
                         raise StorageError("REVISION_CONFLICT",

@@ -261,6 +261,13 @@
     "projectPickerDestination": "Destination",
     "projectEmptyContext": "No projects yet. Right-click the empty area to create one.",
     "projectPickerLimit": "Select up to 100 assets at a time.",
+    "invalidatedMasters": "Removed masters that do not match the purpose or equipment.",
+    "clearMasters": "Clear master selection",
+    "attachMaster": "Attach {name}",
+    "keepMaster": "Keep {name}",
+    "detachMaster": "Detach {group} → {name} ({reason})",
+    "confirmDetach": "Save and detach {count} calibration links? Files and project references will be kept.",
+    "editReasons": {"camera_changed":"Different camera","equipment_group_changed":"Different group","purpose_changed":"Purpose changed","replaced":"Replacing master"},
     "uniqueAssetName": "Asset names must be unique across the library.",
     "importCompact": {
       "primaryOptics": "Primary optics",

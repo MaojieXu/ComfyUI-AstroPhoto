@@ -1,9 +1,10 @@
 import { computed, defineComponent, onMounted, onScopeDispose, ref, shallowRef, watch, type ShallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { fetchEquipment, kinds, specificationFields, type Device, type DeviceInput, type Kind, type Train } from '../api';
+import { changedFields, fetchEquipment, kinds, specificationFields, type Device, type DeviceInput, type Kind, type Train } from '../api';
 import { SidebarTabs } from '../../../shared/SidebarTabs';
 import { BackButton } from '../../../shared/BackButton';
 import { EquipmentError } from '../components/equipmentFields';
+import { subscribeLibraryChanges } from '../../../host/libraryChanges';
 import { confirmAction } from '../../../host/dialog';
 import { notifyHost } from '../../../host/notify';
 import { useMutation } from '../../../shared/useMutation';
@@ -40,6 +41,7 @@ export const EquipmentPage = defineComponent((props: {
   const deviceSearch = shallowRef({ q: '', filter: '' });
   const trainSearch = shallowRef({ q: '', filter: '' });
   const epoch = ref(0);
+  onScopeDispose(subscribeLibraryChanges(() => { epoch.value += 1; }, 'equipment'));
   const receipt = ref('');
   const restored = ref(Boolean(saved));
   const parent = ref<HTMLDivElement | null>(null);
@@ -47,7 +49,7 @@ export const EquipmentPage = defineComponent((props: {
   const hasQuick = computed(() => page.value.name === 'equipment-form' && page.value.quick);
   const dirty = computed(() => deviceDirty.value || (
     (page.value.name === 'train-form' || hasQuick.value) &&
-    JSON.stringify(train.value.data) !== JSON.stringify(train.value.saved ?? emptyDraft)
+    Object.keys(changedFields(train.value.data, train.value.saved ?? emptyDraft)).length > 0
   ));
   const reload = useMutation();
   const trainVisited = ref(active.value === 'trains');
@@ -135,7 +137,7 @@ export const EquipmentPage = defineComponent((props: {
     } : null;
     train.value = {
       id: record?.id ?? null,
-      data: saved ?? emptyDraft, saved,
+      data: saved ?? emptyDraft, saved, version: record?.row_version, used: record?.has_capture_references,
     };
     show({ name: 'train-form' });
   }
@@ -187,7 +189,7 @@ export const EquipmentPage = defineComponent((props: {
       const fresh = await fetchEquipment(device.id, signal);
       if (!signal.aborted && page.value === current &&
         await confirmAction(t('equipment.reload'), t('equipment.rebaseDeviceConfirm')) &&
-        !signal.aborted && page.value === current) page.value = { ...current, original: { ...device, row_version: fresh.row_version } };
+        !signal.aborted && page.value === current) editDevice(current.kind, fresh);
     });
   }
 
@@ -223,16 +225,16 @@ export const EquipmentPage = defineComponent((props: {
                 </button></li>)}
               </ul></>}
               {current.name === 'equipment-form' && <>
-                <EquipmentForm kind={current.kind} original={current.original} input={deviceInput.value} change={updateDevice}
+                <EquipmentForm key={current.original?.row_version} kind={current.kind} original={current.original} input={deviceInput.value} change={updateDevice}
                   saved={savedDevice} back={() => void back()} reload={reloadDevice} />
                 <EquipmentError error={reload.error.value} />
               </>}
-              {current.name === 'equipment-detail' && <EquipmentDetails key={current.id} id={current.id} edit={device => editDevice(device.equipment_type, device)}
+              {current.name === 'equipment-detail' && <EquipmentDetails key={current.id + epoch.value} id={current.id} edit={device => editDevice(device.equipment_type, device)}
                 openTrain={openTrain} deleted={() => { show({ name: 'equipment-list' }); changed('deletedReceipt'); }} />}
               {current.name === 'train-form' && <OpticalTrainEditor edit={train.value} change={value => { train.value = value; }}
                 addDevice={kind => editDevice(kind, null, true)} cancel={() => void back()}
                 saved={id => { train.value = freshTrain(); openTrain(id); changed('trainReceipt'); }} />}
-              {current.name === 'train-detail' && <OpticalTrainDetails key={current.id} id={current.id} edit={startTrain}
+              {current.name === 'train-detail' && <OpticalTrainDetails key={current.id + epoch.value} id={current.id} edit={startTrain}
                 openDevice={id => show({ name: 'equipment-detail', id })} deleted={() => { show({ name: 'train-list' }); changed('deletedReceipt'); }} />}
             </div>}
         </div>;

@@ -18,6 +18,10 @@
 {"equipment_type":"camera","name":"Example camera","product_name":"Fixture"}
 ```
 
+设备详情返回 `row_version` 后，可向 `PATCH /equipment/{id}` 提交 `{"expected_version":1,"notes":null}`。修改设备组合可向 `PATCH /optical-trains/{id}` 提交 `{"notes":"冬季"}`。
+
+对已有亮场组先向 `POST /catalog/subframe_collection/{id}/edit-preview` 提交 `{"revision":1,"equipment_group":"深空 B"}`。核对解除列表，取得用户同意后将返回的 `confirmation_token` 加入同一补丁，向该组提交 PATCH。
+
 ## 宿主路径复制导入
 
 1. 查询 `GET /astrophoto/v1/storage`，读取 `settings_revision`。

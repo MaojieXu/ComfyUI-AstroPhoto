@@ -3,7 +3,7 @@
 from ...api.contract import IdPath, RouteSpec
 from ..http_errors import INPUT_POLICY
 from ..schemas import DeleteConfirmation, DeletionImpact, NameLookup
-from .schemas import CreateDevice, DeviceDetail, DevicePage, DeviceQuery
+from .schemas import CreateDevice, PatchDevice, DeviceDetail, DevicePage, DeviceQuery
 
 
 def listing(service, call):
@@ -12,6 +12,10 @@ def listing(service, call):
 
 def detail(service, call):
     return service.equipment.get_equipment(call.path.id)
+
+
+def update(service, call):
+    return service.equipment.update(call.path.id, call.body)["after"]
 
 
 def create(service, call):
@@ -39,5 +43,7 @@ def routes():
         RouteSpec("GET", "/equipment", listing, query_model=DeviceQuery, response_model=DevicePage, **policy),
         RouteSpec("GET", "/equipment/{id}", detail, path_model=IdPath, response_model=DeviceDetail, **policy),
         RouteSpec("POST", "/equipment", create, 201, body_model=CreateDevice, response_model=DeviceDetail, **policy),
+        RouteSpec("PATCH", "/equipment/{id}", update, path_model=IdPath, body_model=PatchDevice,
+                  response_model=DeviceDetail, **policy),
         RouteSpec("DELETE", "/equipment/{id}", remove, 204, path_model=IdPath, body_model=DeleteConfirmation, **policy),
     ]

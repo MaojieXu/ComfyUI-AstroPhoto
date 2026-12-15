@@ -14,7 +14,8 @@ def device_view(item):
 
 def train_view(item):
     summary = item['summary']
-    return {'name': item['name'], 'notes': item.get('notes'), 'camera': summary['camera'],
+    return {**({'has_capture_references': item['has_capture_references']} if 'has_capture_references' in item else {}),
+            'name': item['name'], 'notes': item.get('notes'), 'camera': summary['camera'],
             'primary_optics': summary['primary_optics'],
             'accessory': next(iter(summary['accessories']), None),
             'filters': summary['filters'], 'other': summary['others'],

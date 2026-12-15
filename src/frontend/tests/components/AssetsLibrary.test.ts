@@ -160,6 +160,81 @@ test('asset attribute inputs preserve numeric and empty values', async () => {
   expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ exposure: null });
 });
 
+test('file-first Light import retains the original files through inline camera and group creation', async () => {
+  const steps: string[] = [];
+  const preview = vi.fn();
+  serve((path, request) => {
+    if (path === prefix + '/storage') return Response.json(storage(1));
+    if (path.includes('/equipment?')) return Response.json({ items: steps.includes('camera') ? [captureCamera] : [], next: null });
+    if (path.includes('/optical-trains?')) return Response.json({ items: steps.includes('group') ? [captureTrain] : [], next: null });
+    if (path === prefix + '/equipment') {
+      steps.push('camera');
+      return Response.json(captureCamera, { status: 201 });
+    }
+    if (path === prefix + '/optical-trains') {
+      expect(JSON.parse(String(request.body))).toMatchObject({ camera_id: captureCamera.id });
+      steps.push('group');
+      return Response.json(captureTrain, { status: 201 });
+    }
+    if (path.includes('/calibration-candidates')) return empty();
+    if (path === prefix + '/library/direct-imports/preview') {
+      preview(JSON.parse(String(request.body)));
+      return Response.json({ preview_id: 'preview', file_count: 1, failed: 1, size_bytes: 8, workspaces: [] });
+    }
+  });
+  const { element } = openSidebar(280);
+  vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  await importAssets();
+  await button('Choose folder').click();
+  selectImportFile(element, new File(['12345678'], 'a.fit', { lastModified: 1234 }), true);
+  await page.getByRole('combobox', { name: 'Frame Type' }).click();
+  await page.getByRole('option', { name: 'Light', exact: true }).click();
+  await button('Create equipment group').click();
+  await page.getByRole('textbox', { name: /^Name \*/, exact: false }).last().fill(captureTrain.name);
+  await button('Add Camera').click();
+  await page.getByRole('textbox', { name: /^Product model/ }).fill('Fixture');
+  await button('Save').click();
+  await expect.element(page.getByRole('combobox', { name: 'Imaging camera' })).toHaveTextContent(captureCamera.name);
+  await button('Save').click();
+  await expect.element(page.getByRole('combobox', { name: 'Equipment Train' })).toHaveTextContent(captureTrain.name);
+  await button('Import').click();
+  await vi.waitFor(() => expect(preview).toHaveBeenCalledWith(expect.objectContaining({
+    files: [expect.objectContaining({ name: 'a.fit', size_bytes: 8 })],
+    catalog: expect.objectContaining({ name: 'M31', frame_type: 'light', equipment_train_id: captureTrain.id }),
+  })));
+  expect(steps).toEqual(['camera', 'group']);
+});
+
+test('catalog impact cancellation preserves the draft and approval submits the exact preview token', async () => {
+  const writes = vi.fn();
+  const endpoint = 'subframe_collection/' + asset.id;
+  serve((path, request) => {
+    if (path.endsWith('/edit-preview')) return Response.json({
+      keep: [{ name: 'Bias' }], detach: [{ name: 'Flat', collection: 'M31', reason: 'equipment_group_changed' }],
+      confirmation_token: 'verified',
+    });
+    if (path === prefix + '/catalog/' + endpoint && request.method === 'PATCH') {
+      writes(JSON.parse(String(request.body))); return Response.json({});
+    }
+  });
+  const container = document.createElement('div'); document.body.append(container);
+  const wrapper = mount(CatalogEditor, { attachTo: container, props: {
+    endpoint, group: true, record: { name: 'M31', revision: 4, frame_type: 'light', calibration_state: 'unknown',
+      equipment_train_id: '99999999-9999-4999-8999-999999999999', filter_state: 'unknown' },
+  }, global: { plugins: [createFrontendI18n()] } });
+  cleanups.push(() => { wrapper.unmount(); container.remove(); });
+  app.extensionManager.dialog.confirm.mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await page.getByRole('combobox', { name: 'Equipment Train' }).click();
+  await page.getByRole('option', { name: captureTrain.name }).click();
+  await button('Save').click();
+  await vi.waitFor(() => expect(app.extensionManager.dialog.confirm).toHaveBeenCalledTimes(1));
+  expect(writes).not.toHaveBeenCalled();
+  await button('Save').click();
+  await vi.waitFor(() => expect(writes).toHaveBeenCalledWith({
+    revision: 4, equipment_train_id: captureTrain.id, filter_state: 'unknown', filter_id: null, confirmation_token: 'verified',
+  }));
+});
+
 
 test('asset type filter offers only types found in the catalog', async () => {
   serve(path => {
@@ -1170,6 +1245,7 @@ test('asset import displays a clear duplicate name error', async () => {
 test('an existing master frame can be edited into a calibration master', async () => {
   const writes = vi.fn();
   serve((path, request) => {
+    if (path.endsWith('/edit-preview')) return Response.json({ keep: [], detach: [] });
     if (path.startsWith(prefix + '/catalog/subframe_collection?')) return empty();
     if (path === prefix + '/catalog/image_result/' + asset.id && request.method === 'PATCH') {
       writes(JSON.parse(String(request.body))); return Response.json({});

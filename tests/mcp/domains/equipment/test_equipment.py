@@ -7,6 +7,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
+from astrophoto.core.errors import WriteUnconfirmed
 from astrophoto.mcp.server import create_server
 from astrophoto.mcp.tools.equipment import register_equipment
 from tests.mcp.support import HOST_INSTANCE, HOST_URL
@@ -18,9 +19,35 @@ EQUIPMENT = {"id": ID, "equipment_type": "camera", "name": "Camera", "product_na
 TRAIN = {"id": FILTER_ID, "name": "Group", "notes": None, "row_version": 1,
          "summary": {"camera": "Camera", "primary_optics": None, "accessories": [], "filters": [], "others": []}}
 EXPECTED = {"equipment_list", "equipment_get", "equipment_group_list", "equipment_group_get",
-            "equipment_deletion_impact", "equipment_create", "equipment_delete",
+            "equipment_deletion_impact", "equipment_update", "equipment_group_update", "equipment_create", "equipment_delete",
             "equipment_group_create", "equipment_group_delete", "equipment_group_deletion_impact"}
 IMPACT = {"target": EQUIPMENT, "references": {"trains": [], "assets": [], "attributes": []}, "token": "b" * 64}
+
+
+@pytest.mark.parametrize("tool,kind", [("equipment_update", "equipment"), ("equipment_group_update", "train")])
+@pytest.mark.parametrize("damaged", [True, False])
+def test_update_checks_both_names_without_replaying_the_write(host_services, tool, kind, damaged):
+    services = host_services()
+    calls = []
+
+    async def update(target, body):
+        calls.append((target, body))
+        if damaged:
+            return {"after": {}}
+        raise WriteUnconfirmed("WRITE_UNCONFIRMED")
+
+    services.equipment.update = update
+
+    async def exercise():
+        server = FastMCP("test")
+        register_equipment(server, services)
+        async with Client(server) as client:
+            result = await client.call_tool(tool, {"name": "Before", "new_name": "After"}, raise_on_error=False)
+            assert result.is_error and "UPDATE_UNCONFIRMED" in result.content[0].text
+            assert "Before" in result.content[0].text and "After" in result.content[0].text
+
+    asyncio.run(exercise())
+    assert calls == [(kind, {"name": "Before", "changes": {"name": "After"}})]
 
 
 def test_equipment_list_projects_the_bound_page(host_services):
@@ -290,6 +317,8 @@ def test_a_committed_create_with_a_bad_receipt_is_reported_as_unconfirmed(host_s
     ("equipment_group_list", {}),
     ("equipment_deletion_impact", {"name": "Camera"}),
     ("equipment_create", {"equipment_type": "camera", "name": "Camera", "product_name": "P"}),
+    ("equipment_update", {"name": "Camera", "notes": "Edited"}),
+    ("equipment_group_update", {"name": "Group", "notes": "Edited"}),
     ("equipment_delete", {"name": "Camera", "confirmation": "X", "confirmed": True}),
     ("equipment_group_get", {"name": "Group"}),
     ("equipment_group_deletion_impact", {"name": "Group"}),

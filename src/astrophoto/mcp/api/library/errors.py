@@ -9,6 +9,10 @@ from ..errors import safe_fields
 def catalog_failure(code, details, evidence=None, request_id=None, *, where="AstroPhoto catalog"):
     """Return the bounded message and fields one catalog failure reports."""
     fields = safe_fields(details)
+    if details.get("field") in ("master_ids", "master_type", "frame_type", "camera_id", "equipment_train_id",
+                               "confirmation_token", "filter_id") and details.get("reason") in (
+            "camera_changed", "equipment_group_changed", "purpose_changed", "required", "invalid_ownership"):
+        fields[details["field"]] = details["reason"]
     if details.get("catalog_state") == "unconfirmed":
         fields["catalog_state"] = "unconfirmed"
         ids = details.get("deleted_files")

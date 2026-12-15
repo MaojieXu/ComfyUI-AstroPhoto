@@ -11,9 +11,9 @@ from ...database.catalog_models import CATALOG_MODELS, CalibrationBinding, Calib
 from ...database.models import StorageIdentity
 from ... import change_log
 from ..library.managed_rename import catalog_edit
-from . import planning, queries, selections, writes
+from . import edits, planning, queries, writes
 from .rules import (
-    CAPTURE_PROPERTY_NAMES, MASTER_TYPES, OPTICAL_FIELDS, binding_types, data, revision,
+    CAPTURE_PROPERTY_NAMES, MASTER_TYPES, OPTICAL_FIELDS, data,
 )
 
 
@@ -39,6 +39,12 @@ def get_resource(runtime, kind, resource_id, *, detail, bindings):
         return queries.view(session, kind, record, detail=detail, bindings=bindings)
 
 
+def preview_edit(runtime, kind, resource_id, patch):
+    """Describe affected links without changing the catalog."""
+    with runtime.db.session(transaction="read") as session:
+        return edits.prepare(session, kind, resource_id, patch).impact
+
+
 def edit_resource(runtime, kind, resource_id, patch):
     with catalog_edit(runtime, "name" in patch) as (session, rename_directories):
         return update_resource(session, kind, resource_id, patch, rename_directories)
@@ -46,21 +52,6 @@ def edit_resource(runtime, kind, resource_id, patch):
 
 def _capture_changes(patch):
     return {key: patch[key] for key in CAPTURE_PROPERTY_NAMES if key in patch}
-
-
-def update_collection_capture(session, group, patch):
-    changes = _capture_changes(patch)
-    if "binning" in patch:
-        changes["binning_confirmed"] = True
-    if "calibration_state" in patch:
-        changes["calibration_state"] = patch["calibration_state"]
-    if "frame_type" in patch:
-        frame_type = patch["frame_type"]
-        if frame_type != group.frame_type:
-            writes.change_frame_type(session, group, frame_type, binding_types(frame_type))
-    writes.change_fields(group, changes)
-    if "frame_type" in patch or "calibration_state" in patch:
-        writes.sync_member_usage(session, group)
 
 
 def _master_fields(image, previous, purpose):
@@ -78,8 +69,11 @@ def _change_master_type(session, image, master, purpose):
         raise StorageError("INVALID_REQUEST")
     previous = data(master) if master is not None else None
     if master is not None and purpose != master.type:
-        writes.remove_master_role(session, image, master)
-        master = None
+        if purpose in MASTER_TYPES:
+            master.type = purpose
+        else:
+            writes.remove_master_role(session, image, master)
+            master = None
     if purpose in MASTER_TYPES and master is None:
         fields = _master_fields(image, previous, purpose)
         master = writes.add_master_role(session, image, fields)
@@ -87,37 +81,17 @@ def _change_master_type(session, image, master, purpose):
     return master
 
 
-def _optical_changes(session, row, patch, calibration_master):
-    values = {field: patch.get(field, getattr(row, field)) for field in OPTICAL_FIELDS}
-    train_changed = values["equipment_train_id"] != row.equipment_train_id
-    if train_changed:
-        values.update(filter_id=patch.get("filter_id"), filter_state=patch.get("filter_state", "unknown"))
-    changes = queries.optical(session, values)
-    if not train_changed:
-        changes.pop("equipment_snapshot")
-    elif hasattr(row, "camera_id") and "camera_id" not in patch:
-        changes["camera_id"], changes["camera_snapshot"] = queries.inherited_camera_binding(session, changes["equipment_snapshot"])
-    return changes
-
-
-def update_resource(session, kind, resource_id, patch, rename_directories):
+def update_resource(session, kind, resource_id, patch, rename_directories, *, receipt=None):
+    edit = edits.prepare(session, kind, resource_id, patch)
+    supplied = patch.get("confirmation_token")
+    if edit.removed or supplied is not None:
+        verify_binding_token(edit.impact["confirmation_token"], supplied)
     row, image, master = queries.edit_records(session, kind, resource_id)
-    if "revision" in patch:
-        revision(master or row, patch["revision"], "update_catalog_resource")
     before = data(master or image or row)
-    patch = selections.resolve(session, patch)
-    if kind == "subframe_collection" or image is not None and queries.image_result_type(session, image.id) == "master_frame":
-        ownership = master or row
-        for field in ("camera_id", "equipment_train_id"):
-            if field in patch and patch[field] != getattr(ownership, field, None):
-                raise StorageError("INVALID_REQUEST", details={"field": field, "reason": "immutable"},
-                                   diagnostic=FailureEvidence("update_catalog_resource", "state_conflict"))
-            patch.pop(field, None)
-        purpose = patch.get("frame_type") if kind == "subframe_collection" else patch.get("master_type")
-        if purpose == "unknown" or (purpose in {"light", "flat"} and not ownership.equipment_snapshot):
-            raise StorageError("INVALID_REQUEST", details={"field": "frame_type" if kind == "subframe_collection"
-                                                           else "master_type", "reason": "invalid_ownership"},
-                               diagnostic=FailureEvidence("update_catalog_resource", "state_conflict"))
+    patch = edit.patch
+    if receipt is not None:
+        receipt.update(detach=edit.impact["detach"], attach=edit.impact["attach"])
+    writes.detach_confirmed(session, resource_id, edit.removed)
     writes.touch_dates(session, row.id)
     new_name = patch.get("name")
     if new_name is not None:
@@ -126,24 +100,22 @@ def update_resource(session, kind, resource_id, patch, rename_directories):
         master = _change_master_type(session, image, master, patch["master_type"])
     target = master or image or row
     target_kind = "calibration_master" if master is not None else "image_result" if image is not None else kind
-    changes = {}
-    capture = {*CAPTURE_PROPERTY_NAMES, "camera_id"}
-    if image is not None and capture.intersection(patch):
+    changes = dict(edit.ownership)
+    if image is not None or kind == "subframe_collection":
         changes.update(_capture_changes(patch))
-        if "camera_id" in patch:
-            changes["camera_id"], changes["camera_snapshot"] = queries.camera_binding(session, patch["camera_id"])
-    if image is not None and "binning" in patch:
-        changes["binning_confirmed"] = True
-    if kind == "subframe_collection":
-        update_collection_capture(session, target, patch)
-    if set(patch).intersection(OPTICAL_FIELDS):
-        changes.update(_optical_changes(session, target, patch, master is not None))
+        if "binning" in patch:
+            changes["binning_confirmed"] = True
+    if kind == "subframe_collection" and {"frame_type", "calibration_state"}.intersection(patch):
+        writes.change_fields(target, {key: patch[key] for key in ("frame_type", "calibration_state") if key in patch})
+        writes.sync_member_usage(session, target)
     if "notes" in patch:
         changes["notes"] = patch["notes"]
     if new_name is not None and new_name != target.name:
         rename_directories(session, target_kind, target.id, new_name)
         changes["name"] = new_name
     writes.revise_record(session, target, changes)
+    if edit.added:
+        writes.add_bindings(session, resource_id, edit.added)
     if hasattr(target, "camera_id") and target.equipment_snapshot is not None:
         if target.camera_id != queries.current_camera_id(session, target.equipment_snapshot.get("camera_id")):
             raise StorageError("INVALID_LIBRARY_REFERENCE",
@@ -293,6 +265,9 @@ def finish_bindings(session, row, plan):
         return None
     try:
         with session.begin_nested():
+            if queries.master_identities(session, plan["master_ids"]) != plan.get("master_identities"):
+                raise StorageError("REVISION_CONFLICT", details={"reason": "master_identity_changed"},
+                                   diagnostic=FailureEvidence("bind_calibration_masters", "revision_mismatch"))
             new_ids = queries.unbound_ids(session, row.id, plan["master_ids"])
             comparisons = queries.comparisons(session, {"fields": data(row), "master_ids": new_ids})
             if any(item["previous_master_id"] for item in comparisons):

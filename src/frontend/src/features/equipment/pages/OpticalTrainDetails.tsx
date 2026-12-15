@@ -26,7 +26,7 @@ export const OpticalTrainDetails = defineComponent((props: {
         </header>
         <CurrentConfiguration train={current} openDevice={openDevice} />
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? train.refresh : undefined} />
-        <DetailActions editLabel={t('equipment.editTrain')} pending={action.pending.value}
+        <DetailActions onEdit={() => props.edit(current)} editLabel={t('equipment.editTrain')} pending={action.pending.value}
           onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/optical-trains/${encodeURIComponent(current.id)}`, signal);

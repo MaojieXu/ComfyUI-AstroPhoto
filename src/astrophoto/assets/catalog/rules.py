@@ -69,14 +69,27 @@ def binding_types(frame_type):
 
 
 def calibration_candidate(fields, master):
-    """Match a candidate using the devices recorded at capture time."""
-    if master.type not in binding_types(fields["frame_type"]):
-        return False
-    if master.type == "flat":
-        group = (fields["equipment_snapshot"] or {}).get("id")
-        return group is not None and group == (master.equipment_snapshot or {}).get("id")
-    camera = (fields.get("camera_snapshot") or {}).get("id") or (fields["equipment_snapshot"] or {}).get("camera_id")
-    return camera is not None and camera == (master.camera_snapshot or {}).get("id")
+    """Use the same eligibility rule for discovery and writes."""
+    return binding_issue(fields, master.type, master.equipment_snapshot, master.camera_snapshot) is None
+
+
+def binding_issue(fields, purpose, train, camera):
+    """Only purpose and recorded identity constrain a new binding."""
+    if purpose not in binding_types(fields["frame_type"]):
+        return "purpose_changed"
+    source = fields.get("equipment_snapshot") or {}
+    for recorded in (source, fields.get("camera_snapshot"), train, camera):
+        if recorded is not None and not isinstance(recorded, dict):
+            raise StorageError("RECOVERY_REQUIRED", "Invalid calibration identity snapshot",
+                               diagnostic=FailureEvidence("compare_calibration_masters", "read_failed"))
+    if purpose == "flat":
+        if not source.get("id") or source["id"] != (train or {}).get("id"):
+            return "equipment_group_changed"
+    else:
+        identity = (fields.get("camera_snapshot") or {}).get("id") or source.get("camera_id")
+        if not identity or identity != (camera or {}).get("id"):
+            return "camera_changed"
+    return None
 
 
 def snapshot_members(snapshot):

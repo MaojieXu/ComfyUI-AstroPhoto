@@ -3,7 +3,7 @@
 from ...api.contract import IdPath, RouteSpec
 from ..http_errors import INPUT_POLICY
 from ..schemas import DeleteConfirmation, DeletionImpact, NameLookup
-from .schemas import CreateTrain, TrainDetail, TrainPage, TrainQuery
+from .schemas import CreateTrain, PatchTrain, TrainDetail, TrainPage, TrainQuery
 
 
 def listing(service, call):
@@ -12,6 +12,10 @@ def listing(service, call):
 
 def detail(service, call):
     return service.optical_trains.get_train(call.path.id)
+
+
+def update(service, call):
+    return service.optical_trains.update(call.path.id, call.body)["after"]
 
 
 def create(service, call):
@@ -39,5 +43,7 @@ def routes():
         RouteSpec("GET", "/optical-trains", listing, query_model=TrainQuery, response_model=TrainPage, **policy),
         RouteSpec("POST", "/optical-trains", create, 201, body_model=CreateTrain, response_model=TrainDetail, **policy),
         RouteSpec("GET", "/optical-trains/{id}", detail, path_model=IdPath, response_model=TrainDetail, **policy),
+        RouteSpec("PATCH", "/optical-trains/{id}", update, path_model=IdPath, body_model=PatchTrain,
+                  response_model=TrainDetail, **policy),
         RouteSpec("DELETE", "/optical-trains/{id}", remove, 204, path_model=IdPath, body_model=DeleteConfirmation, **policy),
     ]

@@ -3,6 +3,8 @@
 from sqlalchemy import func, or_, select
 
 from ...core.errors import FailureEvidence, StorageError
+from ...database.catalog_models import CalibrationMaster, ImageResult, SubframeCollection, Video
+from ...database.library_models import AssetAttributes
 from ...database.equipment_models import Equipment, OpticalTrain
 from ..queries import columns, name_in_use, named_record, normalized_name_column, page, search_text
 from ..rules import name_key
@@ -35,6 +37,15 @@ def using_device(session, equipment_id):
             yield train
 
 
+def has_capture_references(session, key):
+    """Check current capture references, including file-level attributes."""
+    clauses = [select(model.id).where(model.equipment_train_id == key).exists()
+               for model in (SubframeCollection, Video, ImageResult, CalibrationMaster)]
+    clauses.append(select(AssetAttributes.asset_id).where(
+        AssetAttributes.attributes["optical_train_id"].as_string() == key).exists())
+    return session.scalar(select(or_(*clauses)))
+
+
 def describe(session, train, *, detail=False):
     devices = train_members(session, train)
     names = {device.id: device.name for device in devices}
@@ -47,6 +58,7 @@ def describe(session, train, *, detail=False):
     }
     result = {**columns(train), "summary": summary}
     if detail:
+        result["has_capture_references"] = has_capture_references(session, train.id)
         result["components"] = [device_queries.public_record(device) for device in devices]
     return result
 

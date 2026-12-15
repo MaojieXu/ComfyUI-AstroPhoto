@@ -50,12 +50,12 @@ def test_binding_confirmation_failures_record_the_observed_stage(tmp_path):
     try:
         with runtime.db.session(transaction="write") as session:
             session.add(SubframeCollection(id=group, name=group, frame_type="light", calibration_state="unknown",
-                                           created_at_utc="now", updated_at_utc="now"))
+                                           camera_snapshot={"id": "camera-a"}, created_at_utc="now", updated_at_utc="now"))
             touch_dates(session, group, created=True)
             session.add(Asset(id=master, name=master, size_bytes=1, mtime_ns=1))
             session.flush()
             session.add(CalibrationMaster(id=master, name=master, type="dark",
-                                          created_at_utc="now", updated_at_utc="now"))
+                                          camera_snapshot={"id": "camera-a"}, created_at_utc="now", updated_at_utc="now"))
         with runtime.db.session(transaction="write") as session:
             with pytest.raises(StorageError) as missing:
                 assign_masters(session, group, [master])
@@ -75,13 +75,13 @@ def test_replacement_batch_partial_failure_and_unbind(tmp_path):
         with runtime.db.session(transaction="write") as session:
             for key, frame in ((group, "light"), (invalid, "bias")):
                 session.add(SubframeCollection(id=key, name=key, frame_type=frame, calibration_state="unknown",
-                                               created_at_utc="now", updated_at_utc="now"))
+                                               camera_snapshot={"id": "camera-a"}, created_at_utc="now", updated_at_utc="now"))
                 touch_dates(session, key, created=True)
             for key, kind in ((old, "dark"), (new, "dark"), (bias, "bias")):
                 session.add(Asset(id=key, name=key, size_bytes=1, mtime_ns=1))
                 session.flush()
                 session.add(CalibrationMaster(id=key, name=key, type=kind,
-                                              created_at_utc="now", updated_at_utc="now"))
+                                              camera_snapshot={"id": "camera-a"}, created_at_utc="now", updated_at_utc="now"))
         with runtime.db.session(transaction="write") as session:
             token = assign_masters(session, group, [old], preview=True)["confirmation_token"]
             assign_masters(session, group, [old], confirmation_token=token)
@@ -111,13 +111,13 @@ def test_confirmation_detects_intervening_binding_and_batch_partial_failure(tmp_
         with runtime.db.session(transaction="write") as session:
             for key in (first, second):
                 session.add(SubframeCollection(id=key, name=key, frame_type="light", calibration_state="unknown",
-                                               created_at_utc="now", updated_at_utc="now"))
+                                               camera_snapshot={"id": "camera-a"}, created_at_utc="now", updated_at_utc="now"))
                 touch_dates(session, key, created=True)
             for key in (old, new):
                 session.add(Asset(id=key, name=key, size_bytes=1, mtime_ns=1))
                 session.flush()
                 session.add(CalibrationMaster(id=key, name=key, type="dark",
-                                              created_at_utc="now", updated_at_utc="now"))
+                                              camera_snapshot={"id": "camera-a"}, created_at_utc="now", updated_at_utc="now"))
         preview = batch_bindings(runtime, [first, second], new, "bind", preview=True)
         tokens = {item["collection_id"]: item["confirmation_token"] for item in preview["items"]}
         with runtime.db.session(transaction="write") as session:
@@ -127,7 +127,8 @@ def test_confirmation_detects_intervening_binding_and_batch_partial_failure(tmp_
             assign_masters(session, first, [old], confirmation_token=old_token)
         with runtime.db.session(transaction="write") as session:
             stale_collection = session.get(SubframeCollection, first)
-            error = finish_bindings(session, stale_collection, {"master_ids": [new]})
+            error = finish_bindings(session, stale_collection, {"master_ids": [new], "master_identities": {
+                new: {"purpose": "dark", "device": "camera-a"}}})
             assert error["code"] == "REVISION_CONFLICT"
             with pytest.raises(StorageError, match="REVISION_CONFLICT"):
                 assign_masters(session, first, [new], confirmation_token=tokens[first])

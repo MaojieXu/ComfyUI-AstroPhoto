@@ -34,6 +34,7 @@ const page = ref(0);
 const pageSize = 30;
 const types = ['subframe_collection', 'video', 'master_frame', 'image_result'] as const;
 type Selection = typeof types[number];
+const sourceFirst = ref(false);
 const grouped = computed(() => form.value.kind === 'subframe_collection');
 const calibrationPending = computed(() => importForm.value?.pending ?? false);
 const error = shallowRef<unknown>();
@@ -103,7 +104,11 @@ function appendFiles(files: FileList | File[]) {
 }
 function selectFileList(event: Event) {
   const input = event.target as HTMLInputElement;
-  if (input.files) appendFiles(input.files);
+  if (input.files?.length) {
+    if (sourceFirst.value) form.value.kind = input.files.length > 1 || input === directoryPicker.value ? 'subframe_collection' : 'image_result';
+    appendFiles(input.files);
+    sourceFirst.value = false;
+  }
   input.value = '';
 }
 function removeEntry(id: string) {
@@ -112,19 +117,17 @@ function removeEntry(id: string) {
   page.value = Math.min(page.value, Math.max(0, Math.ceil(selected.value.length / pageSize) - 1));
   invalidate();
 }
-function clear() {
-  selected.value = [];
-  listExpanded.value = false;
-  selectionError.value = false;
-  page.value = 0;
-  invalidate();
-}
 function pick() {
   if (grouped.value) directoryPicker.value?.click();
   else filePicker.value?.click();
 }
 function chooseKind(kind: Selection) {
-  clear();
+  if (selected.value.length) {
+    selectionError.value = kind !== 'subframe_collection' && selected.value.length !== 1;
+    if (!selectionError.value) form.value.kind = kind;
+    return;
+  }
+  sourceFirst.value = false;
   form.value = emptyForm(kind);
   pick();
 }
@@ -235,6 +238,10 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
         </Button>
       </div>
       <div v-if="!selected.length" class="ap-assets-form">
+        <div class="ap-assets-toolbar">
+          <Button type="button" variant="secondary" size="md" :disabled="busy || !canImport" @click="sourceFirst = true; copyFilesPicker?.click()">{{ t('assetLibrary.pickFile') }}</Button>
+          <Button type="button" variant="secondary" size="md" :disabled="busy || !canImport" @click="sourceFirst = true; directoryPicker?.click()">{{ t('assetLibrary.pickDirectory') }}</Button>
+        </div>
         <Button v-for="kind in types" :key="kind" class="ap-import-kind" variant="secondary" size="md"
           type="button" :disabled="busy || !canImport" @click="chooseKind(kind)">
           <span class="ap-import-kind-text">
@@ -244,7 +251,10 @@ defineExpose({ discardDraft, hasTask: (id: string) => directTicket.value?.previe
         </Button>
       </div>
       <section v-if="selected.length || grouped || selectionError" class="ap-asset-section">
-        <h3 v-if="selected.length">{{ t('assetLibrary.importTypes.' + form.kind) }}</h3>
+        <div v-if="selected.length" class="ap-assets-toolbar">
+          <Button v-for="kind in types" :key="kind" type="button" :variant="form.kind === kind ? 'primary' : 'secondary'"
+            size="md" :disabled="busy || submissionStarted" :aria-pressed="form.kind === kind" @click="chooseKind(kind)">{{ t('assetLibrary.importTypes.' + kind) }}</Button>
+        </div>
         <div class="ap-assets-toolbar">
           <Button v-if="selected.length" type="button" variant="secondary" size="md" :disabled="busy || submissionStarted || !canImport" @click="pick">
             {{ t(grouped ? 'assetLibrary.pickDirectory' : 'assetLibrary.pickFile') }}

@@ -23,6 +23,10 @@ def detail(runtime, call):
                                 detail=call.query.summary != "1", bindings=call.query.bindings == "1")
 
 
+def preview_edit(runtime, call):
+    return service.preview_edit(runtime, call.path.resource, call.path.id, call.body.model_dump(exclude_unset=True))
+
+
 def edit(runtime, call):
     return service.edit_resource(runtime, call.path.resource, call.path.id, call.body.model_dump(exclude_unset=True))
 
@@ -114,6 +118,8 @@ def routes():
         route("GET", resource + "/deletion-impact", resource_impact, path_model=schemas.ResourcePath, response_model=DeletionImpact),
         route("GET", "/catalog/{resource}", listing, path_model=schemas.ListingPath, query_model=schemas.CatalogQuery, response_model=schemas.CatalogPage),
         route("GET", resource, detail, path_model=schemas.ResourcePath, query_model=schemas.DetailQuery, response_model=schemas.CatalogResource),
+        route("POST", resource + "/edit-preview", preview_edit, path_model=schemas.ResourcePath,
+              body_model=schemas.ResourcePatch, response_model=schemas.EditImpact),
         route("PATCH", resource, edit, business_result_logged=True, path_model=schemas.ResourcePath, body_model=schemas.ResourcePatch, response_model=schemas.CatalogResource),
         route("DELETE", resource, remove_file, business_result_logged=True, path_model=schemas.ResourcePath, body_model=DeleteRequest, response_model=DeletionReceipt),
     ]

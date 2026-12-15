@@ -3,7 +3,7 @@
 from ...core.errors import FailureEvidence, StorageError
 from ...assets.catalog import writes as catalog_writes
 from ...assets.library import writes as library_writes
-from ..rules import invalid
+from ..rules import invalid, update_result
 from ..trains import queries as train_queries, writes as train_writes
 from . import queries, writes
 from .schemas import CreateDevice
@@ -33,6 +33,30 @@ class EquipmentService:
             if queries.name_taken(session, body.name):
                 invalid("name", "duplicate", diagnostic=FailureEvidence("create_equipment", "duplicate_resource"))
             return detail(session, writes.create(session, body))
+
+    def update(self, key, changes):
+        """Update an active record selected by ID."""
+        with self.db.session(transaction="write") as session:
+            return self._update(session, queries.require(session, key), changes)
+
+    def update_by_name(self, request):
+        """Resolve the name and apply the patch in the same transaction."""
+        with self.db.session(transaction="write") as session:
+            return self._update(session, self._by_name(session, request.name), request.changes)
+
+    @staticmethod
+    def _update(session, row, changes):
+        before = detail(session, row)
+        patch = changes.model_dump(exclude_unset=True)
+        if patch.pop("expected_version", row.row_version) != row.row_version:
+            raise StorageError("REVISION_CONFLICT", diagnostic=FailureEvidence("update_device", "revision_mismatch"))
+        if "name" in patch and queries.name_taken(session, patch["name"], excluding=row.id):
+            invalid("name", "duplicate", diagnostic=FailureEvidence("update_device", "duplicate_resource"))
+        values = {field: value for field, value in patch.items() if getattr(row, field) != value}
+        if values:
+            writes.update(session, row, values)
+        after = detail(session, row)
+        return update_result(before, after, [(key, before.get(key), after.get(key)) for key in values])
 
     def delete_equipment(self, equipment_id, token):
         with self.db.session(transaction="write") as session:

@@ -511,14 +511,19 @@ def test_changing_collection_type_detaches_incompatible_calibration(tmp_path):
                 'master_ids': [master['id']],
             })
             path = '/catalog/subframe_collection/' + receipt['collection_id']
-            changed = await request(client, 'PATCH', path, 200, {'frame_type': 'bias'})
+            impact = await request(client, 'POST', path + '/edit-preview', 200, {'frame_type': 'bias'})
+            assert [item['name'] for item in impact['detach']] == ['Dark']
+            await request(client, 'PATCH', path, 422, {'frame_type': 'bias'})
+            await request(client, 'PATCH', path, 409, {'frame_type': 'bias', 'confirmation_token': 'expired'})
+            changed = await request(client, 'PATCH', path, 200, {'frame_type': 'bias',
+                                    'confirmation_token': impact['confirmation_token']})
             assert changed['frame_type'] == 'bias' and changed['master_ids'] == []
             assert (await request(client, 'GET', '/catalog/calibration_master/' + master['id'], 200))['name'] == 'Dark'
     asyncio.run(exercise())
 
 
 def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_path):
-    from astrophoto.assets.catalog.service import assign_masters, update_collection_capture
+    from astrophoto.assets.catalog.service import assign_masters, edit_resource, preview_edit
     from astrophoto.core.errors import StorageError
     from astrophoto.database.catalog_models import CalibrationBinding, SubframeCollection
     from astrophoto.database.library_models import AssetAttributes
@@ -553,9 +558,9 @@ def test_collection_domain_update_preserves_transaction_and_member_rules(tmp_pat
             with storage.db.session(transaction="read") as session:
                 assert session.get(SubframeCollection, group_id).frame_type == "light"
                 assert session.scalar(select(CalibrationBinding).where(CalibrationBinding.collection_id == group_id)) is not None
-            with storage.db.session(transaction="write") as session:
-                row = session.get(SubframeCollection, group_id)
-                update_collection_capture(session, row, {"frame_type": "bias", "calibration_state": "uncalibrated", "gain": 42})
+            patch = {"frame_type": "bias", "calibration_state": "uncalibrated", "gain": 42}
+            impact = preview_edit(storage, "subframe_collection", group_id, patch)
+            edit_resource(storage, "subframe_collection", group_id, {**patch, "confirmation_token": impact["confirmation_token"]})
             with storage.db.session(transaction="read") as session:
                 row = session.get(SubframeCollection, group_id)
                 attrs = session.get(AssetAttributes, member_id)

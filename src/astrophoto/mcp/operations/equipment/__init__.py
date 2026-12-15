@@ -2,9 +2,16 @@
 
 from fastmcp.exceptions import ToolError
 
+from pydantic import ValidationError
+
+from ....core.errors import StorageError, WriteUnconfirmed
+from ...protocol.binding import require_library
+from ...api.equipment.views import device_view, train_view
 from ...api.errors import safe_fields
 
 ACTIONS = {
+    ("equipment", "update"): "Update equipment",
+    ("train", "update"): "Update equipment group",
     ("equipment", "list"): "List equipment on the bound host",
     ("equipment", "resolve"): "Resolve equipment by name on the bound host",
     ("equipment", "create"): "Create equipment on the bound host",
@@ -43,6 +50,31 @@ def failure(exc, kind, action):
     if (evidence := exc.diagnostic) is not None:
         suffix += f" stage={evidence.stage} reason_code={evidence.reason_code}"
     return ToolError(f"{code}: {ACTIONS[(kind, action)]}{suffix}")
+
+
+async def update(services, kind, name, changes):
+    """Submit once and check the receipt before reporting success."""
+    require_library(services)
+    if not changes:
+        raise ToolError("INVALID_ARGUMENT: provide at least one field to update")
+    tool = "equipment_get" if kind == "equipment" else "equipment_group_get"
+    new_name = changes.get("name", name)
+    message = f"UPDATE_UNCONFIRMED: check {tool} for {name!r} and {new_name!r} before retrying"
+    try:
+        result = await services.equipment.update(kind, {"name": name, "changes": changes})
+    except (WriteUnconfirmed, ValidationError) as exc:
+        raise ToolError(message) from exc
+    except StorageError as exc:
+        if (exc.details or {}).get("reason") == "save_as_required":
+            raise ToolError("SAVE_AS_REQUIRED: use equipment_group_create with a new name to preserve existing captures") from exc
+        raise failure(exc, kind, "update") from exc
+    try:
+        view = device_view if kind == "equipment" else train_view
+        if result["after"]["name"] != changes.get("name", result["before"]["name"]):
+            raise ValueError("Unexpected name")
+        return {**view(result["after"]), "changed": result["changed"], "cleared": result["cleared"]}
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ToolError(message) from exc
 
 
 def unexpected_output(what):

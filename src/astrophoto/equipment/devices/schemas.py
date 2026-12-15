@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, MISSING, model_validator
 
-from ...api.contract import CanonicalId, InputModel, NonNegative, Number, OutputModel, Text
+from ...api.contract import CanonicalId, ExpectedRevision, InputModel, NonNegative, Number, OutputModel, Text
 from ...core.equipment_fields import DeviceText, Positive, PositiveInt, TechnicalFields
 from ..schemas import EquipmentKind, EquipmentPage, ListQuery, Name, Notes
 
@@ -21,6 +21,7 @@ class CreateDevice(TechnicalFields, InputModel):
 
 
 class PatchDevice(InputModel):
+    expected_version: ExpectedRevision | MISSING = MISSING
     name: Name | MISSING = MISSING
     product_name: Name | MISSING = MISSING
     notes: Notes | None | MISSING = MISSING
@@ -43,7 +44,7 @@ class PatchDevice(InputModel):
 
     @model_validator(mode="after")
     def require_update(self):
-        if not self.model_fields_set:
+        if not self.model_fields_set - {"expected_version"}:
             raise ValueError("At least one device field is required")
         return self
 

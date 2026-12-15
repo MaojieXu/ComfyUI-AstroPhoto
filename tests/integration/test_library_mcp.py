@@ -116,7 +116,10 @@ def test_asset_update_pins_lookup_and_write_to_current_service(tmp_path, monkeyp
             url = f"http://127.0.0.1:{client.server.port}"
             services = HostServices(host_runtime, url)
             seen = []
+            original, = (await request(client, "GET", "/catalog/image_result", 200))["items"]
             async def reject_update(body):
+                assert len(body.pop("confirmation_token")) == 64
+                assert body.pop("expected_id") == original["id"]
                 assert body == {"name": "Result", "patch": {"notes": "changed", "equipment_group": None,
                                                             "filter_name": None, "filter_state": "unknown"}}
                 seen.append("called")

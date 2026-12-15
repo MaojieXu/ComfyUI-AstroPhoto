@@ -1,7 +1,8 @@
 """Prepare import metadata and freeze equipment snapshots for the operation."""
 
 from ...core.errors import FailureEvidence, StorageError
-from .queries import camera_binding, check_name, comparisons, inherited_camera_binding, optical
+from ...database.equipment_models import OpticalTrain
+from .queries import camera_binding, check_name, comparisons, inherited_camera_binding, master_by_name, master_identities, optical
 from .rules import CAPTURE_PROPERTY_NAMES, MASTER_TYPES
 from .selections import resolve
 
@@ -59,13 +60,28 @@ def prepare(session, body, *, candidate_query=False):
         fields["frame_type"] = body.get("frame_type", "unknown")
         fields["calibration_state"] = body.get("calibration_state", "unknown")
         masters = body.get("master_ids", [])
+        if "master_names" in body:
+            masters = [master_by_name(session, name).id for name in body["master_names"]]
     plan = {"kind": kind, "fields": fields, "master_ids": masters,
             "confirmed_capture_fields": [key for key in CAPTURE_PROPERTY_NAMES if key in body]}
+    if masters:
+        plan["master_identities"] = master_identities(session, masters)
     if master_type is not None:
         plan["master_type"] = master_type
     plan["asset_type"] = (body.get("asset_type", "image_result")
                           if kind == "image_result" else "master_frame" if kind == "calibration_master" else kind)
     return plan
+
+
+def check_frozen_train(session, fields):
+    """Prevent an unused group changing its optics before its first publication."""
+    frozen = fields.get("equipment_snapshot")
+    if frozen:
+        current = session.get(OpticalTrain, fields["equipment_train_id"])
+        if not current or current.deleted_at_utc or frozen.get("camera_id") and not current.camera_id:
+            raise StorageError("INVALID_LIBRARY_REFERENCE", diagnostic=FailureEvidence("publish_import_ownership", "lookup_missing"))
+        if any(frozen.get(key) != getattr(current, key) for key in ("camera_id", "primary_optics_id", "accessory_id")):
+            raise StorageError("REVISION_CONFLICT", diagnostic=FailureEvidence("publish_import_file", "revision_mismatch"))
 
 
 def preflight(runtime, body, existing_id=None):

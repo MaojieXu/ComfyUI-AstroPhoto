@@ -1,10 +1,11 @@
-import { defineComponent } from 'vue';
+import { defineComponent, onScopeDispose, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import { createTrain, fetchSelectable, fetchTrain, saveTrainDraft, type Device, type Draft, type Kind } from '../api';
 import { useResource } from '../../../shared/useResource';
 import { ComfySingleSelect } from '../../../shared/ComfySingleSelect';
 import { ComfyMultiSelect } from '../../../shared/ComfyMultiSelect';
+import { subscribeLibraryChanges } from '../../../host/libraryChanges';
 import { confirmAction } from '../../../host/dialog';
 import { useMutation } from '../../../shared/useMutation';
 import { EquipmentError, Field, renderEquipmentError } from '../components/equipmentFields';
@@ -13,7 +14,7 @@ import { ResourceContent } from '../../../shared/ResourceContent';
 export const emptyDraft: Draft = { name: '', notes: null, camera_id: null, primary_optics_id: null,
   accessory_id: null, filter_ids: [], other_ids: [] };
 export type TrainEdit = {
-  id: string | null; data: Draft; saved: Draft | null;
+  id: string | null; data: Draft; saved: Draft | null; version?: number; used?: boolean;
 };
 export const OpticalTrainEditor = defineComponent((props: {
   edit: TrainEdit; change: (edit: TrainEdit) => void; addDevice: (kind: Kind) => void; cancel: () => void;
@@ -21,7 +22,11 @@ export const OpticalTrainEditor = defineComponent((props: {
 }) => {
   const { t } = useI18n();
   const choices = useResource(fetchSelectable);
+  onScopeDispose(subscribeLibraryChanges(choices.refresh, 'equipment'));
   const action = useMutation();
+  watch(action.error, failure => {
+    if (failure?.details?.reason === 'save_as_required') props.change({ ...props.edit, used: true });
+  });
   return () => {
     const { edit, change, addDevice, cancel, saved } = props;
     const { data } = edit;
@@ -31,10 +36,12 @@ export const OpticalTrainEditor = defineComponent((props: {
     const error = action.error.value;
     const selected = [data.camera_id, data.primary_optics_id, data.accessory_id, ...data.filter_ids, ...data.other_ids];
     const invalid = selected.filter(id => id && !devices.some(device => device.id === id));
+    const copy = edit.used && edit.saved && (data.camera_id !== edit.saved.camera_id ||
+      data.primary_optics_id !== edit.saved.primary_optics_id || data.accessory_id !== edit.saved.accessory_id);
     async function save(signal: AbortSignal) {
       const id = edit.id;
-      if (id) {
-        if (edit.saved) await saveTrainDraft(id, data, edit.saved, signal);
+      if (id && !copy) {
+        if (edit.saved) await saveTrainDraft(id, data, edit.saved, signal, edit.version);
         if (!signal.aborted) saved(id);
       } else {
         const result = await createTrain(data, signal);
@@ -63,6 +70,7 @@ export const OpticalTrainEditor = defineComponent((props: {
       void action.run(save);
     }}>
       <h2>{t('equipment.' + (edit.id ? 'editTrain' : 'addTrain'))}</h2>
+      {copy && <p role="status">{t('equipment.copyRequired')}</p>}
       <fieldset disabled={pending}>
         <legend>{t('equipment.basics')}</legend>
         <div class="ap-equipment-form-rows">
@@ -113,14 +121,16 @@ export const OpticalTrainEditor = defineComponent((props: {
       </>} />
       {choices.resource.value.state === 'ready' && invalid.length > 0 && <small>{t('equipment.invalidDevice')}</small>}
       <EquipmentError error={error} retry={error?.status === 409 && edit.id ? () => void action.run(async signal => {
-        await fetchTrain(edit.id!, signal);
+        const fresh = await fetchTrain(edit.id!, signal);
         if (!signal.aborted && await confirmAction(t('equipment.reload'), t('equipment.rebaseTrainConfirm')) && !signal.aborted) {
-          change({ ...edit });
+          const { name, notes, camera_id, primary_optics_id, accessory_id, filter_ids, other_ids } = fresh;
+          const baseline = { name, notes, camera_id, primary_optics_id, accessory_id, filter_ids, other_ids };
+          change({ id: fresh.id, saved: baseline, data: baseline, used: fresh.has_capture_references, version: fresh.row_version });
         }
       }) : undefined} />
       <div class="ap-equipment-actions">
         <Button variant="textonly" size="md" disabled={pending} {...{ type: 'button', onClick: cancel }}>{t('equipment.cancel')}</Button>
-        <Button variant="primary" size="md" disabled={pending} {...{ type: 'submit' }}>{t('equipment.save')}</Button>
+        <Button variant="primary" size="md" disabled={pending || choices.resource.value.state !== 'ready' || invalid.length > 0 || !!(copy && data.name.trim() === edit.saved?.name)} {...{ type: 'submit' }}>{t(copy ? 'equipment.saveAs' : 'equipment.save')}</Button>
       </div>
       {pending && <small role="status">{t('equipment.saving')}</small>}
     </form>;

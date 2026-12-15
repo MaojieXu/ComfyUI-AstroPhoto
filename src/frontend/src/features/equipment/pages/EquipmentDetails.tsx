@@ -51,7 +51,7 @@ export const EquipmentDetails = defineComponent((props: {
           </li>)}</ul> : <p>{t('equipment.noUsage')}</p>}
         </section>
         <EquipmentError transient error={action.error.value} retry={action.error.value?.status === 409 ? refresh : undefined} />
-        <DetailActions editLabel={t('equipment.editAction')} pending={action.pending.value}
+        <DetailActions onEdit={() => props.edit(device)} editLabel={t('equipment.editAction')} pending={action.pending.value}
           onDelete={() => void action.run(async signal => {
             if (signal.aborted) return;
             const impact = await equipmentDeletionImpact(`/astrophoto/v1/equipment/${encodeURIComponent(device.id)}`, signal);

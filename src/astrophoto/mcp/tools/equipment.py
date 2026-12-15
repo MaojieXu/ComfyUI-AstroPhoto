@@ -3,13 +3,38 @@
 from fastmcp import Context, FastMCP
 from pydantic import MISSING
 
-from ..operations.equipment import deletion, groups, records
+from ..operations.equipment import deletion, groups, records, update
+from ..protocol.payloads import patch
 from ..protocol.annotations import DELETE_NON_IDEMPOTENT, READ, UNSET, WRITE
 from .schemas.equipment import Kind, Name, Notes, Ordering, ProductName, Query, TechnicalFields
 from .schemas.shared import Limit
 
 
 def register_equipment(server: FastMCP, services=None):
+    @server.tool(annotations=WRITE)
+    async def equipment_update(name: Name, new_name: Name | MISSING = UNSET, product_name: ProductName | MISSING = UNSET,
+                               notes: Notes | MISSING = UNSET, technical_fields: TechnicalFields | None = None) -> dict:
+        """Edit a device by name. Omit unchanged fields. Null clears notes or individual technical fields.
+        Historical capture snapshots stay unchanged. Example: name='Main', technical_fields={'pixel_size_um': 3.76}.
+        """
+        changes = patch(name=new_name, product_name=product_name, notes=notes)
+        if technical_fields is not None:
+            changes.update(technical_fields.model_dump(exclude_unset=True))
+        return await update(services, "equipment", name, changes)
+
+    @server.tool(annotations=WRITE)
+    async def equipment_group_update(name: Name, new_name: Name | MISSING = UNSET, notes: Notes | MISSING = UNSET,
+                                     camera: Name | None | MISSING = UNSET, primary_optics: Name | None | MISSING = UNSET,
+                                     accessory: Name | None | MISSING = UNSET, filters: list[Name] | MISSING = UNSET,
+                                     other: list[Name] | MISSING = UNSET) -> dict:
+        """Edit group members by exact name. Clear singles with null, lists with [].
+        For a used group's camera, primary optics or accessory change, create a new group instead.
+        Example: name='Deep Sky', filters=['R', 'G', 'B'].
+        """
+        members = groups.member_fields(patch(camera=camera, primary_optics=primary_optics, accessory=accessory,
+                                              filters=filters, other=other))
+        return await update(services, "train", name, {**patch(name=new_name, notes=notes), **members})
+
     @server.tool(annotations=READ)
     async def equipment_list(query: Query | MISSING = UNSET, equipment_type: Kind | None | MISSING = UNSET,
                              sort_by: Ordering | MISSING = UNSET,

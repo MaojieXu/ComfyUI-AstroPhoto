@@ -12,7 +12,7 @@ from pydantic.json_schema import PydanticJsonSchemaWarning
 from astrophoto.mcp.tools.equipment import register_equipment
 
 
-def test_schema_offers_creation_without_edit_or_presets(host_services):
+def test_schema_offers_creation_and_edit_without_presets(host_services):
     item = {"id": "11111111-1111-4111-8111-111111111111", "name": "Camera",
             "equipment_type": "camera", "product_name": "Canon", "notes": "old",
             "row_version": 1, "usage_summary": []}
@@ -33,7 +33,7 @@ def test_schema_offers_creation_without_edit_or_presets(host_services):
             list_schema = tools['equipment_list'].input_schema['properties']
             assert list_schema['sort_by']['enum'] == ['name_asc', 'name_desc', 'created_desc', 'updated_desc']
             assert {tool for tool in tools if tool.startswith('equipment_group_revision')} == set()
-            assert not any(name in tools for name in ('equipment_update', 'equipment_group_update'))
+            assert all(name in tools for name in ('equipment_update', 'equipment_group_update'))
             assert not any(name.startswith('equipment_preset_') for name in tools)
             result = await client.call_tool('equipment_get', {'name': ' CAMERA '})
             assert result.data['name'] == 'Camera'

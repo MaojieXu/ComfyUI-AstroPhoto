@@ -5,7 +5,7 @@ from typing import Annotated
 from pydantic import AfterValidator, Field, MISSING, model_validator
 from pydantic_core import PydanticCustomError
 
-from ...api.contract import CanonicalId, InputModel, OutputModel
+from ...api.contract import CanonicalId, ExpectedRevision, InputModel, OutputModel
 from ..devices.schemas import DeviceRecord
 from ..schemas import EquipmentPage, ListQuery, Name, Notes
 
@@ -45,6 +45,7 @@ class CreateTrain(MemberNamesInput):
 
 
 class PatchTrain(MemberNamesInput):
+    expected_version: ExpectedRevision | MISSING = MISSING
     name: Name | MISSING = MISSING
     notes: Notes | None | MISSING = MISSING
     camera_id: CanonicalId | None | MISSING = MISSING
@@ -52,6 +53,13 @@ class PatchTrain(MemberNamesInput):
     accessory_id: CanonicalId | None | MISSING = MISSING
     filter_ids: MemberIds | MISSING = MISSING
     other_ids: MemberIds | MISSING = MISSING
+
+
+    @model_validator(mode="after")
+    def require_update(self):
+        if not self.model_fields_set - {"expected_version"}:
+            raise ValueError("At least one group field is required")
+        return self
 
 
 class TrainSummary(OutputModel):
@@ -89,6 +97,7 @@ class TrainRecord(OutputModel):
 
 
 class TrainDetail(TrainRecord):
+    has_capture_references: bool = False
     components: list[DeviceRecord]
 
 

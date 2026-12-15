@@ -23,10 +23,10 @@
 
 ## 设备与设备组合
 
-通过 `list_category_tools` 查询 `equipment` 分类，获取设备与设备组合的全部十个工具。
+通过 `list_category_tools` 查询 `equipment` 分类，获取设备与设备组合的全部十二个工具。
 
 设备摘要含名称、设备类型、产品名、备注和时间。组合摘要含名称、备注及可用组件；按名称唯一解析。分页返回 `items,returned,has_more,continue_with`。续读只传编号及必需的对象参数，不能显式传筛选条件或 limit；旧协议编号绑定会话和原查询；新协议使用随机能力句柄绑定原查询和业务对象，过期时重新查询。未协商协议时不提供续页句柄。通常错误包括名称查找不到、名称重名、成员类型无效和存储未就绪。
-十个工具都调用当前宿主注入的设备业务服务。缺少注入返回 `HOST_NOT_BOUND`，未开库返回 `INSTANCE_UNAVAILABLE`。工作线程持有存储租约，不回退 HTTP。
+十二个工具都调用当前宿主注入的设备业务服务。缺少注入返回 `HOST_NOT_BOUND`，未开库返回 `INSTANCE_UNAVAILABLE`。工作线程持有存储租约，不回退 HTTP。
 
 创建时技术参数与后端使用相同的严格类型，布尔值不能作为数值。提交阶段发生异常或无法确认回执时返回 `CREATE_UNCONFIRMED`，用 `equipment_get` 或 `equipment_group_get` 按名核对，不自动重试。删除预检先核对规范名称、目标 ID 和影响回执，再签发确认码。结果未确认时仅回查原 ID，回查失败仍保留 `DELETION_UNCONFIRMED`。
 
@@ -36,11 +36,13 @@
 | --- | --- | --- |
 | `equipment_list` | 查询文本、设备类型、排序和分页，返回设备页 | 调用设备分页服务。 |
 | `equipment_get` | `name`，返回设备摘要 | 按名称直接解析设备。 |
+| `equipment_update` | `name,new_name?,notes?,product_name?,technical_fields?` | 返回新值、`changed`、`cleared`。未确认时先按原名及新名回查。 |
 | `equipment_create` | `equipment_type,name,product_name,notes?`，返回设备摘要 | 创建设备，重名返回校验错误。 |
 | `equipment_deletion_impact` | 名称 | 查询设备删除影响。 |
 | `equipment_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除；现行关系解除，素材历史快照保留。 |
 | `equipment_group_list` | 查询、排序、分页，返回组合页 | 调用组合分页服务。 |
 | `equipment_group_get` | `name`，返回组合摘要 | 查找指定名称的现有组合。 |
+| `equipment_group_update` | `name,new_name?,notes?` 及各类成员名称 | 在用组合更换相机、主镜、附件返回 `SAVE_AS_REQUIRED`。用新名称创建独立组合。 |
 | `equipment_group_create` | 名称、备注及各类组件名称，返回组合摘要 | 按类型解析成员，调用组合创建服务，允许不完整组合。 |
 | `equipment_group_deletion_impact` | 名称 | 查询组合删除影响。 |
 | `equipment_group_delete` | 名称及删除确认句柄 | 查询影响并取得用户确认后删除。名称继续被占用，保留历史设备信息。 |
@@ -83,6 +85,8 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 回执的 `errors` 最多记录前 100 个失败条目，数量须与失败数及该上限一致，条目序号有效且不重复；不一致时同样返回 `INVALID_RESPONSE`。
 
 素材已导入但校准绑定失败时，`library_import_status` 的 `status` 为 `partial`，`binding_error.code` 给出绑定错误；已导入数量仍按实际回执返回，不表示需要重新导入。
+
+Light、Flat 要求含相机的组合，Dark、Dark Flat 和 Bias 只需相机。子帧组导入可用 `master_names` 提交适用的主帧，另可选项目。关联失败只补失败项。`library_update` 支持同时更正归属和传入新主帧。涉及解除时返回 `status=preview`、保留项及解除项。每页最多各 50 项。续页只传原始 `name` 和 `continue_with`。关联变化时从首页重新预检，仅末页签发确认句柄。确认后重复原修改并附 `confirmation`、`confirmed=true`。目标、关联或参数改变须重做预检。
 
 `library_update` 的 `updated_fields` 列出本次明确提交的字段，`cleared_fields` 列出明确传入 null 的字段；它们不是更新前后差异。`capture: null` 不修改拍摄参数，需对某个 `capture` 子字段传 null 才清空该项；`equipment: null` 清除设备组及滤镜绑定。
 

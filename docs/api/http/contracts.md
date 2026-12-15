@@ -63,6 +63,8 @@
 | --- | --- |
 | `GET /equipment` | 分页读取，默认列出活跃设备。 |
 | `GET /equipment/{id}` | 返回设备详情或 `EQUIPMENT_NOT_FOUND`。 |
+| `PATCH /equipment/{id}` | 编辑设备档案。两种编辑均可附 `expected_version`，过期返回 409。 |
+| `PATCH /optical-trains/{id}` | 详情的 `has_capture_references` 为真时，更换相机、主镜或附件返回 409，另存走创建接口。 |
 | `POST /equipment` | 创建设备并返回详情。同库重名返回字段校验错误。 |
 | `DELETE /equipment/{id}` | 提交影响令牌，解除现行关联并保留素材快照。重复删除返回不存在。 |
 | `GET /optical-trains` | 分页读取未删除的组合。 |
@@ -148,6 +150,7 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 | --- | --- |
 | `GET /catalog/{resource}` | 分页查询，返回条目类型及主帧用途。主帧候选可用 `collection` 指定子帧组取得参数比较。非法数值筛选返回 `INVALID_REQUEST`。 |
 | `GET /catalog/{resource}/{id}` | 返回类型化详情。`summary=1` 选择摘要，`bindings=1` 请求校准绑定。未知类型或记录报告请求错误或 404。 |
+| `POST /catalog/{resource}/{id}/edit-preview` | 提交拟保存补丁，返回 keep、detach、attach 和 confirmation_token。涉及解除时须带令牌提交，缺失返回 422，过期返回 409。 |
 | `PATCH /catalog/{resource}/{id}` | 按类型更新资源，受管改名同步目录。非法设备引用、同名、非法来源或用途变更会失败。 |
 | `DELETE /catalog/{resource}/{id}` | 统一删除视频、图像结果或校准主帧。 |
 | `POST /catalog/source-folder` | 省略 `limit` 返回排序后的相对文件名，提供时返回分页结果。只扫描授权路径。目录读取失败或扫描期间消失分别返回 `SOURCE_UNREADABLE` 或 `SOURCE_NOT_FOUND`。 |

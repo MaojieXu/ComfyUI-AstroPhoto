@@ -90,6 +90,14 @@
 {"equipment_type":"camera","name":"Demo Camera","product_name":"Fixture Camera"}
 ```
 
+### equipment-update
+
+用原名称指定设备，单独修改像元尺寸。
+
+```json
+{"name":"Demo Camera","technical_fields":{"pixel_size_um":3.76}}
+```
+
 ### equipment-delete
 
 只使用专门创建的临时相机。检查 `deleted`，再按名称确认条目已消失。
@@ -120,6 +128,14 @@
 
 ```json
 {"name":"Demo Train","camera":"Demo Camera"}
+```
+
+### equipment-group-update
+
+只改备注，保留成员。
+
+```json
+{"name":"Demo Train","notes":"Winter"}
 ```
 
 ### equipment-group-delete

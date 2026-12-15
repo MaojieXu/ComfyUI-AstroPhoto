@@ -131,44 +131,29 @@ class OpticalSelection(InputModel):
     filter_name: Name | None | MISSING = MISSING
 
 
+class EditLink(OutputModel):
+    collection: str
+    name: str
+    reason: str | None = None
+
+
+class EditImpact(OutputModel):
+    id: CanonicalId
+    name: str
+    keep: list[EditLink]
+    detach: list[EditLink]
+    attach: list[EditLink]
+    confirmation_token: str
+
+
 class VideoPatch(OpticalSelection):
     """Fields accepted for a video."""
+
+    confirmation_token: str | MISSING = MISSING
 
     revision: ExpectedRevision | MISSING = MISSING
     name: Name | MISSING = MISSING
     notes: Notes | None = None
-
-
-class CollectionPatch(VideoPatch, CaptureFields):
-    """Fields accepted for a subframe collection."""
-
-    frame_type: FrameType | MISSING = MISSING
-    calibration_state: CalibrationState | MISSING = MISSING
-
-
-class ImagePatch(VideoPatch, CaptureFields):
-    """Fields accepted for an image result or calibration master."""
-
-    master_type: FrameType | None = None
-    camera_id: CanonicalId | None = None
-
-
-PATCH_MODELS = {
-    "video": VideoPatch,
-    "subframe_collection": CollectionPatch,
-    "image_result": ImagePatch,
-    "calibration_master": ImagePatch,
-}
-
-
-def _select_patch(value, handler, info: ValidationInfo):
-    path = (info.context or {}).get("path")
-    if path is None:
-        return handler(value)
-    return PATCH_MODELS[path.resource].model_validate(value, context=info.context)
-
-
-ResourcePatch = Annotated[CollectionPatch | ImagePatch | VideoPatch, WrapValidator(_select_patch)]
 
 
 def _unique_ids(values):
@@ -189,6 +174,43 @@ def _unique_names(values):
 
 
 Names = Annotated[list[Name], Field(min_length=1, max_length=1000), AfterValidator(_unique_names)]
+
+
+class CollectionPatch(VideoPatch, CaptureFields):
+    """Fields accepted for a subframe collection."""
+
+    camera: Name | None | MISSING = MISSING
+    camera_id: CanonicalId | None | MISSING = MISSING
+    master_ids: MasterIds | MISSING = MISSING
+    master_names: Names | MISSING = MISSING
+    frame_type: FrameType | MISSING = MISSING
+    calibration_state: CalibrationState | MISSING = MISSING
+
+
+class ImagePatch(VideoPatch, CaptureFields):
+    """Fields accepted for an image result or calibration master."""
+
+    camera: Name | None | MISSING = MISSING
+    master_type: FrameType | None = None
+    camera_id: CanonicalId | None = None
+
+
+PATCH_MODELS = {
+    "video": VideoPatch,
+    "subframe_collection": CollectionPatch,
+    "image_result": ImagePatch,
+    "calibration_master": ImagePatch,
+}
+
+
+def _select_patch(value, handler, info: ValidationInfo):
+    path = (info.context or {}).get("path")
+    if path is None:
+        return handler(value)
+    return PATCH_MODELS[path.resource].model_validate(value, context=info.context)
+
+
+ResourcePatch = Annotated[CollectionPatch | ImagePatch | VideoPatch, WrapValidator(_select_patch)]
 
 
 class CalibrationCandidates(OpticalSelection, CaptureFields):
@@ -412,6 +434,7 @@ CatalogResource = Annotated[CollectionRecord | VideoRecord | ImageRecord | Maste
 
 
 class CatalogPage(OutputModel):
+    empty_reason: str | None = None
     collection_id: CanonicalId | None = None
     items: list[CatalogResource]
     next: str | None

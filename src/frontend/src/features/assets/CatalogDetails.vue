@@ -145,7 +145,7 @@ function removeCurrent() {
           <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
           <dl class="ap-catalog-facts">
             <div v-if="resource.data.data.equipment_snapshot"><dt>{{ t('assetLibrary.catalogFields.equipment_train_id') }}</dt><dd>{{ value(resource.data.data.equipment_snapshot.name) }}</dd></div>
-            <div v-else-if="groupId && resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as { name?: string }).name) }}</dd></div>
+            <div v-else-if="resource.data.data.camera_snapshot"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ value((resource.data.data.camera_snapshot as { name?: string }).name) }}</dd></div>
             <div v-for="item in equipment(resource.data.data.equipment_snapshot)" :key="item.id">
               <dt>{{ t('equipment.values.' + item.equipment_type, item.equipment_type) }}</dt>
               <dd>{{ item.name }}<small v-if="item.product_name && item.product_name !== item.name" class="ap-catalog-product">{{ item.product_name }}</small></dd>

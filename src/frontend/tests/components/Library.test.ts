@@ -62,6 +62,85 @@ test('equipment detail does not treat missing usage as empty', async () => {
   await expect(fetchEquipment(cameraId, new AbortController().signal)).rejects.toMatchObject({ code: 'schema' });
 });
 
+test('equipment conflict preserves the draft until explicit reload of all fields', async () => {
+  let current = camera;
+  serve((path, options) => {
+    if (path.startsWith(base + '/equipment?')) return list([current]);
+    if (path !== base + '/equipment/' + cameraId) return;
+    if (options.method === 'PATCH') {
+      current = { ...camera, name: 'From another edit', product_name: 'Updated model', row_version: 2 };
+      return json({ error: { code: 'REVISION_CONFLICT' } }, 409);
+    }
+    return json(current);
+  });
+  mountSidebar();
+  await enterEquipment();
+  await button(/^Observatory camera/).click();
+  await button('Edit').click();
+  await nameField().fill('Local draft');
+  await button('Save').click();
+  app.extensionManager.dialog.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await button('Reload saved data').click();
+  await vi.waitFor(() => expect(app.extensionManager.dialog.confirm).toHaveBeenCalledTimes(1));
+  await expect.element(nameField()).toHaveValue('Local draft');
+  await button('Reload saved data').click();
+  await expect.element(nameField()).toHaveValue('From another edit');
+  await expect.element(page.getByRole('textbox', { name: /^Product model/ })).toHaveValue('Updated model');
+});
+
+test('device edits retain the instance name and use only changed fields and the original version', async () => {
+  let current = { ...camera };
+  const writes: unknown[] = [];
+  serve((path, options) => {
+    if (path.startsWith(base + '/equipment?')) return list([current]);
+    if (path !== base + '/equipment/' + cameraId) return;
+    if (options.method === 'PATCH') {
+      const changes = JSON.parse(String(options.body));
+      writes.push(changes);
+      current = { ...current, ...changes, row_version: 2 };
+    }
+    return json(current);
+  });
+  mountSidebar({}, 280);
+  await enterEquipment();
+  await button(/^Observatory camera/).click();
+  await button('Edit').click();
+  await page.getByRole('textbox', { name: /^Product model/ }).fill('New model');
+  await expect.element(nameField()).toHaveValue(camera.name);
+  await button('Save').click();
+  await expect.element(heading(camera.name)).toBeVisible();
+  expect(writes).toEqual([{ product_name: 'New model', expected_version: 1 }]);
+});
+
+test('used group changing its camera only creates a new group', async () => {
+  const writes: string[] = [];
+  const copy = { ...train, id: opticsId, name: 'Separate', camera_id: cameraId, components: [camera],
+    summary: { ...train.summary, camera: camera.name } };
+  serve((path, options) => {
+    if (path.startsWith(base + '/equipment?')) return list([camera]);
+    if (path.startsWith(base + '/optical-trains?')) return list([train]);
+    if (path.endsWith('/' + opticsId)) return json(copy);
+    if (options.method === 'PATCH' || options.method === 'POST') {
+      writes.push(options.method);
+      expect(JSON.parse(String(options.body))).toMatchObject({ name: copy.name, camera_id: cameraId });
+      return json(copy, 201);
+    }
+    if (path.endsWith('/' + trainId)) return json({ ...train, has_capture_references: true });
+  });
+  mountSidebar();
+  await enterEquipment();
+  await tab('Equipment Groups').click();
+  await button(/^Wide field/).click();
+  await button('Edit equipment group').click();
+  await page.getByRole('combobox', { name: 'Imaging camera', exact: true }).click();
+  await page.getByRole('option', { name: camera.name, exact: true }).click();
+  await expect.element(button('Save as new group')).toBeDisabled();
+  await nameField().fill(copy.name);
+  await button('Save as new group').click();
+  await expect.element(heading(copy.name)).toBeVisible();
+  expect(writes).toEqual(['POST']);
+});
+
 function mountSidebar(equipmentSession: EquipmentSession = {}, width = 480) {
   const element = document.createElement('div');
   element.className = 'astrophoto-ui';
@@ -201,7 +280,7 @@ test('04-B/C: train deletion confirms its impact', async () => {
   const remove = button('Delete permanently');
   await expect.element(remove).toBeVisible();
   const actions = remove.element().parentElement!;
-  expect(Array.from(actions.querySelectorAll('button'), entry => entry.textContent)).toEqual(['Delete permanently']);
+  expect(Array.from(actions.querySelectorAll('button'), entry => entry.textContent)).toEqual(['Edit equipment group', 'Delete permanently']);
   await remove.click();
   await expect.element(button('Create equipment group')).toBeVisible();
   await expect.element(button(/^Wide field/)).not.toBeInTheDocument();

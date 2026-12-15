@@ -261,6 +261,13 @@
     "projectPickerDestination": "目标",
     "projectEmptyContext": "暂无项目，右键空白处创建项目。",
     "projectPickerLimit": "每次最多添加 100 项。",
+    "invalidatedMasters": "已移除不适用于当前用途或设备的主帧。",
+    "clearMasters": "清空主帧选择",
+    "attachMaster": "绑定 {name}",
+    "keepMaster": "保留 {name}",
+    "detachMaster": "解除 {group} → {name}（{reason}）",
+    "confirmDetach": "保存后将解除 {count} 项校准关系，文件与项目引用保持不变。是否继续？",
+    "editReasons": {"camera_changed":"相机不同","equipment_group_changed":"设备组合不同","purpose_changed":"用途变更","replaced":"更换主帧"},
     "uniqueAssetName": "素材名称在整个素材库中不可重复。",
     "importCompact": {
       "primaryOptics": "主光学",

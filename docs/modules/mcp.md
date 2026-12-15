@@ -28,9 +28,9 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 宿主在 `host/extension.py` 装配 MCP，注入 `HostServices`。单用户、单 Agent、单宿主下，工具直接使用当前服务。设备和组合的读写由 `HostServices.equipment` 调用领域服务，工作线程在存储租约内完成操作，关库或重置等待租约释放。
 
-67 个业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。MCP 不再向扩展发起内部 HTTP 请求，也不进行运行实例或存储实例身份校验。浏览器使用公开 HTTP 路由，ComfyUI 原生诊断、队列和产物访问保留各自的网络通道。完整清单见[接口参考](../api/README.md#数量口径)。
+69 个业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。MCP 不再向扩展发起内部 HTTP 请求，也不进行运行实例或存储实例身份校验。浏览器使用公开 HTTP 路由，ComfyUI 原生诊断、队列和产物访问保留各自的网络通道。完整清单见[接口参考](../api/README.md#数量口径)。
 
-设备域 10 个：`equipment_get`、`equipment_list`、`equipment_create`、`equipment_deletion_impact`、`equipment_delete`，以及 5 个组合工具（列表、详情、创建、删除影响、删除）。
+设备域 12 个。设备与组合各提供列表、详情、创建、更新、删除影响、删除。`equipment_update` 和 `equipment_group_update` 仅修改显式字段。组合详情说明是否已有拍摄引用，已用组合更换核心成员须另存。
 
 素材域 16 个：`library_list`、`library_get`、`library_update`、`library_deletion_impact`、`library_remove`、`library_remove_subframe`、`library_list_subframes`、`library_inspect_folder`、`library_find_calibration`、`library_find_import_calibration`、`library_bind_calibration`、`library_unbind_calibration`、`library_batch_calibration`、`library_import`、`library_add_subframes`、`library_import_status`。素材域经 `HostServices.library` 调用 `catalog.service.list_resources`（列表与校准候选）、`library.resolution.resolve`、`library.named`（更新、子帧、删除影响、删除）、`catalog.service.inspect_folder`、`catalog.service.import_calibration_candidates`、`catalog.service.named_binding` 与 `catalog.service.batch_bindings`；列表类固定走 `catalog` 的资源投影而不是文件记录列表，两个校准候选查询分别对应已绑定候选与导入前置候选。导入、追加与任务回查经 `HostServices.imports` 调用 `storage.imports` 的 `import_catalog`、`append_named_subframes` 与 `catalog_status`；返回的 `task` 是完整操作 UUID，查询当前库的任务记录。
 

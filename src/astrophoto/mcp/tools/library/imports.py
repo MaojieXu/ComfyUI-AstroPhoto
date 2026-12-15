@@ -13,12 +13,13 @@ def register_library_import_tools(server: FastMCP, services):
     async def library_import(asset_type: AssetType, name: Name, source_paths: Sources, notes: Notes | None = None,
                              equipment: EquipmentBinding | None = None, frame_type: FrameType | None = None,
                              calibration_state: CalibrationState | None = None, master_type: FrameType | None = None,
-                             capture: CaptureParameters | None = None,
+                             capture: CaptureParameters | None = None, master_names: list[Name] | None = None,
                              project_name: Name | None = None, project_folder: LogicalPath = '/') -> dict:
         """Copy files or folders into managed storage and import one asset.
 
         Example: asset_type='subframe_collection', name='M31 Light',
-        source_paths=['D:/Astro/M31/Light'], frame_type='light'.
+        source_paths=['D:/Astro/M31/Light'], frame_type='light', equipment={'equipment_group': 'Deep Sky'}.
+        Light and flat require a group with a camera. Dark, dark_flat and bias only require a camera.
         Paths refer to the ComfyUI host. Do not guess missing capture values.
         For a collection or master, omitted binning defaults to '1'.
 
@@ -37,11 +38,12 @@ def register_library_import_tools(server: FastMCP, services):
             calibration_state: Calibration state for a subframe collection.
             master_type: Purpose of a master frame, including calibration types.
             capture: Recorded capture parameters for a collection or master frame.
+            master_names: Optional calibration masters for a collection, at most one per applicable type.
             project_name: Optional project receiving a reference to the imported asset.
             project_folder: Logical folder within that project, defaulting to its root.
         """
         return await imports.import_asset(services, asset_type=asset_type, name=name,
-                                          source_paths=source_paths, notes=notes, equipment=equipment,
+                                          source_paths=source_paths, notes=notes, equipment=equipment, master_names=master_names,
                                           frame_type=frame_type, calibration_state=calibration_state,
                                           master_type=master_type,
                                           capture=capture, project_name=project_name, project_folder=project_folder)

@@ -10,7 +10,7 @@ from pydantic import (
 from ...api.contract import CanonicalId, ExpectedRevision, InputModel, OutputModel
 from ...core.errors import StorageError
 from ...storage.operations import ImportStatusValue
-from ..catalog.schemas import CalibrationState, CaptureFields, ComparisonItem, FrameType, MasterIds, Name, Notes, OpticalSelection
+from ..catalog.schemas import CalibrationState, CaptureFields, ComparisonItem, FrameType, MasterIds, Name, Names, Notes, OpticalSelection
 from ..library.schemas import AssetProperties
 from ..projects.schemas import LogicalPath
 from . import MAX_FILES
@@ -29,6 +29,10 @@ class SubframeSource(NamedImport, CaptureFields):
     camera: Name | None | MISSING = MISSING
     frame_type: FrameType | MISSING = MISSING
     calibration_state: CalibrationState | MISSING = MISSING
+
+
+class AgentSubframeImport(SubframeSource):
+    master_names: Names | MISSING = MISSING
 
 
 class SubframeImport(SubframeSource):
@@ -73,7 +77,7 @@ class CalibrationImageImport(CalibrationFields):
 
 SingleFileCatalog = VideoImport | ImageImport | OrdinaryMasterImport | CalibrationImport | CalibrationImageImport
 ImportCatalog = SubframeImport | SingleFileCatalog
-AgentImportCatalog = SubframeSource | SingleFileCatalog
+AgentImportCatalog = AgentSubframeImport | SingleFileCatalog
 SourcePaths = Annotated[list[str], Field(min_length=1, max_length=MAX_FILES)]
 
 

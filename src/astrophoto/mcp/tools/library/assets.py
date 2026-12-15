@@ -58,11 +58,14 @@ def register_library_asset_tools(server: FastMCP, services):
     async def library_update(name: Name, new_name: Name | MISSING = UNSET, notes: Notes | None | MISSING = UNSET,
                              equipment: EquipmentBinding | None | MISSING = UNSET, frame_type: FrameType | MISSING = UNSET,
                              calibration_state: CalibrationState | MISSING = UNSET, master_type: FrameType | MISSING = UNSET,
-                             capture: CaptureParameters | None = None) -> dict:
+                             capture: CaptureParameters | None = None, master_names: list[Name] | None = None,
+                             confirmation: str | None = None, confirmed: bool = False,
+                             continue_with: str | None = None, *, ctx: Context) -> dict:
         """Update explicitly supplied fields by unique asset name; omit unchanged fields.
 
         Example: name='M31 Light', notes=null clears notes; omitting notes keeps it.
-        equipment=null clears equipment and filter. capture=null makes no capture changes;
+        Review all detachments before explicit user approval. Light and flat require a group with a camera.
+        equipment=null clears the group and filter where permitted. capture=null makes no capture changes;
         use capture={'gain': null} to clear only gain.
 
         Args:
@@ -73,9 +76,14 @@ def register_library_asset_tools(server: FastMCP, services):
             frame_type: Frame type for a subframe collection.
             calibration_state: Calibration state for a subframe collection.
             master_type: Purpose of a master frame.
+            master_names: Optional masters to bind to the final collection, one per type.
+            continue_with: To see remaining impacts, pass only name and this handle. Only the final page allows confirmation.
+            confirmation: Handle from the preview of the same changes.
+            confirmed: Set true only after explicit user approval of the listed removals.
             capture: Capture fields to update; null clears each individual field.
         """
-        return await assets.update_asset(services, name=name, new_name=new_name, notes=notes, equipment=equipment,
+        return await assets.update_asset(services, ctx=ctx, confirmation=confirmation, confirmed=confirmed,
+                                         continue_with=continue_with, master_names=master_names, name=name, new_name=new_name, notes=notes, equipment=equipment,
                                          frame_type=frame_type, calibration_state=calibration_state,
                                          master_type=master_type,
                                          capture=capture)

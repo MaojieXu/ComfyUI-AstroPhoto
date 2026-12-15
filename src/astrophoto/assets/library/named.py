@@ -4,7 +4,7 @@ from pydantic import Field, JsonValue, ValidationError, model_validator
 
 from ...api.contract import CanonicalId, InputModel, OutputModel
 from ...core.errors import StorageError
-from ..catalog import queries as catalog_queries
+from ..catalog import edits, queries as catalog_queries
 from ..catalog import schemas as catalog_schemas
 from ..catalog import service as catalog_service
 from ..imports.schemas import CatalogImportSources
@@ -32,11 +32,14 @@ class AppendInput(CatalogImportSources, NameInput):
 
 
 class UpdateInput(NameInput):
+    confirmation_token: str | None = None
     patch: dict[str, JsonValue] = Field(min_length=1)
     expected_id: CanonicalId | None = None
 
 
 class UpdateResult(OutputModel):
+    detach: list[catalog_schemas.EditLink] = Field(default_factory=list)
+    attach: list[catalog_schemas.EditLink] = Field(default_factory=list)
     resource: catalog_schemas.CatalogResource
     updated_fields: list[str]
     cleared_fields: list[str]
@@ -72,18 +75,33 @@ def append(runtime, request):
                                                    operation_id=request.model_dump(exclude_unset=True).get("operation_id"))
 
 
+def _resolve_edit(session, request):
+    found = resolution.resolve_in_session(session, request.name)
+    kind, ident = found["kind"], found["resource"]["id"]
+    if request.expected_id is not None and request.expected_id != ident:
+        raise StorageError("REVISION_CONFLICT")
+    if "confirmation_token" in request.patch:
+        raise StorageError("INVALID_REQUEST")
+    try:
+        patch = catalog_schemas.PATCH_MODELS[kind].model_validate(request.patch).model_dump(exclude_unset=True)
+    except ValidationError as exc:
+        raise StorageError("INVALID_REQUEST") from exc
+    return kind, ident, patch
+
+
+def preview_update(runtime, request):
+    """Preview the current name resolution and calibration changes together."""
+    with runtime.db.session(transaction="read") as session:
+        return edits.prepare(session, *_resolve_edit(session, request)).impact
+
+
 def update(runtime, request):
     with catalog_edit(runtime, "name" in request.patch) as (session, rename):
-        found = resolution.resolve_in_session(session, request.name)
-        kind, ident = found["kind"], found["resource"]["id"]
-        if request.expected_id is not None and request.expected_id != ident:
-            raise StorageError("REVISION_CONFLICT")
-        try:
-            patch = catalog_schemas.PATCH_MODELS[kind].model_validate(request.patch).model_dump(exclude_unset=True)
-        except ValidationError as exc:
-            raise StorageError("INVALID_REQUEST") from exc
-        result = catalog_service.update_resource(session, kind, ident, patch, rename)
-        return {"resource": result, "updated_fields": list(patch),
+        kind, ident, patch = _resolve_edit(session, request)
+        receipt = {}
+        payload = {**patch, "confirmation_token": request.confirmation_token}
+        result = catalog_service.update_resource(session, kind, ident, payload, rename, receipt=receipt)
+        return {**receipt, "resource": result, "updated_fields": list(patch),
                 "cleared_fields": [key for key, value in patch.items() if value is None]}
 
 

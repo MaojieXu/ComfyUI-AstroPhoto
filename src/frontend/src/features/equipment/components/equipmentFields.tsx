@@ -1,5 +1,6 @@
 import { defineComponent, useId, type VNodeChild } from 'vue';
 import { useI18n } from 'vue-i18n';
+import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
 import { ApiError, displayError } from '../../../api/client';
@@ -13,7 +14,9 @@ export const EquipmentError = defineComponent((props: { error?: unknown; retry?:
     const current = displayError(props.error);
     return { title: errorText(t, current), details: [current.code, current.requestId].filter((value): value is string => !!value), retry: props.retry, detailsFirst: true, logOnly: true };
   });
-  return () => null;
+  return () => props.retry && props.error instanceof ApiError && props.error.status === 409
+    ? <Button variant="secondary" size="md" {...{ type: 'button', onClick: props.retry }}>{t('equipment.reload')}</Button>
+    : null;
 }, { props: ['error', 'retry', 'transient'] });
 
 export function renderEquipmentError(error: unknown, retry: () => void) {

@@ -464,6 +464,8 @@ class DirectImportService:
                 typed = job.data.get("catalog")
                 if typed:
                     group_name = queries.collection_name(session, group_id) if group_id else None
+                    if group_name is None:
+                        planning.check_frozen_train(session, typed["fields"])
                     if group_name is not None and group_name != typed["fields"]["name"]:
                         raise StorageError("REVISION_CONFLICT",
                                            diagnostic=FailureEvidence("publish_import_file", "revision_mismatch"))

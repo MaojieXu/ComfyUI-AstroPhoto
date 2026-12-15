@@ -211,7 +211,7 @@ def test_equipment_validation_preserves_field_reasons_and_query_errors(tmp_path)
     asyncio.run(exercise())
 
 
-def test_equipment_create_read_delete_without_edit(tmp_path):
+def test_equipment_create_read_update_delete(tmp_path):
 
     async def exercise():
         async with equipment_client(tmp_path) as (client, runtime):
@@ -224,9 +224,10 @@ def test_equipment_create_read_delete_without_edit(tmp_path):
             device = await created.json()
             path = f"{EQUIPMENT}/{device['id']}"
             assert (await client.get(path, headers=read)).status == 200
-            assert (await client.patch(path, headers=write, json={"name": "New"})).status == 405
+            assert (await client.patch(path, headers=write, json={"name": "New", "expected_version": 1})).status == 200
+            assert (await client.patch(path, headers=write, json={"name": "Stale", "expected_version": 1})).status == 409
             assert (await client.get(f"{path}/presets", headers=read)).status == 404
-            assert (await (await client.get(path, headers=read)).json())["name"] == "Camera"
+            assert (await (await client.get(path, headers=read)).json())["name"] == "New"
             assert (await client.delete(path, headers={**write, "Origin": "http://other.invalid"})).status == 403
             created_train = await client.post(TRAINS, headers=write, json={"name": "Group", "camera_id": device["id"]})
             assert created_train.status == 201, await created_train.text()
@@ -239,14 +240,14 @@ def test_equipment_create_read_delete_without_edit(tmp_path):
             assert deleted.status == 204, await deleted.text()
             assert (await client.get(path, headers=read)).status == 404
             assert (await (await client.get(route, headers=read)).json())["camera_id"] is None
-            assert (await client.patch(route, headers=write, json={"name": "Updated group"})).status == 405
+            assert (await client.patch(route, headers=write, json={"name": "Updated group"})).status == 200
             impact = await client.get(f"{route}/deletion-impact", headers=write)
             assert impact.status == 200, await impact.text()
             removed = await client.delete(route, headers=write, json={"token": (await impact.json())["token"]})
             assert removed.status == 204, await removed.text()
             assert (await client.get(route, headers=read)).status == 404
             replacement = await client.post(TRAINS, headers=write, json={"name": "Updated group"})
-            assert replacement.status == 201, await replacement.text()
+            assert replacement.status == 422, await replacement.text()
 
 
     asyncio.run(exercise())

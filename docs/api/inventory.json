@@ -669,6 +669,27 @@
       },
       {
         "auth": "library",
+        "handler": "preview_edit",
+        "json_limit": 65536,
+        "method": "POST",
+        "path": "/catalog/{resource}/{id}/edit-preview",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.catalog.schemas.ResourcePatch"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.assets.catalog.schemas.ResourcePath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.assets.catalog.schemas.EditImpact"
+          }
+        },
+        "source": "src/astrophoto/assets/catalog/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "library",
         "handler": "edit",
         "json_limit": 65536,
         "method": "PATCH",
@@ -974,6 +995,27 @@
       },
       {
         "auth": "equipment",
+        "handler": "update",
+        "json_limit": 65536,
+        "method": "PATCH",
+        "path": "/equipment/{id}",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.equipment.devices.schemas.PatchDevice"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.devices.schemas.DeviceDetail"
+          }
+        },
+        "source": "src/astrophoto/equipment/devices/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "equipment",
         "handler": "remove",
         "json_limit": 65536,
         "method": "DELETE",
@@ -1067,6 +1109,27 @@
         "path": "/optical-trains/{id}",
         "request_body": "none",
         "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.equipment.trains.schemas.TrainDetail"
+          }
+        },
+        "source": "src/astrophoto/equipment/trains/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "equipment",
+        "handler": "update",
+        "json_limit": 65536,
+        "method": "PATCH",
+        "path": "/optical-trains/{id}",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.equipment.trains.schemas.PatchTrain"
+          },
           "path": {
             "$ref": "#/http_schemas/models/validation.astrophoto.api.contract.IdPath"
           },
@@ -2215,7 +2278,7 @@
           "catalog": {
             "anyOf": [
               {
-                "$ref": "#/http_schemas/$defs/SubframeSource"
+                "$ref": "#/http_schemas/$defs/AgentSubframeImport"
               },
               {
                 "$ref": "#/http_schemas/$defs/VideoImport"
@@ -2261,6 +2324,279 @@
           "catalog"
         ],
         "title": "AgentCatalogImport",
+        "type": "object"
+      },
+      "AgentSubframeImport": {
+        "additionalProperties": false,
+        "properties": {
+          "binning": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Binning"
+          },
+          "calibration_state": {
+            "enum": [
+              "calibrated",
+              "uncalibrated",
+              "unknown"
+            ],
+            "title": "Calibration State",
+            "type": "string"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera"
+          },
+          "camera_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Id"
+          },
+          "equipment_group": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Group"
+          },
+          "equipment_train_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equipment Train Id"
+          },
+          "exposure_seconds": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "ge": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exposure Seconds"
+          },
+          "filter_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Id"
+          },
+          "filter_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Name"
+          },
+          "filter_state": {
+            "enum": [
+              "none",
+              "selected",
+              "unknown"
+            ],
+            "title": "Filter State",
+            "type": "string"
+          },
+          "frame_type": {
+            "enum": [
+              "bias",
+              "dark",
+              "dark_flat",
+              "flat",
+              "light",
+              "unknown"
+            ],
+            "title": "Frame Type",
+            "type": "string"
+          },
+          "gain": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gain"
+          },
+          "iso": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "ge": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Iso"
+          },
+          "kind": {
+            "const": "subframe_collection",
+            "title": "Kind",
+            "type": "string"
+          },
+          "master_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Master Names",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Offset"
+          },
+          "readout_mode": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Readout Mode"
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Temperature C"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "AgentSubframeImport",
         "type": "object"
       },
       "AppendInput": {
@@ -4981,6 +5317,18 @@
             "default": null,
             "title": "Collection Id"
           },
+          "empty_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Empty Reason"
+          },
           "items": {
             "items": {
               "discriminator": {
@@ -5452,6 +5800,38 @@
             "title": "Calibration State",
             "type": "string"
           },
+          "camera": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera"
+          },
+          "camera_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Id"
+          },
+          "confirmation_token": {
+            "title": "Confirmation Token",
+            "type": "string"
+          },
           "equipment_group": {
             "anyOf": [
               {
@@ -5583,6 +5963,30 @@
             ],
             "default": null,
             "title": "Iso"
+          },
+          "master_ids": {
+            "items": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Master Ids",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "master_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Master Names",
+            "type": "array"
           },
           "name": {
             "maxLength": 120,
@@ -8492,6 +8896,89 @@
         "title": "EditFile",
         "type": "object"
       },
+      "EditImpact": {
+        "additionalProperties": true,
+        "properties": {
+          "attach": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/EditLink"
+            },
+            "title": "Attach",
+            "type": "array"
+          },
+          "confirmation_token": {
+            "title": "Confirmation Token",
+            "type": "string"
+          },
+          "detach": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/EditLink"
+            },
+            "title": "Detach",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "keep": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/EditLink"
+            },
+            "title": "Keep",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "keep",
+          "detach",
+          "attach",
+          "confirmation_token"
+        ],
+        "title": "EditImpact",
+        "type": "object"
+      },
+      "EditLink": {
+        "additionalProperties": true,
+        "properties": {
+          "collection": {
+            "title": "Collection",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "collection",
+          "name"
+        ],
+        "title": "EditLink",
+        "type": "object"
+      },
       "Empty": {
         "additionalProperties": false,
         "description": "An explicit empty JSON object.",
@@ -9432,6 +9919,19 @@
             "default": null,
             "title": "Binning"
           },
+          "camera": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera"
+          },
           "camera_id": {
             "anyOf": [
               {
@@ -9447,6 +9947,10 @@
             ],
             "default": null,
             "title": "Camera Id"
+          },
+          "confirmation_token": {
+            "title": "Confirmation Token",
+            "type": "string"
           },
           "equipment_group": {
             "anyOf": [
@@ -12716,6 +13220,399 @@
         "title": "OrdinaryMasterImport",
         "type": "object"
       },
+      "PatchDevice": {
+        "additionalProperties": false,
+        "properties": {
+          "accessory_type": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessory Type"
+          },
+          "aperture_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aperture Mm"
+          },
+          "back_focus_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Back Focus Mm"
+          },
+          "bandwidth_nm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bandwidth Nm"
+          },
+          "center_wavelength_nm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Center Wavelength Nm"
+          },
+          "expected_version": {
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "filter_size": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Size"
+          },
+          "filter_type": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Type"
+          },
+          "focal_length_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focal Length Mm"
+          },
+          "magnification": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magnification"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "pixel_size_um": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pixel Size Um"
+          },
+          "product_name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Product Name",
+            "type": "string"
+          },
+          "resolution_height_px": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Height Px"
+          },
+          "resolution_width_px": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Width Px"
+          },
+          "sensor_color": {
+            "anyOf": [
+              {
+                "enum": [
+                  "color",
+                  "mono"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Color"
+          },
+          "sensor_height_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Height Mm"
+          },
+          "sensor_model": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Model"
+          },
+          "sensor_width_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Width Mm"
+          }
+        },
+        "title": "PatchDevice",
+        "type": "object"
+      },
+      "PatchTrain": {
+        "additionalProperties": false,
+        "properties": {
+          "accessory_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessory Id"
+          },
+          "accessory_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessory Name"
+          },
+          "camera_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Id"
+          },
+          "camera_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Name"
+          },
+          "expected_version": {
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "filter_ids": {
+            "items": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Filter Ids",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "filter_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Filter Names",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "other_ids": {
+            "items": {
+              "format": "uuid",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Other Ids",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "other_names": {
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Other Names",
+            "type": "array"
+          },
+          "primary_optics_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Optics Id"
+          },
+          "primary_optics_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Optics Name"
+          }
+        },
+        "title": "PatchTrain",
+        "type": "object"
+      },
       "PathReceipt": {
         "additionalProperties": true,
         "properties": {
@@ -15284,268 +16181,6 @@
         "title": "SubframeImport",
         "type": "object"
       },
-      "SubframeSource": {
-        "additionalProperties": false,
-        "properties": {
-          "binning": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Binning"
-          },
-          "calibration_state": {
-            "enum": [
-              "calibrated",
-              "uncalibrated",
-              "unknown"
-            ],
-            "title": "Calibration State",
-            "type": "string"
-          },
-          "camera": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Camera"
-          },
-          "camera_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Camera Id"
-          },
-          "equipment_group": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Equipment Group"
-          },
-          "equipment_train_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Equipment Train Id"
-          },
-          "exposure_seconds": {
-            "anyOf": [
-              {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  }
-                ],
-                "ge": 0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Exposure Seconds"
-          },
-          "filter_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "maxLength": 36,
-                "minLength": 36,
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Filter Id"
-          },
-          "filter_name": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Filter Name"
-          },
-          "filter_state": {
-            "enum": [
-              "none",
-              "selected",
-              "unknown"
-            ],
-            "title": "Filter State",
-            "type": "string"
-          },
-          "frame_type": {
-            "enum": [
-              "bias",
-              "dark",
-              "dark_flat",
-              "flat",
-              "light",
-              "unknown"
-            ],
-            "title": "Frame Type",
-            "type": "string"
-          },
-          "gain": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Gain"
-          },
-          "iso": {
-            "anyOf": [
-              {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  }
-                ],
-                "ge": 0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Iso"
-          },
-          "kind": {
-            "const": "subframe_collection",
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "notes": {
-            "anyOf": [
-              {
-                "maxLength": 4000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notes"
-          },
-          "offset": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Offset"
-          },
-          "readout_mode": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Readout Mode"
-          },
-          "temperature_c": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Temperature C"
-          }
-        },
-        "required": [
-          "name",
-          "kind"
-        ],
-        "title": "SubframeSource",
-        "type": "object"
-      },
       "SubframesInput": {
         "additionalProperties": false,
         "properties": {
@@ -15820,6 +16455,11 @@
             "title": "Filter Ids",
             "type": "array",
             "uniqueItems": true
+          },
+          "has_capture_references": {
+            "default": false,
+            "title": "Has Capture References",
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",
@@ -16283,6 +16923,18 @@
       "UpdateInput": {
         "additionalProperties": false,
         "properties": {
+          "confirmation_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmation Token"
+          },
           "expected_id": {
             "anyOf": [
               {
@@ -16452,11 +17104,25 @@
       "UpdateResult": {
         "additionalProperties": true,
         "properties": {
+          "attach": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/EditLink"
+            },
+            "title": "Attach",
+            "type": "array"
+          },
           "cleared_fields": {
             "items": {
               "type": "string"
             },
             "title": "Cleared Fields",
+            "type": "array"
+          },
+          "detach": {
+            "items": {
+              "$ref": "#/http_schemas/$defs/EditLink"
+            },
+            "title": "Detach",
             "type": "array"
           },
           "resource": {
@@ -16665,6 +17331,10 @@
         "additionalProperties": false,
         "description": "Fields accepted for a video.",
         "properties": {
+          "confirmation_token": {
+            "title": "Confirmation Token",
+            "type": "string"
+          },
           "equipment_group": {
             "anyOf": [
               {
@@ -17691,6 +18361,9 @@
       "serialization.astrophoto.assets.catalog.schemas.Comparisons": {
         "$ref": "#/http_schemas/$defs/Comparisons"
       },
+      "serialization.astrophoto.assets.catalog.schemas.EditImpact": {
+        "$ref": "#/http_schemas/$defs/EditImpact"
+      },
       "serialization.astrophoto.assets.catalog.schemas.MasterList": {
         "$ref": "#/http_schemas/$defs/MasterList"
       },
@@ -18109,6 +18782,9 @@
       "validation.astrophoto.equipment.devices.schemas.DeviceQuery": {
         "$ref": "#/http_schemas/$defs/DeviceQuery"
       },
+      "validation.astrophoto.equipment.devices.schemas.PatchDevice": {
+        "$ref": "#/http_schemas/$defs/PatchDevice"
+      },
       "validation.astrophoto.equipment.schemas.DeleteConfirmation": {
         "$ref": "#/http_schemas/$defs/DeleteConfirmation"
       },
@@ -18117,6 +18793,9 @@
       },
       "validation.astrophoto.equipment.trains.schemas.CreateTrain": {
         "$ref": "#/http_schemas/$defs/CreateTrain"
+      },
+      "validation.astrophoto.equipment.trains.schemas.PatchTrain": {
+        "$ref": "#/http_schemas/$defs/PatchTrain"
       },
       "validation.astrophoto.equipment.trains.schemas.TrainQuery": {
         "$ref": "#/http_schemas/$defs/TrainQuery"
@@ -18765,6 +19444,389 @@
             }
           },
           "annotations": {
+            "destructiveHint": false,
+            "openWorldHint": false
+          },
+          "description": "Edit a device by name. Omit unchanged fields. Null clears notes or individual technical fields.\nHistorical capture snapshots stay unchanged. Example: name='Main', technical_fields={'pixel_size_um': 3.76}.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "Unique equipment or equipment group name.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "new_name": {
+                "description": "Unique equipment or equipment group name.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional notes; null clears notes on update."
+              },
+              "product_name": {
+                "description": "Product name or model; may be shared by multiple equipment items.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "technical_fields": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "description": "Optional technical specifications shared by device creation and MCP.",
+                    "properties": {
+                      "accessory_type": {
+                        "anyOf": [
+                          {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "aperture_mm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "back_focus_mm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "bandwidth_nm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "center_wavelength_nm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "filter_size": {
+                        "anyOf": [
+                          {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "filter_type": {
+                        "anyOf": [
+                          {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "focal_length_mm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "magnification": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "pixel_size_um": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "resolution_height_px": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "resolution_width_px": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "sensor_color": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "color",
+                              "mono"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "sensor_height_mm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "sensor_model": {
+                        "anyOf": [
+                          {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "sensor_width_mm": {
+                        "anyOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "name": "equipment_update",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/equipment.py",
+          "source_line": 15,
+          "title": "Equipment Update"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": false,
+            "openWorldHint": false
+          },
+          "description": "Edit group members by exact name. Clear singles with null, lists with [].\nFor a used group's camera, primary optics or accessory change, create a new group instead.\nExample: name='Deep Sky', filters=['R', 'G', 'B'].",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "accessory": {
+                "anyOf": [
+                  {
+                    "description": "Unique equipment or equipment group name.",
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "camera": {
+                "anyOf": [
+                  {
+                    "description": "Unique equipment or equipment group name.",
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "filters": {
+                "items": {
+                  "description": "Unique equipment or equipment group name.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Unique equipment or equipment group name.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "new_name": {
+                "description": "Unique equipment or equipment group name.",
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "maxLength": 4000,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional notes; null clears notes on update."
+              },
+              "other": {
+                "items": {
+                  "description": "Unique equipment or equipment group name.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "primary_optics": {
+                "anyOf": [
+                  {
+                    "description": "Unique equipment or equipment group name.",
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "name": "equipment_group_update",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/equipment.py",
+          "source_line": 26,
+          "title": "Equipment Group Update"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
             "openWorldHint": false,
             "readOnlyHint": true
           },
@@ -18831,7 +19893,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 14,
+          "source_line": 39,
           "title": "Equipment List"
         },
         {
@@ -18866,7 +19928,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 23,
+          "source_line": 48,
           "title": "Equipment Get"
         },
         {
@@ -18901,7 +19963,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 28,
+          "source_line": 53,
           "title": "Equipment Deletion Impact"
         },
         {
@@ -19182,7 +20244,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 33,
+          "source_line": 58,
           "title": "Equipment Create"
         },
         {
@@ -19233,7 +20295,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 44,
+          "source_line": 69,
           "title": "Equipment Delete"
         },
         {
@@ -19291,7 +20353,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 51,
+          "source_line": 76,
           "title": "Equipment Group List"
         },
         {
@@ -19326,7 +20388,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 58,
+          "source_line": 83,
           "title": "Equipment Group Get"
         },
         {
@@ -19361,7 +20423,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 63,
+          "source_line": 88,
           "title": "Equipment Group Deletion Impact"
         },
         {
@@ -19456,7 +20518,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 68,
+          "source_line": 93,
           "title": "Equipment Group Create"
         },
         {
@@ -19507,7 +20569,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/equipment.py",
-          "source_line": 81,
+          "source_line": 106,
           "title": "Equipment Group Delete"
         }
       ],
@@ -19863,7 +20925,7 @@
             "destructiveHint": false,
             "openWorldHint": false
           },
-          "description": "Update explicitly supplied fields by unique asset name; omit unchanged fields.\n\nExample: name='M31 Light', notes=null clears notes; omitting notes keeps it.\nequipment=null clears equipment and filter. capture=null makes no capture changes;\nuse capture={'gain': null} to clear only gain.",
+          "description": "Update explicitly supplied fields by unique asset name; omit unchanged fields.\n\nExample: name='M31 Light', notes=null clears notes; omitting notes keeps it.\nReview all detachments before explicit user approval. Light and flat require a group with a camera.\nequipment=null clears the group and filter where permitted. capture=null makes no capture changes;\nuse capture={'gain': null} to clear only gain.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -19975,16 +21037,52 @@
                 "default": null,
                 "description": "Capture fields to update; null clears each individual field."
               },
+              "confirmation": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Handle from the preview of the same changes."
+              },
+              "confirmed": {
+                "default": false,
+                "description": "Set true only after explicit user approval of the listed removals.",
+                "type": "boolean"
+              },
+              "continue_with": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "To see remaining impacts, pass only name and this handle. Only the final page allows confirmation."
+              },
               "equipment": {
                 "anyOf": [
                   {
                     "additionalProperties": false,
                     "properties": {
                       "camera": {
-                        "description": "Display name, in the original language.",
-                        "maxLength": 120,
-                        "minLength": 1,
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "equipment_group": {
                         "anyOf": [
@@ -20042,6 +21140,24 @@
                   "unknown"
                 ],
                 "type": "string"
+              },
+              "master_names": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "description": "Display name, in the original language.",
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Optional masters to bind to the final collection, one per type."
               },
               "master_type": {
                 "description": "Purpose of a master frame.",
@@ -20210,7 +21326,7 @@
             "destructiveHint": false,
             "openWorldHint": false
           },
-          "description": "Copy files or folders into managed storage and import one asset.\n\nExample: asset_type='subframe_collection', name='M31 Light',\nsource_paths=['D:/Astro/M31/Light'], frame_type='light'.\nPaths refer to the ComfyUI host. Do not guess missing capture values.\nFor a collection or master, omitted binning defaults to '1'.\n\nThe call submits once and returns a `task` containing the full operation UUID; keep it and use it with\nlibrary_import_status. Never resubmit after a timeout, a lost response or an\nunconfirmed result: check the task first, and if no task ID was received,\nask the user to compare the task list and imported assets in the current library.",
+          "description": "Copy files or folders into managed storage and import one asset.\n\nExample: asset_type='subframe_collection', name='M31 Light',\nsource_paths=['D:/Astro/M31/Light'], frame_type='light', equipment={'equipment_group': 'Deep Sky'}.\nLight and flat require a group with a camera. Dark, dark_flat and bias only require a camera.\nPaths refer to the ComfyUI host. Do not guess missing capture values.\nFor a collection or master, omitted binning defaults to '1'.\n\nThe call submits once and returns a `task` containing the full operation UUID; keep it and use it with\nlibrary_import_status. Never resubmit after a timeout, a lost response or an\nunconfirmed result: check the task first, and if no task ID was received,\nask the user to compare the task list and imported assets in the current library.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -20346,10 +21462,17 @@
                     "additionalProperties": false,
                     "properties": {
                       "camera": {
-                        "description": "Display name, in the original language.",
-                        "maxLength": 120,
-                        "minLength": 1,
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "equipment_group": {
                         "anyOf": [
@@ -20416,6 +21539,24 @@
                 ],
                 "default": null,
                 "description": "Frame type for a subframe collection."
+              },
+              "master_names": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "description": "Display name, in the original language.",
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Optional calibration masters for a collection, at most one per applicable type."
               },
               "master_type": {
                 "anyOf": [
@@ -20536,7 +21677,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/library/imports.py",
-          "source_line": 50,
+          "source_line": 52,
           "title": "Library Import Status"
         },
         {
@@ -20583,7 +21724,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/library/imports.py",
-          "source_line": 62,
+          "source_line": 64,
           "title": "Library Add Subframes"
         },
         {
@@ -20985,10 +22126,17 @@
                     "additionalProperties": false,
                     "properties": {
                       "camera": {
-                        "description": "Display name, in the original language.",
-                        "maxLength": 120,
-                        "minLength": 1,
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "description": "Display name, in the original language.",
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "equipment_group": {
                         "anyOf": [

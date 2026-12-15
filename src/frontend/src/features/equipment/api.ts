@@ -24,6 +24,7 @@ export type Draft = {
   accessory_id: string | null; filter_ids: string[]; other_ids: string[];
 };
 export type Train = Draft & {
+  has_capture_references?: boolean;
   id: string; row_version: number;
   summary: { camera: string | null; primary_optics: string | null; accessories: string[]; filters: string[]; others: string[] };
   components?: Device[];
@@ -79,11 +80,11 @@ export async function fetchEquipment(key: string, signal: AbortSignal): Promise<
     return result as DeviceDetail;
   }, { signal });
 }
-function changedFields<T extends DeviceInput | Draft>(input: T, original: T): Partial<T> {
+export function changedFields<T extends DeviceInput | Draft>(input: T, original: T): Partial<T> {
   const patch: Partial<T> = {};
   for (const key of Object.keys(input) as (keyof T)[]) {
     const value = input[key];
-    const before = original[key];
+    const before = original[key] ?? null;
     const equal = Array.isArray(value) && Array.isArray(before)
       ? value.length === before.length && value.every((item, index) => item === before[index])
       : value === before;
@@ -96,7 +97,7 @@ export async function saveEquipment(kind: Kind, input: DeviceInput, device: Devi
   const patch = device ? changedFields(input, device) : input;
   if (device && Object.keys(patch).length === 0) return device;
   return requestParsedJson(device ? devicePath(device.id) : `${base}/equipment`, device ? 'PATCH' : 'POST',
-    assertDevice, { body: device ? patch : { ...input, equipment_type: kind }, signal });
+    assertDevice, { body: device ? { ...patch, expected_version: device.row_version } : { ...input, equipment_type: kind }, signal });
 }
 export type DeletionImpact = { token: string; references: Record<string, { name?: string }[]> };
 export async function equipmentDeletionImpact(path: string, signal?: AbortSignal): Promise<DeletionImpact> {
@@ -121,10 +122,10 @@ export async function deleteTrain(current: Train, signal: AbortSignal, token: st
 export async function createTrain(draft: Draft, signal: AbortSignal) {
   return requestParsedJson(`${base}/optical-trains`, 'POST', train, { body: draft, signal });
 }
-export async function saveTrainDraft(key: string, draft: Draft, original: Draft, signal: AbortSignal) {
+export async function saveTrainDraft(key: string, draft: Draft, original: Draft, signal: AbortSignal, expected_version?: number) {
   const patch = changedFields(draft, original);
   if (Object.keys(patch).length === 0) return;
-  return requestParsedJson(trainPath(key), 'PATCH', train, { body: patch, signal });
+  return requestParsedJson(trainPath(key), 'PATCH', train, { body: { ...patch, expected_version }, signal });
 }
 export async function fetchSelectable(signal: AbortSignal) {
   const result: Device[] = [];

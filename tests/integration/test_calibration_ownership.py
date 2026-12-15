@@ -84,7 +84,7 @@ def test_candidates_follow_historical_identity_and_allow_rebinding(runtime):
     upload(runtime, {"kind": "calibration_master", "name": "Dark B", "master_type": "dark", "camera_id": b})
     flat = upload(runtime, {"kind": "calibration_master", "name": "Flat first", "master_type": "flat",
                             "equipment_train_id": first})
-    upload(runtime, {"kind": "calibration_master", "name": "Flat second", "master_type": "flat",
+    other_flat = upload(runtime, {"kind": "calibration_master", "name": "Flat second", "master_type": "flat",
                      "equipment_train_id": second})
 
     def candidates():
@@ -97,8 +97,9 @@ def test_candidates_follow_historical_identity_and_allow_rebinding(runtime):
     assert {row["id"] for row in catalog.import_calibration_candidates(runtime, {
         "frame_type": "light", "equipment_train_id": first,
     }, {})["items"]} == expected
-    with pytest.raises(StorageError, match="INVALID_REQUEST"):
-        catalog.edit_resource(runtime, "subframe_collection", group, {"equipment_train_id": second})
+    catalog.edit_resource(runtime, "subframe_collection", group, {"equipment_train_id": second})
+    assert candidates() == {dark, other_dark, other_flat}
+    catalog.edit_resource(runtime, "subframe_collection", group, {"equipment_train_id": first})
 
     runtime.optical_trains.delete_train(first, runtime.optical_trains.deletion_impact(first)["token"])
     runtime.equipment.delete_equipment(a, runtime.equipment.deletion_impact(a)["token"])

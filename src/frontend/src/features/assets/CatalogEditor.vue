@@ -4,8 +4,10 @@ import { useI18n } from 'vue-i18n';
 import Button from '@comfyorg/design-system/button/Button';
 import Input from '@comfyorg/design-system/input/Input';
 import Textarea from '@comfyorg/design-system/textarea/Textarea';
-import { ApiError, requestJson } from '../../api/client';
-import { fetchTrain, type Train } from '../equipment/api';
+import { ApiError, isRecord, requestJson } from '../../api/client';
+import CalibrationPicker from './CalibrationPicker.vue';
+import { emptyForm } from './importForm';
+import CaptureEquipment from './CaptureEquipment.vue';
 import { ComfySingleSelect } from '../../shared/ComfySingleSelect';
 import { confirmAction } from '../../host/dialog';
 import LibraryError from './LibraryError.vue';
@@ -34,42 +36,34 @@ const emit = defineEmits<{ saved: [name: string]; cancel: [] }>();
 const { t } = useI18n();
 const nameInputId = useId();
 const masterId = useId();
-const filterSelectId = useId();
+const initialCamera = props.record.camera_id || '';
 
 const numeric = new Set(['exposure_seconds', 'iso', 'gain', 'offset', 'temperature_c']);
 const draft = ref({ name: props.record.name, notes: props.record.notes || '',
   frame_type: props.record.frame_type ?? 'unknown', calibration_state: props.record.calibration_state ?? 'unknown',
   master_type: props.record.asset_type === 'master_frame' ? props.record.master_type! : 'unknown',
   ...Object.fromEntries(fields.map(key => [key, props.record[key] ?? ''])) as Record<CaptureKey, string | number> });
-const initial = JSON.stringify(draft.value);
+const initial = { ...draft.value };
 const binningConfirmed = ref(false);
 const isMaster = computed(() => !props.group && props.record.asset_type === 'master_frame');
 const initialTrain = props.record.equipment_train_id || '';
 const initialFilter = props.record.filter_state === 'selected' ? props.record.filter_id || 'unknown' : props.record.filter_state || 'unknown';
-const trainId = ref(initialTrain);
-const filter = ref(initialFilter);
-const train = shallowRef<Train>();
-const equipmentSummary = computed(() => {
-  if (trainId.value === (props.record.equipment_train_id || '') && props.record.equipment_snapshot) {
-    const components = props.record.equipment_snapshot.components || [];
-    return { camera: components.find(item => item.equipment_type === 'camera')?.name,
-      primary_optics: components.find(item => item.equipment_type === 'primary_optics')?.name,
-      accessories: components.filter(item => item.equipment_type === 'optical_accessory').map(item => item.name),
-      others: components.filter(item => item.equipment_type === 'other').map(item => item.name) };
-  }
-  return train.value?.summary;
-});
+const selection = ref({ trainId: initialTrain, cameraId: initialCamera, filter: initialFilter });
+const picker = ref<InstanceType<typeof CalibrationPicker>>();
+const replacements = ref(emptyForm('subframe_collection'));
+const choosingMasters = computed(() => props.group && (selection.value.trainId !== initialTrain ||
+  selection.value.cameraId !== initialCamera || draft.value.frame_type !== initial.frame_type));
+watch([selection, () => draft.value.frame_type], () => {
+  Object.assign(replacements.value, selection.value, { frameType: draft.value.frame_type,
+    parameters: draft.value, binningConfirmed: true });
+  if (!choosingMasters.value) replacements.value.masterIds = [];
+}, { deep: true });
+const purpose = computed(() => props.group ? draft.value.frame_type : isMaster.value ? draft.value.master_type : 'optional');
 const busy = ref(false);
 const error = shallowRef<unknown>();
 const nameConflict = computed(() => error.value instanceof ApiError && error.value.code === 'ASSET_NAME_CONFLICT');
-watch(trainId, (id, old, cleanup) => {
-  if (old !== undefined && id !== old) filter.value = 'unknown';
-  train.value = undefined;
-  if (!id) return;
-  const controller = new AbortController(); cleanup(() => controller.abort());
-  void fetchTrain(id, controller.signal).then(row => { train.value = row; }).catch(cause => { if (!controller.signal.aborted) error.value = cause; });
-}, { immediate: true });
-const dirty = computed(() => JSON.stringify(draft.value) !== initial || binningConfirmed.value || trainId.value !== initialTrain || filter.value !== initialFilter);
+const dirty = computed(() => (Object.keys(initial) as (keyof typeof initial)[]).some(key => draft.value[key] !== initial[key])
+  || replacements.value.masterIds.length > 0 || binningConfirmed.value || selection.value.trainId !== initialTrain || selection.value.filter !== initialFilter || selection.value.cameraId !== initialCamera);
 async function discard() {
   if (!dirty.value || await confirmAction(t('assetLibrary.discard'), t('assetLibrary.discardConfirm'))) { emit('cancel'); return true; }
   return false;
@@ -97,18 +91,35 @@ async function save() {
     if (isMaster.value) {
       if (draft.value.master_type !== props.record.master_type) body.master_type = draft.value.master_type;
     }
-    if (filter.value !== initialFilter) {
-      body.filter_state = ['unknown', 'none'].includes(filter.value) ? filter.value : 'selected';
-      body.filter_id = body.filter_state === 'selected' ? filter.value : null;
+    const { trainId, cameraId, filter } = selection.value;
+    if (replacements.value.masterIds.length) body.master_ids = replacements.value.masterIds;
+    if (trainId !== initialTrain) body.equipment_train_id = trainId || null;
+    if (!trainId && (props.group || isMaster.value) && (cameraId !== initialCamera || initialTrain)) body.camera_id = cameraId || null;
+    if (filter !== initialFilter || trainId !== initialTrain) {
+      body.filter_state = ['unknown', 'none'].includes(filter) ? filter : 'selected';
+      body.filter_id = body.filter_state === 'selected' ? filter : null;
     }
-    await requestJson('/astrophoto/v1/catalog/' + props.endpoint, 'PATCH', body);
+    const url = '/astrophoto/v1/catalog/' + props.endpoint;
+    if ('master_ids' in body || 'equipment_train_id' in body || 'camera_id' in body || 'frame_type' in body || 'master_type' in body) {
+      const impact = await requestJson(url + '/edit-preview', 'POST', body);
+      if (!isRecord(impact) || !Array.isArray(impact.detach) || !Array.isArray(impact.keep)) throw new ApiError('schema');
+      if (impact.detach.length) {
+        if (typeof impact.confirmation_token !== 'string') throw new ApiError('schema');
+        const lines = [...impact.keep.map(item => t('assetLibrary.keepMaster', { name: item.name ?? item })),
+          ...(Array.isArray(impact.attach) ? impact.attach : []).map((item: { name: string }) => t('assetLibrary.attachMaster', { name: item.name })),
+          ...impact.detach.map(item => t('assetLibrary.detachMaster', { group: item.collection, name: item.name, reason: t('assetLibrary.editReasons.' + item.reason, item.reason) }))];
+        if (!await confirmAction(t('assetLibrary.edit'), t('assetLibrary.confirmDetach', { count: impact.detach.length }), lines)) return;
+        body.confirmation_token = impact.confirmation_token;
+      }
+    }
+    await requestJson(url, 'PATCH', body);
     emit('saved', draft.value.name.trim());
   } catch (cause) { error.value = cause; } finally { busy.value = false; }
 }
 </script>
 
 <template>
-  <form class="ap-asset-settings" @submit.prevent="save">
+  <form class="ap-asset-settings" :inert="busy" @submit.prevent="save">
     <section class="ap-asset-section ap-asset-fields">
       <h3>{{ t('assetLibrary.basicInformation') }}</h3>
       <div class="ap-asset-field">
@@ -122,30 +133,20 @@ async function save() {
       </div>
       <template v-if="isMaster">
         <label :for="masterId">{{ t('assetLibrary.facet.master_type') }}<ComfySingleSelect :id="masterId" :label="t('assetLibrary.facet.master_type')" :value="draft.master_type" :options="['light','dark','flat','bias','dark_flat'].map(value => ({ value, label: value === 'light' ? t('assetLibrary.masterPurpose.light') : t('assetLibrary.values.' + value) }))" @change="draft.master_type = $event" /></label>
-        <div v-if="!trainId && record.camera_snapshot?.name">{{ record.camera_snapshot.name }}</div>
       </template>
       <template v-if="group">
         <label>{{ t('assetLibrary.catalogFields.frame_type') }}<ComfySingleSelect id="ap-edit-frame-type" :label="t('assetLibrary.catalogFields.frame_type')" :value="draft.frame_type" :options="['light','dark','flat','bias','dark_flat'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.frame_type = $event" /></label>
         <label>{{ t('assetLibrary.fields.calibration_state') }}<ComfySingleSelect id="ap-edit-calibration-state" :label="t('assetLibrary.fields.calibration_state')" :value="draft.calibration_state" :options="['unknown','uncalibrated','calibrated'].map(value => ({ value, label: t('assetLibrary.values.' + value) }))" @change="draft.calibration_state = $event" /></label>
       </template>
     </section>
-    <section class="ap-asset-section ap-asset-fields">
-      <h3>{{ t('assetLibrary.equipmentAndFilter') }}</h3>
-      <div v-if="record.equipment_snapshot?.name">{{ record.equipment_snapshot.name }}</div>
-      <dl v-if="equipmentSummary" class="ap-import-equipment">
-        <template v-if="equipmentSummary.camera"><dt>{{ t('assetLibrary.catalogFields.camera_id') }}</dt><dd>{{ equipmentSummary.camera }}</dd></template>
-        <template v-if="equipmentSummary.primary_optics"><dt>{{ t('assetLibrary.importCompact.primaryOptics') }}</dt><dd>{{ equipmentSummary.primary_optics }}</dd></template>
-        <template v-for="item in equipmentSummary.accessories" :key="item"><dt>{{ t('assetLibrary.importCompact.accessory') }}</dt><dd>{{ item }}</dd></template>
-        <template v-for="item in equipmentSummary.others" :key="item"><dt>{{ t('assetLibrary.importCompact.otherEquipment') }}</dt><dd>{{ item }}</dd></template>
-      </dl>
-      <label :for="filterSelectId">{{ t('assetLibrary.catalogFields.filter') }}<ComfySingleSelect :id="filterSelectId" :label="t('assetLibrary.catalogFields.filter')" :value="filter" :disabled="!trainId" :options="[{ value: 'unknown', label: t('assetLibrary.values.unknown') }, { value: 'none', label: t('assetLibrary.noFilter') }, ...(filter === record.filter_id && !train?.filter_ids.includes(filter) ? [{ value: filter, label: record.filter_snapshot?.name || filter }] : []), ...(train?.filter_ids ?? []).map((id, index) => ({ value: id, label: train?.components?.find(item => item.id === id)?.name ?? train?.summary.filters[index] ?? id }))]" @change="filter = $event" /></label>
-    </section>
+    <CaptureEquipment :selection="selection" :history="record" :purpose="purpose" :disabled="busy" />
     <CaptureFields v-if="group || isMaster || record.asset_type === 'image_result'" v-model="draft" @binning-confirmed="binningConfirmed = true">
     </CaptureFields>
+    <CalibrationPicker v-if="choosingMasters" ref="picker" :form="replacements" :disabled="busy" />
     <section class="ap-asset-section ap-asset-fields">
       <label>{{ t('assetLibrary.fields.notes') }}<Textarea v-model="draft.notes" :rows="2" /></label>
     </section>
     <LibraryError v-if="error" :error="error" />
-    <div class="ap-assets-toolbar ap-asset-settings-actions"><Button type="button" variant="textonly" size="md" :disabled="busy" @click="discard">{{ t('storage.cancel') }}</Button><Button type="submit" variant="primary" size="md" :disabled="busy || !dirty || !draft.name.trim()">{{ t('assetLibrary.save') }}</Button></div>
+    <div class="ap-assets-toolbar ap-asset-settings-actions"><Button type="button" variant="textonly" size="md" :disabled="busy" @click="discard">{{ t('storage.cancel') }}</Button><Button type="submit" variant="primary" size="md" :disabled="busy || picker?.pending || !dirty || !draft.name.trim()">{{ t('assetLibrary.save') }}</Button></div>
   </form>
 </template>

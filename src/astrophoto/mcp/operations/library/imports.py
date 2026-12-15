@@ -28,11 +28,16 @@ def parse_task(task):
 
 
 async def import_asset(services, *, asset_type, name, source_paths, notes, equipment, frame_type,
-                       calibration_state, master_type, capture, project_name, project_folder):
+                       calibration_state, master_type, capture, project_name, project_folder, master_names=None):
     config = {'kind': resource(asset_type), 'name': name,
               **compact(notes=notes, frame_type=frame_type, calibration_state=calibration_state,
                         master_type=master_type),
               **capture_fields(capture)}
+    if master_names is not None:
+        if asset_type != "subframe_collection":
+            raise ToolError("INVALID_ARGUMENT: master_names requires a subframe collection")
+        if master_names:
+            config["master_names"] = master_names
     if asset_type in ('master_frame', 'image_result'):
         config['asset_type'] = asset_type
     if equipment is not None:
