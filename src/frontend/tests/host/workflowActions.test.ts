@@ -111,3 +111,42 @@ test('a tab switch after persistence preserves the saved revision and failed ass
   expect(result).toMatchObject({state:'partial', path:'next.json',file_revision:await revision(),sync_state:'failed'});
   expect(storeUserData).toHaveBeenCalledOnce();
 });
+
+test('first same-name save, association and subsequent in-place save use exact serialized bytes', async () => {
+  const path = 'workflows/first.json';
+  const tracker = { prepareForSave:vi.fn(), reset:vi.fn(), captureCanvasState:vi.fn() };
+  const original = { path, isTemporary:true, isPersisted:false, isModified:true, changeTracker:tracker };
+  const store = { activeWorkflow:original, openWorkflows:[original], getWorkflowByPath:() => original,
+    syncWorkflows:vi.fn(async () => { original.isPersisted = true; original.isTemporary = false; }) };
+  const storeUserData = vi.fn(async () => Response.json({path,size:content.length,modified:42}));
+  const host = {api:{storeUserData},rootGraph:{serialize:() => workflow},extensionManager:{workflow:store}} as unknown as ComfyApp;
+  await expect(saveDraft(host,{action:'draft_save'},vi.fn())).rejects.toThrow('WORKFLOW_PATH_REQUIRED');
+  expect(storeUserData).not.toHaveBeenCalled();
+  for (const action of ['draft_save_as','draft_save']) {
+    expect(await saveDraft(host,{action,path:'first.json'},vi.fn())).toMatchObject({
+      file_revision:await revision(), sync_state:'synced', modified:false,
+    });
+    expect(storeUserData).toHaveBeenLastCalledWith(path,content,{
+      overwrite:action === 'draft_save',stringify:false,throwOnError:false,full_info:true,
+    });
+  }
+  expect(tracker.reset).toHaveBeenCalledTimes(2);
+  store.openWorkflows.push({...original,path:'workflows/OTHER.json'});
+  await expect(saveDraft(host,{action:'draft_save_as',path:'other.json',overwrite:true},vi.fn())).rejects.toThrow('WORKFLOW_OPEN');
+  expect(storeUserData).toHaveBeenCalledTimes(2);
+});
+
+test.each(['lost','server','sync'])('draft save %s never retries publication', async failure => {
+  vi.spyOn(console,'error').mockImplementation(() => {});
+  const storeUserData = vi.fn(async () => {
+    if (failure === 'lost') throw new Error('lost');
+    return new Response('{}',{status:failure === 'server' ? 503 : 200});
+  });
+  const host = {api:{storeUserData},rootGraph:{serialize:() => workflow},extensionManager:{workflow:{
+    activeWorkflow:{path:'workflows/saved.json',isPersisted:true}, openWorkflows:[],
+    syncWorkflows:vi.fn().mockRejectedValue(new Error('sync')),
+  }}} as unknown as ComfyApp;
+  const receipt = await saveDraft(host,{action:'draft_save'},vi.fn());
+  expect(receipt).toMatchObject(failure === 'sync' ? {state:'partial',file_revision:await revision()} : {state:'unconfirmed'});
+  expect(storeUserData).toHaveBeenCalledOnce();
+});

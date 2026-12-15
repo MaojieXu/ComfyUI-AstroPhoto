@@ -2,15 +2,17 @@ import { page } from 'vitest/browser';
 import { afterEach, expect, test, vi } from 'vitest';
 import { nextTick, reactive } from 'vue';
 import { app } from '../host';
+import { storageStatus } from '../host/fixtures';
+import { startStorageSession } from '../../src/features/storage/storageSession';
 import { bindParameters } from '../../src/node_components/parameterBinding';
 import { mountDeclared } from '../../src/node_components/renderer';
 import { graphInputs } from '../../src/node_components/preview/graph';
-import type { Declared, Definition, NodeBinding, Source } from '../../src/node_components/bindings';
+import { previewStatus, type Declared, type Definition, type NodeBinding, type Source } from '../../src/node_components/bindings';
 import type { ComfyApp } from '../../src/host/comfy';
 
 vi.mock('../../src/host/workflowCache', async () => {
   const { ref } = await import('vue');
-  const cache = { generation: ref(0), storageReady: ref(true) };
+  const cache = { generation: ref(0), storageReady: ref(true), connected: ref(true) };
   return {
     cacheNode: async (_host: unknown, node: { id: number }) => ({ tab_id: 'canvas', node_id: String(node.id) }),
     workflowCache: () => cache,
@@ -36,12 +38,12 @@ function button(root: ParentNode, label: string) {
   return target;
 }
 
-function setup(batch = false, selectionMode = false, rgb=false) {
+function setup(batch = false, selectionMode = false, rgb=false, fileSource=false, crop=false) {
   const workflow = reactive({ ...app.extensionManager.workflow, activeWorkflow: { id: 'a' }, isBusy: false });
   const nodes: object[] = [];
   const host = { ...app, rootGraphOrUndefined: { nodes }, canvas: { read_only: false },
     extensionManager: { ...app.extensionManager, workflow } } as unknown as ComfyApp;
-  const type = selectionMode ? 'AstroPhotoExtractFiles' : batch ? 'TestMultiplyPixelsBatch' : 'TestMultiplyPixels';
+  const type = crop ? (batch?'TestCropBatch':'TestCrop') : fileSource ? 'AstroPhotoFileSource' : selectionMode ? 'AstroPhotoExtractFiles' : batch ? 'TestMultiplyPixelsBatch' : 'TestMultiplyPixels';
   const config = binding(type, {
     inputs: [field('image', batch ? 'FOLDER_PATH' : 'IMAGE_PATH')],
     outputs: [field('result', batch ? 'FOLDER_PATH' : 'IMAGE_PATH')],
@@ -49,6 +51,19 @@ function setup(batch = false, selectionMode = false, rgb=false) {
     components: [{ type: 'Slider', bind: 'factor' },
       { type: 'Preview', id: 'viewer', default: output, sources: [{ direction: 'input', port: 'image' }, output] }],
   });
+  if (crop) {
+    const input: Source = {direction:'input',port:'image'};
+    config.definition.parameters=[{...field('area','Rect'),relative_to:input}];
+    config.definition.components=[{type:'Preview',id:'crop',default:input,sources:[input,output]},
+      {type:'RectSelector',view:'crop',bind:'area',crop_output:'result'}];
+  }
+  if (fileSource) {
+    const file: Source = {direction:'output',port:'file_path'};
+    config.definition.inputs = [];
+    config.definition.parameters = [];
+    config.definition.outputs = [field('file_path','IMAGE_PATH')];
+    config.definition.components = [{type:'Preview',id:'file',default:file,sources:[file]}];
+  }
   if (rgb) {
     config.definition.inputs=['red','green','blue'].map(id=>field(id,'IMAGE_PATH'));
     config.definition.components=[{type:'Preview',id:'rgb',default:output,
@@ -67,11 +82,20 @@ function setup(batch = false, selectionMode = false, rgb=false) {
   const frames = ['a', 'b', 'c'].slice(0, batch ? 3 : 1).map(id => ({ id, name: id + '.fit' }));
   const image = document.createElement('canvas').toDataURL().split(',')[1];
   app.api.fetchApi.mockImplementation(async (path: string, options: RequestInit) => {
+    if (fileSource && path.endsWith('/lifecycle')) return Response.json({
+      ...storageStatus('ready'), lifecycle_status:'ready',step:null,next_retry_at:null,notices:[],error:null,
+    });
     if (!path.endsWith('/node-components/preview')) throw new Error(path);
     const request = JSON.parse(String(options.body));
     requests.push(request);
     if (request.target.frame === 'b') return Response.json({ error: { code: 'FITS_INVALID',
       details: { preview_reason: 'broken header', frame: 'b', frames } } }, { status: 422 });
+    if (crop && request.target.compare_input) {
+      const [x,y,w,h] = request.graph[request.target.node].inputs.area ?? [0,0,600,300];
+      return Response.json({frames,image,before:image,frame:'a',version:'v2',total:frames.length,
+        aligned:false,dimensions:[w/2,h/2],original:[w,h],
+        placement:{input_version:'v1',input_original:[600,300],input_dimensions:[300,150],rect:[x/2,y/2,w/2,h/2]}});
+    }
     return Response.json({ frames, image, before:request.target.compare_input?image:undefined,frame: request.target.frame ?? 'a', version: 'v1',
       aligned:true,dimensions: [300, 150], original: [600, 300], total: frames.length });
   });
@@ -80,7 +104,7 @@ function setup(batch = false, selectionMode = false, rgb=false) {
     const widget = { onRemove: vi.fn() as () => void, serialize: true };
     const factor = { name: 'factor', value: 2, callback: vi.fn() };
     const node = {
-      id, comfyClass: type, widgets: [factor], inputs: [], size: [300, 300],
+      id, comfyClass: type, widgets: crop ? [{name:'area',value:null,callback:vi.fn()}] : [factor], inputs: [], size: [300, 300],
       graph: { beforeChange: vi.fn(), afterChange: vi.fn(), change: vi.fn() },
       setSize: vi.fn(), computeSize: () => [300, 300],
       addDOMWidget(name: string, _type: string, element: HTMLElement) {
@@ -560,4 +584,149 @@ test('missing RGB channels are named together without a server error',async()=>{
   b.toggle();
   await vi.waitFor(()=>expect(b.root.textContent).toContain('red, green, blue'));
   expect(requests).toHaveLength(0);
+});
+
+test('editing one Inspector leaves the sibling native widget and default alone', async () => {
+  const { mount } = setup();
+  const a = mount(12);
+  const b = mount(27);
+  a.toggle();
+  await vi.waitFor(() => expect(a.root.querySelector('img')).not.toBeNull());
+  button(a.root, 'Open image').click();
+  await vi.waitFor(() => expect(document.querySelector('.ap-inspector input[data-slot=number-field-input]')).not.toBeNull());
+  const panel = document.querySelector<HTMLElement>('.ap-inspector')!;
+  setNumber(panel, 4);
+  await nextTick();
+  expect(a.factor.value).toBe(4);
+  expect(b.factor.value).toBe(2);
+  expect(b.factor.callback).not.toHaveBeenCalled();
+  expect(a.node.widgets.filter(w => w.name === 'factor')).toHaveLength(1);
+  expect(a.widget.serialize).toBe(false);
+  panel.querySelector<HTMLButtonElement>('header button')!.click();
+});
+
+test.each(['side','wipe'])('unchanged storage polls preserve zoomed %s file comparison', async mode => {
+  const { host, mount, requests } = setup(false,false,false,true);
+  const session = startStorageSession(host);
+  dispose.push(() => session.dispose());
+  await vi.waitFor(() => expect(session.ready.value).toBe(true));
+  const { root, toggle } = mount(1);
+  toggle();
+  await vi.waitFor(() => expect(root.querySelector('img')).not.toBeNull());
+  button(root,'Open image').click();
+  await vi.waitFor(() => expect(document.querySelector('.ap-inspector-images[data-mode="side"]')).not.toBeNull());
+  const inspector = document.querySelector<HTMLElement>('.ap-inspector')!;
+  if (mode === 'wipe') inspector.querySelectorAll<HTMLButtonElement>('.ap-inspector-modes button')[1].click();
+  await nextTick();
+  const area = inspector.querySelector<HTMLElement>('.ap-inspector-images')!;
+  for (let i=0;i<8;i++) area.dispatchEvent(new WheelEvent('wheel',{deltaY:-1}));
+  await nextTick();
+  expect(inspector.querySelector('.ap-inspector-zoom-hud')?.textContent).toContain('248%');
+  expect(area.dataset.mode).toBe(mode);
+  const images = [...area.querySelectorAll('img')];
+  expect(images).toHaveLength(2);
+  expect(requests.map(r=>r.target.mode)).toEqual(['normal','none']);
+  for (let i=0;i<3;i++) {
+    await session.refresh();
+    await nextTick();
+    expect(area.dataset.mode).toBe(mode);
+    expect(requests).toHaveLength(2);
+    expect(images.every(img=>area.contains(img))).toBe(true);
+    expect(inspector.querySelector('.ap-inspector-zoom-hud')?.textContent).toContain('248%');
+  }
+  button(inspector,'Strong stretch').click();
+  await vi.waitFor(() => expect(requests.map(r=>r.target.mode)).toEqual(['normal','none','strong','none']));
+  await vi.waitFor(() => expect(area.dataset.mode).toBe(mode));
+});
+
+test.each([false,true])('crop fields persist across collapse, three inspector modes and external edits, batch=%s',async batch=>{
+  const {mount,requests}=setup(batch,false,false,false,true);
+  const {node,root,toggle}=mount(12);
+  const inputs=(el:ParentNode)=>Array.from(el.querySelectorAll<HTMLInputElement>('.ap-crop-fields input'));
+  const values=(el:ParentNode)=>inputs(el).map(i=>i.value);
+  expect(inputs(root)).toHaveLength(4);
+  expect(requests).toHaveLength(0);
+  toggle();
+  await vi.waitFor(()=>expect(values(root)).toEqual(['0','0','600','300']));
+  const edit=async (el:ParentNode,i:number,value:number)=>{
+    const input=inputs(el)[i];
+    input.value=String(value);
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+    await nextTick();
+  };
+  await edit(root,2,240);
+  await edit(root,0,60);
+  expect(node.widgets[0].value).toEqual([60,0,240,300]);
+  button(root,'Open image').click();
+  await vi.waitFor(()=>expect(document.querySelectorAll('.ap-inspector .ap-crop')).toHaveLength(2));
+  const panel=document.querySelector<HTMLElement>('.ap-inspector')!;
+  const modes=panel.querySelectorAll<HTMLButtonElement>('.ap-inspector-modes button');
+  expect(modes[1].disabled).toBe(false);
+  const output=panel.querySelectorAll('.ap-crop')[1];
+  expect(output.querySelector('image:last-of-type')?.getAttribute('width')).toBe('240');
+  expect(output.querySelector('image:last-of-type')?.getAttribute('x')).toBe('60');
+  expect(output.querySelector('[data-handle]')).toBeNull();
+  expect(output.querySelector('path[fill="black"]')).not.toBeNull();
+  modes[1].click();
+  await nextTick();
+  expect(panel.querySelector('[data-mode="wipe"]')).not.toBeNull();
+  expect(panel.querySelector('[data-handle]')).toBeNull();
+  modes[2].click();
+  await nextTick();
+  expect(panel.querySelector('.ap-crop[data-editable=true]')).not.toBeNull();
+  button(panel,'result').click();
+  await nextTick();
+  expect(panel.querySelector('.ap-crop[data-editable=false]')).not.toBeNull();
+  expect(values(panel)).toEqual(values(root));
+  await edit(panel,0,500);
+  expect(node.widgets[0].value).toEqual([60,0,240,300]);
+  await edit(panel,0,80);
+  await vi.waitFor(()=>expect(values(root)[0]).toBe('80'));
+  await vi.waitFor(()=>expect(requests.at(-1)?.graph['12'].inputs.area).toEqual([80,0,240,300]));
+  panel.querySelector<HTMLButtonElement>('header button')!.click();
+  await nextTick();
+  toggle();
+  await nextTick();
+  const count=requests.length;
+  node.widgets[0].value=[10,12,200,180];
+  await vi.waitFor(()=>expect(values(root)).toEqual(['10','12','200','180']));
+  expect(requests).toHaveLength(count);
+});
+
+test('crop accepts a complete rectangle while collapsed before any image request',async()=>{
+  const {mount,requests}=setup(false,false,false,false,true);
+  const {root,node}=mount(12);
+  const inputs=root.querySelectorAll<HTMLInputElement>('.ap-crop-fields input');
+  for (const [index,value] of [10,20,300,200].entries()) {
+    inputs[index].value=String(value);
+    inputs[index].dispatchEvent(new Event('change',{bubbles:true}));
+    await nextTick();
+    if (index<3) expect(node.widgets[0].value).toBeNull();
+  }
+  expect(node.widgets[0].value).toEqual([10,20,300,200]);
+  expect(node.graph.beforeChange).toHaveBeenCalledOnce();
+  expect(node.graph.afterChange).toHaveBeenCalledOnce();
+  expect(requests).toHaveLength(0);
+});
+
+test('paired input keeps its own version before, inside and after inspector',async()=>{
+  const {mount}=setup(false,false,false,false,true);
+  const {root,node,toggle}=mount(12);
+  const status=()=>previewStatus.get(node)?.get('crop')?.();
+  const input={direction:'input',port:'image',state:'ready',version:'v1'};
+  toggle();
+  await vi.waitFor(()=>expect(status()).toMatchObject(input));
+  button(root,'Open image').click();
+  await vi.waitFor(()=>expect(document.querySelectorAll('.ap-inspector .ap-crop')).toHaveLength(2));
+  expect(status()).toMatchObject(input);
+  const panel=document.querySelector<HTMLElement>('.ap-inspector')!;
+  button(panel,'result').click();
+  await nextTick();
+  expect(status()).toMatchObject({direction:'output',port:'result',state:'ready',version:'v2'});
+  button(panel,'image').click();
+  await nextTick();
+  expect(status()).toMatchObject(input);
+  panel.querySelector<HTMLButtonElement>('header button')!.click();
+  await nextTick();
+  expect(status()).toMatchObject(input);
 });

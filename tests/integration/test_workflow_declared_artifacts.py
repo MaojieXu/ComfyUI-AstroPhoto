@@ -71,3 +71,44 @@ def test_job_files_are_not_input_aliases_or_latest_pointers(tmp_path, monkeypatc
         asyncio.run(run())
     finally:
         runtime.storage.close()
+
+
+def test_one_job_returns_two_distinct_scientific_files(tmp_path, monkeypatch):
+    from astrophoto_software.test.bundle import PreviewBundle
+
+    runtime = _host(tmp_path / "root")
+    initialize_storage_runtime(runtime)
+    canvas_routes(runtime)
+    task = str(uuid4())
+    folder = tmp_path / "data"
+    folder.mkdir()
+    for index, value in enumerate([1, 1, 1, 1, 100]):
+        fits.writeto(folder / f"{index}.fit", np.full((8, 12), value, dtype="f4"))
+    entry = next(e for e in PreviewBundle.registrations if e.node_id == "TestSigmaClippingStack")
+
+    async def run():
+        product = execute_node(entry, {"frames": str(folder)}, runtime.storage, node_id="12",
+                               metadata={"workflow": {"id": "stack"}}, checkpoint=lambda: None)
+
+        async def job(self, identifier):
+            assert identifier == task
+            return dict(id=task, status="completed", outputs={"12": product.ui})
+
+        monkeypatch.setattr(HostQueue, "job", job)
+        async with _agent(runtime) as call:
+            outputs = (await call("workflow_status", task_id=task)).data["outputs"]
+            assert [x["port"] for x in outputs] == ["result", "rejection_map"]
+            for index, (descriptor, expected) in enumerate(zip(outputs, [1., 0.2], strict=True)):
+                assert descriptor["artifact_id"] == f"{task}:{index}"
+                response = await call("artifact_get", artifact_id=descriptor["artifact_id"])
+                path = Path(response.data["metadata"]["path"])
+                assert path == Path(product.values[index]) and path.parent.name == descriptor["port"]
+                np.testing.assert_allclose(fits.getdata(path, memmap=False), expected)
+            Path(product.values[1]).unlink()
+            assert (await call("artifact_get", artifact_id=task + ":1")).data["availability"] == "missing"
+            assert (await call("artifact_get", artifact_id=task + ":0")).data["availability"] == "available"
+
+    try:
+        asyncio.run(run())
+    finally:
+        runtime.lifecycle.close()

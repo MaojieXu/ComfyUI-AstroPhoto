@@ -17,10 +17,11 @@ from ...storage.node_results import tab_node_scope
 from ...storage.paths import safe_join_workspace
 from .schemas import Edge
 from .cache import PreviewCache, Version
-from .compute import Link, Node, Planner, SkippedFrame, execute, image_members, revision, source_pixels
+from .compute import Link, Node, Planner, SkippedFrame, execute, image_members, preview_rect, revision, source_pixels
 from .display import DisplayRequest, render_pixels
 from .stretch import DisplayStretch
 from ..registry import Registration
+from ..components import RectSelector
 from ..execution.batch import FrameFailure, frame_failure
 
 __all__ = ["PreviewService", "Node", "Link", "PreviewImage"]
@@ -43,6 +44,7 @@ class PreviewImage:
     dimensions: tuple[int, int] = (0, 0)
     curve: DisplayStretch | None = None
     target: tuple[str, str, Node] | None = None
+    placement: tuple[int, int, int, int] | None = None
 
     @property
     def state(self):
@@ -229,6 +231,23 @@ class PreviewService:
         image = await self.request(tab, node, port, direction=direction, frame_id=frame,
                                    mode=mode, linked=linked, planned=(planner, items),
                                    curve=before.curve if before else None)
+        if before is not None:
+            call = items[image.index][0]
+            for selector in (call.entry.components if call.entry else ()):
+                if (isinstance(selector, RectSelector) and selector.crop_output is not None
+                        and selector.crop_output.id == port and selector.bind.relative_to.id == compare_input):
+                    rect = preview_rect(call.params.get(selector.bind.id), before.original, before.dimensions, call.scope)
+                    if rect[2:] != image.dimensions:
+                        raise StorageError("INVALID_RESPONSE", f"{call.scope}/{port} expected crop {rect}, got {image.dimensions}")
+                    # The first crop can materialize a display-only source as FITS.
+                    # Its linear pixels are unchanged, but publication assigns a new ID.
+                    with self.store.lock:
+                        current = self.cache.current.get(before.slot)
+                        if current is None or current.call.key != inputs[before.index][0].key:
+                            raise StorageError("PREVIEW_STALE", f"{call.scope}/{compare_input} changed during crop")
+                        before = replace(before, version=current.id)
+                    image = replace(image, placement=rect)
+                    break
         return image, before
 
     async def request(self, tab: str, node: str, port: str, *, direction="output", index: int | None = None,

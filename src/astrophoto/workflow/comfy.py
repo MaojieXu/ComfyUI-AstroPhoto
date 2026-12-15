@@ -51,6 +51,8 @@ def build_node_type(entry: Registration) -> type[io.ComfyNode]:
                 hidden=hidden,
                 search_aliases=list(node.search_aliases),
                 is_output_node=node.is_output_node,
+                # ComfyUI otherwise omits a cached producer's FITS receipt from the next job.
+                has_intermediate_output=any(port.generated and entry.port_type(port) == "IMAGE_PATH" for port in node.outputs),
                 not_idempotent=node.not_idempotent,
             )
 

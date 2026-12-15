@@ -67,7 +67,7 @@ uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
 从仓库根执行。前端使用自己的锁文件，安装 Playwright 时 Linux CI 需额外传 `--with-deps` 安装 Chromium 系统依赖，见 [CI 配置](../.github/workflows/ci.yml)。
 
 ```sh
-uv sync --frozen
+uv sync --frozen --group test-nodes
 uv run python --version
 uv lock --check
 uv run ruff check src tests scripts __init__.py
@@ -79,7 +79,8 @@ pnpm -C src/frontend test
 pnpm -C src/frontend build
 pnpm -C src/frontend check:build
 pnpm -C src/frontend check:proxy
-uv run pytest
+uv run --frozen --group test-nodes pytest
+uv run --frozen --group test-nodes pytest src/astrophoto_software/test/tests
 uv run pytest tests/nodes tests/backend src/astrophoto_software/siril/tests/units src/astrophoto_software/siril/tests/nodes
 uv run pytest tests/integration src/astrophoto_software/siril/tests/integration -m "not host"
 uv run pytest tests/packaging
@@ -113,7 +114,7 @@ uv run pytest src/astrophoto_software/siril/tests
 
 Node 宿主脚本缺少必填参数会报错退出。运行前按[前端测试说明](../src/frontend/tests/README.md#真实宿主脚本)核对必填值、可选模式、写入范围和清理条件。
 
-**共享 fixture 与夹具。** 两棵 Python 测试树共用 `tests/support/host_doubles.py` 的 `extension` 与 `source_path`，`tests/conftest.py` 还对 MCP 调用拦截扩展 HTTP 自调用并记录协议正常返回的工具名（业务结果由用例断言）；MCP 日志隔离由 `tests/mcp/conftest.py` 管理；前端环境在 `src/frontend/tests/setup.ts` 与 `src/frontend/tests/host/fixtures.ts`；Siril Schema 快照在 `src/astrophoto_software/siril/tests/fixtures/siril_schema.json`；合成素材与设备夹具的生成、校验和导入脚本在 `tests/assets/`。夹具就近放置，不建集中 data 根。
+**共享 fixture 与夹具。** 三棵 Python 测试树共用 `tests/support/host_doubles.py` 的 `extension` 与 `source_path`，`tests/conftest.py` 还对 MCP 调用拦截扩展 HTTP 自调用并记录协议正常返回的工具名（业务结果由用例断言）；MCP 日志隔离由 `tests/mcp/conftest.py` 管理；前端环境在 `src/frontend/tests/setup.ts` 与 `src/frontend/tests/host/fixtures.ts`；Siril Schema 快照在 `src/astrophoto_software/siril/tests/fixtures/siril_schema.json`；合成素材与设备夹具的生成、校验和导入脚本在 `tests/assets/`。夹具就近放置，不建集中 data 根。
 
 **工程脚本。** 根 `scripts/` 只放常用工程脚本，每个都有文档入口：
 
@@ -127,7 +128,7 @@ Node 宿主脚本缺少必填参数会报错退出。运行前按[前端测试�
 
 测试数据工具迁到 `tests/assets/`（生成、校验、导入合成素材与设备夹具），逐文件耗时与内存报告用 `uv run python tests/tools/performance_report.py --top 20`，一次性调查证据在 `.agents/evidence/`。
 
-根 pytest 按 `testpaths` 收集两棵测试树；真实 host 测试默认 skip，不扫描 `reference/`。契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
+根 pytest 按 `testpaths` 收集项目、Siril 和[天文测试节点](../src/astrophoto_software/test/tests/README.md)三棵测试树。全量回归需启用 test-nodes 依赖组，该组不进入发行依赖；真实 host 测试默认 skip，不扫描 `reference/`。契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
 
 ### 案例索引
 

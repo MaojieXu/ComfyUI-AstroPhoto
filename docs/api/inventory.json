@@ -7401,6 +7401,71 @@
         "title": "CreateTrain",
         "type": "object"
       },
+      "CropPlacement": {
+        "additionalProperties": true,
+        "properties": {
+          "input_dimensions": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Input Dimensions",
+            "type": "array"
+          },
+          "input_original": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Input Original",
+            "type": "array"
+          },
+          "input_version": {
+            "title": "Input Version",
+            "type": "string"
+          },
+          "rect": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Rect",
+            "type": "array"
+          }
+        },
+        "required": [
+          "input_version",
+          "input_original",
+          "input_dimensions",
+          "rect"
+        ],
+        "title": "CropPlacement",
+        "type": "object"
+      },
       "DataRoot": {
         "additionalProperties": true,
         "properties": {
@@ -18287,6 +18352,17 @@
             ],
             "default": null,
             "title": "Original"
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/http_schemas/$defs/CropPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "total": {
             "default": 0,

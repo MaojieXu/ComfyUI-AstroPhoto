@@ -76,3 +76,29 @@ test('an empty analysis leaves the entire information panel to parameters', () =
   expect(document.querySelector('[id$="-analysis"]')).toBeNull();
   view.unmount();
 });
+
+test('buttons and wheel share the 5000% limit and the percentage restores native size', async () => {
+  const view = mount(Inspector, { attachTo: document.body,
+    props: { title: 'Preview', onClose: () => {} },
+    global: { plugins: [createFrontendI18n()] } });
+  try {
+    const [minus, percent, plus] = document.querySelectorAll<HTMLButtonElement>('.ap-inspector-zoom-hud button');
+    const images = document.querySelector('.ap-inspector-images')!;
+    plus.click();
+    await nextTick();
+    expect(percent.textContent?.trim()).toBe('125%');
+    for (let i = 0; i < 20; i++) plus.click();
+    await nextTick();
+    expect(percent.textContent?.trim()).toBe('5000%');
+    minus.click();
+    await nextTick();
+    expect(percent.textContent?.trim()).toBe('4000%');
+    for (let i = 0; i < 4; i++) images.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+    await nextTick();
+    expect(percent.textContent?.trim()).toBe('5000%');
+    percent.click();
+    await nextTick();
+    expect(percent.textContent?.trim()).toBe('100%');
+    expect(percent.getAttribute('aria-pressed')).toBe('true');
+  } finally { view.unmount(); }
+});

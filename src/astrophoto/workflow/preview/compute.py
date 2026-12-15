@@ -301,6 +301,19 @@ def source_pixels(call, binning, checkpoint):
     return (*linear_pixels(call.source, size, info, checkpoint), (0.0, display_divisor(info)))
 
 
+def preview_rect(area, original, dimensions, label):
+    """Use the same outward-rounded pixel bounds for computation and display."""
+    width, height = original
+    pw, ph = dimensions
+    x, y, w, h = area or (0, 0, width, height)
+    if x + w > width or y + h > height:
+        raise StorageError("INVALID_REQUEST", f"{label}: {area} exceeds {width}x{height}")
+    left, top = x * pw // width, y * ph // height
+    right = ((x + w) * pw + width - 1) // width
+    bottom = ((y + h) * ph + height - 1) // height
+    return left, top, right - left, bottom - top
+
+
 def preview_parameters(call, geometry):
     """Map full-resolution rectangles and pixel centers only for the current invocation."""
     params = dict(call.params)
@@ -310,13 +323,7 @@ def preview_parameters(call, geometry):
             continue
         (width, height), (pw, ph) = geometry[field.relative_to.id]
         if field.type == "Rect":
-            x, y, w, h = value
-            if x + w > width or y + h > height:
-                raise StorageError("INVALID_REQUEST", f"{call.scope}/{field.id}: {value} exceeds {width}x{height}")
-            left, top = x * pw // width, y * ph // height
-            right = ((x + w) * pw + width - 1) // width
-            bottom = ((y + h) * ph + height - 1) // height
-            params[field.id] = left, top, right - left, bottom - top
+            params[field.id] = preview_rect(value, (width, height), (pw, ph), f"{call.scope}/{field.id}")
         else:
             if any(x >= width or y >= height for x, y in value):
                 raise StorageError("INVALID_REQUEST", f"{call.scope}/{field.id}: point outside {width}x{height}")

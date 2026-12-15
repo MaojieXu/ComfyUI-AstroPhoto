@@ -47,7 +47,7 @@ B 类迁移后不再经内部 HTTP，但**仍会访问 ComfyUI 自身的公开 R
 
 ### 1.3 不做什么
 
-不重写画布编辑、JSON/Patch、目标前台策略（Workflow Feature（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#从提交到前端显示)））；不改预览算法与调参策略（Core 与 Preview（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)））；不改前端 `workflowActions.ts`/`canvasRun.ts`；不改宿主队列客户端语义；不合并 `workflow_*` 与 `canvas_*` 两个域的工具名。
+不重写画布编辑、JSON/Patch、目标前台策略（Workflow Feature（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#从提交到前端显示)））；不改预览算法与调参策略（Core 与 Preview（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)））；不改前端 `workflowActions.ts`/`canvasRun.ts`；不改宿主队列客户端语义；不合并 `workflow_*` 与 `canvas_*` 两个域的工具名。
 
 ## 2. 文件变化
 

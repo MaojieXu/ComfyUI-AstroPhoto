@@ -56,6 +56,7 @@ class RectSelector:
 
     view: Preview
     bind: Parameter
+    crop_output: Output | None = None
     accepts = ("Rect",)
 
 
@@ -107,6 +108,12 @@ def resolve_components(node: NodeDefinition) -> tuple[Component, ...]:
                 raise ValueError(f"{label} editor for {param.id!r} references a missing Preview")
             if param.relative_to not in component.view.sources:
                 raise ValueError(f"{label} Preview lacks the coordinate reference for {param.id!r}")
+            if isinstance(component, RectSelector) and component.crop_output is not None:
+                target = component.crop_output
+                if target not in node.outputs or target not in component.view.sources or target.type != "IMAGE_PATH":
+                    raise ValueError(f"{label} crop_output must be an image output of this Preview")
+                if param.relative_to not in node.inputs or param.relative_to.type != "IMAGE_PATH":
+                    raise ValueError(f"{label} cropping requires an image input")
     return components
 
 
@@ -126,5 +133,7 @@ def component_config(components: tuple[Component, ...]) -> list[dict[str, object
             record["bind"] = component.bind.id
             if isinstance(component, (RectSelector, PointsSelector)):
                 record["view"] = names[component.view]
+                if isinstance(component, RectSelector) and component.crop_output is not None:
+                    record["crop_output"] = component.crop_output.id
         result.append(record)
     return result

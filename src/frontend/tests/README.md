@@ -50,3 +50,11 @@ pnpm -C src/frontend check:design
 - 真实 ComfyUI_frontend 版本的宿主差异（脚本针对 Frontend 1.59.6 与 ComfyUI 0.46.0 编写）。
 - 真实 Siril 处理结果的文件级比对（由 `siril-host.mjs` 的 CLI 段覆盖一部分）。
 - 非 Chromium 浏览器与移动端布局。
+
+## Phase 3 隔离环境
+
+仅在本项目的 8188 测试宿主和匹配的本机 MCP 上运行。仓库根先用 `uv run --frozen --group test-nodes python tests/host/canvas_samples.py generate .artifact/pt3-input-01` 生成一个新目录，再设 ASTROPHOTO_TEST_FIXTURES 为该目录绝对路径、COMFYUI_TEST_URL 为 http://127.0.0.1:8188。可设置 ASTROPHOTO_TEST_MCP_URL，默认 http://127.0.0.1:8765/mcp。要求 Bin2、关闭自动队列、已安装 Chromium。按顺序用 node 运行本目录 host 下的脚本，输出重定向到本轮独立日志。自动操作限已授权的隔离页面。
+
+- canvas-drafts.mjs 新建两张草稿，默认不保存、不排队。单独授权文件验收后才加 --save，另存唯一 PT3 文件并原位保存、关闭、重开、按原修订清理。失败时检查日志中的 path，只核对该文件。
+- canvas-e2e.mjs 新建草稿，验证调参、正式执行、断线查原号、重复缓存、选集、RGB 和选区。最多六次正式提交，保留宿主任务历史。两个脚本可另传 --nodes-2，结束时恢复原 Vue Nodes 偏好。重启无需保存测试草稿。
+- canvas-tuning.mjs 仅独立运行时需 ASTROPHOTO_TEST_CANVAS 及 ASTROPHOTO_TEST_NODE，必须是本轮刚创建的隔离乘法链，使用样本 red.fit 和因子 2。将改成 3、4 再恢复 3 并正式提交两次，验证两次均能取回同一产物。不要给个人工作流设置这些变量。

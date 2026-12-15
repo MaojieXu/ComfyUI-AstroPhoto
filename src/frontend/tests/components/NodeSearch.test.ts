@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { extensionModuleName } from '../../src/host/extensionIdentity';
 import { readNodeDefinitions, searchExtensionNodes } from '../../src/host/nodeSearch';
 import { checkNodeAvailability, isNodeAvailable } from '../../src/bundles/nodeAvailability';
@@ -68,4 +68,34 @@ test('object_info rejects a JSON error response instead of reporting zero matche
   }) as unknown as Parameters<typeof readNodeDefinitions>[0];
   await expect(readNodeDefinitions(host(503))).rejects.toThrow('NODE_DEFINITIONS_UNAVAILABLE');
   await expect(readNodeDefinitions(host(200))).resolves.toEqual(definitions);
+});
+
+test.each(['disabled','404','timeout','throw'])('availability %s isolates one provider and recovers', async fault => {
+  const failed = vi.fn(async (): Promise<boolean> => {
+    if (fault === 'disabled') return false;
+    if (fault === 'timeout') return new Promise(() => {});
+    throw new Error(fault);
+  });
+  const healthy = vi.fn(async () => true);
+  const bundles = [
+    { id:'one', nodeAvailability:{ owns:(id:string) => id.startsWith('A_'), available:failed } },
+    { id:'two', nodeAvailability:{ owns:(id:string) => id.startsWith('B_'), available:healthy } },
+  ] as FrontendBundle[];
+  const ids = ['A_a','A_b','B_a','Core'];
+  expect(checkNodeAvailability(bundles,undefined,[])).toHaveLength(0);
+  expect(checkNodeAvailability(bundles,undefined,['Core'])).toHaveLength(0);
+  const rows = await Promise.all(checkNodeAvailability(bundles,undefined,ids,20));
+  expect(failed).toHaveBeenCalledOnce();
+  expect(healthy).toHaveBeenCalledOnce();
+  expect(Boolean(rows[0].error)).toBe(fault !== 'disabled');
+  const states = Object.fromEntries(rows.map(({id,value}) => [id,value]));
+  expect(ids.filter(id => isNodeAvailable(bundles,states,id))).toEqual(['B_a','Core']);
+  failed.mockResolvedValueOnce(true);
+  expect(await Promise.all(checkNodeAvailability(bundles,undefined,['A_a','A_b']))).toMatchObject([{id:'one',value:true}]);
+  expect(healthy).toHaveBeenCalledOnce();
+});
+
+test('an unavailable host factory cannot make an indexed definition addable', () => {
+  const result = searchExtensionNodes(definitions,source,() => false,() => true,{query:'Common'});
+  expect(result.items).toMatchObject([{node_type:'AstroPhotoCore',addable:false}]);
 });

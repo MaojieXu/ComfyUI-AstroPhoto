@@ -69,6 +69,8 @@ type Props = {
     fileValue?: string;
     onFileChange?: (value: string) => void;
     imageEditor?: VNodeChild;
+    cropLayer?: (side:'before'|'after',mode:Mode,zoom:number)=>VNodeChild;
+    cropSide?: 'before'|'after';
     status?: string;
     onRefresh?: () => void;
     refreshLabel?: string;
@@ -119,6 +121,15 @@ export const Inspector = defineComponent(
         const setPan = (next: typeof pan.value) => {
             pan.value = next;
         };
+        const panning = ref(false);
+        const releasePan = () => { panning.value = false; };
+        const keyUp = (event: KeyboardEvent) => { if (event.code==='Space') releasePan(); };
+        window.addEventListener('keyup',keyUp);
+        window.addEventListener('blur',releasePan);
+        onUnmounted(()=>{
+            window.removeEventListener('keyup',keyUp);
+            window.removeEventListener('blur',releasePan);
+        });
         let drag: { id: number; x: number; y: number; ox: number; oy: number } | undefined;
         let previous: HTMLElement | null;
         onMounted(() => {
@@ -161,7 +172,7 @@ export const Inspector = defineComponent(
         return () => {
             const { preview, title, description, details, parameters, tools, analysis, imageEditor, status, onRefresh, onReset, onClose } =
                 props;
-            const canWipe = Boolean(preview?.before && preview.after && preview.aligned);
+            const canWipe = Boolean(preview?.before && preview.after && (preview.aligned || props.cropLayer));
             const label = (side: 'before' | 'after') => preview?.labels?.[side] ?? t('nodePreview.' + side);
             const singleOnly = props.singleImage || !preview?.before;
             const activeMode = singleOnly ? 'single' : mode.value === 'wipe' && !canWipe ? 'side' : mode.value;
@@ -200,7 +211,7 @@ export const Inspector = defineComponent(
                 fit();
                 setNative(true);
             };
-            const scale = (factor: number) => setZoom(clamp(zoom.value * factor, 0.1, 16));
+            const scale = (factor: number) => setZoom(clamp(zoom.value * factor, 0.1, 50));
             function layer(side: 'before' | 'after', clip?: string) {
                 const url = preview?.[side];
                 const transform = {
@@ -212,8 +223,8 @@ export const Inspector = defineComponent(
                     clipPath: clip,
                 } as CSSProperties;
                 return (
-                    <div class={`ap-inspector-layer${imageEditor && side === 'after' ? ' ap-inspector-editor-layer' : ''}`} style={transform} data-native={native.value}>
-                        {imageEditor && side === 'after' ? imageEditor : url ? (
+                    <div class={`ap-inspector-layer${props.cropLayer || (imageEditor && side === 'after') ? ' ap-inspector-editor-layer' : ''}`} style={transform} data-native={native.value}>
+                        {props.cropLayer ? props.cropLayer(side,activeMode,zoom.value) : imageEditor && side === 'after' ? imageEditor : url ? (
                             <img key={url} src={url} alt={label(side)} draggable={false} />
                         ) : (
                             <span>{t('nodePreview.noImage')}</span>
@@ -243,12 +254,16 @@ export const Inspector = defineComponent(
                 <Teleport to="body">
                     <dialog
                         ref={dialog}
-                        class="astrophoto-ui ap-inspector"
+                        class="astrophoto-ui ap-inspector" data-panning={panning.value}
                         style={{ width: size.value.width + 'px', height: size.value.height + 'px' }}
                         aria-label={t('nodePreview.compare')}
                         {...{ onCancel: onClose }}
                         onKeydown={(event) => {
                             event.stopPropagation();
+                            if (props.cropLayer && event.code==='Space' && !(event.target as Element).closest('input,button,textarea')) {
+                                event.preventDefault();
+                                panning.value=true;
+                            }
                             if (event.key === 'Escape') {
                                 event.preventDefault();
                                 onClose();
@@ -311,7 +326,7 @@ export const Inspector = defineComponent(
                                     </div>}
                                     <div class="ap-inspector-actions">
                                         {tools}
-                                        {!imageEditor && !singleOnly && activeMode === 'single' && (
+                                        {!props.cropLayer && !imageEditor && !singleOnly && activeMode === 'single' && (
                                             <Button variant="secondary" size="md"
                                                 {...{ type: 'button', onClick: () => setSingle(single.value === 'before' ? 'after' : 'before') }}
                                             >
@@ -346,7 +361,7 @@ export const Inspector = defineComponent(
                                             {panel('after')}
                                         </>
                                     )}
-                                    {!preview?.placeholder && !imageEditor && activeMode === 'single' && panel(singleOnly ? 'after' : single.value)}
+                                    {!preview?.placeholder && !imageEditor && activeMode === 'single' && panel(singleOnly ? 'after' : props.cropSide ?? single.value)}
                                     {!imageEditor && activeMode === 'wipe' && (
                                         <div
                                             class="ap-inspector-pane"
@@ -432,7 +447,7 @@ export const Inspector = defineComponent(
                                     </Button>
                                     <Button variant={native.value ? 'primary' : 'secondary'} size="md"
                                         {...{ type: 'button', onClick: pixels }} aria-pressed={native.value}>
-                                        {native.value ? Math.round(zoom.value * 100) + '%' : '100%'}
+                                        {Math.round(zoom.value * 100) + '%'}
                                     </Button>
                                     <Button variant="secondary" size="icon"
                                         {...{ type: 'button', title: t('nodePreview.zoomIn'), onClick: () => scale(1.25) }}
@@ -519,6 +534,8 @@ export const Inspector = defineComponent(
             'fileValue',
             'onFileChange',
             'imageEditor',
+            'cropLayer',
+            'cropSide',
             'status',
             'onRefresh',
             'refreshLabel',

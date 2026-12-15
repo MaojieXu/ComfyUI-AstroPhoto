@@ -23,7 +23,7 @@
 
 统计依据为规划时 `ff95a297` 的 `src/astrophoto/mcp/server.py` 注册链。管理类 36，宿主交互类 23，共 59。按工具名归属，每个只计一次。发现、连接、会话、状态探测和 Skill 提供另列验证。Step 00 若发现基线漂移，先解释差异、修订归属，再按实际清单推进。
 
-**跨 Feature 边界**　Step 07–08 只替换现有内部调用，维持原有产品行为。画布 JSON/Patch、目标前台策略由 Workflow（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#从提交到前端显示)） 负责。节点声明、注册、Siril 迁移、预览计算与调参策略由 Core 与 Preview（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)） 负责。只记录双方需要的接口和现存限制，不提前交付 D4–D13。
+**跨 Feature 边界**　Step 07–08 只替换现有内部调用，维持原有产品行为。画布 JSON/Patch、目标前台策略由 Workflow（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#从提交到前端显示)） 负责。节点声明、注册、Siril 迁移、预览计算与调参策略由 Core 与 Preview（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)） 负责。只记录双方需要的接口和现存限制，不提前交付 D4–D13。
 
 ## 每个 Step 的交付条件
 

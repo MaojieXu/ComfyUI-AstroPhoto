@@ -231,7 +231,7 @@
 2. **前端错误词表**：Q3-A 需要前端补码键，属前端可见改动，需按 `comfy-frontend` Skill 单独确认。
 3. **真实宿主验收**：Q1 的 M-B、Q9、Q10 均需真实宿主与真实数据根验证，自动化测试不能替代。
 4. **与并行 Feature 的边界**：`tests/` 目录结构由 tests与scripts目录整理（`../2026-12-12_tests与scripts目录整理/log.md`） 负责；本 Feature 只列波及点，不修改 `tests/` 布局。
-5. **节点双轨**：`workflow/node_definition.py` 与 `src/astrophoto_software/siril/node_definition.py` 的双轨仍存在（`report-06` 结论 7）。节点接口与扩展注册层重设计（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点注册与发现)）已恢复，声明、注册和相关文件归属由 Core 声明式节点与 Preview 重构（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)） 统一评估。
+5. **节点双轨**：`workflow/node_definition.py` 与 `src/astrophoto_software/siril/node_definition.py` 的双轨仍存在（`report-06` 结论 7）。节点接口与扩展注册层重设计（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点注册与发现)）已恢复，声明、注册和相关文件归属由 Core 声明式节点与 Preview 重构（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)） 统一评估。
 
 ## 本阶段新增裁决（2026-12-12，详细开发计划）
 

@@ -726,3 +726,31 @@ def test_count_failure_preserves_other_ports(graph, tmp_path, monkeypatch, error
     rows = asyncio.run(svc.count_ports(snapshot, tab, "1", ports))
     assert rows == [{**ports[0], "count_error": code}, {**ports[1], "count_error": "PREVIEW_UNAVAILABLE"}]
     assert not svc.cache.current
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("area", [None, [3, 1, 20, 12], [31, 23, 1, 1]])
+@pytest.mark.parametrize("factor", [1, 2, 4])
+def test_crop_pair_preserves_input_grid(graph, tmp_path, batch, area, factor):
+    svc, tab = graph
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    raw = np.arange(24 * 32, dtype="f4").reshape(24, 32)
+    fits.writeto(folder / "one.fit", raw, fits.Header({"ROWORDER": "TOP-DOWN"}))
+    name = "TestCropBatch" if batch else "TestCrop"
+    selector = svc.registry[name].describe()["components"][-1]
+    assert selector == dict(type="RectSelector", view="viewer", bind="area", crop_output="result")
+    assert "crop_output" not in svc.registry["TestSubtractRegionMean"].describe()["components"][-1]
+    source = Node("AstroPhotoFolderSource", {"source": str(folder)}) if batch else Node(
+        "AstroPhotoFileSource", {"source": str(folder / "one.fit")})
+    link = Link("1", "folder_path" if batch else "file_path")
+    svc.update(tab, {"1": source, "2": Node(name, {"image": link, "area": area})}, binning=factor)
+    _, image, before, _ = asyncio.run(svc.browse(tab, "2", "result", "output", None, "none", True, "image"))
+    x, y, w, h = area or (0, 0, 32, 24)
+    left, top = x // factor, y // factor
+    right, bottom = int(np.ceil((x+w)/factor)), int(np.ceil((y+h)/factor))
+    assert image.placement == (left, top, right-left, bottom-top)
+    assert image.original == (w, h) and before.original == (32, 24)
+    assert before.dimensions == (32//factor, 24//factor)
+    expected = np.asarray(Image.fromarray(raw).resize(before.dimensions, Image.Resampling.BILINEAR))
+    np.testing.assert_allclose(pixels(svc, image), expected[top:bottom, left:right])

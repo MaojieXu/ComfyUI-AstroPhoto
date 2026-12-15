@@ -94,10 +94,10 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩
 以下命令从 AstroPhoto 仓库根目录运行。按当前阶段、改动范围和风险选择命令，执行前确认环境和目标。
 
 ```sh
-uv sync --frozen
+uv sync --frozen --group test-nodes
 pnpm -C src/frontend install --frozen-lockfile
 uv run ruff check src tests scripts __init__.py
-uv run pytest
+uv run --frozen --group test-nodes pytest
 pnpm -C src/frontend typecheck
 pnpm -C src/frontend lint
 pnpm -C src/frontend test
@@ -112,7 +112,7 @@ pnpm -C src/frontend test
 - 修改或新增测试后运行相关测试，迭代至通过；区分源码检查、模拟环境、真实宿主及用户预览，不将未执行或未覆盖标记为通过。
 - Python 开发测试使用独立 uv 工作区；ComfyUI 宿主使用独立环境，只安装宿主及扩展运行依赖，不向宿主同步整个 workspace。
 - 本地开发和预览默认端口为 `8188`。端口占用可能是并行开发；先核对实例，不因占用自动切换端口。只有开发者明确指定其他端口才切换。
-- 后端代码修改后，核对目标本地开发宿主的进程、端口和数据根，直接重启目标宿主；当前开发画布中的未保存工作流和节点可丢弃，保存工作流及再次征求用户确认不作为重启前提。重启后验证服务恢复并确认后端变更已加载；按当前环境权限和明确的目标范围操作。
+- 已授权 Agent 直接重启本项目的 8188 隔离开发宿主。后端代码修改后或实机验收需要重新加载时，先核对进程、端口、数据根与队列，确认目标无误后直接重启，无需再次请求用户批准，也无需保存临时工作流。当前开发画布中的未保存工作流和节点可丢弃。重启后验证服务恢复及后端变更已加载。此授权仅限已核实的本项目开发宿主，遵守当前环境权限。
 - 临时脚本写入临时文件，运行失败时按需修改并重新执行，完成后清理；不要在 shell 命令中嵌入多行脚本。
 - 发布准备、发布、验证或失败恢复前阅读 `docs/development.md#发行与安装`。
 

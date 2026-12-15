@@ -184,7 +184,15 @@ class PreviewRequest(Snapshot):
     target: PreviewTarget
 
 
+class CropPlacement(OutputModel):
+    input_version: str
+    input_original: tuple[int, int]
+    input_dimensions: tuple[int, int]
+    rect: tuple[int, int, int, int]
+
+
 class PreviewResponse(OutputModel):
+    placement: CropPlacement | None = None
     file_count: int | None = None
     frames: list[dict[str, str]]
     image: str | None = None
@@ -219,6 +227,9 @@ async def declared_preview(storage, call, request, *, previews):
             return {"frames": frames, "file_count": file_count}
         independent = bool(before and before.curve.channels != image.curve.channels)
         return PreviewResponse(frames=frames, file_count=file_count, independent_stretch=independent, image=b64encode(image.png).decode("ascii"),
+                               placement=CropPlacement(input_version=before.version, input_original=before.original,
+                                                       input_dimensions=before.dimensions,
+                                                       rect=image.placement) if before and image.placement else None,
                                before=b64encode(before.png).decode("ascii") if before else None,
                                aligned=bool(before and not independent and before.dimensions == image.dimensions
                                             and before.original == image.original),

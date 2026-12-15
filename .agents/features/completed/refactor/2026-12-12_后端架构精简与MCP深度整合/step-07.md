@@ -55,7 +55,7 @@ Step 07 一次完成三者的归属变更。按 `host/bootstrap.py` 的 `Runtime
 
 ### 1.5 不做什么
 
-不引入新的画布编辑方案、JSON/Patch 语法、目标前台策略（Workflow Feature（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#从提交到前端显示)））；不改预览算法（Core 与 Preview（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)））；不改浏览器侧 `canvasBridge.ts`/`canvasRun.ts`；不改 WebSocket 协议与 `MAX_MESSAGE` 限制；`canvas_apply` 仍然不提交队列。
+不引入新的画布编辑方案、JSON/Patch 语法、目标前台策略（Workflow Feature（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#从提交到前端显示)））；不改预览算法（Core 与 Preview（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)））；不改浏览器侧 `canvasBridge.ts`/`canvasRun.ts`；不改 WebSocket 协议与 `MAX_MESSAGE` 限制；`canvas_apply` 仍然不提交队列。
 
 ## 2. 文件变化
 

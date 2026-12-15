@@ -68,6 +68,10 @@
 
 ## 公共节点组件
 
+声明 `RectSelector(view=viewer, bind=area, crop_output=result)` 时，area 指向该预览的输入图，result 是同一预览的图像输出。节点数字框、大图选框和 Agent 共用一个原始像素矩形 [X,Y,W,H]。原点为当前输入图左上角，空值代表完整图像。批量使用同一个选区。仅声明矩形而未设置 crop_output 时不叠加裁剪效果。
+
+输入与结果配对预览时，响应的 placement 记录输入版本 input_version、输入全分辨率尺寸 input_original、输入预览尺寸 input_dimensions 和向外取整后的预览像素矩形 rect。Inspector 按 rect 放置真实输出并在外侧绘制遮罩。输入和结果仍各自保留原始像素与版本。这个位置关系只适用于当前配对，不改变一般的 aligned 判定、下游文件和 MCP 图片。
+
 「设置 → 配置 → 预览设置」可以保存默认预览尺寸。原图、1/2、1/4、1/8 和 1/16 分别按该比例缩放宽和高。新声明节点共享全局倍率。下文单节点倍率和旧组件说明仅适用于尚未迁移的节点。
 
 `src/astrophoto/workflow/node_definition.py` 提供 `NodeDefinition`、`Input`、`Output` 和 `Preview`。扩展在节点中声明端口、处理函数和画布控件，宿主装配 V3 节点，`src/frontend/src/node_components/` 按声明挂载。声明 `preview=Preview.output("image")` 后，节点可作为执行终点。ComfyUI 保存该 `IMAGE` 输出的临时预览，原输出仍可传给下游。
@@ -116,7 +120,7 @@ MCP 的 20 个工作流页面工具复用画布服务。状态、取消和产物
 
 | 项 | 状态 | 承接 |
 | --- | --- | --- |
-| 声明式组件及跨节点预览 | 已接入 FileSource 与隔离扩展，真实画布待验收 | [Step 2.2](../../.agents/features/active/refactor/2026-12-12_Workflow与声明式节点架构重构/phase2/step-2.2.md) |
+| 声明式组件及跨节点预览 | 已接入 FileSource 与隔离扩展，真实画布待验收 | [Step 2.2](../../.agents/features/completed/refactor/2026-12-12_Workflow与声明式节点架构重构/phase2/step-2.2.md) |
 | 浏览器离线时经 MCP 直接提交已保存工作流或 API 格式快照 | 已放弃（2026-12-06 决定不需要）；现行只走在线主图 | [跨模块差异](../README.md#跨模块待核对项) |
 | 工作流历史版本库、用途索引与恢复 | 候选、待决定 | [工作流历史版本](../../.agents/features/completed/feature/2026-12-06_工作流历史版本/log.md) |
 | 通用参数实验（轮次、指标、预算、停止与回写） | 规划，未确认 | 无承接 Feature |

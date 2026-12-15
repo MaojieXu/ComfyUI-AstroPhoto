@@ -54,3 +54,13 @@ test.each(['area', 'background_reference'])('the same rectangle is bound to %s i
     expect(write).toHaveBeenCalledExactlyOnceWith(id, [20, 10, 60, 50]);
   } finally { view.unmount(); }
 });
+
+test('automatic sampling starts empty and commits a single point in original coordinates', () => {
+  const { view, send, write } = editor('Points', 'sample_points', []);
+  try {
+    expect(write).not.toHaveBeenCalled();
+    send('pointerdown', 17, 42);
+    send('pointerup', 17, 42);
+    expect(write).toHaveBeenCalledExactlyOnceWith('sample_points', [[17, 42]]);
+  } finally { view.unmount(); }
+});

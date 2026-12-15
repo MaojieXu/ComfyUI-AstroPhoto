@@ -272,7 +272,7 @@
 
 | 范围 | 原因 |
 | --- | --- |
-| `src/astrophoto_software/siril/` 内部结构 | 旧节点记录（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点注册与发现)）已恢复，由 Core 声明式节点与 Preview 重构（[合并后设计](../../../active/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)） 统一承接 |
+| `src/astrophoto_software/siril/` 内部结构 | 旧节点记录（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点注册与发现)）已恢复，由 Core 声明式节点与 Preview 重构（[合并后设计](../../../completed/refactor/2026-12-12_Workflow与声明式节点架构重构/log.md#节点声明与-scope-接口示例)） 统一承接 |
 | `src/frontend/` | 用户本次范围是后端与 MCP；前端对后端 Python 零耦合 |
 | `tests/`、`scripts/` 目录结构 | 由并行 Feature tests与scripts目录整理（`../2026-12-12_tests与scripts目录整理/log.md`） 负责，本清单只列波及点 |
 | `pyproject.toml [tool.comfy] includes` | 只有 `js`/`locales`，源码移动不影响 |

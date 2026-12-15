@@ -1,3 +1,4 @@
+import { reactive } from 'vue';
 import { expect, test, vi } from 'vitest';
 import type { ComfyApp } from '../../src/host/comfy';
 import { startWorkflowCache, workflowCache } from '../../src/host/workflowCache';
@@ -40,4 +41,35 @@ test('a rejected cache snapshot wakes the preview when retry later succeeds', as
   } finally {
     vi.useRealTimers();
   }
+});
+
+test('same-name drafts survive switching and save-as but never inherit a closed tracker', () => {
+  vi.useFakeTimers();
+  try {
+    const tab = (instanceId: string) => ({ instanceId, filename: 'same.json', activeState: null, changeTracker: {} });
+    const workflow = reactive({ openWorkflows: [tab('a'), tab('b')], activeWorkflow: tab('a'), isBusy: false });
+    workflow.activeWorkflow = workflow.openWorkflows[0];
+    const host = { extensionManager: { workflow }, api: new EventTarget(), isGraphReady: true,
+      rootGraphOrUndefined: { nodes: [], events: new EventTarget() } } as unknown as ComfyApp;
+    startWorkflowCache(host);
+    const cache = workflowCache(host)!;
+    const ids = () => cache.canvases().map(c => c.canvas_id);
+    const [a,b] = ids();
+    expect(a).not.toBe(b);
+    workflow.activeWorkflow = workflow.openWorkflows[1];
+    expect(cache.canvases().map(c => c.active)).toEqual([false,true]);
+    cache.beginLoad();
+    expect(() => cache.canvases()).toThrow('CANVAS_BUSY');
+    cache.endLoad();
+    workflow.openWorkflows[0].filename = 'renamed.json';
+    expect(ids()).toEqual([a,b]);
+    workflow.openWorkflows.push(tab('saved'));
+    const opened = host.extensionManager.workflow.openWorkflows;
+    cache.rebind(opened[0], opened[2]);
+    workflow.openWorkflows = [workflow.openWorkflows[2], workflow.openWorkflows[1]];
+    expect(ids()).toEqual([a,b]);
+    workflow.openWorkflows[0] = tab('saved');
+    expect(ids()[0]).not.toBe(a);
+    expect(ids()[1]).toBe(b);
+  } finally { vi.clearAllTimers(); vi.useRealTimers(); }
 });

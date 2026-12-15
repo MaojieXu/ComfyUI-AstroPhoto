@@ -78,6 +78,29 @@ async def exercise(temp: Path) -> None:
             assert {p.name: p.read_bytes() for p in source.iterdir()} == original
             print(f"{name}: {scale}X verified")
 
+        light = temp / "light.fit"
+        fits.writeto(light, np.full((8, 12), 0.1, dtype="f4"))
+        graph = {
+            "1": {"class_type": "AstroPhotoFileSource", "inputs": {"source": str(light)}},
+            "12": {"class_type": "TestMultiplyPixels", "inputs": {"image": ["1", 0], "factor": 3.}},
+            "15": {"class_type": "TestResult", "inputs": {"image": ["12", 0]}},
+        }
+        paths = []
+        for prompt_id in ("single", "repeat"):
+            valid, error, outputs, errors = await execution.validate_prompt(prompt_id, graph, None)
+            assert valid and outputs == ["15"], (error, errors)
+            await executor.execute_async(graph, prompt_id, extra_data={"extra_pnginfo": {"workflow": {"id": "single"}}},
+                                         execute_outputs=outputs)
+            assert executor.success, executor.status_messages
+            receipts = executor.history_result["outputs"]
+            result, = receipts["15"]["astrophoto_results"]
+            paths.append(Path(result["result"]))
+            np.testing.assert_allclose(fits.getdata(paths[-1], memmap=False), np.full((8, 12), 0.3), atol=1e-6)
+            print(prompt_id, {key: list(value) for key, value in receipts.items()}, flush=True)
+            artifact, = task_artifacts(prompt_id, receipts)
+            assert artifact["node_id"] == "12" and artifact["artifact_id"] == prompt_id + ":0"
+        assert paths[0] == paths[1], paths
+        print("single: 12x8 mean 0.3, repeated prompt reused the published execution")
         sequence = temp / "hundred"
         sequence.mkdir()
         for i in range(1, 101):

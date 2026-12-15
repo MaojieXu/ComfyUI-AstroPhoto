@@ -1,0 +1,18 @@
+.ap-crop-fields {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+  align-items: center; gap: 8px; padding-block: 8px;
+}
+.ap-crop-fields > button { justify-self: end; }
+.ap-crop-fields label { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.ap-crop-fields label input { min-width: 0; width: 100%; }
+.ap-crop-fields small { grid-column: 1 / -1; color: var(--ap-muted); }
+.astrophoto-ui .ap-crop[data-editable=false] { pointer-events: none; cursor: inherit; }
+.ap-crop-box [data-handle=move] { cursor: move; }
+.ap-crop-box path { filter: drop-shadow(0 0 1px var(--ap-bg)); }
+.ap-crop-edge { opacity: 0; }
+.ap-crop:is(:hover,:active) .ap-crop-edge { opacity: 1; }
+.ap-crop:is(:hover,:active) [data-handle=move] { stroke: white; stroke-opacity: .7; }
+.ap-crop-corner { opacity: .85; }
+.ap-crop-box g:hover path { opacity: 1; }
+
+.astrophoto-ui.ap-inspector[data-panning=true] .ap-crop { pointer-events: none; }

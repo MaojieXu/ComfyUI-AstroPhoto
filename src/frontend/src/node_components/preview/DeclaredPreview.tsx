@@ -11,6 +11,8 @@ import type { Definition, NodeBinding, Viewer } from '../bindings';
 import { previewStatus } from '../bindings';
 import type { Parameters } from '../parameterBinding';
 import { GeometryEditor } from '../selectors';
+import { RectEditor } from '../crop/RectEditor';
+import { RectField, type Placement } from '../crop/RectField';
 import { Inspector } from './Inspector';
 import { missingPreview, type MissingPreview } from './readiness';
 import { dependencies, graphInputs, previewSnapshot } from './graph';
@@ -19,7 +21,7 @@ import './declared.css';
 
 type Props = { host: ComfyApp; node: LGraphNode; bindings: Map<string,NodeBinding>; viewer: Viewer;
   def: Definition; model: Parameters; controls: ()=>VNodeChild };
-type Result = { file_count?:number; independent_stretch?: boolean; frames: {id:string;name:string}[]; image?: string; before?: string; aligned: boolean;
+type Result = { placement?: Placement; file_count?:number; independent_stretch?: boolean; frames: {id:string;name:string}[]; image?: string; before?: string; aligned: boolean;
   frame?: string; version:string; original:number[]; dimensions:number[]; total:number; failures:{filename:string;reason:string}[] };
 type Selection = { expanded:boolean; source:number; frame?:string; sequenceFrame?:string; mode:string; linked:boolean;
   members?: unknown[] };
@@ -56,7 +58,13 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     value:s.port,label:[...props.def.inputs,...props.def.extra_inputs].find(f=>f.id===s.port)?.display_name ?? s.port,
   }));
   const comparisonPort = ref(inputs[0]?.value);
-  const comparing = ()=>inspector.value && inputs.length>0 && source.value.direction==='output';
+  const selector = props.def.components.find(item=>item.type==='RectSelector' && item.view===viewer.id && item.crop_output);
+  const crop = selector?.type==='RectSelector' ? props.def.parameters.find(f=>f.id===selector.bind) : undefined;
+  const cropOutput = selector?.type==='RectSelector' ? viewer.sources.find(s=>s.direction==='output' && s.port===selector.crop_output) : undefined;
+  const cropSize = shallowRef<number[]>();
+  const draft = shallowRef<number[]>();
+  const pairedCrop = () => !!crop && (inspector.value || source.value.direction==='output');
+  const comparing = ()=>pairedCrop() || (inspector.value && inputs.length>0 && source.value.direction==='output');
   const selected = reactive({index:0});
   const visible = ()=>view.expanded || inspector.value;
   const storage = storageSession(host);
@@ -74,7 +82,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   const candidates = shallowRef<Result['frames']>([]);
   const editor = computed(()=> {
     const current = source.value;
-    if (current.direction!=='input') return undefined;
+    if (crop || current.direction!=='input') return undefined;
     for (const component of props.def.components) {
       if (!('view' in component) || component.view!==viewer.id) continue;
       const field = props.def.parameters.find(f=>f.id===component.bind);
@@ -99,7 +107,10 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   previewStatus.get(node)!.set(viewer.id,()=>{
     const state = !visible() ? 'hidden' : waiting() ? 'waiting' : stale || changed(observed()) ? 'stale' :
       loading.value ? 'pending' : missing.value ? 'missing' : diagnostic.value ? 'failed' : data.value?.image ? 'ready' : 'empty';
-    return {...source.value,state,...(state==='ready' ? {version:data.value?.version,frame:data.value?.frame} : {})};
+    const response = data.value;
+    const version = source.value.direction==='input' && response?.placement
+      ? response.placement.input_version : response?.version;
+    return {...source.value,state,...(state==='ready' ? {version,frame:response?.frame} : {})};
   });
   function waiting() {
     if (!storage) return '';
@@ -118,7 +129,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   function observed() {
     const local: unknown[] = [defaultPreviewFactor.value, cache?.generation.value, cache?.storageReady.value];
     const members = memberFields.map(field => node.widgets?.find(widget => widget.name === field.id)?.value);
-    const upstream = dependencies(node, source.value.direction === 'input' ? source.value.port : undefined, local, members, props.bindings);
+    const upstream = dependencies(node, !pairedCrop() && source.value.direction === 'input' ? source.value.port : undefined, local, members, props.bindings);
     return { local, upstream, members };
   }
   function syncMembers(members: unknown[]) {
@@ -155,12 +166,13 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     loading.value = true;
     status.value = '';
     diagnostic.value = '';
-    const current = source.value;
+    const current = pairedCrop() && cropOutput ? cropOutput : source.value;
     try {
       const graph = graphInputs(host,props.bindings);
       missing.value = missingPreview(graph,props.bindings,String(node.id),current,locale.value.startsWith('zh'));
       if (missing.value) {
         data.value=undefined;
+        cropSize.value=undefined;
         candidates.value=[];
         view.frame=view.sequenceFrame=undefined;
         return;
@@ -173,7 +185,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       if (!location) {awaitingTab = true; data.value = undefined; status.value = t('declaredPreview.notReady'); return;}
       const target = { node:location.node_id,...current, frame:sequenceSource.value ? view.frame : undefined, mode:view.mode, linked:view.linked,
         compare_input: comparing()
-          ? comparisonPort.value : undefined };
+          ? crop?.relative_to?.port ?? comparisonPort.value : undefined };
       const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
         ...previewSnapshot(host,props.bindings),tab:location.tab_id,target,
       },signal,null);
@@ -181,6 +193,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       if (changed(observed())) { scan(); return; }
       if (!isRecord(result) || !Array.isArray(result.frames)) throw new ApiError('schema');
       const response = result as Result;
+      if (crop) cropSize.value = response.placement?.input_original ?? (current.direction==='input' ? response.original : undefined);
       candidates.value = response.frames;
       data.value = response;
       if (response.frame) view.frame = response.frame;
@@ -214,7 +227,9 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     }
   }
   // Only unpaired sources compare two display modes.
-  watch([inspector, data, comparing, editing, active, waiting], async (_, __, cleanup) => {
+  // Watching a shallowRef directly forces this entire watcher to run on every
+  // lifecycle poll, even when waiting() is unchanged, briefly dropping the pair.
+  watch([inspector, () => data.value, comparing, editing, active, waiting], async (_, __, cleanup) => {
     reference.value = undefined;
     referenceError.value = '';
     const image = data.value;
@@ -242,12 +257,19 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     }
   });
   function scan() {
+    if (crop && active()) {
+      model.sync();
+      if (!visible() && previous && cropSize.value) {
+        const next = observed();
+        if (differs(next.upstream,previous.upstream) || differs(next.members,previous.members)) cropSize.value=undefined;
+      }
+    }
     if (!active() || !visible() || waiting()) {
       if (foreground) stop();
       foreground = false;
       return;
     }
-    if (inspector.value) model.sync();
+    if (inspector.value && !crop) model.sync();
     const next = observed();
     const resumed = !foreground;
     foreground = true;
@@ -261,7 +283,10 @@ export const DeclaredPreview = defineComponent((props:Props) => {
     previous = next;
     stop();
     loading.value = localChange;
-    if (!retain) data.value = undefined;
+    if (!retain) {
+      data.value = undefined;
+      cropSize.value = undefined;
+    }
     syncMembers(next.members);
     if (!retain && !sequenceSource.value) {
       view.frame = undefined;
@@ -316,6 +341,10 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   }
   function chooseFrame(frame:string) {view.frame=frame;refresh();}
   function chooseSource(index:number) {
+    if (crop && inspector.value && data.value?.placement) {
+      view.source=index;
+      return;
+    }
     if (sequenceSource.value) view.sequenceFrame=view.frame;
     candidates.value=[];
     view.source=index;
@@ -369,17 +398,33 @@ export const DeclaredPreview = defineComponent((props:Props) => {
   return ()=>{
     const response = waiting() ? undefined : data.value;
     const src = response?.image ? 'data:image/png;base64,'+response.image : '';
-    const comparison = comparing() ? response?.before : reference.value?.image;
+    const comparison = comparing() || response?.placement ? response?.before : reference.value?.image;
     const before = comparison ? 'data:image/png;base64,'+comparison : undefined;
     const labels = comparing() ? {
       before:inputs.find(input=>input.value===comparisonPort.value)?.label ?? comparisonPort.value,
-      after:props.def.outputs.find(f=>f.id===source.value.port)?.display_name ?? source.value.port,
+      after:props.def.outputs.find(f=>f.id===(cropOutput ?? source.value).port)?.display_name ?? source.value.port,
     } : firstOutput>=0 && source.value.direction==='input' ? {
       before:'', after:inputs.find(input=>input.value===source.value.port)?.label ?? source.value.port,
     } : {
       before:t(view.mode==='none'?'nodePreview.stretchModes.normal':'nodePreview.stretchModes.none'),
       after:t('nodePreview.stretchModes.'+view.mode),
     };
+    const placement = response?.placement;
+    const input = placement ? before : source.value.direction==='input' ? src : undefined;
+    const disabled = Boolean(host.canvas?.read_only || host.canvas?.selectOnly ||
+      (crop && node.widgets?.find(w=>w.name===crop.id)?.disabled));
+    const fields = () => crop && <RectField field={crop} model={model} size={cropSize.value}
+      disabled={disabled} draft={draft.value}/>;
+    function cropLayer(side:'before'|'after',mode:'side'|'wipe'|'single',zoom:number) {
+      if (!crop || !input || !cropSize.value) return;
+      const result = side==='after';
+      return <RectEditor src={input} size={cropSize.value} zoom={zoom}
+        area={model.read(crop.id) as number[]|null} draft={draft.value}
+        placement={placement} result={result && !loading.value ? src : undefined}
+        editable={!result && !disabled && mode!=='wipe'} mask={result || mode==='single'}
+        onDraft={box=>{draft.value=box;}} onCommit={box=>model.write(crop.id,box)}/>;
+    }
+    const cropSide = source.value.direction==='input' ? 'before' : 'after';
     const field = editor.value;
     const overlay = (fields=false)=>field && response?.image && <GeometryEditor key={field.id} field={field} src={src}
       model={model} selected={selected} size={response.original} fields={fields}/>;
@@ -405,6 +450,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
       {ok:response.total-failures.length,total:response.total})}</summary>
       {failures.map(f=><div>{f.filename} · {f.reason}</div>)}</details> : null;
     return <section class="ap-node-preview">
+      {fields()}
       <div class="ap-node-preview-toolbar">
         {button((view.expanded?'▾ ':'▸ ')+t('nodePreview.preview'),()=>{
           view.expanded=!view.expanded;
@@ -413,27 +459,40 @@ export const DeclaredPreview = defineComponent((props:Props) => {
         })}
         {view.expanded && button(t('nodePreview.openImage'),()=>{
           inspector.value=true;
-          if (source.value.direction==='input' && firstOutput>=0) chooseSource(firstOutput);
+          if (!crop && source.value.direction==='input' && firstOutput>=0) chooseSource(firstOutput);
           else if (comparing() || (!data.value && !controller)) void load();
         })}
       </div>
       {view.expanded && <>{toolbar('n')}
         <div class="ap-canvas-preview">
-          {src ? (overlay() || <img src={src} alt={source.value.port} draggable={false}/>) : placeholder()}
+          {src ? (cropLayer(cropSide,'single',1) || overlay() || <img src={src} alt={source.value.port} draggable={false}/>) : placeholder()}
           {progress()}
         </div>
         {overlay(true)}{partial}
       </>}
       {inspector.value && <Inspector title={props.def.display_name}
-        preview={{placeholder:src ? undefined : placeholder(),before,after:src,labels,aligned:comparing()?response?.aligned:!!before,width:response?.dimensions?.[0],height:response?.dimensions?.[1]}}
+        preview={{placeholder:src ? undefined : placeholder(),before,after:src,labels,aligned:comparing()?response?.aligned:!!before,width:(placement?.input_dimensions ?? response?.dimensions)?.[0],height:(placement?.input_dimensions ?? response?.dimensions)?.[1]}}
+        cropLayer={placement && input ? cropLayer : undefined} cropSide={crop ? cropSide : undefined}
         imageEditor={editing.value?overlay():undefined} status={src ? issue : undefined}
         tools={<>
           {progress()}
           {field && button(t(editing.value?'declaredPreview.view':'declaredPreview.edit'),
           ()=>{editing.value=!editing.value;})}</>}
-        parameters={<>{toolbar('i')}{props.controls()}{overlay(true)}{partial}</>}
+        parameters={<>{fields()}{toolbar('i')}{props.controls()}{overlay(true)}{partial}</>}
         onReset={model.resetAll}
-        onClose={()=>{inspector.value=false;closeIfHidden();}}/>}
+        onClose={()=>{
+          inspector.value=false;
+          closeIfHidden();
+          if (crop && view.expanded && source.value.direction==='input') {
+            stop();
+            loading.value=false;
+            if (response?.before && placement) {
+              data.value={...response, image:response.before, before:undefined, placement:undefined,
+                version:placement.input_version, dimensions:placement.input_dimensions, original:placement.input_original};
+              previous=observed();
+            } else void load();
+          }
+        }}/>}
     </section>;
   };
 },{props:['host','node','def','viewer','bindings','model','controls']});

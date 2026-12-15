@@ -204,7 +204,7 @@ def test_cancelled_history_is_bounded_and_native_job_takes_priority(tmp_path):
     asyncio.run(run())
 
 
-def test_run_active_draft_once_and_recover_by_request(tmp_path):
+def test_run_active_draft_once_and_recover_by_request(tmp_path, monkeypatch):
     runtime = _host(tmp_path)
     canvas, revision, request = (str(uuid4()) for _ in range(3))
 
@@ -229,5 +229,24 @@ def test_run_active_draft_once_and_recover_by_request(tmp_path):
             assert (await (await submit(revision))).data == receipt
             assert (await (await submit(str(uuid4())))).is_error
             assert sum(t.payload["action"] == "draft_run" for t in runtime.canvas.commands.values()) == 1
+
+            # A replay after eviction can be rejected by the page even though
+            # the native job from the original command is still running.
+            from astrophoto.host.queue import HostQueue
+            runtime.canvas.commands.pop(request)
+            replay = await submit(revision)
+            second = await page.receive_json(timeout=3)
+            assert second["command_id"] == request
+            await page.send_json(dict(state="rejected", command_id=request, error="GRAPH_CONFLICT", canvas_id=canvas))
+            await replay
+            lookup = AsyncMock(return_value=None)
+            monkeypatch.setattr(HostQueue, "job", lookup)
+            rejected = (await call("workflow_status", request_id=request)).data
+            assert rejected["state"] == "rejected" and rejected["error"] == "GRAPH_CONFLICT"
+            for state in ("in_progress", "completed"):
+                lookup.return_value = dict(id=request, status=state, outputs={})
+                status = (await call("workflow_status", request_id=request)).data
+                assert status["state"] == state and status["task_id"] == request
+            assert lookup.await_count == 3
 
     asyncio.run(run())

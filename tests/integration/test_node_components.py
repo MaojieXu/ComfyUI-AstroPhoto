@@ -227,6 +227,71 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
         runtime.lifecycle.close()
 
 
+def test_crop_http_placement_and_agent_result_are_distinct(extension):
+    """Only the Inspector needs the input canvas. The agent receives a true crop."""
+    import base64
+    from astrophoto.nodes.registry import NODE_DEFINITIONS
+    from astrophoto_software.test.bundle import PreviewBundle
+    from tests.integration.test_canvas_direct import _agent, _host
+    from astrophoto.host.bootstrap import initialize_storage_runtime
+    from astrophoto.api.routes import BASE, register_routes
+
+    runtime = _host(extension.home / "crop-data")
+    runtime.previews = {entry.node_id: entry for entry in (*NODE_DEFINITIONS, *PreviewBundle.registrations)}
+    initialize_storage_runtime(runtime)
+    register_routes(extension.routes, runtime)
+    app = web.Application()
+    app.add_routes(extension.routes)
+    source = extension.home / "crop.fit"
+    fits.writeto(source, np.linspace(0, 1, 768, dtype="f4").reshape(24, 32), fits.Header({"ROWORDER": "TOP-DOWN"}))
+    tab = str(uuid4())
+    graph = {"1": dict(type="AstroPhotoFileSource", inputs=dict(source=str(source))),
+             "2": dict(type="TestCrop", inputs=dict(image=dict(node="1", port="file_path"), area=[3, 1, 20, 12]))}
+
+    async def exercise():
+        async with TestClient(TestServer(app)) as client:
+            origin = {"Origin": str(client.make_url("/").origin())}
+            async with client.ws_connect(BASE + "/canvas/socket?scoped_nodes=4", headers=origin) as page:
+                await page.receive_json(timeout=3)
+                await page.send_json({"cache_snapshot": {"revision": 1, "tabs": {tab: list(graph)}}})
+                assert (await page.receive_json(timeout=3))["cache_result"]["error"] is None
+                response = await client.post(BASE + "/node-components/preview", headers=origin, json={
+                    "tab": tab, "sequence": 1, "binning": 2, "graph": graph,
+                    "target": dict(node="2", direction="output", port="result", compare_input="image", mode="none")})
+                assert response.status == 200, await response.text()
+                pair = await response.json()
+                single = await client.post(BASE + "/node-components/preview", headers=origin, json={
+                    "tab": tab, "sequence": 1, "binning": 2, "graph": graph,
+                    "target": dict(node="2", direction="input", port="image", mode="none")})
+                assert single.status == 200, await single.text()
+                input_version = (await single.json())["version"]
+                assert input_version and input_version != pair["version"]
+                assert pair["placement"] == dict(input_version=input_version, input_original=[32, 24], input_dimensions=[16, 12], rect=[1, 0, 11, 7])
+                assert pair["dimensions"] == [11, 7] and pair["original"] == [20, 12] and not pair["aligned"]
+                with Image.open(BytesIO(base64.b64decode(pair["before"]))) as before:
+                    expected = np.array(before)[0:7, 1:12]
+                with Image.open(BytesIO(base64.b64decode(pair["image"]))) as result:
+                    np.testing.assert_array_equal(np.array(result), expected)
+                async with _agent(runtime) as call:
+                    pending = asyncio.create_task(call("node_preview", canvas_id=tab, node_id=2, port="result", stretch="none"))
+                    for action in ("draft_list", "draft_preview"):
+                        request = await page.receive_json(timeout=3)
+                        assert request["action"] == action
+                        payload = (dict(canvases=[dict(canvas_id=tab, active=True, modified=True, name="test")])
+                                   if action == "draft_list" else
+                                   dict(canvas_id=tab, revision=str(uuid4()), node_id=2, graph=graph, binning=2, sequence=2))
+                        await page.send_json(dict(command_id=request["command_id"], state="completed", **payload))
+                    reply = await pending
+                    assert not reply.is_error and "placement" not in reply.structured_content
+                    block, = [b for b in reply.content if b.type == "image"]
+                    with Image.open(BytesIO(base64.b64decode(block.data))) as png:
+                        np.testing.assert_array_equal(np.array(png), expected)
+    try:
+        asyncio.run(exercise())
+    finally:
+        runtime.lifecycle.close()
+
+
 def test_declared_folder_and_selection_reuse_frames(extension):
     import base64
     import json

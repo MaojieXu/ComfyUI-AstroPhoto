@@ -5,13 +5,14 @@ from astrophoto.workflow import Batch, Input, NodeDefinition, Output, Parameter,
 from . import CATEGORY
 
 
-def spatial_node(name, title, field, kind, operation, *, output_size=None):
+def spatial_node(name, title, field, kind, operation, *, crop_result=False):
     """Bind the same viewer to independent geometry parameters."""
     image = Input("image", "IMAGE_PATH", preview=True)
     result = Output("result", "IMAGE_PATH", generated=True, preview=True)
-    parameter = Parameter(field, kind, relative_to=image)
+    parameter = Parameter(field, kind, relative_to=image, display_name="Crop area" if crop_result else None)
     view = Preview(image, result, default=image)
-    editor = RectSelector if kind == "Rect" else PointsSelector
+    editor = (RectSelector(view, parameter, crop_output=result if crop_result else None)
+              if kind == "Rect" else PointsSelector(view, parameter))
 
     def run(ctx):
         pixels, header = ctx.env.load(ctx[image])
@@ -22,8 +23,14 @@ def spatial_node(name, title, field, kind, operation, *, output_size=None):
         ctx.env.save(output[..., ::-1, :] if reverse else output, header, ctx.output_path(result))
 
     return NodeDefinition(category=CATEGORY, node_id=name, display_name=title, inputs=(image,), outputs=(result,),
-                          parameters=(parameter,), components=(view, editor(view=view, bind=parameter)),
-                          execution=Batch(source=image, require_same_size=True), backend=run, output_size=output_size)
+                          parameters=(parameter,), components=(view, editor),
+                          translations={"zh-CN": {"title": "裁剪", "area": "裁剪区域", "image": "输入", "result": "结果"}} if crop_result else {},
+                          execution=Batch(source=image, require_same_size=True), backend=run, output_size=cropped_size if crop_result else None)
+
+
+def cropped_size(port, sizes, params):
+    """Describe the full-resolution output relative to this input."""
+    return params["area"][2:] if params["area"] else sizes["image"]
 
 
 def crop(pixels, area):
@@ -45,8 +52,7 @@ def subtract_points(pixels, points):
 
 
 NODES = (
-    spatial_node("TestCrop", "Crop", "area", "Rect", crop,
-                 output_size=lambda port, sizes, params: params["area"][2:] if params["area"] else sizes["image"]),
+    spatial_node("TestCrop", "Crop", "area", "Rect", crop, crop_result=True),
     spatial_node("TestSubtractPointMean", "Subtract Point Mean", "sample_points", "Points", subtract_points),
     spatial_node("TestSubtractRegionMean", "Subtract Region Mean", "background_reference", "Rect",
                  lambda pixels, area: pixels - crop(pixels, area).mean(axis=(-2, -1), keepdims=True)),

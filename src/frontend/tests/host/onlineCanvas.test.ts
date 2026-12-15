@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { ComfyApp } from '../../src/host/comfy';
+import { validParameter } from '../../src/node_components/parameterBinding';
 import { onlineCanvas } from '../../src/host/onlineCanvas';
 
 vi.mock('../../src/host/workflowCache', () => ({
@@ -68,4 +69,18 @@ test('draft_run requires current revision even for an unsaved root and never edi
   expect(api.fetchApi).not.toHaveBeenCalled();
   expect(await run('live')).toEqual({canvas_id:'A',state:'completed',task_id:'job',reused:true});
   expect(edit).not.toHaveBeenCalled();
+});
+
+test('geometry, primitive and file selection contracts use source coordinates and JSON types', () => {
+  for (const [type, ok, bad] of [
+    ['Rect', [[1,2,8,9],null], [[-1,2,8,9],[1,2,0,9],[1,2,3]]],
+    ['Points', [[[1,2],[3,4]],[]], [[[-1,1]],[[1.2,2]],[[1]]]],
+    ['Boolean',[true,false],[0,'true']], ['Int',[0,2],[0.5,'1']],
+    ['Combo',['stop','skip'],['invalid',0]],
+    ['FileSelections',['[]','["b","a"]'],['["a","a"]','["dir/a"]','{}',[]]],
+  ] as const) {
+    const field = {id:'p',display_name:'p',type,options:['stop','skip']};
+    for (const value of ok) expect(validParameter(field,value)).toBe(true);
+    for (const value of bad) expect(validParameter(field,value)).toBe(false);
+  }
 });

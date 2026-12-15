@@ -99,3 +99,14 @@ def test_registration_is_inert_and_default_changes_reach_both_consumers(extensio
         assert entry.describe()["components"][0]["bind"] == "factor"
         assert not entry.describe().get("feedback")
     assert calls == []
+
+
+def test_only_science_file_producers_replay_intermediate_ui(extension):
+    from astrophoto_software.test.bundle import PreviewBundle
+
+    entries = {entry.node_id: entry for entry in (*BUNDLE.registrations, *PreviewBundle.registrations)}
+    for name in ("TestMultiplyPixels", "TestSigmaClippingStack", "TestBackgroundExtraction"):
+        schema = entries[name].node_type.define_schema()
+        assert schema.has_intermediate_output and not schema.is_output_node
+    for name in ("TestMultiplyPixelsBatch", "TestBackgroundExtractionBatch", "TestResult"):
+        assert not entries[name].node_type.define_schema().has_intermediate_output
