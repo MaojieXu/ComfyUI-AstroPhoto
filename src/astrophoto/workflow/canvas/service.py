@@ -190,7 +190,8 @@ class CanvasBroker:
             if ticket.session != session or not _same_payload(ticket.payload, payload):
                 raise CanvasError("COMMAND_ID_CONFLICT", 409)
         else:
-            if payload["action"] in {"workflow_rename", "workflow_delete"} and len(self.bridge.pages) != 1:
+            overwrite = payload["action"] == "draft_save_as" and payload.get("overwrite") is True
+            if (overwrite or payload["action"] in {"workflow_rename", "workflow_delete"}) and len(self.bridge.pages) != 1:
                 raise CanvasError("WORKFLOW_PAGE_AMBIGUOUS", 409)
             page = self.bridge.pages.get(session)
             if page is None or page.closed:
@@ -200,7 +201,8 @@ class CanvasBroker:
             adds_node = action == "apply" and isinstance(edits, list) and any(
                 isinstance(edit, dict) and edit.get("action") == "add_node" for edit in edits
             )
-            if (action in {"node_search", "node_describe"} or adds_node) and session not in self.bridge.scoped_node_pages:
+            requires_scope = action in DRAFT_READ | DRAFT_WRITE | {"node_search", "node_describe"} or adds_node
+            if requires_scope and session not in self.bridge.scoped_node_pages:
                 raise CanvasError("CANVAS_REFRESH_REQUIRED", 409)
             if len(self.commands) >= MAX_COMMANDS:
                 oldest = next((key for key, item in self.commands.items() if item.result.done()), None)
@@ -239,7 +241,7 @@ class CanvasBroker:
                 if not _valid_draft(ticket.payload, reply):
                     reply = {"state": "unconfirmed", "error": "INVALID_RESPONSE",
                              "stage": "validate_receipt", "reason_code": "response_contract_invalid"}
-                elif action in DRAFT_WRITE and ticket.on_change and reply.get("render") != "unchanged":
+                elif action in {"draft_replace", "draft_patch", "draft_update"} and ticket.on_change and reply.get("render") != "unchanged":
                     ticket.on_change()
             # The ticket outlives a cancelled or timed-out caller. Only its creator owns the notification.
             if ticket.payload["action"] == "apply" and reply["state"] == "completed":
@@ -266,10 +268,13 @@ def _valid_draft(payload, reply):
             isinstance(item, dict) and valid_id(item.get("canvas_id")) and type(item.get("active")) is bool
             and isinstance(item.get("name"), str) and type(item.get("modified")) is bool for item in items
         )
-    if reply.get("canvas_id") != payload["canvas_id"] or not valid_id(reply.get("revision")):
+    if reply.get("canvas_id") != payload["canvas_id"]:
+        return False
+    # A saved file has its own revision even when the page can no longer read the original tab.
+    if reply["state"] == "completed" and not valid_id(reply.get("revision")):
         return False
     if action in {"draft_save", "draft_save_as"}:
-        return (isinstance(reply.get("path"), str) and reply["path"] == payload.get("path", reply["path"])
+        return (isinstance(reply.get("path"), str) and bool(reply["path"]) and reply["path"] == payload.get("path", reply["path"])
                 and re.fullmatch("[a-f0-9]{64}", str(reply.get("file_revision"))) is not None
                 and reply.get("sync_state") == ("synced" if reply["state"] == "completed" else "failed"))
     if reply["state"] != "completed":
@@ -277,9 +282,10 @@ def _valid_draft(payload, reply):
     if action in {"draft_node", "draft_update"}:
         return (type(reply.get("node_id")) is int and reply["node_id"] == payload["node_id"]
                 and isinstance(reply.get("parameters"), dict)
-                and payload.get("parameters", {}).keys() <= reply["parameters"].keys())
+                and (action == "draft_node" or (reply.get("render") in ("local", "unchanged")
+                     and _same_payload(reply["parameters"], payload["parameters"]))))
     if action == "draft_get":
         return isinstance(reply.get("workflow"), dict) and isinstance(reply["workflow"].get("nodes"), list)
     if action == "draft_inspect":
         return isinstance(reply.get("nodes"), list) and isinstance(reply.get("edges"), list)
-    return reply.get("render") in {"load", "local", "unchanged"}
+    return reply.get("render") in ("load", "local", "unchanged")

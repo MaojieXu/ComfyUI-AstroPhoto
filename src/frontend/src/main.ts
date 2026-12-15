@@ -34,7 +34,7 @@ export function initializeFrontend(host: ComfyApp, bundles: readonly FrontendBun
       watchLocale(host, document.documentElement, locale => { global.locale.value = locale; });
       bindTaskTracking(session.ready, session.foreground, (key, values, fallback) => global.t(key, values ?? {}, fallback ?? ''));
       registerSidebar(host, bundles);
-      startCanvasBridge(host, bundles, () => global.t('canvasBridge.autoQueue'));
+      startCanvasBridge(host, bundles, () => global.t('canvasBridge.autoQueue'), () => global.locale.value);
       void requestJson('/astrophoto/v1/diagnostics/frontend-started', 'POST', {}).catch(error => {
         console.warn('AstroPhoto initialized, but its startup event could not be recorded', error);
       });

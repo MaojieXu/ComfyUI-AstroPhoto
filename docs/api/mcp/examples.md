@@ -333,25 +333,25 @@
 ### canvas-find-nodes
 
 ```json
-{"query":"PreviewImage"}
+{"query":"AstroPhotoFileSource"}
 ```
 
 ### node-search
 
 ```json
-{"query":"PreviewImage"}
+{"query":"AstroPhotoFileSource"}
 ```
 
 ### node-describe
 
 ```json
-{"node_type":"PreviewImage"}
+{"node_type":"AstroPhotoFileSource"}
 ```
 
 ### canvas-apply
 
 ```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000002","expected_revision":"00000000-0000-4000-8000-000000000003","command_id":"00000000-0000-4000-8000-000000000004","commands":[{"action":"add_node","node_type":"PreviewImage"}]}
+{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000002","expected_revision":"00000000-0000-4000-8000-000000000003","command_id":"00000000-0000-4000-8000-000000000004","commands":[{"action":"add_node","node_type":"AstroPhotoFileSource"}]}
 ```
 
 ### canvas-command-status
@@ -372,7 +372,7 @@
 
 从 `canvas_list_sessions` 选择页面。以 `query` 搜索测试工作流，分页继续传入 `next_cursor`。
 
-### workflow-get
+### workflow-file-get
 
 从列表选定 `path`，读取 `workflow` 与 `file_revision`。当前画布草稿通过 `canvas_get` 读取。
 
@@ -386,7 +386,7 @@
 
 ### workflow-save
 
-传 `session_id,target_id,expected_revision,path,request_id` 保存为新测试文件，再用 `workflow_get` 或 ComfyUI 重开核对。
+使用 canvas_id 和新的 command_id 保存当前已关联的文件。无路径时改用 workflow_save_as。
 
 ### workflow-rename
 
@@ -398,7 +398,7 @@
 
 ### workflow-import
 
-用测试图对象作为 `workflow`，并传新 `path,request_id`。通过 `workflow_get` 核对内容。
+用测试图对象作为 `workflow`，并传新 `path,request_id`。通过 `workflow_file_get` 核对内容。
 
 ### workflow-run
 
@@ -416,13 +416,13 @@
 
 传状态工具返回的 `artifact_id`。可用时从返回的宿主视图引用查看产物。
 
-### node-inspect
+### node-input-inspect
 
 从当前画布读取 `session_id,target_id,node_id`。以连接 FITS 的自动拉伸节点获得 `input_ref`。
 
 ### node-compare
 
-用 `canvas_apply` 提交节点的 `set_parameters` 命令，然后用 `node_inspect` 查询当前结果。就绪后传节点目标和最新的 `input_ref`，对照原图和当前图。可指定 `view: "center"` 检查原始像素。
+用 `canvas_apply` 提交节点的 `set_parameters` 命令，然后用 `node_input_inspect` 查询当前结果。就绪后传节点目标和最新的 `input_ref`，对照原图和当前图。可指定 `view: "center"` 检查原始像素。
 
 ## 工作流、子图与节点示例
 
@@ -452,7 +452,7 @@
 {}
 ```
 
-### workflow-get
+### workflow-file-get
 
 ```json
 {"path":"demo.json"}
@@ -473,7 +473,7 @@
 ### workflow-save
 
 ```json
-{"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","expected_revision":"00000000-0000-4000-8000-000000000001","path":"demo.json","request_id":"00000000-0000-4000-8000-000000000001"}
+{"canvas_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000002"}
 ```
 
 ### workflow-rename
@@ -518,7 +518,7 @@
 {"artifact_id":"00000000-0000-4000-8000-000000000001:0"}
 ```
 
-### node-inspect
+### node-input-inspect
 
 ```json
 {"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1}
@@ -528,4 +528,56 @@
 
 ```json
 {"session_id":"00000000-0000-4000-8000-000000000001","target_id":"00000000-0000-4000-8000-000000000001","node_id":1,"input_ref":"00000000-0000-4000-8000-000000000001"}
+```
+
+## 在线声明式主图
+
+以下示例相互独立，每次写入另取新命令号。替换示例会清空草稿，仅用于空白测试标签。factor 示例适用于测试扩展 TestMultiplyPixels。
+
+### workflow-canvases
+
+```json
+{}
+```
+
+### workflow-inspect
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001"}
+```
+
+### workflow-get
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001"}
+```
+
+### workflow-patch
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000002","patch":[{"op":"replace","path":"/nodes/0/pos/0","value":240}]}
+```
+
+### workflow-replace
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000002","workflow":{"version":0.4,"last_node_id":0,"last_link_id":0,"nodes":[],"links":[],"groups":[],"config":{},"extra":{}}}
+```
+
+### node-inspect
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001","node_id":1}
+```
+
+### node-update
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000002","node_id":1,"parameters":{"factor":1.2}}
+```
+
+### workflow-save-as
+
+```json
+{"canvas_id":"00000000-0000-4000-8000-000000000001","command_id":"00000000-0000-4000-8000-000000000002","path":"demo.json","overwrite":false}
 ```

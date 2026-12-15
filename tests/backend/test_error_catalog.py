@@ -38,6 +38,7 @@ def test_transport_categories_keep_the_existing_http_contract():
     assert spec_for("UNAUTHORIZED_STORAGE_OPERATION").http_status == 403
     assert spec_for("OUTPUT_NOT_FOUND").http_status == 404
     assert spec_for("RECOVERY_REQUIRED").http_status == 409
+    assert spec_for("CANVAS_REFRESH_REQUIRED").http_status == 409
     assert spec_for("EXPORT_COMMIT_UNCERTAIN").http_status == 409
     assert spec_for("STORAGE_BUSY").http_status == 423
     assert spec_for("INSUFFICIENT_DISK_SPACE").http_status == 507

@@ -15,7 +15,7 @@ var n = Object.defineProperty, r = (e, t, n) => () => {
 	});
 	return t || n(r, Symbol.toStringTag, { value: "Module" }), r;
 };
-// node_modules/.pnpm/@intlify+shared@11.4.23/node_modules/@intlify/shared/dist/shared.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@intlify+shared@11.4.23/node_modules/@intlify/shared/dist/shared.mjs
 function a(e, t) {
 	return ue.call(e, t);
 }
@@ -244,7 +244,7 @@ var ee, k, A, te, ne, re, ie, ae, j, oe, se, ce, le, ue, de, fe, pe, me, he, ge,
 		s: n
 	}), te = (e) => JSON.stringify(e).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029").replace(/\u0027/g, "\\u0027"), ne = (e) => typeof e == "number" && isFinite(e), re = (e) => ve(e) === "[object Date]", ie = (e) => ve(e) === "[object RegExp]", ae = (e) => ye(e) && Object.keys(e).length === 0, j = Object.assign, oe = Object.create, se = (e = null) => oe(e), le = () => ce ||= typeof globalThis < "u" ? globalThis : typeof self < "u" ? self : typeof window < "u" ? window : typeof global < "u" ? global : se(), ue = Object.prototype.hasOwnProperty, de = Array.isArray, fe = (e) => typeof e == "function", pe = (e) => typeof e == "string", me = (e) => typeof e == "boolean", he = (e) => typeof e == "object" && !!e, ge = (e) => he(e) && fe(e.then) && fe(e.catch), _e = Object.prototype.toString, ve = (e) => _e.call(e), ye = (e) => ve(e) === "[object Object]", be = (e) => e == null ? "" : de(e) || ye(e) && e.toString === _e ? JSON.stringify(e, null, 2) : String(e), xe = /^javascript:/i, Se = /^(?:href|xlink:href|src|action|formaction)$/i, Ce = /&#(?:x([0-9a-f]+)|(\d+));?/gi, we = /&(?:Tab|NewLine);/g, Te = /&colon;?/gi, Ee = /[\u0000-\u0020\u007f-\u009f]/g, De = /^on\w/i, Oe = /^srcdoc$/i, ke = /^(?:base|animate|set|script|plaintext)$/i, Ae = /^(?:iframe|noembed|noframes|noscript|style|textarea|title|xmp)$/i, je = /<(\/?)([a-z][^\t\n\f\r />]*)/iy, Me = /([\t\n\f\r /]*)(?:(>)|([^\t\n\f\r />][^\t\n\f\r />=]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:(["'])([\s\S]*?)(\4|$)|([^\t\n\f\r >]*)))?)/y, Ne = /<!--(?:>|->|[\s\S]*?--!?>)/y, Pe = 0, Fe = 1, Ie = 2, Le = /^(?:area|base|basefont|bgsound|br|col|embed|frame|hr|image|img|input|keygen|link|meta|param|source|track|wbr|html|head|body|frameset)$/, Re = /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)$/, ze = /^(?:address|article|aside|blockquote|center|details|dialog|dir|div|dl|fieldset|figcaption|figure|footer|header|hgroup|main|menu|nav|ol|p|search|section|summary|ul|h[1-6]|pre|listing|form|li|dd|dt|plaintext|table|hr|xmp)$/, Be = /^(?:applet|caption|html|table|td|th|marquee|object|template|button)$/, Ve = /^(?:foreignobject|desc|title)$/, He = /^(?:foreignobject|desc|mi|mo|mn|ms|mtext|annotation-xml)$/, Ue = /^(?:mi|mo|mn|ms|mtext)$/, We = /^(?:text\/html|application\/xhtml\+xml)$/i, Ge = (e) => !he(e) || de(e);
 }));
-// node_modules/.pnpm/@intlify+message-compiler@11.4.23/node_modules/@intlify/message-compiler/dist/message-compiler.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@intlify+message-compiler@11.4.23/node_modules/@intlify/message-compiler/dist/message-compiler.mjs
 function qe(e, t, n) {
 	return {
 		line: e,
@@ -987,7 +987,7 @@ var _t, vt, yt, bt, xt, St, Ct, wt, Tt, Et, Dt, Ot, kt, At, jt = r((() => {
 		};
 	};
 }));
-// node_modules/.pnpm/@intlify+core-base@11.4.23/node_modules/@intlify/core-base/dist/core-base.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@intlify+core-base@11.4.23/node_modules/@intlify/core-base/dist/core-base.mjs
 function Mt() {
 	typeof __INTLIFY_PROD_DEVTOOLS__ != "boolean" && (le().__INTLIFY_PROD_DEVTOOLS__ = !1), typeof __INTLIFY_DROP_MESSAGE_COMPILER__ != "boolean" && (le().__INTLIFY_DROP_MESSAGE_COMPILER__ = !1);
 }
@@ -1670,7 +1670,7 @@ var Jn, Yn, Xn, Zn, Qn, $n, er, tr, nr, rr, ir, ar, or, sr, cr, lr, ur, dr, fr, 
 		"trailingZeroDisplay"
 	], Ar = (e) => e, jr = (e) => "", Mr = "text", Nr = (e) => e.length === 0 ? "" : c(e), Pr = be, Fr = () => "", Ir = (e) => fe(e), Lr = (e) => pe(e) || Nt(e) || Ir(e), Mt();
 }));
-// node_modules/.pnpm/@vue+shared@3.5.42/node_modules/@vue/shared/dist/shared.esm-bundler.js
+// ../../../../src/frontend/node_modules/.pnpm/@vue+shared@3.5.42/node_modules/@vue/shared/dist/shared.esm-bundler.js
 // @__NO_SIDE_EFFECTS__
 function zr(e) {
 	let t = /* @__PURE__ */ Object.create(null);
@@ -1773,7 +1773,7 @@ var Jr, Yr, Xr, Zr, Qr, $r, ei, ti, ni, ri, ii, ai, oi, si, ci, li, ui, di, fi, 
 		return isNaN(t) ? e : t;
 	}, ji = () => Ai ||= typeof globalThis < "u" ? globalThis : typeof self < "u" ? self : typeof window < "u" ? window : typeof global < "u" ? global : {}, Mi = /;(?![^(]*\))/g, Ni = /:([^]+)/, Pi = /\/\*[^]*?\*\//g, Fi = "itemscope,allowfullscreen,formnovalidate,ismap,nomodule,novalidate,readonly", Ii = /* @__PURE__ */ zr(Fi), Li = (e) => !!(e && e.__v_isRef === !0), M = (e) => li(e) ? e : e == null ? "" : ii(e) || di(e) && (e.toString === pi || !ci(e.toString)) ? Li(e) ? M(e.value) : JSON.stringify(e, Ri, 2) : String(e), Ri = (e, t) => Li(t) ? Ri(e, t.value) : ai(t) ? { [`Map(${t.size})`]: [...t.entries()].reduce((e, [t, n], r) => (e[zi(t, r) + " =>"] = n, e), {}) } : oi(t) ? { [`Set(${t.size})`]: [...t.values()].map((e) => zi(e)) } : ui(t) ? zi(t) : di(t) && !ii(t) && !gi(t) ? String(t) : t, zi = (e, t = "") => ui(e) ? `Symbol(${e.description ?? t})` : e;
 }));
-// node_modules/.pnpm/@vue+reactivity@3.5.42/node_modules/@vue/reactivity/dist/reactivity.esm-bundler.js
+// ../../../../src/frontend/node_modules/.pnpm/@vue+reactivity@3.5.42/node_modules/@vue/reactivity/dist/reactivity.esm-bundler.js
 function Vi(e) {
 	return new Ga(e);
 }
@@ -2627,7 +2627,7 @@ var Wa, Ga, Ka, qa, Ja, Ya, Xa, Za, Qa, $a, eo, to, no, ro, io, ao, oo, so, co, 
 		}
 	}, Lo = {}, Ro = /* @__PURE__ */ new WeakMap(), zo = void 0;
 }));
-// node_modules/.pnpm/@vue+runtime-core@3.5.42/node_modules/@vue/runtime-core/dist/runtime-core.esm-bundler.js
+// ../../../../src/frontend/node_modules/.pnpm/@vue+runtime-core@3.5.42/node_modules/@vue/runtime-core/dist/runtime-core.esm-bundler.js
 function Vo(e, t, n, r) {
 	try {
 		return r ? e(...r) : e();
@@ -4517,7 +4517,7 @@ var nl, rl, il, al, ol, sl, cl, ll, ul, dl, fl, pl, ml, hl, gl, _l, vl, yl, bl, 
 		return ra(e, "get", ""), e[t];
 	} }, Y = (e, t) => /* @__PURE__ */ Ba(e, t, Ou), Mu = "3.5.42";
 }));
-// node_modules/.pnpm/@vue+runtime-dom@3.5.42/node_modules/@vue/runtime-dom/dist/runtime-dom.esm-bundler.js
+// ../../../../src/frontend/node_modules/.pnpm/@vue+runtime-dom@3.5.42/node_modules/@vue/runtime-dom/dist/runtime-dom.esm-bundler.js
 function Pu(e, t, n) {
 	let r = e[ld];
 	r && (t = (t ? [t, ...r] : [...r]).join(" ")), t == null ? e.removeAttribute("class") : n ? e.setAttribute("class", t) : e.className = t;
@@ -4816,7 +4816,7 @@ var td, nd, rd, id, ad, od, sd, cd, ld, ud, dd, fd, pd, md, hd, gd, _d, vd, yd, 
 })), X = r((() => {
 	zd();
 }));
-// node_modules/.pnpm/vue-i18n@11.4.23_vue@3.5.42_typescript@6.0.3_/node_modules/vue-i18n/dist/vue-i18n.mjs
+// ../../../../src/frontend/node_modules/.pnpm/vue-i18n@11.4.23_vue@3.5.42_typescript@6.0.3_/node_modules/vue-i18n/dist/vue-i18n.mjs
 function Bd() {
 	typeof __VUE_I18N_FULL_INSTALL__ != "boolean" && (le().__VUE_I18N_FULL_INSTALL__ = !0), typeof __VUE_I18N_LEGACY_API__ != "boolean" && (le().__VUE_I18N_LEGACY_API__ = !0), typeof __INTLIFY_DROP_MESSAGE_COMPILER__ != "boolean" && (le().__INTLIFY_DROP_MESSAGE_COMPILER__ = !1), typeof __INTLIFY_PROD_DEVTOOLS__ != "boolean" && (le().__INTLIFY_PROD_DEVTOOLS__ = !1);
 }
@@ -5838,7 +5838,7 @@ var wf, Tf, Ef, Df, Of, kf, Af, jf, Mf, Nf, Pf, Ff, If, Lf, Rf, zf, Bf, Vf, Hf, 
 			title: "System Status",
 			description: "Extension version, registration and actual backend capabilities."
 		}
-	}, np = /*#__PURE__*/ JSON.parse("{\"AMBIGUOUS_PATH\":\"The selected path matches more than one item. Choose a more specific path.\",\"ARTIFACT_NOT_FOUND\":\"The requested task result is no longer available.\",\"ASSET_NAME_CONFLICT\":\"This asset name is already in use. Choose another name.\",\"ASSET_NOT_FOUND\":\"The registered asset could not be found.\",\"ASSET_OFFLINE\":\"The selected file is offline or inaccessible.\",\"ATOMIC_PUBLISH_UNAVAILABLE\":\"AstroPhoto cannot publish files atomically on this system.\",\"CACHE_IDENTITY_MISMATCH\":\"The active cache cannot be verified.\",\"CACHE_LIMIT_EXCEEDED\":\"The configured cache limit was reached.\",\"CAMERA_MISMATCH\":\"The selected calibration frames were captured with a different camera.\",\"CANVAS_UNAVAILABLE\":\"The active ComfyUI canvas is read-only or unavailable.\",\"HOST_NOT_BOUND\":\"MCP is not bound to an available local ComfyUI instance. Check the extension registration.\",\"SOURCE_UNAVAILABLE\":\"The source file could not be read for node comparison. Check its path and read permissions.\",\"GRAPH_ADD_FAILED\":\"ComfyUI could not insert the node into the active canvas.\",\"INVALID_DRAG\":\"The node being dragged did not match the selected node. Start the drag again.\",\"INVALID_POSITION\":\"ComfyUI could not determine a valid position for this node.\",\"CANVAS_UNSUPPORTED\":\"This ComfyUI canvas could not bind the source node.\",\"COLLECTION_EMPTY\":\"This collection has no source files.\",\"COPY_VERIFY_FAILED\":\"The copied file failed verification. Check the storage locations and retry.\",\"CURRENT_RESULT_UNAVAILABLE\":\"The current result is not available yet.\",\"DATABASE_INVALID\":\"The asset database could not be opened.\",\"DEFAULT_WORKSPACE_REQUIRED\":\"Choose a default storage location first.\",\"DELETION_CONFIRMATION_REQUIRED\":\"Confirm deletion before continuing.\",\"DEV_SCHEMA_RESET_REQUIRED\":\"The database uses an incompatible development schema.\",\"DIAGNOSTICS_EXPORT_FAILED\":\"Could not create the diagnostics archive.\",\"DIAGNOSTICS_NOT_FOUND\":\"No matching diagnostics were found.\",\"DIRECT_IMPORT_REPLAN_REQUIRED\":\"The planned storage location was removed. Cancel this task and start a new import for the remaining files.\",\"DRAFT_VERSION_CONFLICT\":\"Saved configuration changed. Your edits are preserved.\",\"DUPLICATE_ASSET\":\"This asset is already registered.\",\"EQUIPMENT_NOT_FOUND\":\"This equipment record was not found.\",\"EQUIPMENT_TYPE_MISMATCH\":\"An optical component has an incompatible equipment type.\",\"EQUIPMENT_UNAVAILABLE\":\"The equipment service is unavailable.\",\"EQUIPMENT_VALIDATION_FAILED\":\"Check the highlighted equipment or equipment group fields.\",\"EQUIPMENT_VERSION_CONFLICT\":\"This equipment changed in another window. Your edits are preserved.\",\"EXPORT_COMMIT_UNCERTAIN\":\"The export may have been saved, but AstroPhoto cannot confirm it. Check before retrying.\",\"FILE_COPY_FAILED\":\"A file could not be copied.\",\"FILE_NOT_FOUND\":\"The file could not be found.\",\"FITS_DEPENDENCY_UNAVAILABLE\":\"FITS decoding dependencies are unavailable.\",\"FITS_INVALID\":\"The asset is not a valid single-frame FITS.\",\"FITS_SIZE_LIMIT\":\"The FITS exceeds the supported pixel limit.\",\"FITS_UNSUPPORTED_PRECISION\":\"This FITS encoding is not supported by the image pipeline.\",\"FORMAL_RESULT_UNAVAILABLE\":\"The formal result is not available.\",\"HOST_JOB_UNAVAILABLE\":\"The ComfyUI job is no longer available.\",\"ICC_CONVERSION_FAILED\":\"Color profile conversion failed.\",\"ICC_FILE_REQUIRED\":\"Choose an ICC profile file.\",\"ICC_PROFILE_INVALID\":\"The ICC profile is invalid or unsupported.\",\"ICC_RGB_REQUIRED\":\"Color conversion requires an RGB image.\",\"ICC_SOURCE_REQUIRED\":\"Choose a source color profile.\",\"IDEMPOTENCY_CONFLICT\":\"This publication request was already used with different values.\",\"IMPORT_SCHEDULING_FAILED\":\"AstroPhoto could not start the import.\",\"IMPORT_SESSION_ENDED\":\"The import stopped because the session ended. Start the import again.\",\"INPUT_REFERENCE_EXPIRED\":\"The selected input reference expired. Select it again.\",\"INSUFFICIENT_DISK_SPACE\":\"The target volume has insufficient space.\",\"INTERNAL_STORAGE_ERROR\":\"AstroPhoto encountered an internal error.\",\"INVALID_ASSET_TYPE\":\"This asset type cannot be used here.\",\"INVALID_CACHE_LIMIT\":\"Enter a valid cache size.\",\"INVALID_CACHE_SCOPE\":\"Choose a valid cache cleanup scope.\",\"INVALID_CALIBRATION_MASTER\":\"The asset does not meet calibration master requirements.\",\"INVALID_CANVAS_REQUEST\":\"The canvas request is invalid.\",\"INVALID_IDEMPOTENCY_KEY\":\"The request key is invalid.\",\"INVALID_LIBRARY_REFERENCE\":\"The selected project, folder, or asset is invalid.\",\"INVALID_MANAGED_NAME\":\"The material or file name cannot be used on disk.\",\"INVALID_PREVIEW_RESOLUTION\":\"Choose a supported preview resolution.\",\"INVALID_RELATIVE_KEY\":\"The managed file path is invalid.\",\"INVALID_REQUEST\":\"The request could not be read.\",\"INVALID_RESPONSE\":\"The service returned an unexpected response.\",\"INVALID_SOURCES\":\"The selected files cannot be imported together.\",\"INVALID_STORAGE_PATH\":\"Enter a safe absolute local path.\",\"INVALID_WORKFLOW_PATH\":\"The workflow path is invalid.\",\"INVALID_WORKSPACE_NAME\":\"Enter a valid storage location name.\",\"JOB_CANCEL_UNAVAILABLE\":\"This ComfyUI version cannot cancel that job.\",\"LIBRARY_RECORD_NOT_FOUND\":\"The requested project, folder, or asset is unavailable. Refresh and try again.\",\"LIBRARY_RECORD_REFERENCED\":\"This item is referenced by a project, calibration source or binding. Unlink it first.\",\"MANAGED_FILE_DELETE_FAILED\":\"The managed file could not be deleted. Check whether it is in use and whether the drive is available.\",\"MANAGED_FILE_OWNERSHIP_UNKNOWN\":\"AstroPhoto could not verify that it manages this file.\",\"MANAGED_FILE_SHARED\":\"Another asset uses this file, so it cannot be deleted.\",\"MANAGED_PATH_TOO_LONG\":\"The storage path is too long. Shorten the material name or choose a shorter workspace path.\",\"MIGRATION_PLAN_STALE\":\"The migration plan has changed. Run preflight again.\",\"MIGRATION_SCHEDULING_FAILED\":\"AstroPhoto could not start the migration.\",\"NODE_NOT_REGISTERED\":\"The source node is unavailable in the active ComfyUI.\",\"NO_AVAILABLE_WORKSPACE\":\"All storage locations are unavailable or lack capacity.\",\"NO_MIGRATION_GROUPS\":\"No complete asset group can be moved to this destination.\",\"NO_RETRYABLE_FILES\":\"No unchanged, unregistered files remain to retry. Check a new selection to continue.\",\"OBJECT_CONFLICT\":\"A conflicting file exists at the destination.\",\"OPERATION_CANCELLED\":\"The operation was cancelled.\",\"OPERATION_NOT_FOUND\":\"The task could not be found.\",\"OUTPUT_NOT_FOUND\":\"The result file could not be found.\",\"OUTPUT_UNAVAILABLE\":\"The result is not available.\",\"PREVIEW_CANCELLED\":\"Candidate preview cancelled.\",\"PREVIEW_EXPIRED\":\"The import check expired. Check the files again.\",\"PREVIEW_FAILED\":\"Candidate preview failed.\",\"PREVIEW_NOT_FOUND\":\"The preview file is missing or expired. Refresh the preview.\",\"PREVIEW_SIZE_LIMIT\":\"The FITS exceeds the candidate preview size limit.\",\"PREVIEW_STALE\":\"The display result expired or its input changed.\",\"PREVIEW_UNALIGNED_USE_FULL\":\"The preview is not aligned; open the full-resolution result.\",\"PREVIEW_UNAVAILABLE\":\"The preview is not available.\",\"RECOVERY_REQUIRED\":\"Storage needs recovery. Check the service diagnostics.\",\"REVISION_CONFLICT\":\"Settings changed. Refresh and try again.\",\"ROUTE_REGISTRATION_FAILED\":\"AstroPhoto could not register its HTTP routes.\",\"SETTINGS_CHANGED\":\"Storage settings changed. Check the selection again.\",\"SOURCE_CHANGED\":\"The source file changed during this operation.\",\"SOURCE_CLEANUP_PENDING\":\"The destination is active. Retry cleanup of the remaining source files.\",\"SOURCE_NOT_ALLOWED\":\"The selected path is outside an authorized import root.\",\"SOURCE_NOT_AUTHORIZED\":\"Select a path in a configured import root on the ComfyUI server.\",\"SOURCE_NOT_FOUND\":\"The source file is missing.\",\"SOURCE_UNREADABLE\":\"The source file could not be read.\",\"STORAGE_BUSY\":\"Another storage operation is active.\",\"STORAGE_INITIALIZATION_FAILED\":\"AstroPhoto could not initialize storage.\",\"STORAGE_NOT_OPEN\":\"AstroPhoto storage is not open.\",\"STORAGE_PATH_CONFLICT\":\"The storage path conflicts with another item.\",\"STORAGE_PATH_UNWRITABLE\":\"The storage path is not writable.\",\"STORAGE_UNAVAILABLE\":\"AstroPhoto storage is unavailable.\",\"TARGET_INSTANCE_MISMATCH\":\"The target belongs to a different AstroPhoto instance.\",\"TARGET_NOT_EMPTY\":\"The destination is already occupied.\",\"TOO_MANY_FILES\":\"Too many files were selected.\",\"TRAIN_ARCHIVED\":\"Restore this equipment group before saving changes.\",\"TRAIN_INCOMPLETE\":\"The equipment group needs a camera and primary optics before publishing.\",\"TRAIN_NOT_FOUND\":\"This equipment group was not found.\",\"UNAUTHORIZED_EQUIPMENT_OPERATION\":\"This deployment or request is not authorized to use the equipment API.\",\"UNAUTHORIZED_LIBRARY_OPERATION\":\"The library operation is not authorized.\",\"UNAUTHORIZED_STORAGE_OPERATION\":\"Storage requires an explicitly enabled, direct local ComfyUI session.\",\"UNKNOWN_WORKSPACE_CONTENT\":\"AstroPhoto cannot identify the storage location contents.\",\"VOLUME_QUOTA_EXCEEDED\":\"This volume has insufficient AstroPhoto quota.\",\"WAL_UNAVAILABLE\":\"AstroPhoto database journaling is unavailable.\",\"WORKFLOW_LIBRARY_UNAVAILABLE\":\"The workflow library is unavailable.\",\"WORKFLOW_LIST_INVALID\":\"The workflow list is invalid.\",\"WORKFLOW_REQUEST_UNKNOWN\":\"The workflow request type is not supported.\",\"WORKSPACE_DISABLED\":\"The storage location is disabled.\",\"WORKSPACE_FILES_MISSING\":\"Registered files required for this move are missing.\",\"WORKSPACE_ERROR\":\"AstroPhoto could not verify access to the storage location. Check its path and permissions.\",\"WORKSPACE_HAS_ASSETS\":\"This storage location still contains assets.\",\"WORKSPACE_IDENTITY_MISMATCH\":\"The storage location identity does not match.\",\"WORKSPACE_NOT_FOUND\":\"The storage location was not found.\",\"WORKSPACE_NOT_OFFLINE\":\"The storage location is not offline.\",\"WORKSPACE_OFFLINE\":\"The storage location is offline.\",\"WORKSPACE_QUOTA_EXCEEDED\":\"The storage location has insufficient capacity.\",\"WORKSPACE_READ_ONLY\":\"The storage location is read only.\",\"WORKSPACE_REBIND_PARTIAL\":\"Some files could not be rebound to the storage location.\",\"bookmark\":\"Could not save node bookmarks. Try again.\",\"bookmarkUnsupported\":\"Manage this bookmark in ComfyUI’s built-in Node Library.\",\"bookmarkUnverified\":\"Could not confirm whether the node bookmark was saved.\",\"canvas\":\"Could not create a node. Check that the canvas is editable and the node is registered.\",\"http\":\"Request failed (HTTP {status}).\",\"json\":\"The server returned invalid JSON.\",\"network\":\"Unable to connect to ComfyUI.\",\"nodeExecutionFailed\":\"The node could not finish. Check its inputs and parameters, then open the host error details if needed.\",\"schema\":\"The server response does not match the supported contract.\",\"timeout\":\"The request timed out.\",\"unregistered\":\"The operation did not finish and this error has no interface text yet. Failed during {stage}; reason {reason}. Copy the troubleshooting information for an agent to check.\",\"noEvidence\":\"The operation did not finish and no error code was returned. Failed during {stage}. Copy the troubleshooting information and check the task or node before retrying.\",\"factMissing\":\"not reported\",\"unexpected\":\"AstroPhoto hit an unhandled error and could not confirm the failing stage. Copy the troubleshooting information for an agent to check.\",\"DIAGNOSTICS_UNAVAILABLE\":\"Diagnostics are not readable right now. Node and task results are unaffected.\",\"DIAGNOSTICS_RESET_BLOCKED\":\"Storage reset stopped while preparing the diagnostic database. Check the failure details and retry.\",\"DIAGNOSTICS_REPORT_RATE_LIMITED\":\"Too many error reports arrived. Try again in a minute.\",\"FRONTEND_CLIPBOARD_FAILED\":\"The browser could not write to the clipboard.\",\"FRONTEND_COMPONENT_FAILED\":\"An AstroPhoto interface component stopped. Reload the page if it stays broken.\",\"FRONTEND_NETWORK_FAILED\":\"AstroPhoto could not reach ComfyUI. Check the host and try again.\",\"FRONTEND_RESPONSE_DECODE_FAILED\":\"AstroPhoto received a response it could not read. Check the host version.\",\"OPERATION_UNCONFIRMED\":\"The task may have finished but its result was not confirmed. Check the task before retrying.\"}"), rp = {
+	}, np = /*#__PURE__*/ JSON.parse("{\"AMBIGUOUS_PATH\":\"The selected path matches more than one item. Choose a more specific path.\",\"ARTIFACT_NOT_FOUND\":\"The requested task result is no longer available.\",\"ASSET_NAME_CONFLICT\":\"This asset name is already in use. Choose another name.\",\"ASSET_NOT_FOUND\":\"The registered asset could not be found.\",\"ASSET_OFFLINE\":\"The selected file is offline or inaccessible.\",\"ATOMIC_PUBLISH_UNAVAILABLE\":\"AstroPhoto cannot publish files atomically on this system.\",\"CACHE_IDENTITY_MISMATCH\":\"The active cache cannot be verified.\",\"CACHE_LIMIT_EXCEEDED\":\"The configured cache limit was reached.\",\"CAMERA_MISMATCH\":\"The selected calibration frames were captured with a different camera.\",\"CANVAS_UNAVAILABLE\":\"The active ComfyUI canvas is read-only or unavailable.\",\"CANVAS_REFRESH_REQUIRED\":\"The canvas page is out of date. Refresh that ComfyUI page and try again.\",\"HOST_NOT_BOUND\":\"MCP is not bound to an available local ComfyUI instance. Check the extension registration.\",\"SOURCE_UNAVAILABLE\":\"The source file could not be read for node comparison. Check its path and read permissions.\",\"GRAPH_ADD_FAILED\":\"ComfyUI could not insert the node into the active canvas.\",\"INVALID_DRAG\":\"The node being dragged did not match the selected node. Start the drag again.\",\"INVALID_POSITION\":\"ComfyUI could not determine a valid position for this node.\",\"CANVAS_UNSUPPORTED\":\"This ComfyUI canvas could not bind the source node.\",\"COLLECTION_EMPTY\":\"This collection has no source files.\",\"COPY_VERIFY_FAILED\":\"The copied file failed verification. Check the storage locations and retry.\",\"CURRENT_RESULT_UNAVAILABLE\":\"The current result is not available yet.\",\"DATABASE_INVALID\":\"The asset database could not be opened.\",\"DEFAULT_WORKSPACE_REQUIRED\":\"Choose a default storage location first.\",\"DELETION_CONFIRMATION_REQUIRED\":\"Confirm deletion before continuing.\",\"DEV_SCHEMA_RESET_REQUIRED\":\"The database uses an incompatible development schema.\",\"DIAGNOSTICS_EXPORT_FAILED\":\"Could not create the diagnostics archive.\",\"DIAGNOSTICS_NOT_FOUND\":\"No matching diagnostics were found.\",\"DIRECT_IMPORT_REPLAN_REQUIRED\":\"The planned storage location was removed. Cancel this task and start a new import for the remaining files.\",\"DRAFT_VERSION_CONFLICT\":\"Saved configuration changed. Your edits are preserved.\",\"DUPLICATE_ASSET\":\"This asset is already registered.\",\"EQUIPMENT_NOT_FOUND\":\"This equipment record was not found.\",\"EQUIPMENT_TYPE_MISMATCH\":\"An optical component has an incompatible equipment type.\",\"EQUIPMENT_UNAVAILABLE\":\"The equipment service is unavailable.\",\"EQUIPMENT_VALIDATION_FAILED\":\"Check the highlighted equipment or equipment group fields.\",\"EQUIPMENT_VERSION_CONFLICT\":\"This equipment changed in another window. Your edits are preserved.\",\"EXPORT_COMMIT_UNCERTAIN\":\"The export may have been saved, but AstroPhoto cannot confirm it. Check before retrying.\",\"FILE_COPY_FAILED\":\"A file could not be copied.\",\"FILE_NOT_FOUND\":\"The file could not be found.\",\"FITS_DEPENDENCY_UNAVAILABLE\":\"FITS decoding dependencies are unavailable.\",\"FITS_INVALID\":\"The asset is not a valid single-frame FITS.\",\"FITS_SIZE_LIMIT\":\"The FITS exceeds the supported pixel limit.\",\"FITS_UNSUPPORTED_PRECISION\":\"This FITS encoding is not supported by the image pipeline.\",\"FORMAL_RESULT_UNAVAILABLE\":\"The formal result is not available.\",\"HOST_JOB_UNAVAILABLE\":\"The ComfyUI job is no longer available.\",\"ICC_CONVERSION_FAILED\":\"Color profile conversion failed.\",\"ICC_FILE_REQUIRED\":\"Choose an ICC profile file.\",\"ICC_PROFILE_INVALID\":\"The ICC profile is invalid or unsupported.\",\"ICC_RGB_REQUIRED\":\"Color conversion requires an RGB image.\",\"ICC_SOURCE_REQUIRED\":\"Choose a source color profile.\",\"IDEMPOTENCY_CONFLICT\":\"This publication request was already used with different values.\",\"IMPORT_SCHEDULING_FAILED\":\"AstroPhoto could not start the import.\",\"IMPORT_SESSION_ENDED\":\"The import stopped because the session ended. Start the import again.\",\"INPUT_REFERENCE_EXPIRED\":\"The selected input reference expired. Select it again.\",\"INSUFFICIENT_DISK_SPACE\":\"The target volume has insufficient space.\",\"INTERNAL_STORAGE_ERROR\":\"AstroPhoto encountered an internal error.\",\"INVALID_ASSET_TYPE\":\"This asset type cannot be used here.\",\"INVALID_CACHE_LIMIT\":\"Enter a valid cache size.\",\"INVALID_CACHE_SCOPE\":\"Choose a valid cache cleanup scope.\",\"INVALID_CALIBRATION_MASTER\":\"The asset does not meet calibration master requirements.\",\"INVALID_CANVAS_REQUEST\":\"The canvas request is invalid.\",\"INVALID_IDEMPOTENCY_KEY\":\"The request key is invalid.\",\"INVALID_LIBRARY_REFERENCE\":\"The selected project, folder, or asset is invalid.\",\"INVALID_MANAGED_NAME\":\"The material or file name cannot be used on disk.\",\"INVALID_PREVIEW_RESOLUTION\":\"Choose a supported preview resolution.\",\"INVALID_RELATIVE_KEY\":\"The managed file path is invalid.\",\"INVALID_REQUEST\":\"The request could not be read.\",\"INVALID_RESPONSE\":\"The service returned an unexpected response.\",\"INVALID_SOURCES\":\"The selected files cannot be imported together.\",\"INVALID_STORAGE_PATH\":\"Enter a safe absolute local path.\",\"INVALID_WORKFLOW_PATH\":\"The workflow path is invalid.\",\"INVALID_WORKSPACE_NAME\":\"Enter a valid storage location name.\",\"JOB_CANCEL_UNAVAILABLE\":\"This ComfyUI version cannot cancel that job.\",\"LIBRARY_RECORD_NOT_FOUND\":\"The requested project, folder, or asset is unavailable. Refresh and try again.\",\"LIBRARY_RECORD_REFERENCED\":\"This item is referenced by a project, calibration source or binding. Unlink it first.\",\"MANAGED_FILE_DELETE_FAILED\":\"The managed file could not be deleted. Check whether it is in use and whether the drive is available.\",\"MANAGED_FILE_OWNERSHIP_UNKNOWN\":\"AstroPhoto could not verify that it manages this file.\",\"MANAGED_FILE_SHARED\":\"Another asset uses this file, so it cannot be deleted.\",\"MANAGED_PATH_TOO_LONG\":\"The storage path is too long. Shorten the material name or choose a shorter workspace path.\",\"MIGRATION_PLAN_STALE\":\"The migration plan has changed. Run preflight again.\",\"MIGRATION_SCHEDULING_FAILED\":\"AstroPhoto could not start the migration.\",\"NODE_NOT_REGISTERED\":\"The source node is unavailable in the active ComfyUI.\",\"NO_AVAILABLE_WORKSPACE\":\"All storage locations are unavailable or lack capacity.\",\"NO_MIGRATION_GROUPS\":\"No complete asset group can be moved to this destination.\",\"NO_RETRYABLE_FILES\":\"No unchanged, unregistered files remain to retry. Check a new selection to continue.\",\"OBJECT_CONFLICT\":\"A conflicting file exists at the destination.\",\"OPERATION_CANCELLED\":\"The operation was cancelled.\",\"OPERATION_NOT_FOUND\":\"The task could not be found.\",\"OUTPUT_NOT_FOUND\":\"The result file could not be found.\",\"OUTPUT_UNAVAILABLE\":\"The result is not available.\",\"PREVIEW_CANCELLED\":\"Candidate preview cancelled.\",\"PREVIEW_EXPIRED\":\"The import check expired. Check the files again.\",\"PREVIEW_FAILED\":\"Candidate preview failed.\",\"PREVIEW_NOT_FOUND\":\"The preview file is missing or expired. Refresh the preview.\",\"PREVIEW_SIZE_LIMIT\":\"The FITS exceeds the candidate preview size limit.\",\"PREVIEW_STALE\":\"The display result expired or its input changed.\",\"PREVIEW_UNALIGNED_USE_FULL\":\"The preview is not aligned; open the full-resolution result.\",\"PREVIEW_UNAVAILABLE\":\"The preview is not available.\",\"RECOVERY_REQUIRED\":\"Storage needs recovery. Check the service diagnostics.\",\"REVISION_CONFLICT\":\"Settings changed. Refresh and try again.\",\"ROUTE_REGISTRATION_FAILED\":\"AstroPhoto could not register its HTTP routes.\",\"SETTINGS_CHANGED\":\"Storage settings changed. Check the selection again.\",\"SOURCE_CHANGED\":\"The source file changed during this operation.\",\"SOURCE_CLEANUP_PENDING\":\"The destination is active. Retry cleanup of the remaining source files.\",\"SOURCE_NOT_ALLOWED\":\"The selected path is outside an authorized import root.\",\"SOURCE_NOT_AUTHORIZED\":\"Select a path in a configured import root on the ComfyUI server.\",\"SOURCE_NOT_FOUND\":\"The source file is missing.\",\"SOURCE_UNREADABLE\":\"The source file could not be read.\",\"STORAGE_BUSY\":\"Another storage operation is active.\",\"STORAGE_INITIALIZATION_FAILED\":\"AstroPhoto could not initialize storage.\",\"STORAGE_NOT_OPEN\":\"AstroPhoto storage is not open.\",\"STORAGE_PATH_CONFLICT\":\"The storage path conflicts with another item.\",\"STORAGE_PATH_UNWRITABLE\":\"The storage path is not writable.\",\"STORAGE_UNAVAILABLE\":\"AstroPhoto storage is unavailable.\",\"TARGET_INSTANCE_MISMATCH\":\"The target belongs to a different AstroPhoto instance.\",\"TARGET_NOT_EMPTY\":\"The destination is already occupied.\",\"TOO_MANY_FILES\":\"Too many files were selected.\",\"TRAIN_ARCHIVED\":\"Restore this equipment group before saving changes.\",\"TRAIN_INCOMPLETE\":\"The equipment group needs a camera and primary optics before publishing.\",\"TRAIN_NOT_FOUND\":\"This equipment group was not found.\",\"UNAUTHORIZED_EQUIPMENT_OPERATION\":\"This deployment or request is not authorized to use the equipment API.\",\"UNAUTHORIZED_LIBRARY_OPERATION\":\"The library operation is not authorized.\",\"UNAUTHORIZED_STORAGE_OPERATION\":\"Storage requires an explicitly enabled, direct local ComfyUI session.\",\"UNKNOWN_WORKSPACE_CONTENT\":\"AstroPhoto cannot identify the storage location contents.\",\"VOLUME_QUOTA_EXCEEDED\":\"This volume has insufficient AstroPhoto quota.\",\"WAL_UNAVAILABLE\":\"AstroPhoto database journaling is unavailable.\",\"WORKFLOW_LIBRARY_UNAVAILABLE\":\"The workflow library is unavailable.\",\"WORKFLOW_LIST_INVALID\":\"The workflow list is invalid.\",\"WORKFLOW_REQUEST_UNKNOWN\":\"The workflow request type is not supported.\",\"WORKSPACE_DISABLED\":\"The storage location is disabled.\",\"WORKSPACE_FILES_MISSING\":\"Registered files required for this move are missing.\",\"WORKSPACE_ERROR\":\"AstroPhoto could not verify access to the storage location. Check its path and permissions.\",\"WORKSPACE_HAS_ASSETS\":\"This storage location still contains assets.\",\"WORKSPACE_IDENTITY_MISMATCH\":\"The storage location identity does not match.\",\"WORKSPACE_NOT_FOUND\":\"The storage location was not found.\",\"WORKSPACE_NOT_OFFLINE\":\"The storage location is not offline.\",\"WORKSPACE_OFFLINE\":\"The storage location is offline.\",\"WORKSPACE_QUOTA_EXCEEDED\":\"The storage location has insufficient capacity.\",\"WORKSPACE_READ_ONLY\":\"The storage location is read only.\",\"WORKSPACE_REBIND_PARTIAL\":\"Some files could not be rebound to the storage location.\",\"bookmark\":\"Could not save node bookmarks. Try again.\",\"bookmarkUnsupported\":\"Manage this bookmark in ComfyUI’s built-in Node Library.\",\"bookmarkUnverified\":\"Could not confirm whether the node bookmark was saved.\",\"canvas\":\"Could not create a node. Check that the canvas is editable and the node is registered.\",\"http\":\"Request failed (HTTP {status}).\",\"json\":\"The server returned invalid JSON.\",\"network\":\"Unable to connect to ComfyUI.\",\"nodeExecutionFailed\":\"The node could not finish. Check its inputs and parameters, then open the host error details if needed.\",\"schema\":\"The server response does not match the supported contract.\",\"timeout\":\"The request timed out.\",\"unregistered\":\"The operation did not finish and this error has no interface text yet. Failed during {stage}; reason {reason}. Copy the troubleshooting information for an agent to check.\",\"noEvidence\":\"The operation did not finish and no error code was returned. Failed during {stage}. Copy the troubleshooting information and check the task or node before retrying.\",\"factMissing\":\"not reported\",\"unexpected\":\"AstroPhoto hit an unhandled error and could not confirm the failing stage. Copy the troubleshooting information for an agent to check.\",\"DIAGNOSTICS_UNAVAILABLE\":\"Diagnostics are not readable right now. Node and task results are unaffected.\",\"DIAGNOSTICS_RESET_BLOCKED\":\"Storage reset stopped while preparing the diagnostic database. Check the failure details and retry.\",\"DIAGNOSTICS_REPORT_RATE_LIMITED\":\"Too many error reports arrived. Try again in a minute.\",\"FRONTEND_CLIPBOARD_FAILED\":\"The browser could not write to the clipboard.\",\"FRONTEND_COMPONENT_FAILED\":\"An AstroPhoto interface component stopped. Reload the page if it stays broken.\",\"FRONTEND_NETWORK_FAILED\":\"AstroPhoto could not reach ComfyUI. Check the host and try again.\",\"FRONTEND_RESPONSE_DECODE_FAILED\":\"AstroPhoto received a response it could not read. Check the host version.\",\"OPERATION_UNCONFIRMED\":\"The task may have finished but its result was not confirmed. Check the task before retrying.\"}"), rp = {
 		title: "Tasks",
 		active: "{count} active",
 		finished: "{count} finished",
@@ -6767,7 +6767,7 @@ var wf, Tf, Ef, Df, Of, kf, Af, jf, Mf, Nf, Pf, Ff, If, Lf, Rf, zf, Bf, Vf, Hf, 
 			title: "系统状态",
 			description: "扩展版本、注册状态与真实后端能力。"
 		}
-	}, Op = /*#__PURE__*/ JSON.parse("{\"AMBIGUOUS_PATH\":\"路径匹配多个项目，请选择更具体的路径。\",\"ARTIFACT_NOT_FOUND\":\"请求的任务结果已不可用。\",\"ASSET_NAME_CONFLICT\":\"该素材名称已存在，请使用其他名称。\",\"ASSET_NOT_FOUND\":\"找不到已登记素材。\",\"ASSET_OFFLINE\":\"所选文件离线或不可访问。\",\"ATOMIC_PUBLISH_UNAVAILABLE\":\"当前系统不支持以原子方式发布文件。\",\"CACHE_IDENTITY_MISMATCH\":\"无法验证当前缓存目录的归属。\",\"CACHE_LIMIT_EXCEEDED\":\"已达到缓存限额。\",\"CAMERA_MISMATCH\":\"所选校准帧来自不同相机。\",\"CANVAS_UNAVAILABLE\":\"当前 ComfyUI 画布只读或不可用。\",\"HOST_NOT_BOUND\":\"MCP 未绑定到可用的本地 ComfyUI 实例，请检查扩展注册状态。\",\"SOURCE_UNAVAILABLE\":\"比较节点图像时无法读取源文件，请检查文件路径和读取权限。\",\"GRAPH_ADD_FAILED\":\"ComfyUI 无法将节点添加到当前画布。\",\"INVALID_DRAG\":\"拖放的节点与所选节点不一致，请重新拖放。\",\"INVALID_POSITION\":\"ComfyUI 无法确定此节点的有效位置。\",\"CANVAS_UNSUPPORTED\":\"当前 ComfyUI 画布无法绑定源节点。\",\"COLLECTION_EMPTY\":\"当前集合没有源文件。\",\"COPY_VERIFY_FAILED\":\"复制的文件未通过校验，请检查存储位置后重试。\",\"CURRENT_RESULT_UNAVAILABLE\":\"当前结果尚不可用。\",\"DATABASE_INVALID\":\"无法打开资产数据库。\",\"DEFAULT_WORKSPACE_REQUIRED\":\"请先选择默认存储位置。\",\"DELETION_CONFIRMATION_REQUIRED\":\"继续前请确认删除。\",\"DEV_SCHEMA_RESET_REQUIRED\":\"数据库使用不兼容的开发架构。\",\"DIAGNOSTICS_EXPORT_FAILED\":\"无法生成诊断压缩包。\",\"DIAGNOSTICS_NOT_FOUND\":\"没有找到匹配的诊断。\",\"DIRECT_IMPORT_REPLAN_REQUIRED\":\"计划中的存储位置已移除。请取消此任务，再为剩余文件发起新的导入。\",\"DRAFT_VERSION_CONFLICT\":\"已保存的配置有变动。当前编辑仍保留。\",\"DUPLICATE_ASSET\":\"该素材已登记。\",\"EQUIPMENT_NOT_FOUND\":\"找不到此设备记录。\",\"EQUIPMENT_TYPE_MISMATCH\":\"有设备类型不符合对应设备组合角色。\",\"EQUIPMENT_UNAVAILABLE\":\"设备服务暂不可用。\",\"EQUIPMENT_VALIDATION_FAILED\":\"请检查标出的设备或设备组合字段。\",\"EQUIPMENT_VERSION_CONFLICT\":\"此设备已在另一窗口修改，当前输入已保留。\",\"EXPORT_COMMIT_UNCERTAIN\":\"导出可能已保存，但无法确认；请先检查再重试。\",\"FILE_COPY_FAILED\":\"文件复制失败。\",\"FILE_NOT_FOUND\":\"找不到文件。\",\"FITS_DEPENDENCY_UNAVAILABLE\":\"FITS 解码依赖不可用。\",\"FITS_INVALID\":\"素材不是有效的单帧 FITS。\",\"FITS_SIZE_LIMIT\":\"FITS 超出支持的像素数。\",\"FITS_UNSUPPORTED_PRECISION\":\"此 FITS 编码不受图像处理管线支持。\",\"FORMAL_RESULT_UNAVAILABLE\":\"正式结果不可用。\",\"HOST_JOB_UNAVAILABLE\":\"ComfyUI 任务已不可用。\",\"ICC_CONVERSION_FAILED\":\"颜色配置文件转换失败。\",\"ICC_FILE_REQUIRED\":\"请选择 ICC 配置文件。\",\"ICC_PROFILE_INVALID\":\"ICC 配置文件无效或不受支持。\",\"ICC_RGB_REQUIRED\":\"颜色转换需要 RGB 图像。\",\"ICC_SOURCE_REQUIRED\":\"请选择源颜色配置文件。\",\"IDEMPOTENCY_CONFLICT\":\"同一个发布请求已用于其他内容。\",\"IMPORT_SCHEDULING_FAILED\":\"AstroPhoto 无法启动导入。\",\"IMPORT_SESSION_ENDED\":\"会话已结束，导入已停止。请重新开始导入。\",\"INPUT_REFERENCE_EXPIRED\":\"所选输入引用已过期，请重新选择。\",\"INSUFFICIENT_DISK_SPACE\":\"目标卷可用空间不足。\",\"INTERNAL_STORAGE_ERROR\":\"AstroPhoto 遇到内部错误。\",\"INVALID_ASSET_TYPE\":\"此素材类型不能用于该操作。\",\"INVALID_CACHE_LIMIT\":\"请输入有效的缓存大小。\",\"INVALID_CACHE_SCOPE\":\"请选择有效的缓存清理范围。\",\"INVALID_CALIBRATION_MASTER\":\"素材不符合校准主帧的登记条件。\",\"INVALID_CANVAS_REQUEST\":\"画布请求无效。\",\"INVALID_IDEMPOTENCY_KEY\":\"请求标识无效。\",\"INVALID_LIBRARY_REFERENCE\":\"所选项目、文件夹或素材无效。\",\"INVALID_MANAGED_NAME\":\"素材名称或原文件名不能用作磁盘路径。\",\"INVALID_PREVIEW_RESOLUTION\":\"请选择支持的预览分辨率。\",\"INVALID_RELATIVE_KEY\":\"受管文件路径无效。\",\"INVALID_REQUEST\":\"无法读取请求。\",\"INVALID_RESPONSE\":\"服务返回了意外响应。\",\"INVALID_SOURCES\":\"所选文件无法一起导入。\",\"INVALID_STORAGE_PATH\":\"请输入安全的本地绝对路径。\",\"INVALID_WORKFLOW_PATH\":\"工作流路径无效。\",\"INVALID_WORKSPACE_NAME\":\"请输入有效的存储位置名称。\",\"JOB_CANCEL_UNAVAILABLE\":\"此 ComfyUI 版本无法取消该任务。\",\"LIBRARY_RECORD_NOT_FOUND\":\"找不到所选项目、文件夹或素材。请刷新后重试。\",\"LIBRARY_RECORD_REFERENCED\":\"此记录关联了项目、校准来源或校准绑定，请先解除相关引用。\",\"MANAGED_FILE_DELETE_FAILED\":\"无法删除受管文件。请检查文件是否被占用或磁盘是否可用。\",\"MANAGED_FILE_OWNERSHIP_UNKNOWN\":\"无法确认这个文件由 AstroPhoto 管理。\",\"MANAGED_FILE_SHARED\":\"还有其他素材使用这个文件，无法删除。\",\"MANAGED_PATH_TOO_LONG\":\"存储路径过长，请缩短素材名称或选择路径更短的工作区。\",\"MIGRATION_PLAN_STALE\":\"迁移计划已变更，请重新预检。\",\"MIGRATION_SCHEDULING_FAILED\":\"AstroPhoto 无法启动迁移。\",\"NODE_NOT_REGISTERED\":\"当前 ComfyUI 未注册所需源节点。\",\"NO_AVAILABLE_WORKSPACE\":\"所有存储位置均不可用或空间不足。\",\"NO_MIGRATION_GROUPS\":\"没有可迁移到该目标的完整资产组。\",\"NO_RETRYABLE_FILES\":\"没有可重试的未变更、未登记文件。请重新选择并预检。\",\"OBJECT_CONFLICT\":\"目标位置存在冲突文件。\",\"OPERATION_CANCELLED\":\"操作已取消。\",\"OPERATION_NOT_FOUND\":\"找不到该任务。\",\"OUTPUT_NOT_FOUND\":\"找不到结果文件。\",\"OUTPUT_UNAVAILABLE\":\"结果不可用。\",\"PREVIEW_CANCELLED\":\"已取消候选预览。\",\"PREVIEW_EXPIRED\":\"导入检查已过期，请重新检查文件。\",\"PREVIEW_FAILED\":\"候选预览失败。\",\"PREVIEW_NOT_FOUND\":\"预览文件不存在或已失效，请刷新预览。\",\"PREVIEW_SIZE_LIMIT\":\"FITS 超出候选预览大小限制。\",\"PREVIEW_STALE\":\"预览已失效或输入发生变化。\",\"PREVIEW_UNALIGNED_USE_FULL\":\"预览未对齐，请打开全分辨率结果。\",\"PREVIEW_UNAVAILABLE\":\"预览不可用。\",\"RECOVERY_REQUIRED\":\"存储需要恢复，请检查服务诊断信息。\",\"REVISION_CONFLICT\":\"设置已更改，请刷新后重试。\",\"ROUTE_REGISTRATION_FAILED\":\"AstroPhoto 无法注册 HTTP 路由。\",\"SETTINGS_CHANGED\":\"存储设置已变更，请重新预检。\",\"SOURCE_CHANGED\":\"操作过程中源文件发生了变化。\",\"SOURCE_CLEANUP_PENDING\":\"目标已生效。可重试清理剩余源文件。\",\"SOURCE_NOT_ALLOWED\":\"所选路径超出已授权的导入根。\",\"SOURCE_NOT_AUTHORIZED\":\"请选择 ComfyUI 服务端已配置的导入根目录内的路径。\",\"SOURCE_NOT_FOUND\":\"源文件不存在。\",\"SOURCE_UNREADABLE\":\"无法读取源文件。\",\"STORAGE_BUSY\":\"另一个存储操作正在运行。\",\"STORAGE_INITIALIZATION_FAILED\":\"AstroPhoto 无法初始化存储。\",\"STORAGE_NOT_OPEN\":\"AstroPhoto 存储尚未打开。\",\"STORAGE_PATH_CONFLICT\":\"存储路径与其他项目冲突。\",\"STORAGE_PATH_UNWRITABLE\":\"存储路径不可写。\",\"STORAGE_UNAVAILABLE\":\"AstroPhoto 存储不可用。\",\"TARGET_INSTANCE_MISMATCH\":\"目标属于其他 AstroPhoto 实例。\",\"TARGET_NOT_EMPTY\":\"目标目录已被占用。\",\"TOO_MANY_FILES\":\"所选文件过多。\",\"TRAIN_ARCHIVED\":\"请恢复使用此设备组合后再保存更改。\",\"TRAIN_INCOMPLETE\":\"发布前必须选择相机和主光学设备。\",\"TRAIN_NOT_FOUND\":\"找不到此设备组合。\",\"UNAUTHORIZED_EQUIPMENT_OPERATION\":\"此部署或请求未获设备 API 授权。\",\"UNAUTHORIZED_LIBRARY_OPERATION\":\"素材库操作未获授权。\",\"UNAUTHORIZED_STORAGE_OPERATION\":\"存储功能需要显式启用，并通过本机直连访问 ComfyUI。\",\"UNKNOWN_WORKSPACE_CONTENT\":\"无法识别存储位置的内容。\",\"VOLUME_QUOTA_EXCEEDED\":\"目标卷的 AstroPhoto 配额不足。\",\"WAL_UNAVAILABLE\":\"AstroPhoto 数据库日志不可用。\",\"WORKFLOW_LIBRARY_UNAVAILABLE\":\"工作流库不可用。\",\"WORKFLOW_LIST_INVALID\":\"工作流列表无效。\",\"WORKFLOW_REQUEST_UNKNOWN\":\"不支持该工作流请求类型。\",\"WORKSPACE_DISABLED\":\"存储位置已停用。\",\"WORKSPACE_FILES_MISSING\":\"缺少本次迁移所需的已登记文件。\",\"WORKSPACE_ERROR\":\"无法验证存储位置的访问状态。请检查路径和权限。\",\"WORKSPACE_HAS_ASSETS\":\"此存储位置仍包含素材。\",\"WORKSPACE_IDENTITY_MISMATCH\":\"存储位置身份不匹配。\",\"WORKSPACE_NOT_FOUND\":\"找不到存储位置。\",\"WORKSPACE_NOT_OFFLINE\":\"存储位置未离线。\",\"WORKSPACE_OFFLINE\":\"存储位置已离线。\",\"WORKSPACE_QUOTA_EXCEEDED\":\"存储位置的容量上限不足。\",\"WORKSPACE_READ_ONLY\":\"存储位置为只读状态。\",\"WORKSPACE_REBIND_PARTIAL\":\"部分文件无法重新绑定到存储位置。\",\"bookmark\":\"无法保存节点收藏，请重试。\",\"bookmarkUnsupported\":\"请使用 ComfyUI 自带的节点库管理此收藏。\",\"bookmarkUnverified\":\"无法确认节点收藏是否已保存。\",\"canvas\":\"无法创建节点。请检查画布是否可编辑及节点是否已注册。\",\"http\":\"请求失败（HTTP {status}）。\",\"json\":\"服务器返回的 JSON 无效。\",\"network\":\"无法连接到 ComfyUI。\",\"nodeExecutionFailed\":\"节点执行失败。请检查输入和参数，必要时打开宿主错误详情。\",\"schema\":\"服务器响应不符合当前支持的接口契约。\",\"timeout\":\"请求超时。\",\"unregistered\":\"操作没有完成，界面还没有这个错误的说明。失败阶段：{stage}；原因：{reason}。请复制排查信息交给 Agent 核对。\",\"noEvidence\":\"操作没有完成，未取得错误码。失败阶段：{stage}。请复制排查信息并核对任务或节点状态后重试。\",\"factMissing\":\"未取得\",\"unexpected\":\"AstroPhoto 界面遇到未处理的异常，未能确认具体阶段。请复制排查信息交给 Agent 核对。\",\"DIAGNOSTICS_UNAVAILABLE\":\"当前无法读取诊断记录。节点和任务结果不受影响。\",\"DIAGNOSTICS_RESET_BLOCKED\":\"存储重置在准备诊断数据库时停止。请查看失败详情后重试。\",\"DIAGNOSTICS_REPORT_RATE_LIMITED\":\"错误上报过于频繁，请在一分钟后重试。\",\"FRONTEND_CLIPBOARD_FAILED\":\"浏览器无法写入剪贴板。\",\"FRONTEND_COMPONENT_FAILED\":\"AstroPhoto 界面组件已停止工作。若持续异常请刷新页面。\",\"FRONTEND_NETWORK_FAILED\":\"AstroPhoto 无法连接 ComfyUI。请检查宿主后重试。\",\"FRONTEND_RESPONSE_DECODE_FAILED\":\"AstroPhoto 收到的响应无法解析。请检查宿主版本。\",\"OPERATION_UNCONFIRMED\":\"任务可能已完成但结果未确认。重试前请先检查任务状态。\"}"), kp = {
+	}, Op = /*#__PURE__*/ JSON.parse("{\"AMBIGUOUS_PATH\":\"路径匹配多个项目，请选择更具体的路径。\",\"ARTIFACT_NOT_FOUND\":\"请求的任务结果已不可用。\",\"ASSET_NAME_CONFLICT\":\"该素材名称已存在，请使用其他名称。\",\"ASSET_NOT_FOUND\":\"找不到已登记素材。\",\"ASSET_OFFLINE\":\"所选文件离线或不可访问。\",\"ATOMIC_PUBLISH_UNAVAILABLE\":\"当前系统不支持以原子方式发布文件。\",\"CACHE_IDENTITY_MISMATCH\":\"无法验证当前缓存目录的归属。\",\"CACHE_LIMIT_EXCEEDED\":\"已达到缓存限额。\",\"CAMERA_MISMATCH\":\"所选校准帧来自不同相机。\",\"CANVAS_UNAVAILABLE\":\"当前 ComfyUI 画布只读或不可用。\",\"CANVAS_REFRESH_REQUIRED\":\"画布页面版本已过期，请刷新对应的 ComfyUI 页面后重试。\",\"HOST_NOT_BOUND\":\"MCP 未绑定到可用的本地 ComfyUI 实例，请检查扩展注册状态。\",\"SOURCE_UNAVAILABLE\":\"比较节点图像时无法读取源文件，请检查文件路径和读取权限。\",\"GRAPH_ADD_FAILED\":\"ComfyUI 无法将节点添加到当前画布。\",\"INVALID_DRAG\":\"拖放的节点与所选节点不一致，请重新拖放。\",\"INVALID_POSITION\":\"ComfyUI 无法确定此节点的有效位置。\",\"CANVAS_UNSUPPORTED\":\"当前 ComfyUI 画布无法绑定源节点。\",\"COLLECTION_EMPTY\":\"当前集合没有源文件。\",\"COPY_VERIFY_FAILED\":\"复制的文件未通过校验，请检查存储位置后重试。\",\"CURRENT_RESULT_UNAVAILABLE\":\"当前结果尚不可用。\",\"DATABASE_INVALID\":\"无法打开资产数据库。\",\"DEFAULT_WORKSPACE_REQUIRED\":\"请先选择默认存储位置。\",\"DELETION_CONFIRMATION_REQUIRED\":\"继续前请确认删除。\",\"DEV_SCHEMA_RESET_REQUIRED\":\"数据库使用不兼容的开发架构。\",\"DIAGNOSTICS_EXPORT_FAILED\":\"无法生成诊断压缩包。\",\"DIAGNOSTICS_NOT_FOUND\":\"没有找到匹配的诊断。\",\"DIRECT_IMPORT_REPLAN_REQUIRED\":\"计划中的存储位置已移除。请取消此任务，再为剩余文件发起新的导入。\",\"DRAFT_VERSION_CONFLICT\":\"已保存的配置有变动。当前编辑仍保留。\",\"DUPLICATE_ASSET\":\"该素材已登记。\",\"EQUIPMENT_NOT_FOUND\":\"找不到此设备记录。\",\"EQUIPMENT_TYPE_MISMATCH\":\"有设备类型不符合对应设备组合角色。\",\"EQUIPMENT_UNAVAILABLE\":\"设备服务暂不可用。\",\"EQUIPMENT_VALIDATION_FAILED\":\"请检查标出的设备或设备组合字段。\",\"EQUIPMENT_VERSION_CONFLICT\":\"此设备已在另一窗口修改，当前输入已保留。\",\"EXPORT_COMMIT_UNCERTAIN\":\"导出可能已保存，但无法确认；请先检查再重试。\",\"FILE_COPY_FAILED\":\"文件复制失败。\",\"FILE_NOT_FOUND\":\"找不到文件。\",\"FITS_DEPENDENCY_UNAVAILABLE\":\"FITS 解码依赖不可用。\",\"FITS_INVALID\":\"素材不是有效的单帧 FITS。\",\"FITS_SIZE_LIMIT\":\"FITS 超出支持的像素数。\",\"FITS_UNSUPPORTED_PRECISION\":\"此 FITS 编码不受图像处理管线支持。\",\"FORMAL_RESULT_UNAVAILABLE\":\"正式结果不可用。\",\"HOST_JOB_UNAVAILABLE\":\"ComfyUI 任务已不可用。\",\"ICC_CONVERSION_FAILED\":\"颜色配置文件转换失败。\",\"ICC_FILE_REQUIRED\":\"请选择 ICC 配置文件。\",\"ICC_PROFILE_INVALID\":\"ICC 配置文件无效或不受支持。\",\"ICC_RGB_REQUIRED\":\"颜色转换需要 RGB 图像。\",\"ICC_SOURCE_REQUIRED\":\"请选择源颜色配置文件。\",\"IDEMPOTENCY_CONFLICT\":\"同一个发布请求已用于其他内容。\",\"IMPORT_SCHEDULING_FAILED\":\"AstroPhoto 无法启动导入。\",\"IMPORT_SESSION_ENDED\":\"会话已结束，导入已停止。请重新开始导入。\",\"INPUT_REFERENCE_EXPIRED\":\"所选输入引用已过期，请重新选择。\",\"INSUFFICIENT_DISK_SPACE\":\"目标卷可用空间不足。\",\"INTERNAL_STORAGE_ERROR\":\"AstroPhoto 遇到内部错误。\",\"INVALID_ASSET_TYPE\":\"此素材类型不能用于该操作。\",\"INVALID_CACHE_LIMIT\":\"请输入有效的缓存大小。\",\"INVALID_CACHE_SCOPE\":\"请选择有效的缓存清理范围。\",\"INVALID_CALIBRATION_MASTER\":\"素材不符合校准主帧的登记条件。\",\"INVALID_CANVAS_REQUEST\":\"画布请求无效。\",\"INVALID_IDEMPOTENCY_KEY\":\"请求标识无效。\",\"INVALID_LIBRARY_REFERENCE\":\"所选项目、文件夹或素材无效。\",\"INVALID_MANAGED_NAME\":\"素材名称或原文件名不能用作磁盘路径。\",\"INVALID_PREVIEW_RESOLUTION\":\"请选择支持的预览分辨率。\",\"INVALID_RELATIVE_KEY\":\"受管文件路径无效。\",\"INVALID_REQUEST\":\"无法读取请求。\",\"INVALID_RESPONSE\":\"服务返回了意外响应。\",\"INVALID_SOURCES\":\"所选文件无法一起导入。\",\"INVALID_STORAGE_PATH\":\"请输入安全的本地绝对路径。\",\"INVALID_WORKFLOW_PATH\":\"工作流路径无效。\",\"INVALID_WORKSPACE_NAME\":\"请输入有效的存储位置名称。\",\"JOB_CANCEL_UNAVAILABLE\":\"此 ComfyUI 版本无法取消该任务。\",\"LIBRARY_RECORD_NOT_FOUND\":\"找不到所选项目、文件夹或素材。请刷新后重试。\",\"LIBRARY_RECORD_REFERENCED\":\"此记录关联了项目、校准来源或校准绑定，请先解除相关引用。\",\"MANAGED_FILE_DELETE_FAILED\":\"无法删除受管文件。请检查文件是否被占用或磁盘是否可用。\",\"MANAGED_FILE_OWNERSHIP_UNKNOWN\":\"无法确认这个文件由 AstroPhoto 管理。\",\"MANAGED_FILE_SHARED\":\"还有其他素材使用这个文件，无法删除。\",\"MANAGED_PATH_TOO_LONG\":\"存储路径过长，请缩短素材名称或选择路径更短的工作区。\",\"MIGRATION_PLAN_STALE\":\"迁移计划已变更，请重新预检。\",\"MIGRATION_SCHEDULING_FAILED\":\"AstroPhoto 无法启动迁移。\",\"NODE_NOT_REGISTERED\":\"当前 ComfyUI 未注册所需源节点。\",\"NO_AVAILABLE_WORKSPACE\":\"所有存储位置均不可用或空间不足。\",\"NO_MIGRATION_GROUPS\":\"没有可迁移到该目标的完整资产组。\",\"NO_RETRYABLE_FILES\":\"没有可重试的未变更、未登记文件。请重新选择并预检。\",\"OBJECT_CONFLICT\":\"目标位置存在冲突文件。\",\"OPERATION_CANCELLED\":\"操作已取消。\",\"OPERATION_NOT_FOUND\":\"找不到该任务。\",\"OUTPUT_NOT_FOUND\":\"找不到结果文件。\",\"OUTPUT_UNAVAILABLE\":\"结果不可用。\",\"PREVIEW_CANCELLED\":\"已取消候选预览。\",\"PREVIEW_EXPIRED\":\"导入检查已过期，请重新检查文件。\",\"PREVIEW_FAILED\":\"候选预览失败。\",\"PREVIEW_NOT_FOUND\":\"预览文件不存在或已失效，请刷新预览。\",\"PREVIEW_SIZE_LIMIT\":\"FITS 超出候选预览大小限制。\",\"PREVIEW_STALE\":\"预览已失效或输入发生变化。\",\"PREVIEW_UNALIGNED_USE_FULL\":\"预览未对齐，请打开全分辨率结果。\",\"PREVIEW_UNAVAILABLE\":\"预览不可用。\",\"RECOVERY_REQUIRED\":\"存储需要恢复，请检查服务诊断信息。\",\"REVISION_CONFLICT\":\"设置已更改，请刷新后重试。\",\"ROUTE_REGISTRATION_FAILED\":\"AstroPhoto 无法注册 HTTP 路由。\",\"SETTINGS_CHANGED\":\"存储设置已变更，请重新预检。\",\"SOURCE_CHANGED\":\"操作过程中源文件发生了变化。\",\"SOURCE_CLEANUP_PENDING\":\"目标已生效。可重试清理剩余源文件。\",\"SOURCE_NOT_ALLOWED\":\"所选路径超出已授权的导入根。\",\"SOURCE_NOT_AUTHORIZED\":\"请选择 ComfyUI 服务端已配置的导入根目录内的路径。\",\"SOURCE_NOT_FOUND\":\"源文件不存在。\",\"SOURCE_UNREADABLE\":\"无法读取源文件。\",\"STORAGE_BUSY\":\"另一个存储操作正在运行。\",\"STORAGE_INITIALIZATION_FAILED\":\"AstroPhoto 无法初始化存储。\",\"STORAGE_NOT_OPEN\":\"AstroPhoto 存储尚未打开。\",\"STORAGE_PATH_CONFLICT\":\"存储路径与其他项目冲突。\",\"STORAGE_PATH_UNWRITABLE\":\"存储路径不可写。\",\"STORAGE_UNAVAILABLE\":\"AstroPhoto 存储不可用。\",\"TARGET_INSTANCE_MISMATCH\":\"目标属于其他 AstroPhoto 实例。\",\"TARGET_NOT_EMPTY\":\"目标目录已被占用。\",\"TOO_MANY_FILES\":\"所选文件过多。\",\"TRAIN_ARCHIVED\":\"请恢复使用此设备组合后再保存更改。\",\"TRAIN_INCOMPLETE\":\"发布前必须选择相机和主光学设备。\",\"TRAIN_NOT_FOUND\":\"找不到此设备组合。\",\"UNAUTHORIZED_EQUIPMENT_OPERATION\":\"此部署或请求未获设备 API 授权。\",\"UNAUTHORIZED_LIBRARY_OPERATION\":\"素材库操作未获授权。\",\"UNAUTHORIZED_STORAGE_OPERATION\":\"存储功能需要显式启用，并通过本机直连访问 ComfyUI。\",\"UNKNOWN_WORKSPACE_CONTENT\":\"无法识别存储位置的内容。\",\"VOLUME_QUOTA_EXCEEDED\":\"目标卷的 AstroPhoto 配额不足。\",\"WAL_UNAVAILABLE\":\"AstroPhoto 数据库日志不可用。\",\"WORKFLOW_LIBRARY_UNAVAILABLE\":\"工作流库不可用。\",\"WORKFLOW_LIST_INVALID\":\"工作流列表无效。\",\"WORKFLOW_REQUEST_UNKNOWN\":\"不支持该工作流请求类型。\",\"WORKSPACE_DISABLED\":\"存储位置已停用。\",\"WORKSPACE_FILES_MISSING\":\"缺少本次迁移所需的已登记文件。\",\"WORKSPACE_ERROR\":\"无法验证存储位置的访问状态。请检查路径和权限。\",\"WORKSPACE_HAS_ASSETS\":\"此存储位置仍包含素材。\",\"WORKSPACE_IDENTITY_MISMATCH\":\"存储位置身份不匹配。\",\"WORKSPACE_NOT_FOUND\":\"找不到存储位置。\",\"WORKSPACE_NOT_OFFLINE\":\"存储位置未离线。\",\"WORKSPACE_OFFLINE\":\"存储位置已离线。\",\"WORKSPACE_QUOTA_EXCEEDED\":\"存储位置的容量上限不足。\",\"WORKSPACE_READ_ONLY\":\"存储位置为只读状态。\",\"WORKSPACE_REBIND_PARTIAL\":\"部分文件无法重新绑定到存储位置。\",\"bookmark\":\"无法保存节点收藏，请重试。\",\"bookmarkUnsupported\":\"请使用 ComfyUI 自带的节点库管理此收藏。\",\"bookmarkUnverified\":\"无法确认节点收藏是否已保存。\",\"canvas\":\"无法创建节点。请检查画布是否可编辑及节点是否已注册。\",\"http\":\"请求失败（HTTP {status}）。\",\"json\":\"服务器返回的 JSON 无效。\",\"network\":\"无法连接到 ComfyUI。\",\"nodeExecutionFailed\":\"节点执行失败。请检查输入和参数，必要时打开宿主错误详情。\",\"schema\":\"服务器响应不符合当前支持的接口契约。\",\"timeout\":\"请求超时。\",\"unregistered\":\"操作没有完成，界面还没有这个错误的说明。失败阶段：{stage}；原因：{reason}。请复制排查信息交给 Agent 核对。\",\"noEvidence\":\"操作没有完成，未取得错误码。失败阶段：{stage}。请复制排查信息并核对任务或节点状态后重试。\",\"factMissing\":\"未取得\",\"unexpected\":\"AstroPhoto 界面遇到未处理的异常，未能确认具体阶段。请复制排查信息交给 Agent 核对。\",\"DIAGNOSTICS_UNAVAILABLE\":\"当前无法读取诊断记录。节点和任务结果不受影响。\",\"DIAGNOSTICS_RESET_BLOCKED\":\"存储重置在准备诊断数据库时停止。请查看失败详情后重试。\",\"DIAGNOSTICS_REPORT_RATE_LIMITED\":\"错误上报过于频繁，请在一分钟后重试。\",\"FRONTEND_CLIPBOARD_FAILED\":\"浏览器无法写入剪贴板。\",\"FRONTEND_COMPONENT_FAILED\":\"AstroPhoto 界面组件已停止工作。若持续异常请刷新页面。\",\"FRONTEND_NETWORK_FAILED\":\"AstroPhoto 无法连接 ComfyUI。请检查宿主后重试。\",\"FRONTEND_RESPONSE_DECODE_FAILED\":\"AstroPhoto 收到的响应无法解析。请检查宿主版本。\",\"OPERATION_UNCONFIRMED\":\"任务可能已完成但结果未确认。重试前请先检查任务状态。\"}"), kp = {
 		title: "任务",
 		active: "{count} 项进行中",
 		finished: "{count} 项已结束",
@@ -7793,7 +7793,7 @@ function xm(e, t, n, r, i = []) {
 	if (l) throw u(), l.error;
 	return u;
 }
-// node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.mjs
+// ../../../../src/frontend/node_modules/.pnpm/clsx@2.1.1/node_modules/clsx/dist/clsx.mjs
 function Sm(e) {
 	var t, n, r = "";
 	if (typeof e == "string" || typeof e == "number") r += e;
@@ -7810,7 +7810,7 @@ function Cm() {
 	return r;
 }
 var wm = r((() => {}));
-// node_modules/.pnpm/tailwind-merge@2.6.1/node_modules/tailwind-merge/dist/bundle-mjs.mjs
+// ../../../../src/frontend/node_modules/.pnpm/tailwind-merge@2.6.1/node_modules/tailwind-merge/dist/bundle-mjs.mjs
 function Tm() {
 	let e = 0, t, n, r = "";
 	for (; e < arguments.length;) (t = arguments[e++]) && (n = Wm(t)) && (r && (r += " "), r += n);
@@ -9033,7 +9033,7 @@ var Dm, Om, km, Am, jm, Mm, Nm, Pm, Fm, Im, Lm, Rm, zm, Bm, Vm, Hm, Um, Wm, Gm, 
 		}
 	}, Th = (e, ...t) => typeof e == "function" ? Em(bh, e, ...t) : Em(() => xh(bh(), e), ...t);
 }));
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/src-CnJ6AzLP.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/src-CnJ6AzLP.js
 function Dh(...e) {
 	return Oh(Cm(e));
 }
@@ -9045,7 +9045,7 @@ var Oh, kh = r((() => {
 })), Ah, jh = r((() => {
 	Ah = Symbol("tooltipOpenOnClick");
 }));
-// node_modules/.pnpm/ohash@2.0.12/node_modules/ohash/dist/_chunks/is-equal.mjs
+// ../../../../src/frontend/node_modules/.pnpm/ohash@2.0.12/node_modules/ohash/dist/_chunks/is-equal.mjs
 function Mh(e) {
 	return typeof e == "string" ? `'${e}'` : new Lh().serialize(e);
 }
@@ -9175,7 +9175,7 @@ var Fh, Ih, Lh, Rh = r((() => {
 })), zh = r((() => {
 	Rh();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/arrays.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/arrays.js
 function Bh(e, t) {
 	if (e.length !== t.length) return !1;
 	for (let n = 0; n < e.length; n++) if (e[n] !== t[n]) return !1;
@@ -9192,7 +9192,7 @@ var Hh = r((() => {
 })), Uh, Wh = r((() => {
 	Uh = typeof document < "u";
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/clamp.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/clamp.js
 function Gh(e, t = -Infinity, n = Infinity) {
 	return Math.min(n, Math.max(t, e));
 }
@@ -9210,7 +9210,7 @@ function qh(e, t, n, r) {
 	return Number.isNaN(t) ? !Number.isNaN(n) && a > n && (a = Math.floor(Kh(n / r, r)) * r) : a < t ? a = t : !Number.isNaN(n) && a > n && (a = t + Math.floor(Kh((n - t) / r, r)) * r), a = Kh(a, r), a;
 }
 var Jh = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/createContext.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/createContext.js
 function Yh(e, t) {
 	let n = typeof e == "string" && !t ? `${e}Context` : t, r = Symbol(n);
 	return [(t) => {
@@ -9222,7 +9222,7 @@ function Yh(e, t) {
 var Xh = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/getActiveElement.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/getActiveElement.js
 function Zh() {
 	let e = document.activeElement;
 	if (e == null) return null;
@@ -9230,7 +9230,7 @@ function Zh() {
 	return e;
 }
 var Qh = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/handleAndDispatchCustomEvent.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/handleAndDispatchCustomEvent.js
 function $h(e, t, n) {
 	let r = n.originalEvent.target, i = new CustomEvent(e, {
 		bubbles: !1,
@@ -9240,19 +9240,19 @@ function $h(e, t, n) {
 	t && r.addEventListener(e, t, { once: !0 }), r.dispatchEvent(i);
 }
 var eg = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/nullish.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/nullish.js
 function tg(e) {
 	return e == null;
 }
 var ng = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/isValueEqualOrExist.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/isValueEqualOrExist.js
 function rg(e, t) {
 	return tg(e) ? !1 : Array.isArray(e) ? e.some((e) => Ph(e, t)) : Ph(e, t);
 }
 var ig = r((() => {
 	ng(), zh();
 }));
-// node_modules/.pnpm/@vueuse+shared@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/shared/dist/index.js
+// ../../../../src/frontend/node_modules/.pnpm/@vueuse+shared@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/shared/dist/index.js
 function ag(e, t) {
 	return Hi() ? (Ui(e, t), !0) : !1;
 }
@@ -9456,7 +9456,7 @@ var Eg, Dg, Og, kg, Ag, jg, Mg, Ng, Pg, Fg, Ig, Lg, Rg = r((() => {
 		return n && Eg.has(n) && t in Eg.get(n) ? Eg.get(n)[t] : rs(...e);
 	}, Og = typeof window < "u" && typeof document < "u", typeof WorkerGlobalScope < "u" && globalThis instanceof WorkerGlobalScope, kg = (e) => e !== void 0, Ag = (e) => e != null, jg = Object.prototype.toString, Mg = (e) => jg.call(e) === "[object Object]", Ng = () => {}, Pg = /* #__PURE__ */ cg(), Fg = (e) => e(), Ig = /-(\w)/g, Lg = pg((e) => e.replace(Ig, (e, t) => t ? t.toUpperCase() : ""));
 }));
-// node_modules/.pnpm/@vueuse+core@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/core/dist/index.js
+// ../../../../src/frontend/node_modules/.pnpm/@vueuse+core@14.4.0_vue@3.5.42_typescript@6.0.3_/node_modules/@vueuse/core/dist/index.js
 function zg(e = {}) {
 	let { inheritAttrs: t = !0, name: n = "ReusableTemplate" } = e, r = /* @__PURE__ */ P(), i = /* @__PURE__ */ R({
 		name: `${n}.define`,
@@ -9655,14 +9655,14 @@ function e_(e, t, n, r = {}) {
 var t_, n_, r_ = r((() => {
 	Rg(), X(), Rg(), t_ = Og ? window : void 0, Og && window.document, Og && window.navigator, Og && window.location, n_ = Symbol("vueuse-ssr-width");
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/renderSlotFragments.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/renderSlotFragments.js
 function i_(e) {
 	return e ? e.flatMap((e) => e.type === q ? i_(e.children) : [e]) : [];
 }
 var a_ = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useArrowNavigation.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useArrowNavigation.js
 function o_(e, t, n, r = {}) {
 	if (!t || r.enableIgnoredElement && c_.includes(t.nodeName)) return null;
 	let { arrowKeyOptions: i = "both", attributeName: a = "[data-reka-collection-item]", itemsArray: o = [], loop: s = !0, dir: c = "ltr", preventScroll: l = !0, focus: u = !1 } = r, [d, f, p, m, h, g] = [
@@ -9741,7 +9741,7 @@ var c_, l_ = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/bodyPointerEvents.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/bodyPointerEvents.js
 function m_(e, t) {
 	let n = g_.get(e);
 	n || (n = {
@@ -9756,7 +9756,7 @@ function h_(e, t) {
 var g_, __ = r((() => {
 	g_ = /* @__PURE__ */ new WeakMap();
 }));
-// node_modules/.pnpm/defu@6.1.7/node_modules/defu/dist/defu.mjs
+// ../../../../src/frontend/node_modules/.pnpm/defu@6.1.7/node_modules/defu/dist/defu.mjs
 function v_(e) {
 	if (typeof e != "object" || !e) return !1;
 	let t = Object.getPrototypeOf(e);
@@ -9778,7 +9778,7 @@ function b_(e) {
 var x_, S_ = r((() => {
 	x_ = b_();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useBodyScrollLock.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useBodyScrollLock.js
 function C_(e) {
 	let t = Math.random().toString(36).substring(2, 7), n = D_();
 	n.value.set(t, e ?? !1);
@@ -9836,7 +9836,7 @@ var E_, D_, O_ = r((() => {
 		}), e;
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useComposing.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useComposing.js
 function k_() {
 	return typeof navigator < "u" && M_.test(navigator.userAgent);
 }
@@ -9864,7 +9864,7 @@ function A_(e) {
 var j_, M_, N_ = r((() => {
 	X(), j_ = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u, M_ = /android/i;
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useDirection.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useDirection.js
 function P_(e) {
 	let t = u_({ dir: /* @__PURE__ */ N("ltr") });
 	return Y(() => e?.value || t.dir?.value || "ltr");
@@ -9872,7 +9872,7 @@ function P_(e) {
 var F_ = r((() => {
 	p_(), X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useEmitAsProps.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useEmitAsProps.js
 function I_(e) {
 	let t = Cu(), n = t?.type.emits, r = {};
 	return n?.length || console.warn(`No emitted event found. Please check component: ${t?.type.__name}`), n?.forEach((t) => {
@@ -9882,7 +9882,7 @@ function I_(e) {
 var L_ = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFilter.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFilter.js
 function R_(e) {
 	let t = Y(() => F(e)), n = Y(() => new Intl.Collator("en", {
 		usage: "search",
@@ -9905,7 +9905,7 @@ function R_(e) {
 var z_ = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFocusGuards.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFocusGuards.js
 function B_() {
 	as((e) => {
 		if (!Og) return;
@@ -9922,14 +9922,14 @@ function V_() {
 var H_, U_ = r((() => {
 	X(), Rg(), H_ = 0;
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFormControl.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useFormControl.js
 function W_(e) {
 	return Y(() => !Pa(e) || !!Vg(e)?.closest("form"));
 }
 var G_ = r((() => {
 	X(), r_();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardExpose.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardExpose.js
 function K_() {
 	let e = Cu(), t = /* @__PURE__ */ N(), n = Y(() => r());
 	Ml(() => {
@@ -9978,7 +9978,7 @@ function K_() {
 var q_ = r((() => {
 	X(), r_();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardProps.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardProps.js
 function J_(e) {
 	let t = Cu(), n = Object.keys(t?.type.props ?? {}).reduce((e, n) => {
 		let r = (t?.type.props[n]).default;
@@ -9997,7 +9997,7 @@ function J_(e) {
 var Y_ = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardPropsEmits.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardPropsEmits.js
 function X_(e, t) {
 	let n = J_(e), r = t ? I_(t) : {};
 	return Y(() => ({
@@ -10008,7 +10008,7 @@ function X_(e, t) {
 var Z_ = r((() => {
 	L_(), Y_(), X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardScopeId.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useForwardScopeId.js
 function Q_() {
 	let e = Cu()?.vnode?.scopeId;
 	return e ? { [e]: "" } : {};
@@ -10016,7 +10016,7 @@ function Q_() {
 var $_ = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useGraceArea.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useGraceArea.js
 function ev(e, t) {
 	let n = bg(!1, 300);
 	ag(() => {
@@ -10213,7 +10213,7 @@ var sv = r((() => {
 		};
 	};
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useHideOthers.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useHideOthers.js
 function vv(e) {
 	let t;
 	L(() => Vg(e), (e) => {
@@ -10229,7 +10229,7 @@ function vv(e) {
 var yv = r((() => {
 	X(), r_(), _v();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useId.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useId.js
 function bv(e, t = "reka") {
 	if (e) return e;
 	let n, r = u_({ useId: void 0 });
@@ -10238,7 +10238,7 @@ function bv(e, t = "reka") {
 var xv = r((() => {
 	p_(), X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useKbd.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useKbd.js
 function Sv() {
 	return {
 		ALT: "Alt",
@@ -10278,7 +10278,7 @@ function Sv() {
 	};
 }
 var Cv = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useLocale.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useLocale.js
 function wv(e) {
 	let t = u_({ locale: /* @__PURE__ */ N("en") });
 	return Y(() => e?.value || t.locale?.value || "en");
@@ -10286,7 +10286,7 @@ function wv(e) {
 var Tv = r((() => {
 	p_(), X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSelectionBehavior.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSelectionBehavior.js
 function Ev(e, t) {
 	let n = /* @__PURE__ */ N(), r = (r, i) => {
 		if (t.multiple && Array.isArray(e.value)) {
@@ -10324,7 +10324,7 @@ function Ev(e, t) {
 var Dv = r((() => {
 	Hh(), X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSize.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useSize.js
 function Ov(e) {
 	let t = /* @__PURE__ */ N(), n = Y(() => t.value?.width ?? 0), r = Y(() => t.value?.height ?? 0), i;
 	return Al(() => {
@@ -10354,7 +10354,7 @@ function Ov(e) {
 var kv = r((() => {
 	X(), r_();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useStateMachine.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useStateMachine.js
 function Av(e, t) {
 	let n = /* @__PURE__ */ N(e);
 	function r(e) {
@@ -10370,7 +10370,7 @@ function Av(e, t) {
 var jv = r((() => {
 	X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useTypeahead.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useTypeahead.js
 function Mv(e) {
 	let t = bg("", 1e3);
 	return {
@@ -10402,7 +10402,7 @@ function Pv(e, t, n) {
 var Fv = r((() => {
 	Qh(), Rg();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Presence/usePresence.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Presence/usePresence.js
 function Iv(e, t) {
 	let n = /* @__PURE__ */ N({}), r = /* @__PURE__ */ N("none"), i = /* @__PURE__ */ N(e), a = e.value ? "mounted" : "unmounted", o, s = t.value?.ownerDocument.defaultView ?? t_, { state: c, dispatch: l } = Av(a, {
 		mounted: {
@@ -10533,7 +10533,7 @@ var Rv = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Primitive/usePrimitiveElement.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Primitive/usePrimitiveElement.js
 function Kv() {
 	let e = /* @__PURE__ */ N();
 	return {
@@ -10783,7 +10783,7 @@ var qv = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/DismissableLayer/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/DismissableLayer/utils.js
 function oy(e) {
 	if (typeof e != "object" || !e) return !1;
 	let t = e.ownerDocument?.defaultView;
@@ -10937,7 +10937,7 @@ var uy, dy, fy = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/stack.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/stack.js
 function _y() {
 	let e = yy();
 	return {
@@ -10957,7 +10957,7 @@ function vy(e, t) {
 var yy, by = r((() => {
 	X(), r_(), yy = sg(() => /* @__PURE__ */ N([]));
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/FocusScope/utils.js
 function xy(e, t) {
 	let n = t;
 	for (; n;) {
@@ -11134,7 +11134,7 @@ var ky, Ay, jy, My = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Menu/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Menu/utils.js
 function Fy(e) {
 	return e ? "open" : "closed";
 }
@@ -11643,7 +11643,7 @@ var Uy, Wy, Gy, Ky, qy, Jy, Yy, Xy = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Collection/Collection.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Collection/Collection.js
 function hb(e = {}) {
 	let { key: t = "", isProvider: n = !1 } = e, r = `${t}CollectionProvider`, i;
 	n ? (i = {
@@ -11868,7 +11868,7 @@ var gb, _b = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Listbox/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Listbox/utils.js
 function wb(e, t, n) {
 	return e === void 0 ? !1 : Array.isArray(e) ? e.some((e) => Tb(e, t, n)) : Tb(e, t, n);
 }
@@ -11878,7 +11878,7 @@ function Tb(e, t, n) {
 var Eb = r((() => {
 	zh();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/RovingFocus/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/RovingFocus/utils.js
 function Db(e, t) {
 	return t === "rtl" ? e === "ArrowLeft" ? "ArrowRight" : e === "ArrowRight" ? "ArrowLeft" : e : e;
 }
@@ -12567,7 +12567,7 @@ var jb, Mb, Nb, Pb = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Popper/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Popper/utils.js
 function cx(e) {
 	return e !== null;
 }
@@ -12597,7 +12597,7 @@ function ux(e) {
 	return [t, n];
 }
 var dx = r((() => {}));
-// node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.mjs
 function fx(e, t, n) {
 	return jx(e, Ax(t, n));
 }
@@ -12701,7 +12701,7 @@ var kx, Ax, jx, Mx, Nx, Px, Fx, Ix, Lx, Rx, zx, Bx = r((() => {
 		top: "bottom"
 	}, Ix = ["left", "right"], Lx = ["right", "left"], Rx = ["top", "bottom"], zx = ["bottom", "top"];
 }));
-// node_modules/.pnpm/@floating-ui+core@1.8.0/node_modules/@floating-ui/core/dist/floating-ui.core.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@floating-ui+core@1.8.0/node_modules/@floating-ui/core/dist/floating-ui.core.mjs
 function Vx(e, t, n) {
 	let { reference: r, floating: i } = e, a = vx(t), o = yx(t), s = _x(o), c = mx(t), l = a === "y", u = r.x + r.width / 2 - i.width / 2, d = r.y + r.height / 2 - i.height / 2, f = r[s] / 2 - i[s] / 2, p;
 	switch (c) {
@@ -13035,7 +13035,7 @@ var Kx, qx, Jx, Yx, Xx, Zx, Qx, $x, eS, tS, nS = r((() => {
 		};
 	};
 }));
-// node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.dom.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@floating-ui+utils@0.2.12/node_modules/@floating-ui/utils/dist/floating-ui.utils.dom.mjs
 function rS() {
 	return typeof window < "u";
 }
@@ -13133,7 +13133,7 @@ function CS(e) {
 var wS, TS, ES, DS, OS = r((() => {
 	wS = /transform|translate|scale|rotate|perspective|filter/, TS = /paint|layout|strict|content/, ES = (e) => !!e && e !== "none";
 }));
-// node_modules/.pnpm/@floating-ui+dom@1.8.0/node_modules/@floating-ui/dom/dist/floating-ui.dom.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@floating-ui+dom@1.8.0/node_modules/@floating-ui/dom/dist/floating-ui.dom.mjs
 function kS(e) {
 	let t = vS(e), n = parseFloat(t.width) || 0, r = parseFloat(t.height) || 0, i = lS(e), a = i ? e.offsetWidth : n, o = i ? e.offsetHeight : r, s = Mx(n) !== a || Mx(r) !== o;
 	return s && (n = a, r = o), {
@@ -13448,7 +13448,7 @@ var eC, tC, nC, rC, iC, aC, oC, sC, cC, lC, uC, dC, fC = r((() => {
 		});
 	};
 }));
-// node_modules/.pnpm/@floating-ui+vue@2.0.1_vue@3.5.42_typescript@6.0.3_/node_modules/@floating-ui/vue/dist/floating-ui.vue.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@floating-ui+vue@2.0.1_vue@3.5.42_typescript@6.0.3_/node_modules/@floating-ui/vue/dist/floating-ui.vue.mjs
 function pC(e) {
 	return typeof e == "object" && !!e && "$el" in e;
 }
@@ -13871,7 +13871,7 @@ var yC = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Combobox/useComboboxContentPositioning.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Combobox/useComboboxContentPositioning.js
 function kC(e) {
 	let t = /* @__PURE__ */ N("inline"), n = /* @__PURE__ */ N(!1), r = /* @__PURE__ */ N(), i = Y(() => t.value === "popper" && !n.value), a;
 	Rb({
@@ -14817,7 +14817,7 @@ var AC = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useNonce.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useNonce.js
 function iw(e) {
 	let t = u_({ nonce: /* @__PURE__ */ N() });
 	return Y(() => e?.value || t.nonce?.value);
@@ -15082,7 +15082,7 @@ var aw = r((() => {
 })), _w, vw, yw = r((() => {
 	Xh(), X(), [_w, vw] = /*#__PURE__*/ Yh("FieldRoot");
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Checkbox/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Checkbox/utils.js
 function bw(e) {
 	return e === "indeterminate";
 }
@@ -15307,7 +15307,7 @@ var Sw = r((() => {})), Cw, ww, Tw, Ew = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Slider/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Slider/utils.js
 function kw(e = [], t, n) {
 	let r = [...e];
 	return r[n] = t, r.sort((e, t) => e - t);
@@ -15920,7 +15920,7 @@ var zw, Bw, Vw, Hw, Uw, Ww = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useIsUsingKeyboard.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/shared/useIsUsingKeyboard.js
 function dT() {
 	let e = /* @__PURE__ */ N(!1);
 	return Al(() => {
@@ -18557,7 +18557,7 @@ var fT, pT = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberFormatter.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberFormatter.mjs
 function $E(e, t = {}) {
 	let { numberingSystem: n } = t;
 	n && e.includes("-nu-") && (e.includes("-u-") || (e += "-u-"), e += `-nu-${n}`);
@@ -18628,7 +18628,7 @@ var tD, nD, rD, iD = r((() => {
 		}
 	};
 }));
-// node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberParser.mjs
+// ../../../../src/frontend/node_modules/.pnpm/@internationalized+number@3.6.9/node_modules/@internationalized/number/dist/private/NumberParser.mjs
 function aD(e, t, n) {
 	let r = oD(e, t);
 	if (!e.includes("-nu-") && !r.isValidPartialNumber(n)) {
@@ -18762,7 +18762,7 @@ var uD, dD, fD, pD, mD, hD, gD, _D = r((() => {
 })), vD = r((() => {
 	iD(), _D();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/NumberField/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/NumberField/utils.js
 function yD(e) {
 	let { disabled: t } = e, n = /* @__PURE__ */ N(), r = og(), i = /* @__PURE__ */ N(!1), a = Y(() => Vg(e.target)), o, s = "", c = 0, l = 0, u = !1, d = () => {
 		n.value !== void 0 && (window.clearTimeout(n.value), n.value = void 0);
@@ -19214,7 +19214,7 @@ var CD, wD, TD, ED = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Select/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Select/utils.js
 function LD(e, t, n) {
 	return e === void 0 ? !1 : Array.isArray(e) ? e.some((e) => RD(e, t, n)) : RD(e, t, n);
 }
@@ -20502,12 +20502,12 @@ var BD, VD, HD = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/assert.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/assert.js
 function OO(e, t = "Assertion failed!") {
 	if (!e) throw console.error(t), Error(t);
 }
 var kO = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/dom.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/dom.js
 function AO(e, t = document) {
 	return Uh ? t instanceof HTMLElement && t?.dataset?.panelGroupId === e ? t : t.querySelector(`[data-panel-group][data-panel-group-id="${e}"]`) || null : null;
 }
@@ -20527,7 +20527,7 @@ function PO(e, t, n, r = document) {
 var FO = r((() => {
 	Wh();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/events.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/events.js
 function IO(e) {
 	return e.type === "keydown";
 }
@@ -20559,7 +20559,7 @@ function BO(e, t) {
 	return n ? r : i;
 }
 var VO = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/calculate.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/calculate.js
 function HO(e, t, n, r, i) {
 	let a = n === "horizontal", o = jO(t, i);
 	OO(o);
@@ -20629,7 +20629,7 @@ function GO({ panelDataArray: e }) {
 var KO = r((() => {
 	kO(), FO(), VO();
 })), qO = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/compare.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/compare.js
 function JO(e, t, n = 10) {
 	e = Number.parseFloat(e.toFixed(n)), t = Number.parseFloat(t.toFixed(n));
 	let r = e - t;
@@ -20641,7 +20641,7 @@ function YO(e, t, n) {
 var XO = r((() => {
 	qO();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/callPanelCallbacks.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/callPanelCallbacks.js
 function ZO(e, t, n, r) {
 	t.forEach((t, i) => {
 		let a = e[i];
@@ -20659,7 +20659,7 @@ function ZO(e, t, n, r) {
 var QO = r((() => {
 	kO(), XO();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/debounce.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/debounce.js
 function $O(e, t = 10) {
 	let n = null;
 	return (...r) => {
@@ -20669,7 +20669,7 @@ function $O(e, t = 10) {
 	};
 }
 var ek = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/resizePanel.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/resizePanel.js
 function tk({ panelConstraints: e, panelIndex: t, size: n }) {
 	let r = e[t];
 	OO(r != null);
@@ -20685,7 +20685,7 @@ function tk({ panelConstraints: e, panelIndex: t, size: n }) {
 var nk = r((() => {
 	kO(), qO(), XO();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/layout.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/layout.js
 function rk(e, t) {
 	if (e.length !== t.length) return !1;
 	for (let n = 0; n < e.length; n++) if (e[n] !== t[n]) return !1;
@@ -20786,7 +20786,7 @@ function ik({ delta: e, layout: t, panelConstraints: n, pivotIndices: r, trigger
 var ak = r((() => {
 	kO(), XO(), nk();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/pivot.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/pivot.js
 function ok(e, t, n) {
 	let r = MO(e, t, n);
 	return r == null ? [-1, -1] : [r, r + 1];
@@ -20794,12 +20794,12 @@ function ok(e, t, n) {
 var sk = r((() => {
 	FO();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/rects.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/rects.js
 function ck(e, t, n) {
 	return n ? e.x < t.x + t.width && e.x + e.width > t.x && e.y < t.y + t.height && e.y + e.height > t.y : e.x <= t.x + t.width && e.x + e.width >= t.x && e.y <= t.y + t.height && e.y + e.height >= t.y;
 }
 var lk = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/stackingOrder.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/stackingOrder.js
 function uk(e, t) {
 	if (e === t) throw Error("Cannot compare node with itself");
 	let n = {
@@ -20855,7 +20855,7 @@ function gk(e) {
 var _k, vk = r((() => {
 	kO(), _k = /\b(?:position|zIndex|opacity|transform|webkitTransform|mixBlendMode|filter|webkitFilter|isolation)\b/;
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/registry.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/registry.js
 function yk() {
 	if (typeof matchMedia == "function") return matchMedia("(pointer:coarse)").matches ? "coarse" : "fine";
 }
@@ -20964,7 +20964,7 @@ function Ak(e, t) {
 var jk, Mk, Nk, Pk, Fk, Ik, Lk = r((() => {
 	VO(), lk(), vk(), Wk(), jk = yk() === "coarse", Mk = [], Nk = !1, Pk = /* @__PURE__ */ new Map(), Fk = /* @__PURE__ */ new Map(), Ik = /* @__PURE__ */ new Set();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/style.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/style.js
 function Rk(e, t) {
 	if (t) {
 		let e = !!(t & 1), n = !!(t & 2), r = !!(t & 4), i = !!(t & 8);
@@ -20999,7 +20999,7 @@ function Vk({ defaultSize: e, dragState: t, layout: n, panelData: r, panelIndex:
 var Hk, Uk, Wk = r((() => {
 	Lk(), Hk = null, Uk = null;
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/units.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/units.js
 function Gk({ sizeUnit: e, groupSizeInPixels: t, value: n }) {
 	if (n == null || e === "%") return n;
 	if (t != null && t !== 0) return n / t * 100;
@@ -21059,7 +21059,7 @@ function Jk({ layout: e, panelDataArray: t, prevGroupSize: n, nextGroupSize: r }
 	return o;
 }
 var Yk = r((() => {}));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/validation.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/validation.js
 function Xk({ layout: e, panelConstraints: t }) {
 	let n = [...e];
 	if (n.length === 0 && t.length === 0) return n;
@@ -21100,7 +21100,7 @@ function Xk({ layout: e, panelConstraints: t }) {
 var Zk = r((() => {
 	kO(), XO(), nk();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterPanelGroupBehavior.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterPanelGroupBehavior.js
 function Qk({ eagerValuesRef: e, groupId: t, layout: n, panelDataArray: r, panelGroupElement: i, setLayout: a, getPanelDataWithPercentConstraints: o }) {
 	as((e) => {
 		let r = i.value;
@@ -21176,7 +21176,7 @@ function Qk({ eagerValuesRef: e, groupId: t, layout: n, panelDataArray: r, panel
 var $k = r((() => {
 	kO(), FO(), KO(), XO(), ak(), sk(), X();
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/storage.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/utils/storage.js
 function eA(e) {
 	try {
 		if (typeof localStorage < "u") e.getItem = (e) => localStorage.getItem(e), e.setItem = (e, t) => {
@@ -21716,7 +21716,7 @@ var oA = r((() => {})), sA, cA, lA, uA, dA, fA = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterBehavior.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/composables/useWindowSplitterBehavior.js
 function hA({ disabled: e, handleId: t, resizeHandler: n, panelGroupElement: r }) {
 	as((i) => {
 		let a = r.value;
@@ -22593,7 +22593,7 @@ var gA = r((() => {
 		}
 	});
 }));
-// node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Tree/utils.js
+// ../../../../src/frontend/node_modules/.pnpm/reka-ui@2.11.0_vue@3.5.42_typescript@6.0.3_/node_modules/reka-ui/dist/Tree/utils.js
 function qA(e) {
 	return e.reduce((e, t) => (e.push(t), t.children && e.push(...qA(t.children)), e), []);
 }
@@ -24025,7 +24025,7 @@ var dN = Th({ extend: { classGroups: {
 function fN(...e) {
 	return dN(Cm(e));
 }
-// node_modules/.pnpm/fuse.js@7.0.0/node_modules/fuse.js/dist/fuse.mjs
+// ../../../../src/frontend/node_modules/.pnpm/fuse.js@7.0.0/node_modules/fuse.js/dist/fuse.mjs
 function pN(e) {
 	return Array.isArray ? Array.isArray(e) : CN(e) === "[object Array]";
 }
@@ -24898,7 +24898,7 @@ var OP = class {
 		return r;
 	}
 };
-// node_modules/.pnpm/@vueuse+integrations@14.4.0_e296e648d81c519b0c065d5abb502518/node_modules/@vueuse/integrations/dist/useFuse.js
+// ../../../../src/frontend/node_modules/.pnpm/@vueuse+integrations@14.4.0_e296e648d81c519b0c065d5abb502518/node_modules/@vueuse/integrations/dist/useFuse.js
 OP.version = "7.0.0", OP.createIndex = UN, OP.parseIndex = WN, OP.config = zN, OP.parseQuery = CP, hP(pP), X();
 function kP(e, t, n) {
 	let r = () => new OP(Pa(t) ?? [], Pa(n)?.fuseOptions), i = /* @__PURE__ */ P(r());
@@ -27828,11 +27828,29 @@ async function FR(e) {
 function IR(e, t, n) {
 	return e.every((e) => !e.nodeAvailability?.owns(n) || t[e.id] === !0);
 }
-function LR(e, t, n) {
-	return e.flatMap(({ id: e, nodeAvailability: r }) => r && (!n || n.some((e) => r.owns(e))) ? [r.available(t).then((t) => ({
-		id: e,
-		value: t
-	}))] : []);
+function LR(e, t, n, r = 3e3) {
+	return e.filter((e) => e.nodeAvailability && (!n || n.some((t) => e.nodeAvailability?.owns(t)))).map(async ({ id: e, nodeAvailability: n }) => {
+		let i = AbortSignal.timeout(r), a = t ? AbortSignal.any([t, i]) : i, o;
+		try {
+			a.throwIfAborted();
+			let t = new Promise((e, t) => {
+				o = () => t(a.reason), a.addEventListener("abort", o, { once: !0 });
+			});
+			return {
+				id: e,
+				value: await Promise.race([n.available(a), t]),
+				error: void 0
+			};
+		} catch (n) {
+			return t?.throwIfAborted(), {
+				id: e,
+				value: !1,
+				error: n ?? /* @__PURE__ */ Error("NODE_STATUS_FAILED")
+			};
+		} finally {
+			o && a.removeEventListener("abort", o);
+		}
+	});
 }
 X(), qf(), Ij(), EM();
 var RR = /* @__PURE__ */ R((e) => {
@@ -27866,7 +27884,7 @@ var RR = /* @__PURE__ */ R((e) => {
 	"detailsFirst",
 	"logOnly"
 ] });
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/searchInput.variants-NOge_52E.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/searchInput.variants-NOge_52E.js
 yj();
 var zR = _j({
 	base: "relative flex w-full cursor-text items-center rounded-lg bg-secondary text-foreground focus-within:ring-1 focus-within:ring-ring",
@@ -28541,7 +28559,7 @@ var dz = /* @__PURE__ */ R({
 		}, 16, ["class"]));
 	}
 });
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/MenuSubmenu-QHWMyfKF.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/MenuSubmenu-QHWMyfKF.js
 X();
 var fz = /* @__PURE__ */ R({
 	__name: "MenuSubmenu",
@@ -29479,10 +29497,10 @@ var $z = /* @__PURE__ */ R((e) => {
 		let t = n.value;
 		if (t.state !== "ready" || !e.active) return;
 		let r = t.data.nodes.map((e) => e.id), s = new AbortController();
-		o = s, Promise.allSettled(LR(e.bundles, s.signal, r)).then((e) => {
+		o = s, i.value = {}, Promise.allSettled(LR(e.bundles, s.signal, r)).then((e) => {
 			if (s.signal.aborted) return;
-			let t = { ...i.value }, n;
-			for (let r of e) r.status === "fulfilled" ? t[r.value.id] = r.value.value : n ??= r.reason;
+			let t = {}, n;
+			for (let r of e) r.status === "fulfilled" ? (t[r.value.id] = r.value.value, n ??= r.value.error) : n ??= r.reason;
 			i.value = t, a.value = n === void 0 ? void 0 : Ej(n);
 		});
 	}
@@ -29619,7 +29637,7 @@ function aB() {
 		error: n
 	};
 }
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/useAttrsClass.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/useAttrsClass.js
 X();
 function oB() {
 	let e = Rs();
@@ -29631,7 +29649,7 @@ function oB() {
 		})
 	};
 }
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/usePopoverSizing.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/composables/usePopoverSizing.js
 X();
 function sB(e) {
 	return Y(() => {
@@ -29639,7 +29657,7 @@ function sB(e) {
 		return t && (r.minWidth = t), n && (r.maxWidth = n), r;
 	});
 }
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/select.variants-BPn5Z7N1.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/shared/select.variants-BPn5Z7N1.js
 yj();
 var cB = _j({
 	base: "relative inline-flex cursor-pointer items-center rounded-lg border-[2.5px] border-solid bg-secondary text-foreground transition-all duration-200 ease-in-out outline-none select-none hover:bg-accent disabled:cursor-default disabled:opacity-30 disabled:hover:bg-secondary",
@@ -29669,7 +29687,7 @@ var cB = _j({
 function mB(e) {
 	e.key === "Escape" && (e.stopPropagation(), e.stopImmediatePropagation());
 }
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/select/useSelectSearch.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/select/useSelectSearch.js
 X();
 function hB(e, t) {
 	let { results: n } = kP(e, t, {
@@ -30956,7 +30974,7 @@ var vV = {
 		]))], 64));
 	}
 });
-// node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/menu/menuAnchor.js
+// ../../../../src/frontend/node_modules/.pnpm/@comfyorg+design-system@1.2_834511995a5f9693e8aabf609c55b928/node_modules/@comfyorg/design-system/dist/menu/menuAnchor.js
 function HV(e) {
 	if (e instanceof MouseEvent && (e.type !== "click" || e.detail !== 0)) return {
 		x: e.clientX,
@@ -38126,7 +38144,7 @@ function bq(e, t, n) {
 		}
 	};
 }
-// node_modules/.pnpm/fast-json-patch@3.1.3/node_modules/fast-json-patch/module/helpers.mjs
+// ../../../../src/frontend/node_modules/.pnpm/fast-json-patch@3.1.3/node_modules/fast-json-patch/module/helpers.mjs
 var xq = (function() {
 	var e = function(t, n) {
 		return e = Object.setPrototypeOf || { __proto__: [] } instanceof Array && function(e, t) {
@@ -38413,7 +38431,7 @@ function Wq(e, t) {
 	}
 	return e !== e && t !== t;
 }
-// node_modules/.pnpm/fast-json-patch@3.1.3/node_modules/fast-json-patch/module/duplex.mjs
+// ../../../../src/frontend/node_modules/.pnpm/fast-json-patch@3.1.3/node_modules/fast-json-patch/module/duplex.mjs
 var Gq = /* @__PURE__ */ i({
 	compare: () => nJ,
 	generate: () => eJ,
@@ -38518,7 +38536,7 @@ function nJ(e, t, n) {
 	var r = [];
 	return tJ(e, t, r, "", n), r;
 }
-// node_modules/.pnpm/fast-json-patch@3.1.3/node_modules/fast-json-patch/index.mjs
+// ../../../../src/frontend/node_modules/.pnpm/fast-json-patch@3.1.3/node_modules/fast-json-patch/index.mjs
 var rJ = Object.assign({}, Mq, Gq, {
 	JsonPatchError: jq,
 	deepClone: Tq,
@@ -38631,33 +38649,37 @@ function uJ(e, t, n, r) {
 	let i = t.parameters.find((e) => e.id === n) ?? t.inputs.find((e) => e.id === n && ["ASTRO_FILE_SOURCE", "ASTRO_FOLDER_SOURCE"].includes(e.type)), a = lJ(e).find((e) => e.name === n), o = e.inputs?.findIndex((e) => e.name === n) ?? -1;
 	if (!a || !i || a.disabled || a.computedDisabled || a.options?.serialize === !1 || o >= 0 && e.isInputConnected(o)) throw Error("WIDGET_NOT_EDITABLE");
 	if (!vq(i, r)) throw Error("INVALID_WIDGET_VALUE");
-	return {
+	let s = r;
+	return i.type === "FileSelections" && (r = JSON.stringify(JSON.parse(String(r)))), {
 		node: e,
 		widget: a,
-		value: r
+		value: r,
+		requested: s
 	};
 }
-function dJ(e, t) {
-	let n = new Map(e.nodes.map((e) => [e.id, e])), r = e.links.flatMap((e) => {
+function dJ(e, t, n) {
+	let r = new Map(e.nodes.map((e) => [e.id, e])), i = e.links.flatMap((e) => {
 		if (!Q(e) && !Array.isArray(e)) throw Error("INVALID_WORKFLOW_LINK");
-		let [, r, i, a, o] = Array.isArray(e) ? e : [
+		let [, i, a, o, s] = Array.isArray(e) ? e : [
 			e.id,
 			e.origin_id,
 			e.origin_slot,
 			e.target_id,
 			e.target_slot
 		];
-		return t !== void 0 && r !== t && a !== t ? [] : [{
-			from: [r, n.get(r)?.outputs?.[i]?.name],
-			to: [a, n.get(a)?.inputs?.[o]?.name]
+		return n !== void 0 && i !== n && o !== n ? [] : [{
+			from: [i, t.get(r.get(i)?.type ?? "")?.outputs[a]?.id ?? r.get(i)?.outputs?.[a]?.name],
+			to: [o, r.get(o)?.inputs?.[s]?.name],
+			origin_slot: a,
+			target_slot: s
 		}];
 	});
 	return {
-		nodes: e.nodes.filter((e) => t === void 0 || e.id === t).map(({ id: e, type: t }) => ({
+		nodes: e.nodes.filter((e) => n === void 0 || e.id === n).map(({ id: e, type: t }) => ({
 			id: e,
 			type: t
 		})),
-		edges: r
+		edges: i
 	};
 }
 function fJ(e, t, n) {
@@ -38769,34 +38791,45 @@ async function mJ(e, t, n, r, i) {
 	};
 	if (o === "draft_inspect") return {
 		...v,
-		...dJ(g)
+		...dJ(g, m)
 	};
 	let y = [], b = [];
 	if (o === "draft_node" || o === "draft_update") {
-		let e = h.nodes.find((e) => String(e.id) === String(c));
-		if (!e) throw Error("NODE_NOT_FOUND");
-		let n = m.get(e.comfyClass || e.type);
-		if (!n) throw Error("NODE_NOT_REGISTERED");
+		let r = h.nodes.find((e) => String(e.id) === String(c));
+		if (!r) throw Error("NODE_NOT_FOUND");
+		let i = m.get(r.comfyClass || r.type);
+		if (!i) throw Error("NODE_NOT_REGISTERED");
 		if (o === "draft_node") {
-			let t = lJ(e);
+			let e = lJ(r);
 			return {
 				...v,
-				...dJ(g, c),
+				...dJ(g, m, c),
 				node_id: c,
-				type: e.comfyClass || e.type,
-				editable_parameters: n.parameters.filter((n) => {
-					let r = t.find((e) => e.name === n.id), i = e.inputs?.findIndex((e) => e.name === n.id) ?? -1;
-					return v.editable && r && !r.disabled && !r.computedDisabled && r.options?.serialize !== !1 && (i < 0 || !e.isInputConnected(i));
+				type: r.comfyClass || r.type,
+				editable_parameters: i.parameters.filter((t) => {
+					let n = e.find((e) => e.name === t.id), i = r.inputs?.findIndex((e) => e.name === t.id) ?? -1;
+					return v.editable && n && !n.disabled && !n.computedDisabled && n.options?.serialize !== !1 && (i < 0 || !r.isInputConnected(i));
 				}).map((e) => e.id),
 				inputs: g.nodes.find((e) => e.id === c)?.inputs,
 				outputs: g.nodes.find((e) => e.id === c)?.outputs,
-				results: Array.from(dq.get(e)?.values() ?? [], (e) => e()),
-				parameters: Object.fromEntries([...n.parameters, ...n.inputs.filter((e) => e.type.startsWith("ASTRO_"))].map((e) => [e.id, t.find((t) => t.name === e.id)?.value])),
-				preview_ports: n.outputs.filter((e) => "preview" in e && e.preview).map((e) => e.id)
+				results: Array.from(dq.get(r)?.values() ?? [], (e) => e()),
+				source_inputs: Object.fromEntries(i.inputs.filter((e) => e.type.startsWith("ASTRO_")).map((t) => [t.id, e.find((e) => e.name === t.id)?.value])),
+				parameters: Object.fromEntries(i.parameters.map((t) => [t.id, e.find((e) => e.name === t.id)?.value])),
+				preview_ports: [...i.inputs.filter((e) => e.preview).map((e) => ({
+					direction: "input",
+					port: e.id
+				})), ...i.outputs.filter((e) => e.preview).map((e) => ({
+					direction: "output",
+					port: e.id
+				}))]
 			};
 		}
+		let a = r.comfyClass || r.type, s = await n([a]);
+		if (u(), h !== e.rootGraph || !h.nodes.includes(r) || (r.comfyClass || r.type) !== a) throw Error("CANVAS_TARGET_CHANGED");
+		if (!s(a)) throw Error("NODE_SOFTWARE_UNAVAILABLE");
 		if (!Q(t.parameters) || !Object.keys(t.parameters).length) throw Error("INVALID_PARAMETERS");
-		y = Object.entries(t.parameters).map(([t, r]) => uJ(e, n, t, r));
+		if (Object.keys(t.parameters).some((e) => !i.parameters.some((t) => t.id === e))) throw Error("WIDGET_NOT_EDITABLE");
+		y = Object.entries(t.parameters).map(([e, t]) => uJ(r, i, e, t));
 	} else {
 		if (o !== "draft_patch" && o !== "draft_replace") throw Error("INVALID_CANVAS_COMMAND");
 		let r = (e) => o === "draft_patch" ? sJ(e, t.patch) : {
@@ -38857,6 +38890,7 @@ async function mJ(e, t, n, r, i) {
 			return a.changed(), {
 				...f,
 				render: "load",
+				readback: "workflow_get",
 				modified: d.isModified || d.isTemporary
 			};
 		}
@@ -38886,24 +38920,49 @@ async function mJ(e, t, n, r, i) {
 			};
 		}
 	}
-	return {
+	return y.some((e) => !aJ(e.widget.value, e.value)) ? {
+		canvas_id: s,
+		state: "unconfirmed",
+		error: "WORKFLOW_WIDGET_READBACK_FAILED"
+	} : {
 		...f,
 		render: x.length || b.length ? "local" : "unchanged",
 		modified: d.isModified || d.isTemporary,
 		...o === "draft_update" ? {
 			node_id: c,
-			parameters: Object.fromEntries(y.map((e) => [e.widget.name, e.widget.value]))
+			parameters: Object.fromEntries(y.map((e) => [e.widget.name, e.requested]))
 		} : {
 			updated_parameters: x.length,
 			updated_layout: b.length,
 			node_ids: [...new Set(x.map((e) => Number(e.node.id)))].slice(0, 64),
-			readback: "draft_get"
+			readback: "workflow_get"
 		}
 	};
 }
 // src/host/nodeSearch.ts
 Ij();
-function hJ(e, t, n, r, i) {
+async function hJ(e) {
+	try {
+		let t = await e.api.fetchApi("/object_info", { cache: "no-store" });
+		if (t.ok) {
+			let e = await t.json();
+			if (Q(e)) return e;
+		}
+	} catch (e) {
+		console.error("Cannot read /object_info for canvas node discovery", e);
+	}
+	throw Error("NODE_DEFINITIONS_UNAVAILABLE");
+}
+function gJ(e, t, n) {
+	return [
+		e,
+		t.display_name,
+		t.category,
+		t.description,
+		...t.search_aliases ?? []
+	].some((e) => e?.toLowerCase().includes(n));
+}
+function _J(e, t, n, r, i) {
 	let a = i.query, o = i.limit ?? 10;
 	if (typeof a != "string" || a.length > 200 || i.source !== void 0 || typeof o != "number" || !Number.isInteger(o) || o < 1 || o > 10) throw Error("INVALID_CANVAS_COMMAND");
 	let s = a.trim().toLowerCase(), c;
@@ -38919,12 +38978,7 @@ function hJ(e, t, n, r, i) {
 	}
 	let l = Object.keys(e).filter((n) => {
 		let i = e[n];
-		return i.python_module === t && r(n) && [
-			n,
-			i.display_name,
-			i.category,
-			...i.search_aliases ?? []
-		].some((e) => e?.toLowerCase().includes(s));
+		return i.python_module === t && r(n) && gJ(n, i, s);
 	}).sort(), u = c, d = u === void 0 ? 0 : l.findIndex((e) => e > u), f = d < 0 ? [] : l.slice(d, d + o);
 	return {
 		count: l.length,
@@ -38943,42 +38997,50 @@ function hJ(e, t, n, r, i) {
 	};
 }
 Ij(), lM();
-function gJ() {
+function vJ() {
 	let e = NR();
 	if (!e) throw Error("NODE_SOURCE_UNAVAILABLE");
 	return e;
 }
-function _J(e, t, n) {
+function yJ(e, t, n, r = () => "en") {
 	if (typeof e.api.apiURL != "function") return;
-	let r = BI(e), i, a = new URL(e.api.apiURL("/astrophoto/v1/canvas/socket"), window.location.href);
-	a.protocol = a.protocol === "https:" ? "wss:" : "ws:", a.searchParams.set("scoped_nodes", "2");
-	let o, s = "", c, l, u, d = () => {
-		u = void 0;
+	let i = BI(e), a, o = new URL(e.api.apiURL("/astrophoto/v1/canvas/socket"), window.location.href);
+	o.protocol = o.protocol === "https:" ? "wss:" : "ws:", o.searchParams.set("scoped_nodes", "3");
+	let s, c = "", l, u, d, f = () => {
+		d = void 0;
 	};
-	async function f(e, n) {
-		let r = Number(e.expires_at) - Date.now();
-		if (r <= 0) throw Error("CANVAS_COMMAND_EXPIRED");
-		let i = await Promise.all(LR(t, AbortSignal.timeout(r), n)), a = Object.fromEntries(i.map(({ id: e, value: t }) => [e, t]));
-		return (e) => IR(t, a, e);
+	async function p(e, n, r) {
+		let i = Number(e.expires_at) - Date.now();
+		if (i <= 0) throw Error("CANVAS_COMMAND_EXPIRED");
+		let a = await Promise.all(LR(t, void 0, n, Math.min(3e3, Math.max(1, i - 300))));
+		for (let e of a) if (e.error) {
+			if (!r) throw Error("NODE_SOFTWARE_STATUS_FAILED");
+			r.length < 10 && r.push({
+				bundle: e.id,
+				reason: e.error instanceof DOMException ? e.error.name : e.error instanceof $ ? e.error.code : "NODE_SOFTWARE_STATUS_FAILED"
+			});
+		}
+		let o = Object.fromEntries(a.map(({ id: e, value: t }) => [e, t])), s = new Set(n);
+		return (e) => s.has(e) && IR(t, o, e);
 	}
-	function p() {
+	function m() {
 		let t = e.canvasOrUndefined, n = t?.canvas;
-		if (l !== n && (l?.removeEventListener("litegraph:set-graph", d), l = n, l?.addEventListener("litegraph:set-graph", d), d()), !e.isGraphReady || e.configuringGraph || r?.loading.value || !t?.graph) return;
-		let i = t.graph, a = e.extensionManager.workflow?.activeWorkflow;
-		return (u?.graph !== i || u.workflow !== a) && (u = {
-			graph: i,
+		if (u !== n && (u?.removeEventListener("litegraph:set-graph", f), u = n, u?.addEventListener("litegraph:set-graph", f), f()), !e.isGraphReady || e.configuringGraph || i?.loading.value || !t?.graph) return;
+		let r = t.graph, a = e.extensionManager.workflow?.activeWorkflow;
+		return (d?.graph !== r || d.workflow !== a) && (d = {
+			graph: r,
 			workflow: a,
 			target: crypto.randomUUID()
 		}), {
-			graph: i,
-			identity: u,
+			graph: r,
+			identity: d,
 			name: a?.filename ?? a?.path?.split("/").at(-1) ?? "",
 			modified: a?.isModified === !0,
-			scope: i === e.rootGraph ? "root" : "subgraph",
+			scope: r === e.rootGraph ? "root" : "subgraph",
 			editable: !(t.read_only || t.selectOnly || !t.allow_interaction)
 		};
 	}
-	function m(e) {
+	function h(e) {
 		let t = /* @__PURE__ */ new Set();
 		function n(e) {
 			return t.has(e) ? null : (t.add(e), [
@@ -38990,44 +39052,48 @@ function _J(e, t, n) {
 		let r = JSON.stringify(n(e.graph));
 		return e.identity.fingerprint !== r && (e.identity.fingerprint = r, e.identity.revision = crypto.randomUUID()), e.identity.revision;
 	}
-	async function h(a) {
-		if (typeof a.action == "string" && a.action.startsWith("draft_")) {
-			let t = o, s = async (t) => {
-				let n = await e.api.getNodeDefs(), r = gJ(), i = await f(a, t);
-				return (e) => n[e]?.python_module === r && i(e);
+	async function g(o) {
+		if (typeof o.action == "string" && o.action.startsWith("draft_")) {
+			let t = s, r = async (t) => {
+				let n = await hJ(e), r = vJ(), i = await p(o, t), a = new Set(PR(n, r).nodes.map((e) => e.id)), s = yz()?.registered_node_types;
+				return (e) => {
+					if (!a.has(e) || !s || !Object.hasOwn(s, e)) throw Error("NODE_NOT_REGISTERED");
+					if (!i(e)) throw Error("NODE_SOFTWARE_UNAVAILABLE");
+					return !0;
+				};
 			}, c, l = () => {
 				if (!c) {
 					c = n();
 					try {
-						cM(i), i = sM("warning", c);
+						cM(a), a = sM("warning", c);
 					} catch (e) {
 						console.warn("Could not display the auto-queue notice", e);
 					}
 				}
 			}, u = !1;
 			try {
-				let n = await mJ(e, a, s, () => t === o && o?.readyState === WebSocket.OPEN, () => {
+				let n = await mJ(e, o, r, () => t === s && s?.readyState === WebSocket.OPEN, () => {
 					u = !0, e.api.addEventListener("autoQueueGraphChanged", l), e.ui.autoQueueEnabled && e.ui.autoQueueMode === "change" && l();
-				}), i = c ? {
+				}), a = c ? {
 					warning_code: "AUTO_QUEUE_ON_CHANGE",
 					warning: c
 				} : {};
-				if (a.action === "draft_list" || n.state === "rejected" || n.state === "unconfirmed") return {
+				if (o.action === "draft_list" || n.state !== "completed") return {
 					...n,
-					...i
+					...a
 				};
 				try {
-					let e = p();
-					if (!e || !r?.canvases().some((e) => e.active && e.canvas_id === a.canvas_id)) throw Error("CANVAS_TARGET_CHANGED");
+					let e = m();
+					if (!e || !i?.canvases().some((e) => e.active && e.canvas_id === o.canvas_id)) throw Error("CANVAS_TARGET_CHANGED");
 					return {
 						...n,
-						revision: m(e),
-						...i
+						revision: h(e),
+						...a
 					};
 				} catch (e) {
 					return console.error("Cannot confirm the edited canvas revision", e), {
 						...n,
-						...i,
+						...a,
 						state: "unconfirmed",
 						error: "CANVAS_REVISION_UNAVAILABLE"
 					};
@@ -39036,55 +39102,93 @@ function _J(e, t, n) {
 				u && e.api.removeEventListener("autoQueueGraphChanged", l);
 			}
 		}
-		if (a.action === "node_search" || a.action === "node_describe") {
-			let n = await e.api.getNodeDefs(), r = yz()?.registered_node_types, i = gJ(), o = (e) => !!(r && Object.hasOwn(r, e));
-			if (a.action === "node_describe") {
-				let e = a.node_type;
-				if (typeof e != "string" || !Object.hasOwn(n, e)) throw Error("NODE_NOT_REGISTERED");
-				if (n[e].python_module !== i) throw Error("NODE_SOURCE_RESTRICTED");
-				if (!(await f(a, [e]))(e)) throw Error("NODE_SOFTWARE_UNAVAILABLE");
-				return {
-					state: "completed",
-					node_type: e,
-					addable: o(e),
-					source: i,
-					preview_capability: t.some((t) => t.supportsNodePreview?.(e)),
-					definition: n[e]
-				};
+		if (o.action === "node_search" || o.action === "node_describe") {
+			let t = r(), [n, i] = await Promise.all([
+				hJ(e),
+				_q(e),
+				t === "zh" ? Gz() : void 0
+			]), a = yz()?.registered_node_types;
+			if (!a) throw Error("NODE_REGISTRY_UNAVAILABLE");
+			let s = vJ(), c = (e) => Object.hasOwn(a, e), l = Object.create(null), u = [], d = String(o.query ?? "").trim().toLowerCase();
+			for (let e of PR(n, s).nodes) {
+				let r = e.id;
+				if (o.action === "node_describe" && r !== o.node_type) continue;
+				let a = i.get(r);
+				if (a?.mode !== "declared" || !c(r)) continue;
+				let f = Xz(e, t), m = t === "zh" ? a.zh : a.definition, h = f.title === e.title && m.display_name || f.title, g = e.category.split("/").map((e) => Yz(e, t)).join("/");
+				if (l[r] = {
+					...n[r],
+					display_name: h,
+					category: g,
+					description: m.description || f.description,
+					search_aliases: [
+						...f.aliases,
+						f.title,
+						e.title,
+						e.category,
+						f.description,
+						g.split("/").slice(1).join(" / ")
+					]
+				}, o.action === "node_describe") {
+					if (!(await p(o, [r]))(r)) throw Error("NODE_SOFTWARE_UNAVAILABLE");
+					let { inputs: e, outputs: t, extra_inputs: n, parameters: i, bundle: a, batch: c } = m;
+					return {
+						state: "completed",
+						node_type: r,
+						addable: !0,
+						source: s,
+						preview_capability: [...e, ...t].some((e) => e.preview),
+						definition: {
+							display_name: h,
+							category: g,
+							description: l[r].description,
+							inputs: e,
+							outputs: t,
+							extra_inputs: n,
+							parameters: i,
+							bundle: a,
+							batch: c
+						}
+					};
+				}
+				gJ(r, l[r], d) && u.push(r);
 			}
+			if (o.action === "node_describe") throw typeof o.node_type == "string" && Object.hasOwn(n, o.node_type) && n[o.node_type].python_module !== s ? Error("NODE_SOURCE_RESTRICTED") : Error("NODE_NOT_REGISTERED");
+			let f = [];
 			return {
 				state: "completed",
-				...hJ(n, i, o, await f(a), a)
+				..._J(l, s, c, await p(o, u, f), o),
+				...f.length ? { warnings: f } : {}
 			};
 		}
-		let s = p();
-		if (!s) throw Error("CANVAS_UNAVAILABLE");
-		if (a.target_id !== void 0 && a.target_id !== s.identity.target) throw Error("CANVAS_TARGET_CHANGED");
-		let c = {
-			target_id: s.identity.target,
-			workflow_name: s.name,
-			unsaved: s.modified,
-			scope: s.scope,
-			editable: s.editable
+		let c = m();
+		if (!c) throw Error("CANVAS_UNAVAILABLE");
+		if (o.target_id !== void 0 && o.target_id !== c.identity.target) throw Error("CANVAS_TARGET_CHANGED");
+		let l = {
+			target_id: c.identity.target,
+			workflow_name: c.name,
+			unsaved: c.modified,
+			scope: c.scope,
+			editable: c.editable
 		};
-		if (a.action === "inspect" && a.summary === !0) return {
+		if (o.action === "inspect" && o.summary === !0) return {
 			state: "completed",
-			...c
+			...l
 		};
-		let l = m(s), u = (e = !0) => {
-			if (p()?.identity.target !== s.identity.target || a.target_id !== s.identity.target) throw Error("CANVAS_TARGET_CHANGED");
-			if (e && a.expected_revision !== void 0 && m(s) !== a.expected_revision) throw Error("GRAPH_CONFLICT");
+		let u = h(c), d = (e = !0) => {
+			if (m()?.identity.target !== c.identity.target || o.target_id !== c.identity.target) throw Error("CANVAS_TARGET_CHANGED");
+			if (e && o.expected_revision !== void 0 && h(c) !== o.expected_revision) throw Error("GRAPH_CONFLICT");
 		};
-		if (a.action === "node_inspect") {
-			u();
-			let e = s.graph.nodes.find((e) => Number(e.id) === a.node_id);
+		if (o.action === "node_inspect") {
+			d();
+			let e = c.graph.nodes.find((e) => Number(e.id) === o.node_id);
 			if (!e) throw Error("NODE_NOT_FOUND");
 			let n = t.map((t) => t.inspectNode?.(e)).find(Boolean);
 			return {
 				state: "completed",
-				...c,
-				revision: l,
-				node_id: a.node_id,
+				...l,
+				revision: u,
+				node_id: o.node_id,
 				preview_capability: !!n,
 				parameters: n ? n.parameters : XK(e).parameters,
 				...n ? {
@@ -39095,35 +39199,35 @@ function _J(e, t, n) {
 				} : {}
 			};
 		}
-		if (a.action === "workflow_run") {
-			if (s.scope !== "root") throw Error("ROOT_GRAPH_REQUIRED");
-			if (typeof a.command_id != "string") throw Error("INVALID_CANVAS_COMMAND");
-			let t = await tq(e, a.command_id, u);
+		if (o.action === "workflow_run") {
+			if (c.scope !== "root") throw Error("ROOT_GRAPH_REQUIRED");
+			if (typeof o.command_id != "string") throw Error("INVALID_CANVAS_COMMAND");
+			let t = await tq(e, o.command_id, d);
 			return {
 				...t,
-				...t.reused ? {} : { submitted_revision: l }
+				...t.reused ? {} : { submitted_revision: u }
 			};
 		}
-		if (typeof a.action == "string" && a.action.startsWith("workflow_")) {
-			if (a.action === "workflow_save" && s.scope !== "root") throw Error("ROOT_GRAPH_REQUIRED");
-			let t = await lq(e, a, () => {
-				if (a.action === "workflow_save") u();
-				else if (p()?.identity.target !== s.identity.target) throw Error("CANVAS_TARGET_CHANGED");
-			}), n = p();
+		if (typeof o.action == "string" && o.action.startsWith("workflow_")) {
+			if (o.action === "workflow_save" && c.scope !== "root") throw Error("ROOT_GRAPH_REQUIRED");
+			let t = await lq(e, o, () => {
+				if (o.action === "workflow_save") d();
+				else if (m()?.identity.target !== c.identity.target) throw Error("CANVAS_TARGET_CHANGED");
+			}), n = m();
 			return {
 				state: "completed",
 				...t,
 				...n ? {
 					target_id: n.identity.target,
-					revision: m(n),
+					revision: h(n),
 					unsaved: n.modified || e.extensionManager.workflow.activeWorkflow?.isTemporary === !0
 				} : {}
 			};
 		}
-		if (a.action === "canvas_list_subgraphs" || a.action === "canvas_open_subgraph") {
+		if (o.action === "canvas_list_subgraphs" || o.action === "canvas_open_subgraph") {
 			let t = [{
 				graph_id: "root",
-				name: s.name,
+				name: c.name,
 				scope: "root"
 			}], n = /* @__PURE__ */ new Map(), r = (e, i) => {
 				for (let a of e.nodes) {
@@ -39137,13 +39241,13 @@ function _J(e, t, n) {
 					}), r(a.subgraph, e));
 				}
 			};
-			if (r(e.rootGraph, "root"), a.action === "canvas_list_subgraphs") return {
+			if (r(e.rootGraph, "root"), o.action === "canvas_list_subgraphs") return {
 				state: "completed",
-				...c,
+				...l,
 				graphs: t
 			};
-			u();
-			let i = a.graph_id;
+			d();
+			let i = o.graph_id;
 			if (typeof i != "string" || i !== "root" && !n.has(i)) throw Error("SUBGRAPH_NOT_FOUND");
 			if (e.canvas.setGraph(e.rootGraph), i !== "root") {
 				let t = "root";
@@ -39154,53 +39258,53 @@ function _J(e, t, n) {
 				}
 			}
 			e.extensionManager.workflow.updateActiveGraph();
-			let o = p();
-			if (!o) throw Error("CANVAS_UNAVAILABLE");
+			let a = m();
+			if (!a) throw Error("CANVAS_UNAVAILABLE");
 			return {
 				state: "completed",
-				target_id: o.identity.target,
-				revision: m(o),
-				scope: o.scope
+				target_id: a.identity.target,
+				revision: h(a),
+				scope: a.scope
 			};
 		}
-		if (a.action === "apply") {
-			if (!s.editable) throw Error("CANVAS_READ_ONLY");
-			if (a.target_id !== s.identity.target || !l || l !== a.expected_revision) return {
+		if (o.action === "apply") {
+			if (!c.editable) throw Error("CANVAS_READ_ONLY");
+			if (o.target_id !== c.identity.target || !u || u !== o.expected_revision) return {
 				state: "rejected",
 				error: "GRAPH_CONFLICT",
-				...c,
-				revision: l
+				...l,
+				revision: u
 			};
-			let n, r = o, i = Array.isArray(a.commands) ? a.commands.flatMap((e) => Q(e) && e.action === "add_node" && typeof e.node_type == "string" ? [e.node_type] : []) : [];
+			let n, r = s, i = Array.isArray(o.commands) ? o.commands.flatMap((e) => Q(e) && e.action === "add_node" && typeof e.node_type == "string" ? [e.node_type] : []) : [];
 			if (i.length) {
-				let t = gJ(), s = await e.api.getNodeDefs(), c = (e) => Object.hasOwn(s, e) && s[e].python_module === t, l = await f(a, i.filter(c));
+				let t = vJ(), a = await hJ(e), c = (e) => Object.hasOwn(a, e) && a[e].python_module === t, l = await p(o, i.filter(c));
 				if (n = (e) => {
 					if (!c(e)) throw Error("NODE_SOURCE_RESTRICTED");
 					if (!l(e)) throw Error("NODE_SOFTWARE_UNAVAILABLE");
-				}, r !== o || r?.readyState !== WebSocket.OPEN) throw Error("CANVAS_UNAVAILABLE");
-				if (typeof a.expires_at != "number" || Date.now() > a.expires_at) throw Error("CANVAS_COMMAND_EXPIRED");
-				if (u(), !p()?.editable) throw Error("CANVAS_READ_ONLY");
+				}, r !== s || r?.readyState !== WebSocket.OPEN) throw Error("CANVAS_UNAVAILABLE");
+				if (typeof o.expires_at != "number" || Date.now() > o.expires_at) throw Error("CANVAS_COMMAND_EXPIRED");
+				if (d(), !m()?.editable) throw Error("CANVAS_READ_ONLY");
 			}
-			let d = document.activeElement?.closest("input,textarea,select,[contenteditable=\"true\"]");
-			if (e.canvas.isDragging || d && (e.canvasContainer?.contains(d) || d.closest(".ap-inspector, .graphdialog"))) throw Error("CANVAS_EDIT_IN_PROGRESS");
-			let h = $K(e, s.graph, a.commands, n), g = new Set(h.results.filter((e) => e.action === "set_parameters" && Q(e.values) && Object.keys(e.values).length > 0).map((e) => e.node_id));
-			for (let e of s.graph.nodes) if (g.has(Number(e.id))) for (let n of t) try {
+			let a = document.activeElement?.closest("input,textarea,select,[contenteditable=\"true\"]");
+			if (e.canvas.isDragging || a && (e.canvasContainer?.contains(a) || a.closest(".ap-inspector, .graphdialog"))) throw Error("CANVAS_EDIT_IN_PROGRESS");
+			let f = $K(e, c.graph, o.commands, n), g = new Set(f.results.filter((e) => e.action === "set_parameters" && Q(e.values) && Object.keys(e.values).length > 0).map((e) => e.node_id));
+			for (let e of c.graph.nodes) if (g.has(Number(e.id))) for (let n of t) try {
 				n.onNodeParametersApplied?.(e);
 			} catch (e) {
 				console.error("Could not request preview after applying node parameters", e);
 			}
 			return {
-				...h,
-				...c,
-				revision: m(s)
+				...f,
+				...l,
+				revision: h(c)
 			};
 		}
-		let d = a.action === "find" && typeof a.query == "string" ? a.query.toLocaleLowerCase() : "", h = s.graph.nodes.filter((e) => a.node_id === void 0 ? [
+		let f = o.action === "find" && typeof o.query == "string" ? o.query.toLocaleLowerCase() : "", g = c.graph.nodes.filter((e) => o.node_id === void 0 ? [
 			e.title,
 			e.comfyClass,
 			e.type
-		].some((e) => e?.toLocaleLowerCase().includes(d)) : Number(e.id) === a.node_id).map(XK), g = s.graph.nodes.flatMap((e) => (e.inputs ?? []).flatMap((t, n) => {
-			let r = YK(s.graph, e, n);
+		].some((e) => e?.toLocaleLowerCase().includes(f)) : Number(e.id) === o.node_id).map(XK), _ = c.graph.nodes.flatMap((e) => (e.inputs ?? []).flatMap((t, n) => {
+			let r = YK(c.graph, e, n);
 			return r ? [{
 				id: r.id,
 				from: {
@@ -39215,15 +39319,15 @@ function _J(e, t, n) {
 		}));
 		return {
 			state: "completed",
-			...c,
-			revision: l,
-			nodes: h,
-			...a.action === "inspect" ? { links: g } : {}
+			...l,
+			revision: u,
+			nodes: g,
+			...o.action === "inspect" ? { links: _ } : {}
 		};
 	}
-	function g() {
-		let e = new WebSocket(a);
-		o = e;
+	function _() {
+		let e = new WebSocket(o);
+		s = e;
 		let t = /* @__PURE__ */ new Set([
 			"draft_save",
 			"draft_save_as",
@@ -39240,31 +39344,31 @@ function _J(e, t, n) {
 			"workflow_run",
 			"canvas_open_subgraph"
 		]), n = !1;
-		e.onmessage = async (i) => {
+		e.onmessage = async (r) => {
 			try {
-				let a = JSON.parse(i.data);
-				if (o !== e || !Q(a)) return;
+				let a = JSON.parse(r.data);
+				if (s !== e || !Q(a)) return;
 				if (typeof a.session_id == "string") {
-					s = a.session_id, r?.setConnection(e);
+					c = a.session_id, i?.setConnection(e);
 					return;
 				}
 				if (Q(a.cache_result)) {
-					r?.acknowledge(e, a.cache_result);
+					i?.acknowledge(e, a.cache_result);
 					return;
 				}
-				if (!s || typeof a.command_id != "string" || e.readyState !== WebSocket.OPEN) return;
-				let c = a.command_id, l;
+				if (!c || typeof a.command_id != "string" || e.readyState !== WebSocket.OPEN) return;
+				let o = a.command_id, l;
 				try {
 					if (typeof a.expires_at != "number" || Date.now() > a.expires_at) throw Error("CANVAS_COMMAND_EXPIRED");
 					if (typeof a.action == "string" && t.has(a.action)) {
 						if (n) throw Error("CANVAS_BUSY");
 						n = !0;
 						try {
-							l = await h(a);
+							l = await g(a);
 						} finally {
 							n = !1;
 						}
-					} else l = await h(a);
+					} else l = await g(a);
 				} catch (e) {
 					l = e instanceof $ ? {
 						state: "rejected",
@@ -39280,44 +39384,44 @@ function _J(e, t, n) {
 				if (e.readyState !== WebSocket.OPEN) return;
 				let u = JSON.stringify({
 					...l,
-					command_id: c
+					command_id: o
 				}), d = a.action === "workflow_get" || a.action === "draft_get" ? 4194303 : 245760;
 				e.send(new TextEncoder().encode(u).length <= d ? u : JSON.stringify({
-					command_id: c,
+					command_id: o,
 					state: t.has(String(a.action)) && l.state !== "rejected" ? "unconfirmed" : "rejected",
 					error: "CANVAS_RESULT_TOO_LARGE"
 				}));
 			} catch {}
 		}, e.onclose = () => {
-			s = "", r?.setConnection(), d(), c = window.setTimeout(g, 2e3);
+			c = "", i?.setConnection(), f(), l = window.setTimeout(_, 2e3);
 		};
 	}
 	window.addEventListener("pagehide", () => {
-		clearTimeout(c), o && (o.onclose = null, o.close()), s = "", r?.setConnection(), d();
+		clearTimeout(l), s && (s.onclose = null, s.close()), c = "", i?.setConnection(), f();
 	}), window.addEventListener("pageshow", () => {
-		(!o || o.readyState >= WebSocket.CLOSING) && g();
-	}), g();
+		(!s || s.readyState >= WebSocket.CLOSING) && _();
+	}), _();
 }
 Ij(), fm();
-function vJ(e, t = crypto.randomUUID()) {
-	yJ(e, t);
+function bJ(e, t = crypto.randomUUID()) {
+	xJ(e, t);
 	let n = e.onRemoved;
 	return e.onRemoved = function() {
-		n?.call(this), bJ(t);
+		n?.call(this), SJ(t);
 	}, t;
 }
-function yJ(e, n = "") {
+function xJ(e, n = "") {
 	let r = e.widgets?.find((e) => e.name === "astrophoto_result_scope");
 	r && (r.hidden = !0, r.serialize = !1, r.serializeValue = async () => {
 		let e = await BI(t)?.tabId();
 		return e ? "tab:" + e : n;
 	});
 }
-function bJ(e) {
+function SJ(e) {
 	Mj("/astrophoto/v1/node-results/" + e, "DELETE").catch((e) => console.warn("AstroPhoto node result cleanup failed", e));
 }
 lm(), dm(), X(), Ij();
-function xJ(e, t) {
+function CJ(e, t) {
 	NK(new URL(
 		/* @vite-ignore */
 		"./assets/main.css",
@@ -39337,12 +39441,12 @@ function xJ(e, t) {
 			let { global: r } = cm(t);
 			BK(e, (e) => r.t(e)), um(e, document.documentElement, (e) => {
 				r.locale.value = e;
-			}), OL(n.ready, n.foreground, (e, t, n) => r.t(e, t ?? {}, n ?? "")), sK(e, t), _J(e, t, () => r.t("canvasBridge.autoQueue")), Mj("/astrophoto/v1/diagnostics/frontend-started", "POST", {}).catch((e) => {
+			}), OL(n.ready, n.foreground, (e, t, n) => r.t(e, t ?? {}, n ?? "")), sK(e, t), yJ(e, t, () => r.t("canvasBridge.autoQueue"), () => r.locale.value), Mj("/astrophoto/v1/diagnostics/frontend-started", "POST", {}).catch((e) => {
 				console.warn("AstroPhoto initialized, but its startup event could not be recorded", e);
 			});
 		},
 		nodeCreated(e) {
-			yJ(e);
+			xJ(e);
 		},
 		beforeLoadGraph() {
 			BI(e)?.beginLoad();
@@ -39365,38 +39469,38 @@ function xJ(e, t) {
 }
 // src/host/runFileNode.ts
 Ij();
-var SJ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e);
-function CJ(e, t) {
+var wJ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e);
+function TJ(e, t) {
 	return e.extensionManager.workflow.nodeToNodeLocatorId(t);
 }
-function wJ(e) {
+function EJ(e) {
 	return e.widgets?.find((e) => e.type === "astrophoto-source");
 }
-async function TJ(e, t, n, r, i) {
-	let a = wJ(t);
+async function DJ(e, t, n, r, i) {
+	let a = EJ(t);
 	if (a) {
 		let e = a.value;
 		if (typeof e != "string" || !e) throw Error("SOURCE_UNAVAILABLE");
-		if (!SJ(e)) return e;
+		if (!wJ(e)) return e;
 		let t = await Oj((n === "FOLDER_PATH" ? "/astrophoto/v1/storage/collection-folder/" : "/astrophoto/v1/assets/") + encodeURIComponent(e) + (n === "IMAGE_PATH" ? "/path" : ""), i);
 		if (Q(t) && typeof t.path == "string" && t.path) return t.path;
 		throw Error("SOURCE_UNAVAILABLE");
 	}
-	let o = e.nodeOutputs?.[CJ(e, t)]?.astrophoto_paths, s = Array.isArray(o) ? o[r] : void 0;
+	let o = e.nodeOutputs?.[TJ(e, t)]?.astrophoto_paths, s = Array.isArray(o) ? o[r] : void 0;
 	if (typeof s == "string" && s) return s;
 	throw Error("SOURCE_UNAVAILABLE");
 }
 // src/node_components/preview/fitsPreview.ts
 Ij();
-function EJ(e) {
+function OJ(e) {
 	return /\.(fits?|fts)$/i.test(e);
 }
-var DJ = [
+var kJ = [
 	"none",
 	"normal",
 	"strong"
 ];
-async function OJ(e, t, n = {}) {
+async function AJ(e, t, n = {}) {
 	let { blob: r, headers: i } = await Fj("/astrophoto/v1/node-components/fits-preview", "POST", {
 		image_path: e,
 		...n
@@ -39417,8 +39521,8 @@ async function OJ(e, t, n = {}) {
 		bitpix: Number.isFinite(l) ? l : void 0
 	};
 }
-async function kJ(e, t, n, r, i, a) {
-	let o = await OJ(e, i, {
+async function jJ(e, t, n, r, i, a) {
+	let o = await AJ(e, i, {
 		display_factor: t,
 		display_linked: n,
 		display_stretch_mode: r,
@@ -39435,10 +39539,10 @@ async function kJ(e, t, n, r, i, a) {
 	};
 }
 X(), qf(), Tj();
-function AJ(e) {
+function MJ(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var jJ = /* @__PURE__ */ R((e) => {
+var NJ = /* @__PURE__ */ R((e) => {
 	let { t } = hf(), n = vs();
 	return () => {
 		let r, i, { expanded: a, images: o, status: s, badge: c, imageClassName: l = "", content: u, onToggle: d, onCompare: f, onRefresh: p, onReset: m, onCancel: h } = e, g = e.refreshLabel ?? t("actions.refresh"), _ = t("nodePreview.reset");
@@ -39457,7 +39561,7 @@ var jJ = /* @__PURE__ */ R((e) => {
 					class: "icon-[lucide--chevron-right] size-4",
 					"aria-hidden": "true"
 				}, null), t("nodePreview.preview")] }),
-				e.stretchMode && e.onStretchModeChange && DJ.map((n) => {
+				e.stretchMode && e.onStretchModeChange && kJ.map((n) => {
 					let r;
 					return J(Z, K({
 						key: n,
@@ -39467,7 +39571,7 @@ var jJ = /* @__PURE__ */ R((e) => {
 					}, {
 						type: "button",
 						onClick: () => e.onStretchModeChange?.(n)
-					}), AJ(r = t("nodePreview.stretchModes." + n)) ? r : { default: () => [r] });
+					}), MJ(r = t("nodePreview.stretchModes." + n)) ? r : { default: () => [r] });
 				}),
 				f && J(Z, K({
 					class: "ap-node-compare",
@@ -39520,7 +39624,7 @@ var jJ = /* @__PURE__ */ R((e) => {
 				}, {
 					type: "button",
 					onClick: () => e.onDisplayAutoStretchChange?.(!e.displayAutoStretch)
-				}), AJ(r = t("nodePreview.autoStretch")) ? r : { default: () => [r] }),
+				}), MJ(r = t("nodePreview.autoStretch")) ? r : { default: () => [r] }),
 				e.onDisplayLinkedChange && J(Z, K({
 					variant: "secondary",
 					size: "sm",
@@ -39530,7 +39634,7 @@ var jJ = /* @__PURE__ */ R((e) => {
 				}, {
 					type: "button",
 					onClick: () => e.onDisplayLinkedChange?.(!e.displayLinked)
-				}), AJ(i = t("nodePreview.linkChannels")) ? i : { default: () => [i] }),
+				}), MJ(i = t("nodePreview.linkChannels")) ? i : { default: () => [i] }),
 				h && J(Z, K({
 					class: "ap-node-cancel",
 					variant: "secondary",
@@ -39594,9 +39698,9 @@ var jJ = /* @__PURE__ */ R((e) => {
 }, { props: /* @__PURE__ */ "expanded.images.status.badge.factor.factorDisabled.onFactorChange.displayFactor.onDisplayFactorChange.displayLinked.onDisplayLinkedChange.displayAutoStretch.onDisplayAutoStretchChange.stretchMode.onStretchModeChange.imageClassName.imageAlt.content.onToggle.onCompare.files.fileValue.filesId.onFileChange.onRefresh.refreshLabel.refreshDisabled.onReset.onCancel.cancelling".split(".") });
 // src/node_components/preview/sessionSettings.ts
 X();
-var MJ = /* @__PURE__ */ new WeakMap();
-function NJ(e) {
-	let t = MJ.get(e);
+var PJ = /* @__PURE__ */ new WeakMap();
+function FJ(e) {
+	let t = PJ.get(e);
 	if (!t) {
 		let n = /* @__PURE__ */ N();
 		t = {
@@ -39607,12 +39711,12 @@ function NJ(e) {
 				}
 			}),
 			linked: /* @__PURE__ */ N(!0)
-		}, MJ.set(e, t);
+		}, PJ.set(e, t);
 	}
 	return t;
 }
 kh(), X(), rj();
-var PJ = /* @__PURE__ */ R({
+var IJ = /* @__PURE__ */ R({
 	__name: "SplitterGroup",
 	props: {
 		id: {},
@@ -39643,7 +39747,7 @@ var PJ = /* @__PURE__ */ R({
 	}
 });
 kh(), X(), rj();
-var FJ = /* @__PURE__ */ R({
+var LJ = /* @__PURE__ */ R({
 	__name: "SplitterPanel",
 	props: {
 		collapsedSize: {},
@@ -39678,7 +39782,7 @@ var FJ = /* @__PURE__ */ R({
 	}
 });
 kh(), X(), rj();
-var IJ = /* @__PURE__ */ R({
+var RJ = /* @__PURE__ */ R({
 	__name: "SplitterResizeHandle",
 	props: {
 		id: {},
@@ -39706,38 +39810,38 @@ var IJ = /* @__PURE__ */ R({
 	}
 });
 aj(), lj(), dj(), X(), qf(), Tj(), rj(), r_();
-function LJ(e) {
+function zJ(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var RJ = [
+var BJ = [
 	"side",
 	"wipe",
 	"single"
-], zJ = {
+], VJ = {
 	side: "M3 5h18v14H3z M12 5v14",
 	wipe: "M3 5h18v14H3z M12 2v20 M8 12h8",
 	single: "M3 5h18v14H3z M7 9h10v6H7z"
-}, BJ = (e, t, n) => Math.max(t, Math.min(n, e)), VJ = {
+}, HJ = (e, t, n) => Math.max(t, Math.min(n, e)), UJ = {
 	width: 480,
 	height: 360
 };
-function HJ(e) {
+function WJ(e) {
 	return {
-		width: Math.round(BJ(e.width, VJ.width, window.innerWidth * .96)),
-		height: Math.round(BJ(e.height, VJ.height, window.innerHeight * .94))
+		width: Math.round(HJ(e.width, UJ.width, window.innerWidth * .96)),
+		height: Math.round(HJ(e.height, UJ.height, window.innerHeight * .94))
 	};
 }
-function UJ() {
-	return HJ({
+function GJ() {
+	return WJ({
 		width: window.innerWidth * .96,
 		height: window.innerHeight * .94
 	});
 }
-var WJ = /* @__PURE__ */ R((e) => {
-	let { t } = hf(), n = /* @__PURE__ */ N(null), r = /* @__PURE__ */ N(null), i = vs(), a = Xg("(max-width: 600px)"), o = /* @__PURE__ */ N(null), s = 73, c = /* @__PURE__ */ N(UJ()), l = /* @__PURE__ */ N(!1), u = () => {
-		l.value = !1, c.value = UJ();
+var KJ = /* @__PURE__ */ R((e) => {
+	let { t } = hf(), n = /* @__PURE__ */ N(null), r = /* @__PURE__ */ N(null), i = vs(), a = Xg("(max-width: 600px)"), o = /* @__PURE__ */ N(null), s = 73, c = /* @__PURE__ */ N(GJ()), l = /* @__PURE__ */ N(!1), u = () => {
+		l.value = !1, c.value = GJ();
 	}, d = () => {
-		c.value = l.value ? HJ(c.value) : UJ();
+		c.value = l.value ? WJ(c.value) : GJ();
 	};
 	window.addEventListener("resize", d), L(a, async (e) => {
 		await Go(), o.value?.resize(e ? 58 : s);
@@ -39767,7 +39871,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 	});
 	function E(e) {
 		let t, n = (n) => {
-			t && (c.value = HJ({
+			t && (c.value = WJ({
 				width: e === "y" ? t.size.width : t.size.width + n.clientX - t.x,
 				height: e === "x" ? t.size.height : t.size.height + n.clientY - t.y
 			}));
@@ -39812,7 +39916,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 		}
 		function fe(e) {
 			let t = e.currentTarget.parentElement?.getBoundingClientRect();
-			t?.width && _(BJ((e.clientX - t.left) * 100 / t.width, 0, 100));
+			t?.width && _(HJ((e.clientX - t.left) * 100 / t.width, 0, 100));
 		}
 		let pe = () => {
 			x(!1), C({
@@ -39821,7 +39925,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 			}), y(1);
 		}, me = () => {
 			pe(), x(!0);
-		}, he = (e) => y(BJ(v.value * e, .1, 16));
+		}, he = (e) => y(HJ(v.value * e, .1, 16));
 		function ge(e, n) {
 			let r = T?.[e], i = {
 				"--ap-img-zoom": v.value,
@@ -39863,7 +39967,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 		}, { onCancel: j }, { onKeydown: (e) => {
 			e.stopPropagation(), e.key === "Escape" && (e.preventDefault(), j());
 		} }), [
-			J("header", null, [J("div", { class: "ap-inspector-title" }, [J("strong", null, [D]), O && J(GJ, { text: O }, null)]), J(Z, {
+			J("header", null, [J("div", { class: "ap-inspector-title" }, [J("strong", null, [D]), O && J(qJ, { text: O }, null)]), J(Z, {
 				variant: "muted-textonly",
 				size: "icon",
 				asChild: !0
@@ -39877,7 +39981,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 				class: "icon-[lucide--x] size-4",
 				"aria-hidden": "true"
 			}, null)])] })]),
-			J(PJ, {
+			J(IJ, {
 				class: "ap-inspector-layout",
 				direction: a.value ? "vertical" : "horizontal",
 				keyboardResizeBy: 3,
@@ -39885,7 +39989,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 					!a.value && e[0] !== void 0 && (s = e[0]);
 				}
 			}, { default: () => [
-				J(FJ, {
+				J(LJ, {
 					ref: o,
 					defaultSize: a.value ? 58 : 73,
 					minSize: 40,
@@ -39903,7 +40007,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 							compact: !0,
 							onChange: (t) => e.onFileChange?.(t)
 						}, null)]),
-						!ne && !e.singleImage && J("div", { class: "ap-inspector-modes" }, [RJ.map((e) => J(Z, K({
+						!ne && !e.singleImage && J("div", { class: "ap-inspector-modes" }, [BJ.map((e) => J(Z, K({
 							key: e,
 							size: "icon",
 							variant: le === e ? "primary" : "secondary"
@@ -39922,7 +40026,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 							fill: "none",
 							stroke: "currentColor",
 							"aria-hidden": "true"
-						}, [J("path", { d: zJ[e] }, null)])] }))]),
+						}, [J("path", { d: VJ[e] }, null)])] }))]),
 						J("div", { class: "ap-inspector-actions" }, [
 							A,
 							!ne && !ce && le === "single" && J(Z, K({
@@ -39931,7 +40035,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 							}, {
 								type: "button",
 								onClick: () => h(m.value === "before" ? "after" : "before")
-							}), LJ(l = se(m.value === "before" ? "after" : "before")) ? l : { default: () => [l] }),
+							}), zJ(l = se(m.value === "before" ? "after" : "before")) ? l : { default: () => [l] }),
 							ie && J(Z, K({
 								variant: "secondary",
 								size: "md",
@@ -39994,7 +40098,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 										Home: 0,
 										End: 100
 									};
-									e.key in t && (e.preventDefault(), e.stopPropagation(), _(BJ(t[e.key], 0, 100)));
+									e.key in t && (e.preventDefault(), e.stopPropagation(), _(HJ(t[e.key], 0, 100)));
 								}
 							}, null)
 						])
@@ -40030,30 +40134,30 @@ var WJ = /* @__PURE__ */ R((e) => {
 						}, {
 							type: "button",
 							onClick: pe
-						}), LJ(d = t("nodePreview.fit")) ? d : { default: () => [d] })
+						}), zJ(d = t("nodePreview.fit")) ? d : { default: () => [d] })
 					])
 				])] }),
-				J(IJ, {
+				J(RJ, {
 					class: "ap-inspector-splitter ap-inspector-splitter-x",
 					disabled: a.value,
 					"aria-label": t("nodePreview.adjustWidth")
 				}, null),
-				J(FJ, {
+				J(LJ, {
 					defaultSize: a.value ? 42 : 27,
 					minSize: 20,
 					maxSize: 60
-				}, { default: () => [J(PJ, {
+				}, { default: () => [J(IJ, {
 					class: "ap-inspector-info",
 					direction: "vertical",
 					keyboardResizeBy: 3
-				}, { default: () => [te && J(q, null, [J(FJ, {
+				}, { default: () => [te && J(q, null, [J(LJ, {
 					defaultSize: 50,
 					minSize: 15,
 					maxSize: 75
-				}, { default: () => [J("section", { id: i + "-analysis" }, [J("h3", null, [t("nodePreview.analysis")]), te])] }), J(IJ, {
+				}, { default: () => [J("section", { id: i + "-analysis" }, [J("h3", null, [t("nodePreview.analysis")]), te])] }), J(RJ, {
 					class: "ap-inspector-splitter ap-inspector-splitter-y",
 					"aria-label": t("nodePreview.adjustHeight")
-				}, null)]), J(FJ, {
+				}, null)]), J(LJ, {
 					defaultSize: te ? 50 : 100,
 					minSize: 25,
 					maxSize: te ? 85 : 100
@@ -40100,7 +40204,7 @@ var WJ = /* @__PURE__ */ R((e) => {
 	"onReset",
 	"onClose"
 ] });
-function GJ({ text: e }) {
+function qJ({ text: e }) {
 	return J(kA, { delayDuration: 0 }, { default: () => [J(ij, null, { default: () => [J(uj, { asChild: !0 }, { default: () => [J("span", {
 		class: "ap-inspector-help",
 		role: "img",
@@ -40109,11 +40213,11 @@ function GJ({ text: e }) {
 	}, [J("i", {
 		class: "icon-[lucide--info]",
 		"aria-hidden": "true"
-	}, null)])] }), J(cj, { class: "ap-inspector-tooltip" }, LJ(e) ? e : { default: () => [e] })] })] });
+	}, null)])] }), J(cj, { class: "ap-inspector-tooltip" }, zJ(e) ? e : { default: () => [e] })] })] });
 }
 // src/node_components/preview/nodeParameters.ts
 Ij();
-function KJ(e) {
+function JJ(e) {
 	let { required: t, optional: n } = e.input ?? {}, r = [];
 	for (let [e, i] of Object.entries({
 		...t,
@@ -40138,7 +40242,7 @@ function KJ(e) {
 	}
 	return r;
 }
-function qJ(e, t, n) {
+function YJ(e, t, n) {
 	let r = e.graph;
 	if (!r || t?.read_only || t?.selectOnly) return;
 	let i = (e.widgets ?? []).flatMap((e) => {
@@ -40163,16 +40267,16 @@ function qJ(e, t, n) {
 }
 // src/node_components/preview/previewFactor.ts
 X();
-var JJ = "astrophoto_preview_factor", YJ = /* @__PURE__ */ new WeakMap();
-function XJ(e, t) {
+var XJ = "astrophoto_preview_factor", ZJ = /* @__PURE__ */ new WeakMap();
+function QJ(e, t) {
 	let n = () => {
-		let t = e.properties?.[JJ];
+		let t = e.properties?.[XJ];
 		return ZI(t) ? t : void 0;
-	}, r = YJ.get(e), i = r ?? /* @__PURE__ */ N(n()), a = () => {
+	}, r = ZJ.get(e), i = r ?? /* @__PURE__ */ N(n()), a = () => {
 		i.value = n();
 	};
 	if (!r) {
-		YJ.set(e, i);
+		ZJ.set(e, i);
 		let t = e.onConfigure;
 		e.onConfigure = function(e) {
 			t?.call(this, e), a();
@@ -40181,11 +40285,11 @@ function XJ(e, t) {
 	return {
 		factor: Y(() => i.value ?? qI.value),
 		change: (r) => {
-			!e.graph || t()?.read_only || t()?.selectOnly || r === n() || ((e.properties ??= {})[JJ] = r, a(), e.graph.change());
+			!e.graph || t()?.read_only || t()?.selectOnly || r === n() || ((e.properties ??= {})[XJ] = r, a(), e.graph.change());
 		}
 	};
 }
-var ZJ = {
+var $J = {
 	optionLabels: {
 		hueRed: "Pink to red-orange",
 		hueOrange: "Orange to yellow",
@@ -40517,7 +40621,7 @@ var ZJ = {
 		SIRIL_SCRIPT_NOT_CONFIGURED: "The Siril script is not configured.",
 		SIRIL_VERSION_MISMATCH: "This release requires Siril 1.4.5."
 	}
-}, QJ = {
+}, eY = {
 	optionLabels: {
 		hueRed: "粉红至橙红",
 		hueOrange: "橙色至黄色",
@@ -40849,11 +40953,11 @@ var ZJ = {
 		SIRIL_SCRIPT_NOT_CONFIGURED: "未配置 Siril 脚本。",
 		SIRIL_VERSION_MISMATCH: "此版本要求 Siril 1.4.5。"
 	}
-}, $J = {
-	en: ZJ.optionLabels,
-	zh: QJ.optionLabels
+}, tY = {
+	en: $J.optionLabels,
+	zh: eY.optionLabels
 };
-function eY(e, t, n, r) {
+function nY(e, t, n, r) {
 	if (e === "AstroPhotoSiril_split" && t === "model") return n === "lab" ? "CieLAB" : n.toUpperCase();
 	if (e === "AstroPhotoSiril_asinh" && t === "clip") return (r === "zh" ? {
 		rgbblend: "RGB 混合",
@@ -41071,13 +41175,13 @@ function eY(e, t, n, r) {
 		none: "noResample",
 		ha: "upscaleHa",
 		oiii: "downscaleOiii"
-	}[n] ?? n), t === "rejection" && n === "linear" && (i = "linearRejection"), t === "rejection" && n === "median" && (i = "medianRejection"), e === "AstroPhotoSiril_rotate" && t === "interpolation" && n === "default" && (i = "sirilDefault"), $J[r][i] ?? n;
+	}[n] ?? n), t === "rejection" && n === "linear" && (i = "linearRejection"), t === "rejection" && n === "median" && (i = "medianRejection"), e === "AstroPhotoSiril_rotate" && t === "interpolation" && n === "default" && (i = "sirilDefault"), tY[r][i] ?? n;
 }
 kh(), X(), rj(), r_();
-var tY = {
+var rY = {
 	key: 0,
 	class: "icon-[lucide--loader-circle] animate-spin text-muted-foreground"
-}, nY = { class: "truncate" }, rY = { class: "px-2 pt-2" }, iY = { class: "flex items-center gap-2 rounded-lg border px-3 py-1.5" }, aY = { class: "truncate" }, oY = /* @__PURE__ */ R({
+}, iY = { class: "truncate" }, aY = { class: "px-2 pt-2" }, oY = { class: "flex items-center gap-2 rounded-lg border px-3 py-1.5" }, sY = { class: "truncate" }, cY = /* @__PURE__ */ R({
 	inheritAttrs: !1,
 	__name: "SearchableSingleSelect",
 	props: /*@__PURE__*/ Hs({
@@ -41152,7 +41256,7 @@ var tY = {
 						border: e.invalid ? "invalid" : "none"
 					}), F(t))
 				}), {
-					default: I(() => [U("div", { class: Hr(F(Dh)("flex flex-1 items-center gap-2 overflow-hidden py-2 pl-2", e.size === "md" ? "text-xs" : "text-sm")) }, [e.loading ? (B(), V("i", tY)) : z(r.$slots, "icon", {}, void 0, void 0, 1), U("span", nY, M(c.value?.name ?? e.label), 1)], 2), U("div", { class: Hr(F(dB)) }, [...i[5] ||= [U("i", { class: "icon-[lucide--chevron-down] text-muted-foreground" }, null, -1)]], 2)]),
+					default: I(() => [U("div", { class: Hr(F(Dh)("flex flex-1 items-center gap-2 overflow-hidden py-2 pl-2", e.size === "md" ? "text-xs" : "text-sm")) }, [e.loading ? (B(), V("i", rY)) : z(r.$slots, "icon", {}, void 0, void 0, 1), U("span", iY, M(c.value?.name ?? e.label), 1)], 2), U("div", { class: Hr(F(dB)) }, [...i[5] ||= [U("i", { class: "icon-[lucide--chevron-down] text-muted-foreground" }, null, -1)]], 2)]),
 					_: 3
 				}, 16, [
 					"aria-label",
@@ -41175,7 +41279,7 @@ var tY = {
 						onMountAutoFocus: i[1] ||= Nd(() => {}, ["prevent"]),
 						onUnmountAutoFocus: i[2] ||= Nd(() => {}, ["prevent"])
 					}, {
-						default: I(() => [U("div", rY, [U("div", iY, [i[6] ||= U("i", { class: "icon-[lucide--search] text-muted-foreground" }, null, -1), J(F(JC), {
+						default: I(() => [U("div", aY, [U("div", oY, [i[6] ||= U("i", { class: "icon-[lucide--search] text-muted-foreground" }, null, -1), J(F(JC), {
 							modelValue: o.value,
 							"onUpdate:modelValue": i[0] ||= (e) => o.value = e,
 							"aria-label": e.searchLabel,
@@ -41194,7 +41298,7 @@ var tY = {
 								value: e,
 								class: Hr(F(lB)({ layout: "single" }))
 							}, {
-								default: I(() => [U("span", aY, M(e.name), 1), J(F(QC), { class: "flex shrink-0 items-center justify-center" }, {
+								default: I(() => [U("span", sY, M(e.name), 1), J(F(QC), { class: "flex shrink-0 items-center justify-center" }, {
 									default: I(() => [...i[7] ||= [U("i", {
 										class: "icon-[lucide--check] text-foreground",
 										"aria-hidden": "true"
@@ -41223,10 +41327,10 @@ var tY = {
 	}
 });
 kh(), X(), rj();
-var sY = {
+var lY = {
 	key: 0,
 	class: "icon-[lucide--loader-circle] animate-spin text-muted-foreground"
-}, cY = /* @__PURE__ */ R({
+}, uY = /* @__PURE__ */ R({
 	inheritAttrs: !1,
 	__name: "SingleSelect",
 	props: /*@__PURE__*/ Hs({
@@ -41277,7 +41381,7 @@ var sY = {
 			minWidth: e.popoverMinWidth,
 			maxWidth: e.popoverMaxWidth
 		});
-		return (s, c) => e.searchable && e.searchLabel !== void 0 && e.emptyText !== void 0 ? (B(), H(oY, K({
+		return (s, c) => e.searchable && e.searchLabel !== void 0 && e.emptyText !== void 0 ? (B(), H(cY, K({
 			key: 0,
 			modelValue: r.value,
 			"onUpdate:modelValue": c[0] ||= (e) => r.value = e
@@ -41334,7 +41438,7 @@ var sY = {
 					border: e.invalid ? "invalid" : "none"
 				}), F(t))
 			}), {
-				default: I(() => [U("div", { class: Hr(F(Dh)("flex flex-1 items-center gap-2 overflow-hidden py-2 pl-2", e.size === "md" ? "text-xs" : "text-sm")) }, [e.loading ? (B(), V("i", sY)) : z(s.$slots, "icon", {}, void 0, void 0, 1), J(F(wO), {
+				default: I(() => [U("div", { class: Hr(F(Dh)("flex flex-1 items-center gap-2 overflow-hidden py-2 pl-2", e.size === "md" ? "text-xs" : "text-sm")) }, [e.loading ? (B(), V("i", lY)) : z(s.$slots, "icon", {}, void 0, void 0, 1), J(F(wO), {
 					placeholder: e.label,
 					class: "truncate"
 				}, null, 8, ["placeholder"])], 2), U("div", { class: Hr(F(dB)) }, [...c[3] ||= [U("i", { class: "icon-[lucide--chevron-down] text-muted-foreground" }, null, -1)]], 2)]),
@@ -41389,9 +41493,9 @@ var sY = {
 	}
 });
 Tj(), fm(), Ij();
-var lY = "/astrophoto/v1/software/siril", uY = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, dY = "/astrophoto/v1/previews", fY;
-function pY() {
-	return fY ??= Oj(lY + "/commands").then((e) => {
+var dY = "/astrophoto/v1/software/siril", fY = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, pY = "/astrophoto/v1/previews", mY;
+function hY() {
+	return mY ??= Oj(dY + "/commands").then((e) => {
 		if (!Q(e) || e.version !== "1.4.5" || !Array.isArray(e.commands) || e.commands.some((e) => !Q(e) || typeof e.id != "string" || typeof e.title != "string" || typeof e.usage != "string" || typeof e.description != "string" || typeof e.preview != "boolean" || typeof e.scriptable != "boolean" || [
 			"category",
 			"category_zh",
@@ -41400,34 +41504,34 @@ function pY() {
 		].some((t) => e[t] !== void 0 && typeof e[t] != "string") || e.search_aliases !== void 0 && (!Array.isArray(e.search_aliases) || e.search_aliases.some((e) => typeof e != "string")) || e.node_id !== null && typeof e.node_id != "string" || e.build_feature !== null && typeof e.build_feature != "string" || !Array.isArray(e.requires) || e.requires.some((e) => typeof e != "string") || !Array.isArray(e.parameters) || e.parameters.some((e) => !Q(e) || typeof e.name != "string" || typeof e.label != "string" || typeof e.help != "string" || typeof e.rgb_only != "boolean" || !["number", "boolean"].includes(typeof e.default) || e.min !== null && typeof e.min != "number" || e.max !== null && typeof e.max != "number"))) throw new $("schema");
 		return e.commands;
 	}).catch((e) => {
-		throw fY = void 0, e;
-	}), fY;
+		throw mY = void 0, e;
+	}), mY;
 }
-var mY = (e, t) => Oj(dY + "/jobs/" + e + "/validate", t);
-async function hY(e, t) {
-	if (!uY.test(e)) throw new $("schema");
-	let n = await Mj(dY + "/jobs/" + e + "/cancel", "POST", void 0, t);
+var gY = (e, t) => Oj(pY + "/jobs/" + e + "/validate", t);
+async function _Y(e, t) {
+	if (!fY.test(e)) throw new $("schema");
+	let n = await Mj(pY + "/jobs/" + e + "/cancel", "POST", void 0, t);
 	if (!Q(n) || typeof n.state != "string" || typeof n.cancel_requested != "boolean") throw new $("schema");
 	return {
 		state: n.state,
 		cancel_requested: n.cancel_requested
 	};
 }
-async function gY(e, t) {
-	if (!uY.test(e)) throw new $("schema");
+async function vY(e, t) {
+	if (!fY.test(e)) throw new $("schema");
 	return Mj("/astrophoto/v1/library/assets", "POST", { output_id: e }, t);
 }
-function _Y(e) {
+function yY(e) {
 	if (!Q(e) || typeof e.os != "string" || typeof e.state != "string" || typeof e.enabled != "boolean" || e.target_version !== "1.4.5" || e.state === "ready" && (typeof e.path != "string" || e.version !== "1.4.5" || typeof e.verified_at != "string")) throw new $("schema");
 	return e;
 }
-var vY = async (e) => _Y(await Oj(lY, e)), yY = async (e, t) => _Y(await Mj(lY, "PUT", { path: e }, t, 3e4)), bY = async (e) => _Y(await Mj(lY, "DELETE", void 0, e)), xY = async (e, t) => _Y(await Mj(lY + "/enabled", "PUT", { enabled: e }, t));
-async function SY(e) {
-	let t = await Mj(lY + "/discover", "POST", void 0, e, 195e3);
+var bY = async (e) => yY(await Oj(dY, e)), xY = async (e, t) => yY(await Mj(dY, "PUT", { path: e }, t, 3e4)), SY = async (e) => yY(await Mj(dY, "DELETE", void 0, e)), CY = async (e, t) => yY(await Mj(dY + "/enabled", "PUT", { enabled: e }, t));
+async function wY(e) {
+	let t = await Mj(dY + "/discover", "POST", void 0, e, 195e3);
 	if (!Q(t) || !Array.isArray(t.candidates) || t.candidates.some((e) => !Q(e) || typeof e.path != "string" || typeof e.origin != "string" || typeof e.state != "string")) throw new $("schema");
 	return t.candidates;
 }
-async function CY(e, n, r) {
+async function TY(e, n, r) {
 	let i;
 	try {
 		i = await t.api.fetchApi(e + "/" + n, {
@@ -41447,8 +41551,8 @@ async function CY(e, n, r) {
 	}
 	return URL.createObjectURL(a);
 }
-function wY(e, t, n, r, i, a, o, s, c) {
-	return EY("/astrophoto/v1/siril/single-image-preview/" + encodeURIComponent(e), {
+function EY(e, t, n, r, i, a, o, s, c) {
+	return OY("/astrophoto/v1/siril/single-image-preview/" + encodeURIComponent(e), {
 		owner: n,
 		image_path: t,
 		parameters: r,
@@ -41457,14 +41561,14 @@ function wY(e, t, n, r, i, a, o, s, c) {
 		...s
 	}, i, !0, void 0, void 0, c);
 }
-function TY(e, t, n, r, i, a, o, s = !1, c, l, u, d) {
-	return EY(s ? "/astrophoto/v1/siril/result-preview" : dY + "/siril/" + encodeURIComponent(e), s ? {
+function DY(e, t, n, r, i, a, o, s = !1, c, l, u, d) {
+	return OY(s ? "/astrophoto/v1/siril/result-preview" : pY + "/siril/" + encodeURIComponent(e), s ? {
 		image_path: t,
 		owner: n,
 		input_factor: a,
 		...u
 	} : {
-		...uY.test(t) ? { asset_id: t } : { image_path: t },
+		...fY.test(t) ? { asset_id: t } : { image_path: t },
 		owner: n,
 		parameters: r,
 		input_factor: a,
@@ -41472,15 +41576,15 @@ function TY(e, t, n, r, i, a, o, s = !1, c, l, u, d) {
 		...u
 	}, i, e !== "autostretch" || s, c, l, d);
 }
-async function EY(e, t, n, r, i, a, o) {
+async function OY(e, t, n, r, i, a, o) {
 	let s = await Mj(e, "POST", t);
-	if (!Q(s) || typeof s.job_id != "string" || !uY.test(s.job_id)) throw new $("schema");
+	if (!Q(s) || typeof s.job_id != "string" || !fY.test(s.job_id)) throw new $("schema");
 	if (o?.(s.job_id), s.state === "ready" && i) {
 		n.throwIfAborted();
 		let e = i(s.job_id);
 		if (e) return e;
 	}
-	let c = dY + "/jobs/" + s.job_id, l = !1, u = () => {
+	let c = pY + "/jobs/" + s.job_id, l = !1, u = () => {
 		r && (l || (l = !0, Mj(c + "/cancel", "POST").catch((e) => {
 			console.warn("AstroPhoto preview cancellation was not confirmed", e);
 		})));
@@ -41499,7 +41603,7 @@ async function EY(e, t, n, r, i, a, o) {
 				"cancelled"
 			].includes(String(e.state))) throw new $("schema");
 			p && (e.state !== "ready" || e.replace_display === !0) && (f = void 0);
-			let [r, i] = await Promise.allSettled([!d && e.before === !0 ? CY(c, "before", n) : d, !f && e.after === !0 && (t || !p || e.state === "ready") ? CY(c, "after", n) : f]);
+			let [r, i] = await Promise.allSettled([!d && e.before === !0 ? TY(c, "before", n) : d, !f && e.after === !0 && (t || !p || e.state === "ready") ? TY(c, "after", n) : f]);
 			if (r.status === "fulfilled" && (d = r.value), i.status === "fulfilled" && (f = i.value), r.status === "rejected") throw r.reason;
 			if (i.status === "rejected") throw i.reason;
 			if (n.aborted) break;
@@ -41541,7 +41645,7 @@ async function EY(e, t, n, r, i, a, o) {
 	}
 }
 X(), qf(), Ij(), lM(), EM();
-function DY(e, t, n, r, i, a, o) {
+function kY(e, t, n, r, i, a, o) {
 	let s = document.createElement("div");
 	s.className = "astrophoto-ui ap-siril-widget ap-siril-preview-widget";
 	let c = document.createElement("div");
@@ -41554,7 +41658,7 @@ function DY(e, t, n, r, i, a, o) {
 	});
 	u.serialize = !1, dK(u);
 	let d = xm(e, c, /* @__PURE__ */ R(() => {
-		let { locale: t, t: s } = hf(), c = vs(), l = /* @__PURE__ */ N(!1), u = XJ(n, () => e.canvas), d = NJ(n), f = i === "asinh", p = /* @__PURE__ */ N(!1), m = /* @__PURE__ */ P(), h = /* @__PURE__ */ N("empty"), g = /* @__PURE__ */ N(""), _ = /* @__PURE__ */ N(""), v = /* @__PURE__ */ N(0), y = /* @__PURE__ */ P({}), b = Object.fromEntries(a.map((e) => [e.name, e.defaultValue])), x, S, C, w = /* @__PURE__ */ N(""), T = /* @__PURE__ */ N(!1), E = () => !n.graph || !!(e.canvas?.read_only || e.canvas?.selectOnly), D = () => {
+		let { locale: t, t: s } = hf(), c = vs(), l = /* @__PURE__ */ N(!1), u = QJ(n, () => e.canvas), d = FJ(n), f = i === "asinh", p = /* @__PURE__ */ N(!1), m = /* @__PURE__ */ P(), h = /* @__PURE__ */ N("empty"), g = /* @__PURE__ */ N(""), _ = /* @__PURE__ */ N(""), v = /* @__PURE__ */ N(0), y = /* @__PURE__ */ P({}), b = Object.fromEntries(a.map((e) => [e.name, e.defaultValue])), x, S, C, w = /* @__PURE__ */ N(""), T = /* @__PURE__ */ N(!1), E = () => !n.graph || !!(e.canvas?.read_only || e.canvas?.selectOnly), D = () => {
 			_.value = n.graph ? o() : "";
 			let e = Object.fromEntries(a.map((e) => {
 				let t = n.widgets?.find((t) => t.name === e.name);
@@ -41567,7 +41671,7 @@ function DY(e, t, n, r, i, a, o) {
 			let e = m.value?.jobId;
 			if (!l.value && !p.value || h.value !== "ready" || !e || S) return;
 			let t = new AbortController();
-			S = t, mY(e, t.signal).catch((e) => {
+			S = t, gY(e, t.signal).catch((e) => {
 				!t.signal.aborted && e instanceof $ && [
 					"PREVIEW_STALE",
 					"PREVIEW_NOT_FOUND",
@@ -41586,7 +41690,7 @@ function DY(e, t, n, r, i, a, o) {
 			clearInterval(O), clearInterval(ee), x?.abort(), S?.abort(), C?.abort(), k(m.value);
 		});
 		function A(t) {
-			qJ(n, e.canvas, t), D();
+			YJ(n, e.canvas, t), D();
 		}
 		let te = a.length ? () => A(b) : void 0, ne = Y(() => !!m.value && g.value !== _.value);
 		async function re() {
@@ -41633,15 +41737,15 @@ function DY(e, t, n, r, i, a, o) {
 			let S = _.value, C = f ? 1 : u.factor.value, E = d.factor.value, O = d.linked.value;
 			h.value = "loading";
 			try {
-				let n = await TJ(e, t, "IMAGE_PATH", o.origin_slot), a = (i !== "arithmetic" || [
+				let n = await DJ(e, t, "IMAGE_PATH", o.origin_slot), a = (i !== "arithmetic" || [
 					"add_image",
 					"sub_image",
 					"mul_image",
 					"div_image",
 					"scaled_divide"
-				].includes(String(y.value.operation))) && (i !== "epf" || y.value.mode === "guided") && l && p ? await TJ(e, l, "IMAGE_PATH", p.origin_slot) : void 0;
+				].includes(String(y.value.operation))) && (i !== "epf" || y.value.mode === "guided") && l && p ? await DJ(e, l, "IMAGE_PATH", p.origin_slot) : void 0;
 				if (b.signal.aborted) return;
-				let s = await wY(i, n, r, v, b.signal, C, a, f ? {
+				let s = await EY(i, n, r, v, b.signal, C, a, f ? {
 					display_factor: E,
 					display_linked: O
 				} : void 0, (e) => {
@@ -41667,7 +41771,7 @@ function DY(e, t, n, r, i, a, o) {
 			let t = new AbortController();
 			C = t;
 			try {
-				let n = await hY(e, t.signal);
+				let n = await _Y(e, t.signal);
 				if (n.state === "ready" || n.state === "failed") {
 					T.value = !1;
 					return;
@@ -41693,7 +41797,7 @@ function DY(e, t, n, r, i, a, o) {
 			r(() => clearTimeout(i));
 		}), () => {
 			let e = +(t.value === "zh"), r = (t, n) => e ? t : n, o = h.value === "loading" ? r("正在生成预览", "Generating preview") : h.value === "cancelled" ? s("nodePreview.cancelled") : h.value === "failed" ? r("预览失败，请检查上游结果。", "Preview failed. Check the upstream result.") : h.value === "invalid" ? wM(s, "INVALID_SIRIL_PARAMETERS") : h.value === "empty" ? r("请连接可用的上游图像。", "Connect an available upstream image.") : ne.value ? r("正在更新预览", "Updating preview") : "", g = m.value, _ = g?.inputFactor && g.width && g.height ? `${s(XI[g.inputFactor])} · ${g.width} × ${g.height}` : "", v = [m.value && h.value !== "ready" ? r("上次预览", "Previous preview") : o, _].filter(Boolean).join(" · "), b = a.length ? J("div", { class: "ap-inspector-fields" }, [a.map((r) => {
-				let a = E() || i === "background" && (r.name === "degree" && y.value.model !== "Polynomial" || r.name === "smooth" && y.value.model !== "RBF") || i === "rmgreen" && r.name === "amount" && !["maximum_mask", "additive_mask"].includes(String(y.value.method)) || i === "denoise" && ["iterations", "rho"].includes(r.name) && y.value.mode !== "sos" || i === "epf" && r.name === "spatial" && y.value.mode !== "bilateral" || i === "wavelet" && /^weight[1-6]$/.test(r.name) && Number(r.name.slice(-1)) > Number(y.value.layers) || i === "rl" && (r.name === "step" && y.value.method !== "gradient" || r.name === "alpha" && y.value.regularization === "none" || r.name === "stop" && !y.value.stop_enabled) || i === "arithmetic" && (r.name === "scalar" && !["multiply", "scaled_divide"].includes(String(y.value.operation)) || r.name === "offset" && y.value.operation !== "offset") || i === "threshold" && (r.name === "low" && y.value.mode === "upper" || r.name === "high" && y.value.mode === "lower"), o = qz(n.comfyClass ?? "", r.name, t.value, r.label), s = Jz(n.comfyClass ?? "", r.name, t.value, r.tooltip), l = J("span", null, [o, s && J(q, null, [W(" "), J(GJ, { text: s }, null)])]), u = y.value[r.name];
+				let a = E() || i === "background" && (r.name === "degree" && y.value.model !== "Polynomial" || r.name === "smooth" && y.value.model !== "RBF") || i === "rmgreen" && r.name === "amount" && !["maximum_mask", "additive_mask"].includes(String(y.value.method)) || i === "denoise" && ["iterations", "rho"].includes(r.name) && y.value.mode !== "sos" || i === "epf" && r.name === "spatial" && y.value.mode !== "bilateral" || i === "wavelet" && /^weight[1-6]$/.test(r.name) && Number(r.name.slice(-1)) > Number(y.value.layers) || i === "rl" && (r.name === "step" && y.value.method !== "gradient" || r.name === "alpha" && y.value.regularization === "none" || r.name === "stop" && !y.value.stop_enabled) || i === "arithmetic" && (r.name === "scalar" && !["multiply", "scaled_divide"].includes(String(y.value.operation)) || r.name === "offset" && y.value.operation !== "offset") || i === "threshold" && (r.name === "low" && y.value.mode === "upper" || r.name === "high" && y.value.mode === "lower"), o = qz(n.comfyClass ?? "", r.name, t.value, r.label), s = Jz(n.comfyClass ?? "", r.name, t.value, r.tooltip), l = J("span", null, [o, s && J(q, null, [W(" "), J(qJ, { text: s }, null)])]), u = y.value[r.name];
 				return r.options ? J("label", { key: r.name }, [l, J(WP, {
 					id: c + "-" + r.name,
 					label: o,
@@ -41701,7 +41805,7 @@ function DY(e, t, n, r, i, a, o) {
 					disabled: a,
 					options: r.options.map((t) => ({
 						value: t,
-						label: eY(n.comfyClass ?? "", r.name, t, e ? "zh" : "en")
+						label: nY(n.comfyClass ?? "", r.name, t, e ? "zh" : "en")
 					})),
 					onChange: (e) => A({ [r.name]: e })
 				}, null)]) : typeof r.defaultValue == "boolean" ? J("label", {
@@ -41724,7 +41828,7 @@ function DY(e, t, n, r, i, a, o) {
 					}
 				}), null)]);
 			})]) : void 0;
-			return J(q, null, [J(jJ, {
+			return J(q, null, [J(NJ, {
 				expanded: l.value,
 				images: m.value,
 				status: o,
@@ -41750,7 +41854,7 @@ function DY(e, t, n, r, i, a, o) {
 				onCancel: h.value === "loading" && w.value ? ie : void 0,
 				cancelling: T.value,
 				onReset: te
-			}, null), p.value && J(WJ, {
+			}, null), p.value && J(KJ, {
 				preview: m.value,
 				title: n.title,
 				status: o || void 0,
@@ -41771,41 +41875,41 @@ function DY(e, t, n, r, i, a, o) {
 	}, n.setSize([Math.max(n.size[0], $I() + 8 + 2 * u.margin), n.size[1]]);
 }
 // ../astrophoto_software/siril/frontend/nodeLabels.ts
-var OY = {
-	en: ZJ,
-	zh: QJ
+var AY = {
+	en: $J,
+	zh: eY
 };
-function kY(e, t, n) {
-	let r = OY[e].portLabels;
+function jY(e, t, n) {
+	let r = AY[e].portLabels;
 	return `${r[t]} · ${r[n]}`;
 }
-function AY(e, t) {
-	return OY[e].portLabels[t];
+function MY(e, t) {
+	return AY[e].portLabels[t];
 }
-function jY(e, t) {
-	return OY[e].suffixes[t];
+function NY(e, t) {
+	return AY[e].suffixes[t];
 }
-function MY(e, t, n = {}) {
-	return OY[e].messages[t].replace(/\{(\w+)\}/g, (e, t) => String(n[t] ?? ""));
+function PY(e, t, n = {}) {
+	return AY[e].messages[t].replace(/\{(\w+)\}/g, (e, t) => String(n[t] ?? ""));
 }
-function NY(e, t, n = {}) {
-	return OY[e].crop[t].replace(/\{(\w+)\}/g, (e, t) => String(n[t] ?? ""));
+function FY(e, t, n = {}) {
+	return AY[e].crop[t].replace(/\{(\w+)\}/g, (e, t) => String(n[t] ?? ""));
 }
-function PY(e, t) {
-	return OY[e].spectralSensors[t] ?? t;
+function IY(e, t) {
+	return AY[e].spectralSensors[t] ?? t;
 }
 X(), dm(), Ij();
-function FY(e) {
+function LY(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-function IY(e, t, n, r, i) {
+function RY(e, t, n, r, i) {
 	return [(e - n.left) * r / n.width, (t - n.top) * i / n.height];
 }
-function LY(e, t) {
+function zY(e, t) {
 	let [n, r, i, a] = e;
 	return e.every((e) => Number.isSafeInteger(e) && e % t.period === 0) && n >= 0 && r >= 0 && i > 0 && a > 0 && n + i <= t.width && r + a <= t.height && (!t.maxRegion || i <= t.maxRegion && a <= t.maxRegion);
 }
-var RY = (e, t) => (n, r) => {
+var BY = (e, t) => (n, r) => {
 	let i = /* @__PURE__ */ P(), a = document.createElement("div");
 	a.className = "astrophoto-ui ap-crop";
 	let o = 65, s = n.addDOMWidget(r, "astrophoto-crop", a, {
@@ -41823,9 +41927,9 @@ var RY = (e, t) => (n, r) => {
 	});
 	dK(s);
 	let c = xm(e, a, /* @__PURE__ */ R(() => {
-		let r = /* @__PURE__ */ N("en"), o = (e, t) => NY(r.value, e, t), s = um(e, a, (e) => {
+		let r = /* @__PURE__ */ N("en"), o = (e, t) => FY(r.value, e, t), s = um(e, a, (e) => {
 			r.value = e;
-		}), c = /* @__PURE__ */ P(), l = /* @__PURE__ */ N(!0), u = XJ(n, () => e.canvas), d = t(), f = /* @__PURE__ */ N(!1), p = /* @__PURE__ */ N("idle"), m, h, g = (e) => {
+		}), c = /* @__PURE__ */ P(), l = /* @__PURE__ */ N(!0), u = QJ(n, () => e.canvas), d = t(), f = /* @__PURE__ */ N(!1), p = /* @__PURE__ */ N("idle"), m, h, g = (e) => {
 			e?.before && URL.revokeObjectURL(e.before), e?.after && URL.revokeObjectURL(e.after);
 		}, _, v = () => !!(e.canvas?.read_only || e.canvas?.selectOnly), y = (e, t = !0) => {
 			v() || (i.value = e, t && n.graph?.change());
@@ -41866,13 +41970,13 @@ var RY = (e, t) => (n, r) => {
 			let { upstream: s, index: l, slot: f } = o[0], v = l === 0 ? "file" : "folder";
 			try {
 				let r = await Mj("/astrophoto/v1/siril/crop-preview", "POST", {
-					source: await TJ(e, s, l === 0 ? "IMAGE_PATH" : "FOLDER_PATH", f),
+					source: await DJ(e, s, l === 0 ? "IMAGE_PATH" : "FOLDER_PATH", f),
 					kind: v,
 					...t ? { frame: t } : {}
 				}, a.signal);
 				if (a.signal.aborted) return;
 				if (!Q(r) || typeof r.width != "number" || typeof r.height != "number" || typeof r.cfa_period != "number" || typeof r.path != "string" || typeof r.frame != "string" || !Array.isArray(r.frames)) throw Error("preview");
-				let o = await TY("autostretch", r.path, d, {}, a.signal, u.factor.value, void 0, !0);
+				let o = await DY("autostretch", r.path, d, {}, a.signal, u.factor.value, void 0, !0);
 				if (a.signal.aborted || o.state !== "ready" || !o.after) {
 					if (g(o), !a.signal.aborted) throw Error("preview failed");
 					return;
@@ -41924,13 +42028,13 @@ var RY = (e, t) => (n, r) => {
 			e !== T && (T = e, x());
 		}, 500);
 		Ui(() => {
-			clearInterval(E), m?.abort(), g(h), bJ(d), s(), e.api.removeEventListener("executed", w);
+			clearInterval(E), m?.abort(), g(h), SJ(d), s(), e.api.removeEventListener("executed", w);
 		});
 		let D = (e, t) => {
 			if (e.type !== "pointerdown" && !_) return;
-			let r = e.currentTarget, a = IY(e.clientX, e.clientY, r.getBoundingClientRect(), t.width, t.height);
+			let r = e.currentTarget, a = RY(e.clientX, e.clientY, r.getBoundingClientRect(), t.width, t.height);
 			if (e.type === "pointerdown") {
-				if (v() || !i.value || !LY(i.value, t) || e.button !== 0) return;
+				if (v() || !i.value || !zY(i.value, t) || e.button !== 0) return;
 				let n = e.target.dataset.handle;
 				if (!n) return;
 				_ = {
@@ -41974,7 +42078,7 @@ var RY = (e, t) => (n, r) => {
 			let e = c.value;
 			x(e?.frames.length ? e.frame : void 0, !0);
 		}), () => {
-			let e, t = c.value, r = i.value, a = t && r && LY(r, t), s = (e = !1) => t ? J("div", {
+			let e, t = c.value, r = i.value, a = t && r && zY(r, t), s = (e = !1) => t ? J("div", {
 				class: `ap-crop-surface${e ? " ap-crop-editor" : ""}`,
 				style: {
 					aspectRatio: `${t.width} / ${t.height}`,
@@ -42040,7 +42144,7 @@ var RY = (e, t) => (n, r) => {
 			}, null), h = p.value === "loading" ? o("loadingPreview") : p.value === "missing" ? o("runUpstream") : p.value === "failed" ? o("previewFailed") : o("connectSource");
 			return J(q, null, [
 				m("canvas"),
-				J(jJ, {
+				J(NJ, {
 					expanded: l.value,
 					status: h,
 					content: s(),
@@ -42057,7 +42161,7 @@ var RY = (e, t) => (n, r) => {
 					onReset: t ? () => y(b(t)) : void 0
 				}, null),
 				d(),
-				f.value && t && J(WJ, {
+				f.value && t && J(KJ, {
 					title: n.title,
 					preview: {
 						width: t.width,
@@ -42080,7 +42184,7 @@ var RY = (e, t) => (n, r) => {
 					variant: "secondary",
 					size: "sm",
 					disabled: v()
-				}, { onClick: () => y(b(t)) }), FY(e = o("resetRegion")) ? e : { default: () => [e] })])
+				}, { onClick: () => y(b(t)) }), LY(e = o("resetRegion")) ? e : { default: () => [e] })])
 			]);
 		};
 	}), {}), l = new ResizeObserver(() => {
@@ -42094,22 +42198,22 @@ var RY = (e, t) => (n, r) => {
 	}, { widget: s };
 };
 X(), lM(), qf(), lm(), dm(), Ij(), EM();
-function zY(e) {
+function VY(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var BY = /* @__PURE__ */ new WeakMap(), VY = /* @__PURE__ */ new WeakMap(), HY = /* @__PURE__ */ new WeakMap(), UY = /* @__PURE__ */ new WeakMap(), WY = /* @__PURE__ */ new WeakMap(), GY = /* @__PURE__ */ new WeakSet(), KY = 1e3, qY = 1e4;
-function JY(e, t) {
-	return [kY(e, t, "file"), kY(e, t, "folder")];
-}
-function YY(e) {
-	if (e.comfyClass !== "AstroPhotoSirilAutoStretch") return;
-	let t = WY.get(e);
-	t ? t() : GY.add(e);
-}
+var HY = /* @__PURE__ */ new WeakMap(), UY = /* @__PURE__ */ new WeakMap(), WY = /* @__PURE__ */ new WeakMap(), GY = /* @__PURE__ */ new WeakMap(), KY = /* @__PURE__ */ new WeakMap(), qY = /* @__PURE__ */ new WeakSet(), JY = 1e3, YY = 1e4;
 function XY(e, t) {
+	return [jY(e, t, "file"), jY(e, t, "folder")];
+}
+function ZY(e) {
+	if (e.comfyClass !== "AstroPhotoSirilAutoStretch") return;
+	let t = KY.get(e);
+	t ? t() : qY.add(e);
+}
+function QY(e, t) {
 	let n = !!e.getInputLink(0), r = !!e.getInputLink(1);
 	if (e.comfyClass === "AstroPhotoSirilBadPixelRepair" || e.comfyClass === "AstroPhotoSirilCalibration") {
-		let i = e.comfyClass === "AstroPhotoSirilCalibration", a = i ? JY(t, "toCalibrate") : JY(t, "toRepair"), o = i ? JY(t, "calibrated") : JY(t, "repaired"), s = jY(t, "unavailable"), c = jY(t, "connectOne");
+		let i = e.comfyClass === "AstroPhotoSirilCalibration", a = i ? XY(t, "toCalibrate") : XY(t, "toRepair"), o = i ? XY(t, "calibrated") : XY(t, "repaired"), s = NY(t, "unavailable"), c = NY(t, "connectOne");
 		for (let t of [0, 1]) {
 			let i = t === 0 ? r : n;
 			e.inputs?.[t] && (e.inputs[t].label = a[t] + (n && r ? c : i ? s : "")), e.outputs?.[t] && (e.outputs[t].label = o[t] + (i ? s : ""));
@@ -42117,8 +42221,8 @@ function XY(e, t) {
 		e.setDirtyCanvas(!0, !0);
 	}
 }
-var ZY = /* @__PURE__ */ new WeakMap();
-function QY(e) {
+var $Y = /* @__PURE__ */ new WeakMap();
+function eX(e) {
 	let t = /* @__PURE__ */ new Set();
 	function n(e) {
 		return t.has(e) ? null : (t.add(e), [
@@ -42130,14 +42234,14 @@ function QY(e) {
 				return i ? [
 					e.getInputLink(r)?.origin_slot,
 					n(i),
-					ZY.get(i)?.paths[e.getInputLink(r)?.origin_slot ?? -1]
+					$Y.get(i)?.paths[e.getInputLink(r)?.origin_slot ?? -1]
 				] : null;
 			})
 		]);
 	}
 	return JSON.stringify(n(e));
 }
-function $Y() {
+function tX() {
 	let e = crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16));
 	e[6] = e[6] & 15 | 64, e[8] = e[8] & 63 | 128;
 	let t = Array.from(e, (e) => e.toString(16).padStart(2, "0")).join("");
@@ -42149,7 +42253,7 @@ function $Y() {
 		t.slice(20)
 	].join("-");
 }
-function eX(e, t) {
+function nX(e, t) {
 	let n = {};
 	for (let r of t.parameters) {
 		let i = e.widgets?.find((e) => e.name === r.name), a = i ? i.value : r.default;
@@ -42160,48 +42264,48 @@ function eX(e, t) {
 	}
 	return n;
 }
-function tX(e, t, n = !1) {
+function rX(e, t, n = !1) {
 	return JSON.stringify(Object.fromEntries(e.parameters.map((e) => [e.name, n && e.rgb_only ? !1 : t[e.name]])));
 }
-function nX(e, t = /* @__PURE__ */ new Set()) {
+function iX(e, t = /* @__PURE__ */ new Set()) {
 	if (t.has(e)) return "";
 	t.add(e);
 	let n = e.getInputNode(0);
 	if (n?.comfyClass === "AstroPhotoFileSource" && e.getInputLink(0)?.origin_slot === 0) return String(n.widgets?.find((e) => e.name === "source")?.value || "");
-	let r = n && ZY.get(n);
-	if (r && QY(n) === r.graphKey) return r.paths[e.getInputLink(0)?.origin_slot ?? -1] ?? "";
-	let i = n && HY.get(n);
+	let r = n && $Y.get(n);
+	if (r && eX(n) === r.graphKey) return r.paths[e.getInputLink(0)?.origin_slot ?? -1] ?? "";
+	let i = n && WY.get(n);
 	if (n && i?.preview) {
-		let e = BY.get(n), r = eX(n, i);
-		if (e?.verifiedSource && r && e.key === tX(i, r, e.mono) && e.verifiedSource === nX(n, t)) return e.path;
+		let e = HY.get(n), r = nX(n, i);
+		if (e?.verifiedSource && r && e.key === rX(i, r, e.mono) && e.verifiedSource === iX(n, t)) return e.path;
 	}
 	return "";
 }
-function rX(e) {
-	let t = HY.get(e), n = nX(e), r = BY.get(e), i = t ? eX(e, t) : {};
+function aX(e) {
+	let t = WY.get(e), n = iX(e), r = HY.get(e), i = t ? nX(e, t) : {};
 	if (!i) throw Error("INVALID_SIRIL_PARAMETERS");
 	return {
 		source: n,
 		parameters: i,
 		formal_id: r?.asset,
 		provenance: [],
-		resultScope: UY.get(e),
+		resultScope: GY.get(e),
 		supported: e.comfyClass === "AstroPhotoSirilAutoStretch"
 	};
 }
-function iX(e, t) {
+function oX(e, t) {
 	e?.before && e.before !== t?.before && URL.revokeObjectURL(e.before), e?.after && e.after !== t?.after && URL.revokeObjectURL(e.after);
 }
-var aX = /* @__PURE__ */ R((e) => {
-	let { locale: t, t: n } = hf(), { node: r, command: i, execution: a, canvas: o } = e, s = Object.fromEntries(i.parameters.map((e) => [e.name, e.default])), c = i.parameters.length ? () => ae(s) : void 0, l = UY.get(r) ?? $Y(), u = /* @__PURE__ */ N(i.id !== "autostretch"), d = XJ(r, o), f = NJ(r), p = /* @__PURE__ */ N(!1), m = /* @__PURE__ */ N(0), h = i.id === "autostretch", g = eX(r, i), _ = /* @__PURE__ */ P({
+var sX = /* @__PURE__ */ R((e) => {
+	let { locale: t, t: n } = hf(), { node: r, command: i, execution: a, canvas: o } = e, s = Object.fromEntries(i.parameters.map((e) => [e.name, e.default])), c = i.parameters.length ? () => ae(s) : void 0, l = GY.get(r) ?? tX(), u = /* @__PURE__ */ N(i.id !== "autostretch"), d = QJ(r, o), f = FJ(r), p = /* @__PURE__ */ N(!1), m = /* @__PURE__ */ N(0), h = i.id === "autostretch", g = nX(r, i), _ = /* @__PURE__ */ P({
 		asset: "",
-		key: g ? tX(i, g) : null,
+		key: g ? rX(i, g) : null,
 		formal: "",
 		connected: !1
 	}), v = /* @__PURE__ */ P(), y = /* @__PURE__ */ P(), b = /* @__PURE__ */ P(), x, S = (e) => {
-		iX(b.value?.result, e), b.value = void 0;
+		oX(b.value?.result, e), b.value = void 0;
 	}, C = () => {
-		S(), iX(y.value?.result), iX(x?.result), y.value = void 0, x = void 0;
+		S(), oX(y.value?.result), oX(x?.result), y.value = void 0, x = void 0;
 	};
 	Pl(C), L(() => v.value?.error, (e) => {
 		e && e !== "INVALID_SIRIL_PARAMETERS" && sM("error", wM(n, e));
@@ -42214,9 +42318,9 @@ var aX = /* @__PURE__ */ R((e) => {
 		m.value += 1;
 	}, A = () => {
 		if (!r.graph) return;
-		let e = nX(r);
-		D.value = h ? void 0 : VY.get(r);
-		let t = eX(r, i), n = t ? tX(i, t) : null, a = BY.get(r), o = w.value?.asset === e && w.value?.channels === 1 && t ? tX(i, t, !0) : n, s = !h && e && n !== null && (a?.key === n || a?.key === o) && (a.receiptSource === e || a.observedSource === e) ? a.asset : "", c = r.isInputConnected(0), l = _.value;
+		let e = iX(r);
+		D.value = h ? void 0 : UY.get(r);
+		let t = nX(r, i), n = t ? rX(i, t) : null, a = HY.get(r), o = w.value?.asset === e && w.value?.channels === 1 && t ? rX(i, t, !0) : n, s = !h && e && n !== null && (a?.key === n || a?.key === o) && (a.receiptSource === e || a.observedSource === e) ? a.asset : "", c = r.isInputConnected(0), l = _.value;
 		(l.asset !== e || l.key !== n || l.formal !== s || l.connected !== c) && (_.value = {
 			asset: e,
 			key: n,
@@ -42243,10 +42347,10 @@ var aX = /* @__PURE__ */ R((e) => {
 	}), ne = () => {
 		A(), _.value.asset && _.value.key !== null && (h && (u.value = !0), k());
 	};
-	h && (WY.set(r, ne), GY.delete(r) && Go(() => {
-		WY.get(r) === ne && ne();
+	h && (KY.set(r, ne), qY.delete(r) && Go(() => {
+		KY.get(r) === ne && ne();
 	}), Pl(() => {
-		WY.get(r) === ne && WY.delete(r);
+		KY.get(r) === ne && KY.delete(r);
 	}));
 	let re = Y(() => T.value === te.value ? v.value : void 0);
 	L([te, () => !h || u.value || p.value], ([e, t], n, o) => {
@@ -42261,7 +42365,7 @@ var aX = /* @__PURE__ */ R((e) => {
 		if (!s || !t) return;
 		E.value = !0;
 		let p = new AbortController(), m, g = () => {
-			TY(i.id, s, l, JSON.parse(c), p.signal, h ? 1 : d.factor.value, u || void 0, !1, h ? (e) => [y.value, x].find((t) => t?.asset === s && t.result.jobId === e)?.result : void 0, h ? (t) => {
+			DY(i.id, s, l, JSON.parse(c), p.signal, h ? 1 : d.factor.value, u || void 0, !1, h ? (e) => [y.value, x].find((t) => t?.asset === s && t.result.jobId === e)?.result : void 0, h ? (t) => {
 				S(), m = t, b.value = {
 					asset: s,
 					result: t
@@ -42271,11 +42375,11 @@ var aX = /* @__PURE__ */ R((e) => {
 				display_linked: f.linked.value
 			} : void 0).then((t) => {
 				if (p.signal.aborted) {
-					t !== y.value?.result && t !== x?.result && iX(t, b.value?.result);
+					t !== y.value?.result && t !== x?.result && oX(t, b.value?.result);
 					return;
 				}
-				let n = BY.get(r);
-				if (i.id === "autostretch" && t.state === "ready" && t.imagePath && t.jobId && BY.set(r, {
+				let n = HY.get(r);
+				if (i.id === "autostretch" && t.state === "ready" && t.imagePath && t.jobId && HY.set(r, {
 					asset: t.jobId,
 					path: t.imagePath,
 					key: c,
@@ -42283,20 +42387,20 @@ var aX = /* @__PURE__ */ R((e) => {
 					observedSource: s,
 					verifiedSource: s
 				}), u && n?.asset === u) {
-					if (t.formal) n.verifiedSource = s, n.mono = t.channels === 1, n.key = tX(i, JSON.parse(c), n.mono);
+					if (t.formal) n.verifiedSource = s, n.mono = t.channels === 1, n.key = rX(i, JSON.parse(c), n.mono);
 					else if (t.error === "PREVIEW_STALE") {
-						iX(t), BY.delete(r), a.dispatchEvent(new Event("changed"));
+						oX(t), HY.delete(r), a.dispatchEvent(new Event("changed"));
 						return;
 					}
 				}
 				if (t.state === "ready" && t.after) {
 					S(t);
 					let e = y.value;
-					e?.result !== t && (x?.result !== t && iX(x?.result), x = h ? e : void 0, h || iX(e?.result), y.value = {
+					e?.result !== t && (x?.result !== t && oX(x?.result), x = h ? e : void 0, h || oX(e?.result), y.value = {
 						asset: s,
 						result: t
 					});
-				} else iX(t, b.value?.result), m && b.value?.result === m && S();
+				} else oX(t, b.value?.result), m && b.value?.result === m && S();
 				v.value = t, T.value = e, E.value = !1, w.value = {
 					asset: s,
 					channels: t.channels
@@ -42314,7 +42418,7 @@ var aX = /* @__PURE__ */ R((e) => {
 	}, { immediate: !0 }), L([re, () => u.value || p.value], ([e, t], n, r) => {
 		if (!e?.jobId || !e.before || !t) return;
 		let i = e.jobId, a = new AbortController(), o = window.setInterval(() => {
-			document.hidden || mY(i, a.signal).catch((e) => {
+			document.hidden || gY(i, a.signal).catch((e) => {
 				a.signal.aborted || v.value?.jobId !== i || (v.value = {
 					state: "failed",
 					error: Ej(e).code
@@ -42335,16 +42439,16 @@ var aX = /* @__PURE__ */ R((e) => {
 		});
 	}, { immediate: !0 });
 	function ae(e) {
-		qJ(r, o(), e), h && A();
+		YJ(r, o(), e), h && A();
 	}
 	function j(e) {
 		ee.run(async (t) => {
-			await gY(e, t), t.aborted || (O.value = /* @__PURE__ */ new Set([...O.value, e]));
+			await vY(e, t), t.aborted || (O.value = /* @__PURE__ */ new Set([...O.value, e]));
 		});
 	}
 	return () => {
 		let { asset: e, key: a, connected: s } = _.value, l = D.value ?? [], m = re.value, g = m?.after ? m : b.value?.result ?? y.value?.result, v = g?.inputFactor && g.width && g.height ? `${n(XI[g.inputFactor])} · ${g.width} × ${g.height}` : void 0, x = a === null ? wM(n, "INVALID_SIRIL_PARAMETERS") : e ? E.value ? n("siril.rendering") : m ? m.error ? wM(n, m.error) : n(i.id === "autostretch" ? "siril.current" : m.formal ? "siril.formal" : "siril.candidate") : n(h ? "siril.previewRequired" : "siril.rendering") : n(s ? "siril.upstream" : "siril.noInput"), S = a === null ? null : JSON.parse(a);
-		return J(q, null, [J(jJ, {
+		return J(q, null, [J(NJ, {
 			expanded: u.value,
 			factor: h ? void 0 : d.factor.value,
 			factorDisabled: !!(o()?.read_only || o()?.selectOnly),
@@ -42368,7 +42472,7 @@ var aX = /* @__PURE__ */ R((e) => {
 				A(), p.value = !0;
 			},
 			onReset: c
-		}, null), p.value && J(WJ, {
+		}, null), p.value && J(KJ, {
 			preview: g ?? m,
 			details: v ? [{
 				label: n("environment.previewResolution"),
@@ -42381,7 +42485,7 @@ var aX = /* @__PURE__ */ R((e) => {
 			parameters: J("div", { class: "ap-inspector-fields" }, [
 				S && i.parameters.map((e) => {
 					let t = "siril.commands." + i.id + "." + e.name, r = n(t, e.label), a = n(t + "Help", e.help), o = e.rgb_only && ie.value;
-					return typeof e.default == "number" ? J(oX, {
+					return typeof e.default == "number" ? J(cX, {
 						key: e.name,
 						label: r,
 						help: a,
@@ -42395,7 +42499,7 @@ var aX = /* @__PURE__ */ R((e) => {
 					}, [J("span", null, [
 						r,
 						W(" "),
-						J(GJ, { text: a }, null)
+						J(qJ, { text: a }, null)
 					]), J(YR, K({
 						"aria-label": r,
 						modelValue: !!S[e.name] && !o,
@@ -42424,12 +42528,12 @@ var aX = /* @__PURE__ */ R((e) => {
 	"command",
 	"execution",
 	"canvas"
-] }), oX = /* @__PURE__ */ R((e) => {
+] }), cX = /* @__PURE__ */ R((e) => {
 	let t = /* @__PURE__ */ N();
 	return () => J("label", null, [J("span", null, [
 		e.label,
 		W(" "),
-		J(GJ, { text: e.help }, null)
+		J(qJ, { text: e.help }, null)
 	]), J(OM, K({ modelValue: t.value ?? e.value }, {
 		type: "number",
 		min: e.min,
@@ -42451,7 +42555,7 @@ var aX = /* @__PURE__ */ R((e) => {
 	"max",
 	"onChange"
 ] });
-function sX(e, t, n, r) {
+function lX(e, t, n, r) {
 	let i = document.createElement("div");
 	i.className = "astrophoto-ui ap-siril-widget ap-siril-preview-widget";
 	let a = document.createElement("div");
@@ -42472,24 +42576,24 @@ function sX(e, t, n, r) {
 		let t = e;
 		if (r.id === "autostretch") {
 			let t = e.astrophoto_paths;
-			t && ZY.set(n, {
+			t && $Y.set(n, {
 				paths: t,
-				graphKey: QY(n)
+				graphKey: eX(n)
 			});
 			return;
 		}
-		t.astrophoto_output?.length && VY.set(n, t.astrophoto_output);
+		t.astrophoto_output?.length && UY.set(n, t.astrophoto_output);
 		let i = t.astrophoto_output;
-		BY.delete(n), i?.length === 1 && i[0] && t.astrophoto_source?.[0] && t.astrophoto_parameters?.[0] && BY.set(n, {
+		HY.delete(n), i?.length === 1 && i[0] && t.astrophoto_source?.[0] && t.astrophoto_parameters?.[0] && HY.set(n, {
 			asset: i[0],
 			path: t.astrophoto_image_path?.[0] ?? "",
 			receiptSource: t.astrophoto_source[0],
-			observedSource: nX(n),
-			key: tX(r, t.astrophoto_parameters[0])
+			observedSource: iX(n),
+			key: rX(r, t.astrophoto_parameters[0])
 		}), l.dispatchEvent(new Event("changed"));
 	};
 	n.onExecuted = d;
-	let f = xm(e, a, aX, {
+	let f = xm(e, a, sX, {
 		node: n,
 		command: r,
 		execution: l,
@@ -42498,32 +42602,32 @@ function sX(e, t, n, r) {
 	c.observe(a, { box: "border-box" });
 	let p = s.onRemove;
 	s.onRemove = () => {
-		c.disconnect(), n.onExecuted === d && (n.onExecuted = u), f(), BY.delete(n), VY.delete(n), p?.call(s);
+		c.disconnect(), n.onExecuted === d && (n.onExecuted = u), f(), HY.delete(n), UY.delete(n), p?.call(s);
 	};
 	let m = $I() + 8 + 2 * s.margin;
 	n.setSize([Math.max(n.size[0], m), Math.max(n.size[1], 395)]);
 }
-function cX(e, t) {
+function uX(e, t) {
 	let n = t.onExecuted;
 	t.onExecuted = function(r) {
 		n?.call(this, r);
 		let i = r.astrophoto_paths;
-		i ? ZY.set(t, {
+		i ? $Y.set(t, {
 			paths: i,
-			graphKey: QY(t)
-		}) : ZY.delete(t);
+			graphKey: eX(t)
+		}) : $Y.delete(t);
 		let a = r.astrophoto_batch?.[0];
 		if (a?.failed) {
 			let { total: t, failed: n } = a;
-			sM("warning", MY(om(e.extensionManager.setting.get("Comfy.Locale") || navigator.language), "batchFinished", {
+			sM("warning", PY(om(e.extensionManager.setting.get("Comfy.Locale") || navigator.language), "batchFinished", {
 				ok: t - n,
 				fail: n
 			}));
 		}
-		a?.single_reference && sM("warning", MY(om(e.extensionManager.setting.get("Comfy.Locale") || navigator.language), "singleReference"));
+		a?.single_reference && sM("warning", PY(om(e.extensionManager.setting.get("Comfy.Locale") || navigator.language), "singleReference"));
 	};
 }
-function lX(e, t) {
+function dX(e, t) {
 	let n = document.createElement("div");
 	n.className = "astrophoto-ui ap-siril-widget", n.setAttribute("role", "status");
 	let r = t.addDOMWidget("astrophoto_registration_status", "astrophoto-registration-status", n, {
@@ -42534,14 +42638,14 @@ function lX(e, t) {
 	});
 	r.serialize = !1;
 	let i = "en", a, o = !1, s = () => {
-		let e = a ? MY(i, o ? "registrationPrevious" : "registrationDone", {
+		let e = a ? PY(i, o ? "registrationPrevious" : "registrationDone", {
 			registered: a.registered,
 			total: a.total
-		}) + (a.failed ? MY(i, "registrationFailedPart", { failed: a.failed }) : "") : "";
-		n.textContent = e, n.title = a?.failed ? MY(i, "registrationFailedUnknown") : "";
+		}) + (a.failed ? PY(i, "registrationFailedPart", { failed: a.failed }) : "") : "";
+		n.textContent = e, n.title = a?.failed ? PY(i, "registrationFailedUnknown") : "";
 	}, c = t.onExecuted;
 	t.onExecuted = function(e) {
-		c?.call(this, e), a = e.astrophoto_registration?.[0], o = !1, s(), a?.failed && sM("warning", MY(i, "registrationIncomplete", { failed: a.failed }));
+		c?.call(this, e), a = e.astrophoto_registration?.[0], o = !1, s(), a?.failed && sM("warning", PY(i, "registrationIncomplete", { failed: a.failed }));
 	};
 	let l = () => {
 		let e = t.widgets?.find((e) => e.name === "mode")?.value, n = t.widgets?.find((e) => e.name === "reference_mode")?.value, r = t.widgets?.find((e) => e.name === "interp")?.value;
@@ -42578,7 +42682,7 @@ function lX(e, t) {
 		d(), f?.call(r);
 	}, l();
 }
-function uX(e) {
+function fX(e) {
 	let t = () => {
 		let t = (t) => e.widgets?.find((e) => e.name === t)?.value, n = t("method"), r = n === "mean", i = [
 			"add",
@@ -42611,7 +42715,7 @@ function uX(e) {
 	}
 	t();
 }
-function dX(e) {
+function pX(e) {
 	let t = e.widgets?.find((e) => e.name === "mag_mode"), n = e.widgets?.find((e) => e.name === "magnitude"), r = () => {
 		n && (n.disabled = t?.value === "auto"), e.setDirtyCanvas(!0, !0);
 	};
@@ -42626,7 +42730,7 @@ function dX(e) {
 		i?.call(this, e), r();
 	}, r();
 }
-function fX(e) {
+function mX(e) {
 	let t = e.widgets?.find((e) => e.name === "operation"), n = e.widgets?.find((e) => e.name === "profile"), r = e.widgets?.find((e) => e.name === "intent"), i = () => {
 		n && (n.disabled = t?.value === "iccRemove"), r && (r.disabled = t?.value !== "iccConvert"), e.setDirtyCanvas(!0, !0);
 	};
@@ -42641,9 +42745,9 @@ function fX(e) {
 		a?.call(this, e), i();
 	}, i();
 }
-function pX(e, t) {
+function hX(e, t) {
 	let n = "en", r = () => {
-		if (XY(t, n), t.comfyClass === "AstroPhotoSirilCalibration") {
+		if (QY(t, n), t.comfyClass === "AstroPhotoSirilCalibration") {
 			let e = t.widgets?.find((e) => e.name === "correction")?.value;
 			for (let n of t.widgets ?? []) (n.name === "cold_sigma" || n.name === "hot_sigma") && (n.disabled = e !== "Dark"), n.name === "cfa" && (n.disabled = e === "Off");
 		}
@@ -42672,9 +42776,9 @@ function pX(e, t) {
 		o(), s?.call(this);
 	};
 }
-function mX(e, t) {
+function gX(e, t) {
 	let n = "en", r = () => {
-		let e = !!t.getInputLink(0), r = !!t.getInputLink(1), i = jY(n, "unavailable"), a = jY(n, "connectOne"), o = t.comfyClass === "AstroPhotoSiril_ccm", s = t.comfyClass === "AstroPhotoSiril_fixbanding", c = [
+		let e = !!t.getInputLink(0), r = !!t.getInputLink(1), i = NY(n, "unavailable"), a = NY(n, "connectOne"), o = t.comfyClass === "AstroPhotoSiril_ccm", s = t.comfyClass === "AstroPhotoSiril_fixbanding", c = [
 			"AstroPhotoSiril_wiener",
 			"AstroPhotoSiril_sb",
 			"AstroPhotoSiril_rl"
@@ -42683,27 +42787,27 @@ function mX(e, t) {
 			"AstroPhotoSiril_mtf",
 			"AstroPhotoSiril_modasinh",
 			"AstroPhotoSiril_linstretch"
-		].includes(t.comfyClass ?? ""), p = d ? JY(n, "toSolve") : u ? JY(n, "toSeparate") : c ? JY(n, "toRestore") : l ? JY(n, "toSplit") : o ? JY(n, "toConvert") : s ? JY(n, "toCorrect") : f ? JY(n, "toStretch") : JY(n, "toExtract"), m = t.comfyClass === "AstroPhotoSiril_extract_HaOIII", h = t.comfyClass === "AstroPhotoSiril_extract_Green", g = d ? JY(n, "solved") : u ? [
-			kY(n, "starless", "file"),
-			kY(n, "stars", "file"),
-			kY(n, "starless", "folder"),
-			kY(n, "stars", "folder")
+		].includes(t.comfyClass ?? ""), p = d ? XY(n, "toSolve") : u ? XY(n, "toSeparate") : c ? XY(n, "toRestore") : l ? XY(n, "toSplit") : o ? XY(n, "toConvert") : s ? XY(n, "toCorrect") : f ? XY(n, "toStretch") : XY(n, "toExtract"), m = t.comfyClass === "AstroPhotoSiril_extract_HaOIII", h = t.comfyClass === "AstroPhotoSiril_extract_Green", g = d ? XY(n, "solved") : u ? [
+			jY(n, "starless", "file"),
+			jY(n, "stars", "file"),
+			jY(n, "starless", "folder"),
+			jY(n, "stars", "folder")
 		] : l ? [...[
 			0,
 			1,
 			2,
 			3
-		].map((e) => `CFA${e} · ${AY(n, "file")}`), ...[
+		].map((e) => `CFA${e} · ${MY(n, "file")}`), ...[
 			0,
 			1,
 			2,
 			3
-		].map((e) => `CFA${e} · ${AY(n, "folder")}`)] : c ? JY(n, "restored") : o ? JY(n, "converted") : s ? JY(n, "corrected") : f ? JY(n, "stretched") : m ? [
-			kY(n, "haSignal", "file"),
-			kY(n, "oiiiSignal", "file"),
-			kY(n, "haSignal", "folder"),
-			kY(n, "oiiiSignal", "folder")
-		] : h ? JY(n, "greenSignal") : JY(n, "hAlpha");
+		].map((e) => `CFA${e} · ${MY(n, "folder")}`)] : c ? XY(n, "restored") : o ? XY(n, "converted") : s ? XY(n, "corrected") : f ? XY(n, "stretched") : m ? [
+			jY(n, "haSignal", "file"),
+			jY(n, "oiiiSignal", "file"),
+			jY(n, "haSignal", "folder"),
+			jY(n, "oiiiSignal", "folder")
+		] : h ? XY(n, "greenSignal") : XY(n, "hAlpha");
 		for (let n of [0, 1]) {
 			let o = n === 0 ? r : e;
 			t.inputs?.[n] && (t.inputs[n].label = p[n] + (e && r ? a : o ? i : ""));
@@ -42734,9 +42838,9 @@ function mX(e, t) {
 		};
 	}
 }
-function hX(e, t) {
+function _X(e, t) {
 	let n = "en", r = () => {
-		let e = !!t.graph && !!t.getInputLink(0), r = !!t.graph && !!t.getInputLink(1), i = jY(n, "unavailable"), a = jY(n, "connectOne"), o = JY(n, "toExtract"), s = JY(n, "extracted");
+		let e = !!t.graph && !!t.getInputLink(0), r = !!t.graph && !!t.getInputLink(1), i = NY(n, "unavailable"), a = NY(n, "connectOne"), o = XY(n, "toExtract"), s = XY(n, "extracted");
 		for (let n of [0, 1]) {
 			let c = n === 0 ? r : e;
 			t.inputs?.[n] && (t.inputs[n].label = o[n] + (e && r ? a : c ? i : "")), t.outputs?.[n] && (t.outputs[n].label = s[n] + (c ? i : ""));
@@ -42766,19 +42870,19 @@ function hX(e, t) {
 		s(), c?.call(this);
 	}, r();
 }
-function gX(e, t) {
+function vX(e, t) {
 	let n = "en", r = () => {
 		let e = [
 			0,
 			1,
 			2
 		].some((e) => !!t.getInputLink(e)), r = !!t.getInputLink(3), i = [
-			kY(n, "redChannel", "file"),
-			kY(n, "greenChannel", "file"),
-			kY(n, "blueChannel", "file"),
-			kY(n, "rgbImage", "file"),
-			kY(n, "luminance", "file")
-		], a = jY(n, "unavailable"), o = jY(n, "inputConflict");
+			jY(n, "redChannel", "file"),
+			jY(n, "greenChannel", "file"),
+			jY(n, "blueChannel", "file"),
+			jY(n, "rgbImage", "file"),
+			jY(n, "luminance", "file")
+		], a = NY(n, "unavailable"), o = NY(n, "inputConflict");
 		for (let n = 0; n < i.length; n++) {
 			let s = n < 3 ? r : n === 3 && e;
 			t.inputs?.[n] && (t.inputs[n].label = i[n] + (s ? r && e ? o : a : ""));
@@ -42799,7 +42903,7 @@ function gX(e, t) {
 		o(), s?.call(this);
 	}, r();
 }
-var _X = {
+var yX = {
 	AstroPhotoSiril_asinh: "asinh",
 	AstroPhotoSiril_rmgreen: "rmgreen",
 	AstroPhotoSiril_satu: "satu",
@@ -42832,7 +42936,7 @@ var _X = {
 	AstroPhotoSiril_rotate: "rotate",
 	AstroPhotoSiril_resample: "resample"
 };
-function vX(e) {
+function bX(e) {
 	let t = () => {
 		let t = e.widgets?.find((e) => e.name === "method")?.value, n = e.widgets?.find((e) => e.name === "amount");
 		n && (n.disabled = !["maximum_mask", "additive_mask"].includes(String(t))), e.setDirtyCanvas(!0, !0);
@@ -42852,7 +42956,7 @@ function vX(e) {
 		i?.call(this, e), t();
 	}, t();
 }
-function yX(e) {
+function xX(e) {
 	let t = () => {
 		let t = (t) => e.widgets?.find((e) => e.name === t)?.value;
 		for (let n of e.widgets ?? []) {
@@ -42937,10 +43041,10 @@ function yX(e) {
 	}
 	t();
 }
-function bX(e, t) {
+function SX(e, t) {
 	let n = "en", r = () => {
 		let e = t.widgets?.find((e) => e.name === "mode")?.value === "guided";
-		t.inputs?.[1] && (t.inputs[1].label = kY(n, "guide", "file") + (e ? "" : jY(n, "unavailable"))), t.setDirtyCanvas(!0, !0);
+		t.inputs?.[1] && (t.inputs[1].label = jY(n, "guide", "file") + (e ? "" : NY(n, "unavailable"))), t.setDirtyCanvas(!0, !0);
 	}, i = t.widgets?.find((e) => e.name === "mode");
 	if (i) {
 		let e = i.callback;
@@ -42959,16 +43063,16 @@ function bX(e, t) {
 		o(), s?.call(this);
 	}, r();
 }
-function xX(e, t) {
+function CX(e, t) {
 	let n = "en", r = () => {
-		let e = t.widgets?.find((e) => e.name === "direction")?.value === "inverse", r = jY(n, "unavailable"), i = [
-			kY(n, "image", "file"),
-			kY(n, "modulus", "file"),
-			kY(n, "phase", "file")
+		let e = t.widgets?.find((e) => e.name === "direction")?.value === "inverse", r = NY(n, "unavailable"), i = [
+			jY(n, "image", "file"),
+			jY(n, "modulus", "file"),
+			jY(n, "phase", "file")
 		], a = [
-			kY(n, "modulus", "file"),
-			kY(n, "phase", "file"),
-			kY(n, "reconstructed", "file")
+			jY(n, "modulus", "file"),
+			jY(n, "phase", "file"),
+			jY(n, "reconstructed", "file")
 		];
 		i.forEach((n, i) => {
 			t.inputs?.[i] && (t.inputs[i].label = n + ((i === 0 ? e : !e) ? r : ""));
@@ -42993,7 +43097,7 @@ function xX(e, t) {
 		o(), s?.call(this);
 	}, r();
 }
-function SX(e, t, n) {
+function wX(e, t, n) {
 	let r = document.createElement("div");
 	r.className = "astrophoto-ui ap-siril-widget";
 	let i = n.addDOMWidget("astrophoto_spcc_references", "astrophoto-spcc-references", r, { serialize: !1 });
@@ -43036,7 +43140,7 @@ function SX(e, t, n) {
 				}, {
 					variant: "secondary",
 					size: "md"
-				}), zY(c = r("siril.chooseSpectralReferences")) ? c : { default: () => [c] }),
+				}), VY(c = r("siril.chooseSpectralReferences")) ? c : { default: () => [c] }),
 				o.value && J("small", { role: "status" }, [o.value]),
 				i.value && Object.entries(a).map(([r, a]) => {
 					s.value;
@@ -43053,7 +43157,7 @@ function SX(e, t, n) {
 						"oscfilter",
 						"osclpf"
 					].includes(r))) return null;
-					let l = PY(om(t.value), r);
+					let l = IY(om(t.value), r);
 					return J("label", { key: r }, [J("span", null, [l]), J(WP, {
 						id: "spcc-" + n.id + "-" + r,
 						label: l,
@@ -43064,7 +43168,7 @@ function SX(e, t, n) {
 						})),
 						disabled: !!(e.canvas?.read_only || e.canvas?.selectOnly),
 						onChange: (t) => {
-							qJ(n, e.canvas, { [r]: t }), s.value++;
+							YJ(n, e.canvas, { [r]: t }), s.value++;
 						}
 					}, null)]);
 				})
@@ -43079,11 +43183,11 @@ function SX(e, t, n) {
 		s.disconnect(), o(), c?.call(this);
 	};
 }
-function CX(e, t) {
+function TX(e, t) {
 	let n = "en", r, i = () => {
 		let e = !!t.getInputLink(0), i = !!t.getInputLink(1), a = t.widgets?.find((e) => e.name === "mode");
 		i && a && r === void 0 ? (r = a.value, a.value = "scale") : !i && a && r !== void 0 && (a.value = r, r = void 0);
-		let o = a?.value, s = t.widgets?.find((e) => e.name === "interpolation")?.value, c = JY(n, "toResize"), l = JY(n, "resized"), u = jY(n, "unavailable"), d = jY(n, "connectOne");
+		let o = a?.value, s = t.widgets?.find((e) => e.name === "interpolation")?.value, c = XY(n, "toResize"), l = XY(n, "resized"), u = NY(n, "unavailable"), d = NY(n, "connectOne");
 		for (let n of [0, 1]) {
 			let r = n === 0 ? i : e;
 			t.inputs?.[n] && (t.inputs[n].label = c[n] + (e && i ? d : r ? u : "")), t.outputs?.[n] && (t.outputs[n].label = l[n] + (r ? u : ""));
@@ -43112,56 +43216,56 @@ function CX(e, t) {
 		s(), c?.call(this);
 	}, i();
 }
-function wX(e, t) {
+function EX(e, t) {
 	let n = /* @__PURE__ */ new Map(), r = {
-		AstroPhotoSiril_rgbcomp: (t) => gX(e, t),
-		AstroPhotoSiril_rmgreen: vX,
-		AstroPhotoSiril_pcc: dX,
-		AstroPhotoSiril_background: (t) => hX(e, t),
-		AstroPhotoSiril_register: (t) => lX(e, t),
-		AstroPhotoSiril_resample: (t) => CX(e, t),
-		AstroPhotoSiril_stack: uX,
-		AstroPhotoSiril_icc: fX,
-		AstroPhotoSirilBadPixelRepair: (t) => pX(e, t),
-		AstroPhotoSirilCalibration: (t) => pX(e, t),
-		AstroPhotoSiril_extract_Green: (t) => mX(e, t),
-		AstroPhotoSiril_split_cfa: (t) => mX(e, t),
-		AstroPhotoSiril_starnet: (t) => mX(e, t),
+		AstroPhotoSiril_rgbcomp: (t) => vX(e, t),
+		AstroPhotoSiril_rmgreen: bX,
+		AstroPhotoSiril_pcc: pX,
+		AstroPhotoSiril_background: (t) => _X(e, t),
+		AstroPhotoSiril_register: (t) => dX(e, t),
+		AstroPhotoSiril_resample: (t) => TX(e, t),
+		AstroPhotoSiril_stack: fX,
+		AstroPhotoSiril_icc: mX,
+		AstroPhotoSirilBadPixelRepair: (t) => hX(e, t),
+		AstroPhotoSirilCalibration: (t) => hX(e, t),
+		AstroPhotoSiril_extract_Green: (t) => gX(e, t),
+		AstroPhotoSiril_split_cfa: (t) => gX(e, t),
+		AstroPhotoSiril_starnet: (t) => gX(e, t),
 		AstroPhotoSiril_platesolve: (t) => {
-			mX(e, t), yX(t);
+			gX(e, t), xX(t);
 		},
-		AstroPhotoSiril_ccm: (t) => mX(e, t),
-		AstroPhotoSiril_ght: (t) => mX(e, t),
-		AstroPhotoSiril_mtf: (t) => mX(e, t),
-		AstroPhotoSiril_modasinh: (t) => mX(e, t),
-		AstroPhotoSiril_linstretch: (t) => mX(e, t),
-		AstroPhotoSiril_fixbanding: (t) => mX(e, t),
-		AstroPhotoSiril_wiener: (t) => mX(e, t),
-		AstroPhotoSiril_sb: (t) => mX(e, t),
+		AstroPhotoSiril_ccm: (t) => gX(e, t),
+		AstroPhotoSiril_ght: (t) => gX(e, t),
+		AstroPhotoSiril_mtf: (t) => gX(e, t),
+		AstroPhotoSiril_modasinh: (t) => gX(e, t),
+		AstroPhotoSiril_linstretch: (t) => gX(e, t),
+		AstroPhotoSiril_fixbanding: (t) => gX(e, t),
+		AstroPhotoSiril_wiener: (t) => gX(e, t),
+		AstroPhotoSiril_sb: (t) => gX(e, t),
 		AstroPhotoSiril_rl: (t) => {
-			mX(e, t), yX(t);
+			gX(e, t), xX(t);
 		},
-		AstroPhotoSiril_denoise: yX,
+		AstroPhotoSiril_denoise: xX,
 		AstroPhotoSiril_epf: (t) => {
-			yX(t), bX(e, t);
+			xX(t), SX(e, t);
 		},
-		AstroPhotoSiril_wavelet: yX,
-		AstroPhotoSiril_makepsf: yX,
-		AstroPhotoSiril_addwcs: yX,
-		AstroPhotoSiril_arithmetic: yX,
-		AstroPhotoSiril_light_curve: yX,
-		AstroPhotoSiril_thresh: yX,
-		AstroPhotoSiril_export: yX,
-		AstroPhotoSiril_fft: (t) => xX(e, t),
-		AstroPhotoSiril_spcc: (n) => SX(e, t, n),
-		AstroPhotoSirilExtractHa: (t) => mX(e, t),
-		AstroPhotoSiril_extract_HaOIII: (t) => mX(e, t)
+		AstroPhotoSiril_wavelet: xX,
+		AstroPhotoSiril_makepsf: xX,
+		AstroPhotoSiril_addwcs: xX,
+		AstroPhotoSiril_arithmetic: xX,
+		AstroPhotoSiril_light_curve: xX,
+		AstroPhotoSiril_thresh: xX,
+		AstroPhotoSiril_export: xX,
+		AstroPhotoSiril_fft: (t) => CX(e, t),
+		AstroPhotoSiril_spcc: (n) => wX(e, t, n),
+		AstroPhotoSirilExtractHa: (t) => gX(e, t),
+		AstroPhotoSiril_extract_HaOIII: (t) => gX(e, t)
 	};
 	e.registerExtension({
 		name: "AstroPhoto.Siril",
-		getCustomWidgets: () => ({ ASTRO_CROP_RECT: RY(e, $Y) }),
+		getCustomWidgets: () => ({ ASTRO_CROP_RECT: BY(e, tX) }),
 		beforeRegisterNodeDef(e, t) {
-			_X[t.name] && n.set(t.name, KJ(t));
+			yX[t.name] && n.set(t.name, JJ(t));
 		},
 		async nodeCreated(i) {
 			let a = i.comfyClass;
@@ -43171,7 +43275,7 @@ function wX(e, t) {
 				let t = um(e, document.documentElement, (e) => {
 					for (let t of o) t.options = {
 						...t.options,
-						getOptionLabel: (n) => n == null ? "" : eY(a, t.name, n, e)
+						getOptionLabel: (n) => n == null ? "" : nY(a, t.name, n, e)
 					};
 					i.setDirtyCanvas(!0, !0);
 				}), n = i.onRemoved;
@@ -43180,33 +43284,33 @@ function wX(e, t) {
 				};
 			}
 			let s = a === "AstroPhotoSirilAutoStretch";
-			s || cX(e, i), (s || i.widgets?.some((e) => e.name === "astrophoto_result_scope")) && UY.set(i, vJ(i, $Y())), r[a]?.(i);
-			let c = _X[a], l = UY.get(i), u = n.get(a);
-			if (c && l && u && DY(e, t, i, l, c, u, () => QY(i)), !s) return;
+			s || uX(e, i), (s || i.widgets?.some((e) => e.name === "astrophoto_result_scope")) && GY.set(i, bJ(i, tX())), r[a]?.(i);
+			let c = yX[a], l = GY.get(i), u = n.get(a);
+			if (c && l && u && kY(e, t, i, l, c, u, () => eX(i)), !s) return;
 			let d = i.onRemoved, f = !1, p, m = function() {
 				f = !0, p !== void 0 && clearTimeout(p), d?.call(this);
 			};
 			i.onRemoved = m;
-			let h = KY, g = async () => {
-				let n = await pY().then((e) => e.find((e) => e.node_id === a), () => void 0);
+			let h = JY, g = async () => {
+				let n = await hY().then((e) => e.find((e) => e.node_id === a), () => void 0);
 				!n && !f ? p = setTimeout(() => {
-					h = Math.min(h * 2, qY), g();
-				}, h) : (i.onRemoved === m && (i.onRemoved = d), n && !f && (HY.set(i, n), sX(e, t, i, n)));
+					h = Math.min(h * 2, YY), g();
+				}, h) : (i.onRemoved === m && (i.onRemoved = d), n && !f && (WY.set(i, n), lX(e, t, i, n)));
 			};
 			await g();
 		}
 	});
 }
 X(), qf(), Ij(), EM();
-function TX(e) {
+function DX(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
 // ../astrophoto_software/siril/frontend/index.ts
-var EX = {
+var OX = {
 	id: "siril",
 	name: "Siril",
 	summary: /* @__PURE__ */ R((e) => {
-		let { t } = hf(), { resource: n } = DM(vY, !0);
+		let { t } = hf(), { resource: n } = DM(bY, !0);
 		nF(() => n.value.state === "error" ? {
 			title: wM(t, n.value.error.code),
 			logOnly: !0
@@ -43223,7 +43327,7 @@ var EX = {
 			let n = new AbortController();
 			a = n, o.value = !0, i.value = void 0;
 			try {
-				let t = await xY(e, n.signal);
+				let t = await CY(e, n.signal);
 				n.signal.aborted || (r.value = t);
 			} catch (e) {
 				n.signal.aborted || (i.value = Ej(e).code);
@@ -43256,7 +43360,7 @@ var EX = {
 		};
 	}, { props: ["onOpen"] }),
 	settings: /* @__PURE__ */ R(() => {
-		let { t: e, locale: t } = hf(), { resource: n, refresh: r } = DM(vY, !0);
+		let { t: e, locale: t } = hf(), { resource: n, refresh: r } = DM(bY, !0);
 		nF(() => n.value.state === "error" ? {
 			title: wM(e, n.value.error.code),
 			logOnly: !0
@@ -43295,7 +43399,7 @@ var EX = {
 			}
 		}
 		async function g(e, t) {
-			let n = await yY(e, t);
+			let n = await xY(e, t);
 			t.aborted || (i.value = n, s.value = n.path ?? e, a.value = !1, o.value = !1, c.value = void 0);
 		}
 		return () => {
@@ -43317,28 +43421,28 @@ var EX = {
 					size: "md"
 				}, { type: "button" }, { disabled: l.value }, { onClick: () => {
 					s.value = w?.path ?? "", a.value = !0, o.value = !1;
-				} }), TX(p = e("siril.change")) ? p : { default: () => [p] }), J(Z, K({
+				} }), DX(p = e("siril.change")) ? p : { default: () => [p] }), J(Z, K({
 					variant: "secondary",
 					size: "md"
 				}, { type: "button" }, { disabled: l.value }, { onClick: () => void h("clear", async (e) => {
-					i.value = await bY(e), s.value = "", c.value = void 0, a.value = !1;
-				}) }), TX(_ = e("siril.clear")) ? _ : { default: () => [_] })])]),
+					i.value = await SY(e), s.value = "", c.value = void 0, a.value = !1;
+				}) }), DX(_ = e("siril.clear")) ? _ : { default: () => [_] })])]),
 				E && J(q, null, [
 					J("div", { class: "ap-siril-actions" }, [J(Z, K({
 						variant: "secondary",
 						size: "md"
 					}, { type: "button" }, { disabled: l.value }, { onClick: () => void h("detect", async (e) => {
 						c.value = void 0;
-						let t = await SY(e);
+						let t = await wY(e);
 						if (e.aborted) return;
 						let n = t.filter((e) => e.state === "ready");
 						n.length === 1 ? await g(n[0].path, e) : (c.value = n.length ? n : t.filter((e) => e.state !== "SIRIL_GUI_ONLY"), n.length || (o.value = !0));
-					}) }), TX(v = e("siril.detect")) ? v : { default: () => [v] }), n.value.state === "error" && J(Z, K({
+					}) }), DX(v = e("siril.detect")) ? v : { default: () => [v] }), n.value.state === "error" && J(Z, K({
 						variant: "secondary",
 						size: "md"
 					}, { type: "button" }, { disabled: l.value }, { onClick: () => {
 						i.value = void 0, r();
-					} }), TX(y = e("actions.refresh")) ? y : { default: () => [y] })]),
+					} }), DX(y = e("actions.refresh")) ? y : { default: () => [y] })]),
 					c.value && (c.value.length ? J(q, null, [J("p", { role: "status" }, [e(c.value.some((e) => e.state === "ready") ? "siril.chooseCandidate" : "siril.noUsable")]), J("ul", { class: "ap-software-candidates" }, [c.value.map((t) => {
 						let n;
 						return J("li", { key: t.path }, [
@@ -43353,7 +43457,7 @@ var EX = {
 								size: "md"
 							}, { type: "button" }, { disabled: l.value }, { onClick: () => void h("save", async (e) => {
 								await g(t.path, e);
-							}) }), TX(n = e("siril.connectAction")) ? n : { default: () => [n] })
+							}) }), DX(n = e("siril.connectAction")) ? n : { default: () => [n] })
 						]);
 					})])]) : J("p", {
 						class: "ap-software-muted",
@@ -43364,7 +43468,7 @@ var EX = {
 						size: "md"
 					}, { type: "button" }, { disabled: l.value }, { onClick: () => {
 						o.value = !0;
-					} }), TX(b = e("siril.manual")) ? b : { default: () => [b] }),
+					} }), DX(b = e("siril.manual")) ? b : { default: () => [b] }),
 					o.value && J("form", { onSubmit: (e) => {
 						e.preventDefault(), h("save", async (e) => {
 							await g(s.value.trim(), e);
@@ -43385,17 +43489,17 @@ var EX = {
 						}, { type: "button" }, { disabled: l.value }, { onClick: () => void h("picker", async (n) => {
 							let r = await AU("file", n, t.value.startsWith("zh") ? "zh" : "en");
 							r.status === "selected" && r.path ? s.value = r.path : r.status === "busy" ? d.value = e("siril.pickerBusy") : r.status !== "cancelled" && (d.value = e("siril.pickerUnavailable"));
-						}) }), TX(x = e("siril.browse")) ? x : { default: () => [x] })]),
+						}) }), DX(x = e("siril.browse")) ? x : { default: () => [x] })]),
 						J("small", null, [e("siril.pathHelp")]),
 						J("div", { class: "ap-siril-actions" }, [J(Z, K({
 							variant: "primary",
 							size: "md"
-						}, { type: "submit" }, { disabled: l.value || !s.value.trim() }), TX(S = e("siril.save")) ? S : { default: () => [S] }), T && J(Z, K({
+						}, { type: "submit" }, { disabled: l.value || !s.value.trim() }), DX(S = e("siril.save")) ? S : { default: () => [S] }), T && J(Z, K({
 							variant: "textonly",
 							size: "md"
 						}, { type: "button" }, { disabled: l.value }, { onClick: () => {
 							a.value = !1, f.value = void 0;
-						} }), TX(C = e("siril.cancelChange")) ? C : { default: () => [C] })])
+						} }), DX(C = e("siril.cancelChange")) ? C : { default: () => [C] })])
 					])
 				]),
 				l.value && u.value !== "picker" && J("p", { role: "status" }, [e(u.value === "detect" ? "siril.detecting" : u.value === "clear" ? "siril.clearing" : "siril.verifying")])
@@ -43425,29 +43529,29 @@ var EX = {
 	}),
 	messages: {
 		en: {
-			siril: ZJ,
-			errors: ZJ.errors
+			siril: $J,
+			errors: $J.errors
 		},
 		zh: {
-			siril: QJ,
-			errors: QJ.errors
+			siril: eY,
+			errors: eY.errors
 		}
 	},
-	registerNodes: wX,
+	registerNodes: EX,
 	nodeAvailability: {
 		owns: (e) => e.startsWith("AstroPhotoSiril"),
 		available: async (e) => {
-			let t = await vY(e);
+			let t = await bY(e);
 			return t.enabled && t.state === "ready";
 		}
 	},
 	supportsNodePreview: (e) => e === "AstroPhotoSirilAutoStretch",
-	inspectNode: (e) => e.comfyClass === "AstroPhotoSirilAutoStretch" ? rX(e) : void 0,
-	onNodeParametersApplied: YY
+	inspectNode: (e) => e.comfyClass === "AstroPhotoSirilAutoStretch" ? aX(e) : void 0,
+	onNodeParametersApplied: ZY
 };
 // src/node_components/controls.tsx
 X();
-var DX = /* @__PURE__ */ R((e) => {
+var kX = /* @__PURE__ */ R((e) => {
 	let t = vs();
 	return () => {
 		let { field: n, model: r, kind: i } = e, a = n.display_name, o = r.read(n.id), s = (e) => r.write(n.id, e), c = n.step ?? (n.type === "Int" ? 1 : .01), l = {
@@ -43455,7 +43559,7 @@ var DX = /* @__PURE__ */ R((e) => {
 			max: n.max,
 			step: c
 		}, u = i === "Slider";
-		return J("div", { class: "ap-declared-field" }, [J("label", { for: t }, [a]), n.options ? J(cY, {
+		return J("div", { class: "ap-declared-field" }, [J("label", { for: t }, [a]), n.options ? J(uY, {
 			accessibleLabel: a,
 			modelValue: String(o),
 			options: n.options.map((e) => ({
@@ -43498,10 +43602,10 @@ var DX = /* @__PURE__ */ R((e) => {
 	"model"
 ] });
 X(), qf();
-function OX(e) {
+function AX(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var kX = /* @__PURE__ */ R((e) => {
+var jX = /* @__PURE__ */ R((e) => {
 	let t = vs(), { t: n } = hf(), r = /* @__PURE__ */ N(), i = /* @__PURE__ */ N(!1), a, o = e.field.type === "Rect", s = Y(() => e.model.read(e.field.id) || []), c = () => o ? e.model.read(e.field.id) || [] : s.value[e.selected.index] ?? [];
 	function l(t) {
 		let [n, r, a, c] = t, [l, u] = e.size;
@@ -43625,7 +43729,7 @@ var kX = /* @__PURE__ */ R((e) => {
 				disabled: !g.length
 			}, { onClick: () => {
 				e.model.write(e.field.id, s.value.filter((t, n) => n !== e.selected.index)), e.selected.index = 0;
-			} }), OX(u = n("declaredPreview.remove")) ? u : { default: () => [u] }),
+			} }), AX(u = n("declaredPreview.remove")) ? u : { default: () => [u] }),
 			J(Z, K({ size: "sm" }, { onClick: () => {
 				e.model.write(e.field.id, o ? e.field.default ?? null : []), e.selected.index = 0, i.value = !1;
 			} }), { default: () => [n(o ? "nodePreview.reset" : "declaredPreview.clear")] }),
@@ -43710,7 +43814,7 @@ var kX = /* @__PURE__ */ R((e) => {
 	"fields"
 ] });
 // src/node_components/preview/readiness.ts
-function AX(e, t, n, r, i) {
+function MX(e, t, n, r, i) {
 	let a = /* @__PURE__ */ new Set();
 	function o(r, s) {
 		if (a.has(r)) return;
@@ -43745,7 +43849,7 @@ function AX(e, t, n, r, i) {
 	return o(n, r.direction === "input" ? r.port : void 0);
 }
 // src/node_components/preview/graph.ts
-function jX(e, t) {
+function NX(e, t) {
 	let n = /* @__PURE__ */ new Set();
 	for (; t >= 0;) {
 		let r = e.getInputLink(t), i = r && e.getInputNode(t);
@@ -43762,7 +43866,7 @@ function jX(e, t) {
 		o === "*" || o === "" ? t = c[a] ? a : 0 : c[a] && u(c[a]) ? t = a : (t = c.findIndex((e) => e.type === o), t < 0 && (t = c.findIndex(u))), e = i;
 	}
 }
-function MX(e, t) {
+function PX(e, t) {
 	let n = {};
 	for (let r of e.rootGraphOrUndefined?.nodes ?? []) {
 		let e = r.comfyClass;
@@ -43782,7 +43886,7 @@ function MX(e, t) {
 					if (!o.startsWith(e.prefix)) continue;
 					let s = o.slice(e.prefix.length);
 					if (!/^\d+$/.test(s)) continue;
-					let { parent: c, edge: l } = jX(r, i) ?? {}, u = c && t.get(c.comfyClass ?? "");
+					let { parent: c, edge: l } = NX(r, i) ?? {}, u = c && t.get(c.comfyClass ?? "");
 					c && l && u?.mode === "declared" && n.push({
 						node: String(c.id),
 						port: u.definition.outputs[l.origin_slot].id,
@@ -43795,7 +43899,7 @@ function MX(e, t) {
 				}));
 				continue;
 			}
-			let n = r.inputs?.findIndex((t) => t.name === e.id) ?? -1, { parent: i, edge: a } = jX(r, n) ?? {};
+			let n = r.inputs?.findIndex((t) => t.name === e.id) ?? -1, { parent: i, edge: a } = NX(r, n) ?? {};
 			if (i && a) {
 				let n = t.get(i.comfyClass ?? "");
 				n?.mode === "declared" ? o[e.id] = {
@@ -43814,7 +43918,7 @@ function MX(e, t) {
 	}
 	return n;
 }
-function NX(e, t, n, r, i) {
+function FX(e, t, n, r, i) {
 	let a = [], o = /* @__PURE__ */ new Set();
 	function s(t, c) {
 		if (o.has(t)) return;
@@ -43832,18 +43936,18 @@ function NX(e, t, n, r, i) {
 		for (let [e, n] of (t.inputs ?? []).entries()) {
 			if (c && c !== n.name) continue;
 			l.push(n.link);
-			let { parent: i, edge: a } = jX(t, e) ?? {}, o = a?.origin_slot;
+			let { parent: i, edge: a } = NX(t, e) ?? {}, o = a?.origin_slot;
 			l.push(i?.id, o), r?.push(t.id, n.name, i?.id, o), i && s(i);
 		}
 	}
 	return s(e, t), a;
 }
 X(), qf(), Ij();
-function PX(e) {
+function IX(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var FX = /* @__PURE__ */ new WeakMap(), IX = 0;
-function LX(e) {
+var LX = /* @__PURE__ */ new WeakMap(), RX = 0;
+function zX(e) {
 	if (!(e instanceof $)) return e instanceof Error ? e.message : String(e);
 	let t = e.details?.preview_reason;
 	return [
@@ -43854,10 +43958,10 @@ function LX(e) {
 		e.requestId
 	].filter(Boolean).join(" · ");
 }
-var RX = /* @__PURE__ */ R((e) => {
+var BX = /* @__PURE__ */ R((e) => {
 	let { host: t, node: n, viewer: r, model: i } = e, { t: a, locale: o } = hf(), s = vs(), c = t.extensionManager.workflow, l = c.activeWorkflow, u = BI(t), d = l ? u?.viewOwner?.(l) ?? l : n;
-	FX.has(d) || FX.set(d, /* @__PURE__ */ ba({ views: /* @__PURE__ */ new Map() }));
-	let f = FX.get(d), p = String(n.id) + "/" + r.id;
+	LX.has(d) || LX.set(d, /* @__PURE__ */ ba({ views: /* @__PURE__ */ new Map() }));
+	let f = LX.get(d), p = String(n.id) + "/" + r.id;
 	f.views.has(p) || f.views.set(p, {
 		expanded: !1,
 		source: r.sources.findIndex((e) => e.port === r.default.port && e.direction === r.default.direction),
@@ -43897,7 +44001,7 @@ var RX = /* @__PURE__ */ R((e) => {
 	function fe() {
 		if (!C) return "";
 		let e = C.lifecycle.value, t = C.failure.value ?? (C.ready.value ? C.settingsFailure.value : void 0);
-		if (t) return [a(C.failure.value ? "storageLifecycle.stale" : "declaredPreview.settings"), LX(t)].join(" · ");
+		if (t) return [a(C.failure.value ? "storageLifecycle.stale" : "declaredPreview.settings"), zX(t)].join(" · ");
 		if (!C.ready.value) {
 			let t = e?.lifecycle_status, n = t && [
 				"waiting_user",
@@ -43924,7 +44028,7 @@ var RX = /* @__PURE__ */ R((e) => {
 		], r = O.map((e) => n.widgets?.find((t) => t.name === e.id)?.value);
 		return {
 			local: t,
-			upstream: NX(n, E.value.direction === "input" ? E.value.port : void 0, t, r, e.bindings),
+			upstream: FX(n, E.value.direction === "input" ? E.value.port : void 0, t, r, e.bindings),
 			members: r
 		};
 	}
@@ -43953,8 +44057,8 @@ var RX = /* @__PURE__ */ R((e) => {
 		j.value = !0, re.value = "", ae.value = "";
 		let s = E.value;
 		try {
-			let r = MX(t, e.bindings);
-			if (ie.value = AX(r, e.bindings, String(n.id), s, o.value.startsWith("zh")), ie.value) {
+			let r = PX(t, e.bindings);
+			if (ie.value = MX(r, e.bindings, String(n.id), s, o.value.startsWith("zh")), ie.value) {
 				A.value = void 0, ee.value = [], m.frame = m.sequenceFrame = void 0;
 				return;
 			}
@@ -43977,7 +44081,7 @@ var RX = /* @__PURE__ */ R((e) => {
 				linked: m.linked,
 				compare_input: b() ? y.value : void 0
 			}, u = await Mj("/astrophoto/v1/node-components/preview", "POST", {
-				sequence: ++IX,
+				sequence: ++RX,
 				tab: c.tab_id,
 				graph: r,
 				binning: qI.value,
@@ -44011,7 +44115,7 @@ var RX = /* @__PURE__ */ R((e) => {
 					e.def.display_name,
 					n.id,
 					s.port,
-					LX(r)
+					zX(r)
 				].join(" · ");
 				let c = r instanceof $ ? r.code : "";
 				re.value = typeof i?.preview_reason == "string" ? i.preview_reason : a("declaredPreview." + (c === "FITS_INVALID" ? "invalidFits" : c === "SOURCE_NOT_FOUND" ? "notFound" : "failure"));
@@ -44038,9 +44142,9 @@ var RX = /* @__PURE__ */ R((e) => {
 			let r = await UI(t, n);
 			if (l.aborted || !r || !T()) return;
 			let i = await Mj("/astrophoto/v1/node-components/preview", "POST", {
-				sequence: ++IX,
+				sequence: ++RX,
 				tab: r.tab_id,
-				graph: MX(t, e.bindings),
+				graph: PX(t, e.bindings),
 				binning: qI.value,
 				target: {
 					node: r.node_id,
@@ -44061,7 +44165,7 @@ var RX = /* @__PURE__ */ R((e) => {
 				a("nodePreview.compare"),
 				n.id,
 				E.value.port,
-				LX(e)
+				zX(e)
 			].join(" · "));
 		}
 	});
@@ -44078,7 +44182,7 @@ var RX = /* @__PURE__ */ R((e) => {
 		}
 		let c = he(r.local, ce?.local), l = c && !he(r.members, ce?.members) && !he(r.upstream, ce?.upstream) && r.local[1] === ce?.local[1] && r.local[2] === ce?.local[2];
 		if (ce = r, _e(), j.value = c, l || (A.value = void 0), me(r.members), !l && !D.value && (m.frame = void 0, ee.value = []), !c && !ie.value) {
-			if (AX(MX(t, e.bindings), e.bindings, String(n.id), E.value, o.value.startsWith("zh"))) {
+			if (MX(PX(t, e.bindings), e.bindings, String(n.id), E.value, o.value.startsWith("zh"))) {
 				ve();
 				return;
 			}
@@ -44108,7 +44212,7 @@ var RX = /* @__PURE__ */ R((e) => {
 		}, {
 			type: "button",
 			onClick: t
-		}), PX(e) ? e : { default: () => [e] });
+		}), IX(e) ? e : { default: () => [e] });
 	}
 	function we(e) {
 		m.frame = e, Se();
@@ -44200,7 +44304,7 @@ var RX = /* @__PURE__ */ R((e) => {
 		} : {
 			before: a(m.mode === "none" ? "nodePreview.stretchModes.normal" : "nodePreview.stretchModes.none"),
 			after: a("nodePreview.stretchModes." + m.mode)
-		}, l = k.value, u = (e = !1) => l && t?.image && J(kX, {
+		}, l = k.value, u = (e = !1) => l && t?.image && J(jX, {
 			key: l.id,
 			field: l,
 			src: n,
@@ -44249,7 +44353,7 @@ var RX = /* @__PURE__ */ R((e) => {
 				u(!0),
 				w
 			]),
-			h.value && J(WJ, {
+			h.value && J(KJ, {
 				title: e.def.display_name,
 				preview: {
 					placeholder: n ? void 0 : p(),
@@ -44288,7 +44392,7 @@ var RX = /* @__PURE__ */ R((e) => {
 	"controls"
 ] });
 X(), qf();
-var zX = /* @__PURE__ */ R((e) => {
+var VX = /* @__PURE__ */ R((e) => {
 	let t = /* @__PURE__ */ N(), n = [];
 	return Al(() => {
 		for (let r of e.node.widgets ?? []) {
@@ -44302,8 +44406,8 @@ var zX = /* @__PURE__ */ R((e) => {
 		}
 	}), Nl(() => n.forEach((e) => e())), () => J("div", { ref: t }, null);
 }, { props: ["node"] });
-function BX(e, t, n, r) {
-	yJ(t);
+function HX(e, t, n, r) {
+	xJ(t);
 	let i = n.definition, a = new Map(i.components.flatMap((e) => e.type === "Preview" ? [] : [[e.bind, e.type]]));
 	for (let e of t.widgets ?? []) i.parameters.some((t) => t.id === e.name && ["Rect", "Points"].includes(t.type)) && (e.hidden = !0, e.computeSize = () => [0, 0]);
 	if (!i.components.some((e) => e.type === "Preview")) return;
@@ -44319,13 +44423,13 @@ function BX(e, t, n, r) {
 	let l = xm(e, o, /* @__PURE__ */ R(() => {
 		let { locale: o } = hf(), s = bq(e, t, i.parameters);
 		return () => {
-			let c = o.value.startsWith("zh") ? n.zh : i, l = (e) => J(DX, {
+			let c = o.value.startsWith("zh") ? n.zh : i, l = (e) => J(kX, {
 				key: e.id,
 				field: e,
 				kind: a.get(e.id),
 				model: s
 			}, null), u = [];
-			for (let n of c.components) n.type === "Preview" && u.push(J(RX, {
+			for (let n of c.components) n.type === "Preview" && u.push(J(BX, {
 				key: n.id,
 				host: e,
 				node: t,
@@ -44333,7 +44437,7 @@ function BX(e, t, n, r) {
 				viewer: n,
 				bindings: r,
 				model: s,
-				controls: () => J(q, null, [J(zX, { node: t }, null), c.parameters.filter((e) => !e.relative_to && ![
+				controls: () => J(q, null, [J(VX, { node: t }, null), c.parameters.filter((e) => !e.relative_to && ![
 					"ImportCatalog",
 					"FileSelection",
 					"FileSelections"
@@ -44350,11 +44454,11 @@ function BX(e, t, n, r) {
 	};
 }
 X(), qf(), Ij();
-function VX(e) {
+function UX(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var HX = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e);
-function UX(e, t, n, r) {
+var WX = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e);
+function GX(e, t, n, r) {
 	let i = /* @__PURE__ */ N([]), a = document.createElement("div");
 	a.className = "astrophoto-ui ap-file-selection";
 	let o = 70, s = t.addDOMWidget(n, "astrophoto-file-selection", a, {
@@ -44391,9 +44495,9 @@ function UX(e, t, n, r) {
 				let i = await _q(e), o = i.get(t.comfyClass ?? "");
 				if (o?.mode === "declared") {
 					if (r.signal.aborted || (m = o.definition.parameters.find((e) => e.id === n)?.relative_to?.port, !m)) return;
-					p = NX(t, m);
+					p = FX(t, m);
 					let s = t.inputs?.findIndex((e) => e.name === m) ?? -1;
-					if (s >= 0 && !jX(t, s)) {
+					if (s >= 0 && !NX(t, s)) {
 						l.value = a("declaredPreview.disconnected", { port: m });
 						return;
 					}
@@ -44403,9 +44507,9 @@ function UX(e, t, n, r) {
 						l.value = a("declaredPreview.notReady");
 						return;
 					}
-					let u = NX(t, m), f = await Mj("/astrophoto/v1/node-components/preview", "POST", {
+					let u = FX(t, m), f = await Mj("/astrophoto/v1/node-components/preview", "POST", {
 						tab: c.tab_id,
-						graph: MX(e, i),
+						graph: PX(e, i),
 						binning: qI.value,
 						target: {
 							node: c.node_id,
@@ -44415,7 +44519,7 @@ function UX(e, t, n, r) {
 						}
 					}, r.signal, null);
 					if (r.signal.aborted) return;
-					let g = NX(t, m);
+					let g = FX(t, m);
 					if (g.length !== u.length || g.some((e, t) => e !== u[t])) {
 						x();
 						return;
@@ -44428,13 +44532,13 @@ function UX(e, t, n, r) {
 				if (s < 0 || r.signal.aborted) return;
 				let c = t.getInputNode(s), u = t.getInputLink(s);
 				if (!c || !u) throw Error("missing");
-				let f = wJ(c)?.value;
-				if (typeof f == "string" && HX(f)) {
+				let f = EJ(c)?.value;
+				if (typeof f == "string" && WX(f)) {
 					let e = await _F(f, r.signal);
 					r.signal.aborted || (d.value = e.map((e) => e.name));
 					return;
 				}
-				let g = await Rj(await TJ(e, c, "FOLDER_PATH", u.origin_slot, r.signal), !0, r.signal);
+				let g = await Rj(await DJ(e, c, "FOLDER_PATH", u.origin_slot, r.signal), !0, r.signal);
 				r.signal.aborted || (d.value = g.files.map((e) => e.name));
 			} catch (e) {
 				r.signal.aborted || (l.value = [a("fits.extractUnavailable"), e instanceof Error ? e.message : String(e)].join(" · "));
@@ -44443,7 +44547,7 @@ function UX(e, t, n, r) {
 			}
 		}
 		function S(n) {
-			m && !_(p, NX(t, m)) ? x() : o.value || e.canvas?.read_only || e.canvas?.selectOnly || (l.value = "", i.value = n, s.value = r ? n[0] ?? "" : JSON.stringify(n), t.graph?.change());
+			m && !_(p, FX(t, m)) ? x() : o.value || e.canvas?.read_only || e.canvas?.selectOnly || (l.value = "", i.value = n, s.value = r ? n[0] ?? "" : JSON.stringify(n), t.graph?.change());
 		}
 		L(() => g?.confirmed?.value, () => {
 			h && !o.value && x();
@@ -44451,7 +44555,7 @@ function UX(e, t, n, r) {
 			x();
 		}, { immediate: !0 });
 		let C = window.setInterval(() => {
-			!m || document.hidden || e.configuringGraph || _(p, NX(t, m)) || x();
+			!m || document.hidden || e.configuringGraph || _(p, FX(t, m)) || x();
 		}, 200);
 		return Ui(() => {
 			f?.abort(), window.clearInterval(C);
@@ -44506,7 +44610,7 @@ function UX(e, t, n, r) {
 				J(Z, K({ size: "sm" }, {
 					type: "button",
 					onClick: () => void x()
-				}), VX(e = a("declaredPreview.retryList")) ? e : { default: () => [e] })
+				}), UX(e = a("declaredPreview.retryList")) ? e : { default: () => [e] })
 			]) : J(q, null, [
 				!d.value.length && J("small", { role: "status" }, [a("fits.emptyFolder")]),
 				y().length > 0 && J("small", { role: "status" }, [a("fits.extractMissing", { files: y().join(", ") })]),
@@ -44525,34 +44629,34 @@ function UX(e, t, n, r) {
 					}, {
 						type: "button",
 						onClick: () => b(v())
-					}), VX(n = a("declaredPreview.selectMatches")) ? n : { default: () => [n] }), J(Z, K({
+					}), UX(n = a("declaredPreview.selectMatches")) ? n : { default: () => [n] }), J(Z, K({
 						size: "sm",
 						disabled: !v().length
 					}, {
 						type: "button",
 						onClick: () => b(v(), !0)
-					}), VX(s = a("declaredPreview.invertMatches")) ? s : { default: () => [s] })]),
+					}), UX(s = a("declaredPreview.invertMatches")) ? s : { default: () => [s] })]),
 					J(Z, K({
 						size: "sm",
 						variant: "secondary"
 					}, {
 						type: "button",
 						onClick: () => b(d.value)
-					}), VX(c = a(u.value ? "declaredPreview.selectFolder" : "fits.extractAll")) ? c : { default: () => [c] }),
+					}), UX(c = a(u.value ? "declaredPreview.selectFolder" : "fits.extractAll")) ? c : { default: () => [c] }),
 					J(Z, K({
 						size: "sm",
 						variant: "secondary"
 					}, {
 						type: "button",
 						onClick: () => b(d.value, !0)
-					}), VX(f = a(u.value ? "declaredPreview.invertFolder" : "fits.extractInvert")) ? f : { default: () => [f] }),
+					}), UX(f = a(u.value ? "declaredPreview.invertFolder" : "fits.extractInvert")) ? f : { default: () => [f] }),
 					J(Z, K({
 						size: "sm",
 						variant: "secondary"
 					}, {
 						type: "button",
 						onClick: () => S([])
-					}), VX(p = a("fits.extractClear")) ? p : { default: () => [p] })
+					}), UX(p = a("fits.extractClear")) ? p : { default: () => [p] })
 				])])
 			])]);
 		};
@@ -44576,19 +44680,19 @@ function UX(e, t, n, r) {
 	}, { widget: s };
 }
 X(), qf(), mU(), vU(), wU(), EU(), SU(), kU(), xM(), Ij();
-function WX(e) {
+function KX(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var GX = { catalog: {
+var qX = { catalog: {
 	kind: "image_result",
 	name: ""
-} }, KX = ["master_frame", "image_result"];
-function qX(e) {
+} }, JX = ["master_frame", "image_result"];
+function YX(e) {
 	let t = e.asset_type ?? e.kind;
 	return FF.find((e) => e === t) ?? "image_result";
 }
-function JX(e) {
-	let t = e.catalog, n = (e) => typeof t[e] == "string" ? t[e] : "", r = zF(qX(t));
+function XX(e) {
+	let t = e.catalog, n = (e) => typeof t[e] == "string" ? t[e] : "", r = zF(YX(t));
 	Object.assign(r, {
 		name: n("name"),
 		notes: n("notes"),
@@ -44615,20 +44719,20 @@ function JX(e) {
 	}
 	return r;
 }
-function YX(e) {
-	if (typeof e != "string" || !e) return GX;
+function ZX(e) {
+	if (typeof e != "string" || !e) return qX;
 	try {
 		let t = JSON.parse(e);
 		if (Q(t) && Q(t.catalog)) return t;
 	} catch {}
-	return GX;
+	return qX;
 }
-function XX(e, t) {
+function QX(e, t) {
 	return e.inputs?.findIndex((e) => e.name !== t && /PATH/.test(String(e.type))) ?? -1;
 }
-var ZX = /* @__PURE__ */ R((e) => {
+var $X = /* @__PURE__ */ R((e) => {
 	let { t } = hf(), n = e.node.inputs?.some((e) => e.type === "FOLDER_PATH") ?? !1, r = () => {
-		let t = YX(e.read());
+		let t = ZX(e.read());
 		return n && t.catalog.kind !== "subframe_collection" ? { catalog: {
 			kind: "subframe_collection",
 			name: ""
@@ -44676,12 +44780,12 @@ var ZX = /* @__PURE__ */ R((e) => {
 	}), L(() => e.loaded.value, () => {
 		i.value = r();
 	});
-	let S = jX(e.node, XX(e.node, e.widget)), C = window.setInterval(() => {
-		let t = jX(e.node, XX(e.node, e.widget));
+	let S = NX(e.node, QX(e.node, e.widget)), C = window.setInterval(() => {
+		let t = NX(e.node, QX(e.node, e.widget));
 		(S?.parent !== t?.parent || S?.edge.origin_slot !== t?.edge.origin_slot) && y.value++, S = t;
 	}, 200);
 	Ui(() => window.clearInterval(C)), L(() => {
-		let t = XX(e.node, e.widget), n = jX(e.node, t)?.parent, r = n && wJ(n)?.value, i = typeof r == "string" && SJ(r) && (!a?.ready.value || !a.foreground.value);
+		let t = QX(e.node, e.widget), n = NX(e.node, t)?.parent, r = n && EJ(n)?.value, i = typeof r == "string" && wJ(r) && (!a?.ready.value || !a.foreground.value);
 		return [
 			y.value,
 			i,
@@ -44694,7 +44798,7 @@ var ZX = /* @__PURE__ */ R((e) => {
 		}
 		let a = new AbortController();
 		i(() => a.abort()), h.value = !0, g.value = !1, v.value = void 0, (async () => {
-			let t = XX(e.node, e.widget), { edge: r, parent: i } = jX(e.node, t) ?? {};
+			let t = QX(e.node, e.widget), { edge: r, parent: i } = NX(e.node, t) ?? {};
 			if (!r || !i) return;
 			let o = String(i.outputs?.[r.origin_slot]?.type ?? e.node.inputs?.[t]?.type ?? "");
 			if (!i.widgets?.some((e) => e.type === "astrophoto-source")) {
@@ -44705,7 +44809,7 @@ var ZX = /* @__PURE__ */ R((e) => {
 				};
 				return;
 			}
-			let s = await TJ(e.host, i, o, r.origin_slot, a.signal);
+			let s = await DJ(e.host, i, o, r.origin_slot, a.signal);
 			a.signal.aborted || (v.value = {
 				folder: o.includes("FOLDER_PATH"),
 				name: s.split(/[\\/]/).filter(Boolean).pop() || s,
@@ -44718,7 +44822,7 @@ var ZX = /* @__PURE__ */ R((e) => {
 		});
 	}, { immediate: !0 });
 	let w = Y(() => {
-		let e = i.value.catalog, n = qX(e);
+		let e = i.value.catalog, n = YX(e);
 		return {
 			missing: VF(e),
 			type: t("assetLibrary.importTypes." + n),
@@ -44756,7 +44860,7 @@ var ZX = /* @__PURE__ */ R((e) => {
 				onClick: () => {
 					_.value = !0;
 				}
-			}), WX(e = t("nodeImport.edit")) ? e : { default: () => [e] })]),
+			}), KX(e = t("nodeImport.edit")) ? e : { default: () => [e] })]),
 			w.value.missing && J("small", {
 				class: "ap-import-warning",
 				role: "status"
@@ -44786,8 +44890,8 @@ var ZX = /* @__PURE__ */ R((e) => {
 				gL.value?.code,
 				gL.value?.requestId
 			].filter(Boolean).join(" · ")]),
-			_.value && J(QX, {
-				form: JX(i.value),
+			_.value && J(eZ, {
+				form: XX(i.value),
 				onClose: (e) => T(e)
 			}, null)
 		]);
@@ -44798,8 +44902,8 @@ var ZX = /* @__PURE__ */ R((e) => {
 	"widget",
 	"loaded",
 	"read"
-] }), QX = /* @__PURE__ */ R((e) => {
-	let { t } = hf(), n = /* @__PURE__ */ N(e.form), r = e.form.kind === "subframe_collection", i = /* @__PURE__ */ N(!r && (!e.form.name.trim() || !KX.includes(e.form.kind))), a = /* @__PURE__ */ N(), o = /* @__PURE__ */ N();
+] }), eZ = /* @__PURE__ */ R((e) => {
+	let { t } = hf(), n = /* @__PURE__ */ N(e.form), r = e.form.kind === "subframe_collection", i = /* @__PURE__ */ N(!r && (!e.form.name.trim() || !JX.includes(e.form.kind))), a = /* @__PURE__ */ N(), o = /* @__PURE__ */ N();
 	function s(e) {
 		i.value = e, Go(() => {
 			o.value && (o.value.scrollTop = 0), a.value?.focus();
@@ -44824,7 +44928,7 @@ var ZX = /* @__PURE__ */ R((e) => {
 			J("div", {
 				class: "ap-import-dialog-body",
 				ref: o
-			}, [i.value ? J("div", { class: "ap-import-kinds" }, [KX.map((e) => J(Z, K({
+			}, [i.value ? J("div", { class: "ap-import-kinds" }, [JX.map((e) => J(Z, K({
 				key: e,
 				class: "ap-import-kind",
 				variant: "secondary",
@@ -44842,21 +44946,21 @@ var ZX = /* @__PURE__ */ R((e) => {
 			}, {
 				type: "button",
 				onClick: () => e.onClose()
-			}), WX(l = t("nodeImport.cancel")) ? l : { default: () => [l] }), !i.value && J(Z, K({
+			}), KX(l = t("nodeImport.cancel")) ? l : { default: () => [l] }), !i.value && J(Z, K({
 				variant: "primary",
 				size: "md"
 			}, {
 				type: "button",
 				onClick: c
-			}), WX(u = t("nodeImport.apply")) ? u : { default: () => [u] })])
+			}), KX(u = t("nodeImport.apply")) ? u : { default: () => [u] })])
 		])] })] })] });
 	};
 }, { props: ["form", "onClose"] });
-function $X(e) {
+function tZ(e) {
 	return (t, n) => {
 		let r = document.createElement("div");
 		r.className = "astrophoto-ui ap-import-settings";
-		let i = 68, a = /* @__PURE__ */ N(0), o = /* @__PURE__ */ N(JSON.stringify(GX)), s = t.addDOMWidget(n, "astrophoto-import-settings", r, {
+		let i = 68, a = /* @__PURE__ */ N(0), o = /* @__PURE__ */ N(JSON.stringify(qX)), s = t.addDOMWidget(n, "astrophoto-import-settings", r, {
 			getMinHeight: () => i,
 			getHeight: () => i,
 			getValue: () => o.value,
@@ -44867,7 +44971,7 @@ function $X(e) {
 		dK(s);
 		let c = document.createElement("div");
 		r.append(c);
-		let l = xm(e, c, ZX, {
+		let l = xm(e, c, $X, {
 			host: e,
 			node: t,
 			widget: n,
@@ -44885,14 +44989,14 @@ function $X(e) {
 	};
 }
 X(), qf(), Ij(), fm();
-function eZ(e) {
+function nZ(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var tZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), nZ = new Intl.Collator(void 0, {
+var rZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), iZ = new Intl.Collator(void 0, {
 	numeric: !0,
 	sensitivity: "base"
-}), rZ = /* @__PURE__ */ R((e) => {
-	let { t: n } = hf(), r = /* @__PURE__ */ N(tZ(e.source)), i = /* @__PURE__ */ N([]), a = vs(), o = /* @__PURE__ */ N(""), s = /* @__PURE__ */ N(""), c = /* @__PURE__ */ N(!1), l = /* @__PURE__ */ N(0), u = /* @__PURE__ */ N(!1), d = /* @__PURE__ */ N(!1);
+}), aZ = /* @__PURE__ */ R((e) => {
+	let { t: n } = hf(), r = /* @__PURE__ */ N(rZ(e.source)), i = /* @__PURE__ */ N([]), a = vs(), o = /* @__PURE__ */ N(""), s = /* @__PURE__ */ N(""), c = /* @__PURE__ */ N(!1), l = /* @__PURE__ */ N(0), u = /* @__PURE__ */ N(!1), d = /* @__PURE__ */ N(!1);
 	Ui(tB(() => {
 		l.value++;
 	})), L(() => e.source, () => {
@@ -44902,7 +45006,7 @@ var tZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), nZ = new 
 		l,
 		() => BI(t)?.storageReady.value
 	], ([t, , n], r, i) => {
-		if (s.value = "", u.value = !1, d.value = !1, !n || !tZ(t)) return;
+		if (s.value = "", u.value = !1, d.value = !1, !n || !rZ(t)) return;
 		let a = new AbortController();
 		i(() => a.abort()), Oj(e.folder ? "/astrophoto/v1/storage/collection-folder/" + encodeURIComponent(t) : "/astrophoto/v1/assets/" + encodeURIComponent(t) + "/path", a.signal, "no-store").then((e) => {
 			!a.signal.aborted && Q(e) && typeof e.path == "string" && (o.value = e.path);
@@ -44933,12 +45037,12 @@ var tZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), nZ = new 
 			o.signal.aborted || (i.value = t.map((e) => ({
 				value: e.id,
 				label: e.name
-			})).sort((e, t) => nZ.compare(e.label, t.label)));
+			})).sort((e, t) => iZ.compare(e.label, t.label)));
 		} catch {
 			o.signal.aborted || (d.value = !0);
 		}
 	}, { immediate: !0 }), L(() => e.source, (e) => {
-		r.value = tZ(e);
+		r.value = rZ(e);
 	});
 	async function f() {
 		c.value = !0, s.value = "";
@@ -44961,7 +45065,7 @@ var tZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), nZ = new 
 			onClick: () => {
 				r.value = !1;
 			}
-		}), eZ(t = n("fits.localSource")) ? t : { default: () => [t] }), J(Z, K({
+		}), nZ(t = n("fits.localSource")) ? t : { default: () => [t] }), J(Z, K({
 			variant: r.value ? "primary" : "secondary",
 			size: "sm"
 		}, {
@@ -44969,16 +45073,16 @@ var tZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), nZ = new 
 			onClick: () => {
 				r.value = !0;
 			}
-		}), eZ(s = n("fits.librarySource")) ? s : { default: () => [s] })]), r.value ? J(WP, {
+		}), nZ(s = n("fits.librarySource")) ? s : { default: () => [s] })]), r.value ? J(WP, {
 			id: a,
 			label: n("fits.librarySource"),
 			options: i.value,
 			value: e.source,
 			onChange: e.select
-		}, null) : J("div", { class: "ap-source-path" }, [J(OM, K({ modelValue: tZ(e.source) ? o.value : e.source }, {
+		}, null) : J("div", { class: "ap-source-path" }, [J(OM, K({ modelValue: rZ(e.source) ? o.value : e.source }, {
 			"aria-label": n(e.folder ? "fits.folderPath" : "fits.filePath"),
 			placeholder: n(e.folder ? "fits.folderPath" : "fits.filePath"),
-			title: tZ(e.source) ? o.value : e.source,
+			title: rZ(e.source) ? o.value : e.source,
 			readonly: !0
 		}), null), J(Z, K({
 			variant: "secondary",
@@ -44987,14 +45091,14 @@ var tZ = (e) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(e), nZ = new 
 		}, {
 			type: "button",
 			onClick: f
-		}), eZ(l = n(e.folder ? "fits.browseFolder" : "fits.browseFile")) ? l : { default: () => [l] })])]);
+		}), nZ(l = n(e.folder ? "fits.browseFolder" : "fits.browseFile")) ? l : { default: () => [l] })])]);
 	};
 }, { props: [
 	"source",
 	"folder",
 	"select"
 ] });
-function iZ(e) {
+function oZ(e) {
 	e.registerExtension({
 		name: "AstroPhoto.ScientificNodes",
 		getCustomWidgets() {
@@ -45010,7 +45114,7 @@ function iZ(e) {
 					}
 				});
 				dK(s);
-				let c = /* @__PURE__ */ R(() => () => J(rZ, {
+				let c = /* @__PURE__ */ R(() => () => J(aZ, {
 					source: i.value,
 					folder: t,
 					select: (t) => {
@@ -45036,16 +45140,16 @@ function iZ(e) {
 				ASTRO_POINTS: n,
 				ASTRO_FILE_SOURCE: t(!1),
 				ASTRO_FOLDER_SOURCE: t(!0),
-				ASTRO_IMPORT_CATALOG: $X(e),
-				ASTRO_SINGLE_FILE: (t, n) => UX(e, t, n, !0),
-				ASTRO_FILE_SELECTION: (t, n) => UX(e, t, n, !1),
-				ASTRO_REFERENCE_FILE: (t, n) => UX(e, t, n, !0)
+				ASTRO_IMPORT_CATALOG: tZ(e),
+				ASTRO_SINGLE_FILE: (t, n) => GX(e, t, n, !0),
+				ASTRO_FILE_SELECTION: (t, n) => GX(e, t, n, !1),
+				ASTRO_REFERENCE_FILE: (t, n) => GX(e, t, n, !0)
 			};
 		}
 	});
 }
 dm(), yp(), Gp();
-function aZ(e, t) {
+function sZ(e, t) {
 	let n = "en", r = (e) => {
 		let t = /^(files\.file|folders\.folder)(\d+)$/.exec(e.name);
 		if (!t) return;
@@ -45078,21 +45182,21 @@ function aZ(e, t) {
 	};
 }
 X(), qf(), Tj();
-function oZ(e) {
+function cZ(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-var sZ = [
+var lZ = [
 	"stretch_mode",
 	"linked",
 	"factor"
-], cZ = /* @__PURE__ */ R((e) => {
+], uZ = /* @__PURE__ */ R((e) => {
 	let { t } = hf(), n = vs();
-	return () => J("div", { class: e.inline ? "ap-inspector-fields ap-inspector-fields-inline" : "ap-inspector-fields" }, [e.kinds.filter((e) => sZ.includes(e)).map((r) => r === "stretch_mode" ? J("div", {
+	return () => J("div", { class: e.inline ? "ap-inspector-fields ap-inspector-fields-inline" : "ap-inspector-fields" }, [e.kinds.filter((e) => lZ.includes(e)).map((r) => r === "stretch_mode" ? J("div", {
 		class: "ap-parameter-modes",
 		role: "group",
 		"aria-label": t("nodePreview.stretch"),
 		key: r
-	}, [DJ.map((n) => {
+	}, [kJ.map((n) => {
 		let r;
 		return J(Z, K({
 			key: n,
@@ -45103,7 +45207,7 @@ var sZ = [
 		}, {
 			type: "button",
 			onClick: () => e.state.setStretchMode(n)
-		}), oZ(r = t("nodePreview.stretchModes." + n)) ? r : { default: () => [r] });
+		}), cZ(r = t("nodePreview.stretchModes." + n)) ? r : { default: () => [r] });
 	})]) : r === "linked" ? J("label", {
 		class: "ap-inspector-toggle",
 		key: r
@@ -45133,7 +45237,7 @@ var sZ = [
 	"state",
 	"linkable",
 	"inline"
-] }), lZ = [
+] }), dZ = [
 	"source",
 	"size",
 	"channels",
@@ -45141,8 +45245,8 @@ var sZ = [
 	"stretch",
 	"factor"
 ];
-function uZ(e, t, n) {
-	return e.filter((e) => lZ.includes(e)).map((e) => {
+function fZ(e, t, n) {
+	return e.filter((e) => dZ.includes(e)).map((e) => {
 		switch (e) {
 			case "source": return {
 				label: n("nodePreview.source"),
@@ -45158,7 +45262,7 @@ function uZ(e, t, n) {
 			};
 			case "bitpix": return {
 				label: n("nodePreview.bitpix"),
-				value: dZ(t.bitpix, n)
+				value: pZ(t.bitpix, n)
 			};
 			case "stretch": return {
 				label: n("nodePreview.stretch"),
@@ -45175,15 +45279,15 @@ function uZ(e, t, n) {
 		}
 	});
 }
-function dZ(e, t) {
+function pZ(e, t) {
 	if (e === void 0 || !Number.isFinite(e)) return "";
 	let n = Math.abs(e);
 	return e < 0 ? `${n}-bit ${t("nodePreview.float")}` : `${n}-bit ${t("nodePreview.integer")}`;
 }
 // src/node_components/preview/inputFiles.ts
-async function fZ(e, t, n, r, i) {
+async function mZ(e, t, n, r, i) {
 	if (n !== "IMAGE_PATH" && n !== "FOLDER_PATH") return [];
-	let a = await TJ(e, t, n, r, i);
+	let a = await DJ(e, t, n, r, i);
 	return n === "IMAGE_PATH" ? [{
 		label: a.split(/[\\/]/).pop() || a,
 		source: a
@@ -45192,12 +45296,12 @@ async function fZ(e, t, n, r, i) {
 		source: e.path
 	}));
 }
-async function pZ(e, t, n, r) {
+async function hZ(e, t, n, r) {
 	let i = t.getInputLink(n), a = i && t.getInputNode(n), o = i ? a?.outputs?.[i.origin_slot]?.type ?? t.inputs[n].type : t.inputs[n].type;
-	return i && a ? fZ(e, a, String(o), i.origin_slot, r) : [];
+	return i && a ? mZ(e, a, String(o), i.origin_slot, r) : [];
 }
 X(), qf(), Ij(), EM();
-var mZ = {
+var gZ = {
 	reading: "nodePreview.readingFiles",
 	noFits: "nodePreview.noFits",
 	unreadable: "nodePreview.unreadable",
@@ -45206,7 +45310,7 @@ var mZ = {
 	cancelled: "nodePreview.cancelled",
 	failed: "nodePreview.failed"
 };
-function hZ(e, t, n) {
+function _Z(e, t, n) {
 	let r = document.createElement("div");
 	r.className = "astrophoto-ui ap-core-preview-widget";
 	let i = 40, a = t.addDOMWidget("astrophoto_common_preview", "astrophoto-common-preview", r, {
@@ -45232,23 +45336,23 @@ function hZ(e, t, n) {
 		}] : [];
 		if (n.origin === "source") {
 			let i = n.source_slot;
-			return i === null ? [] : fZ(e, t, String(t.outputs?.[i]?.type), i, r);
+			return i === null ? [] : mZ(e, t, String(t.outputs?.[i]?.type), i, r);
 		}
 		let i = t.inputs ?? [];
 		if (n.port) {
 			let a = i.findIndex((e) => e.name === n.port);
-			return a < 0 ? [] : pZ(e, t, a, r);
+			return a < 0 ? [] : hZ(e, t, a, r);
 		}
 		let a = [];
 		for (let [n] of i.entries()) try {
-			a.push(...await pZ(e, t, n, r));
+			a.push(...await hZ(e, t, n, r));
 		} catch {
 			r.throwIfAborted();
 		}
 		return a;
 	}
 	let d = xm(e, r, /* @__PURE__ */ R(() => {
-		let { t: r } = hf(), i = () => DJ.find((e) => e === t.properties?.astrophoto_preview_stretch_mode) ?? (t.properties?.astrophoto_preview_auto_stretch === !1 ? "none" : "normal"), a = /* @__PURE__ */ N(i()), o = /* @__PURE__ */ N(t.properties?.astrophoto_preview_linked !== !1), c = t.onConfigure;
+		let { t: r } = hf(), i = () => kJ.find((e) => e === t.properties?.astrophoto_preview_stretch_mode) ?? (t.properties?.astrophoto_preview_auto_stretch === !1 ? "none" : "normal"), a = /* @__PURE__ */ N(i()), o = /* @__PURE__ */ N(t.properties?.astrophoto_preview_linked !== !1), c = t.onConfigure;
 		t.onConfigure = function(e) {
 			c?.call(this, e), a.value = i(), o.value = t.properties?.astrophoto_preview_linked !== !1, h.value = ZI(t.properties?.astrophoto_preview_factor) ? t.properties.astrophoto_preview_factor : void 0;
 		};
@@ -45275,13 +45379,13 @@ function hZ(e, t, n) {
 			get readonly() {
 				return f.value;
 			}
-		}, y = /* @__PURE__ */ N(!1), b = /* @__PURE__ */ N(!1), x = /* @__PURE__ */ N(""), S = /* @__PURE__ */ N(""), C = "", w = /* @__PURE__ */ P([]), T = /* @__PURE__ */ N(""), E = /* @__PURE__ */ N(""), D = /* @__PURE__ */ N(""), O = /* @__PURE__ */ P(), ee = /* @__PURE__ */ N(0), k = BI(e), A = "", te = Y(() => D.value ? wM(r, D.value) : E.value ? r(mZ[E.value]) : ""), ne = () => {
+		}, y = /* @__PURE__ */ N(!1), b = /* @__PURE__ */ N(!1), x = /* @__PURE__ */ N(""), S = /* @__PURE__ */ N(""), C = "", w = /* @__PURE__ */ P([]), T = /* @__PURE__ */ N(""), E = /* @__PURE__ */ N(""), D = /* @__PURE__ */ N(""), O = /* @__PURE__ */ P(), ee = /* @__PURE__ */ N(0), k = BI(e), A = "", te = Y(() => D.value ? wM(r, D.value) : E.value ? r(gZ[E.value]) : ""), ne = () => {
 			T.value && URL.revokeObjectURL(T.value), T.value = "";
 		}, re = () => {
 			S.value && URL.revokeObjectURL(S.value), S.value = "", C = "";
 		}, ie = async (e) => {
 			if (!t.graph) return [];
-			let n = (await u(e)).filter((e) => e.registeredAsset || EJ(e.source)), r = [...new Map(n.map((e) => [e.source, e])).values()], i = /* @__PURE__ */ new Map();
+			let n = (await u(e)).filter((e) => e.registeredAsset || OJ(e.source)), r = [...new Map(n.map((e) => [e.source, e])).values()], i = /* @__PURE__ */ new Map();
 			for (let e of r) i.set(e.label, (i.get(e.label) ?? 0) + 1);
 			return r.map((e) => i.get(e.label) > 1 ? {
 				...e,
@@ -45299,7 +45403,7 @@ function hZ(e, t, n) {
 						i?.origin_slot,
 						a?.id,
 						a?.widgets?.map((e) => [e.name, e.value]),
-						a && e.nodeOutputs?.[CJ(e, a)]
+						a && e.nodeOutputs?.[TJ(e, a)]
 					];
 				}) : null,
 				s.value
@@ -45316,7 +45420,7 @@ function hZ(e, t, n) {
 			let i = e.extensionManager.workflow.executionIdToCurrentId(String(typeof r.detail == "string" ? r.detail : r.detail?.node));
 			i !== void 0 && (n.origin === "source" && i === String(t.id) || t.inputs?.some((e, n) => {
 				let r = t.getInputNode(n);
-				return r && String(r.id) === i && wJ(r);
+				return r && String(r.id) === i && EJ(r);
 			})) && queueMicrotask(() => {
 				(y.value || b.value) && (j(!0) || ae());
 			});
@@ -45363,7 +45467,7 @@ function hZ(e, t, n) {
 			try {
 				let r = n.cached ? await UI(e, t) : void 0;
 				if (n.cached && !r) throw Error("NODE_UNAVAILABLE");
-				let i = await kJ(d.source, o, c, s, p.signal, r ? {
+				let i = await jJ(d.source, o, c, s, p.signal, r ? {
 					...r,
 					node_type: n.node_type
 				} : void 0);
@@ -45397,7 +45501,7 @@ function hZ(e, t, n) {
 			l(() => f.abort());
 			let p = n.cached ? await UI(e, t) : void 0;
 			try {
-				let e = await kJ(u.source, a, o.value, "none", f.signal, p ? {
+				let e = await jJ(u.source, a, o.value, "none", f.signal, p ? {
 					...p,
 					node_type: n.node_type
 				} : void 0);
@@ -45411,7 +45515,7 @@ function hZ(e, t, n) {
 		function fe() {
 			b.value = !0, y.value || j(!0);
 		}
-		return () => J(q, null, [J(jJ, {
+		return () => J(q, null, [J(NJ, {
 			expanded: y.value,
 			images: T.value ? { after: T.value } : void 0,
 			stretchMode: m.includes("stretch_mode") ? a.value : void 0,
@@ -45434,7 +45538,7 @@ function hZ(e, t, n) {
 				y.value = !y.value, y.value && !j(!0) && ae();
 			},
 			onCompare: n.inspector ? fe : void 0
-		}, null), b.value && n.inspector && J(WJ, {
+		}, null), b.value && n.inspector && J(KJ, {
 			title: t.title,
 			preview: {
 				before: a.value === "none" ? void 0 : S.value || void 0,
@@ -45443,7 +45547,7 @@ function hZ(e, t, n) {
 				width: O.value?.width,
 				height: O.value?.height
 			},
-			analysis: p.analysis.length ? J("dl", null, [uZ(p.analysis, {
+			analysis: p.analysis.length ? J("dl", null, [fZ(p.analysis, {
 				sourceLabel: w.value.find((e) => e.source === x.value)?.label ?? x.value,
 				width: O.value?.sourceWidth,
 				height: O.value?.sourceHeight,
@@ -45463,7 +45567,7 @@ function hZ(e, t, n) {
 			onFileChange: (e) => {
 				x.value = e;
 			},
-			tools: m.length ? J(cZ, {
+			tools: m.length ? J(uZ, {
 				kinds: m,
 				state: v,
 				inline: !0,
@@ -45489,7 +45593,7 @@ function hZ(e, t, n) {
 	};
 }
 X(), qf();
-var gZ = /* @__PURE__ */ R((e) => {
+var vZ = /* @__PURE__ */ R((e) => {
 	let { t } = hf();
 	return () => J("div", { class: "ap-node-component-preview" }, [e.src && J("div", { class: "ap-node-component-image" }, [J("img", {
 		src: e.src,
@@ -45502,7 +45606,7 @@ var gZ = /* @__PURE__ */ R((e) => {
 	"overlay"
 ] });
 // src/node_components/preview/coordinates.ts
-function _Z(e, t, n, r = !1) {
+function yZ(e, t, n, r = !1) {
 	let i = (e, t, n) => {
 		let i = e * n / t;
 		return Math.max(0, Math.min(r ? n : n - 1, r ? Math.round(i) : Math.floor(i)));
@@ -45513,7 +45617,7 @@ function _Z(e, t, n, r = !1) {
 	};
 }
 X(), qf();
-var vZ = /* @__PURE__ */ R((e) => {
+var bZ = /* @__PURE__ */ R((e) => {
 	let { t } = hf();
 	return () => J("div", {
 		class: "ap-node-selection",
@@ -45522,7 +45626,7 @@ var vZ = /* @__PURE__ */ R((e) => {
 			e.button === 0 && e.stopPropagation();
 		},
 		onPointerup: (t) => {
-			t.button === 0 && e.onSelect(_Z(t, t.currentTarget.getBoundingClientRect(), e.image));
+			t.button === 0 && e.onSelect(yZ(t, t.currentTarget.getBoundingClientRect(), e.image));
 		}
 	}, [e.value && J("span", {
 		class: "ap-node-selection-point",
@@ -45537,8 +45641,8 @@ var vZ = /* @__PURE__ */ R((e) => {
 	"onSelect"
 ] });
 X(), qf();
-var yZ = /* @__PURE__ */ R((e) => {
-	let { t } = hf(), n = /* @__PURE__ */ P(), r, i = (t) => _Z(t, t.currentTarget.getBoundingClientRect(), e.image, !0), a = (e) => {
+var xZ = /* @__PURE__ */ R((e) => {
+	let { t } = hf(), n = /* @__PURE__ */ P(), r, i = (t) => yZ(t, t.currentTarget.getBoundingClientRect(), e.image, !0), a = (e) => {
 		if (r?.id !== e.pointerId) return;
 		let t = i(e), { start: a } = r;
 		n.value = {
@@ -45585,10 +45689,10 @@ var yZ = /* @__PURE__ */ R((e) => {
 	"onSelect"
 ] });
 X(), qf(), Ij();
-function bZ(e) {
+function SZ(e) {
 	return typeof e == "function" || Object.prototype.toString.call(e) === "[object Object]" && !Pc(e);
 }
-function xZ(e, t) {
+function CZ(e, t) {
 	if (!Q(t) || !Array.isArray(t.astrophoto_preview_images)) return;
 	let n = t.astrophoto_preview_images[0];
 	if (Q(n) && typeof n.filename == "string" && typeof n.subfolder == "string" && n.type === "temp") return e.api.apiURL("/view?" + new URLSearchParams({
@@ -45597,7 +45701,7 @@ function xZ(e, t) {
 		type: n.type
 	}).toString());
 }
-function SZ(e, t, n) {
+function wZ(e, t, n) {
 	let r = document.createElement("div");
 	r.className = "astrophoto-ui";
 	let i = 24, a = t.addDOMWidget("astrophoto_node_components", "astrophoto-node-components", r, {
@@ -45609,7 +45713,7 @@ function SZ(e, t, n) {
 	a.serialize = !1, dK(a);
 	let o = /* @__PURE__ */ P(), s = t.onExecuted;
 	n.mode !== "input" && (t.onExecuted = function(t) {
-		s?.call(this, t), o.value = xZ(e, t);
+		s?.call(this, t), o.value = CZ(e, t);
 	});
 	let c = t.onExecuted, l = xm(e, r, /* @__PURE__ */ R(() => {
 		let { t: r } = hf(), i = /* @__PURE__ */ P(), a = /* @__PURE__ */ N(""), s = /* @__PURE__ */ N(n.rectangle ? "rectangle" : "point"), c = /* @__PURE__ */ P(), l = /* @__PURE__ */ P(), u = /* @__PURE__ */ N(n.mode === "output" ? "output" : "input");
@@ -45637,7 +45741,7 @@ function SZ(e, t, n) {
 					r.value = void 0;
 					return;
 				}
-				let s = e.nodeOutputs?.[CJ(e, o)], c = r.value;
+				let s = e.nodeOutputs?.[TJ(e, o)], c = r.value;
 				(c?.node !== o || c.slot !== a.origin_slot || c.value !== s) && (r.value = {
 					node: o,
 					slot: a.origin_slot,
@@ -45657,9 +45761,9 @@ function SZ(e, t, n) {
 				let c = new AbortController();
 				o(() => c.abort());
 				try {
-					let n = e.nodeOutputs?.[CJ(e, t.node)]?.astrophoto_paths, r = Array.isArray(n) ? n[t.slot] : void 0;
+					let n = e.nodeOutputs?.[TJ(e, t.node)]?.astrophoto_paths, r = Array.isArray(n) ? n[t.slot] : void 0;
 					if (typeof r != "string" || !r) throw Error("SOURCE_UNAVAILABLE");
-					let o = await OJ(r, c.signal), s = URL.createObjectURL(o.blob);
+					let o = await AJ(r, c.signal), s = URL.createObjectURL(o.blob);
 					if (c.signal.aborted) {
 						URL.revokeObjectURL(s);
 						return;
@@ -45676,18 +45780,18 @@ function SZ(e, t, n) {
 		}
 		if (n.mode !== "input") {
 			let n = requestAnimationFrame(() => {
-				t.graph && !o.value && (o.value = xZ(e, e.nodeOutputs?.[CJ(e, t)]));
+				t.graph && !o.value && (o.value = CZ(e, e.nodeOutputs?.[TJ(e, t)]));
 			});
 			Pl(() => cancelAnimationFrame(n));
 		}
 		return () => {
-			let e, t, f, p, m = u.value === "input" ? i.value : void 0, h = u.value === "input" ? m?.src : o.value, g = m && (s.value === "rectangle" && n.rectangle ? J(yZ, {
+			let e, t, f, p, m = u.value === "input" ? i.value : void 0, h = u.value === "input" ? m?.src : o.value, g = m && (s.value === "rectangle" && n.rectangle ? J(xZ, {
 				image: m,
 				value: c.value,
 				onSelect: (e) => {
 					c.value = e, d(n.rectangle, e);
 				}
-			}, null) : n.point && J(vZ, {
+			}, null) : n.point && J(bZ, {
 				image: m,
 				value: l.value,
 				onSelect: (e) => {
@@ -45703,7 +45807,7 @@ function SZ(e, t, n) {
 					onClick: () => {
 						u.value = "input";
 					}
-				}), bZ(e = r("nodeComponents.input")) ? e : { default: () => [e] }), J(Z, K({
+				}), SZ(e = r("nodeComponents.input")) ? e : { default: () => [e] }), J(Z, K({
 					size: "sm",
 					"aria-pressed": u.value === "output"
 				}, {
@@ -45711,7 +45815,7 @@ function SZ(e, t, n) {
 					onClick: () => {
 						u.value = "output";
 					}
-				}), bZ(t = r("nodeComponents.output")) ? t : { default: () => [t] })]),
+				}), SZ(t = r("nodeComponents.output")) ? t : { default: () => [t] })]),
 				m && n.rectangle && n.point && J("div", null, [J(Z, K({
 					size: "sm",
 					"aria-pressed": s.value === "rectangle"
@@ -45720,7 +45824,7 @@ function SZ(e, t, n) {
 					onClick: () => {
 						s.value = "rectangle";
 					}
-				}), bZ(f = r("nodeComponents.rectangle")) ? f : { default: () => [f] }), J(Z, K({
+				}), SZ(f = r("nodeComponents.rectangle")) ? f : { default: () => [f] }), J(Z, K({
 					size: "sm",
 					"aria-pressed": s.value === "point"
 				}, {
@@ -45728,8 +45832,8 @@ function SZ(e, t, n) {
 					onClick: () => {
 						s.value = "point";
 					}
-				}), bZ(p = r("nodeComponents.point")) ? p : { default: () => [p] })]),
-				J(gZ, {
+				}), SZ(p = r("nodeComponents.point")) ? p : { default: () => [p] })]),
+				J(vZ, {
 					src: h,
 					overlay: g || void 0,
 					status: h ? void 0 : r(a.value ? "nodePreview." + a.value : "nodePreview.noImage")
@@ -45747,7 +45851,7 @@ function SZ(e, t, n) {
 	};
 }
 X(), qf(), Ij();
-function CZ(e, t, n, r, i) {
+function TZ(e, t, n, r, i) {
 	let a = document.createElement("div");
 	a.className = "astrophoto-ui ap-declared-node";
 	let o = r instanceof $ ? [
@@ -45777,8 +45881,8 @@ function CZ(e, t, n, r, i) {
 		c(), l?.call(s);
 	}, t.setSize([t.size[0], t.computeSize()[1]]), () => t.removeWidget(s);
 }
-function wZ(e, t = []) {
-	iZ(e);
+function EZ(e, t = []) {
+	oZ(e);
 	let n = /* @__PURE__ */ new Map(), r = /* @__PURE__ */ new WeakSet(), i = NR(), a = /* @__PURE__ */ new Set(), o = 0;
 	e.api.addEventListener("reconnected", () => {
 		o++;
@@ -45809,7 +45913,7 @@ function wZ(e, t = []) {
 				} catch (s) {
 					if (!n.has(t)) return;
 					if (console.error("Could not load AstroPhoto node components", s), l = !1, r !== o) return m();
-					a.has(i) ? u = CZ(e, t, "bindingFailed", s, m) : f();
+					a.has(i) ? u = TZ(e, t, "bindingFailed", s, m) : f();
 					return;
 				}
 				if (!n.has(t)) return;
@@ -45823,7 +45927,7 @@ function wZ(e, t = []) {
 						f();
 						return;
 					}
-					gq(e), l = !1, u = CZ(e, t, "bindingFailed", /* @__PURE__ */ Error(i + " · schema"), m);
+					gq(e), l = !1, u = TZ(e, t, "bindingFailed", /* @__PURE__ */ Error(i + " · schema"), m);
 					return;
 				}
 				let h = (t.widgets ?? []).map((e) => ({
@@ -45832,15 +45936,15 @@ function wZ(e, t = []) {
 					computeSize: e.computeSize
 				})), g = h.length;
 				try {
-					p.mode === "declared" ? (!d && p.definition.inputs.some((e) => e.prefix) && (aZ(e, t), d = !0), BX(e, t, p, c)) : p.mode === "files" ? (d || aZ(e, t), d = !0, hZ(e, t, p)) : SZ(e, t, p), f();
+					p.mode === "declared" ? (!d && p.definition.inputs.some((e) => e.prefix) && (sZ(e, t), d = !0), HX(e, t, p, c)) : p.mode === "files" ? (d || sZ(e, t), d = !0, _Z(e, t, p)) : wZ(e, t, p), f();
 				} catch (n) {
 					for (let e of t.widgets?.slice(g) ?? []) t.removeWidget(e);
 					for (let e of h) e.widget.hidden = e.hidden, e.widget.computeSize = e.computeSize;
-					gq(e), l = !1, u = CZ(e, t, "mountFailed", n, m), console.error("Could not mount AstroPhoto node components", n);
+					gq(e), l = !1, u = TZ(e, t, "mountFailed", n, m), console.error("Could not mount AstroPhoto node components", n);
 				}
 			};
 			return n.set(t, m), m();
 		}
 	});
 }
-xJ(e, [EX]), wZ(e, [EX]);
+CJ(e, [OX]), EZ(e, [OX]);

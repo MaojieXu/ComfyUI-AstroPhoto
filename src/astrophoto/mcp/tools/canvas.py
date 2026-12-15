@@ -7,8 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 from fastmcp import Context
 
-from ..api.canvas import command_status, dispatch, online_targets, search_nodes, select
-from ..protocol.annotations import READ
+from ..api.canvas import catalog_page, command_status, dispatch, list_canvases, online_action, online_targets, search_nodes, select
+from ..api.contracts import CanonicalID
+from ..protocol.annotations import READ, WRITE_IDEMPOTENT
 from ..protocol.binding import canvas_binding
 from ..runtime.connections import session_id as mcp_session_id
 
@@ -71,6 +72,34 @@ Query = Annotated[str, Field(max_length=200)]
 def register_canvas_tools(server, services, connections=None):
 
     @server.tool(annotations=READ)
+    async def workflow_canvases() -> dict:
+        """List open tabs. Choose an active canvas_id for reading or editing."""
+        return await list_canvases(canvas_binding(services))
+
+    @server.tool(annotations=READ)
+    async def workflow_inspect(canvas_id: CanonicalID) -> dict:
+        """Read node IDs, types and edges of the active AstroPhoto draft."""
+        return await online_action(canvas_binding(services), canvas_id, "draft_inspect")
+
+    @server.tool(annotations=READ)
+    async def workflow_get(canvas_id: CanonicalID) -> dict:
+        """Read the full live workflow JSON, including unsaved edits."""
+        return await online_action(canvas_binding(services), canvas_id, "draft_get")
+
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
+    async def workflow_replace(canvas_id: CanonicalID, workflow: dict, command_id: CanonicalID, ctx: Context) -> dict:
+        """Replace the active draft with native workflow JSON without saving."""
+        return await online_action(canvas_binding(services), canvas_id, "draft_replace", command_id,
+                                   connections=connections, sid=mcp_session_id(ctx), workflow=workflow)
+
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
+    async def workflow_patch(canvas_id: CanonicalID, patch: Annotated[list[dict], Field(min_length=1)],
+                             command_id: CanonicalID, ctx: Context) -> dict:
+        """Apply JSON Patch to workflow_get JSON. Array paths use indices, not node IDs."""
+        return await online_action(canvas_binding(services), canvas_id, "draft_patch", command_id,
+                                   connections=connections, sid=mcp_session_id(ctx), patch=patch)
+
+    @server.tool(annotations=READ)
     async def canvas_list_sessions() -> dict:
         """List connected ComfyUI pages and their current workflow/graph targets."""
         return {"sessions": await online_targets(canvas_binding(services))}
@@ -98,19 +127,20 @@ def register_canvas_tools(server, services, connections=None):
 
     @server.tool(annotations=READ)
     async def node_search(
-        query: Query, session_id: UUID | None = None,
+        query: Query, canvas_id: CanonicalID | None = None,
         limit: Annotated[int, Field(strict=True, ge=1, le=10)] = 10,
         cursor: Annotated[str, Field(min_length=1, max_length=8192,
                                      description="Use next_cursor with the same query and limit.")] | None = None,
     ) -> dict:
         """Find AstroPhoto node types by name, ID, category, or alias. Narrow the query for fewer matches."""
-        return await search_nodes(canvas_binding(services), session_id, query, limit, cursor)
+        canvas = canvas_binding(services)
+        return await search_nodes(canvas, await catalog_page(canvas, canvas_id), query, limit, cursor)
 
     @server.tool(annotations=READ)
-    async def node_describe(node_type: Query, session_id: UUID | None = None) -> dict:
+    async def node_describe(node_type: Query, canvas_id: CanonicalID | None = None) -> dict:
         """Read the host definition for an AstroPhoto node type."""
         canvas = canvas_binding(services)
-        return await dispatch(canvas, await select(canvas, session_id),
+        return await dispatch(canvas, await catalog_page(canvas, canvas_id),
                               {"action": "node_describe", "node_type": node_type})
 
     @server.tool(annotations={"destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
@@ -129,7 +159,7 @@ def register_canvas_tools(server, services, connections=None):
         return await dispatch(canvas_binding(services), session_id, payload, command_id, on_change=on_change)
 
     @server.tool(annotations=READ)
-    async def canvas_command_status(command_id: UUID) -> dict:
+    async def canvas_command_status(command_id: CanonicalID) -> dict:
         """Check the receipt before retrying an edit whose outcome is unconfirmed."""
         return await command_status(canvas_binding(services), command_id)
 

@@ -42,6 +42,8 @@ LAYER_RULES = (
 )
 
 TOOL_STEP = {
+    **{name: "10" for name in ("workflow_canvases", "workflow_file_get", "workflow_inspect", "workflow_patch",
+                               "workflow_replace", "workflow_save_as", "node_input_inspect", "node_update")},
     "equipment_get": "01",
     **{name: "02" for name in (
         "equipment_list", "equipment_deletion_impact", "equipment_create", "equipment_delete",
@@ -72,8 +74,9 @@ TOOL_STEP = {
     )},
 }
 # Cumulative direct-call count after each delivered step. Never derived from a successful match.
-MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59}
-MIGRATED_THROUGH = "09"
+MIGRATION_PROGRESS = {"00": 0, "01": 1, "02": 10, "03": 10, "04": 23, "05": 26, "06": 36, "07": 47, "08": 59, "09": 59,
+                      "10": 67}
+MIGRATED_THROUGH = "10"
 
 
 def display(path):

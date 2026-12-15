@@ -146,6 +146,19 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 [项目工具](../../../src/astrophoto/mcp/tools/projects.py) · [项目链路测试](../../../tests/integration/test_library_mcp.py)
 ## 在线画布
 
+workflow 分类按标签实例定位纯 AstroPhoto 声明式主图。关闭再打开需重新发现。读写仅作用于前台目标。每次写入使用新的 UUID command_id，未确认时通过 canvas_command_status 回查原号。保存 partial 表示已写文件但页面同步失败，保留 path 和 file_revision，此时可能没有画布 revision。AUTO_QUEUE_ON_CHANGE 提示宿主可能自动排队。
+
+| 工具 | 行为 |
+| --- | --- |
+| `workflow_canvases` | 列出打开的标签和 canvas_id。跳过旧页面时返回 warning_code=CANVAS_REFRESH_REQUIRED 及 skipped_pages。只有旧页面时要求刷新。 |
+| `workflow_inspect` | 概览节点与直接连线。 |
+| `workflow_replace` | 用原生 JSON 替换当前草稿。 |
+| `workflow_patch` | 按原生数组下标应用 JSON Patch。 |
+| `node_inspect` | 查询参数、来源、邻边、预览端口和已观察状态。 |
+| `node_update` | 仅写可编辑参数。文件多选按解析后的有序列表核对，成功回执保留请求的文本格式。预览异步生成。 |
+| `workflow_save_as` | 另存并关联原标签，默认禁止覆盖。多页面连接时拒绝 overwrite=true，返回 WORKFLOW_PAGE_AMBIGUOUS。 |
+| `workflow_file_get` | 用 path 读取磁盘文件及文件修订。 |
+
 `canvas_apply` 的成功回执必须匹配目标、修订号格式和每个有序编辑步骤。回执损坏时返回 `unconfirmed` 和 `INVALID_RESPONSE`，应按原命令号回查并核对画布，禁止自动重发。即使调用者已取消等待，票据有效期内到达的成功回执仍会在修订变化时记录一次修改。
 
 | 工具 | 输入和结果 |
@@ -164,21 +177,21 @@ MCP 消费素材摘要和详情时要求规范 UUID、非空名称、正整数�
 
 `node_search` 按 ID、名称、分类或别名搜索 AstroPhoto 节点。空查询列出全部匹配，`limit` 默认为 10，范围为 1–10。`count` 是匹配总数，`items` 是当页结果，按节点类型 ID 排序。使用 `next_cursor` 作为下一次调用的 `cursor`，沿用相同的查询、页大小和页面。末页返回 `next_cursor: null`，无效游标返回 `INVALID_CURSOR`。节点清单变化后，从第一页重新查询可获得完整结果。
 
-搜索、读取节点定义和新增节点遵循天文面板的节点可用性规则。Siril 已启用且就绪时，其节点才可搜索、查看详情和新增，其他状态下查看详情或新增返回 `NODE_SOFTWARE_UNAVAILABLE`。已有工作流里的节点仍按画布规则读取和编辑。
+搜索与详情只返回已注册的声明式节点。多个页面时提供 canvas_id。软件状态查询失败时搜索通过 warnings 标明受影响软件，详情和新增拒绝该软件。旧软件的侧栏入口单独保留。
 
 `node_describe` 返回来源、预览能力和节点定义。`canvas_apply` 的新增动作只允许 AstroPhoto 节点，整批通过来源预检后才开始修改画布。已有混合工作流仍可读取、修改节点参数和连线。非 AstroPhoto 或来源不明的节点在查询详情或新增时返回 `NODE_SOURCE_RESTRICTED`。扩展身份无法确定时返回 `NODE_SOURCE_UNAVAILABLE`。收到 `CANVAS_REFRESH_REQUIRED` 时，刷新选定的 ComfyUI 页面再试。
 
 ## 工作流与执行
 
-文件工具通过选定页面访问 ComfyUI 的工作流库。工作流路径相对库根目录，文件修订使用 SHA-256。新建、打开和另存保留其他标签的草稿。另存和导入由扩展原子发布新文件，目标存在时返回冲突。改名、删除只对唯一在线页面中已关闭的文件开放，要求提供最后读取的文件修订。原位保存由 ComfyUI 原生入口提供。原生文件操作无法对外部写入者保证原子版本检查。
+文件工具通过选定页面访问 ComfyUI 的工作流库。工作流路径相对库根目录，文件修订使用 SHA-256。新建、打开和另存保留其他标签的草稿。另存默认拒绝覆盖，显式 overwrite 也不能覆盖其他已打开文件。导入只发布新文件。改名、删除只对唯一在线页面中已关闭的文件开放，要求提供最后读取的文件修订。原位保存必须已有文件关联。原生文件操作无法对外部写入者保证原子版本检查。
 
 | 工具 | 结果 |
 | --- | --- |
 | `workflow_list` | 查询和分页列出可操作的库中文件，`limit` 为 1–100 的整数，`query` 和 `cursor` 如提供须为 1–240 字符的字符串。后端逐项核对路径及分页回执；条目数不能超过请求限制，非空下一页游标须等于满页最后一项的路径。无效或不安全结果返回 `WORKFLOW_LIST_INVALID`，路径检查所需的库不可用时返回 `WORKFLOW_LIBRARY_UNAVAILABLE`，不会将该页报告为完整列表。 |
-| `workflow_get` | 读取原生 JSON 和修订。 |
+| `workflow_get` | 读取在线草稿 JSON 和修订。 |
 | `workflow_new` | 新建标签。 |
 | `workflow_open` | 打开或聚焦已有标签。 |
-| `workflow_save` | 保存为新文件。 |
+| `workflow_save` | 保存至当前关联文件。 |
 | `workflow_rename` | 改名或移动已关闭工作流。 |
 | `workflow_delete` | 删除已关闭工作流。 |
 | `workflow_import` | 导入原生工作流。 |
@@ -205,12 +218,12 @@ MCP 核对提交回执的 `command_id`、状态和任务 ID；已确认任务的
 
 ## 单节点调参
 
-自动拉伸通过 `node_inspect` 返回节点参数、输入引用和当前计算状态。使用 `canvas_apply` 的 `set_parameters` 编辑该节点，画布会按当前参数更新结果。用 `node_inspect` 查询 `missing`、`queued`、`running`、`ready`、`failed` 或 `cancelled` 状态。就绪时返回当前版本 ID。用 `node_compare` 读取原图及可用的当前结果。引用过期、被淘汰或目标不匹配时返回 `INPUT_REFERENCE_EXPIRED`，需重新检查节点。来源变化与读取失败分别保留实际错误码。保存工作流使用 `workflow_save`。
+自动拉伸通过 `node_input_inspect` 返回节点参数、输入引用和当前计算状态。使用 `canvas_apply` 的 `set_parameters` 编辑该节点，画布会按当前参数更新结果。用 `node_input_inspect` 查询 `missing`、`queued`、`running`、`ready`、`failed` 或 `cancelled` 状态。就绪时返回当前版本 ID。用 `node_compare` 读取原图及可用的当前结果。引用过期、被淘汰或目标不匹配时返回 `INPUT_REFERENCE_EXPIRED`，需重新检查节点。来源变化与读取失败分别保留实际错误码。保存工作流使用 `workflow_save`。
 
 比较工具以 PNG 返回全图或局部。全图最长边最多 1024 像素。中心及四角取 512×512 原始像素区域，小图按实际尺寸取值。输入变更使旧的输入引用失效。未就绪时比较只返回输入图像。
 
 
 | 工具 | 返回 |
 | --- | --- |
-| `node_inspect` | 节点参数、输入引用和当前结果状态。 |
+| `node_input_inspect` | 节点参数、输入引用和当前结果状态。 |
 | `node_compare` | 输入及当前结果的 PNG 和几何信息。 |

@@ -56,7 +56,12 @@ def test_category_catalog_and_direct_calls(monkeypatch, mode, address):
             canvas = await client.call_tool('list_category_tools', {'category': 'canvas'})
             assert {tool['name'] for tool in canvas.data['tools']} == (set() if address == 'http://example.test' else {
                 'canvas_list_sessions', 'canvas_get', 'canvas_find_nodes', 'canvas_apply',
-                'canvas_command_status', 'node_search', 'node_describe',
                 'canvas_list_subgraphs', 'canvas_open_subgraph',
             })
+            workflow = (await client.call_tool('list_category_tools', {'category': 'workflow'})).data
+            current = {tool['name'] for tool in workflow['tools']}
+            if address != 'http://example.test':
+                assert {'canvas_command_status', 'node_search', 'node_describe', 'workflow_canvases',
+                        'workflow_inspect', 'workflow_get', 'workflow_replace', 'workflow_patch',
+                        'node_inspect', 'node_update', 'workflow_save', 'workflow_save_as'} <= current
     asyncio.run(run())

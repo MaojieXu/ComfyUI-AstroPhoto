@@ -9,7 +9,7 @@ import { saveDraft } from './workflowActions';
 
 type Request = Record<string,unknown>;
 type Widget = NonNullable<LGraphNode['widgets']>[number];
-type Change = { node:LGraphNode; widget:Widget; value:unknown };
+type Change = { node:LGraphNode; widget:Widget; value:unknown; requested:unknown };
 type Access = (ids:string[])=>Promise<(id:string)=>boolean>;
 const widgets = (node:LGraphNode) => node.widgets?.filter(w=>w.serialize!==false) ?? [];
 
@@ -21,16 +21,21 @@ function planWidget(node:LGraphNode, definition:Definition, name:string, value:u
   if (!widget || !field || widget.disabled || widget.computedDisabled || widget.options?.serialize===false ||
       (slot>=0 && node.isInputConnected(slot))) throw new Error('WIDGET_NOT_EDITABLE');
   if (!validParameter(field,value)) throw new Error('INVALID_WIDGET_VALUE');
-  return { node, widget, value };
+  // Compare the widget's canonical form, then acknowledge the validated caller representation.
+  const requested = value;
+  if (field.type==='FileSelections') value=JSON.stringify(JSON.parse(String(value)));
+  return { node, widget, value, requested };
 }
 
-function inspect(graph: Draft, id?:unknown) {
+function inspect(graph: Draft, definitions: Map<string,Definition>, id?:unknown) {
   const nodes = new Map(graph.nodes.map(n=>[n.id,n]));
   const edges = graph.links.flatMap(raw=>{
     if (!isRecord(raw) && !Array.isArray(raw)) throw new Error('INVALID_WORKFLOW_LINK');
     const [,a,i,b,j] = Array.isArray(raw) ? raw : [raw.id,raw.origin_id,raw.origin_slot,raw.target_id,raw.target_slot];
     if (id!==undefined && a!==id && b!==id) return [];
-    return [{ from:[a,nodes.get(a)?.outputs?.[i]?.name], to:[b,nodes.get(b)?.inputs?.[j]?.name] }];
+    const output = definitions.get(nodes.get(a)?.type ?? '')?.outputs[i];
+    return [{ from:[a,output?.id ?? nodes.get(a)?.outputs?.[i]?.name], to:[b,nodes.get(b)?.inputs?.[j]?.name],
+      origin_slot:i,target_slot:j }];
   });
   return { nodes:graph.nodes.filter(n=>id===undefined || n.id===id).map(({id,type})=>({id,type})),edges };
 }
@@ -158,7 +163,7 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
   const meta = {...result,modified:workflow.isModified || workflow.isTemporary,
     editable:!host.canvas.read_only && !host.canvas.selectOnly && host.canvas.allow_interaction};
   if (action==='draft_get') return {...meta,workflow:initial};
-  if (action==='draft_inspect') return {...meta,...inspect(initial)};
+  if (action==='draft_inspect') return {...meta,...inspect(initial,definitions)};
   let changes:Change[] = [];
   let layout:(()=>void)[] = [];
   if (action==='draft_node' || action==='draft_update') {
@@ -168,7 +173,7 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
     if (!definition) throw new Error('NODE_NOT_REGISTERED');
     if (action==='draft_node') {
       const controls = widgets(node);
-      return {...meta,...inspect(initial,node_id),node_id,type:node.comfyClass || node.type,
+      return {...meta,...inspect(initial,definitions,node_id),node_id,type:node.comfyClass || node.type,
         editable_parameters:definition.parameters.filter(p=>{
           const widget = controls.find(w=>w.name===p.id);
           const slot = node.inputs?.findIndex(port=>port.name===p.id) ?? -1;
@@ -177,11 +182,22 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
         }).map(p=>p.id),
         inputs:initial.nodes.find(n=>n.id===node_id)?.inputs,outputs:initial.nodes.find(n=>n.id===node_id)?.outputs,
         results:Array.from(previewStatus.get(node)?.values() ?? [],read=>read()),
-        parameters:Object.fromEntries([...definition.parameters,...definition.inputs.filter(p=>p.type.startsWith('ASTRO_'))]
+        source_inputs:Object.fromEntries(definition.inputs.filter(p=>p.type.startsWith('ASTRO_'))
           .map(p=>[p.id,controls.find(w=>w.name===p.id)?.value])),
-        preview_ports:definition.outputs.filter(port=>'preview' in port && port.preview).map(port=>port.id)};
+        parameters:Object.fromEntries(definition.parameters
+          .map(p=>[p.id,controls.find(w=>w.name===p.id)?.value])),
+        preview_ports:[...definition.inputs.filter(p=>p.preview).map(p=>({direction:'input',port:p.id})),
+          ...definition.outputs.filter(p=>p.preview).map(p=>({direction:'output',port:p.id}))]};
     }
+    const type = node.comfyClass || node.type;
+    const available = await access([type]);
+    guard();
+    if (graph!==host.rootGraph || !graph.nodes.includes(node) || (node.comfyClass || node.type)!==type)
+      throw new Error('CANVAS_TARGET_CHANGED');
+    if (!available(type)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
     if (!isRecord(request.parameters) || !Object.keys(request.parameters).length) throw new Error('INVALID_PARAMETERS');
+    if (Object.keys(request.parameters).some(key=>!definition.parameters.some(p=>p.id===key)))
+      throw new Error('WIDGET_NOT_EDITABLE');
     changes = Object.entries(request.parameters).map(([key,value])=>planWidget(node,definition,key,value));
   } else {
     if (action!=='draft_patch' && action!=='draft_replace') throw new Error('INVALID_CANVAS_COMMAND');
@@ -242,7 +258,7 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
         }
       }
       cache.changed();
-      return {...result,render:'load',modified:workflow.isModified || workflow.isTemporary};
+      return {...result,render:'load',readback:'workflow_get',modified:workflow.isModified || workflow.isTemporary};
     }
     ({changes,layout}=plan);
   }
@@ -266,8 +282,10 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
       return {canvas_id,state:'unconfirmed',error:'WIDGET_WRITE_FAILED'};
     }
   }
+  if (changes.some(c=>!equalValue(c.widget.value,c.value)))
+    return {canvas_id,state:'unconfirmed',error:'WORKFLOW_WIDGET_READBACK_FAILED'};
   return {...result,render:updates.length || layout.length ? 'local' : 'unchanged',modified:workflow.isModified || workflow.isTemporary,
-    ...(action==='draft_update' ? {node_id,parameters:Object.fromEntries(changes.map(c=>[c.widget.name,c.widget.value]))}
+    ...(action==='draft_update' ? {node_id,parameters:Object.fromEntries(changes.map(c=>[c.widget.name,c.requested]))}
       : {updated_parameters:updates.length,updated_layout:layout.length,
-        node_ids:[...new Set(updates.map(c=>Number(c.node.id)))].slice(0,64),readback:'draft_get'})};
+        node_ids:[...new Set(updates.map(c=>Number(c.node.id)))].slice(0,64),readback:'workflow_get'})};
 }

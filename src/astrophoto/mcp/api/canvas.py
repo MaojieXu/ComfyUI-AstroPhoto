@@ -73,6 +73,44 @@ async def dispatch(canvas, session_id, payload, command_id=None, *, on_change=No
     return result
 
 
+async def list_canvases(canvas):
+    """List open workflow tabs, including unsaved drafts."""
+    try:
+        return await canvas.canvases()
+    except StorageError as exc:
+        raise failure(exc, "list open workflows") from exc
+
+
+async def catalog_page(canvas, canvas_id):
+    """Resolve the catalog without inspecting the graph."""
+    try:
+        if canvas_id is not None:
+            return await canvas.page_for(canvas_id)
+        pages, _ = canvas.draft_sessions()
+    except StorageError as exc:
+        raise failure(exc, "locate node catalog") from exc
+    if not pages:
+        raise ToolError("CANVAS_UNAVAILABLE: open a ComfyUI page")
+    if len(pages) != 1:
+        raise ToolError("CANVAS_TARGET_AMBIGUOUS: choose a canvas_id from workflow_canvases")
+    return pages[0]
+
+
+async def online_action(canvas, canvas_id, action, command_id=None, *, connections=None, sid=None, **fields):
+    """Route one tab command and retain its original receipt for reconciliation."""
+    command = command_id or str(uuid4())
+    notify = None
+    if connections is not None:
+        def notify(session):
+            connections.record_canvas_change(session, canvas_id, command, sid)
+    try:
+        result = await canvas.online(canvas_id, action, command, on_change=notify, **fields)
+    except StorageError as exc:
+        raise failure(exc, f"{action} canvas_id={canvas_id} command_id={command}") from exc
+    validate_receipt(result, command)
+    return result
+
+
 async def online_targets(canvas):
     """Return one summary state for every connected ComfyUI page."""
     try:
@@ -125,7 +163,7 @@ async def search_nodes(canvas, session_id, query, limit, cursor):
     payload = {"action": "node_search", "query": query, "limit": limit}
     if cursor is not None:
         payload["cursor"] = cursor
-    result = await dispatch(canvas, await select(canvas, session_id), payload)
+    result = await dispatch(canvas, session_id, payload)
     if result["state"] == "completed":
         try:
             page = NodeSearchPage.model_validate(result)

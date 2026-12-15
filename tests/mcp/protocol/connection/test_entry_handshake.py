@@ -41,7 +41,10 @@ def test_client_receives_instructions_and_usage_guide_before_discovering_tools(m
 
                         guide = (await client.call_tool("usage_guide", {})).data
                         assert "equipment: Equipment records and groups" in guide
-                        assert "canvas: Installed node definitions" in guide
+                        assert "canvas: Legacy page commands" in guide
+                        assert "workflow: Online drafts" in guide
+                        assert "workflow_canvases" in guide and "next_cursor" in guide
+                        assert "auto-queue" in guide and "canvas_command_status" in guide
                         assert "list_category_tools: pass a category" in guide
                         assert "Rules" in guide
                         assert "resume only the original query" in guide and "operation and storage" not in guide
@@ -50,6 +53,9 @@ def test_client_receives_instructions_and_usage_guide_before_discovering_tools(m
                         assert "canvas" in {entry["name"] for entry in categories.data["categories"]}
                         tools = await client.call_tool("list_category_tools", {"category": "canvas"})
                         assert "canvas_get" in {entry["name"] for entry in tools.data["tools"]}
+                        workflow = await client.call_tool("list_category_tools", {"category": "workflow"})
+                        names = {entry["name"] for entry in workflow.data["tools"]}
+                        assert {"node_search", "node_describe", "node_update", "workflow_canvases"} <= names
             finally:
                 server.should_exit = True
                 await asyncio.wait_for(task, timeout=5)

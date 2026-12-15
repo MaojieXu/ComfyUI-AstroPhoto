@@ -44,7 +44,12 @@ def test_workflow_commands_share_browser_and_ticket(tmp_path, action, fields):
             args = {"session_id": session, **fields}
             if write:
                 args["request_id"] = request
-            task = asyncio.create_task(call(action, **args))
+            if action == "workflow_save":
+                # The legacy page command remains available over HTTP only.
+                task = asyncio.create_task(http.post(BASE + "/commands", headers=AGENT, json={
+                    "session_id": session, "command_id": request, "payload": {"action": action, **fields}}))
+            else:
+                task = asyncio.create_task(call("workflow_file_get" if action == "workflow_get" else action, **args))
             message = await page.receive_json(timeout=3)
             command = message.pop("command_id")
             assert message.pop("expires_at") > 0
@@ -57,7 +62,7 @@ def test_workflow_commands_share_browser_and_ticket(tmp_path, action, fields):
             if action == "workflow_run":
                 reply["task_id"] = request
             await page.send_json(reply)
-            result = (await task).data
+            result = await (await task).json() if action == "workflow_save" else (await task).data
             assert result["state"] == "completed" and result["command_id"] == command
             if action == "workflow_run":
                 assert result["task_id"] == result["request_id"] == request

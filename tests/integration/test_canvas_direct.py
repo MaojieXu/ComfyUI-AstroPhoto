@@ -55,7 +55,7 @@ async def _page(runtime):
         app.router.add_route(spec.method, "/astrophoto/v1" + spec.path, spec.action)
     async with TestClient(TestServer(app)) as http:
         origin = {"Origin": str(http.make_url("/").origin())}
-        async with http.ws_connect(BASE + "/socket?scoped_nodes=2", headers=origin) as page:
+        async with http.ws_connect(BASE + "/socket?scoped_nodes=3", headers=origin) as page:
             session = (await page.receive_json())["session_id"]
             yield http, page, session
 
@@ -91,10 +91,10 @@ def test_canvas_tools_use_live_page_without_open_library_http_or_queue(tmp_path)
             assert found.data["nodes"] == [{"id": 1}]
             item = {"node_type": "Example", "title": "Example", "category": "Common",
                     "source": "custom_nodes.AstroPhoto", "addable": True}
-            search = await _reply(page, call("node_search", session_id=session, query="Ex"), "node_search",
+            search = await _reply(page, call("node_search", query="Ex"), "node_search",
                                   items=[item], count=1, next_cursor=None)
             assert search.data["items"] == [item]
-            description = await _reply(page, call("node_describe", session_id=session, node_type="Example"),
+            description = await _reply(page, call("node_describe", node_type="Example"),
                                        "node_describe", **item)
             assert description.data["node_type"] == "Example"
 
@@ -177,7 +177,7 @@ def test_node_tools_return_real_png_and_reuse_input_across_transports(tmp_path):
             node = dict(session_id=session, target_id=str(uuid4()), node_id=4)
             fields = dict(node_id=4, target_id=node["target_id"], private_source=str(source),
                           private_result_scope=str(uuid4()), preview_capability=True, parameters={"linked": True})
-            inspected = await _reply(page, call("node_inspect", **node), "node_inspect", **fields)
+            inspected = await _reply(page, call("node_input_inspect", **node), "node_inspect", **fields)
             assert inspected.data["current_result"]["result_id"] == job.id
             assert "private_source" not in inspected.data
             selection = {**node, "input_ref": inspected.data["input_ref"]}
@@ -217,13 +217,14 @@ def test_offline_and_invalid_commands_do_not_fall_back_or_allocate_tickets(tmp_p
         async with _agent(runtime) as call:
             for name, args in [
                 ("canvas_get", {}), ("canvas_find_nodes", scope),
-                ("node_search", {"session_id": session, "query": ""}),
-                ("node_describe", {"session_id": session, "node_type": "Example"}),
+                ("node_search", {"query": ""}),
+                ("node_describe", {"node_type": "Example"}),
                 ("canvas_apply", dict(**scope, expected_revision=str(uuid4()), command_id=command,
                                       commands=[{"action": "remove_node", "node_id": 1}])),
                 ("canvas_list_subgraphs", scope),
                 ("canvas_open_subgraph", dict(**scope, graph_id="root", request_id=command)),
-                ("node_inspect", dict(**scope, node_id=1)),
+                ("node_inspect", dict(canvas_id=target, node_id=1)),
+                ("node_input_inspect", dict(**scope, node_id=1)),
             ]:
                 failure = await call(name, **args)
                 assert failure.is_error and "CANVAS_UNAVAILABLE" in failure.content[0].text, name
@@ -258,5 +259,59 @@ def test_workflow_selection_and_dispatch_share_the_live_page(tmp_path):
                 await page.send_json({"command_id": command["command_id"], "state": "completed",
                                       "items": [], "next_cursor": None})
             assert (await task).data["items"] == []
+
+    asyncio.run(run())
+
+def test_draft_routing_skips_old_pages_and_blocks_cross_page_overwrite(tmp_path):
+    runtime = _host(tmp_path)
+    runtime.workflow_root = tmp_path
+    canvas_id = str(uuid4())
+    tabs = [{"canvas_id": canvas_id, "active": True, "name": "A", "modified": True}]
+
+    async def run():
+        async with _page(runtime) as (http, page, session), _agent(runtime) as call:
+            origin = {"Origin": str(http.make_url("/").origin())}
+            async with http.ws_connect(BASE + "/socket?scoped_nodes=2", headers=origin) as old:
+                await old.receive_json()
+                listing = await _reply(page, call("workflow_canvases"), "draft_list", canvases=tabs)
+                assert listing.data == {"canvases": tabs, "warning_code": "CANVAS_REFRESH_REQUIRED", "skipped_pages": 1}
+                result = await _reply(page, call("node_search", query=""), "node_search",
+                                      items=[], count=0, next_cursor=None)
+                assert result.data["count"] == 0
+                command = str(uuid4())
+                refused = await _reply(page, call("workflow_save_as", canvas_id=canvas_id, command_id=command,
+                                                  path="other.json", overwrite=True), "draft_list", canvases=tabs)
+                assert refused.is_error and "WORKFLOW_PAGE_AMBIGUOUS" in refused.content[0].text
+                assert command not in runtime.canvas.commands
+                await page.close()
+                failure = await call("workflow_canvases")
+                assert failure.is_error and "CANVAS_REFRESH_REQUIRED" in failure.content[0].text
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("overwrite", [True, False])
+def test_saved_file_survives_lost_tab_revision(tmp_path, overwrite):
+    runtime = _host(tmp_path)
+    runtime.workflow_root = tmp_path
+    canvas_id, command = str(uuid4()), str(uuid4())
+
+    async def run():
+        async with _page(runtime) as (_, page, session), _agent(runtime) as call:
+            async with asyncio.TaskGroup() as group:
+                task = group.create_task(call("workflow_save_as", canvas_id=canvas_id, command_id=command,
+                                            path="demo.json", overwrite=overwrite))
+                lookup = await page.receive_json(timeout=3)
+                assert lookup["action"] == "draft_list"
+                await page.send_json(dict(command_id=lookup["command_id"], state="completed", canvases=[
+                    dict(canvas_id=canvas_id, active=True, name="demo", modified=True)]))
+                write = await page.receive_json(timeout=3)
+                assert write["action"] == "draft_save_as" and write["overwrite"] is overwrite
+                await page.send_json(dict(command_id=command, state="partial", canvas_id=canvas_id,
+                                          path="demo.json", file_revision="a" * 64, sync_state="failed",
+                                          error="WORKFLOW_SYNC_FAILED"))
+                result = (await task).data
+                assert result["state"] == "partial" and result["file_revision"] == "a" * 64
+                assert (await call("canvas_command_status", command_id=command)).data == result
 
     asyncio.run(run())

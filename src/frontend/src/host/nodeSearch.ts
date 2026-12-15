@@ -3,6 +3,24 @@ import { isRecord } from '../api/client';
 
 type Definitions = Awaited<ReturnType<ComfyApp['api']['getNodeDefs']>>;
 
+export async function readNodeDefinitions(host: ComfyApp): Promise<Definitions> {
+  try {
+    const response = await host.api.fetchApi('/object_info', { cache: 'no-store' });
+    if (response.ok) {
+      const data: unknown = await response.json();
+      if (isRecord(data)) return data as Definitions;
+    }
+  } catch (error) {
+    console.error('Cannot read /object_info for canvas node discovery', error);
+  }
+  throw new Error('NODE_DEFINITIONS_UNAVAILABLE');
+}
+
+export function matchesNode(id: string, item: Definitions[string], term: string) {
+  return [id, item.display_name, item.category, item.description, ...(item.search_aliases ?? [])]
+    .some(value => value?.toLowerCase().includes(term));
+}
+
 export function searchExtensionNodes(definitions: Definitions, source: string,
   isRegistered: (id: string) => boolean, isAvailable: (id: string) => boolean, request: Record<string, unknown>) {
   const query = request.query;
@@ -28,8 +46,7 @@ export function searchExtensionNodes(definitions: Definitions, source: string,
   const ids = Object.keys(definitions).filter(id => {
     const item = definitions[id];
     return item.python_module === source && isAvailable(id) &&
-      [id, item.display_name, item.category, ...(item.search_aliases ?? [])]
-        .some(value => value?.toLowerCase().includes(term));
+      matchesNode(id, item, term);
   }).sort();
   const lastId = after;
   const start = lastId === undefined ? 0 : ids.findIndex(id => id > lastId);

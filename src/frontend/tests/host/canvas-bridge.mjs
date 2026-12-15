@@ -47,6 +47,16 @@ async function tool(name, args = {}, raw = false) {
   if (raw) return result;
   return result.structuredContent ?? JSON.parse(result.content[0].text);
 }
+// Mixed native graphs exercise the independent HTTP snapshot contract.
+async function saveSnapshot(session_id, snapshot, path) {
+  const response = await fetch(new URL('/astrophoto/v1/canvas/commands', url), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AstroPhoto-Agent': '1' },
+    body: JSON.stringify({ session_id, command_id: randomUUID(), payload: { action: 'workflow_save',
+      target_id: snapshot.target_id, expected_revision: snapshot.revision, path, mode: 'save_as' } }),
+  });
+  assert(response.ok);
+  return response.json();
+}
 async function eventually(fn, predicate) {
   for (let index = 0; index < 35; index++) {
     const result = await fn();
@@ -66,6 +76,7 @@ async function run() {
   assert(!guide.isError);
   browser = await chromium.launch();
   const page = await browser.newPage();
+  const previousTabs = new Set((await tool('workflow_canvases')).canvases.map(tab => tab.canvas_id));
   const existing = new Set((await tool('canvas_list_sessions')).sessions.map(row => row.session_id));
   await page.goto(url);
   await page.waitForFunction(() => window.comfyAPI?.app?.app?.isGraphReady);
@@ -84,15 +95,16 @@ async function run() {
   const commands = (revision, edits, command_id = randomUUID()) => tool('canvas_apply', {
     ...target, expected_revision: revision, commands: edits, command_id,
   });
-  const catalog = await tool('node_search', { session_id, query: '', limit: 1 });
+  const { canvas_id } = (await tool('workflow_canvases')).canvases.find(tab => tab.active && !previousTabs.has(tab.canvas_id));
+  const catalog = await tool('node_search', { canvas_id, query: '', limit: 1 });
   assert.equal(catalog.state, 'completed', JSON.stringify(catalog));
   assert.equal(catalog.items.length, 1);
   assert(catalog.next_cursor);
-  const nextPage = await tool('node_search', { session_id, query: '', limit: 1, cursor: catalog.next_cursor });
+  const nextPage = await tool('node_search', { canvas_id, query: '', limit: 1, cursor: catalog.next_cursor });
   assert.notEqual(nextPage.items[0].node_type, catalog.items[0].node_type);
-  const node = await tool('node_describe', { session_id, node_type: 'AstroPhotoFileSource' });
+  const node = await tool('node_describe', { canvas_id, node_type: 'AstroPhotoFileSource' });
   assert.equal(node.addable, true);
-  assert.equal((await tool('node_describe', { session_id, node_type: 'EmptyImage' })).error, 'NODE_SOURCE_RESTRICTED');
+  assert.equal((await tool('node_describe', { canvas_id, node_type: 'EmptyImage' })).error, 'NODE_SOURCE_RESTRICTED');
   const initial = await graph();
   const workflowName = `Agent Review ${randomUUID()}.json`;
   const newDraft = await tool('workflow_new', { session_id, request_id: randomUUID() });
@@ -198,10 +210,9 @@ async function run() {
   assert.equal(replay.reused, true);
   assert.equal(replay.submitted_revision, undefined);
   assert.equal((await tool('workflow_status', { request_id: firstId })).state, 'completed');
-  const saved = await tool('workflow_save', { ...target, expected_revision: (await graph()).revision,
-    path: workflowName, request_id: randomUUID() });
+  const saved = await saveSnapshot(session_id, await graph(), workflowName);
   assert.equal(saved.state, 'completed', JSON.stringify(saved));
-  const readback = await tool('workflow_get', { session_id, path: workflowName });
+  const readback = await tool('workflow_file_get', { session_id, path: workflowName });
   assert.equal(readback.workflow.nodes.length, 2);
   assert((await tool('workflow_list', { session_id, query: workflowName })).items.some(row => row.path === workflowName));
   const importedName = `Agent Import ${randomUUID()}.json`;
@@ -249,7 +260,7 @@ async function run() {
     ]);
     assert.equal(wired.state, 'completed', JSON.stringify(wired));
     const nodeTarget = { ...target, node_id: wired.results[2].node_id };
-    const inspected = await tool('node_inspect', nodeTarget);
+    const inspected = await tool('node_input_inspect', nodeTarget);
     assert.equal(inspected.input_state, 'available', JSON.stringify(inspected));
     const baseline = await tool('node_compare', { ...nodeTarget, input_ref: inspected.input_ref }, true);
     assert.equal(baseline.content.find(item => item.type === 'image')?.mimeType, 'image/png');
@@ -263,13 +274,11 @@ async function run() {
   const secondSession = twoPages.sessions.find(row => row.session_id !== session_id && row.state === 'completed').session_id;
   const snapshots = await Promise.all([session_id, secondSession].map(session => tool('canvas_get', { session_id: session })));
   const simultaneousSave = `Agent Save Race ${randomUUID()}.json`;
-  const saveRace = await Promise.all(snapshots.map((snapshot, index) => tool('workflow_save', {
-    session_id: [session_id, secondSession][index], target_id: snapshot.target_id,
-    expected_revision: snapshot.revision, path: simultaneousSave, request_id: randomUUID(),
-  })));
+  const saveRace = await Promise.all(snapshots.map((snapshot, index) =>
+    saveSnapshot([session_id, secondSession][index], snapshot, simultaneousSave)));
   assert.deepEqual(saveRace.map(item => item.state).sort(), ['completed', 'rejected']);
   assert.equal(saveRace.find(item => item.state === 'rejected').error, 'WORKFLOW_EXISTS');
-  const savedRace = await tool('workflow_get', { session_id, path: simultaneousSave });
+  const savedRace = await tool('workflow_file_get', { session_id, path: simultaneousSave });
   assert.equal(savedRace.file_revision, saveRace.find(item => item.state === 'completed').file_revision);
   const concurrentName = `Agent Concurrent ${randomUUID()}.json`;
   const competingGraphs = [readback.workflow, { ...readback.workflow, extra: { marker: 'second' } }];
@@ -278,7 +287,7 @@ async function run() {
       workflow: competingGraphs[index], request_id: randomUUID() })));
   assert.deepEqual(saves.map(item => item.state).sort(), ['completed', 'rejected']);
   assert.equal(saves.find(item => item.state === 'rejected').error, 'WORKFLOW_EXISTS');
-  const actual = await tool('workflow_get', { session_id, path: concurrentName });
+  const actual = await tool('workflow_file_get', { session_id, path: concurrentName });
   assert.deepEqual(actual.workflow, competingGraphs[saves.findIndex(item => item.state === 'completed')]);
   await anotherPage.close();
 

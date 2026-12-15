@@ -13,8 +13,8 @@ DESCRIPTIONS = {
     'equipment': 'Equipment records and groups: cameras, optics, filters, accessories and their combinations.',
     'library': 'Assets, imports, subframes, source folders and calibration bindings.',
     'projects': 'Projects, logical folders and asset references.',
-    'canvas': 'Installed node definitions and edits to an open graph.',
-    'workflow': 'Native workflow files, submissions, task status and job outputs.',
+    'canvas': 'Legacy page commands and edits to an open graph.',
+    'workflow': 'Online drafts, declared nodes, files, submissions, task status and job outputs.',
     'node': 'One node input at a time, one parameter preview compared per call.',
     'diagnostics': 'Recent failures and one diagnostic chain by its exact id.',
 }
@@ -31,7 +31,9 @@ Rules
 - List results page with continue_with; keep codes private. They expire and resume only the original query.
 - Library imports need absolute paths on the ComfyUI host.
 - Deletions remove managed copies and keep external originals; inspect impact and obtain explicit user approval before confirming.
-- Canvas edits never submit a workflow to the queue.
+- Use workflow_canvases and the active canvas_id. node_search pages use next_cursor with unchanged query and limit.
+- Inspect before editing. Save explicitly. Host auto-queue may run after edits even without workflow_run.
+- On unconfirmed writes query canvas_command_status with the original command_id. Never resend automatically.
 - For import, calibration and deletion detail, read the astrophoto-management skill.'''
 
 
@@ -46,7 +48,9 @@ def category_for(name: str) -> str | None:
                              ('library_', 'library'), ('project_', 'projects')):
         if name.startswith(prefix):
             return category
-    if name.startswith('canvas_') or name in {'node_search', 'node_describe'}:
+    if name in {'node_search', 'node_describe', 'node_inspect', 'node_update', 'canvas_command_status'}:
+        return 'workflow'
+    if name.startswith('canvas_'):
         return 'canvas'
     if name.startswith('workflow_') or name == 'artifact_get':
         return 'workflow'

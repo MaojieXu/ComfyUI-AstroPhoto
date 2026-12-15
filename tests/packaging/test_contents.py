@@ -117,7 +117,7 @@ async def discover():
         for category in categories:
             page = await client.call_tool("list_category_tools", {"category": category["name"]})
             names.update(item["name"] for item in page.data["tools"])
-        assert len(names) == 59
+        assert len(names) == 67
 
 asyncio.run(discover())
 from astrophoto.api import routes

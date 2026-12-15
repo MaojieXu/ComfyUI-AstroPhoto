@@ -1,9 +1,13 @@
 """Native ComfyUI workflow files, frozen submissions, and task-scoped outputs."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, StrictBool
+
+from ..api.canvas import online_action
+from ..api.contracts import CanonicalID
+from ..protocol.binding import canvas_binding
 
 from ..api import workflow as protocol
 from ..protocol.annotations import READ, WRITE_IDEMPOTENT
@@ -21,8 +25,8 @@ def register_workflow_tools(server, services):
         return await protocol.action(services, "workflow_list", session_id, query=query, folder=folder, limit=limit, cursor=cursor)
 
     @server.tool(annotations=READ)
-    async def workflow_get(path: Path, session_id: UUID | None = None) -> dict:
-        """Read a saved workflow and its file revision. Use canvas_get for live edits."""
+    async def workflow_file_get(path: Path, session_id: UUID | None = None) -> dict:
+        """Read a saved workflow and its file revision. Use workflow_get for live edits."""
         return await protocol.action(services, "workflow_get", session_id, path=path)
 
     @server.tool(annotations=WRITE_IDEMPOTENT)
@@ -35,12 +39,17 @@ def register_workflow_tools(server, services):
         """Open a saved workflow or focus its existing tab and draft."""
         return await protocol.action(services, "workflow_open", session_id, request_id, path=path)
 
-    @server.tool(annotations=WRITE_IDEMPOTENT)
-    async def workflow_save(session_id: UUID, target_id: UUID, expected_revision: UUID, path: Path,
-                            request_id: UUID, mode: Literal["save_as"] = "save_as") -> dict:
-        """Save a snapshot of the guarded main graph as a new workflow file."""
-        return await protocol.action(services, "workflow_save", session_id, request_id, target_id=str(target_id),
-                            expected_revision=str(expected_revision), path=path, mode=mode)
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
+    async def workflow_save(canvas_id: CanonicalID, command_id: CanonicalID) -> dict:
+        """Save the active draft to its associated file. Use workflow_save_as for a new draft."""
+        return await online_action(canvas_binding(services), canvas_id, "draft_save", command_id)
+
+    @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
+    async def workflow_save_as(canvas_id: CanonicalID, path: Path, command_id: CanonicalID,
+                               overwrite: StrictBool = False) -> dict:
+        """Save and associate the active tab with a workflow path. Overwrite only by explicit choice."""
+        return await online_action(canvas_binding(services), canvas_id, "draft_save_as", command_id,
+                                   path=path, overwrite=overwrite)
 
     @server.tool(annotations={**WRITE_IDEMPOTENT, "destructiveHint": True})
     async def workflow_rename(path: Path, new_path: Path, expected_file_revision: Revision,

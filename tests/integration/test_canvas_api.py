@@ -177,8 +177,8 @@ def test_scoped_node_commands_require_current_browser_capability():
         async with TestClient(TestServer(app)) as client:
             origin = {"Origin": str(client.make_url("/").origin())}
             agent = {"X-AstroPhoto-Agent": "1"}
-            async with (client.ws_connect(base + "/socket?scoped_nodes=1", headers=origin) as old_page,
-                        client.ws_connect(base + "/socket?scoped_nodes=2", headers=origin) as current_page):
+            async with (client.ws_connect(base + "/socket?scoped_nodes=2", headers=origin) as old_page,
+                        client.ws_connect(base + "/socket?scoped_nodes=3", headers=origin) as current_page):
                 old = (await old_page.receive_json())["session_id"]
                 current = (await current_page.receive_json())["session_id"]
 

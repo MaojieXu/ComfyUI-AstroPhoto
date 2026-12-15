@@ -28,7 +28,7 @@ progressively: list_tool_categories, list_category_tools for the relevant catego
 call_tool with the chosen tool name and arguments.
 
 Do not confirm a deletion without inspecting its impact and obtaining explicit user
-approval. Canvas edits never submit a workflow to the queue."""
+approval. Start online work with workflow_canvases. Host auto-queue may run after edits."""
 
 
 def create_server(base_url: str, *, connections: ConnectionRegistry | None = None,
@@ -56,7 +56,7 @@ def create_server(base_url: str, *, connections: ConnectionRegistry | None = Non
         register_projects(server, services)
         register_canvas_tools(server, services, connections)
         register_workflow_tools(server, services)
-        register_node_tools(server, services)
+        register_node_tools(server, services, connections)
     # Only package-owned business skills can be served. Never discover .agents/
     # or user home directories. The official provider validates each skill and
     # fails startup for invalid content.

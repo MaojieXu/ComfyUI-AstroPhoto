@@ -10,7 +10,10 @@ import { workflowCache } from './workflowCache';
 import { onlineCanvas } from './onlineCanvas';
 import { notifyHost, dismissNotification } from './notify';
 import { extensionModuleName } from './extensionIdentity';
-import { searchExtensionNodes } from './nodeSearch';
+import { nodeBindings } from '../node_components/bindings';
+import { nodeCatalog } from '../features/nodes/api';
+import { loadNodeTranslations, localizeNodeCard, nodeCategoryLabel } from '../i18n/nodeDefinitions';
+import { readNodeDefinitions, matchesNode, searchExtensionNodes } from './nodeSearch';
 import { checkNodeAvailability, isNodeAvailable } from '../bundles/nodeAvailability';
 
 function nodeSource() {
@@ -19,13 +22,13 @@ function nodeSource() {
   return source;
 }
 
-export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[], autoQueueMessage:()=>string) {
+export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBundle[], autoQueueMessage:()=>string, locale=()=>'en') {
   if (typeof host.api.apiURL !== 'function') return;
   const cache = workflowCache(host);
   let queueNotice: ReturnType<typeof notifyHost> | undefined;
   const url = new URL(host.api.apiURL('/astrophoto/v1/canvas/socket'), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.searchParams.set('scoped_nodes', '2');
+  url.searchParams.set('scoped_nodes', '3');
   let socket: WebSocket | undefined;
   let session = '';
   let reconnect: number | undefined;
@@ -33,12 +36,20 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
   let previous: { graph: unknown; workflow: unknown; target: string; fingerprint?: string; revision?: string } | undefined;
   const invalidate = () => { previous = undefined; };
 
-  async function readNodeAvailability(request: Record<string, unknown>, ids?: readonly string[]) {
+  async function readNodeAvailability(request: Record<string, unknown>, ids: readonly string[], warnings?: {bundle:string;reason:string}[]) {
     const remaining = Number(request.expires_at) - Date.now();
     if (remaining <= 0) throw new Error('CANVAS_COMMAND_EXPIRED');
-    const checks = await Promise.all(checkNodeAvailability(bundles, AbortSignal.timeout(remaining), ids));
+    const checks = await Promise.all(checkNodeAvailability(bundles, undefined, ids,
+      Math.min(3000,Math.max(1,remaining-300))));
+    for (const check of checks) {
+      if (!check.error) continue;
+      if (!warnings) throw new Error('NODE_SOFTWARE_STATUS_FAILED');
+      if (warnings.length < 10) warnings.push({bundle:check.id,reason:check.error instanceof DOMException
+        ? check.error.name : check.error instanceof ApiError ? check.error.code : 'NODE_SOFTWARE_STATUS_FAILED'});
+    }
     const available = Object.fromEntries(checks.map(({ id, value }) => [id, value]));
-    return (id: string) => isNodeAvailable(bundles, available, id);
+    const checked = new Set(ids);
+    return (id: string) => checked.has(id) && isNodeAvailable(bundles, available, id);
   }
 
   function current() {
@@ -85,10 +96,16 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
     if (typeof request.action==='string' && request.action.startsWith('draft_')) {
       const connection = socket;
       const availableTypes = async (ids:string[])=>{
-        const defs = await host.api.getNodeDefs();
+        const defs = await readNodeDefinitions(host);
         const source = nodeSource();
         const available = await readNodeAvailability(request,ids);
-        return (id:string)=>defs[id]?.python_module===source && available(id);
+        const catalog = new Set(nodeCatalog(defs,source).nodes.map(card=>card.id));
+        const registered = canvasFactory()?.registered_node_types;
+        return (id:string)=>{
+          if (!catalog.has(id) || !registered || !Object.hasOwn(registered,id)) throw new Error('NODE_NOT_REGISTERED');
+          if (!available(id)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
+          return true;
+        };
       };
       let warning: string | undefined;
       const warn = () => {
@@ -109,7 +126,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
             if (host.ui.autoQueueEnabled && host.ui.autoQueueMode==='change') warn();
           });
         const notice = warning ? {warning_code:'AUTO_QUEUE_ON_CHANGE',warning} : {};
-        if (request.action==='draft_list' || result.state==='rejected' || result.state==='unconfirmed')
+        if (request.action==='draft_list' || result.state!=='completed')
           return {...result,...notice};
         try {
           const active = current();
@@ -125,21 +142,49 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       }
     }
     if (request.action === 'node_search' || request.action === 'node_describe') {
-      const definitions = await host.api.getNodeDefs();
+      const language = locale();
+      const [raw, bindings] = await Promise.all([
+        readNodeDefinitions(host),
+        nodeBindings(host), language==='zh' ? loadNodeTranslations() : undefined,
+      ]);
       const registered = canvasFactory()?.registered_node_types;
+      if (!registered) throw new Error('NODE_REGISTRY_UNAVAILABLE');
       const source = nodeSource();
-      const isRegistered = (id: string) => Boolean(registered && Object.hasOwn(registered, id));
-      if (request.action === 'node_describe') {
-        const id = request.node_type;
-        if (typeof id !== 'string' || !Object.hasOwn(definitions, id)) throw new Error('NODE_NOT_REGISTERED');
-        if (definitions[id].python_module !== source) throw new Error('NODE_SOURCE_RESTRICTED');
-        if (!(await readNodeAvailability(request, [id]))(id)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
-        return { state: 'completed', node_type: id, addable: isRegistered(id),
-          source, preview_capability: bundles.some(bundle => bundle.supportsNodePreview?.(id)),
-          definition: definitions[id] };
+      const isRegistered = (id: string) => Object.hasOwn(registered, id);
+      const definitions: typeof raw = Object.create(null);
+      const candidates: string[] = [];
+      const term = String(request.query ?? '').trim().toLowerCase();
+      for (const card of nodeCatalog(raw,source).nodes) {
+        const id = card.id;
+        if (request.action==='node_describe' && id!==request.node_type) continue;
+        const binding = bindings.get(id);
+        if (binding?.mode!=='declared' || !isRegistered(id)) continue;
+        const localized = localizeNodeCard(card,language);
+        const declaration = language==='zh' ? binding.zh : binding.definition;
+        const title = localized.title !== card.title ? localized.title : declaration.display_name || localized.title;
+        const category = card.category.split('/').map(part=>nodeCategoryLabel(part,language)).join('/');
+        definitions[id] = {...raw[id], display_name:title, category,
+          description:declaration.description || localized.description,
+          search_aliases:[...localized.aliases,localized.title,card.title,card.category,localized.description,category.split('/').slice(1).join(' / ')]};
+        if (request.action==='node_describe') {
+          if (!(await readNodeAvailability(request,[id]))(id)) throw new Error('NODE_SOFTWARE_UNAVAILABLE');
+          const {inputs,outputs,extra_inputs,parameters,bundle,batch} = declaration;
+          return { state:'completed', node_type:id, addable:true, source,
+            preview_capability:[...inputs,...outputs].some(p=>p.preview),
+            definition:{display_name:title,category,description:definitions[id].description,
+              inputs,outputs,extra_inputs,parameters,bundle,batch} };
+        }
+        if (matchesNode(id,definitions[id],term)) candidates.push(id);
       }
-      const isAvailable = await readNodeAvailability(request);
-      return { state: 'completed', ...searchExtensionNodes(definitions, source, isRegistered, isAvailable, request) };
+      if (request.action==='node_describe') {
+        if (typeof request.node_type==='string' && Object.hasOwn(raw,request.node_type) &&
+            raw[request.node_type].python_module!==source) throw new Error('NODE_SOURCE_RESTRICTED');
+        throw new Error('NODE_NOT_REGISTERED');
+      }
+      const warnings: {bundle:string;reason:string}[] = [];
+      const isAvailable = await readNodeAvailability(request,candidates,warnings);
+      return { state:'completed', ...searchExtensionNodes(definitions,source,isRegistered,isAvailable,request),
+        ...(warnings.length ? {warnings} : {}) };
     }
     const target = current();
     if (!target) throw new Error('CANVAS_UNAVAILABLE');
@@ -227,7 +272,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         isRecord(edit) && edit.action === 'add_node' && typeof edit.node_type === 'string' ? [edit.node_type] : []) : [];
       if (addedTypes.length) {
         const source = nodeSource();
-        const definitions = await host.api.getNodeDefs();
+        const definitions = await readNodeDefinitions(host);
         const owns = (id: string) => Object.hasOwn(definitions, id) && definitions[id].python_module === source;
         const isAvailable = await readNodeAvailability(request, addedTypes.filter(owns));
         nodeAccess = id => {

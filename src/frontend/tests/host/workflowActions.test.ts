@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { workflowAction } from '../../src/host/workflowActions';
+import { saveDraft, workflowAction } from '../../src/host/workflowActions';
 import type { ComfyApp } from '../../src/host/comfy';
 
 const content = JSON.stringify({ version: 0.4, nodes: [], links: [] });
@@ -99,3 +99,15 @@ test.each(['workflow_import', 'workflow_save', 'workflow_rename', 'workflow_dele
     expect(result).toMatchObject({ state: 'partial', sync_state: 'failed', error: 'WORKFLOW_SYNC_FAILED' });
   },
 );
+
+test('a tab switch after persistence preserves the saved revision and failed association', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const storeUserData = vi.fn().mockResolvedValue(new Response('{}'));
+  const host = { api: {storeUserData}, rootGraph: {serialize: () => workflow}, extensionManager: {
+    workflow: {activeWorkflow: {path:'workflows/old.json',isPersisted:true}, openWorkflows: [], syncWorkflows: vi.fn()},
+  }} as unknown as ComfyApp;
+  const guard = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error('CANVAS_TARGET_CHANGED'); });
+  const result = await saveDraft(host,{action:'draft_save_as', path:'next.json'},guard);
+  expect(result).toMatchObject({state:'partial', path:'next.json',file_revision:await revision(),sync_state:'failed'});
+  expect(storeUserData).toHaveBeenCalledOnce();
+});

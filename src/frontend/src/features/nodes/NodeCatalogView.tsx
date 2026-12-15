@@ -28,12 +28,16 @@ export const NodeCatalogView = defineComponent((props: Props) => {
     const ids = catalog.data.nodes.map(node => node.id);
     const controller = new AbortController();
     pending = controller;
+    available.value = {};
     void Promise.allSettled(checkNodeAvailability(props.bundles, controller.signal, ids)).then(results => {
       if (controller.signal.aborted) return;
-      const next = { ...available.value };
+      const next: Record<string, boolean> = {};
       let error: unknown;
       for (const result of results) {
-        if (result.status === 'fulfilled') next[result.value.id] = result.value.value;
+        if (result.status === 'fulfilled') {
+          next[result.value.id] = result.value.value;
+          error ??= result.value.error;
+        }
         else error ??= result.reason;
       }
       available.value = next;

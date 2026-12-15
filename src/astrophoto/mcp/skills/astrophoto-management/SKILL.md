@@ -33,3 +33,7 @@ Discover device and group tools in the `equipment` category.
 - Use `project_remove_node` for a folder or reference and `project_delete` for the whole project. Both require the `confirmation` handle from `project_impact` and explicit user approval; a removal without the handle is refused. Project deletion removes project structure and references while preserving the library records and disk files. Use `project_impact` when the user asks what a removal would affect.
 
 Read back the relevant asset, device, group, or project after a change. For removals, verify absence in the corresponding list or lookup. Report the target and what the tool confirmed, including any unresolved or partial outcomes.
+
+## Online workflow drafts
+
+Discover workflow tools and choose an active canvas_id from workflow_canvases. Inspect the draft before editing. Use node_describe for constraints and node_inspect for writable instance values. Apply node_update for parameters or workflow_patch for graph edits. Save explicitly. On unconfirmed edits use canvas_command_status with the original command_id and check the draft before any further write.

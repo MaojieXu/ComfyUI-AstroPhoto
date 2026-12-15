@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { extensionModuleName } from '../../src/host/extensionIdentity';
-import { searchExtensionNodes } from '../../src/host/nodeSearch';
+import { readNodeDefinitions, searchExtensionNodes } from '../../src/host/nodeSearch';
 import { checkNodeAvailability, isNodeAvailable } from '../../src/bundles/nodeAvailability';
 import type { FrontendBundle } from '../../src/bundles/types';
 
@@ -60,4 +60,12 @@ test('search follows the current bundle availability and preserves core nodes', 
 test('derive identity from the extension URL, including renamed installations', () => {
   expect(extensionModuleName('http://localhost/extensions/Astro%20Photo/main.js')).toBe('custom_nodes.Astro Photo');
   expect(extensionModuleName('http://localhost/main.js')).toBeUndefined();
+});
+
+test('object_info rejects a JSON error response instead of reporting zero matches', async () => {
+  const host = (status: number) => ({ api: { fetchApi: async () =>
+    Response.json(status === 200 ? definitions : {error: 'unavailable'}, {status}) }
+  }) as unknown as Parameters<typeof readNodeDefinitions>[0];
+  await expect(readNodeDefinitions(host(503))).rejects.toThrow('NODE_DEFINITIONS_UNAVAILABLE');
+  await expect(readNodeDefinitions(host(200))).resolves.toEqual(definitions);
 });

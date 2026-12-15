@@ -18211,7 +18211,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 74,
+          "source_line": 103,
           "title": "Canvas List Sessions"
         },
         {
@@ -18261,7 +18261,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 79,
+          "source_line": 108,
           "title": "Canvas Get"
         },
         {
@@ -18328,118 +18328,8 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 87,
+          "source_line": 116,
           "title": "Canvas Find Nodes"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "openWorldHint": false,
-            "readOnlyHint": true
-          },
-          "description": "Find AstroPhoto node types by name, ID, category, or alias. Narrow the query for fewer matches.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "cursor": {
-                "anyOf": [
-                  {
-                    "description": "Use next_cursor with the same query and limit.",
-                    "maxLength": 8192,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "limit": {
-                "default": 10,
-                "maximum": 10,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "query": {
-                "maxLength": 200,
-                "type": "string"
-              },
-              "session_id": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "required": [
-              "query"
-            ],
-            "type": "object"
-          },
-          "name": "node_search",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 100,
-          "title": "Node Search"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "openWorldHint": false,
-            "readOnlyHint": true
-          },
-          "description": "Read the host definition for an AstroPhoto node type.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "node_type": {
-                "maxLength": 200,
-                "type": "string"
-              },
-              "session_id": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "required": [
-              "node_type"
-            ],
-            "type": "object"
-          },
-          "name": "node_describe",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 110,
-          "title": "Node Describe"
         },
         {
           "_meta": {
@@ -18781,41 +18671,8 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 117,
+          "source_line": 147,
           "title": "Canvas Apply"
-        },
-        {
-          "_meta": {
-            "fastmcp": {
-              "tags": []
-            }
-          },
-          "annotations": {
-            "openWorldHint": false,
-            "readOnlyHint": true
-          },
-          "description": "Check the receipt before retrying an edit whose outcome is unconfirmed.",
-          "inputSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "command_id": {
-                "format": "uuid",
-                "type": "string"
-              }
-            },
-            "required": [
-              "command_id"
-            ],
-            "type": "object"
-          },
-          "name": "canvas_command_status",
-          "outputSchema": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 132,
-          "title": "Canvas Command Status"
         },
         {
           "_meta": {
@@ -18852,7 +18709,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 137,
+          "source_line": 167,
           "title": "Canvas List Subgraphs"
         },
         {
@@ -18896,7 +18753,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/canvas.py",
-          "source_line": 143,
+          "source_line": 173,
           "title": "Canvas Open Subgraph"
         }
       ],
@@ -21441,14 +21298,14 @@
             ],
             "type": "object"
           },
-          "name": "node_inspect",
+          "name": "node_input_inspect",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 17,
-          "title": "Node Inspect"
+          "source_line": 33,
+          "title": "Node Input Inspect"
         },
         {
           "_meta": {
@@ -21503,7 +21360,7 @@
           },
           "name": "node_compare",
           "source": "src/astrophoto/mcp/tools/node_tuning.py",
-          "source_line": 23,
+          "source_line": 39,
           "title": "Node Compare"
         }
       ],
@@ -22073,6 +21930,341 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
+          "description": "List open tabs. Choose an active canvas_id for reading or editing.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          },
+          "name": "workflow_canvases",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 75,
+          "title": "Workflow Canvases"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Read node IDs, types and edges of the active AstroPhoto draft.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              }
+            },
+            "required": [
+              "canvas_id"
+            ],
+            "type": "object"
+          },
+          "name": "workflow_inspect",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 80,
+          "title": "Workflow Inspect"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Read the full live workflow JSON, including unsaved edits.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              }
+            },
+            "required": [
+              "canvas_id"
+            ],
+            "type": "object"
+          },
+          "name": "workflow_get",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 85,
+          "title": "Workflow Get"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "description": "Replace the active draft with native workflow JSON without saving.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "command_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "workflow": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "workflow",
+              "command_id"
+            ],
+            "type": "object"
+          },
+          "name": "workflow_replace",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 90,
+          "title": "Workflow Replace"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "description": "Apply JSON Patch to workflow_get JSON. Array paths use indices, not node IDs.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "command_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "patch": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "patch",
+              "command_id"
+            ],
+            "type": "object"
+          },
+          "name": "workflow_patch",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 96,
+          "title": "Workflow Patch"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Find AstroPhoto node types by name, ID, category, or alias. Narrow the query for fewer matches.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 36,
+                    "minLength": 36,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "cursor": {
+                "anyOf": [
+                  {
+                    "description": "Use next_cursor with the same query and limit.",
+                    "maxLength": 8192,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "limit": {
+                "default": 10,
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "query": {
+                "maxLength": 200,
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          },
+          "name": "node_search",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 129,
+          "title": "Node Search"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Read the host definition for an AstroPhoto node type.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 36,
+                    "minLength": 36,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "node_type": {
+                "maxLength": 200,
+                "type": "string"
+              }
+            },
+            "required": [
+              "node_type"
+            ],
+            "type": "object"
+          },
+          "name": "node_describe",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 140,
+          "title": "Node Describe"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Check the receipt before retrying an edit whose outcome is unconfirmed.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "command_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              }
+            },
+            "required": [
+              "command_id"
+            ],
+            "type": "object"
+          },
+          "name": "canvas_command_status",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/canvas.py",
+          "source_line": 162,
+          "title": "Canvas Command Status"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
           "description": "List saved native workflow files for the selected ComfyUI page.",
           "inputSchema": {
             "additionalProperties": false,
@@ -22143,7 +22335,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 17,
+          "source_line": 21,
           "title": "Workflow List"
         },
         {
@@ -22156,7 +22348,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Read a saved workflow and its file revision. Use canvas_get for live edits.",
+          "description": "Read a saved workflow and its file revision. Use workflow_get for live edits.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
@@ -22183,14 +22375,14 @@
             ],
             "type": "object"
           },
-          "name": "workflow_get",
+          "name": "workflow_file_get",
           "outputSchema": {
             "additionalProperties": true,
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 24,
-          "title": "Workflow Get"
+          "source_line": 28,
+          "title": "Workflow File Get"
         },
         {
           "_meta": {
@@ -22227,7 +22419,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 29,
+          "source_line": 33,
           "title": "Workflow New"
         },
         {
@@ -22271,7 +22463,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 34,
+          "source_line": 38,
           "title": "Workflow Open"
         },
         {
@@ -22281,46 +22473,28 @@
             }
           },
           "annotations": {
+            "destructiveHint": true,
             "idempotentHint": true,
             "openWorldHint": false
           },
-          "description": "Save a snapshot of the guarded main graph as a new workflow file.",
+          "description": "Save the active draft to its associated file. Use workflow_save_as for a new draft.",
           "inputSchema": {
             "additionalProperties": false,
             "properties": {
-              "expected_revision": {
-                "format": "uuid",
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
                 "type": "string"
               },
-              "mode": {
-                "const": "save_as",
-                "default": "save_as",
-                "type": "string"
-              },
-              "path": {
-                "maxLength": 240,
-                "minLength": 1,
-                "type": "string"
-              },
-              "request_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "session_id": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "target_id": {
-                "format": "uuid",
+              "command_id": {
+                "maxLength": 36,
+                "minLength": 36,
                 "type": "string"
               }
             },
             "required": [
-              "session_id",
-              "target_id",
-              "expected_revision",
-              "path",
-              "request_id"
+              "canvas_id",
+              "command_id"
             ],
             "type": "object"
           },
@@ -22330,8 +22504,59 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 39,
+          "source_line": 43,
           "title": "Workflow Save"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "description": "Save and associate the active tab with a workflow path. Overwrite only by explicit choice.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "command_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "overwrite": {
+                "default": false,
+                "type": "boolean"
+              },
+              "path": {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "path",
+              "command_id"
+            ],
+            "type": "object"
+          },
+          "name": "workflow_save_as",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/workflow.py",
+          "source_line": 48,
+          "title": "Workflow Save As"
         },
         {
           "_meta": {
@@ -22393,7 +22618,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 46,
+          "source_line": 55,
           "title": "Workflow Rename"
         },
         {
@@ -22450,7 +22675,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 53,
+          "source_line": 62,
           "title": "Workflow Delete"
         },
         {
@@ -22506,7 +22731,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 60,
+          "source_line": 69,
           "title": "Workflow Import"
         },
         {
@@ -22554,7 +22779,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 66,
+          "source_line": 75,
           "title": "Workflow Run"
         },
         {
@@ -22604,7 +22829,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 71,
+          "source_line": 80,
           "title": "Workflow Status"
         },
         {
@@ -22638,7 +22863,7 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 76,
+          "source_line": 85,
           "title": "Workflow Cancel"
         },
         {
@@ -22671,8 +22896,98 @@
             "type": "object"
           },
           "source": "src/astrophoto/mcp/tools/workflow.py",
-          "source_line": 81,
+          "source_line": 90,
           "title": "Artifact Get"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Read instance values, editable parameters, adjacent edges and observed preview states.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "node_id": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "node_id"
+            ],
+            "type": "object"
+          },
+          "name": "node_inspect",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/node_tuning.py",
+          "source_line": 21,
+          "title": "Node Inspect"
+        },
+        {
+          "_meta": {
+            "fastmcp": {
+              "tags": []
+            }
+          },
+          "annotations": {
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "description": "Set editable parameters together. Readback confirms values, not preview readiness.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "canvas_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "command_id": {
+                "maxLength": 36,
+                "minLength": 36,
+                "type": "string"
+              },
+              "node_id": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "parameters": {
+                "additionalProperties": {},
+                "minProperties": 1,
+                "type": "object"
+              }
+            },
+            "required": [
+              "canvas_id",
+              "node_id",
+              "command_id",
+              "parameters"
+            ],
+            "type": "object"
+          },
+          "name": "node_update",
+          "outputSchema": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "source": "src/astrophoto/mcp/tools/node_tuning.py",
+          "source_line": 26,
+          "title": "Node Update"
         }
       ]
     }

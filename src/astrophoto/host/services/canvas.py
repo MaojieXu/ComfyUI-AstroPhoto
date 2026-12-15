@@ -23,30 +23,47 @@ class CanvasCalls:
         """Return the pages a canvas caller may target."""
         return canvas_service.sessions(self._broker)
 
+    def draft_sessions(self):
+        """Exclude incompatible pages from routing but keep them visible to overwrite checks."""
+        bridge = self._broker.bridge
+        sessions = [key for key in bridge.pages if key in bridge.scoped_node_pages]
+        skipped = len(bridge.pages) - len(sessions)
+        if skipped and not sessions:
+            raise StorageError("CANVAS_REFRESH_REQUIRED")
+        return sessions, skipped
+
     async def canvases(self):
         """Discover open drafts without exposing the transport as a target."""
-        pages = await self.sessions()
+        pages, skipped = self.draft_sessions()
         result = []
-        for session in pages["sessions"]:
+        for session in pages:
             reply = await self.dispatch(session, {"action": "draft_list"})
             if reply["state"] != "completed":
                 raise StorageError(canvas_service.receipt_error(reply))
             result.extend(reply["canvases"])
-        return result
+        return {"canvases": result, **({"warning_code": "CANVAS_REFRESH_REQUIRED", "skipped_pages": skipped}
+                                     if skipped else {})}
 
-    async def online(self, canvas_id, action, command_id=None, **fields):
+    async def online(self, canvas_id, action, command_id=None, *, on_change=None, **fields):
         """Route a draft operation only to its owning page, without selecting another tab."""
         if (action not in (DRAFT_READ | DRAFT_WRITE) - {"draft_list"} or not valid_id(canvas_id)
                 or (action in DRAFT_WRITE and not valid_id(str(command_id)))):
             raise StorageError("INVALID_CANVAS_REQUEST")
-        pages = await self.sessions()
-        for session in pages["sessions"]:
+        session = await self.page_for(canvas_id)
+        notify = (lambda: on_change(session)) if on_change else None
+        return await self.dispatch(session, {"action": action, "canvas_id": canvas_id, **fields}, command_id,
+                                   on_change=notify)
+
+    async def page_for(self, canvas_id):
+        """Resolve an open tab to the page serving its node catalog."""
+        pages, _ = self.draft_sessions()
+        for session in pages:
             reply = await self.dispatch(session, {"action": "draft_list"})
             if reply["state"] != "completed":
                 raise StorageError(canvas_service.receipt_error(reply))
             if any(item["canvas_id"] == canvas_id for item in reply["canvases"]):
-                return await self.dispatch(session, {"action": action, "canvas_id": canvas_id, **fields}, command_id)
-        raise StorageError("CANVAS_TARGET_CHANGED" if pages["sessions"] else "CANVAS_UNAVAILABLE")
+                return session
+        raise StorageError("CANVAS_TARGET_CHANGED" if pages else "CANVAS_UNAVAILABLE")
 
     async def dispatch(self, session_id, payload, command_id=None, *, on_change=None):
         """Send one canvas command after the same envelope and path checks its route applies."""
