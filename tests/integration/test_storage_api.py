@@ -656,7 +656,7 @@ def test_unexpected_data_root_content_preserves_status_route(extension):
     snapshot = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
     async def exercise():
-        plugin = await extension.module.comfy_entrypoint()
+        plugin = extension.module.AstroPhotoExtension()
         await plugin.on_load()
         plugin.runtime.trusted_local = True
         extension.registry["AstroPhotoFileSource"] = (await plugin.get_node_list())[0]
@@ -692,7 +692,7 @@ def test_open_reports_at_most_100_unknown_entries_over_http(extension):
         names.append(name)
 
     async def exercise():
-        plugin = await extension.module.comfy_entrypoint()
+        plugin = extension.module.AstroPhotoExtension()
         await plugin.on_load()
         plugin.runtime.trusted_local = True
         app = web.Application()

@@ -152,7 +152,7 @@ REASONS = frozenset({
     "report_queue_full", "store_changed", "legacy_diagnostics_root", "store_not_attached",
     # http, mcp and node boundaries
     "runtime_binding_rejected", "handler_exception", "response_contract_invalid",
-    "backend_exception", "execute_backend", "validate_input", "retired_diagnostics_field",
+    "backend_exception", "execute_backend", "validate_input",
     "authorize",
     "operation_receipt_missing", "tool_handler_exception", "tool_not_registered", "resolve_tool",
     "decode_response", "send_request", "execute_tool", "dispatch_handler",

@@ -1,0 +1,19 @@
+"""Gamma Stretch for FITS images."""
+
+from .imaging import image_node, number
+
+
+def process(x, scale, gamma):
+    """Gamma Stretch with spatial arguments in original pixels."""
+    from astropy.visualization import PowerStretch
+
+    return PowerStretch(a=1 / gamma)(x, clip=True)
+
+
+NODE = image_node(
+    "Gamma Stretch",
+    "伽马拉伸",
+    process,
+    (number("gamma", 2.2, 0.1, 5.0, 0.1, "伽马", "Increase to lift shadows. Use normalized input.", "提高以提亮暗部，输入需归一化。"),),
+    unit=True,
+)

@@ -142,8 +142,7 @@ export function registerFileWidgets(host: ComfyApp) {
       };
       return { ASTRO_RECT: geometry, ASTRO_POINTS: geometry, ASTRO_FILE_SOURCE: picker(false), ASTRO_FOLDER_SOURCE: picker(true), ASTRO_IMPORT_CATALOG: importSettingsWidget(host),
         ASTRO_SINGLE_FILE: (node, name) => mountSelectionWidget(host, node, name, true),
-        ASTRO_FILE_SELECTION: (node, name) => mountSelectionWidget(host, node, name, false),
-        ASTRO_REFERENCE_FILE: (node, name) => mountSelectionWidget(host, node, name, true) };
+        ASTRO_FILE_SELECTION: (node, name) => mountSelectionWidget(host, node, name, false) };
     },
   });
 }

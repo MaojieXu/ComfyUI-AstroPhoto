@@ -237,7 +237,7 @@ def test_open_rejects_unknown_top_level_content_without_taking_over(tmp_path):
         pytest.fail("unknown Data Root content must fail before the runtime is created")
 
     with pytest.raises(StorageError) as error:
-        DataRoots(root).open(root, factory)
+        DataRoots(root).open(factory)
     assert error.value.code == "TARGET_NOT_EMPTY"
     assert error.value.details == {"path": str(root.resolve()), "entries": ["empty", "keep.txt", "legacy"]}
     assert {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
@@ -260,7 +260,7 @@ def test_open_limits_unknown_entry_details_to_100(tmp_path):
         names.append(name)
 
     with pytest.raises(StorageError) as error:
-        DataRoots(root).open(root, lambda _path: pytest.fail("unknown content must fail before the runtime is created"))
+        DataRoots(root).open(lambda _path: pytest.fail("unknown content must fail before the runtime is created"))
     assert error.value.code == "TARGET_NOT_EMPTY"
     assert error.value.details["path"] == str(root.resolve())
     assert error.value.details["entries"] == sorted(names)[:100]

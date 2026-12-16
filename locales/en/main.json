@@ -1,6 +1,17 @@
 {
   "nodeCategories": {
-    "examples": "Examples",
-    "Common Nodes": "Common Nodes"
+    "Common Nodes": "Common Nodes",
+    "Basic Nodes": "Basic Nodes",
+    "Geometry": "Geometry",
+    "Registration": "Registration",
+    "Integration": "Integration",
+    "Background": "Background",
+    "Channels": "Channels",
+    "Pixel Math": "Pixel Math",
+    "Stretch": "Stretch",
+    "Color": "Color",
+    "Denoise": "Denoise",
+    "Detail": "Detail",
+    "Output": "Output"
   }
 }

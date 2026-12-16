@@ -161,10 +161,10 @@ def test_cancelled_render_releases_file_while_error_is_retained(tmp_path):
         nonlocal calls
         calls += 1
         if calls == 2:
-            raise StorageError("PREVIEW_CANCELLED")
+            raise StorageError("OPERATION_CANCELLED")
 
-    with pytest.raises(StorageError, match="PREVIEW_CANCELLED") as caught:
+    with pytest.raises(StorageError, match="OPERATION_CANCELLED") as caught:
         render_preview_png(path, checkpoint=checkpoint)
 
     path.unlink()
-    assert caught.value.code == "PREVIEW_CANCELLED"
+    assert caught.value.code == "OPERATION_CANCELLED"

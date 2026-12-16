@@ -158,7 +158,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
         const id = card.id;
         if (request.action==='node_describe' && id!==request.node_type) continue;
         const binding = bindings.get(id);
-        if (binding?.mode!=='declared' || !isRegistered(id)) continue;
+        if (!binding || !isRegistered(id)) continue;
         const localized = localizeNodeCard(card,language);
         const declaration = language==='zh' ? binding.zh : binding.definition;
         const title = localized.title !== card.title ? localized.title : declaration.display_name || localized.title;
@@ -209,9 +209,7 @@ export function startCanvasBridge(host: ComfyApp, bundles: readonly FrontendBund
       return { state: 'completed', ...meta, revision: currentRevision, node_id: request.node_id,
         preview_capability: Boolean(details),
         parameters: details ? details.parameters : describeNode(node).parameters,
-        ...(details ? { private_source: details.source, private_formal: details.formal_id,
-          private_result_scope: details.resultScope,
-          private_provenance: details.provenance } : {}) };
+        ...(details ? { private_source: details.source, private_provenance: details.provenance } : {}) };
     }
     if (request.action === 'workflow_run') {
       if (target.scope !== 'root') throw new Error('ROOT_GRAPH_REQUIRED');

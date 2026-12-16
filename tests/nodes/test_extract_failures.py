@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +13,7 @@ from astrophoto.workflow.execution.extract_failures import extract_failure_for_h
 
 @pytest.fixture
 def storage(tmp_path):
-    return SimpleNamespace(closing=Event(), formal_processing=Lock(), node_results=NodeResultStore(tmp_path))
+    return SimpleNamespace(closing=Event(), node_results=NodeResultStore(tmp_path))
 
 
 @pytest.mark.parametrize(("selection", "reason"), [

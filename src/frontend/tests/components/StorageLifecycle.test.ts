@@ -295,8 +295,7 @@ test('open failure details list the latest unrecognized names on separate lines'
 
 test('a completed rebuild notification expires and is not repeated across panels', async () => {
   vi.useFakeTimers();
-  let state = { ...lifecycle('ready'), reset: { step: 'completed', backup_path: 'D:/backups/unique-rebuild',
-    moved: [], workspace_path: 'D:/media', workspace_created: false } };
+  let state = { ...lifecycle('ready'), reset: { step: 'completed', backup_path: 'D:/backups/unique-rebuild' } };
   app.api.fetchApi.mockImplementation(async () => Response.json(state));
   const success = app.extensionManager.toast.success as ReturnType<typeof vi.fn>;
   success.mockReturnValue(88);
@@ -419,8 +418,7 @@ test('the settings entry shares the rebuild confirmation and reports a refused r
 });
 
 test('a running rebuild disables the entry and keeps one resident progress notification', async () => {
-  const backup = { step: 'backing_up', backup_path: 'D:/User backups/rebuild-3', moved: [],
-    copied_bytes: 10, total_bytes: 40 };
+  const backup = { step: 'backing_up', backup_path: 'D:/User backups/rebuild-3' };
   let state: Record<string, unknown> = lifecycle('ready');
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/User backups' });
@@ -458,7 +456,7 @@ test('a running rebuild disables the entry and keeps one resident progress notif
 
 test('the completed rebuild receipt opens diagnostics without a rebuild entry', async () => {
   app.api.fetchApi.mockImplementation(async () => Response.json({ ...lifecycle('ready'),
-    reset: { step: 'completed', backup_path: 'D:/backups/unique-receipt', moved: [], workspace_path: 'D:/media' } }));
+    reset: { step: 'completed', backup_path: 'D:/backups/unique-receipt' } }));
   const success = app.extensionManager.toast.success as ReturnType<typeof vi.fn>;
   const dialog = app.extensionManager.dialog.showExtensionDialog as ReturnType<typeof vi.fn>;
   success.mockReturnValue(94);
@@ -479,7 +477,7 @@ test('a background rebuild failure shows the localized reason instead of the bac
     if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/User backups' });
     if (path.endsWith('/reset')) {
       state = { ...lifecycle('resetting'),
-        reset: { step: 'backing_up', backup_path: 'D:/backups/localized', moved: [], copied_bytes: 5, total_bytes: 10 } };
+        reset: { step: 'backing_up', backup_path: 'D:/backups/localized' } };
       return Response.json(state);
     }
     return Response.json(state);
@@ -493,7 +491,7 @@ test('a background rebuild failure shows the localized reason instead of the bac
     await expect.poll(() => dialog.mock.calls.length).toBe(1);
     const rebuild = mount(dialog.mock.calls.at(-1)![0].component);
     await rebuild.findAll('button').find(button => button.text() === 'Back up and rebuild')!.trigger('click');
-    state = { ...lifecycle('ready'), reset: { step: 'failed', backup_path: 'D:/backups/localized', moved: [],
+    state = { ...lifecycle('ready'), reset: { step: 'failed', backup_path: 'D:/backups/localized',
       error: { code: 'RECOVERY_REQUIRED', message: 'The original backup location is unavailable' } } };
     const errors = app.extensionManager.toast.error.mock.calls;
     await expect.poll(() => errors.at(-1)?.[1].description, { timeout: 4000 }).toBe(enSidebar.errors.RECOVERY_REQUIRED);

@@ -1,8 +1,7 @@
-"""Node removal through the real host router revokes both result scopes."""
+"""Node removal through the real host router revokes the node result scope."""
 
 import asyncio
 import json
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -19,14 +18,10 @@ BASE = "/astrophoto/v1"
 LOCAL = {"X-AstroPhoto-Local": "1"}
 
 
-@pytest.mark.parametrize("has_preview", [False, True])
-def test_removing_a_node_revokes_its_result_scope(tmp_path, has_preview):
+def test_removing_a_node_revokes_its_result_scope(tmp_path):
     app = web.Application()
     runtime = bootstrap(lambda: True, AppConfig("test", "0.0.1", tmp_path / "data"))
     initialize_storage_runtime(runtime)
-    forgotten = []
-    if has_preview:
-        runtime.processing_bundle = SimpleNamespace(previews=SimpleNamespace(forget_current=forgotten.append), routes=lambda: [])
     routes = web.RouteTableDef()
     register_routes(routes, runtime)
     app.add_routes(routes)
@@ -44,7 +39,6 @@ def test_removing_a_node_revokes_its_result_scope(tmp_path, has_preview):
         asyncio.run(exercise())
     finally:
         runtime.lifecycle.close()
-    assert forgotten == ([owner] if has_preview else [])
     with pytest.raises(StorageError) as retired:
         storage.node_results.check_active(owner)
     assert retired.value.code == "OPERATION_CANCELLED"
@@ -64,15 +58,6 @@ def test_preview_route_errors_name_the_stage_and_reason(tmp_path):
 
     async def exercise():
         async with TestClient(TestServer(app)) as client:
-            missing_cache = await client.post(BASE + "/node-components/fits-preview", headers=LOCAL, json={
-                "image_path": "frame.fit",
-                "cache_node": {"tab_id": str(uuid4()), "node_id": "1", "node_type": "MissingPreview"}})
-            assert missing_cache.status == 404
-            body = await missing_cache.json()
-            assert body["error"]["code"] == "PREVIEW_NOT_FOUND"
-            assert (body["error"]["stage"], body["error"]["reason_code"]) == (
-                "resolve_preview_cache", "lookup_missing")
-            recorded.append(body["request_id"])
             stale_revision = await client.put(BASE + "/previews/settings", headers=LOCAL, json={
                 "expected_revision": "1", "canvas": {"width": 600, "max_height": 400}})
             assert stale_revision.status == 409
@@ -97,5 +82,4 @@ def test_preview_route_errors_name_the_stage_and_reason(tmp_path):
     finally:
         runtime.runlog.close()
         runtime.lifecycle.close()
-    assert failures[recorded[0]] == ("resolve_preview_cache", "lookup_missing", "rejected")
-    assert failures[recorded[1]] == ("save_preview_settings", "revision_mismatch", "rejected")
+    assert failures[recorded[0]] == ("save_preview_settings", "revision_mismatch", "rejected")

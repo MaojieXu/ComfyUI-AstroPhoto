@@ -64,7 +64,7 @@ function mountHost() {
     extension.nodeCreated?.(value as never, host);
     return { value, widget, element: widget.element, code };
   }
-  const error = (value: ReturnType<typeof node>['value'], prompt = 'prompt-1', code = value.comfyClass === 'AstroPhotoAggregate' ? 'STORAGE_UNAVAILABLE' : 'PREVIEW_FAILED') => {
+  const error = (value: ReturnType<typeof node>['value'], prompt = 'prompt-1', code = value.comfyClass === 'AstroPhotoAggregate' ? 'STORAGE_UNAVAILABLE' : 'PREVIEW_UNAVAILABLE') => {
     app.extensionManager.lastExecutionError = {
       prompt_id: prompt, node_id: value.id, node_type: value.comfyClass,
       exception_message: `AstroPhoto/${code}: failed`, exception_type: 'module.StorageError', timestamp: 1765000000000,
@@ -81,20 +81,20 @@ test('mounts a hidden details widget and shows the latest reliably scoped error'
     const second = context.node(5);
     expect(first.widget.hidden).toBe(true);
     context.error(first.value);
-    context.error(second.value, 'prompt-2', 'PREVIEW_FAILED');
+    context.error(second.value, 'prompt-2', 'PREVIEW_UNAVAILABLE');
     await nextTick();
     expect(first.widget.hidden).toBe(false);
     expect(second.widget.hidden).toBe(false);
     expect(first.value.size[1]).toBeGreaterThan(90);
     expect(first.element.textContent).toContain('STORAGE_UNAVAILABLE');
-    expect(second.element.textContent).toContain('PREVIEW_FAILED');
-    context.error(first.value, 'prompt-3', 'PREVIEW_FAILED');
+    expect(second.element.textContent).toContain('PREVIEW_UNAVAILABLE');
+    context.error(first.value, 'prompt-3', 'PREVIEW_UNAVAILABLE');
     await nextTick();
-    expect(first.element.textContent).toContain('PREVIEW_FAILED');
-    expect(second.element.textContent).toContain('PREVIEW_FAILED');
-    context.error(first.value, 'prompt-4', 'PREVIEW_FAILED');
+    expect(first.element.textContent).toContain('PREVIEW_UNAVAILABLE');
+    expect(second.element.textContent).toContain('PREVIEW_UNAVAILABLE');
+    context.error(first.value, 'prompt-4', 'PREVIEW_UNAVAILABLE');
     await nextTick();
-    expect(first.element.textContent).toContain('PREVIEW_FAILED');
+    expect(first.element.textContent).toContain('PREVIEW_UNAVAILABLE');
   } finally {
     context.cleanup();
   }
@@ -120,7 +120,7 @@ test('new runs, per-node success and workflow replacement clear the right entrie
     const first = context.node(4);
     const second = context.node(5);
     context.error(first.value, 'prompt-1');
-    context.error(second.value, 'prompt-1', 'PREVIEW_FAILED');
+    context.error(second.value, 'prompt-1', 'PREVIEW_UNAVAILABLE');
     await nextTick();
     app.extensionManager.lastExecutionError = { prompt_id: 'prompt-1', node_id: 5 } as never;
     app.api.dispatchEvent(new CustomEvent('executed', { detail: { node: 4, prompt_id: 'prompt-1' } }));

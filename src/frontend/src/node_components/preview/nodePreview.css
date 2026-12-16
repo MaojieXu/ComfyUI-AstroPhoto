@@ -6,10 +6,6 @@
   margin-block: 4px 8px;
 }
 
-.ap-node-preview-toolbar .ap-node-compare {
-  margin-inline-start: auto;
-}
-
 .ap-node-preview-toolbar svg {
   width: 15px;
   height: 15px;
@@ -24,17 +20,4 @@
 .ap-node-preview-toolbar button[aria-expanded="true"] :is(svg, i) { transform: rotate(90deg); }
 .ap-node-preview-toolbar button[aria-pressed="true"] { outline: 2px solid var(--primary-color, Highlight); outline-offset: -2px; }
 .ap-canvas-preview { position: relative; border-radius: 8px; overflow: hidden; }
-.ap-node-preview-badge {
-  position: absolute;
-  inset: 8px auto auto 8px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  color: #fff;
-  background: #181b22d9;
-  pointer-events: none;
-}
 .ap-node-preview { container-type: inline-size; min-width: 0; }
-@container (max-width: 340px) {
-  .ap-node-cancel-text { display: none; }
-  .ap-node-cancel { min-width: 32px; padding-inline: 8px; }
-}

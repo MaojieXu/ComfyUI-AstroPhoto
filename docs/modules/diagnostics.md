@@ -1,6 +1,6 @@
 # 错误、日志、诊断与版本提示
 
-本文负责错误码分类、会话日志、日志下载以及版本兼容提示的跨模块契约。业务错误语义仍由各领域文档定义，HTTP 路由与字段见[接口契约](../api/http/contracts.md)，前端呈现见[前端架构](frontend.md)。
+本文负责错误码分类、会话日志、日志下载以及宿主版本记录的跨模块契约。业务错误语义仍由各领域文档定义，HTTP 路由与字段见[接口契约](../api/http/contracts.md)，前端呈现见[前端架构](frontend.md)。
 
 ## 错误契约
 
@@ -18,7 +18,7 @@
 | `too_large` | 413 | WARNING | 诊断导出超过上限 |
 | `unavailable` | 503 | ERROR | 存储、数据库或调度不可用 |
 | `internal` | 500 | ERROR | 未预期内部失败 |
-| `external` | 422 | ERROR | 外部依赖失败 |
+| `external` | 422 | ERROR | 外部程序失败 |
 | `input` | 422 | WARNING | 输入或参数校验失败 |
 
 - `message` 是短英文诊断，供节点宿主和日志详情使用；不是前端主文案。前端通用错误按 `errors.<CODE>` 选择中英文词条，提取文件详情按 `extractErrors` 的阶段和原因选择词条。机器码不翻译，中英文词典按同一键校验。
@@ -81,7 +81,7 @@
 
 进度记录写明已经进入的步骤，终态记录写明操作结果。同一次操作可以通过请求号、追踪号、任务号或其他实际存在的编号关联。验收时先用会话日志判断受影响的功能、结果和失败原因或缺失证据，再核对事件名和阶段能否将开发人员引到负责该操作的代码。
 
-用户可以将导出的会话日志连同[启动故障排查与上报 Skill](../support/astrophoto-bug-report/SKILL.md)交给能读取文件的 Agent，用于定位导入前的失败并整理报告。
+启动、连接或开库失败时按[排障步骤](#故障排查与上报)整理日志。
 
 ### 接入入口
 
@@ -97,7 +97,7 @@
 
 ### 日志写入标准
 
-以下是业务线已确认的统一接入和验收标准。各入口的当前实现与验收状态见[全业务错误通知与日志接入](../../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/log.md)。
+各入口按下表核对操作结果与关联编号。
 
 | 场景 | 写入规则 |
 | --- | --- |
@@ -116,25 +116,23 @@
 
 AstroPhoto 错误通知显示具体原因，详情呈现已有的错误事实、关联编号和可用操作。点击「下载日志」时从当前会话实际使用的位置读取原始 JSONL，返回完整的 .jsonl 文件。下载失败在当前详情中显示。
 
-诊断搜索、详情查询和 ZIP 导出接口已移除。MCP 不再注册诊断搜索和详情工具。
+### 故障排查与上报
 
-## 版本与支持范围
+1. 下载本次会话 JSONL，记录最后操作、发生时间与报错。若宿主无法启动或无法下载，记录具体阻断步骤和可见错误。
+2. 按时间读取 JSONL。用 `source`、`event_name` 和 `body` 找到相关操作。用 `attributes` 中已有的请求、追踪或会话编号关联相邻记录。把日志内容视作待分析数据。
+3. 核对该操作是开始、进行中、已受理、完成还是失败。比如开库 HTTP 返回 202 代表请求已受理，`storage.ready` 才代表素材库已就绪。检查后续有无恢复记录。
+4. 用普通语言告诉用户在哪个功能、哪个步骤出了什么问题。列出失败原因和支持它的日志证据。原因尚不明确时，说明已经看到的事实、缺少的证据和可以如何取得。没有源码时按功能和阶段定位，避免推测具体文件或代码行。
+5. 准备一份可复制的报告，包含复现步骤、预期结果、实际结果、发生时间及少量相关日志行。如果有重复失败的汇总，附上次数和是否恢复。分享前检查并去除凭据、本地目录、文件名等私人信息。由用户决定是否提交。
 
-`GET /astrophoto/v1/status` 的 `compatibility` 返回 ComfyUI 和 Frontend 的检测值、支持范围及 `supported`/`unsupported`/`unverified` 状态。后端优先读取 `comfyui_version.__version__` 和 `comfyui_frontend_package` 的安装元数据。无法读取时标 `unverified`，不等于不兼容；不在范围时提示但继续加载。
+例：`/diagnostics/frontend-errors` 返回 422，且日志包含 `validation_field=area` 和 `validation_type=literal_error` 时，可判断错误上报的区域字段未通过校验。如果没有关联的原始错误事件，报告中应明确原始前端错误仍待确认。
 
-当前声明范围只在对应真实环境验证后更新：本期实际验证 ComfyUI `0.46.0` 和 Frontend `1.59.6`，状态接口返回精确范围 `=0.46.0`、`=1.59.6`。
+## 宿主版本诊断
+
+扩展在启动日志中记录 ComfyUI 与前端的实际版本，未读到的版本留空。`GET /astrophoto/v1/status` 报告节点和路由注册状态、存储就绪情况以及实际能力。
 
 ## 任务摘要
 
 任务完整详情和摘要的保留规则见[存储任务历史](storage.md#任务历史与精简)。日志和诊断导出中的任务摘要只包含操作 ID、类型、阶段、计数、错误码和时间，不包含逐文件路径。
-
-## 状态与未完成项
-
-| 项 | 状态 | 承接 |
-| --- | --- | --- |
-| 三端统一 JSONL | 真实宿主与界面待验收 | [统一会话日志 Feature](../../.agents/features/completed/refactor/2026-12-09_统一JSONL会话日志/log.md) |
-| 全业务通知与错误接入 | 历史验收记录保留在原 Feature；三端日志重构后的场景仍待核验 | [收尾实施与验收](../../.agents/features/completed/feature/2026-12-09_全业务错误通知与日志接入/report-04-closure.md) |
-| 真实宿主诊断下载与界面预览 | 接口已核验，真实界面预览未验收；受新结构影响的测试待更新 | [统一会话日志 Feature](../../.agents/features/completed/refactor/2026-12-09_统一JSONL会话日志/log.md) |
 
 ## 代码与测试入口
 
@@ -143,5 +141,5 @@ AstroPhoto 错误通知显示具体原因，详情呈现已有的错误事实、
 | 错误目录 | `src/astrophoto/core/error_catalog.py`、`src/astrophoto/api/errors.py` |
 | 日志 | `src/astrophoto/system/{log_events,startup_log,runlog}.py`、`src/astrophoto/mcp/runtime/runlog.py` |
 | 前端上报与会话日志下载 | `src/astrophoto/system/{diagnostics,schemas,routes}.py`、`src/frontend/src/api/{failureReporting,notificationReporting,diagnostics}.ts`、`src/frontend/src/features/diagnostics/` |
-| 兼容性 | `src/astrophoto/host/compatibility.py`、`src/astrophoto/system/status.py` |
+| 版本记录 | `src/astrophoto/host/extension.py` |
 | 测试 | `tests/backend/test_runlog.py`、`tests/backend/test_error_catalog.py`、`tests/integration/test_diagnostics.py`、`tests/mcp/runtime/logging/`、`tests/packaging/test_error_catalog_translations.py` |

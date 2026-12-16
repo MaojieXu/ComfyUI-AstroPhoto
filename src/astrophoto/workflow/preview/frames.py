@@ -1,4 +1,4 @@
-"""Prepare reduced linear FITS files without calling an external processor."""
+"""Prepare reduced linear FITS pixels without calling an external processor."""
 
 from pathlib import Path
 
@@ -8,16 +8,8 @@ from ...storage.manager import fingerprint, source_stat
 from .stretch import resize_linear_plane
 
 
-def write_linear_fits(source: Path, destination: Path, size: tuple[int, int], info, checkpoint) -> None:
-    """Resize the selected image HDU before byte conversion or display stretch."""
-    from astropy.io import fits
-
-    pixels, header = linear_pixels(source, size, info, checkpoint, divisor=display_divisor(info))
-    fits.writeto(destination, pixels, header)
-
-
 def display_divisor(info) -> int:
-    """Apply integer full-scale normalization only at the legacy display boundary."""
+    """Apply integer full-scale normalization only at the display boundary."""
     return (1 << info.bitpix) - 1 if info.bitpix > 0 else 1
 
 

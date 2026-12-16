@@ -12,8 +12,6 @@ const { t } = useI18n();
   <div v-if="lifecycle?.reset?.step === 'completed'" class="ap-scroll" role="status">
     <p>{{ t('storageLifecycle.resetSteps.completed') }}</p>
     <p v-if="lifecycle.reset.backup_path">{{ t('storageLifecycle.backupPath') }}: <code class="ap-storage-path">{{ lifecycle.reset.backup_path }}</code></p>
-    <p v-if="lifecycle.reset.workspace_path">{{ t(lifecycle.reset.workspace_created
-      ? 'storageLifecycle.newWorkspace' : 'storageLifecycle.reusedWorkspace', { path: lifecycle.reset.workspace_path }) }}</p>
   </div>
   <div v-if="showReset && (canReset || phase === 'resetting')" class="ap-storage-actions">
     <Button variant="secondary" size="md" type="button"

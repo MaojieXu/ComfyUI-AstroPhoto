@@ -1,4 +1,4 @@
-import { computed, defineComponent, nextTick, onScopeDispose, shallowRef } from 'vue';
+import { defineComponent, nextTick, onScopeDispose, shallowRef } from 'vue';
 import Button from '@comfyorg/design-system/button/Button';
 import TabList from '@comfyorg/design-system/tab/TabList';
 import Tab from '@comfyorg/design-system/tab/Tab';
@@ -9,8 +9,6 @@ import AssetsPanel from '../assets/AssetsPanel.vue';
 import type { FrontendBundle } from '../../bundles/types';
 import { SettingsPage } from './SettingsPage';
 import { useStorageLifecycle } from '../storage/useStorageLifecycle';
-import { fetchStatus } from '../../api/status';
-import { useResource } from '../../shared/useResource';
 import type { EquipmentSession } from '../equipment/pages/EquipmentPage';
 import type { ModuleId } from './moduleRegistry';
 import TaskPanel from '../tasks/TaskPanel.vue';
@@ -25,8 +23,6 @@ export const Sidebar = defineComponent(
         const { t } = useI18n();
         const storageLifecycle = useStorageLifecycle();
         const selected = shallowRef<View>(props.equipmentSession.current && !hasImportSession() ? 'settings' : 'assets');
-        const { resource: statusResource, refresh: refreshStatus } = useResource(fetchStatus, true);
-        const compatibility = computed(() => statusResource.value.state === 'ready' ? statusResource.value.data.compatibility : null);
         const equipmentGuard = shallowRef<(() => Promise<boolean>) | null>(null);
         let confirmationPending = false;
         let disposed = false;
@@ -82,17 +78,6 @@ export const Sidebar = defineComponent(
                         <div class="ap-sidebar-heading">
                             <strong>{t('nav.title')}</strong>
                         </div>
-                        {compatibility.value && compatibility.value.state !== 'supported' && (
-                            <Button class="ap-status-trigger ap-compatibility-trigger"
-                                {...{ type: 'button', title: t('compatibility.' + compatibility.value.state + 'Hint'),
-                                    onClick: () => { void select('settings', 'storage'); } }}
-                                variant="muted-textonly" size="sm"
-                                aria-label={t('compatibility.title') + ': ' + t('compatibility.' + compatibility.value.state + 'Hint')}>
-                                <span class="ap-compatibility-icon" data-state={compatibility.value.state} aria-hidden="true">
-                                    {compatibility.value.state === 'unsupported' ? '!' : '?'}
-                                </span>
-                            </Button>
-                        )}
                             <McpIndicator />
                             <Button
                                 class="ap-refresh-button"
@@ -104,7 +89,6 @@ export const Sidebar = defineComponent(
                                     refreshNodes.value?.();
                                     assetsPanel.value?.refresh();
                                     settingsRefresh.value += 1;
-                                    void refreshStatus();
                                 } }}
                                 variant="muted-textonly"
                                 size="icon"

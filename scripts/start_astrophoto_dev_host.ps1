@@ -1,9 +1,20 @@
+[CmdletBinding()]
+param(
+    [string]$HostRoot = (Join-Path $PSScriptRoot '..\..\..'),
+    [string]$Python,
+    [ValidateRange(1, 65535)][int]$Port = 8188,
+    [switch]$Cpu
+)
+
 $ErrorActionPreference = 'Stop'
-$projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$hostRoot = (Resolve-Path (Join-Path $projectRoot '..\..')).Path
-$python = (Resolve-Path (Join-Path $hostRoot '.venv\Scripts\python.exe')).Path
-$hostHome = Join-Path $projectRoot '.artifact\dev-home'
-$port = 8188
+$projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$HostRoot = (Resolve-Path -LiteralPath $HostRoot).Path
+if (!(Test-Path -LiteralPath (Join-Path $HostRoot 'main.py') -PathType Leaf)) {
+    throw "ComfyUI main.py not found under $HostRoot. Specify -HostRoot."
+}
+if (!$Python) { $Python = Join-Path $HostRoot '.venv\Scripts\python.exe' }
+$Python = (Resolve-Path -LiteralPath $Python).Path
+$dataRoot = Join-Path $projectRoot '.artifact\dev-home\.astrophoto'
 
 # Query all listeners so that a query failure is not confused with an empty port.
 try {
@@ -20,33 +31,34 @@ if ($listeners.Count -gt 0) {
     return
 }
 
-New-Item -ItemType Directory -Force -Path $hostHome | Out-Null
-# The data root is fixed under the current user profile; redirect the host into an isolated one.
-$env:USERPROFILE = $hostHome
-$launch = @{
-    FilePath = $python
-    WorkingDirectory = $hostRoot
-    ArgumentList = @('main.py', '--cpu', '--listen', '127.0.0.1', '--port', $port)
-    WindowStyle = 'Hidden'
-    PassThru = $true
+New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
+$arguments = @('main.py', '--listen', '127.0.0.1', '--port', $Port)
+if ($Cpu) { $arguments += '--cpu' }
+
+# Limit the override to the child. Other extensions keep their own user directories.
+$previousDataHome = $env:ASTROPHOTO_DATA_HOME
+try {
+    $env:ASTROPHOTO_DATA_HOME = $dataRoot
+    $process = Start-Process -FilePath $Python -WorkingDirectory $HostRoot -ArgumentList $arguments -WindowStyle Hidden -PassThru
+} finally {
+    $env:ASTROPHOTO_DATA_HOME = $previousDataHome
 }
-$process = Start-Process @launch
+
 $deadline = [DateTime]::UtcNow.AddSeconds(120)
-Write-Host "Starting ComfyUI (PID $($process.Id))"
+Write-Host "Starting ComfyUI (PID $($process.Id), data $dataRoot)"
 while ([DateTime]::UtcNow -lt $deadline) {
     $process.Refresh()
-    if ($process.HasExited) {
-        throw "ComfyUI exited during startup (exit code $($process.ExitCode)). Run the foreground command in docs/development.md to see startup output."
-    }
+    if ($process.HasExited) { throw "ComfyUI exited during startup (exit code $($process.ExitCode))." }
     try {
-        $response = Invoke-RestMethod -Uri "http://127.0.0.1:$port/system_stats" -TimeoutSec 2 -ErrorAction Stop
-        if ($null -ne $response.system.comfyui_version) {
-            Write-Host "ComfyUI is responding at http://127.0.0.1:$port/"
-            return
-        }
+        $status = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/astrophoto/v1/status" -TimeoutSec 2 -ErrorAction Stop
     } catch {
-        # Connection failures are expected while the server is starting.
+        Start-Sleep -Seconds 2
+        continue
     }
-    Start-Sleep -Seconds 2
+    if ($status.extension.id -ne 'ComfyUI_AstroPhoto' -or $status.data_home -ne $dataRoot) {
+        throw "Unexpected extension or data root at port $Port. Received $($status.extension.id), $($status.data_home)."
+    }
+    Write-Host "AstroPhoto loaded at http://127.0.0.1:$Port/ (storage: $($status.storage.status))"
+    return
 }
-throw "ComfyUI did not become ready within 120 seconds (PID $($process.Id)). The process is still running."
+throw "AstroPhoto did not respond on port $Port within 120 seconds. Check the extension installation and PID $($process.Id)."

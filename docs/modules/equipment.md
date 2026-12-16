@@ -51,13 +51,6 @@
 
 HTTP 声明和业务用例分别维护在[单台设备](../../src/astrophoto/equipment/devices/)和[设备组合](../../src/astrophoto/equipment/trains/)模块。删除设备时，解除当前关联和设备记录变更共用设备服务的写事务。[设备接口测试](../../tests/integration/test_equipment_api.py)
 
-## 状态与未完成项
-
-| 项 | 状态 | 承接 |
-| --- | --- | --- |
-| 设备表单高级字段折叠与校验错误定位 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/completed/research/2026-12-09_前后端总体验收/sources/2026-12-06_素材导入与设备表单/log.md) |
-| 真实宿主设备与组合界面验收 | 未验收 | 自动化覆盖按[测试分层](../development.md#测试分层与验证责任)判定 |
-
 ## 代码与测试入口
 
 | 范围 | 入口 |

@@ -30,17 +30,13 @@ def test_local_observation_data_is_excluded_from_registry_and_git():
 @pytest.mark.parametrize("leak", ["mcp/src/leaked.py", "tests/mcp/leaked.py", "src/leaked.py",
                                   "src/astrophoto/databases/assets.db", "src/frontend/src/leaked.py",
                                   "src/astrophoto/.astrophoto/config/settings.json",
-                                  "src/astrophoto_software/example/tests/units/test_leak.py",
-                                  "src/astrophoto_software/test/bundle.py",
                                   "src/astrophoto_plugin/bundle.py"])
 def test_registry_archive(tmp_path, leak, shared_registry):
     files = registry_files()
-    assert not any(name.startswith(("reference/", "src/frontend/", "tests/", "benchmark/",
-                                    "src/astrophoto_software/")) for name in files)
+    assert not any(name.startswith(("reference/", "src/frontend/", "tests/", "benchmark/")) for name in files)
     archive = tmp_path / "registry.zip"
     shutil.copy2(shared_registry, archive)
     names = check_registry(archive, check_versions())
-    assert not any(name.startswith("src/astrophoto_software/test/") for name in names)
     assert "src/astrophoto/mcp/server.py" in names
     assert "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md" in names
     assert "locales/zh/main.json" in names
@@ -133,7 +129,7 @@ from astrophoto.storage import runtime
 assert Path(routes.__file__).is_relative_to(installed)
 assert Path(runtime.__file__).is_relative_to(installed)
 table = RouteTableDef()
-routes.register_routes(table, SimpleNamespace(processing_bundle=None, mcp=None))
+routes.register_routes(table, SimpleNamespace(mcp=None))
 registered = {(item.method, item.path) for item in table}
 assert ('POST', '/astrophoto/v1/library/direct-imports') in registered
 assert {('POST', '/astrophoto/v1/equipment'), ('DELETE', '/astrophoto/v1/equipment/{id}')} <= registered
@@ -160,7 +156,7 @@ def test_registry_archive_ships_core_and_node_components_runtime(tmp_path, share
     from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
 
     files = registry_files()
-    shipped = {name for name in files if name.startswith(("src/astrophoto/nodes/", "src/astrophoto_software/"))}
+    shipped = {name for name in files if name.startswith("src/astrophoto/nodes/")}
     expected = {
         "src/astrophoto/nodes/__init__.py",
         "src/astrophoto/nodes/bundle.py",
@@ -170,8 +166,7 @@ def test_registry_archive_ships_core_and_node_components_runtime(tmp_path, share
     expected.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
     assert expected == shipped
     assert {
-        "src/astrophoto/workflow/node_definition.py",
-        "src/astrophoto/workflow/preview/definition.py",
+        "src/astrophoto/host/node_diagnostics.py",
         "src/astrophoto/host/scientific_node.py",
     }.issubset(files)
 
@@ -180,8 +175,4 @@ def test_registry_archive_ships_core_and_node_components_runtime(tmp_path, share
     names = set(check_registry(archive, check_versions()))
     assert expected <= names
     assert not any(name.startswith("nodes/") for name in names)
-    with zipfile.ZipFile(archive, "a") as package:
-        package.writestr("src/astrophoto_software/example/bundle.py", "")
-    with pytest.raises(ValueError, match="Unexpected Registry content"):
-        check_registry(archive, check_versions())
 

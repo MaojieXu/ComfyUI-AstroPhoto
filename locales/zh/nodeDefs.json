@@ -106,5 +106,1066 @@
         "name": "入库设置"
       }
     }
+  },
+  "AstroPhotoCrop": {
+    "display_name": "裁剪",
+    "description": "保留所选矩形区域，未选区域时保留整张图像。",
+    "inputs": {
+      "image": {
+        "name": "输入"
+      },
+      "area": {
+        "name": "裁剪区域"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "保留所选矩形区域，未选区域时保留整张图像。"
+      }
+    }
+  },
+  "AstroPhotoCropBatch": {
+    "display_name": "批量裁剪",
+    "description": "保留所选矩形区域，未选区域时保留整张图像。",
+    "inputs": {
+      "image": {
+        "name": "输入"
+      },
+      "area": {
+        "name": "裁剪区域"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "保留所选矩形区域，未选区域时保留整张图像。"
+      }
+    }
+  },
+  "AstroPhotoStarAlignment": {
+    "display_name": "星点对齐",
+    "description": "星点对齐",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "reference": {
+        "name": "参考图"
+      },
+      "max_control_points": {
+        "name": "最多星点",
+        "tooltip": "密集星场可增加匹配点。"
+      },
+      "detection_sigma": {
+        "name": "检测阈值",
+        "tooltip": "降低可检测暗星。"
+      },
+      "min_area": {
+        "name": "最小面积",
+        "tooltip": "增大以忽略热像素。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "星点对齐输出的 FITS 图像。"
+      },
+      "1": {
+        "name": "无覆盖区域",
+        "tooltip": "星点对齐生成的无覆盖区域。"
+      }
+    }
+  },
+  "AstroPhotoStarAlignmentBatch": {
+    "display_name": "批量星点对齐",
+    "description": "星点对齐",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "reference": {
+        "name": "参考图"
+      },
+      "max_control_points": {
+        "name": "最多星点",
+        "tooltip": "密集星场可增加匹配点。"
+      },
+      "detection_sigma": {
+        "name": "检测阈值",
+        "tooltip": "降低可检测暗星。"
+      },
+      "min_area": {
+        "name": "最小面积",
+        "tooltip": "增大以忽略热像素。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "星点对齐输出的 FITS 图像。"
+      },
+      "1": {
+        "name": "无覆盖区域",
+        "tooltip": "星点对齐生成的无覆盖区域。"
+      }
+    }
+  },
+  "AstroPhotoAverage": {
+    "display_name": "均值叠加",
+    "description": "对文件夹中的 FITS 帧逐像素求平均。",
+    "inputs": {
+      "frames": {
+        "name": "序列"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "所有输入帧的平均图像。"
+      }
+    }
+  },
+  "AstroPhotoMedianStack": {
+    "display_name": "中值叠加",
+    "description": "中值叠加",
+    "inputs": {
+      "frames": {
+        "name": "序列"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "中值叠加输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoSigmaClippingStack": {
+    "display_name": "Sigma 剔除叠加",
+    "description": "Sigma 剔除叠加",
+    "inputs": {
+      "frames": {
+        "name": "序列"
+      },
+      "sigma_low": {
+        "name": "下限",
+        "tooltip": "降低以剔除偏暗样本。"
+      },
+      "sigma_high": {
+        "name": "上限",
+        "tooltip": "降低以剔除偏亮样本。"
+      },
+      "max_iterations": {
+        "name": "迭代次数",
+        "tooltip": "控制重复剔除次数。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "Sigma 剔除叠加输出的 FITS 图像。"
+      },
+      "1": {
+        "name": "剔除比例",
+        "tooltip": "Sigma 剔除叠加生成的剔除比例。"
+      }
+    }
+  },
+  "AstroPhotoBackgroundExtraction": {
+    "display_name": "背景提取",
+    "description": "背景提取",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "grid_size": {
+        "name": "网格密度",
+        "tooltip": "未选点时每轴取样数量。"
+      },
+      "sample_radius": {
+        "name": "采样半径",
+        "tooltip": "背景噪声较大时增大。"
+      },
+      "degree": {
+        "name": "阶数",
+        "tooltip": "降低以避免拟合星云。"
+      },
+      "rejection_sigma": {
+        "name": "剔除阈值",
+        "tooltip": "降低以排除更多离群点。"
+      },
+      "strength": {
+        "name": "扣除强度",
+        "tooltip": "暗部结构消失时降低。"
+      },
+      "preserve_background": {
+        "name": "保留背景亮度",
+        "tooltip": "扣除背景梯度时，保留各通道背景模型的中值。"
+      },
+      "sample_points": {
+        "name": "采样点",
+        "tooltip": "清空后自动采样。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "背景提取输出的 FITS 图像。"
+      },
+      "1": {
+        "name": "背景模型",
+        "tooltip": "背景提取生成的背景模型。"
+      }
+    }
+  },
+  "AstroPhotoBackgroundExtractionBatch": {
+    "display_name": "批量背景提取",
+    "description": "背景提取",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "grid_size": {
+        "name": "网格密度",
+        "tooltip": "未选点时每轴取样数量。"
+      },
+      "sample_radius": {
+        "name": "采样半径",
+        "tooltip": "背景噪声较大时增大。"
+      },
+      "degree": {
+        "name": "阶数",
+        "tooltip": "降低以避免拟合星云。"
+      },
+      "rejection_sigma": {
+        "name": "剔除阈值",
+        "tooltip": "降低以排除更多离群点。"
+      },
+      "strength": {
+        "name": "扣除强度",
+        "tooltip": "暗部结构消失时降低。"
+      },
+      "preserve_background": {
+        "name": "保留背景亮度",
+        "tooltip": "扣除背景梯度时，保留各通道背景模型的中值。"
+      },
+      "sample_points": {
+        "name": "采样点",
+        "tooltip": "清空后自动采样。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "背景提取输出的 FITS 图像。"
+      },
+      "1": {
+        "name": "背景模型",
+        "tooltip": "背景提取生成的背景模型。"
+      }
+    }
+  },
+  "AstroPhotoSubtractPointMean": {
+    "display_name": "减去采样点均值",
+    "description": "从每个通道减去该通道所选采样点的均值。",
+    "inputs": {
+      "image": {
+        "name": "输入"
+      },
+      "sample_points": {
+        "name": "采样点"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "从每个通道减去该通道所选采样点的均值。"
+      }
+    }
+  },
+  "AstroPhotoSubtractPointMeanBatch": {
+    "display_name": "批量减去采样点均值",
+    "description": "从每个通道减去该通道所选采样点的均值。",
+    "inputs": {
+      "image": {
+        "name": "输入"
+      },
+      "sample_points": {
+        "name": "采样点"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "从每个通道减去该通道所选采样点的均值。"
+      }
+    }
+  },
+  "AstroPhotoSubtractRegionMean": {
+    "display_name": "减去区域均值",
+    "description": "从每个通道减去该通道参考区域的均值。",
+    "inputs": {
+      "image": {
+        "name": "输入"
+      },
+      "background_reference": {
+        "name": "参考区域"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "从每个通道减去该通道参考区域的均值。"
+      }
+    }
+  },
+  "AstroPhotoSubtractRegionMeanBatch": {
+    "display_name": "批量减去区域均值",
+    "description": "从每个通道减去该通道参考区域的均值。",
+    "inputs": {
+      "image": {
+        "name": "输入"
+      },
+      "background_reference": {
+        "name": "参考区域"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "从每个通道减去该通道参考区域的均值。"
+      }
+    }
+  },
+  "AstroPhotoSplitPlanes": {
+    "display_name": "拆分 RGGB",
+    "description": "按 RGGB 排列拆分四个采样平面。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "红色",
+        "tooltip": "RGGB 中红色位置的采样值。"
+      },
+      "1": {
+        "name": "绿色 1",
+        "tooltip": "RGGB 中绿色 1位置的采样值。"
+      },
+      "2": {
+        "name": "绿色 2",
+        "tooltip": "RGGB 中绿色 2位置的采样值。"
+      },
+      "3": {
+        "name": "蓝色",
+        "tooltip": "RGGB 中蓝色位置的采样值。"
+      }
+    }
+  },
+  "AstroPhotoSplitPlanesBatch": {
+    "display_name": "批量拆分 RGGB",
+    "description": "按 RGGB 排列拆分四个采样平面。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "红色",
+        "tooltip": "RGGB 中红色位置的采样值。"
+      },
+      "1": {
+        "name": "绿色 1",
+        "tooltip": "RGGB 中绿色 1位置的采样值。"
+      },
+      "2": {
+        "name": "绿色 2",
+        "tooltip": "RGGB 中绿色 2位置的采样值。"
+      },
+      "3": {
+        "name": "蓝色",
+        "tooltip": "RGGB 中蓝色位置的采样值。"
+      }
+    }
+  },
+  "AstroPhotoMergeRGB": {
+    "display_name": "合并 RGB",
+    "description": "按红、绿、蓝顺序合并三张已对齐的单色 FITS，不拉伸或重采样。",
+    "inputs": {
+      "red": {
+        "name": "红"
+      },
+      "green": {
+        "name": "绿"
+      },
+      "blue": {
+        "name": "蓝"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "RGB",
+        "tooltip": "由红、绿、蓝三个通道合成的彩色图像。"
+      }
+    }
+  },
+  "AstroPhotoMultiplyPixels": {
+    "display_name": "像素乘法",
+    "description": "将 FITS 图像中的每个像素乘以指定系数。",
+    "inputs": {
+      "image": {
+        "name": "输入图像"
+      },
+      "factor": {
+        "name": "乘法系数",
+        "tooltip": "设置像素值的缩放系数。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "处理结果",
+        "tooltip": "各像素乘以指定系数后的图像。"
+      }
+    }
+  },
+  "AstroPhotoMultiplyPixelsBatch": {
+    "display_name": "批量像素乘法",
+    "description": "将 FITS 图像中的每个像素乘以指定系数。",
+    "inputs": {
+      "image": {
+        "name": "输入图像"
+      },
+      "factor": {
+        "name": "乘法系数",
+        "tooltip": "设置像素值的缩放系数。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "处理结果",
+        "tooltip": "各像素乘以指定系数后的图像。"
+      }
+    }
+  },
+  "AstroPhotoAdd": {
+    "display_name": "图像相加",
+    "description": "将两张尺寸相同的 FITS 图像逐像素相加。",
+    "inputs": {
+      "left": {
+        "name": "左图"
+      },
+      "right": {
+        "name": "右图"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "两张图像逐像素相加的结果。"
+      }
+    }
+  },
+  "AstroPhotoThreshold": {
+    "display_name": "阈值处理",
+    "description": "按阈值筛选图像像素。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "level": {
+        "name": "阈值"
+      },
+      "mode": {
+        "name": "模式"
+      },
+      "inclusive": {
+        "name": "包含等于阈值的像素"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "二值掩膜或通过阈值筛选的原始像素值。"
+      }
+    }
+  },
+  "AstroPhotoLinearStretch": {
+    "display_name": "线性拉伸",
+    "description": "线性拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "black": {
+        "name": "黑场",
+        "tooltip": "降低以保留暗部。"
+      },
+      "white": {
+        "name": "白场",
+        "tooltip": "提高以保留高光。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "线性拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoLinearStretchBatch": {
+    "display_name": "批量线性拉伸",
+    "description": "线性拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "black": {
+        "name": "黑场",
+        "tooltip": "降低以保留暗部。"
+      },
+      "white": {
+        "name": "白场",
+        "tooltip": "提高以保留高光。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "线性拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoAsinhStretch": {
+    "display_name": "反双曲正弦拉伸",
+    "description": "反双曲正弦拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "提高以提亮暗部，输入需归一化。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "反双曲正弦拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoAsinhStretchBatch": {
+    "display_name": "批量反双曲正弦拉伸",
+    "description": "反双曲正弦拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "提高以提亮暗部，输入需归一化。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "反双曲正弦拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoLogStretch": {
+    "display_name": "对数拉伸",
+    "description": "对数拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "提高以提亮暗部，输入需归一化。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "对数拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoLogStretchBatch": {
+    "display_name": "批量对数拉伸",
+    "description": "对数拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "提高以提亮暗部，输入需归一化。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "对数拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoGammaStretch": {
+    "display_name": "伽马拉伸",
+    "description": "伽马拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "gamma": {
+        "name": "伽马",
+        "tooltip": "提高以提亮暗部，输入需归一化。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "伽马拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoGammaStretchBatch": {
+    "display_name": "批量伽马拉伸",
+    "description": "伽马拉伸",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "gamma": {
+        "name": "伽马",
+        "tooltip": "提高以提亮暗部，输入需归一化。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "伽马拉伸输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoColorBalance": {
+    "display_name": "色彩平衡",
+    "description": "色彩平衡",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "red_gain": {
+        "name": "红增益",
+        "tooltip": "增大以补偿通道偏弱。"
+      },
+      "green_gain": {
+        "name": "绿增益",
+        "tooltip": "增大以补偿通道偏弱。"
+      },
+      "blue_gain": {
+        "name": "蓝增益",
+        "tooltip": "增大以补偿通道偏弱。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "色彩平衡输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoColorBalanceBatch": {
+    "display_name": "批量色彩平衡",
+    "description": "色彩平衡",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "red_gain": {
+        "name": "红增益",
+        "tooltip": "增大以补偿通道偏弱。"
+      },
+      "green_gain": {
+        "name": "绿增益",
+        "tooltip": "增大以补偿通道偏弱。"
+      },
+      "blue_gain": {
+        "name": "蓝增益",
+        "tooltip": "增大以补偿通道偏弱。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "色彩平衡输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoSaturation": {
+    "display_name": "饱和度",
+    "description": "饱和度",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "saturation": {
+        "name": "饱和度",
+        "tooltip": "零为灰度，一保持原色。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "饱和度输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoSaturationBatch": {
+    "display_name": "批量饱和度",
+    "description": "饱和度",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "saturation": {
+        "name": "饱和度",
+        "tooltip": "零为灰度，一保持原色。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "饱和度输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoContrast": {
+    "display_name": "对比度",
+    "description": "对比度",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "contrast": {
+        "name": "对比度",
+        "tooltip": "增大支点两侧亮度差。"
+      },
+      "pivot": {
+        "name": "支点",
+        "tooltip": "保持不变的亮度。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "对比度输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoContrastBatch": {
+    "display_name": "批量对比度",
+    "description": "对比度",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "contrast": {
+        "name": "对比度",
+        "tooltip": "增大支点两侧亮度差。"
+      },
+      "pivot": {
+        "name": "支点",
+        "tooltip": "保持不变的亮度。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "对比度输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoGaussianDenoise": {
+    "display_name": "高斯降噪",
+    "description": "高斯降噪",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sigma": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "零保留原图，一使用完整滤波结果。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "高斯降噪输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoGaussianDenoiseBatch": {
+    "display_name": "批量高斯降噪",
+    "description": "高斯降噪",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sigma": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "高斯降噪输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoMedianDenoise": {
+    "display_name": "中值降噪",
+    "description": "中值降噪",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "radius": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "零保留原图，一使用完整滤波结果。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "中值降噪输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoMedianDenoiseBatch": {
+    "display_name": "批量中值降噪",
+    "description": "中值降噪",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "radius": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "中值降噪输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoBilateralDenoise": {
+    "display_name": "双边滤波降噪",
+    "description": "双边滤波降噪",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sigma_color": {
+        "name": "色差尺度",
+        "tooltip": "降低以保留归一化输入的边缘。"
+      },
+      "sigma_spatial": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "零保留原图，一使用完整滤波结果。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "双边滤波降噪输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoBilateralDenoiseBatch": {
+    "display_name": "批量双边滤波降噪",
+    "description": "双边滤波降噪",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "sigma_color": {
+        "name": "色差尺度",
+        "tooltip": "降低以保留归一化输入的边缘。"
+      },
+      "sigma_spatial": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "strength": {
+        "name": "强度",
+        "tooltip": "零保留原图，一使用完整滤波结果。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "双边滤波降噪输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoUnsharpMask": {
+    "display_name": "反锐化掩模",
+    "description": "反锐化掩模",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "radius": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "amount": {
+        "name": "强度",
+        "tooltip": "星点出现光晕时降低。"
+      },
+      "threshold": {
+        "name": "阈值",
+        "tooltip": "增大以减少噪声增强。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "反锐化掩模输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoUnsharpMaskBatch": {
+    "display_name": "批量反锐化掩模",
+    "description": "反锐化掩模",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      },
+      "radius": {
+        "name": "半径",
+        "tooltip": "增大将影响更大结构。"
+      },
+      "amount": {
+        "name": "强度",
+        "tooltip": "星点出现光晕时降低。"
+      },
+      "threshold": {
+        "name": "阈值",
+        "tooltip": "增大以减少噪声增强。"
+      },
+      "on_error": {
+        "name": "帧处理失败时"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "结果",
+        "tooltip": "反锐化掩模输出的 FITS 图像。"
+      }
+    }
+  },
+  "AstroPhotoResult": {
+    "display_name": "图像结果",
+    "description": "返回 FITS 文件路径和图像尺寸。",
+    "inputs": {
+      "image": {
+        "name": "图像"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "文件路径",
+        "tooltip": "输入 FITS 文件的原始路径。"
+      },
+      "1": {
+        "name": "宽度",
+        "tooltip": "图像宽度，单位为像素。"
+      },
+      "2": {
+        "name": "高度",
+        "tooltip": "图像高度，单位为像素。"
+      }
+    }
   }
 }

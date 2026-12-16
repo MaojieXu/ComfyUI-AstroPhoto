@@ -11,8 +11,7 @@ import { mountDeclared } from './renderer';
 import { invalidateBindings, nodeBindings } from './bindings';
 import { registerFileWidgets } from './fileWidgets';
 import { mountCollectLabels } from './nodeActions';
-import { mountFileNodePreview } from './preview/FileNodePreview';
-import { mountNodeWidgets } from './preview/mountNodeWidgets';
+import './preview/nodePreview.css';
 
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 
@@ -109,19 +108,11 @@ export function registerNodeComponents(host: ComfyApp, bundles: readonly Fronten
         const widgets = (node.widgets ?? []).map(widget => ({widget,hidden:widget.hidden,computeSize:widget.computeSize}));
         const count = widgets.length;
         try {
-          if (config.mode === 'declared') {
-            if (!labels && config.definition.inputs.some(field=>field.prefix)) {
-              mountCollectLabels(host,node);
-              labels = true;
-            }
-            mountDeclared(host, node, config, bindings);
-          } else if (config.mode === 'files') {
-            if (!labels) mountCollectLabels(host, node);
+          if (!labels && config.definition.inputs.some(field=>field.prefix)) {
+            mountCollectLabels(host,node);
             labels = true;
-            mountFileNodePreview(host, node, config);
-          } else {
-            mountNodeWidgets(host, node, config);
           }
+          mountDeclared(host, node, config, bindings);
           finish();
         } catch (error) {
           for (const widget of node.widgets?.slice(count) ?? []) node.removeWidget(widget);

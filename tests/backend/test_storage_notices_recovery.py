@@ -12,7 +12,7 @@ from astrophoto.app import AstroPhotoRuntime
 
 
 def open_root(root):
-    storage = DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
+    storage = DataRoots(root).open(lambda path: AstroPhotoRuntime.initialize(path, {}))
     publish_notices(storage.root)
     return storage
 
@@ -87,32 +87,6 @@ def test_notices_size_limit_preserves_readable_file(tmp_path):
         record_notice(root, "settings_restored", {"path": "例" * (CONFIG_JSON_SIZE_LIMIT // 3)}, event_id="large")
     assert notice_path.read_bytes() == content
     assert list_notices(root) == before
-
-
-def test_fixed_user_root_refuses_old_relocation_without_opening_either_database(tmp_path):
-    import shutil
-
-    from astrophoto.core.config import read_json, write_json_atomically
-    from astrophoto.storage.data_root import ROOT_LINK
-    from astrophoto.storage.lifecycle import open_storage_resources
-
-    fixed, moved = tmp_path / "data", tmp_path / "moved"
-    open_root(fixed).close()
-    catalog = read_json(fixed / "config/roots.json")
-    instance, entry = next(iter(catalog.items()))
-    shutil.copytree(fixed, moved)
-    write_json_atomically(moved / ROOT_LINK, {"anchor": str(fixed), "instance_id": instance})
-    catalog[instance] = {**entry, "active": str(moved), "aliases": [str(fixed), str(moved)], "opened": False}
-    write_json_atomically(fixed / "config/roots.json", catalog)
-    databases = (fixed / "database/assets.db", moved / "database/assets.db")
-    before = [database.read_bytes() for database in databases]
-
-    for root in (fixed, moved):
-        with pytest.raises(StorageError) as error:
-            open_storage_resources(root, {})
-        assert error.value.code == "RECOVERY_REQUIRED"
-
-    assert [database.read_bytes() for database in databases] == before
 
 
 def test_settings_recovery_reports_reset_quotas_and_workspace_order(tmp_path):
@@ -395,8 +369,7 @@ def test_success_notice_waits_for_complete_open_and_survives_retry(tmp_path, mon
             fail[0] = False
             raise RuntimeError("callback failed")
 
-    lifecycle = StorageLifecycle(root, lambda: DataRoots(root).open(
-        root, lambda path: AstroPhotoRuntime.initialize(path, {})), on_ready=on_ready)
+    lifecycle = StorageLifecycle(root, lambda: DataRoots(root).open(lambda path: AstroPhotoRuntime.initialize(path, {})), on_ready=on_ready)
     try:
         lifecycle.open()
         failed = lifecycle.wait()

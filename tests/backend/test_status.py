@@ -18,7 +18,8 @@ def test_capabilities_follow_registration_not_plans(tmp_path):
     assert result["capabilities"]["status_api"]["available"]
     for name in ("knowledge", "memory", "experiments"):
         assert result["capabilities"][name] == {"available": False, "reason": "not_implemented"}
-    for name in ("storage", "database", "assets", "software", "processing"):
+    assert {"software", "processing"}.isdisjoint(result["capabilities"])
+    for name in ("storage", "database", "assets"):
         assert result["capabilities"][name] == {"available": False, "reason": "STORAGE_NOT_OPEN"}
     assert result["storage"]["status"] == "not_open"
     assert result["capabilities"]["canvas_bridge"] == {"available": False, "reason": "local_storage_disabled"}

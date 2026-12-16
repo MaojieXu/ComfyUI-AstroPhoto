@@ -540,7 +540,7 @@
 
 ## 在线声明式主图
 
-以下示例相互独立，每次写入另取新命令号。替换示例会清空草稿，仅用于空白测试标签。factor 示例适用于测试扩展 TestMultiplyPixels。
+以下示例相互独立，每次写入另取新命令号。替换示例会清空草稿，仅用于空白测试标签。factor 示例适用于基础节点 AstroPhotoMultiplyPixels。
 
 ### workflow-canvases
 

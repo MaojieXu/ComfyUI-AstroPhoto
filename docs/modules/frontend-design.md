@@ -152,13 +152,7 @@ AstroPhoto 的作用域映射把 `--ap-bg`、`--ap-fg`、`--ap-muted`、`--ap-su
 
 ## 与宿主基线的现状差距
 
-第四轮整改（[前端界面按宿主基线整改](../../.agents/features/completed/feature/2026-12-08_前端界面按宿主基线整改/log.md)）已统一控件、页头、间距与圆角取值，并删除豁免类与死样式。下列项仍在，由 `pnpm -C src/frontend check:design` 的基线记录，数字不得上升：
-
-| 项 | 现状 | 影响 |
-| --- | --- | --- |
-| 基础字体 | `src/frontend/src/styles/theme.css` 仍为 `13px/1.5 system-ui, sans-serif` | 与 Inter、14px 正文档不一致，字形与宿主不同 |
-| 阶位外间距 | `equipment.css`、`theme.css` 的节点预览区与 `assets.css` 尚有 5/6/7/10/14px 间距，共 72 处、19 组基线 | 局部密度靠目测 |
-| 硬编码色值 | `assets.css`、`nodeErrors.css`、`inspector.css`、`nodePreview.css`、`cropRegion.css` 仍有字面量颜色（基线内） | 主题派生值不统一 |
+现有字体、间距和颜色偏差以[样式检查基线](../../src/frontend/scripts/design-tokens-baseline.json)和当前主题文件为准。修改相关组件时检查 `pnpm -C src/frontend check:design` 的结果。
 
 ## 代码与参考入口
 

@@ -15,7 +15,6 @@ from .paths import checked_path
 
 WORKSPACE_MARKER = ".astrophoto-workspace.json"
 CACHE_MARKER = ".astrophoto-cache.json"
-TRANSFER_MARKER = "runtime/root-transfer.json"
 DATABASE_FILE = Path("database/assets.db")
 DATABASE_RECOVERY_GUARD = Path("database/.assets-recovery.json")
 DEFAULT_CACHE = Path("runtime/cache")

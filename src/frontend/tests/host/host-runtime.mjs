@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const url = process.env.COMFYUI_TEST_URL;
-const baseline = process.env.ASTROPHOTO_BASELINE_WORKFLOW;
-const evidence = process.env.ASTROPHOTO_MIGRATION_EVIDENCE;
-assert(url && baseline && evidence, 'Set COMFYUI_TEST_URL, ASTROPHOTO_BASELINE_WORKFLOW and ASTROPHOTO_MIGRATION_EVIDENCE');
+assert(url, 'Set COMFYUI_TEST_URL to an isolated test host');
+const evidence = process.env.ASTROPHOTO_HOST_REPORT_DIR ??
+  fileURLToPath(new URL('../../../../.artifact/reports/host/', import.meta.url));
 assert(['localhost', '127.0.0.1'].includes(new URL(url).hostname));
 const nodesTwo = process.argv.includes('--nodes-2');
 const mode = nodesTwo ? 'nodes-2' : 'classic';
 const output = resolve(evidence, mode);
 await mkdir(output, { recursive: true });
-const original = JSON.parse(await readFile(baseline, 'utf8'));
+const emptyWorkflow = { last_node_id: 0, last_link_id: 0, nodes: [], links: [], groups: [], config: {}, extra: {}, version: 0.4 };
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 const errors = [];
@@ -380,10 +381,9 @@ try {
   assert.equal(await count(), 6);
 
   await page.evaluate(workflow => window.comfyAPI.app.app.handleFile(new File([JSON.stringify(workflow)],
-    'AstroPhoto migration baseline.json', { type: 'application/json' })), original);
+    'AstroPhoto empty workflow.json', { type: 'application/json' })), emptyWorkflow);
   // Compare with the default built-in Node Library on the same host version.
-  await page.evaluate(() => window.comfyAPI.app.app.loadGraphData({ last_node_id: 0, last_link_id: 0,
-    nodes: [], links: [], groups: [], config: {}, extra: {}, version: 0.4 }));
+  await page.evaluate(workflow => window.comfyAPI.app.app.loadGraphData(workflow), emptyWorkflow);
   await page.getByTestId('node-library-tab-button').click();
   await page.getByPlaceholder('Search Nodes...').fill('AstroPhotoFileSource');
   const nativeMain = await verifyNativeLibrary(0);

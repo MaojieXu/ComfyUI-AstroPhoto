@@ -122,8 +122,7 @@ export function useStorageLifecycle() {
     const error = resetFailed ? reset.error ?? state.error : state.error;
     if (resetFailed || (error && ['waiting_retry', 'waiting_user'].includes(state.lifecycle_status))) {
       const title = t(resetFailed ? 'storageLifecycle.resetSteps.failed' : 'storageLifecycle.failureTitle');
-      const reason = error?.details?.reason === 'reset_interrupted' ? t('storageLifecycle.resetInterrupted')
-        : !resetFailed && error?.details?.config_invalid === true ? t('storageLifecycle.configInvalid')
+      const reason = !resetFailed && error?.details?.config_invalid === true ? t('storageLifecycle.configInvalid')
           : error ? errorText(error.code) : title;
       const lines = [reason, error?.code, error?.message === error?.code ? null : error?.message,
         ...failureFactLines({ stage: error?.stage, reasonCode: error?.reason_code }),
@@ -131,16 +130,13 @@ export function useStorageLifecycle() {
         t('storageLifecycle.location') + ': ' + state.data_root.path,
         typeof error?.details?.path === 'string' ? error.details.path : null,
         reset?.backup_path && t('storageLifecycle.backupPath') + ': ' + reset.backup_path,
-        reset?.pending && reset.backup_available === false && t(reset.backup_reselect
-          ? 'storageLifecycle.backupReselectHint' : 'storageLifecycle.backupReconnectHint'),
-        reset?.moved.length && t('storageLifecycle.backupFiles') + ': ' + reset.moved.join(', '),
       ].filter((line): line is string => typeof line === 'string' && Boolean(line));
       currentStorageFailureLines = lines;
       // The signature follows the shown title, reason and recovery actions; attempt messages and
       // diagnostic ids change on every retry and must not create a second notification. It stays
       // language independent so a rebuilt toast keeps reporting the same notification.
       notifyFailure(title, resetFailed ? reason : undefined, () => currentStorageFailureLines, JSON.stringify([resetFailed, error?.code, error?.details?.reason,
-        error?.details?.path, reset?.backup_path, reset?.backup_available, reset?.backup_reselect,
+        error?.details?.path, reset?.backup_path,
         state.lifecycle_status]), resetFailed || state.lifecycle_status === 'waiting_user');
     } else if (state.lifecycle_status === 'ready') {
       clearFailure();
@@ -148,11 +144,8 @@ export function useStorageLifecycle() {
     if (reset?.step === 'completed' && reset.backup_path && reset.backup_path !== notifiedReset) {
       notifiedReset = reset.backup_path;
       const title = t('storageLifecycle.resetSteps.completed');
-      const description = reset.workspace_path ? t(reset.workspace_created
-        ? 'storageLifecycle.newWorkspace' : 'storageLifecycle.reusedWorkspace', { path: reset.workspace_path }) : undefined;
       const lines = [t('storageLifecycle.backupPath') + ': ' + reset.backup_path];
-      if (description) lines.unshift(description);
-      resetSuccess = notifyHost('success', title, { description, duration: 4000,
+      resetSuccess = notifyHost('success', title, { duration: 4000,
         action: { label: t('storageLifecycle.diagnostics'), onClick: () => showDetails(title, lines) } });
     }
     const uncleared = (state.notices ?? []).filter(notice => acknowledgedNotices.has(notice.id) &&

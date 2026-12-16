@@ -5,12 +5,12 @@ from __future__ import annotations
 from comfy_api.latest import io
 
 from ..core.errors import StorageError
+from ..host.node_diagnostics import core_failure_for_host, execute_with_diagnostics
 from ..host.scientific_node import ScientificNode
 from .components import Slider
 from .definition import Input, MultiInput, Parameter
 from .execution.extract_failures import extract_failure_for_host
 from .execution.executor import execute_node
-from .node_definition import core_failure_for_host, execute_with_diagnostics
 from .registry import Registration
 
 

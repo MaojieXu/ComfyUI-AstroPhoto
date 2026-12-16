@@ -168,10 +168,10 @@ def test_final_settings_and_cleanup_failure_keep_root_locked(root, monkeypatch):
     assert captured[0].root_lock.is_locked and captured[0].instance_lock.is_locked
     assert len(registered) == 1
     with pytest.raises(StorageError) as error:
-        DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
+        DataRoots(root).open(lambda path: AstroPhotoRuntime.initialize(path, {}))
     assert error.value.code == "STORAGE_BUSY"
     close(captured[0])
-    DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {})).close()
+    DataRoots(root).open(lambda path: AstroPhotoRuntime.initialize(path, {})).close()
 
 
 @pytest.mark.parametrize("point", ["before_submit", "after_rejection"])
@@ -189,7 +189,7 @@ from astrophoto.core.errors import StorageError
 from astrophoto.storage.data_root import DataRoots
 from astrophoto.app import AstroPhotoRuntime
 root, source, point = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-service = DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
+service = DataRoots(root).open(lambda path: AstroPhotoRuntime.initialize(path, {}))
 def fail(operation_id):
     if point == "before_submit":
         print(json.dumps({"operation_id": operation_id, "task": "IMP-" + operation_id.replace("-", "")[:8].upper()}), flush=True)
@@ -208,7 +208,7 @@ raise AssertionError("scheduling failure was not reported")
                             text=True, timeout=60, check=False)
     assert result.returncode == 23, result.stderr
     receipt = json.loads(result.stdout)
-    storage = DataRoots(root).open(root, lambda path: AstroPhotoRuntime.initialize(path, {}))
+    storage = DataRoots(root).open(lambda path: AstroPhotoRuntime.initialize(path, {}))
     try:
         status = storage.imports.catalog_status(receipt["task"])
         assert status["operation_id"] == receipt["operation_id"]

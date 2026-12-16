@@ -8,7 +8,7 @@
 
 ## 宿主与状态边界
 
-`src/frontend/frontend-entry.ts` 装配公共 Vue 前端和公共节点，宿主注册侧栏并通过 DOM Widget 挂载节点界面；扩展负责移除时释放自己的资源。工作流、画布及宿主设置归 ComfyUI；素材、设备和任务的持久状态归扩展服务；浏览器只维护当前交互、草稿和可重建视图。
+`src/frontend/frontend-entry.ts` 装配公共 Vue 前端和声明式节点组件，宿主注册侧栏并通过 DOM Widget 挂载节点界面；扩展负责移除时释放自己的资源。工作流、画布及宿主设置归 ComfyUI；素材、设备和任务的持久状态归扩展服务；浏览器只维护当前交互、草稿和可重建视图。
 
 - 共享资源刷新取消旧请求，迟到结果不得覆盖新状态；项目树按项目分别管理请求。
 - 服务端通知在提交后触发刷新，重连时重新读取。
@@ -59,22 +59,13 @@
 
 错误详情在点击下载时读取本次宿主启动以来的 JSONL。节点执行使用 `prompt_id` 和执行节点 ID 关联，任务使用 `operation_id`，HTTP 请求使用 `request_id`。独立的前端故障通过 `src/frontend/src/api/failureReporting.ts` 限频上报。 [会话日志下载](diagnostics.md#会话日志下载)
 
-侧栏只在 `unsupported` 或 `unverified` 时显示兼容性提示点。设置中的详情列出检测版本、已验证范围和三态；无法识别显示“未验证”，不写成“不兼容”，不阻断使用。当前验证矩阵仅覆盖实际验证过的版本。
+宿主和前端版本由启动日志记录，见[宿主版本诊断](diagnostics.md#宿主版本诊断)。
 
 当前宿主公开 API 不能向错误面板注入 AstroPhoto 详情入口。节点失败保留宿主面板的短原因，扩展利用 `executionIdToCurrentId` 定位节点底部的错误 Widget。首版查询保留原始执行节点 ID 与 `prompt_id`，任务使用 `operation_id`。 [节点错误详情组件](../../src/frontend/src/features/nodes/errors/NodeErrorDetails.tsx) · [诊断首版契约](diagnostics.md)
 
 ## 设计确认与验收
 
 按[仓库的前端改动流程](../../AGENTS.md#用户可见前端改动)审阅方案。真实宿主界面由用户自行预览；Agent 按风险执行[最小检查](../../.agents/skills/comfy-frontend/SKILL.md#最小检查)，提供需要观察的操作与状态，并根据用户反馈修正。按改动范围关注主题、画布模式、缩放、窄尺寸、长内容、中英文、键盘和可到达的状态；构建、源码、模拟环境与用户实际预览的证据分别记录。预览和测试方式见[开发与验证](../development.md#本机前端预览)。
-
-## 状态与未完成项
-
-| 项 | 状态 | 承接 |
-| --- | --- | --- |
-| 现有界面按视觉基线整改（字体、字号、间距、圆角） | 控件、页头、间距、圆角已统一；残留项由 `check:design` 基线跟踪 | [已完成的整改 Feature](../../.agents/features/completed/feature/2026-12-08_前端界面按宿主基线整改/log.md)、[现状差距](frontend-design.md#与宿主基线的现状差距) |
-| 真实宿主界面预览：主题、窄侧栏、中英文、键盘与可到达状态 | 未验收，由用户预览 | 按 [comfy-frontend](../../.agents/skills/comfy-frontend/SKILL.md) 与[用户可见前端改动流程](../../AGENTS.md#用户可见前端改动) |
-| 按编号查节点与任务、移除设置页导出和通用错误兜底 | 业务实现完成；真实界面预览未验收 | [统一诊断实施报告](../../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/report-01-implementation.md) |
-| 设备表单与非子帧多文件导入交互 | 已确认未实现 | [素材导入与设备表单](../../.agents/features/completed/research/2026-12-09_前后端总体验收/sources/2026-12-06_素材导入与设备表单/log.md) |
 
 ## 代码与测试入口
 

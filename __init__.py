@@ -13,7 +13,9 @@ WEB_DIRECTORY = "./js"
 
 
 async def comfy_entrypoint() -> AstroPhotoExtension:
-    return AstroPhotoExtension()
+    from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
+
+    return AstroPhotoExtension(node_bundles=(BasicNodesBundle,))
 
 
 __all__ = ["comfy_entrypoint", "WEB_DIRECTORY"]

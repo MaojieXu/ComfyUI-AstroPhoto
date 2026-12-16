@@ -81,7 +81,7 @@ def get_preview_service(storage, previews, tab, node):
         store.check_active(tab_node_scope(tab, node))
         service = getattr(store, "declared_preview", None)
         if service is None:
-            entries = tuple(item for item in previews.values() if isinstance(item, Registration))
+            entries = tuple(previews.values())
             store.declared_preview = service = PreviewService(storage, entries)
         return service
 

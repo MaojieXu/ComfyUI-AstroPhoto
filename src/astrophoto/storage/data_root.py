@@ -1,37 +1,28 @@
 """Coordinate host startup from the fixed user Data Root."""
 
 import logging
-import os
 import sys
 from contextlib import contextmanager
-from pathlib import Path
 from uuid import UUID
 
 from filelock import FileLock, Timeout
 
-from ..core.config import read_json, sync_directory, write_json_atomically
+from ..core.config import read_json, write_json_atomically
 from ..core.errors import StorageError
 from .config import load_storage_settings
 from .initializer import (
-    TRANSFER_MARKER, check_data_root, ensure_top_level_directories, is_initial_logs, load_manifest, new_manifest,
+    check_data_root, ensure_top_level_directories, is_initial_logs, load_manifest, new_manifest,
     storage_directory_exists,
 )
-from .paths import canonicalize_root, checked_path, overlaps
+from .paths import canonicalize_root, checked_path
 
-ROOT_LINK = Path("config/root-link.json")
 logger = logging.getLogger(__name__)
 
 
 class DataRoots:
-    def __init__(self, root, *, expected_root: Path | None = None):
-        root = canonicalize_root(root)
-        self.expected_root = canonicalize_root(expected_root) if expected_root is not None else None
-        self.requested = root
-        storage_directory_exists(root / "config")
-        if self._read_record(root / ROOT_LINK) is not None:
-            raise StorageError("RECOVERY_REQUIRED", "The configured Data Root is a relocation link",
-                               details={"path": str(root / ROOT_LINK)})
-        self.anchor = root
+    def __init__(self, root):
+        self.anchor = canonicalize_root(root)
+        storage_directory_exists(self.anchor / "config")
         self.catalog = self.anchor / "config/roots.json"
         self.lock_path = self.anchor / "config/root-catalog.lock"
 
@@ -54,17 +45,10 @@ class DataRoots:
             return None
         try:
             ((instance, entry),) = catalog.items()
-            aliases = entry["aliases"]
-            if (str(UUID(instance)) != instance or not isinstance(aliases, list)
-                    or not all(isinstance(alias, str) and Path(alias).is_absolute() for alias in aliases)
-                    or str(self.anchor) not in aliases or entry["active"] not in aliases
-                    or type(entry["opened"]) is not bool
-                    or (entry.get("previous") is not None and entry["previous"] not in aliases)):
+            if str(UUID(instance)) != instance or type(entry["opened"]) is not bool:
                 raise ValueError("Invalid Data Root registration")
             seed = entry.get("initial_manifest")
-            if seed is not None and (entry["opened"] or entry.get("previous") is not None
-                                     or entry["active"] != str(self.anchor)
-                                     or aliases != [str(self.anchor)] or seed["instance_id"] != instance
+            if seed is not None and (entry["opened"] or seed["instance_id"] != instance
                                      or str(UUID(seed["initial_workspace_id"])) != seed["initial_workspace_id"]
                                      or seed["initialized"] is not False or seed["format_version"] != 1):
                 raise ValueError("Invalid initial Data Root registration")
@@ -90,17 +74,6 @@ class DataRoots:
                                details={"path": str(self.catalog)})
         return catalog
 
-    def _active_entry(self, catalog, requested):
-        instance, entry = self._entry(catalog, requested)
-        if entry is None:
-            raise StorageError("RECOVERY_REQUIRED", "Data Root does not match its active instance",
-                               details={"path": str(requested)})
-        path = canonicalize_root(entry["active"])
-        if self.expected_root is not None and path != self.expected_root:
-            raise StorageError("RECOVERY_REQUIRED", "The registered Data Root differs from the fixed user directory",
-                               details={"path": str(self.expected_root), "active": str(path)})
-        return instance, entry, path
-
     def _active_identity(self, instance, entry, path):
         identity = self._require_manifest(path)
         seed = entry.get("initial_manifest")
@@ -115,10 +88,11 @@ class DataRoots:
 
     def active_root(self):
         """Resolve the registered root without creating files or waiting for open."""
-        catalog = self._read() if self.requested == self.anchor else self._require_catalog()
+        catalog = self._read()
         if catalog is None:
-            return self.requested
-        instance, entry, path = self._active_entry(catalog, self.requested)
+            return self.anchor
+        ((instance, entry),) = catalog.items()
+        path = self.anchor
         if entry.get("initial_manifest") is None:
             self._active_identity(instance, entry, path)
         return path
@@ -130,7 +104,8 @@ class DataRoots:
         lease = None
         try:
             with self._catalog_lock():
-                instance, entry, path = self._active_entry(self._require_catalog(), self.requested)
+                ((instance, entry),) = self._require_catalog().items()
+                path = self.anchor
                 self._active_identity(instance, entry, path)
                 lease = self._instance_lock(instance)
             yield path
@@ -182,16 +157,9 @@ class DataRoots:
         self._check_initial_contents()
         manifest = new_manifest()
         instance = manifest["instance_id"]
-        catalog = {instance: {"active": str(self.anchor), "aliases": [str(self.anchor)],
-                              "opened": False, "initial_manifest": manifest}}
+        catalog = {instance: {"opened": False, "initial_manifest": manifest}}
         write_json_atomically(self.catalog, catalog, replace=False)
         return catalog
-
-    @staticmethod
-    def _entry(catalog, path):
-        key = os.path.normcase(str(path))
-        return next(((instance, entry) for instance, entry in catalog.items()
-                     if key in map(os.path.normcase, entry["aliases"])), (None, None))
 
     def _instance_lock(self, instance):
         return self._write_lock(self.anchor / "config" / f"{instance}.lock")
@@ -207,26 +175,9 @@ class DataRoots:
             raise StorageError("STORAGE_BUSY", "This AstroPhoto instance is already open") from exc
         return lock
 
-    @staticmethod
-    def _clear_active_transfer_marker(path):
-        marker = checked_path(path / TRANSFER_MARKER)
-        if not marker.exists():
-            return
-        try:
-            recorded = Path(read_json(marker)["active"])
-            if not recorded.is_absolute() or overlaps(path, recorded):
-                raise ValueError("Invalid transfer destination")
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise StorageError("RECOVERY_REQUIRED", "The Data Root transfer marker cannot be read") from exc
-        # Only the catalog's active root calls this while the instance is locked.
-        marker.unlink()
-        sync_directory(marker.parent)
-
-    def open(self, requested, factory):
-        requested = canonicalize_root(requested)
+    def open(self, factory):
+        path = self.anchor
         if self._read() is None:
-            if requested != self.anchor:
-                self._require_catalog()
             self._check_initial_contents()
             checked_path(self.catalog.parent).mkdir(exist_ok=True, parents=True)
         instance_lock = None
@@ -235,9 +186,9 @@ class DataRoots:
         try:
             with self._catalog_lock():
                 catalog = self._read()
-                if catalog is None and requested == self.anchor:
+                if catalog is None:
                     catalog = self._provision()
-                instance, entry, path = self._active_entry(catalog or {}, requested)
+                ((instance, entry),) = catalog.items()
                 manifest = path / "config/manifest.json"
                 seed = entry.get("initial_manifest")
                 if seed is not None and not checked_path(manifest).exists():
@@ -260,7 +211,6 @@ class DataRoots:
                         storage_directory_exists(path / name)
                 check_data_root(path)
                 root_lock = self._write_lock(path / "runtime/locks/host.lock")
-                self._clear_active_transfer_marker(path)
                 service = factory(path)
                 service.instance_lock = instance_lock
                 service.root_lock = root_lock

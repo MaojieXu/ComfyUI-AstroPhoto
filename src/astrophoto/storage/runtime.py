@@ -21,7 +21,7 @@ from .cache import CacheManager
 from .capacity import VolumeCapacity
 from .config import load_storage_settings, validate_limit, write_storage_settings
 from .initializer import (
-    CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, DEFAULT_CACHE_LIMIT_GIB, TRANSFER_MARKER, WORKSPACE_MARKER,
+    CACHE_MARKER, DATABASE_FILE, DEFAULT_CACHE, DEFAULT_CACHE_LIMIT_GIB, WORKSPACE_MARKER,
     acquire_bootstrap_lock, check_data_root,
     ensure_data_root, load_manifest, load_or_create_manifest, load_or_create_settings,
     marker_matches, require_initialized_database,
@@ -91,7 +91,6 @@ class StorageRuntime:
         self._close_startup_failure = False
         self._stopped = set()
         self._cleanup_registered = False
-        self.formal_processing = Lock()
         self.db = database
         self.workspaces = WorkspaceRegistry(root, manifest["instance_id"], database)
         self.initial_workspace_id = manifest["initial_workspace_id"]
@@ -108,8 +107,6 @@ class StorageRuntime:
             progress("checking_directory")
         root = canonicalize_root(root)
         check_data_root(root)
-        if checked_path(root / TRANSFER_MARKER).exists():
-            raise StorageError("RECOVERY_REQUIRED", "This Data Root is a previous snapshot")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
             return cls._initialize(root, environ, recover_cache, host_temp, validate_default, progress)
@@ -192,8 +189,7 @@ class StorageRuntime:
     def _layout_settings(self):
         manifest = load_manifest(self.root)
         if (not manifest["initialized"] or manifest["instance_id"] != self.workspaces.instance_id
-                or manifest["initial_workspace_id"] != self.initial_workspace_id
-                or checked_path(self.root / TRANSFER_MARKER).exists()):
+                or manifest["initial_workspace_id"] != self.initial_workspace_id):
             raise StorageError("RECOVERY_REQUIRED", "Storage manifest does not identify the active instance",
                                diagnostic=FailureEvidence("apply_storage_layout", "state_conflict"))
         return load_storage_settings(self.root)
@@ -375,9 +371,8 @@ class StorageRuntime:
             if first_error is not None:
                 # A failed stop cannot prove that the associated files are idle.
                 raise first_error
-            with self.formal_processing:
-                self.node_results.close()
-                self.cache.clear_after_session()
+            self.node_results.close()
+            self.cache.clear_after_session()
             self.db.engine.dispose()
             if self.root_lock is not None:
                 self.root_lock.release()

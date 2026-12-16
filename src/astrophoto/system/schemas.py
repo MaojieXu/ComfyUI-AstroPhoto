@@ -32,20 +32,6 @@ class Capability(OutputModel):
     reason: str | None
 
 
-class CompatibilityComponent(OutputModel):
-    component: str
-    label: str
-    detected: str | None
-    supported: bool
-    state: Literal["supported", "unsupported", "unverified", "unavailable"]
-    range: str
-
-
-class Compatibility(OutputModel):
-    state: Literal["supported", "unsupported", "unverified"]
-    components: list[CompatibilityComponent]
-
-
 class FrontendErrorReport(InputModel):
     kind: FrontendKind
     area: FrontendArea
@@ -91,4 +77,3 @@ class SystemStatus(OutputModel):
     storage_instance_id: CanonicalId | None
     storage: StorageStatus
     capabilities: dict[str, Capability]
-    compatibility: Compatibility

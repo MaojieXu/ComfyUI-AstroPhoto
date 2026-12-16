@@ -1,71 +1,54 @@
 # ComfyUI-AstroPhoto
 
-AstroPhoto 是为天文摄影打造的 ComfyUI 工作台。你可以在侧栏整理 FITS 素材和拍摄设备，在画布上把文件筛选和入库步骤接成可保存、可复用的工作流，再把满意的结果收录回素材库。
+AstroPhoto 是面向天文摄影的 ComfyUI 工作台。你可以在侧栏管理素材和拍摄设备，在画布上预览 FITS 图像、筛选子帧，再把选中的文件收录到素材库。
 
-例如，你可以在画布上导入一个拍摄目录，预览 FITS 图像，筛选要保留的文件，再将结果作为子帧集合收录到素材库。
+项目仍在开发中，功能和数据结构可能调整。建议保留原始拍摄文件。
 
-## 你可以用它做什么
+## 主要功能
 
-- **整理拍摄素材**。按项目组织照片和校准主帧，记录对应的设备、光路和拍摄信息。
-- **在画布上整理文件**。从目录提取单图、筛选文件或汇集多个来源，保存工作流后可重复使用。[节点清单](docs/modules/nodes.md)
-- **让 Agent 协助操作**。通过可选的 MCP 连接查询素材、设备和节点，编辑选定的在线画布、提交工作流并查看结果。[MCP 接入指南](docs/modules/mcp.md)
+- **素材与设备管理**。按项目组织照片和校准主帧，记录设备、光路和拍摄信息。
+- **文件处理工作流**。从拍摄目录提取单图、筛选文件或汇集多个来源。保存工作流后，可以用同一套步骤处理下一批素材。
+- **可选的 MCP 接入**。让 Agent 查询素材、设备和节点，编辑选定的在线画布、提交工作流并查看结果。
 
-项目目前处于 `0.0.2` 开发阶段，FITS 单图从导入到成果收录的完整流程仍待端到端验收。
+## 安装
 
-## 快速开始
+使用已有的 ComfyUI 实例，任选以下一种安装方式。请确认该实例使用的 Python 满足 [pyproject.toml](pyproject.toml) 中的 `requires-python` 要求。
 
 ### 通过 ComfyUI Manager 安装
 
-1. 在 ComfyUI 中打开「自定义节点管理器」，搜索 `ComfyUI-AstroPhoto`，核对发布者 ID 为 `maojiexu`。
-2. 选择可用的正式版本，点击「安装」。如果只显示 `nightly`，该选项会从 Git 仓库安装，内容可能与正式版不同。
-3. 按提示重启 ComfyUI，等待启动完成后刷新页面，打开 **AstroPhoto** 侧栏。Manager 根据扩展根目录的 `requirements.txt` 将运行依赖装入当前 ComfyUI 环境，无需另建环境或修改 Manager 配置。
+打开「自定义节点管理器」，搜索 `ComfyUI-AstroPhoto`。如果找到发布者 ID 为 `xu.` 的条目，点击「安装」并按提示完成操作。找不到该条目时，可手动安装。
 
-Windows 上，Manager 可能在重启时才执行安装。若扩展在重启前进入禁用状态，安装任务可能被取消。遇到安全或兼容性警告时请先展开详情检查原因。安装后可用「导入文件」节点预览一张 FITS，并在侧栏检查 MCP 状态。
+### 手动安装
 
-## 从源码开发
+将仓库克隆到 ComfyUI 的 `custom_nodes` 目录，再用**运行该实例的 Python 环境**安装 [运行依赖](requirements.txt)。仓库已包含构建好的前端文件，直接使用时无需安装 Node.js 或 pnpm。
 
-`0.0.2` 支持 Python 3.12、3.13 和 3.14。`0.0.1` 声明仅支持 3.12。使用 Manager 安装时，请核对所选版本的 Python 要求。
-
-以下是 Windows 上从源码首次运行的步骤。准备 PowerShell、Git、uv、Node.js `26.13.1` 和 pnpm `11.13.1`。本例使用 ComfyUI `v0.46.0`、Frontend `1.59.6` 和 Python `3.12`，以 CPU 模式启动。
-
-### 安装 ComfyUI 和 AstroPhoto
-
-在 PowerShell 中进入用于存放项目的目录，执行以下命令。AstroPhoto 的运行依赖会装入 ComfyUI 的 `.venv`。
+以下示例适用于 Windows PowerShell，假设已安装 Git 和 uv，且 ComfyUI 使用根目录下的 `.venv`。在包含 `main.py` 的 ComfyUI 根目录执行：
 
 ```powershell
-git clone --branch v0.46.0 https://github.com/Comfy-Org/ComfyUI.git ComfyUI-0.46.0
-cd ComfyUI-0.46.0
-uv venv --python 3.12
-uv pip install --python .venv -r requirements.txt
-
-cd custom_nodes
-git -c core.longpaths=true clone --branch main https://github.com/MaojieXu/ComfyUI-AstroPhoto.git ComfyUI_AstroPhoto
-cd ComfyUI_AstroPhoto
-uv pip install --python ..\..\.venv -r requirements.txt
-pnpm -C src/frontend install --frozen-lockfile
-pnpm -C src/frontend build
-New-Item -ItemType Directory -Force .artifact\dev-home | Out-Null
+git -c core.longpaths=true clone https://github.com/MaojieXu/ComfyUI-AstroPhoto.git custom_nodes/ComfyUI_AstroPhoto
+uv pip install --python .venv -r custom_nodes/ComfyUI_AstroPhoto/requirements.txt
 ```
 
-### 启动并打开侧栏
+如果 ComfyUI 使用其他 Python 环境，将 `.venv` 替换为该环境的 Python 可执行文件路径。
 
-回到 ComfyUI 根目录启动宿主。数据根固定为当前用户目录的 `.astrophoto`，开发时把宿主用户目录重定向到 `.artifact\dev-home`，首次开库即在 `.artifact\dev-home\.astrophoto` 初始化数据。
+## 快速开始
 
-```powershell
-cd ..\..
-$env:USERPROFILE = "$PWD\custom_nodes\ComfyUI_AstroPhoto\.artifact\dev-home"
-$env:HOME = $env:USERPROFILE
-uv run --no-project --python .venv main.py --cpu --listen 127.0.0.1 --port 8188
-```
+1. 按平时的方式重启 ComfyUI，刷新页面，打开 **AstroPhoto** 侧栏。沿用宿主原有的计算设备和启动参数。
+2. 在画布上添加「导入文件」节点，选择一张本地 FITS 图像，查看预览。预览不会将文件收录到素材库。
+3. 要筛选一批子帧，依次连接「导入文件夹」→「筛选文件」→「目录入库」。选择拍摄目录，勾选要保留的文件，填写入库设置并运行工作流。
+4. 回到侧栏的素材库，查看新收录的子帧集合。「目录入库」只处理输入目录第一层的文件。
 
-打开 [http://127.0.0.1:8188](http://127.0.0.1:8188)，在侧栏选择 **AstroPhoto**。如果 `8188` 已被占用，可换一个空闲端口，并使用相同端口打开浏览器。
+## 数据存储
 
-## 了解更多
+AstroPhoto 默认将数据库、配置和缓存保存在运行 ComfyUI 的用户主目录下的 `.astrophoto` 中。需要为不同实例隔离数据时，可在启动前为各实例设置不同的 `ASTROPHOTO_DATA_HOME` 绝对路径。
 
-- [产品范围与规划](docs/README.md)
-- [开发与验证指南](docs/development.md)
+## 文档与开发
+
+- [节点开发指南](docs/modules/software.md)与[工作流说明](docs/modules/workflow.md)
+- [MCP 接入指南](docs/modules/mcp.md)
+- [开发与验证指南](docs/development.md)涵盖开发环境、前端构建和测试。开发基准用于复现环境，不限定用户必须安装的宿主版本。
 - [完整文档索引](docs/README.md)
 
-## 许可证与致谢
+## 许可证
 
 本项目采用 [GNU GPL v3](LICENSE)。

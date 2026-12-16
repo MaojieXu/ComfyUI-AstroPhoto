@@ -23,7 +23,7 @@ def runtime_for(tmp_path):
     return SimpleNamespace(
         runlog=writer, startup_log=log, lifecycle=SimpleNamespace(storage=None), storage=None,
         config=SimpleNamespace(extension_id="ComfyUI_AstroPhoto", version="0.0", data_home=tmp_path),
-        processing_bundle=None, trusted_local=True, node_registered=lambda: True, routes_registered=True,
+        trusted_local=True, node_registered=lambda: True, routes_registered=True,
         runtime_instance_id=str(uuid4()),
         storage_error=None,
     )
@@ -37,7 +37,7 @@ def client_for(runtime):
     return TestClient(TestServer(app))
 
 
-def test_browser_errors_are_accepted_repeatedly_and_retired_fields_are_rejected(tmp_path):
+def test_browser_errors_are_accepted_repeatedly_and_unknown_fields_stay_private(tmp_path):
     runtime = runtime_for(tmp_path)
     report = {"kind": "network_error", "area": "tasks"}
 
@@ -49,19 +49,19 @@ def test_browser_errors_are_accepted_repeatedly_and_retired_fields_are_rejected(
             repeated = await client.post("/astrophoto/v1/diagnostics/frontend-errors", headers=BROWSER, json=report)
             assert repeated.status == 202
             assert (await repeated.json())["status"] == "accepted"
-            retired = await client.post("/astrophoto/v1/diagnostics/frontend-errors", headers=BROWSER,
-                                        json={**report, "event_id": str(uuid4())})
-            assert retired.status == 422
-            error = (await retired.json())["error"]
-            assert (error["code"], error["stage"], error["reason_code"]) == (
-                "INVALID_REQUEST", "validate_input", "retired_diagnostics_field")
+            invalid = await client.post("/astrophoto/v1/diagnostics/frontend-errors", headers=BROWSER,
+                                        json={**report, "private_key": "private_value"})
+            assert invalid.status == 422
+            assert (await invalid.json())["error"]["code"] == "INVALID_REQUEST"
+            assert "private_key" not in await invalid.text()
             snapshot = await client.get("/astrophoto/v1/diagnostics/session-log", headers=BROWSER)
             assert snapshot.status == 200
             entries = [json.loads(line) for line in (await snapshot.text()).splitlines()]
             logged = [entry for entry in entries if entry["event_name"] == "frontend.error"]
             assert len(logged) == 2
             assert {entry["attributes"]["area"] for entry in logged} == {"tasks"}
-            assert all("event_id" not in entry for entry in entries)
+            assert "private_key" not in await snapshot.text()
+            assert "private_value" not in await snapshot.text()
 
     try:
         asyncio.run(exercise())

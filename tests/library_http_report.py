@@ -7,11 +7,12 @@ the full library HTTP suite. Ordinary tests do not load this plugin.
 import json
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestServer
 
-from astrophoto.api.routes import BASE
+from astrophoto.api.routes import BASE, route_specs
 
 
 LIBRARY_GROUPS = ("assets", "direct-import", "library", "catalog", "equipment")
@@ -60,17 +61,16 @@ class LibraryHttpReport:
             self.requests.pop(report.nodeid, None)
 
     def pytest_sessionfinish(self, session, exitstatus):
-        snapshot = Path(__file__).resolve().parents[1] / "docs/api/inventory.json"
-        inventory = json.loads(snapshot.read_text(encoding="utf-8"))["http"]
         rows = []
         missing = []
-        for group in LIBRARY_GROUPS:
-            for endpoint in inventory[group]:
-                method, path, status = endpoint["method"], endpoint["path"], endpoint["status"]
-                tests = sorted(node for node, hits in self.requests.items() if (group, method, path, status) in hits)
-                rows.append({"group": group, "method": method, "path": path, "status": status, "tests": tests})
-                if not tests:
-                    missing.append(f"{method} {path}")
+        for spec in route_specs(SimpleNamespace()):
+            if spec.group not in LIBRARY_GROUPS:
+                continue
+            group, method, path, status = spec.group, spec.method, spec.path, spec.status
+            tests = sorted(node for node, hits in self.requests.items() if (group, method, path, status) in hits)
+            rows.append({"group": group, "method": method, "path": path, "status": status, "tests": tests})
+            if not tests:
+                missing.append(f"{method} {path}")
         result = {"total": len(rows), "covered": len(rows) - len(missing), "missing": missing, "routes": rows}
         self.output.parent.mkdir(parents=True, exist_ok=True)
         self.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -9,7 +9,8 @@ export type Graph = Record<string, { type: string; inputs: Record<string, unknow
 /** Resolve a main-graph link with the host's bypass slot preference. */
 export function effectiveInput(node: LGraphNode, slot: number) {
   const visited = new Set<LGraphNode>();
-  while (slot >= 0) {
+  // ComfyUI constructs DOM widgets before attaching the node to its graph.
+  while (slot >= 0 && node.graph) {
     const edge = node.getInputLink(slot);
     const parent = edge && node.getInputNode(slot);
     if (!edge || !parent || parent.mode === 2 || visited.has(parent)) return;
@@ -41,7 +42,7 @@ export function graphInputs(host: ComfyApp, bindings: Map<string, NodeBinding>):
     const type = node.comfyClass;
     if (!type) continue;
     const config = bindings.get(type);
-    if (config?.mode !== 'declared') continue;
+    if (!config) continue;
     const definition = config.definition;
     const inputs: Record<string, unknown> = {};
     for (const field of [...definition.inputs, ...definition.extra_inputs, ...definition.parameters]) {
@@ -54,7 +55,7 @@ export function graphInputs(host: ComfyApp, bindings: Map<string, NodeBinding>):
           if (!/^\d+$/.test(suffix)) continue;
           const {parent,edge} = effectiveInput(node,i) ?? {};
           const upstream = parent && bindings.get(parent.comfyClass ?? '');
-          if (parent && edge && upstream?.mode === 'declared') {
+          if (parent && edge && upstream) {
             edges.push({node:String(parent.id),port:upstream.definition.outputs[edge.origin_slot].id,index:Number(suffix)});
           }
         }
@@ -65,10 +66,8 @@ export function graphInputs(host: ComfyApp, bindings: Map<string, NodeBinding>):
       const {parent,edge} = effectiveInput(node,slot) ?? {};
       if (parent && edge) {
         const upstream = bindings.get(parent.comfyClass ?? '');
-        if (upstream?.mode === 'declared') {
+        if (upstream) {
           inputs[field.id] = { node: String(parent.id), port: upstream.definition.outputs[edge.origin_slot]?.id };
-        } else if (upstream?.mode === 'files' && upstream.origin === 'source' && upstream.source_slot === edge.origin_slot) {
-          inputs[field.id] = parent.widgets?.find(w => w.name === upstream.port)?.value;
         }
       } else if (slot < 0 || !node.getInputLink(slot)) {
         const widget = node.widgets?.find(w => w.name === field.id);
@@ -90,7 +89,7 @@ export function dependencies(root: LGraphNode, port?: string, local?: unknown[],
     const target = node === root && local ? local : values;
     target.push(node.id, node.comfyClass, node.mode);
     const binding = node!==root && bindings?.get(node.comfyClass ?? '');
-    if (binding && binding.mode==='declared' && connections) {
+    if (binding && connections) {
       for (const fields of [binding.definition.inputs,binding.definition.parameters]) {
         for (const field of fields) {
           if (['FileSelection','FileSelections','ASTRO_FOLDER_SOURCE','ASTRO_FILE_SOURCE'].includes(field.type))

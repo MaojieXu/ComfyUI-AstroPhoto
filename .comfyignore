@@ -12,7 +12,8 @@
 .python-version
 node_modules/
 src/frontend/
-src/astrophoto_software/
+src/astrophoto_software/*
+!src/astrophoto_software/basic_nodes/
 reference/
 tests/
 benchmark/

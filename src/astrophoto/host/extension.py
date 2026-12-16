@@ -10,14 +10,12 @@ from comfy_api.latest import ComfyAPI, ComfyExtension, io
 
 from ..api.routes import existing_runtime, register_routes
 from ..api.security import trusted_deployment
-from ..nodes.bundle import node_types as core_node_types
+from ..nodes.registry import CORE_BUNDLE
 from ..system.log_events import SLOW_HOST_STARTUP_MS
 from ..system.startup_log import StartupLog
 from ..workflow.results import prompt_result_cache_provider
 from ..workflow.registry import SoftwareBundle, register_nodes
 from .bootstrap import Runtime, bootstrap
-from .bundles import ProcessingBundle
-from .compatibility import payload as compatibility_payload
 from .events import bind_library_events
 from .mcp_runtime import MCP_PORT, McpRuntime, make_event_sink
 from .services import HostServices
@@ -26,23 +24,12 @@ logger = logging.getLogger(__name__)
 
 
 class AstroPhotoExtension(ComfyExtension):
-    def __init__(self, *, extensions: tuple[ProcessingBundle, ...] = (), node_bundles: tuple[SoftwareBundle, ...] = ()):
+    def __init__(self, *, node_bundles: tuple[SoftwareBundle, ...] = ()):
         super().__init__()
-        if len(extensions) > 1:
-            raise ValueError("Only one processing extension is supported")
-        self.extensions = extensions
-        self.registrations = register_nodes(*node_bundles)
-        self.processing_bundle = extensions[0] if extensions else None
+        self.registrations = register_nodes(CORE_BUNDLE, *node_bundles)
 
     def _bind_runtime(self, runtime: Runtime) -> None:
         self.runtime = runtime
-        self.processing_bundle = runtime.processing_bundle
-        self.extensions = (self.processing_bundle,) if self.processing_bundle is not None else ()
-        for node in core_node_types():
-            node.runtime = runtime
-        for extension in self.extensions:
-            for node in extension.node_types():
-                node.runtime = runtime
         for entry in self.registrations:
             entry.node_type.runtime = runtime
 
@@ -58,26 +45,17 @@ class AstroPhotoExtension(ComfyExtension):
             return
 
         def registered() -> bool:
-            file_source, *_ = core_node_types()
-            return host_nodes.NODE_CLASS_MAPPINGS.get(file_source.astrophoto_registration.node_id) is file_source
+            source = CORE_BUNDLE.registrations[0]
+            return host_nodes.NODE_CLASS_MAPPINGS.get(source.node_id) is source.node_type
 
-        runtime = bootstrap(registered, processing_bundle=self.processing_bundle,
-                            host_temp=folder_paths.get_temp_directory(),
+        runtime = bootstrap(registered, host_temp=folder_paths.get_temp_directory(),
                             on_ready=lambda storage: bind_library_events(storage.db, host))
         startup_log = StartupLog(Path(folder_paths.get_system_user_directory("astrophoto")) / "logs" / "pending",
                                  runtime.runtime_instance_id,
                                  existing_directory=runtime.config.data_home / "runtime" / "logs")
         runtime.startup_log = startup_log
         runtime.runlog.start(startup_log)
-        node_types = await self.get_node_list()
-        for node_type in node_types:
-            registration = getattr(node_type, "astrophoto_registration", None)
-            if registration is not None:
-                runtime.previews[registration.node_id] = registration
-                continue
-            declaration = getattr(node_type, "astrophoto_definition", None)
-            if declaration is not None and declaration.preview is not None:
-                runtime.previews[declaration.node_id] = declaration
+        runtime.previews = {entry.node_id: entry for entry in self.registrations}
         startup_started = monotonic()
         try:
             from comfy.cli_args import args
@@ -113,11 +91,8 @@ class AstroPhotoExtension(ComfyExtension):
             await caching.unregister_provider(provider)
             raise
         if registered_runtime is runtime:
-            components = {item["component"]: item["detected"]
-                          for item in compatibility_payload(runtime)["components"]}
             runtime.runlog.record("backend.started", "finished", outcome="succeeded", source="host.lifecycle",
-                                  attrs={"comfyui_version": components.get("backend"),
-                                        "frontend_version": components.get("frontend")})
+                                  attrs=_host_versions())
             _install_cleanup(host, runtime, caching, provider)
             runtime.lifecycle.start()
             await runtime.mcp.start()
@@ -130,15 +105,8 @@ class AstroPhotoExtension(ComfyExtension):
         self._bind_runtime(registered_runtime)
 
     async def get_node_list(self) -> list[type[io.ComfyNode]]:
-        """Merge optional node-only bundles without requiring storage or processing hooks."""
-        nodes = [*core_node_types(), *(node for extension in self.extensions for node in extension.node_types())]
-        if self.registrations:
-            occupied = {node.define_schema().node_id for node in nodes}
-            for entry in self.registrations:
-                if entry.node_id in occupied:
-                    raise ValueError(f"Bundle {entry.bundle_id!r} conflicts with registered host node {entry.node_id!r}")
-                nodes.append(entry.node_type)
-        return nodes
+        """Expose the same ordered registrations used for previews and execution."""
+        return [entry.node_type for entry in self.registrations]
 
 
 def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:
@@ -165,3 +133,19 @@ def _install_cleanup(host, runtime: Runtime, caching, provider) -> None:
     atexit.register(close)
     if getattr(host, "app", None) is not None:
         host.app.on_cleanup.append(cleanup)
+
+
+def _host_versions() -> dict[str, str | None]:
+    """Record available diagnostics without imposing a version gate."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        import comfyui_version
+        backend = comfyui_version.__version__
+    except (ImportError, AttributeError):
+        backend = None
+    try:
+        frontend = version("comfyui-frontend-package")
+    except (PackageNotFoundError, ValueError, OSError):
+        frontend = None
+    return {"comfyui_version": backend, "frontend_version": frontend}

@@ -6,7 +6,6 @@ from ..storage.routes import storage_routes
 from ..system.routes import routes as status_routes
 from ..workflow.canvas.routes import canvas_routes
 from ..workflow.preview.routes import routes as preview_routes
-from .contract import RouteSpec
 from .dispatch import handler, native_handler
 
 if TYPE_CHECKING:
@@ -14,19 +13,6 @@ if TYPE_CHECKING:
 
 BASE = "/astrophoto/v1"
 STATUS_PATH = f"{BASE}/status"
-
-
-def contributed_routes(definitions, group, auth="storage", *, native=False):
-    result = []
-    for definition in definitions:
-        if isinstance(definition, RouteSpec):
-            result.append(definition)
-        elif isinstance(definition, tuple) and len(definition) == 4:
-            result.append(RouteSpec(*definition, group=group, auth=auth, typed=False, native=native,
-                                    requires_storage=not native))
-        else:
-            raise TypeError(f"{group} route must use RouteSpec from {RouteSpec.__module__} or a native route tuple")
-    return result
 
 
 def route_specs(runtime):
@@ -42,13 +28,11 @@ def route_specs(runtime):
     from ..host.mcp_runtime import routes as mcp_routes
 
     specs = status_routes(runtime)
-    specs.extend(contributed_routes(mcp_routes(runtime), "mcp", auth="public", native=True))
+    specs.extend(mcp_routes(runtime))
     specs.extend(storage_routes())
     specs.extend(import_routes())
     specs.extend(fits_routes())
     specs.extend(preview_routes(runtime))
-    if runtime.processing_bundle is not None:
-        specs.extend(contributed_routes(runtime.processing_bundle.routes(), "processing"))
     specs.extend(device_routes())
     specs.extend(train_routes())
     specs.extend(direct_routes())

@@ -102,11 +102,10 @@ def check_registry(path: Path, version: str) -> list[str]:
                     "src/astrophoto/storage/runtime.py",
                     "src/astrophoto/assets/library/workspace_delete.py",
                     "src/astrophoto/assets/fits.py", "src/astrophoto/assets/library/fits_routes.py",
-                    "src/astrophoto/workflow/preview/routes.py", "src/astrophoto/host/bundles.py",
+                    "src/astrophoto/workflow/preview/routes.py",
                     "src/astrophoto/nodes/__init__.py", "src/astrophoto/nodes/bundle.py",
                     "src/astrophoto/nodes/_dependencies.py", "src/astrophoto/nodes/registry.py",
-                    "src/astrophoto/host/scientific_node.py", "src/astrophoto/workflow/node_definition.py",
-                    "src/astrophoto/workflow/preview/definition.py",
+                    "src/astrophoto/host/scientific_node.py", "src/astrophoto/host/node_diagnostics.py",
                     "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
                     "locales/zh/nodeDefs.json",
                     "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
@@ -119,6 +118,9 @@ def check_registry(path: Path, version: str) -> list[str]:
         required.add("src/astrophoto/host/mcp_runtime.py")
         required.update(f"src/astrophoto/{module}/routes.py" for module in library_modules)
         required.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
+        software_files = {name for name in registry_files() if name.startswith("src/astrophoto_software/")
+                          and name.endswith(".py") and "tests" not in Path(name).parts}
+        required.update(software_files)
         required.update(f"src/astrophoto/workflow/{module}.py" for module in (
             "__init__", "definition", "components", "registry", "comfy", "results",
             "execution/context", "execution/executor", "execution/batch", "execution/inputs",
@@ -135,7 +137,7 @@ def check_registry(path: Path, version: str) -> list[str]:
             private = {".astrophoto", "databases", "runtime", ".staging", "objects", "outputs", "backups"}
             suffix = Path(name).suffix
             mcp_source = parts[:3] == ("src", "astrophoto", "mcp")
-            shipped = parts[0] == "src" and len(parts) > 2 and parts[1] == "astrophoto"
+            shipped = (parts[:2] == ("src", "astrophoto") and len(parts) > 2) or name in software_files
             if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if mcp_source else set()))
                     or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
                     or (parts[0] == "src" and not shipped)

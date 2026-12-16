@@ -84,13 +84,3 @@ def test_compare_resolves_and_renders_input_off_event_loop(inspected):
     response = asyncio.run(compare_node(broker, tuning, request))
     assert response["input_ref"] == request["input_ref"]
     assert [item["side"] for item in response["images"]] == ["input"]
-
-
-def test_compare_refuses_unaligned_region(inspected):
-    tuning, request, broker, _ = inspected
-    broker.dispatch = AsyncMock(return_value={
-        "state": "completed", "input_ref": request["input_ref"],
-        "current_result": {"result_id": str(uuid4()), "aligned": False},
-    })
-    with pytest.raises(StorageError, match="PREVIEW_UNALIGNED_USE_FULL"):
-        asyncio.run(compare_node(broker, tuning, {**request, "view": "center"}))

@@ -25,19 +25,18 @@ const storage = {
   cache: { path: 'C:/fixture/cache', max_size_gb: 20, used_bytes: 0, status: 'online' },
   capabilities: { write: true, import: true }, operations: [], pending_deletion_cleanup: 0,
 };
-function status(software: { available: boolean; reason: string | null }) {
+function status() {
   return {
     ...readyStatus,
     capabilities: {
       equipment: { available: false, reason: 'local_storage_disabled' },
       optical_trains: { available: false, reason: 'local_storage_disabled' },
-      software, processing: software,
       storage: { available: true, reason: null }, database: { available: true, reason: null },
     },
   };
 }
-function serve(capabilities: { available: boolean; reason: string | null }) {
-  const snapshot = status(capabilities);
+function serve() {
+  const snapshot = status();
   const lifecycle = { ...storageStatus('ready'), step: null, next_retry_at: null, notices: [], error: null, notice_error: null };
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === `${api}/diagnostics/frontend-started`) return new Response(null, { status: 204 });
@@ -92,7 +91,7 @@ const requested = () => app.api.fetchApi.mock.calls.map(([path]) => String(path)
 test('08-A: the public entry registers the shared extensions once and delegates bundle nodes', async () => {
   const registerNodes = vi.fn();
   const demo = demoBundle(registerNodes);
-  serve({ available: false, reason: 'not_implemented' });
+  serve();
   initializeFrontend(app as unknown as ComfyApp, [demo]);
 
   const extensions = app.registerExtension.mock.calls.map(([entry]) => entry.name);
@@ -114,7 +113,7 @@ test('08-A: the public entry registers the shared extensions once and delegates 
 });
 
 test('08-A: without a bundle the software entry stays unavailable and exposes no bundle entry', async () => {
-  serve({ available: false, reason: 'not_implemented' });
+  serve();
   mountSidebar();
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   const entry = page.getByText('Software', { exact: true });
@@ -128,7 +127,7 @@ test('08-A: without a bundle the software entry stays unavailable and exposes no
 });
 
 test('08-A: a second bundle plugs into the shared software entry and its own messages', async () => {
-  serve({ available: true, reason: null });
+  serve();
   const { i18n } = mountSidebar([demoBundle()]);
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   await page.getByText('Software', { exact: true }).click();

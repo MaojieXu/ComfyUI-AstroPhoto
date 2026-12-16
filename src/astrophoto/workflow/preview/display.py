@@ -6,11 +6,10 @@ from typing import Literal
 
 from ...core.config import DEFAULT_PREVIEW_LONGEST_EDGE
 from ...core.errors import StorageError
-from .stretch import ChannelStretch, DisplayStretch, render_preview_png
+from .stretch import ChannelStretch, DisplayStretch
 
 Mode = Literal["none", "normal", "strong"]
 VIEW_EDGE = DEFAULT_PREVIEW_LONGEST_EDGE
-FACTORS = (1, 2, 4, 8, 16)
 BACKGROUND_TARGETS = {"normal": 0.25, "strong": 0.75}
 
 
@@ -19,14 +18,11 @@ class DisplayRequest:
     """Display-only settings shared by every preview entry point."""
 
     mode: Mode = "normal"
-    factor: int | None = None
     linked: bool = True
 
     def __post_init__(self):
         if self.mode not in {"none", "normal", "strong"}:
             raise StorageError("INVALID_REQUEST", "Unknown preview stretch mode")
-        if self.factor is not None and self.factor not in FACTORS:
-            raise StorageError("INVALID_PREVIEW_RESOLUTION")
 
     @property
     def auto_stretch(self) -> bool:
@@ -37,38 +33,12 @@ class DisplayRequest:
         return BACKGROUND_TARGETS.get(self.mode, 0.25)
 
 
-def render_source(path, request: DisplayRequest, *, checkpoint=None) -> tuple[bytes, DisplayStretch]:
-    """Render a source FITS, reducing linear samples before the display statistics."""
-    return render_preview_png(
-        path,
-        resize_factor=request.factor or 1,
-        longest_edge=DEFAULT_PREVIEW_LONGEST_EDGE if request.factor is None else None,
-        linked=request.linked,
-        auto_stretch=request.auto_stretch,
-        background_target=request.background_target,
-        resize_before_stretch=True,
-        checkpoint=checkpoint,
-    )
-
-
-def render_cached(path, request: DisplayRequest, *, checkpoint=None) -> tuple[bytes, DisplayStretch]:
-    """Render the reduced linear file owned by the file preview cache."""
-    return render_preview_png(
-        path,
-        linked=request.linked,
-        auto_stretch=request.auto_stretch,
-        background_target=request.background_target,
-        checkpoint=checkpoint,
-    )
-
-
 def render_view(path, request: DisplayRequest, view: str, *, expected=None,
                 checkpoint=None) -> tuple[dict, bytes]:
     """Render one region of a FITS source with the node preview's display curve.
 
     Statistics come from a strided sample of the full frame, so the curve can differ
-    slightly from a widget preview that reduces before measuring. The request factor
-    does not apply: regions keep their own size and the full view is capped by
+    slightly from a widget preview that reduces before measuring. Regions keep their own size and the full view is capped by
     ``VIEW_EDGE``.
     """
     from astropy.io import fits

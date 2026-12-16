@@ -62,15 +62,6 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 候选目录（均加 `astrophoto-` 前缀，共 32 项）：系统与设备 3、资产管理 6、工作流管理 5、天文图像处理 12、知识与记忆 3、自动调参 3。优先 `import-session`、`match-calibration`、`plan-workflow`、`compose-workflow`，随后 `register-stack`、`optimize-node`、`knowledge-guide`、`personalize-processing`。只在相应工具与能力就绪后才发布可执行 Skill；仅能从磁盘读取 Skill 的客户端安装方式尚未交付。
 
-## 状态与未完成项
-
-| 项 | 状态 | 承接 |
-| --- | --- | --- |
-| Codex、Pi、DeepSeek Harness、OpenCode、腾讯 WorkBuddy 的配置与连接兼容 | 未验收 | 自动化只覆盖构件清单、解压导入与部分回环 HTTP 会话 |
-| Manager 安装、升级、卸载与真实宿主界面 | 未验收 | 连接 AI 配置复制与故障通知重试已实现 |
-| 面板故障指引、无身份/多 Agent/断线后的状态展示细节 | 部分实现，细节待确认 | 场景要求见[文档导航](../README.md#跨模块待核对项) |
-| 各类 Skill 客户端激活与安装方式 | 管理 Skill 已随包交付；仅磁盘读取的客户端方式未实现 | [产品 Skills 候选与分发](../README.md) |
-
 ## 代码与测试入口
 
 | 范围 | 入口 |

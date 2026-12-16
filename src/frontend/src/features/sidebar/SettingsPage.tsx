@@ -42,16 +42,11 @@ export const SettingsPage = defineComponent(
             const availability = (id: ModuleId) => {
                 if (id === 'storage')
                     return storageResource.state === 'ready' ? 'available' : storageResource.state;
-                if ((id === 'equipment' || (id === 'software' && bundles.length > 0)) && statusResource.state !== 'ready')
-                    return statusResource.state;
                 if (id === 'software')
-                    return bundles.length > 0 &&
-                        statusResource.state === 'ready' &&
-                        statusResource.data.capabilities.software?.available
-                        ? 'available'
-                        : 'unavailable';
-                            return props.storageLifecycle.ready.value && statusResource.state === 'ready'
-                                && statusResource.data.capabilities.equipment?.available
+                    return bundles.length > 0 ? 'available' : 'unavailable';
+                if (statusResource.state !== 'ready')
+                    return statusResource.state;
+                return props.storageLifecycle.ready.value && statusResource.data.capabilities.equipment?.available
                     ? 'available'
                     : 'unavailable';
             };

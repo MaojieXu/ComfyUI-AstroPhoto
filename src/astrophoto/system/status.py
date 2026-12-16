@@ -3,7 +3,6 @@
 import logging
 
 from ..core.errors import StorageError
-from ..host.compatibility import payload as compatibility_payload
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +14,7 @@ def capabilities(*, node_registered: bool, routes_registered: bool, trusted_loca
                           "reason": "not_registered" if not routes_registered else
                           None if trusted_local else "local_storage_disabled"},
     }
-    for name in ("storage", "assets", "software", "processing", "knowledge", "memory", "experiments"):
+    for name in ("storage", "assets", "knowledge", "memory", "experiments"):
         result[name] = {"available": False, "reason": "not_implemented"}
     return result
 
@@ -36,17 +35,9 @@ def storage_capabilities(runtime, snapshot, storage) -> dict:
     ready = reason is None
     domain_reason = reason or ("not_registered" if not runtime.routes_registered else
                                "local_storage_disabled" if not runtime.trusted_local else None)
-    bundle = runtime.processing_bundle
-    software_reason = domain_reason or ("not_implemented" if bundle is None else None)
-    processing_reason = software_reason
-    if bundle is not None and processing_reason is None:
-        state = bundle.processing_state()
-        processing_reason = None if state == "ready" else state
     return {
         **{name: {"available": domain_reason is None, "reason": domain_reason}
            for name in ("equipment", "optical_trains")},
-        "software": {"available": software_reason is None, "reason": software_reason},
-        "processing": {"available": processing_reason is None, "reason": processing_reason},
         "storage": {"available": ready, "reason": reason},
         "database": {"available": ready, "reason": reason},
         "diagnostics": (runtime.runlog.capabilities() if getattr(runtime, "runlog", None) is not None
@@ -78,5 +69,4 @@ def status_payload(runtime) -> dict:
         "storage_instance_id": snapshot["storage_instance_id"],
         "storage": snapshot,
         "capabilities": active,
-        "compatibility": compatibility_payload(runtime),
     }

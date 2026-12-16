@@ -9,7 +9,6 @@ import { isPartialReceipt, mutate, operationPath, type Receipt } from '../../api
 import { cancelDirectImport } from '../assets/imports/api';
 import { confirmAction } from '../../host/dialog';
 import { errorText } from '../../i18n/errorText';
-import { formatBytes } from '../storage/format';
 import { DisclosureChevron } from '../../shared/DisclosureChevron';
 import {
   canCancelTask, canRetryTask, hasBindingFailure, notifyTask, refreshTaskNotifications, retryTask, setTaskPanelOpen,
@@ -123,17 +122,14 @@ function lifecycleTasks(): PanelTask[] {
   }
   const reset = state?.reset;
   if (reset?.step) {
-    const total = reset.total_bytes ?? 0;
-    const copied = Math.min(reset.copied_bytes ?? 0, total);
-    const progress = reset.step === 'backing_up' && total > 0 ? { value: copied, max: total } : null;
     const terminal = reset.step === 'completed' || reset.step === 'failed';
     tasks.push({
       key: 'lifecycle-reset', kind: 'reset', name: t('taskPanel.reset'), phase: reset.step,
       status: t('storageLifecycle.resetSteps.' + reset.step, t('storageLifecycle.resetting')),
-      progress, progressText: progress ? `${formatBytes(copied)} / ${formatBytes(total)}` : '',
+      progress: null, progressText: '',
       errors: reset.error?.code ? [errorText(t, reset.error.code)] : [],
       terminal, cancellable: false, retryable: false, resumable: false, dismissible: terminal,
-      lifecycle: { kind: 'reset', phase: reset.step, progress, text: '', error: reset.error?.code ?? '', terminal,
+      lifecycle: { kind: 'reset', phase: reset.step, progress: null, text: '', error: reset.error?.code ?? '', terminal,
         dismissKey: 'lifecycle-reset' },
     });
   }

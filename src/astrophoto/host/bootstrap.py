@@ -17,11 +17,9 @@ from ..system.runlog import RunLog
 from ..system.startup_log import StartupLog
 
 if TYPE_CHECKING:
-    from .bundles import ProcessingBundle
     from ..app import AstroPhotoRuntime
     from ..workflow.canvas.service import CanvasBroker
     from ..workflow.execution.service import WorkflowExecution
-    from ..workflow.node_definition import NodeDefinition
     from ..workflow.registry import Registration
     from ..workflow.preview.inspection import NodeTuning
 
@@ -37,8 +35,7 @@ class Runtime:
     mcp: object | None = None
     routes_registered: bool = False
     trusted_local: bool = False
-    processing_bundle: ProcessingBundle | None = None
-    previews: dict[str, NodeDefinition | Registration] = field(default_factory=dict)
+    previews: dict[str, Registration] = field(default_factory=dict)
     workflow_root: Path | None = None
     # Canvas objects belong to this runtime: its routes and its Agent services share one set.
     canvas: CanvasBroker | None = None
@@ -57,16 +54,16 @@ class Runtime:
         return error.code if error is not None else None
 
 
-def _lifecycle(config, processing_bundle, *, coordinate, host_temp=None, on_ready=None, on_reset=None):
+def _lifecycle(config, *, coordinate, host_temp=None, on_ready=None, on_reset=None):
     lifecycle = StorageLifecycle(config.data_home, lambda: open_storage_resources(
-        config.data_home, os.environ.copy(), processing_bundle=processing_bundle, host_temp=host_temp,
+        config.data_home, os.environ.copy(), host_temp=host_temp,
         coordinate=coordinate, progress=lifecycle.set_step), on_ready=on_ready, coordinate=coordinate, on_reset=on_reset)
     return lifecycle
 
 
 def bootstrap(
     node_registered: Callable[[], bool], config: AppConfig | None = None, *,
-    processing_bundle: ProcessingBundle | None = None, coordinate: bool = True, host_temp=None,
+    coordinate: bool = True, host_temp=None,
     on_ready: Callable[[AstroPhotoRuntime], None] | None = None,
 ) -> Runtime:
     if config is None:
@@ -91,17 +88,16 @@ def bootstrap(
         if runtime.startup_log is not None:
             runtime.startup_log.park()
 
-    lifecycle = _lifecycle(config, processing_bundle, coordinate=coordinate, host_temp=host_temp,
+    lifecycle = _lifecycle(config, coordinate=coordinate, host_temp=host_temp,
                            on_ready=storage_ready, on_reset=park_session_log)
-    runtime = Runtime(config, node_registered, lifecycle, processing_bundle=processing_bundle, runlog=runlog)
+    runtime = Runtime(config, node_registered, lifecycle, runlog=runlog)
     return runtime
 
 
 def initialize_storage_runtime(runtime: Runtime, *, coordinate=False, host_temp=None) -> None:
     """Open an isolated test runtime configured independently of ComfyUI."""
     if runtime.lifecycle.phase == "not_open":
-        runtime.lifecycle = _lifecycle(runtime.config, runtime.processing_bundle, coordinate=coordinate,
-                                       host_temp=host_temp)
+        runtime.lifecycle = _lifecycle(runtime.config, coordinate=coordinate, host_temp=host_temp)
     try:
         runtime.lifecycle.open()
         runtime.lifecycle.wait()

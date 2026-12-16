@@ -65,8 +65,8 @@ def test_http_reset_backs_up_rebuilds_and_redacts_public_status(tmp_path, monkey
             assert accepted.status == 202
             started = await accepted.json()
             assert started["status"] == "resetting"
-            assert started["reset"]["step"] in {"preparing", "backing_up", "rebuilding", "reopening"}
-            assert started["reset"]["moved"] == []
+            assert started["reset"]["step"] in {"preparing", "backing_up", "rebuilding"}
+            assert started["reset"]["backup_path"] in (None, str(expected))
 
             await asyncio.to_thread(runtime.lifecycle.wait)
             lifecycle = await (await client.get(BASE + "/storage/lifecycle", headers=LOCAL)).json()

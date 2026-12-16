@@ -293,12 +293,12 @@ test('opening ends the task entry when storage becomes ready or the attempt fail
   } finally { panel.unmount(); sessionStorage.clear(); }
 });
 
-test('data reset still reports its own step and progress in the shared list', async () => {
+test('whole-root rebuild reports its phase without byte progress', async () => {
   sessionStorage.clear();
   const { controller } = lifecycleController({
     status: 'resetting', lifecycle_status: 'resetting', step: null, data_root: { path: 'C:/data' },
     error: null, next_retry_at: null, notices: [],
-    reset: { step: 'backing_up', backup_path: 'D:/backup', moved: [], copied_bytes: 512, total_bytes: 2048 },
+    reset: { step: 'backing_up', backup_path: 'D:/backup' },
   });
   const panel = mount(TaskPanel, { props: { lifecycle: controller as never, enabled: false },
     attachTo: document.body, global: { plugins: [createFrontendI18n()] } });
@@ -306,7 +306,7 @@ test('data reset still reports its own step and progress in the shared list', as
     await panel.get('.ap-task-toggle').trigger('click');
     expect(panel.text()).toContain('Rebuilding AstroPhoto data');
     expect(panel.text()).toContain('Backing up the data directory…');
-    expect(panel.get('progress').attributes('value')).toBe('512');
+    expect(panel.find('progress').exists()).toBe(false);
     expect(app.api.fetchApi).not.toHaveBeenCalled();
   } finally { panel.unmount(); sessionStorage.clear(); }
 });

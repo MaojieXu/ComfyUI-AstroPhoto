@@ -1,14 +1,12 @@
 import { fileURLToPath, URL } from 'node:url'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import { catalogProblems, coverageProblems, messageLeaves, sourceKeys } from './src/i18n/check.ts'
 import type { Catalog } from './src/i18n/check.ts'
 
-const resolveFrontendDependency = createRequire(import.meta.url).resolve
 const ROOT = fileURLToPath(new URL('.', import.meta.url))
 
 function readCatalogs(directory: string): Map<string, Catalog> {
@@ -67,16 +65,7 @@ function i18nCheck(): Plugin {
 export default defineConfig({
     // Library mode otherwise leaves Vue's environment checks for the consumer.
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    plugins: [{
-        name: 'resolve-extension-dependencies',
-        enforce: 'pre',
-        resolveId(source, importer) {
-            if (importer?.includes('/astrophoto_software/') &&
-                (source.startsWith('@comfyorg/design-system/') || source === '@vueuse/core' || source === 'reka-ui')) {
-                return resolveFrontendDependency(source)
-            }
-        },
-    }, i18nCheck(), vue(), vueJsx()],
+    plugins: [i18nCheck(), vue(), vueJsx()],
     resolve: {
         dedupe: ['vue', 'vue-i18n', '@comfyorg/design-system', '@vueuse/core', 'reka-ui'],
         alias: {

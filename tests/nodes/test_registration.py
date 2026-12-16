@@ -2,8 +2,8 @@ import asyncio
 import json
 
 
-def test_business_node_descriptions_and_output_tooltips_are_bilingual(extension):
-    plugin = asyncio.run(extension.module.comfy_entrypoint())
+def test_core_node_descriptions_and_output_tooltips_are_bilingual(extension):
+    plugin = extension.module.AstroPhotoExtension()
     classes = asyncio.run(plugin.get_node_list())
     translations = json.loads((extension.root / "locales/zh/nodeDefs.json").read_text(encoding="utf-8"))
     for node in classes:
@@ -21,18 +21,10 @@ def test_business_node_descriptions_and_output_tooltips_are_bilingual(extension)
             assert translation.get("outputs", {}).get(str(index), {}).get("tooltip"), f"{schema.node_id} output {index}: Chinese tooltip"
 
 
-def test_node_catalog_lists_every_registered_node(extension):
-    plugin = asyncio.run(extension.module.comfy_entrypoint())
-    catalog = (extension.root / "docs/modules/nodes.md").read_text(encoding="utf-8")
-    for node in asyncio.run(plugin.get_node_list()):
-        node_id = node.define_schema().node_id
-        assert f"`{node_id}`" in catalog, f"docs/modules/nodes.md is missing {node_id}"
-
-
 def test_v3_registration_and_definition(extension):
     module = extension.module
     assert not hasattr(module, "NODE_CLASS_MAPPINGS")
-    plugin = asyncio.run(module.comfy_entrypoint())
+    plugin = module.AstroPhotoExtension()
     classes = asyncio.run(plugin.get_node_list())
     assert classes == asyncio.run(plugin.get_node_list())
     by_id = {node.define_schema().node_id: node for node in classes}
@@ -40,9 +32,6 @@ def test_v3_registration_and_definition(extension):
     native = set(by_id)
     assert native == {"AstroPhotoFileSource", "AstroPhotoFolderSource", "AstroPhotoAggregate",
                       "AstroPhotoExtractFiles", "AstroPhotoCollectResult", "AstroPhotoExtractFile", "AstroPhotoCollectFolder"}
-    from scripts.node_locales import sync
-
-    assert sync(check=True)
     assert all(by_id[node_id].define_schema().category == "AstroPhoto/Common Nodes" for node_id in native)
     for name, kind in (("ExtractFile", "IMAGE_PATH"), ("ExtractFiles", "FOLDER_PATH")):
         assert [p.io_type for p in by_id["AstroPhoto" + name].define_schema().outputs] == [kind]

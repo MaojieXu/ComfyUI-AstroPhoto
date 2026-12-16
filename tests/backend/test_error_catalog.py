@@ -6,25 +6,24 @@ from astrophoto.core.error_catalog import ERRORS, spec_for
 
 def _literal_codes():
     root = Path(__file__).resolve().parents[2]
-    software_tests = root / "src/astrophoto_software"
     found = set()
-    for name in ("src/astrophoto", "src/astrophoto_software"):
-        for path in (root / name).rglob("*.py"):
-            if path.is_relative_to(software_tests) and "tests" in path.relative_to(software_tests).parts[:2]:
+    source = root / "src/astrophoto"
+    for path in source.rglob("*.py"):
+        if "tests" in path.relative_to(source).parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                called = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
-                if called == "StorageError" and node.args and isinstance(node.args[0], ast.Constant):
-                    if isinstance(node.args[0].value, str):
-                        found.add(node.args[0].value)
+            func = node.func
+            called = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+            if called == "StorageError" and node.args and isinstance(node.args[0], ast.Constant):
+                if isinstance(node.args[0].value, str):
+                    found.add(node.args[0].value)
     return found
 
 
-def test_every_production_storage_error_code_is_registered():
+def test_core_storage_error_codes_are_registered():
     missing = sorted(_literal_codes() - ERRORS.keys())
     assert missing == []
 

@@ -1,13 +1,13 @@
 # 工作流、节点与路径语义
 
-本文拥有科学来源、路径连线、聚合及执行的领域语义；宿主注册和生命周期见[ComfyUI 集成](../architecture.md)，画布与执行的跨进程契约见 [MCP 契约](../api/mcp/contracts.md)。节点端口、路径所有权或执行行为变化时应同步本文与相应 Schema、调用方和测试。
+本文拥有科学来源、路径连线、聚合及执行的领域语义；宿主注册和生命周期见[ComfyUI 集成](../architecture.md)，节点设计见[Software 开发指南](software.md)，画布与执行的跨进程契约见 [MCP 契约](../api/mcp/contracts.md)。节点端口、路径所有权或执行行为变化时应同步本文与相应 Schema、调用方和测试。
 
 - 工作流的图、节点注册、序列化、保存、撤销及队列由 ComfyUI 持有；AstroPhoto 提供 V3 节点。工作流执行和在线画布编辑是独立操作。
 - 科学节点的 `IMAGE_PATH` 值是图像文件绝对路径字符串，不是图像像素。来源可解析已登记素材或受信宿主可访问的本地文件；消费者读取时检查文件和内容，输出处理结果路径供下游使用。
 - 节点之间传递引用而不是数据：`IMAGE_PATH` 和 `FOLDER_PATH` 是素材 UUID 或绝对路径字符串，下游在使用点解析并校验后再打开文件。只有改变数据归属或可用范围的节点才复制内容——汇集文件与筛选文件构建工作集、结果入库按入库设置把文件导入素材库；其余节点不得先复制再处理。
 - 文件夹来源和集合聚合通过 `FOLDER_PATH` 传递目录。聚合结果由节点结果存储管理。
 - 文件结果节点的执行回执以 `astrophoto_paths` 按 V3 输出顺序提供路径。未发布的输出用 `null` 占位。输入预览或单节点运行读取连线所指的输出槽，结果不可用时要求重新运行对应上游。
-- 节点预览等待正式结果发布锁时最多等待 30 秒；超时返回 `STORAGE_BUSY`（原因 `result_cache_busy`），由前端重试，不无限占用请求线程。文件类节点等将倍率写入工作流，声明式预览的单节点设置按会话记录。显示拉伸只影响 PNG，正式处理始终使用全分辨率。
+- 显示拉伸只作用于预览图。正式处理读取全分辨率输入，预览请求不会提交队列。
 
 
 | 节点 | 输入与输出 |
@@ -34,12 +34,14 @@
 
 ## 声明式节点的静态登记
 
-新节点从 `astrophoto.workflow` 导入声明类型。单个模块导出一份 `NODE`，所属扩展在 `registry.py` 有序登记。使用相同的字段对象绑定 Backend、组件和坐标参考。登记阶段不获取运行环境、不访问文件，也不解析画布连线。
+新节点从 `astrophoto.workflow` 导入声明类型。节点模块导出节点定义，所属扩展在 `registry.py` 有序登记。使用相同的字段对象绑定 Backend、组件和坐标参考。登记阶段不获取运行环境、不访问文件，也不解析画布连线。
 
 - `SoftwareBundle(id=..., nodes=...)` 提供静态登记。组级 `NodeGroup.get_env` 优先于 Bundle 的提供者。登记只保存方法引用，运行时才解析。普通节点生成一个类型。显式 `Batch(source=image)` 另派生一个类型，默认 ID 为原 ID 加 `Batch`，可显式指定。仅将选定图像输入及图像结果展开为目录，其他参考输入保持原类型。
 - `bundle.registrations` 中的每项表示一个具体类型。`entry.describe("zh-CN")` 可离线取得参数、说明、调参提示、反馈字段和组件配置。缺译按字段使用英文原文。同名输入和输出用方向区分，翻译可用 `inputs.image` 和 `outputs.image` 分别指定。生成文件的输出应显式标记 `generated=True`。
 - 省略 components 时按输入、输出顺序从可预览端口派生一个 Preview。显式组件列表替代默认展示，空元组关闭额外展示。所有可预览端口仍保留元数据。控件绑定参数 ID，不额外生成 V3 插槽。
-- `entry.node_type` 延迟构造 V3 类型。宿主通过 `AstroPhotoExtension(node_bundles=...)` 显式合并节点，不要求额外实现存储、路由和旧预览生命周期。生产入口没有注入测试扩展，`src/astrophoto_software/test/` 排除在发行清单之外。
+- `entry.node_type` 延迟构造 V3 类型。生产入口通过 `AstroPhotoExtension(node_bundles=(BasicNodesBundle,))` 注册基础节点。[注册表](../../src/astrophoto_software/basic_nodes/registry.py) 统一维护节点清单，单张与批量节点共用 `basic_nodes` 标识和执行环境。画布与 MCP 共用 `PreviewService`，依据相同的节点声明和端口计算预览。
+
+基础节点在 [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) 的 `NAME` 声明根目录的英文和中文名称。每项 `GROUPS` 按顺序填写英文组名、中文组名和节点元组。默认目录沿用分组和节点声明顺序，批量版本紧跟对应单张节点。字母排序按当前语言显示名排列。修改后运行 `uv run python -m scripts.node_locales` 同步中英文分类与中文节点词条。算法行为与分组名称独立。
 
 七个 Core 节点统一使用 SoftwareBundle 与声明式预览，文件选择和入库设置由 V3 自定义 Widget 提供。新声明的控件按字段 ID 复用宿主参数。Slider、NumberField、Select、Toggle、RectSelector、PointsSelector 与 Preview 共用固定交互，业务含义由节点处理。
 
@@ -61,7 +63,7 @@
 
 宿主将已解析的实参交给 V3 execute。执行期间持有已打开的存储，按登记选择环境提供者。节点通过 `ctx[input]`、`ctx[parameter]`、`ctx.env` 和 `ctx.output_path(output)` 使用本轮资源。调用方可以用 `ctx.checkpoint()` 响应取消。文件源解析素材编号或本地路径并返回已有引用。
 
-生成目标在节点作用域的私有工作目录内准备。所有启用的端口核验完成后，一同发布到 `execution/data/<run-id>/<port>/`，原子切换 `execution/current/ref.json`。输入文件由下游只读共享，已被替换的目录在 prompt 和读者释放后回收。未发布的失败轮次不覆盖上次成功结果。该路径与旧节点的 `outputs/`、`versions/` 分开管理。
+生成目标在节点作用域的私有工作目录内准备。所有启用的端口核验完成后，一同发布到 `execution/data/<run-id>/<port>/`，原子切换 `execution/current/ref.json`。输入文件由下游只读共享，已被替换的目录在 prompt 和读者释放后回收。未发布的失败轮次不覆盖上次成功结果。
 
 批量类型按输入文件名对应帧。仅当节点声明 `Batch(require_same_size=True, source=image)` 时，执行前检查整批宽高，尺寸冲突直接拒绝整批。默认允许不同尺寸。原生处理优先，仅在执行前判定缺少相应能力时采用逐帧路径。默认 stop，显式 skip 且可识别成功帧时交付部分结果。失败清单在本轮目录的 `failures.json`，不放进下游收到的图像目录。整组处理直接声明目录输入，一次消费完整目录。
 
@@ -71,16 +73,13 @@
 
 输入与结果配对预览时，响应的 placement 记录输入版本 input_version、输入全分辨率尺寸 input_original、输入预览尺寸 input_dimensions 和向外取整后的预览像素矩形 rect。Inspector 按 rect 放置真实输出并在外侧绘制遮罩。输入和结果仍各自保留原始像素与版本。这个位置关系只适用于当前配对，不改变一般的 aligned 判定、下游文件和 MCP 图片。
 
-「设置 → 配置 → 预览设置」可以保存默认预览尺寸。原图、1/2、1/4、1/8 和 1/16 分别按该比例缩放宽和高。新声明节点共享全局倍率。下文单节点倍率和旧组件说明仅适用于尚未迁移的节点。
+「设置 → 配置 → 预览设置」可以保存默认预览尺寸。原图、1/2、1/4、1/8 和 1/16 分别按该比例缩放宽和高。声明式节点共享全局倍率。
 
-`src/astrophoto/workflow/node_definition.py` 提供 `NodeDefinition`、`Input`、`Output` 和 `Preview`。扩展在节点中声明端口、处理函数和画布控件，宿主装配 V3 节点，`src/frontend/src/node_components/` 按声明挂载。声明 `preview=Preview.output("image")` 后，节点可作为执行终点。ComfyUI 保存该 `IMAGE` 输出的临时预览，原输出仍可传给下游。
+节点用 `Preview(*sources, default=...)` 声明可切换的来源，用 `RectSelector` 和 `PointsSelector` 绑定选区。执行终点由 `NodeDefinition.is_output_node` 指定。详见[节点组件](software.md#节点组件)。
 
 - Core 的汇集与筛选按相同命名规则解析目录和发布结果。候选查询不执行上游或生成 PNG，取图按需准备预览帧。单图引用已有文件，筛选即使只有一项也交付目录。两类入库只在正式运行时提交并返回 `astrophoto_import_task`，已发布结果由导入任务持有到读取结束。
 - 汇集文件与筛选文件不再自带"开始复制"按钮：两个节点注册为 ComfyUI 输出节点，运行使用宿主自身的执行入口；缺少可用上游路径时由节点执行报错。
 - 聚合按解析后的路径去重，同一文件经多个输入或经文件夹重复出现时只复制一次。
-- `Preview.input(...)` 从上游正式执行回执读取路径，选区坐标使用原图像素。`Preview.both(...)` 让同一个节点在输入和输出之间切换，正式执行完成后保持当前选择。
-
-`Preview.input("image_path", rectangle="region", point="position")` 显示已连接的 FITS 源，并可把框选或点选写入声明的字符串控件。选区使用左上角为原点的原图像素坐标。框选值为 `{x, y, width, height}`，点选值为 `{x, y}`，两者均以 JSON 字符串保存。输入预览使用 AstroPhoto 的轻量显示拉伸，正式执行由节点绑定的处理函数完成。
 
 ## 节点结果目录
 
@@ -88,11 +87,9 @@
 
 画布内打开的工作流标签（含未保存草稿）在 `runtime/cache/tab-<标签实例>/node-<节点执行身份>/` 建立会话缓存。关闭一个工作流标签或删除节点时，宿主同步后端的标签和节点列表。关闭或刷新浏览器页面时，后端在画布 WebSocket 断开后回收该连接拥有的缓存，无法及时发现断开时由心跳超时触发。仍在处理或读取的文件在使用结束后删除，已保存的工作流不含这些缓存目录。
 
-- `outputs/<端口标识>/` 保存供下游使用的产物。单文件端口输出文件绝对路径，文件组端口输出目录绝对路径。每个端口可以使用自己的文件格式。
-- `previews/` 保存界面预览。`working-*` 存放本次处理的临时内容，准备完毕后发布整套结果。调用方负责串行发布并阻止过期任务提交。
-- 汇集文件与筛选文件成功后替换该节点的当前结果。节点移除时撤销结果作用域，进行中的任务不能再发布；正常关闭及启动时清理节点缓存。输入来源节点只解析原文件。缓存路径在当前运行会话内有效。
+节点移除时撤销作用域，进行中的任务不能向失效作用域发布。输入来源节点只解析原文件。已交付文件在当前会话内按引用释放。
 
-机器可读节点输入与输出以 [Core 注册表](../../src/astrophoto/nodes/registry.py) 所加载的 V3 Schema 为准。测试见 `tests/nodes/`、`tests/integration/` 和 `src/frontend/tests/host/`。测试替身不能代替真实宿主执行验证。
+Core 和具体软件的 V3 Schema 分别由 [Core 注册表](../../src/astrophoto/nodes/registry.py)和[基础节点注册表](../../src/astrophoto_software/basic_nodes/registry.py)提供。跨模块验证遵循[测试所有权](../testing.md#测试所有权)。
 
 ## 画布与工作流操作
 
@@ -112,16 +109,6 @@ MCP 的 20 个工作流页面工具复用画布服务。状态、取消和产物
 
 - **旧页面命令。** `canvas_list_sessions` 回读页面、工作流、图范围和可编辑状态；未指定会话时只自动选择唯一已确认可用的页面。`canvas_get` 回读当前目标、图修订、节点和连线；可列出主图和子图实例。MCP 搜索节点、读取节点定义和新增节点限于 AstroPhoto；混合工作流只保留页面检查。纯主图通过 workflow_replace、workflow_patch、node_update 修改。node_preview 与 node_compare 共享声明式预览，node_decide 在回读胜者后结束。详见 [MCP 画布契约](../api/mcp/contracts.md)。
 - **完成来源。** 在线命令结果不确定时先按命令及目标查询，不能假设未执行；前端镜像和 MCP 回执不是工作流事实源。详细字段见 [MCP 契约](../api/mcp/contracts.md)。
-
-## 状态与未完成项
-
-| 项 | 状态 | 承接 |
-| --- | --- | --- |
-| 声明式组件及跨节点预览 | 已接入 FileSource 与隔离扩展，真实画布待验收 | [Step 2.2](../../.agents/features/completed/refactor/2026-12-12_Workflow与声明式节点架构重构/phase2/step-2.2.md) |
-| 浏览器离线时经 MCP 直接提交已保存工作流或 API 格式快照 | 已放弃（2026-12-06 决定不需要）；现行只走在线主图 | [跨模块差异](../README.md#跨模块待核对项) |
-| 工作流历史版本库、用途索引与恢复 | 候选、待决定 | [工作流历史版本](../../.agents/features/completed/feature/2026-12-06_工作流历史版本/log.md) |
-| 通用参数实验（轮次、指标、预算、停止与回写） | 规划，未确认 | 无承接 Feature |
-| 真实宿主画布、任务与产物验收 | 未验收 | 自动化覆盖按[测试分层](../development.md#测试分层与验证责任)判定 |
 
 ## 代码与测试入口
 

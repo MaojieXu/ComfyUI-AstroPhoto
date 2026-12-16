@@ -1,24 +1,20 @@
 import { defineComponent, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import MultiSelect from '@comfyorg/design-system/multi-select/MultiSelect';
-import { allCollectionAssets } from '@/features/assets/api';
 import { nodeBindings } from './bindings';
 import { graphInputs, dependencies, effectiveInput } from './preview/graph';
 import { cacheNode, workflowCache } from '@/host/workflowCache';
 import { requestJson, isRecord } from '@/api/client';
 import { defaultPreviewFactor } from './preview/settings';
 import { Button } from '@/shared/designSystem';
-import { browseDirectory } from '@/api/storage';
 import type { ComfyApp } from '@/host/comfy';
-import { sourcePath, sourceWidget } from '@/host/runFileNode';
 import { mountWidget } from '@/host/mountWidget';
 import { trackDomWidget } from '@/host/domWidgetMounts';
 import { ComfySingleSelect } from '@/shared/ComfySingleSelect';
 
-const isId = (value: string) => /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 type Node = Parameters<NonNullable<Parameters<ComfyApp['registerExtension']>[0]['nodeCreated']>>[0];
 
-/** Mount the file selection widget a node declares with `Preview.files(selection=...)`. */
+/** Mount the host widget for a FileSelection or FileSelections parameter. */
 export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, single: boolean) {
     const selection = ref<string[]>([]);
     const element = document.createElement('div');
@@ -66,44 +62,26 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
         try {
           const bindings = await nodeBindings(host);
           const binding = bindings.get(node.comfyClass ?? '');
-          if (binding?.mode === 'declared') {
-            if (controller.signal.aborted) return;
-            port = binding.definition.parameters.find(p => p.id === name)?.relative_to?.port;
-            if (!port) return;
-            previous = dependencies(node,port);
-            const slot = node.inputs?.findIndex(input=>input.name===port) ?? -1;
-            if (slot>=0 && !effectiveInput(node,slot)) {error.value=t('declaredPreview.disconnected',{port});return;}
-            const location = await cacheNode(host,node);
-            if (controller.signal.aborted) return;
-            awaitingTab = !location;
-            if (!location) {error.value=t('declaredPreview.notReady');return;}
-            const observed = dependencies(node,port);
-            const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
-              tab:location.tab_id,graph:graphInputs(host,bindings),binning:defaultPreviewFactor.value,
-              target:{node:location.node_id,direction:'input',port,members_only:true},
-            },controller.signal,null);
-            if (controller.signal.aborted) return;
-            const current = dependencies(node,port);
-            if (current.length !== observed.length || current.some((v,i)=>v!==observed[i])) {void show();return;}
-            if (!isRecord(result) || !Array.isArray(result.frames)) throw new Error('Invalid member list');
-            files.value = result.frames.map(item=>item.name);
-            return;
-          }
-          // The source is the node's connected path input; never rely on input order.
-          const index = node.inputs?.findIndex(input => input.name !== name && /PATH/.test(String(input.type))) ?? -1;
-          if (index < 0 || controller.signal.aborted) return;
-          const upstream = node.getInputNode(index);
-          const link = node.getInputLink(index);
-          if (!upstream || !link) throw new Error('missing');
-          const source = sourceWidget(upstream)?.value;
-          if (typeof source === 'string' && isId(source)) {
-            const rows = await allCollectionAssets(source, controller.signal);
-            if (!controller.signal.aborted) { files.value = rows.map(file => file.name); }
-            return;
-          }
-          const path = await sourcePath(host, upstream, 'FOLDER_PATH', link.origin_slot, controller.signal);
-          const directory = await browseDirectory(path, true, controller.signal);
-          if (!controller.signal.aborted) { files.value = directory.files.map(file => file.name); }
+          if (controller.signal.aborted) return;
+          port = binding?.definition.parameters.find(p => p.id === name)?.relative_to?.port;
+          if (!port) return;
+          previous = dependencies(node,port);
+          const slot = node.inputs?.findIndex(input=>input.name===port) ?? -1;
+          if (slot>=0 && !effectiveInput(node,slot)) {error.value=t('declaredPreview.disconnected',{port});return;}
+          const location = await cacheNode(host,node);
+          if (controller.signal.aborted) return;
+          awaitingTab = !location;
+          if (!location) {error.value=t('declaredPreview.notReady');return;}
+          const observed = dependencies(node,port);
+          const result = await requestJson('/astrophoto/v1/node-components/preview','POST',{
+            tab:location.tab_id,graph:graphInputs(host,bindings),binning:defaultPreviewFactor.value,
+            target:{node:location.node_id,direction:'input',port,members_only:true},
+          },controller.signal,null);
+          if (controller.signal.aborted) return;
+          const current = dependencies(node,port);
+          if (current.length !== observed.length || current.some((v,i)=>v!==observed[i])) {void show();return;}
+          if (!isRecord(result) || !Array.isArray(result.frames)) throw new Error('Invalid member list');
+          files.value = result.frames.map(item=>item.name);
         } catch (cause) {
           if (!controller.signal.aborted) error.value = [t('fits.extractUnavailable'),cause instanceof Error ? cause.message : String(cause)].join(' · ');
         }
@@ -185,7 +163,7 @@ export function mountSelectionWidget(host: ComfyApp, node: Node, name: string, s
   // A source execution can change directory contents without changing its path.
   const executed = (event: CustomEvent) => {
     const id = host.extensionManager.workflow.executionIdToCurrentId(String(event.detail?.node));
-    if (id === undefined) return;
+    if (id === undefined || !node.graph) return;
     if ((node.inputs ?? []).some((_, index) => String(node.getInputNode(index)?.id) === id)) reconcileRequest.value++;
   };
   host.api.addEventListener('executed', executed);

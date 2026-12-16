@@ -6,6 +6,19 @@ import type { ComfyApp } from '../../src/host/comfy';
 import { app, settings } from '../host';
 import { startWorkflowCache, workflowCache } from '../../src/host/workflowCache';
 
+vi.mock('../../src/host/workflowCache', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/host/workflowCache')>(),
+  cacheNode: async () => ({ tab_id: 'canvas', node_id: '2' }),
+}));
+
+function selectionBindings() {
+  const definition = {
+    inputs: [{id: 'folder_path'}], extra_inputs: [], outputs: [], components: [],
+    parameters: [{id: 'selection', relative_to: {direction: 'input', port: 'folder_path'}}],
+  };
+  return Response.json({ nodes: [{ node_type: 'AstroPhotoExtractFiles', mode: 'declared', definition, zh: definition }] });
+}
+
 beforeEach(() => {
   startWorkflowCache(app);
   workflowCache(app)!.setStorageReady(true);
@@ -111,12 +124,8 @@ test('extract picker selects registered collection members', async () => {
   const asset = { id: 'one', revision: 1, name: 'one.fit', size_bytes: 1,
     workspace_id: 'workspace', available: true, attributes: {} };
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.endsWith('/node-components/widgets')) return Response.json({ nodes: [{
-      node_type: 'AstroPhotoExtractFiles', mode: 'files', origin: 'inputs', port: 'folder_path',
-      selection: 'selection', source_slot: null, result_key: null, cached: true,
-    }] });
-    if (path.includes('/catalog/subframe_collection/') && path.includes('/files?'))
-      return Response.json({ items: [asset, { ...asset, id: 'two', name: 'two.fit' }], next: null });
+    if (path.endsWith('/node-components/widgets')) return selectionBindings();
+    if (path.endsWith('/node-components/preview')) return Response.json({ frames: [asset, { ...asset, id: 'two', name: 'two.fit' }] });
     throw new Error(`Unexpected request: ${path}`);
   });
   const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();
@@ -200,13 +209,8 @@ test('a saved selection reports and keeps names that left the connected folder',
   const asset = (name: string) => ({ id: name, revision: 1, name, size_bytes: 1,
     workspace_id: 'workspace', available: true, attributes: {} });
   app.api.fetchApi.mockImplementation(async (path: string) => {
-    if (path.endsWith('/node-components/widgets')) return Response.json({ nodes: [{
-      node_type: 'AstroPhotoExtractFiles', mode: 'files', origin: 'inputs', port: 'folder_path',
-      selection: 'selection', source_slot: null, result_key: null, cached: false,
-      inspector: { analysis: ['size'], parameters: ['stretch_mode'] },
-    }] });
-    if (path.includes('/catalog/subframe_collection/') && path.includes('/files?'))
-      return Response.json({ items: [asset('kept.fit')], next: null });
+    if (path.endsWith('/node-components/widgets')) return selectionBindings();
+    if (path.endsWith('/node-components/preview')) return Response.json({ frames: [asset('kept.fit')] });
     throw new Error(`Unexpected request: ${path}`);
   });
   const registerExtension = vi.fn<(extension: Parameters<ComfyApp['registerExtension']>[0]) => void>();

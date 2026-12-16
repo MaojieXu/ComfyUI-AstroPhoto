@@ -43,7 +43,7 @@ def test_draft_read_replace_patch_named_write_and_replay(tmp_path):
                     docs[a]["nodes"][1]["pos"][0] = op["value"]
                 else:
                     assert action == "draft_update" and msg["node_id"] == 12
-                    docs[a]["nodes"][1]["widgets_values"][0] = msg["parameters"]["factor"]
+                    docs[a]["nodes"][1]["widgets_values"][0] = msg["parameters"]["selection"]
                     receipt.update(node_id=12, parameters=msg["parameters"])
             await ws.send_json(receipt)
 
@@ -51,8 +51,8 @@ def test_draft_read_replace_patch_named_write_and_replay(tmp_path):
         assert (await call("workflow_canvases")).data["canvases"] == tabs
         assert (await call("workflow_get", canvas_id=a)).data["workflow"] == docs[a]
         doc = dict(version=0.4, links=[], nodes=[
-            dict(id=j, type="TestMultiplyPixels", pos=[30, 20], widgets_values=[value])
-            for j, value in [(27, 6), (12, 2)]])
+            dict(id=j, type="AstroPhotoExtractFile", pos=[30, 20], widgets_values=[value])
+            for j, value in [(27, "a.fit"), (12, "b.fit")]])
         expected = deepcopy(doc)
         replace = dict(canvas_id=a, command_id=str(uuid4()), workflow=doc)
         assert (await call("workflow_replace", **replace)).data["render"] == "load"
@@ -60,16 +60,16 @@ def test_draft_read_replace_patch_named_write_and_replay(tmp_path):
         result = await call("workflow_patch", canvas_id=a, command_id=str(uuid4()), patch=patch)
         assert result.data["render"] == "local"
         expected["nodes"][1]["pos"][0] = 500
-        update = dict(canvas_id=a, node_id=12, command_id=str(uuid4()), parameters={"factor": 4})
+        update = dict(canvas_id=a, node_id=12, command_id=str(uuid4()), parameters={"selection": "c.fit"})
         first = await call("node_update", **update)
-        assert first.data["parameters"] == {"factor": 4}
+        assert first.data["parameters"] == {"selection": "c.fit"}
         assert (await call("node_update", **update)).data == first.data
-        expected["nodes"][1]["widgets_values"][0] = 4
+        expected["nodes"][1]["widgets_values"][0] = "c.fit"
         assert (await call("workflow_get", canvas_id=a)).data["workflow"] == expected
         summary = (await call("workflow_inspect", canvas_id=a)).data
         assert "workflow" not in summary and [row["id"] for row in summary["nodes"]] == [27, 12]
         for tool, args in [("workflow_replace", dict(workflow=doc)), ("workflow_patch", dict(patch=patch)),
-                           ("node_update", dict(node_id=12, parameters={"factor": 9}))]:
+                           ("node_update", dict(node_id=12, parameters={"selection": "d.fit"}))]:
             denied = await call(tool, canvas_id=b, command_id=str(uuid4()), **args)
             assert "CANVAS_TARGET_CHANGED" in str(denied.content)
         assert edits == ["draft_replace", "draft_patch", "draft_update"]

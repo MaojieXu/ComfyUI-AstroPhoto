@@ -19,21 +19,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.13'
         with:
           node-version: '26.13.1'
       - uses: pnpm/action-setup@v4
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.13'
         with:
           version: '11.13.1'
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.13.8'
           python-version: ${{ matrix.python }}
-      - run: uv sync --frozen --group test-nodes
-      - run: uv run --frozen --group test-nodes python --version
+      - run: uv sync --locked
+      - run: uv run --frozen python --version
       - name: Frontend checks and Chromium tests
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.13'
         run: |
           pnpm --dir src/frontend install --frozen-lockfile
           pnpm -C src/frontend typecheck
@@ -41,16 +41,17 @@ jobs:
           pnpm --dir src/frontend exec playwright install --with-deps chromium
           pnpm -C src/frontend test
           pnpm -C src/frontend check:build
+          git diff --exit-code -- js/
           pnpm -C src/frontend check:proxy
-      - run: uv run --frozen --group test-nodes ruff check src tests scripts __init__.py
+      - run: uv run --frozen ruff check src tests scripts __init__.py
       - name: Extension unit tests (host API doubles)
-        run: uv run --frozen --group test-nodes pytest tests/nodes tests/backend
-      - name: Astronomy node algorithms and batches
-        run: uv run --frozen --group test-nodes pytest -q -rs src/astrophoto_software/test/tests
+        run: uv run --frozen pytest tests/nodes tests/backend
+      - name: Software-specific tests
+        run: uv run --frozen pytest -q -rs src/astrophoto_software/*/tests
       - name: Native aiohttp integration (no ComfyUI process)
         id: library_http
         run: >
-          uv run --frozen --group test-nodes python -m pytest tests/integration
+          uv run --frozen python -m pytest tests/integration
           -p tests.library_http_report
           --library-http-report "${{ runner.temp }}/library-http-coverage.json"
       - name: Library HTTP test coverage
@@ -61,18 +62,34 @@ jobs:
           path: ${{ runner.temp }}/library-http-coverage.json
           if-no-files-found: ignore
       - name: Distribution boundaries
-        run: uv run --frozen --group test-nodes pytest tests/packaging
+        run: uv run --frozen pytest tests/packaging
       - name: MCP server and client
-        run: uv run --frozen --group test-nodes pytest tests/mcp
-      - run: uv run --frozen --group test-nodes python scripts/release.py check
+        run: uv run --frozen pytest tests/mcp
+      - run: uv run --frozen python scripts/release.py check
       - if: startsWith(github.ref, 'refs/tags/')
-        run: uv run --frozen --group test-nodes python scripts/release.py check --tag "$GITHUB_REF_NAME"
+        run: uv run --frozen python scripts/release.py check --tag "$GITHUB_REF_NAME"
       - name: Stage and verify Registry package
         run: |
-          uv run --frozen --group test-nodes python scripts/release.py registry
-          uv run --frozen --group test-nodes python scripts/release.py artifacts --registry dist/registry.zip
+          uv run --frozen python scripts/release.py registry
+          uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip
       - uses: actions/upload-artifact@v4
-        if: matrix.python == '3.12'
+        if: matrix.python == '3.13'
         with:
           name: distributions
           path: dist/registry.zip
+
+  windows-runtime:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.8'
+          python-version: ${{ matrix.python }}
+      - run: uv venv
+      - run: uv pip install -r requirements.txt
+      - run: uv pip check
+      - run: .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile"

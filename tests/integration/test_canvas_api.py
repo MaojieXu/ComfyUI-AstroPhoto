@@ -13,7 +13,6 @@ from PIL import Image
 
 from astrophoto.app import AstroPhotoRuntime
 from astrophoto.workflow.canvas.routes import canvas_routes
-from astrophoto.workflow.preview.display import DisplayRequest, render_view
 
 
 def test_workflow_concurrent_create_publishes_only_one_complete_file(tmp_path):
@@ -346,23 +345,12 @@ def test_workflow_file_receipt_survives_broker(tmp_path, state, details):
     asyncio.run(run())
 
 
-def test_agent_tunes_and_reads_current_canvas_result(tmp_path):
+def test_agent_reads_current_canvas_input_and_detects_changes(tmp_path):
     source = tmp_path / "oriented.fit"
     original = np.zeros((600, 1200), dtype=np.float32)
     original[:80, :80] = 0.25
     fits.writeto(source, original, fits.Header({"ROWORDER": "TOP-DOWN"}))
-    output = tmp_path / "processed.fit"
-
-    def current_job(owner, path, values):
-        if not output.exists() or path != str(source) or values["offset"] != 0.4:
-            return None
-        return SimpleNamespace(id=owner, state="ready", result={"aligned": True})
-
-    def current_view(job_id, view):
-        return render_view(output, DisplayRequest(mode="none"), view)
-
-    service = SimpleNamespace(current_job=current_job, current_view=current_view)
-    runtime = SimpleNamespace(trusted_local=True, processing_bundle=SimpleNamespace(previews=service))
+    runtime = SimpleNamespace(trusted_local=True)
     runtime.storage = AstroPhotoRuntime.initialize(tmp_path / "data", {})
     app = web.Application()
     for spec in canvas_routes(runtime):
@@ -377,7 +365,6 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path):
                 session = (await page.receive_json())["session_id"]
                 target = {"session_id": session, "target_id": str(uuid4()), "node_id": 8}
                 revision = str(uuid4())
-                scope = str(uuid4())
                 parameters = {"offset": 0.25}
 
                 async def browser():
@@ -387,7 +374,7 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path):
                         if message["action"] == "node_inspect":
                             assert message["node_id"] == target["node_id"]
                             result.update(node_id=8, target_id=target["target_id"], revision=revision,
-                                          private_source=str(source), private_result_scope=scope,
+                                          private_source=str(source),
                                           preview_capability=True, parameters=parameters)
                         await page.send_json(result)
 
@@ -401,7 +388,6 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path):
 
                     inspected = await inspect()
                     assert inspected["input_state"] == "available" and "private_source" not in inspected
-                    assert inspected["current_result_state"] == "missing"
                     selection = {**target, "input_ref": inspected["input_ref"]}
 
                     async def node(operation, **payload):
@@ -411,24 +397,14 @@ def test_agent_tunes_and_reads_current_canvas_result(tmp_path):
                     baseline = await node("compare", **selection)
                     assert len(baseline["images"]) == 1
                     assert baseline["images"][0]["geometry"]["rendered_size"] == [1024, 512]
-                    parameters.update(offset=0.4)
-                    fits.writeto(output, original + parameters["offset"], fits.getheader(source))
-                    status = await inspect()
-                    assert status["current_result_state"] == "ready", status
-                    assert status["current_result"]["result_id"] == scope
                     comparison = await node("compare", **selection, view="tl")
-                    assert [image["side"] for image in comparison["images"]] == ["input", "current"]
-                    pixels = []
-                    for item in comparison["images"]:
-                        assert item["geometry"]["region"] == [0, 0, 512, 512]
-                        image = Image.open(BytesIO(base64.b64decode(item["data"])))
+                    item, = comparison["images"]
+                    assert item["side"] == "input"
+                    assert item["geometry"]["region"] == [0, 0, 512, 512]
+                    assert item["geometry"]["display"] == "normal"
+                    with Image.open(BytesIO(base64.b64decode(item["data"]))) as image:
                         assert image.size == (512, 512)
-                        pixels.append(image.getpixel((0, 0)))
-                    # The input side shows the display curve, so a linear level becomes near white;
-                    # the current result is already stretched by the processor and renders linearly.
-                    assert comparison["images"][0]["geometry"]["display"] == "normal"
-                    assert pixels[0] > 200
-                    assert pixels[1] == 166
+                        assert image.getpixel((0, 0)) > 200
                     fits.writeto(source, original + .1, overwrite=True)
                     assert (await node("compare", **selection))["error"]["code"] == "SOURCE_CHANGED"
                 finally:

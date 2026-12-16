@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 
 from filelock import Timeout
 
@@ -22,12 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class AstroPhotoRuntime(StorageRuntime):
-    """The storage-owned runtime with the business services bound to it.
-
-    This is the object the host passes to HTTP handlers, workflow results and
-    the processing bundle. ``StorageRuntime`` alone stays usable for storage
-    tests and never imports a business domain.
-    """
+    """Bind business services to the storage runtime used by HTTP and workflow execution."""
 
     def __init__(self, root, manifest, database, environ):
         super().__init__(root, manifest, database, environ)
@@ -48,16 +42,12 @@ class AstroPhotoRuntime(StorageRuntime):
         return remove_workspace(self, workspace, revision, approval)
 
     @classmethod
-    def initialize(cls, root, environ, *, processing_bundle=None, recover_cache=False, host_temp=None,
+    def initialize(cls, root, environ, *, recover_cache=False, host_temp=None,
                    validate_default=False, progress=None):
         runtime = super().initialize(root, environ, recover_cache=recover_cache, host_temp=host_temp,
                                      validate_default=validate_default, progress=progress)
         try:
-            hooks = processing_bundle.storage_hooks if processing_bundle is not None else None
-            if hooks is not None:
-                runtime.business_stops.insert(0, ("processing bundle", hooks.close))
-                hooks.initialize(runtime)
-            runtime._recover_business_storage(hooks.recover if hooks is not None else None)
+            runtime._recover_business_storage()
         except BaseException as exc:
             try:
                 runtime.close(startup_failure=True)
@@ -70,10 +60,8 @@ class AstroPhotoRuntime(StorageRuntime):
             raise
         return runtime
 
-    def _recover_business_storage(self, recover_bundle: Callable[[AstroPhotoRuntime], None] | None):
+    def _recover_business_storage(self):
         """Reconcile persisted work before the runtime is published as ready."""
-        if recover_bundle is not None:
-            recover_bundle(self)
         with self.workspaces.lock():
             recover_managed_renames(self)
         self.library.recover_node_results()

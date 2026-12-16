@@ -6,8 +6,12 @@ function link(id:number, parent?:ReturnType<typeof source>) {
   return {...source(id),inputs:[{name:'folder',type,link:1}], getInputNode:()=>parent,getInputLink:()=>parent && ({origin_slot:0})};
 }
 function source(id:number) {
-  return {id,mode:0,comfyClass:'Folder',inputs:[],outputs:[{type}]};
+  return {id,graph:{},mode:0,comfyClass:'Folder',inputs:[],outputs:[{type}]};
 }
+test('detached widgets wait for graph attachment before reading links',()=>{
+  const node={...link(2,source(1)),graph:null,getInputLink:()=>{throw new Error('detached');}};
+  expect(effectiveInput(node as never,0)).toBeUndefined();
+});
 test('unchanged links follow bypass, nested bypass, mute and restored modes',()=>{
   const a=source(1), b=link(2,a), c=link(3,b), end=link(4,c);
   const host={rootGraphOrUndefined:{nodes:[a,b,c,end]}};

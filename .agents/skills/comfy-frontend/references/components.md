@@ -35,7 +35,7 @@
 | 表格与分页 | `table`、`pagination` | `src/components/common/AppPagination.vue` | [AssetsPanel.vue](../../../../src/frontend/src/features/assets/AssetsPanel.vue) |
 | 标签与 chip | `chip`、`tags-input` | `src/components/searchbox/SearchFilterChip.vue` | 按素材筛选场景查找 |
 | 内容卡片与媒体 | `card`、`content-card`、`media` | `src/components/common/ImageLightbox.vue` | 按素材详情场景查找 |
-| 设置页字段行与分组 | 无独立组件 | `src/components/common/FormItem.vue`、`src/platform/settings/components/SettingGroup.vue` | 设备设置页按此布局 |
+| 设置页字段行与分组 | 无独立组件 | `src/components/common/FormItem.vue`、`src/platform/settings/components/SettingGroup.vue` | 设备 设置页按此布局 |
 | 名称行内编辑 | 无独立包导出 | 宿主内部 `EditableText` | [CatalogProjects.vue](../../../../src/frontend/src/features/assets/CatalogProjects.vue) |
 | Markdown 内容 | 无独立包导出 | `packages/design-system/src/css/_markdown.css` | 先核对内容来源与净化 |
 
@@ -43,7 +43,7 @@
 
 ```powershell
 Get-ChildItem src/frontend/node_modules/@comfyorg/design-system/dist/<目录>
-rg -n "@comfyorg/design-system/(button|dialog|tooltip)" src/frontend/src
+rg -n "@comfyorg/design-system/(button|dialog|tooltip)" frontend/src
 git -C reference/ComfyUI_frontend show v1.59.6:src/components/ui/menu/menuStyles.ts
 ```
 

@@ -17,13 +17,9 @@ export function storageStatus(phase: AstroStatus['storage']['status'] = 'ready')
 }
 
 export const status = {
-  extension: { id: 'ComfyUI_AstroPhoto', version: '0.0.1' }, api_version: 'v1', status: 'ok',
+  extension: { id: 'ComfyUI_AstroPhoto', version: 'test' }, api_version: 'v1', status: 'ok',
   runtime: { node_registered: true, routes_registered: true },
   capabilities: { assets: { available: false, reason: 'not_implemented' }, status_api: { available: true, reason: null } },
-  compatibility: { state: 'supported' as const, components: [
-    { component: 'backend', label: 'ComfyUI', detected: '0.46.0', supported: true, state: 'supported' as const, range: '=0.46.0' },
-    { component: 'frontend', label: 'Frontend', detected: '1.59.6', supported: true, state: 'supported' as const, range: '=1.59.6' },
-  ] },
   storage: storageStatus(),
   data_home: dataRoot.path,
   storage_instance_id: storageInstanceId,

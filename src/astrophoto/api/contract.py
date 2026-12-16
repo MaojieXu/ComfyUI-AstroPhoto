@@ -10,7 +10,7 @@ from pydantic import (
     BaseModel, BeforeValidator, ConfigDict, Field, StrictFloat, StrictInt, StringConstraints, TypeAdapter, ValidationError,
 )
 
-from ..core.errors import FailureEvidence, StorageError
+from ..core.errors import StorageError
 
 
 class InputModel(BaseModel):
@@ -132,19 +132,10 @@ class RouteSpec:
             error = exc.errors(include_url=False, include_input=False)[0]
             field = error["loc"][0] if error["loc"] else None
             allowed = getattr(model, "model_fields", {})
-            # These retired diagnostics keys are known protocol fields, not arbitrary input keys.
-            retired = self.path in {"/diagnostics/frontend-errors", "/diagnostics/notifications"} and field in {
-                "event_id", "cause_event_id", "notification_generation",
-            }
-            field = field if isinstance(field, str) and (field in allowed or retired) else None
+            field = field if isinstance(field, str) and field in allowed else None
             details = {"location": location, "validation_type": error["type"]}
             if field is not None:
                 details["field"] = field
-            if retired:
-                raise StorageError(
-                    "INVALID_REQUEST", "Reload AstroPhoto before reporting errors or notifications",
-                    details=details, diagnostic=FailureEvidence("validate_input", "retired_diagnostics_field"),
-                ) from exc
             raise StorageError("INVALID_REQUEST", "Request validation failed", details=details) from exc
 
     def parse(self, path: Mapping, query: Mapping, body, *, agent: bool) -> HttpCall:

@@ -23,9 +23,9 @@ from astrophoto.api.routes import BASE, register_routes
 from astrophoto.mcp.server import create_server
 
 
-def registered_routes(bundle=None):
+def registered_routes():
     table = RouteTableDef()
-    register_routes(table, SimpleNamespace(processing_bundle=bundle))
+    register_routes(table, SimpleNamespace())
     return table
 
 

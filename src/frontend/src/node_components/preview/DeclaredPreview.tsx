@@ -211,7 +211,7 @@ export const DeclaredPreview = defineComponent((props:Props) => {
         if (details?.missing_port) {
           const owner=host.rootGraphOrUndefined?.nodes.find(n=>String(n.id)===String(details.missing_node));
           const binding=owner && props.bindings.get(owner.comfyClass ?? '');
-          const def=binding?.mode==='declared' ? (locale.value.startsWith('zh') ? binding.zh : binding.definition) : undefined;
+          const def=binding ? (locale.value.startsWith('zh') ? binding.zh : binding.definition) : undefined;
           const port=def && [...def.inputs,...def.extra_inputs].find(f=>f.id===details.missing_port);
           missing.value={kind:'input',ports:[port && def ? def.display_name+' · '+port.display_name :
             String(details.missing_node)+' / '+String(details.missing_port)]};

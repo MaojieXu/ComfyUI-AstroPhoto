@@ -43,9 +43,9 @@ def test_v3_load_registers_once_and_host_opens_the_library(extension, monkeypatc
     host.send_sync = lambda *event: events.append(event)
 
     async def exercise():
-        plugin = await extension.module.comfy_entrypoint()
+        plugin = extension.module.AstroPhotoExtension()
         await plugin.on_load()
-        again = await extension.module.comfy_entrypoint()
+        again = extension.module.AstroPhotoExtension()
         await again.on_load()
         assert plugin.runtime is again.runtime
         assert len([route for route in extension.routes if route.path == STATUS_PATH]) == 1

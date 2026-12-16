@@ -4,7 +4,6 @@ import asyncio
 import base64
 from contextlib import asynccontextmanager
 from io import BytesIO
-from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
@@ -165,41 +164,26 @@ def test_http_node_comparison_reuses_input_and_returns_real_png(tmp_path):
     source = tmp_path / "input.fit"
     fits.writeto(source, np.arange(512, dtype=np.float32).reshape(16, 32) / 512)
     initialize_storage_runtime(runtime)
-    job = SimpleNamespace(id=str(uuid4()), state="ready", result={"aligned": False})
-    current = BytesIO()
-    Image.new("L", (32, 16), 123).save(current, format="PNG")
-
-    def render(job_id, view):
-        assert job_id == job.id and view == "full"
-        return {"width": 32, "height": 16}, current.getvalue()
-
-    previews = SimpleNamespace(current_job=lambda *_: job, current_view=render)
-    runtime.processing_bundle = SimpleNamespace(previews=previews)
 
     async def run():
         async with _page(runtime) as (http, page, session):
             node = dict(session_id=session, target_id=str(uuid4()), node_id=4)
             fields = dict(node_id=4, target_id=node["target_id"], private_source=str(source),
-                          private_result_scope=str(uuid4()), preview_capability=True, parameters={"linked": True})
+                          preview_capability=True, parameters={"linked": True})
             post = http.post(BASE + "/commands", headers=AGENT, json=dict(session_id=session,
                 command_id=str(uuid4()), payload=dict(action="node_inspect", target_id=node["target_id"], node_id=4)))
             inspected = await (await _reply(page, post, "node_inspect", **fields)).json()
-            assert inspected["current_result"]["result_id"] == job.id
             assert "private_source" not in inspected
             selection = {**node, "input_ref": inspected["input_ref"]}
             post = http.post(BASE + "/node/compare", headers=AGENT, json=selection)
             response = await _reply(page, post, "node_inspect", **fields)
             assert response.status == 200
             reference = await response.json()
-            assert reference["result_id"] == job.id
-            assert [item["side"] for item in reference["images"]] == ["input", "current"]
+            assert [item["side"] for item in reference["images"]] == ["input"]
             for image in reference["images"]:
                 with Image.open(BytesIO(base64.b64decode(image["data"]))) as png:
                     assert png.size == (32, 16)
                     png.verify()
-            post = http.post(BASE + "/node/compare", headers=AGENT, json=dict(**selection, view="tl"))
-            partial = await (await _reply(page, post, "node_inspect", **fields)).json()
-            assert partial["error"]["code"] == "PREVIEW_UNALIGNED_USE_FULL"
 
     try:
         asyncio.run(run())

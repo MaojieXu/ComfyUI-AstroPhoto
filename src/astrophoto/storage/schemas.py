@@ -48,15 +48,8 @@ class NoticeAcknowledged(OutputModel):
 class StorageReset(OutputModel):
     step: ResetStep
     backup_path: str | None
-    moved: list[str]
-    copied_bytes: int | None = None
-    total_bytes: int | None = None
-    workspace_path: str | None = None
-    workspace_created: bool = False
     error: StorageFailure | None
     pending: bool = False
-    backup_available: bool = True
-    backup_reselect: bool = False
 
 
 class StorageStatus(OutputModel):

@@ -29,14 +29,12 @@ function mountPanel(controller: StorageLifecycleController) {
 
 test('keeps the completed rebuild receipt visible after the toast', () => {
   const { controller } = controllerFor('ready', {
-    step: 'completed', backup_path: 'D:/backups/rebuild-1', moved: [],
-    workspace_path: 'D:/media', workspace_created: true,
+    step: 'completed', backup_path: 'D:/backups/rebuild-1',
   });
   const wrapper = mountPanel(controller);
   try {
     expect(wrapper.text()).toContain('AstroPhoto data rebuilt.');
     expect(wrapper.text()).toContain('D:/backups/rebuild-1');
-    expect(wrapper.text()).toContain('New media will be stored in D:/media.');
   } finally {
     wrapper.unmount();
   }

@@ -227,7 +227,7 @@ test('refresh checks the lifecycle immediately when ready and keeps the other re
     notices = [{ id: 'other-page-notice', type: 'recovered' }];
     container.querySelector<HTMLButtonElement>('.ap-refresh-button')!.click();
     await expect.poll(() => counts().lifecycle).toBe(before.lifecycle + 1);
-    await expect.poll(() => counts().status).toBe(before.status + 1);
+    expect(counts().status).toBe(before.status);
     await expect.poll(() => counts().library).toBeGreaterThan(before.library);
     await expect.poll(() => counts().catalog).toBeGreaterThan(before.catalog);
     await expect.poll(() => app.extensionManager.toast.info.mock.calls.some(([title]) => title === 'Data directory notices')).toBe(true);
@@ -307,7 +307,7 @@ test('settings hides the rebuild entry while failure notifications retain diagno
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === lifecyclePath) return Response.json({ ...lifecycle(rebuilt ? 'ready' : 'waiting_retry'),
       error: rebuilt ? null : { code: 'RECOVERY_REQUIRED', message: 'Invalid storage settings.', details: { config_invalid: true } },
-      reset: rebuilt ? { step: 'completed', backup_path: 'C:/backup', moved: [], workspace_path: 'C:/new-media', workspace_created: true } : null });
+      reset: rebuilt ? { step: 'completed', backup_path: 'C:/backup' } : null });
     if (path.endsWith('/native-picker')) return Response.json({ status: 'selected', path: 'D:/User backups' });
     if (path === resetPath) {
       rebuilt = true;
@@ -475,7 +475,7 @@ test('settings storage reuses the sidebar lifecycle poll and shares its state', 
   let state: 'ready' | 'waiting_user' = 'ready';
   app.api.fetchApi.mockImplementation(async (path: string) => {
     if (path === lifecyclePath) return Response.json(state === 'ready'
-      ? { ...lifecycle('ready'), reset: { step: 'completed', backup_path: 'D:/shared-backup', moved: [] } }
+      ? { ...lifecycle('ready'), reset: { step: 'completed', backup_path: 'D:/shared-backup' } }
       : { ...lifecycle('waiting_user'), error: { code: 'RECOVERY_REQUIRED', message: 'Restore the database.' } });
     if (path === openPath) return Response.json({}, { status: 202 });
     return defaultResponse(path);

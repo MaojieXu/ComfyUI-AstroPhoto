@@ -2,9 +2,9 @@
 
 本指南记录 ComfyUI 官方设置组、开关、数字框和滑块的实现，供 AstroPhoto 表单开发参考。
 
-## 参考版本
+## 参考来源
 
-- ComfyUI Frontend：项目本地参考源码版本 1.59.6，见 [package.json](../reference/ComfyUI_frontend/package.json)。
+- 对照目标宿主的 ComfyUI Frontend 源码和[前端项目依赖](package.json)。
 - 官方内部源码用于理解实现；实际复用前应核对已安装的 `@comfyorg/design-system` 公开导出和项目现有适配，不直接从宿主内部路径导入。
 
 ## 设置组：开发模式

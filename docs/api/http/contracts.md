@@ -12,7 +12,7 @@
 
 | 操作 | 入参 | 结果、失败与副作用 |
 | --- | --- | --- |
-| `GET /status` | 无 | 返回 `extension`、`api_version`、`status`、`runtime`、`data_home`、`storage_instance_id`、`capabilities`、`compatibility` 和简要 `storage` 状态。`compatibility` 区分 `supported`、`unsupported`、`unverified`、`unavailable`；无法读取版本不等于不兼容。通知及其读取错误通过授权的存储接口查询。 |
+| `GET /status` | 无 | 返回运行时、节点注册、存储状态和可用能力。实际宿主和前端版本见启动日志。 |
 | `GET /mcp` | 无 | 可信本机调用返回 MCP 服务状态、地址、错误、已知连接、已关联的 Agent 登记和未能关联的登记标记，以及按页面和目标区分的最近画布操作者；登记不代表持续在线。 |
 | `POST /mcp/retry` | 空对象 | 可信同源前端重新尝试启动 MCP；正在启动或运行时复用现有服务。 |
 | `GET /storage/lifecycle` | 无 | 轻量返回生命周期状态、步骤、最近错误、重试及待确认通知，不扫描素材库。前端按状态低频查询，页面隐藏时暂停，重新显示或用户操作时立即刷新。 |
@@ -43,7 +43,7 @@
 
 ## 诊断
 
-**已实现。** 路由声明为 `instance_scope="runtime"` 的 typed action：不读取业务库、不执行 `check_instance`、不获取业务租约，因此业务库未开时仍可读取已打开的诊断库。查询与详情允许同源浏览器和通过私有别名校验的内置 MCP（`X-AstroPhoto-Agent: 1` 与匹配的 `X-AstroPhoto-Runtime-ID`，且没有浏览器来源头）；上报、通知与 ZIP 只允许本机同源浏览器。请求正文上限：搜索/详情/导出 8 KiB，上报与通知 4 KiB。诊断不可用时返回 `503 DIAGNOSTICS_UNAVAILABLE`，`error.details` 附 `stage` 和原因码。 [授权与分发](../../../.agents/features/abandoned/feature/2026-12-09_统一SQLite日志与MCP诊断/runtime-contract.md#httpmcp-身份和诊断结果)
+诊断入口使用运行时会话日志，独立于业务库就绪状态。浏览器按同源要求读取日志或提交事件，日志不可用时检查 `capabilities.diagnostics`。见[诊断模块](../../modules/diagnostics.md)。
 
 | 方法和路由 | 请求与结果 |
 | --- | --- |
@@ -195,17 +195,17 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 页面在画布 WebSocket 上发送 `{"cache_snapshot":{"revision":整数,"tabs":{标签实例 UUID: [节点执行 ID]}}}`。节点列表为 `null` 时保留该标签已知的节点。服务端用 `cache_result` 返回当前请求的修订号和 `error`，成功时 `error` 为 `null`。超限或无法解析的快照返回仅含错误码的 `cache_result`。标签快照与缓存归属由连接确定，连接结束后服务端清理该连接拥有的缓存。
 
-## 科学预览
+## 节点与科学预览
 
-旧版 `POST /node-components/fits-preview` 携带 cache_node 时需要对应的缓存来源。若该声明节点缺少文件源输入，返回 404 PREVIEW_NOT_FOUND。普通声明节点使用 `POST /node-components/preview`。
+以下路径相对于 `/astrophoto/v1`。画布先通过 WebSocket 同步标签和节点，再请求对应作用域的预览。见[工作流](../../modules/workflow.md#声明式预览与参数)。
 
-| 方法和路由 | 请求、结果与副作用 |
+| 接口 | 行为 |
 | --- | --- |
-| `GET /node-components/widgets` | 列出已注册节点的公共控件声明。新节点使用 `declared`，提供英文 `definition` 与中文 `zh`，包含端口、参数和组件绑定。`input`、`output` 和 `both` 模式绑定图像端口及可选的框选、点选控件，`files` 模式声明文件预览来源、关联端口、缓存，以及详情窗口声明的分析项与参数项（`inspector`，未声明时为 `null`）。运行节点使用宿主自身的执行入口。查询无需打开素材库。 |
-| `POST /node-components/preview` | 开库并同步标签后提交 `tab, graph, binning, target`。浏览器附递增的 `sequence`，迟到的不同快照返回 OPERATION_CANCELLED。节点输入支持字段值、`{node,port}` 连线和动态端口的有序连线数组。文件选择控件指定 `target.members_only=true` 和关联的目录输入时只返回当前成员清单，不渲染、不提交正式任务、不取代画布预览快照。按方向、端口与可选源帧标识返回帧清单、版本、原始及预览宽高和 Base64 PNG。省略帧时选首帧，空集合或无匹配帧只返回清单。列帧成功后选中帧处理失败时，错误 details 含 frames、frame，可提供 preview_reason。指定 compare_input 时可同时返回对应输入图。通道数不同则 independent_stretch 为 true，独立渲染并禁用滑动对照。只更新预览缓存。 |
-| `POST /node-components/fits-preview` | 素材库就绪后读取 FITS，接收 `image_path` 及可选的 `display_factor`、`display_linked`、`display_stretch_mode` 和 `cache_node`。倍率为 1、2、4、8、16，拉伸模式为 `none`、`normal`、`strong`。省略模式时沿用 `display_auto_stretch`，默认开启。成功时返回 `image/png` 正文，尺寸、通道数与位深位于 `X-Preview-Width`、`X-Preview-Height`、`X-Preview-Channels`、`X-Preview-Bitpix` 响应头。指定缓存节点时复用线性 FITS 并返回缓存图尺寸；直接预览返回原图尺寸，未指定倍率时按默认最长边缩放。 |
-| `GET /previews/settings`、`PUT /previews/settings` | 读取或保存默认倍率 `default_factor`。档位为 1、2、4、8、16。 |
-| `GET /fits/assets` | 可选 `after` 游标，分页列出已登记 FITS 名称和资产 ID；像素有效性在读取时检查。 |
-| `GET /previews/settings` | 返回画布预览尺寸与范围及设置修订号。 |
-| `PUT /previews/settings` | 接收 `expected_revision` 和 `canvas`，校验并保存画布预览尺寸。 |
-| `DELETE /node-results/{owner}` | 撤销节点结果作用域并释放相关预览。 |
+| `GET /node-components/widgets` | 按注册顺序返回 `nodes`。每项包含 `node_type`、`mode="declared"`、英文声明 `definition` 和中文声明 `zh`，无需等待存储就绪。 |
+| `POST /node-components/preview` | 请求含 `tab`、`graph`、`binning`、可选 `sequence` 和 `target`。目标由 `node`、`direction`、`port` 和可选 `frame` 定位。设置 `members_only` 时仅列候选。取图可指定 `mode`、`linked` 和 `compare_input`。 |
+| `GET /fits/assets` | 使用可选游标 `after` 列举登记的 FITS。 |
+| `GET /previews/settings` | 返回画布尺寸、上下限、默认倍率和修订号。 |
+| `PUT /previews/settings` | 提交 `expected_revision`、`canvas` 和可选 `default_factor`，拒绝过期修订。 |
+| `DELETE /node-results/{owner}` | 撤销节点结果作用域，正在准备的结果不能再发布。 |
+
+取图响应按需包含候选帧、当前帧、版本、原始及显示尺寸和 Base64 PNG。对照图使用 `before`，裁剪位置使用 `placement`。预览不触发正式执行或入库。连接关闭时取消未完成的渲染。

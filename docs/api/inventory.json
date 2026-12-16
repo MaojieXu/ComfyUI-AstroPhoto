@@ -1954,21 +1954,6 @@
       },
       {
         "auth": "storage",
-        "handler": "display_fits_preview",
-        "json_limit": 65536,
-        "method": "POST",
-        "path": "/node-components/fits-preview",
-        "request_body": "json",
-        "schemas": {
-          "body": {
-            "$ref": "#/http_schemas/models/validation.astrophoto.workflow.preview.routes.FitsPreviewInput"
-          }
-        },
-        "source": "src/astrophoto/workflow/preview/routes.py",
-        "status": 200
-      },
-      {
-        "auth": "storage",
         "handler": "get_preview_settings",
         "method": "GET",
         "path": "/previews/settings",
@@ -4191,38 +4176,6 @@
         "title": "CacheLimit",
         "type": "object"
       },
-      "CacheNode": {
-        "additionalProperties": false,
-        "properties": {
-          "node_id": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Node Id",
-            "type": "string"
-          },
-          "node_type": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Node Type",
-            "type": "string"
-          },
-          "tab_id": {
-            "format": "uuid",
-            "maxLength": 36,
-            "minLength": 36,
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-            "title": "Tab Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab_id",
-          "node_id",
-          "node_type"
-        ],
-        "title": "CacheNode",
-        "type": "object"
-      },
       "CalibrationCandidates": {
         "additionalProperties": false,
         "properties": {
@@ -6378,85 +6331,6 @@
           "confirmation_token"
         ],
         "title": "Comparisons",
-        "type": "object"
-      },
-      "Compatibility": {
-        "additionalProperties": true,
-        "properties": {
-          "components": {
-            "items": {
-              "$ref": "#/http_schemas/$defs/CompatibilityComponent"
-            },
-            "title": "Components",
-            "type": "array"
-          },
-          "state": {
-            "enum": [
-              "supported",
-              "unsupported",
-              "unverified"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state",
-          "components"
-        ],
-        "title": "Compatibility",
-        "type": "object"
-      },
-      "CompatibilityComponent": {
-        "additionalProperties": true,
-        "properties": {
-          "component": {
-            "title": "Component",
-            "type": "string"
-          },
-          "detected": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detected"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "range": {
-            "title": "Range",
-            "type": "string"
-          },
-          "state": {
-            "enum": [
-              "supported",
-              "unavailable",
-              "unsupported",
-              "unverified"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "supported": {
-            "title": "Supported",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "component",
-          "label",
-          "detected",
-          "supported",
-          "state",
-          "range"
-        ],
-        "title": "CompatibilityComponent",
         "type": "object"
       },
       "CreateDevice": {
@@ -8774,88 +8648,6 @@
         "title": "FileNamePage",
         "type": "object"
       },
-      "FileNodeWidget": {
-        "additionalProperties": true,
-        "properties": {
-          "cached": {
-            "title": "Cached",
-            "type": "boolean"
-          },
-          "inspector": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/InspectorBinding"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "mode": {
-            "const": "files",
-            "title": "Mode",
-            "type": "string"
-          },
-          "node_type": {
-            "title": "Node Type",
-            "type": "string"
-          },
-          "origin": {
-            "enum": [
-              "inputs",
-              "result",
-              "source"
-            ],
-            "title": "Origin",
-            "type": "string"
-          },
-          "port": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Port"
-          },
-          "result_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Result Key"
-          },
-          "source_slot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Slot"
-          }
-        },
-        "required": [
-          "node_type",
-          "mode",
-          "origin",
-          "port",
-          "source_slot",
-          "result_key",
-          "cached",
-          "inspector"
-        ],
-        "title": "FileNodeWidget",
-        "type": "object"
-      },
       "FileReceipt": {
         "additionalProperties": true,
         "properties": {
@@ -8983,79 +8775,6 @@
           "next"
         ],
         "title": "FitsPage",
-        "type": "object"
-      },
-      "FitsPreviewInput": {
-        "additionalProperties": false,
-        "properties": {
-          "cache_node": {
-            "anyOf": [
-              {
-                "$ref": "#/http_schemas/$defs/CacheNode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "display_auto_stretch": {
-            "default": true,
-            "title": "Display Auto Stretch",
-            "type": "boolean"
-          },
-          "display_factor": {
-            "anyOf": [
-              {
-                "enum": [
-                  1,
-                  16,
-                  2,
-                  4,
-                  8
-                ],
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Display Factor"
-          },
-          "display_linked": {
-            "default": true,
-            "title": "Display Linked",
-            "type": "boolean"
-          },
-          "display_stretch_mode": {
-            "anyOf": [
-              {
-                "enum": [
-                  "none",
-                  "normal",
-                  "strong"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Display Stretch Mode"
-          },
-          "image_path": {
-            "maxLength": 32767,
-            "minLength": 1,
-            "title": "Image Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "image_path"
-        ],
-        "title": "FitsPreviewInput",
         "type": "object"
       },
       "FitsQuery": {
@@ -10754,31 +10473,6 @@
         "title": "ImportSubmission",
         "type": "object"
       },
-      "InspectorBinding": {
-        "additionalProperties": true,
-        "properties": {
-          "analysis": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Analysis",
-            "type": "array"
-          },
-          "parameters": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Parameters",
-            "type": "array"
-          }
-        },
-        "required": [
-          "analysis",
-          "parameters"
-        ],
-        "title": "InspectorBinding",
-        "type": "object"
-      },
       "JobEntry": {
         "additionalProperties": true,
         "properties": {
@@ -12119,97 +11813,12 @@
         "title": "NodePath",
         "type": "object"
       },
-      "NodeWidget": {
-        "additionalProperties": true,
-        "properties": {
-          "mode": {
-            "enum": [
-              "both",
-              "input",
-              "output"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
-          "node_type": {
-            "title": "Node Type",
-            "type": "string"
-          },
-          "output_port": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Output Port"
-          },
-          "point": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Point"
-          },
-          "port": {
-            "title": "Port",
-            "type": "string"
-          },
-          "rectangle": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rectangle"
-          }
-        },
-        "required": [
-          "node_type",
-          "mode",
-          "port",
-          "rectangle",
-          "point"
-        ],
-        "title": "NodeWidget",
-        "type": "object"
-      },
       "NodeWidgets": {
         "additionalProperties": true,
         "properties": {
           "nodes": {
             "items": {
-              "discriminator": {
-                "mapping": {
-                  "both": "#/http_schemas/$defs/NodeWidget",
-                  "declared": "#/http_schemas/$defs/DeclaredWidget",
-                  "files": "#/http_schemas/$defs/FileNodeWidget",
-                  "input": "#/http_schemas/$defs/NodeWidget",
-                  "output": "#/http_schemas/$defs/NodeWidget"
-                },
-                "propertyName": "mode"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/http_schemas/$defs/NodeWidget"
-                },
-                {
-                  "$ref": "#/http_schemas/$defs/FileNodeWidget"
-                },
-                {
-                  "$ref": "#/http_schemas/$defs/DeclaredWidget"
-                }
-              ]
+              "$ref": "#/http_schemas/$defs/DeclaredWidget"
             },
             "title": "Nodes",
             "type": "array"
@@ -14559,11 +14168,6 @@
       "StorageReset": {
         "additionalProperties": true,
         "properties": {
-          "backup_available": {
-            "default": true,
-            "title": "Backup Available",
-            "type": "boolean"
-          },
           "backup_path": {
             "anyOf": [
               {
@@ -14575,23 +14179,6 @@
             ],
             "title": "Backup Path"
           },
-          "backup_reselect": {
-            "default": false,
-            "title": "Backup Reselect",
-            "type": "boolean"
-          },
-          "copied_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Copied Bytes"
-          },
           "error": {
             "anyOf": [
               {
@@ -14601,13 +14188,6 @@
                 "type": "null"
               }
             ]
-          },
-          "moved": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Moved",
-            "type": "array"
           },
           "pending": {
             "default": false,
@@ -14620,47 +14200,15 @@
               "completed",
               "failed",
               "preparing",
-              "rebuilding",
-              "reopening",
-              "verifying"
+              "rebuilding"
             ],
             "title": "Step",
             "type": "string"
-          },
-          "total_bytes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Total Bytes"
-          },
-          "workspace_created": {
-            "default": false,
-            "title": "Workspace Created",
-            "type": "boolean"
-          },
-          "workspace_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Workspace Path"
           }
         },
         "required": [
           "step",
           "backup_path",
-          "moved",
           "error"
         ],
         "title": "StorageReset",
@@ -15856,9 +15404,6 @@
             "title": "Capabilities",
             "type": "object"
           },
-          "compatibility": {
-            "$ref": "#/http_schemas/$defs/Compatibility"
-          },
           "data_home": {
             "title": "Data Home",
             "type": "string"
@@ -15904,8 +15449,7 @@
           "data_home",
           "storage_instance_id",
           "storage",
-          "capabilities",
-          "compatibility"
+          "capabilities"
         ],
         "title": "SystemStatus",
         "type": "object"
@@ -18383,9 +17927,6 @@
       },
       "validation.astrophoto.system.schemas.NotificationReport": {
         "$ref": "#/http_schemas/$defs/NotificationReport"
-      },
-      "validation.astrophoto.workflow.preview.routes.FitsPreviewInput": {
-        "$ref": "#/http_schemas/$defs/FitsPreviewInput"
       },
       "validation.astrophoto.workflow.preview.routes.PreviewRequest": {
         "$ref": "#/http_schemas/$defs/astrophoto__workflow__preview__routes__PreviewRequest"

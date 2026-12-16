@@ -151,7 +151,7 @@ export async function onlineCanvas(host:ComfyApp, request:Request, access:Access
   const result = { state:'completed',canvas_id };
   const bindings = await nodeBindings(host);
   const definitions = new Map<string,Definition>();
-  for (const [id,b] of bindings) if (b.mode==='declared') definitions.set(id,b.definition);
+  for (const [id,b] of bindings) definitions.set(id,b.definition);
   const writing = ['draft_patch','draft_replace','draft_update'].includes(String(action));
   guard(writing);
   const graph = host.rootGraph;

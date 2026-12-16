@@ -36,7 +36,7 @@ def imported_names(path, node):
 def test_registered_library_handlers_have_no_database_dependency():
     from astrophoto.api.routes import route_specs
 
-    routes = route_specs(SimpleNamespace(processing_bundle=None))
+    routes = route_specs(SimpleNamespace())
     paths = set()
     for spec in routes:
         if spec.typed:

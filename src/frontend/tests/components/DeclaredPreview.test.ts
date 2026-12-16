@@ -43,7 +43,7 @@ function setup(batch = false, selectionMode = false, rgb=false, fileSource=false
   const nodes: object[] = [];
   const host = { ...app, rootGraphOrUndefined: { nodes }, canvas: { read_only: false },
     extensionManager: { ...app.extensionManager, workflow } } as unknown as ComfyApp;
-  const type = crop ? (batch?'TestCropBatch':'TestCrop') : fileSource ? 'AstroPhotoFileSource' : selectionMode ? 'AstroPhotoExtractFiles' : batch ? 'TestMultiplyPixelsBatch' : 'TestMultiplyPixels';
+  const type = crop ? (batch?'FixtureCropBatch':'FixtureCrop') : fileSource ? 'AstroPhotoFileSource' : selectionMode ? 'AstroPhotoExtractFiles' : batch ? 'FixtureMultiplyPixelsBatch' : 'FixtureMultiplyPixels';
   const config = binding(type, {
     inputs: [field('image', batch ? 'FOLDER_PATH' : 'IMAGE_PATH')],
     outputs: [field('result', batch ? 'FOLDER_PATH' : 'IMAGE_PATH')],
@@ -261,9 +261,9 @@ test('edits refresh only the edited node and pause in background', async () => {
 test('folder source keeps its source widget, named output edge and numeric Autogrow order', () => {
   const folder = (id: number) => ({ id, comfyClass: 'AstroPhotoFolderSource', widgets: [{ name: 'source', value: 'dir' + id }] });
   const parents = [folder(10), folder(2)];
-  const aggregate = { id: 3, comfyClass: 'AstroPhotoAggregate', inputs: [{ name: 'folders.folder10' }, { name: 'folders.folder2' }],
+  const aggregate = { id: 3, graph: {}, comfyClass: 'FixtureAggregate', inputs: [{ name: 'folders.folder10' }, { name: 'folders.folder2' }],
     getInputNode: (i: number) => parents[i], getInputLink: () => ({ origin_slot: 0 }) };
-  const batch = { id: 4, comfyClass: 'TestMultiplyPixelsBatch', inputs: [{ name: 'image' }],
+  const batch = { id: 4, graph: {}, comfyClass: 'FixtureMultiplyPixelsBatch', inputs: [{ name: 'image' }],
     getInputNode: () => parents[1], getInputLink: () => ({ origin_slot: 0 }) };
   const bindings = new Map<string, NodeBinding>();
   for (const entry of [
@@ -464,7 +464,7 @@ test('switching resolution and remounting a workflow keep the selected sequence 
 test('rewiring a different slot of the same source clears the old image before rendering', async () => {
   const { mount, requests } = setup();
   const a = mount(1), b = mount(2);
-  a.node.comfyClass = 'TestSplitPlanes';
+  a.node.comfyClass = 'FixtureSplitPlanes';
   b.bindings.set(a.node.comfyClass, binding(a.node.comfyClass, {
     outputs: ['red', 'green_1', 'green_2', 'blue'].map(name => field(name, 'IMAGE_PATH')),
   }));

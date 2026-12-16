@@ -1,4 +1,4 @@
-"""Sync native ComfyUI Chinese node messages with the node declarations."""
+"""Generate ComfyUI node messages and category labels from the node declarations."""
 
 import argparse
 import json
@@ -11,8 +11,10 @@ if str(ROOT / "src") not in sys.path:
 
 from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
 from astrophoto.workflow import SoftwareBundle, register_nodes
+from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
+from astrophoto_software.basic_nodes.registry import GROUPS, NAME
 
-LOCALES = ROOT / "locales/zh"
+LOCALES = ROOT / "locales"
 
 
 def localized_definitions(*node_bundles: SoftwareBundle):
@@ -26,13 +28,24 @@ def localized_definitions(*node_bundles: SoftwareBundle):
 
 
 def sync(check=False):
-    path = LOCALES / "nodeDefs.json"
-    source = json.loads(path.read_text(encoding="utf-8"))
-    expected = localized_definitions()
-    if check and source != expected:
-        return False
-    if not check:
-        path.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    """Regenerate the basic categories while preserving Core labels and other messages."""
+    resources = {LOCALES / "zh/nodeDefs.json": localized_definitions(BasicNodesBundle)}
+    core_keys = {part for entry in CORE_DEFINITIONS for part in entry.node.category.split("/")[1:]}
+    labels = [NAME, *((en, zh) for en, zh, _ in GROUPS)]
+    for language in ("en", "zh"):
+        path = LOCALES / language / "main.json"
+        messages = json.loads(path.read_text(encoding="utf-8"))
+        categories = {key: value for key, value in messages["nodeCategories"].items() if key in core_keys}
+        for en, zh in labels:
+            categories[en] = en if language == "en" else zh
+        resources[path] = {**messages, "nodeCategories": categories}
+
+    for path, expected in resources.items():
+        if check:
+            if json.loads(path.read_text(encoding="utf-8")) != expected:
+                return False
+        else:
+            path.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return True
 
 

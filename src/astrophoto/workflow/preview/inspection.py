@@ -1,4 +1,4 @@
-"""Inspect the input and current result of a live canvas node."""
+"""Resolve and render a live canvas input without exposing its file path."""
 
 import asyncio
 import base64
@@ -32,14 +32,6 @@ class NodeTuning:
         self.runtime = runtime
         self.inputs = OrderedDict()
 
-    @property
-    def service(self):
-        bundle = self.runtime.processing_bundle
-        service = bundle.previews if bundle is not None else None
-        if service is None:
-            raise StorageError("PREVIEW_UNAVAILABLE")
-        return service
-
     def _path(self, source):
         if self.runtime.storage is None:
             raise StorageError("STORAGE_UNAVAILABLE",
@@ -72,10 +64,9 @@ class NodeTuning:
                     raise StorageError("SOURCE_CHANGED")
 
     async def inspect(self, session, reply):
-        source = reply.pop("private_source", None)
-        scope = reply.pop("private_result_scope", None)
-        reply.pop("private_formal", None)
-        provenance = reply.pop("private_provenance", [])
+        source = reply.get("private_source")
+        provenance = reply.get("private_provenance", [])
+        reply = {key: value for key, value in reply.items() if not key.startswith("private_")}
         if not reply.get("preview_capability"):
             return {**reply, "input_state": "unsupported"}
         if not source:
@@ -109,15 +100,7 @@ class NodeTuning:
         self.inputs.move_to_end(ref)
         if len(self.inputs) > 256:
             self.inputs.popitem(last=False)
-        summary = {**reply, "input_state": "available", "input_ref": ref, "current_result_state": "missing"}
-        job = await asyncio.to_thread(self.service.current_job, scope, source, reply["parameters"]) if scope else None
-        if job is not None:
-            summary["current_result_state"] = job.state
-            if job.state == "ready":
-                summary["current_result"] = {"result_id": job.id, "aligned": job.result["aligned"]}
-            elif job.result.get("error"):
-                summary["current_result_error"] = job.result["error"]
-        return summary
+        return {**reply, "input_state": "available", "input_ref": ref}
 
     def _input(self, ref, target):
         value = self.inputs.get(ref)
@@ -127,7 +110,7 @@ class NodeTuning:
         return value
 
     async def compare(self, request, live):
-        """Compare the bound source and current result without changing the reference's target."""
+        """Render the selected input only after rechecking the live reference."""
         target = (request["session_id"], request["target_id"], request["node_id"])
         ref = request["input_ref"]
         # Live inspection may refresh or evict references while the page replies.
@@ -142,21 +125,9 @@ class NodeTuning:
         view = request.get("view", "full")
         if view not in fits.VIEWS:
             raise StorageError("INVALID_REQUEST")
-        result = current.get("current_result")
-        if result and not result["aligned"] and view != "full":
-            raise StorageError("PREVIEW_UNALIGNED_USE_FULL")
-        # Path resolution queries the library. render_view verifies the source before and after reading.
-        before = await asyncio.to_thread(lambda: render_view(
+        geometry, data = await asyncio.to_thread(lambda: render_view(
             self._path(value.source), DisplayRequest(), view, expected=value.revision))
-        images = [("input", before)]
-        if result:
-            after = await asyncio.to_thread(self.service.current_view, result["result_id"], view)
-            images.append(("current", after))
         return {
-            "images": [{"side": side, "geometry": geometry, "data": base64.b64encode(data).decode("ascii")}
-                       for side, (geometry, data) in images],
-            "view": view, "input_ref": request["input_ref"],
-            "result_id": result["result_id"] if result else None,
-            "effective_parameters": current["parameters"],
-            "aligned": result["aligned"] if result else True,
+            "images": [{"side": "input", "geometry": geometry, "data": base64.b64encode(data).decode("ascii")}],
+            "view": view, "input_ref": ref, "effective_parameters": current["parameters"],
         }

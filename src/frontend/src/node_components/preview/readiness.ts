@@ -13,7 +13,7 @@ export function missingPreview(graph:Graph, bindings:Map<string,NodeBinding>, id
     visited.add(key);
     const row = graph[key];
     const binding = row && bindings.get(row.type);
-    if (binding?.mode!=='declared') return;
+    if (!binding) return;
     const def = chinese ? binding.zh : binding.definition;
     const ports:string[] = [];
     const parents:string[] = [];

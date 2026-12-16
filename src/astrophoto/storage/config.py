@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..core.config import CANVAS_PREVIEW_MAX, CANVAS_PREVIEW_MIN, DEFAULT_CANVAS_PREVIEW, read_json, write_json_atomically
 from ..core.errors import FailureEvidence, StorageError
@@ -90,8 +90,6 @@ class _StorageSettings(BaseModel):
     location_quotas: dict[str, Annotated[int, Field(ge=0, le=MAXIMUM_BYTES)]] = {}
     workspace_order: list[WorkspaceId] | None = None
     settings_restore_event_id: Annotated[UUID, Field(strict=False)] | None = None
-    # The processing bundle owns the shape of its own section.
-    software: dict[str, JsonValue] = {}
 
 
 def _validated(settings: dict) -> dict:

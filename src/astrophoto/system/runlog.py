@@ -337,8 +337,6 @@ def _entry(event: LogEvent) -> dict[str, object]:
             body += f" ({target}: {validation_type})"
         if detail := attributes.get("failure_detail"):
             body += f" ({detail})"
-        if event.reason_code == "retired_diagnostics_field":
-            body += ". Reload AstroPhoto in the client that sent this report."
     return {
         "timestamp": datetime.fromtimestamp(event.occurred_at_ms / 1000, UTC).isoformat(
             timespec="milliseconds").replace("+00:00", "Z"),

@@ -22,7 +22,6 @@ def test_status_distinguishes_database_health_errors_from_internal_defects(caplo
         node_registered=lambda: True,
         routes_registered=True,
         trusted_local=True,
-        processing_bundle=None,
         config=SimpleNamespace(extension_id="test", version="1", data_home=tmp_path),
         lifecycle=lifecycle,
     )
@@ -45,7 +44,7 @@ def test_status_reports_lifecycle_error_without_private_details(tmp_path):
     lifecycle = StorageLifecycle(tmp_path / "data", lambda: (_ for _ in ()).throw(failure))
     runtime = SimpleNamespace(
         node_registered=lambda: True, routes_registered=True, trusted_local=True,
-        processing_bundle=None, config=SimpleNamespace(extension_id="test", version="1"), lifecycle=lifecycle,
+        config=SimpleNamespace(extension_id="test", version="1"), lifecycle=lifecycle,
     )
     initial = status_payload(runtime)
     assert initial["storage"]["error"] is None
@@ -82,7 +81,7 @@ def test_notice_read_failure_preserves_lifecycle_status_and_error(tmp_path, monk
     assert failed["notice_error"]["code"] == "RECOVERY_REQUIRED"
     runtime = SimpleNamespace(
         node_registered=lambda: True, routes_registered=True, trusted_local=True,
-        processing_bundle=None, config=SimpleNamespace(extension_id="test", version="1"), lifecycle=lifecycle,
+        config=SimpleNamespace(extension_id="test", version="1"), lifecycle=lifecycle,
     )
     public = status_payload(runtime)
     assert public["storage"]["notice_error"] is None
