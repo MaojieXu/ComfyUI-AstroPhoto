@@ -54,7 +54,7 @@ export function registerNodeComponents(host: ComfyApp, bundles: readonly Fronten
     name: 'AstroPhoto.NodeComponents',
     beforeRegisterNodeDef(_, data) {
       // Software adapters can own native nodes without a shared component declaration.
-      if (source && data.python_module === source && !bundles.some(bundle => bundle.nodeAvailability?.owns(data.name))) {
+      if (source && data.python_module === source && !bundles.some(bundle => !bundle.visibility && bundle.nodeAvailability?.owns(data.name))) {
         required.add(data.name);
       }
     },

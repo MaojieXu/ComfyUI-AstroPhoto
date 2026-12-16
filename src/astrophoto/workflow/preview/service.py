@@ -310,6 +310,11 @@ class PreviewService:
                 self.store.check_active(tab_node_scope(tab, node))
 
         with ExitStack() as resources:
+            software = getattr(self.storage, "software", None)
+            if software is not None:
+                resources.enter_context(software.use(
+                    self.registry[planner.graph[k].type].bundle_id for k, _, _ in planner.memo
+                ))
             for k in {k for k, _, _ in planner.memo}:
                 resources.enter_context(self.store.use(tab_node_scope(tab, k)))
             for path in call.sources:
@@ -629,6 +634,7 @@ class PreviewService:
                 if not version or version.id != image.version:
                     raise StorageError("SOURCE_CHANGED", f"Candidate {image.version} was replaced")
                 self.cache.hold(version, resources)
+            self._hold_versions(resources, version)
             with self._lock(version.call.key):
                 self._verify(version.call)
                 if not version.paths:
@@ -654,6 +660,24 @@ class PreviewService:
         """Return best then current using the same actual display curve."""
         return (await _plan_in_thread(self._compare, image))[:2]
 
+    def _hold_versions(self, resources, *versions):
+        """A cached comparison can render after the original request has finished."""
+        software = getattr(self.storage, "software", None)
+        if software is None:
+            return
+        pending = [version.call for version in versions]
+        seen = set()
+        keys = set()
+        while pending:
+            call = pending.pop()
+            if call in seen:
+                continue
+            seen.add(call)
+            if call.entry:
+                keys.add(call.entry.bundle_id)
+            pending.extend(source for inputs in call.inputs.values() for source, _ in inputs)
+        resources.enter_context(software.use(keys))
+
     def _compare(self, image):
         scope, _, port, _ = image.slot
         with ExitStack() as resources:
@@ -663,6 +687,7 @@ class PreviewService:
                 current = self._current(image)
                 for version in (best, current):
                     self.cache.hold(version, resources)
+            self._hold_versions(resources, best, current)
 
             def checkpoint():
                 self.store.check_active(scope)

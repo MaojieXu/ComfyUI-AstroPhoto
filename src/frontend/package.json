@@ -25,7 +25,7 @@
     "build": "vite build",
     "test": "vite build && vitest run",
     "typecheck": "vue-tsc --noEmit",
-    "lint": "cd ../.. && eslint --config src/frontend/eslint.config.mjs src/frontend/src src/frontend/frontend-entry.ts --max-warnings 0",
+    "lint": "cd ../.. && eslint --config src/frontend/eslint.config.mjs src/frontend/src src/frontend/frontend-entry.ts \"src/astrophoto_software/*/frontend/**/*.{ts,tsx}\" --max-warnings 0",
     "watch": "vite build --watch",
     "test:host": "node tests/host/host-runtime.mjs",
     "test:equipment-host": "node tests/host/equipment-host.mjs",

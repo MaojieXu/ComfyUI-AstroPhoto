@@ -14,6 +14,7 @@ basic_nodes/
 ├── bundle.py
 ├── environment.py
 ├── registry.py
+├── frontend/                         # 软件管理卡片、详情页、接口与双语文案
 ├── nodes/
 │   ├── __init__.py
 │   ├── imaging.py
@@ -33,7 +34,14 @@ basic_nodes/
 
 Basic Nodes 用 `get_env=cache(BasicNodesEnvironment)` 延迟创建并复用环境。注册时只保存提供者，节点运行时通过 `ctx.env` 使用它。每帧的像素、参数和输出路径留在本次调用内。叠加时，环境负责分块交付数据，节点决定使用中值还是 Sigma 剔除。
 
-软件需要专属设置或交互时再增加 `frontend/`。现有基础节点通过公共控件呈现，普通算法无需独立前端工程。界面接入见[前端模块](frontend.md)。
+## 软件启停
+
+在「设置 → 软件管理」中，点击基础节点卡片查看状态、节点数量与分组。右侧开关独立操作，首次默认启用。选择保存在当前数据根的 `config/settings.json` 中，切换立即生效，重启后恢复。
+
+- [公共生命周期](../../src/astrophoto/software/lifecycle.py) 管理由宿主装配的 Software。Core 始终可用。软件 ID 和节点归属来自注册表，节点类始终保留，已有画布可以继续打开。
+- 正在提交、排队、执行或生成预览时拒绝停用，开关保持开启。任务完成后用户可再次操作。只有画布上放置了节点不会阻止停用。
+- 停用后，AstroPhoto 目录、ComfyUI 原生节点库及搜索、MCP 发现与添加同步隐藏相应节点。执行按宿主输出分支校验，独立有效的输出仍可运行。共享预览服务在使用缓存前检查目标及上游节点。
+- 专属界面放在 [frontend/](../../src/astrophoto_software/basic_nodes/frontend/)，经 [frontend-entry.ts](../../src/frontend/frontend-entry.ts) 接入公共软件管理页。普通算法继续复用公共控件。详见[启停接口](../api/http/contracts.md#软件启停)。
 
 ## 节点结构
 
@@ -248,11 +256,18 @@ point_components = (view, PointsSelector(view, points))
 
 ## 测试结构
 
-**凡涉及具体 Software 的测试，一律由该 Software 在 `src/astrophoto_software/<软件名>/tests/` 下独立维护和运行。** 这一规则覆盖业务、算法、参数、控件、执行环境、性能、压力及配套夹具和样本。即使只验证注册、发行、真实宿主或跨模块集成契约，也不得放入项目根 `tests/`。
+按[测试所有权](../testing.md#测试所有权)和[测试分层](../testing.md#测试分层)选择用例。具体 Software 的测试、夹具和样本全部归自己的 `tests/`，包括前端、注册、发行、真实宿主和跨模块用例。
 
-根 [tests/](../../tests/) 只验证独立于具体 Software 的公共框架和 Core 行为。禁止直接或间接导入具体 Software、复用其实现或夹具、硬编码其名称、路径、节点 ID 或发行文件。新增 Software 不应要求修改根 `tests/`。
+以基础节点启停为例，以下是新增用例的落点。按独立风险选择，已有覆盖无需重写。
 
-例如，验证公共注册器能否拒绝重复 ID，可在根目录用最小独立节点声明。验证裁剪节点在 ComfyUI 中注册后能否通过 MCP 预览，即使横跨宿主、画布和预览服务，也应放在 `basic_nodes/tests/integration/`。
+| 目录 | 入口与通过条件 |
+| --- | --- |
+| `unit/` | 给定任务依赖图，只有参与输出的基础节点会阻止停用。 |
+| `integration/` | 保存停用状态并重新打开数据根，确认预览和正式执行均受限。 |
+| `contract/` | 调用启停接口，验证布尔输入、状态字段和忙碌错误码 `SOFTWARE_BUSY`。 |
+| `frontend/` | 在组件中点击开关，忙碌时仍显示开启并给出原因。按需在该目录内分层。 |
+| `e2e/` | 在真实宿主停用后，通过原生搜索和 MCP 核对节点不可用，重新启用后可再次添加。 |
+| `performance/` | 用固定图像重复处理，比较耗时与峰值内存并核对结果。 |
 
 以下为 [Basic Nodes 测试目录](../../src/astrophoto_software/basic_nodes/tests/) 的主要文件。
 
@@ -261,11 +276,14 @@ tests/
 ├── conftest.py                      # 共享图像、临时文件和按需创建的执行环境
 ├── cases.py                         # 参数化用例和预期值
 ├── checks.py                        # 集成与压力用例共用的结果对照
+├── host/canvas-e2e.mjs              # 现有真实宿主画布脚本，显式运行
+├── frontend/                        # 管理卡片、开关和目录联动
 ├── unit/nodes/
 │   ├── test_gaussian_denoise.py
 │   ├── test_background_extraction.py
 │   └── …
 ├── integration/
+│   ├── test_software.py             # 持久化、忙碌保护与执行准入
 │   ├── test_environment.py          # 真实 FITS 读写、帧方向和尺寸
 │   ├── test_registration.py         # 注册、分类、参数和端口
 │   ├── test_preview.py              # 预览与正式输出对照
@@ -275,11 +293,5 @@ tests/
 └── performance/
     └── stress.py                    # 显式运行的压力用例
 ```
-
-| 层级 | 如何选择用例 |
-| --- | --- |
-| 单元 | 对有独立算法的 `nodes/<模块>.py`，在 `unit/nodes/test_<模块>.py` 用内存数组验证公式、参数边界和异常输入。一个文件内的多种模式共用参数化用例。 |
-| 集成 | 涉及真实 FITS、执行器、预览服务或多节点协作时，按场景验证。算法已覆盖的参数组合只选代表值。环境读写和注册清单在这一层验证，避免再建同名的单元测试。 |
-| 性能与压力 | 大批量、额外倍率和资源压力按需独立运行。`stress.py` 不由普通 pytest 自动收集。 |
 
 从仓库根目录运行 `uv run pytest src/astrophoto_software/basic_nodes/tests` 即可覆盖常规单元和集成用例。根目录直接运行 `uv run pytest` 使用项目级测试范围。[CI](../../.github/workflows/ci.yml) 单独执行各 Software 的测试。分层命令见[测试说明](../../src/astrophoto_software/basic_nodes/tests/README.md)。

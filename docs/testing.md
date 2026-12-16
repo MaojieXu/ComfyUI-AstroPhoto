@@ -9,18 +9,30 @@
 按以下顺序确定落点，命中后无需继续判断。
 
 1. 用例需要某个 Software 的节点、参数、配置、依赖、夹具、样本或发行文件，归该 Software。一次涉及多个 Software 时，由发起并验证该场景的 Software 维护。
-2. 与具体 Software 无关的公共前端行为放在 [src/frontend/tests/](../src/frontend/tests/)。组件用例使用 `*.test.ts`，公共真实宿主浏览器脚本放在其 `host/` 下。
+2. 与具体 Software 无关的公共前端行为放在 [src/frontend/tests/](../src/frontend/tests/)。组件用例使用 `*.test.ts`，新增公共前端端到端用例放在 `e2e/`。
 3. 与具体 Software 无关的公共框架和 Core 行为放在根 [tests/](../tests/)，按下表选择目录。
 
 | 根目录 | 验证对象 |
 | --- | --- |
 | `tests/backend/` | 公共服务、数据一致性、缓存、并发和资源释放 |
 | `tests/nodes/` | Core 节点、通用声明、注册与执行机制 |
-| `tests/integration/` | 公共模块协作，如设备变更后的查询、HTTP 请求与数据库写入 |
+| `tests/e2e/` | 从真实入口验证跨公共模块的完整流程，且不依赖任何具体 Software |
 | `tests/mcp/` | MCP 协议、工具发现、会话和公共业务契约 |
 | `tests/packaging/` | 通用发行流程、元数据、导入和包边界 |
 | `tests/host/` | 独立于具体 Software 的 ComfyUI 宿主适配 |
 | `tests/support/`、`tests/assets/` | 公共测试替身、共享夹具与可重建的数据工具 |
+
+### 新增测试的目录结构
+
+采用模块优先、层级次之的顺序。下表列出可选路径，按实际风险创建有用例的目录。现有文件保持原位，扩展已有场景可在原文件中补充断言。
+
+| 归属 | 测试根目录 | 按需创建的子目录 |
+| --- | --- | --- |
+| 公共 Python 模块 | `tests/<backend、mcp、nodes、host 或 packaging>/` | `unit/`、`integration/`、`contract/` |
+| 公共前端 | `src/frontend/tests/` | `unit/`、`integration/`、`contract/`、`e2e/` |
+| 具体 Software | `src/astrophoto_software/<软件名>/tests/` | `unit/`、`integration/`、`contract/`、`frontend/`、`e2e/`、`performance/` |
+
+按主要断言选目录。例如 HTTP 写入 SQLite 后回读记录放在 `tests/backend/integration/`，验证客户端依赖的响应结构放在 `tests/backend/contract/`。已有 `tests/integration/` 继续收集原有公共集成用例。Python 用例命名为 `test_<行为>.py`，Vitest 用例命名为 `<行为>.test.ts`。
 
 ### 根目录的依赖限制
 
@@ -33,26 +45,38 @@
 
 | 需要证明的行为 | 测试位置 |
 | --- | --- |
-| 公共注册器拒绝两个同 ID 的最小声明 | `tests/nodes/` |
+| 公共注册器拒绝两个同 ID 的最小声明 | `tests/nodes/unit/` |
 | 高斯降噪在不同预览倍率下正确换算半径 | `basic_nodes/tests/unit/nodes/` |
 | 裁剪节点在宿主注册后能通过 MCP 预览 | `basic_nodes/tests/integration/` |
-| 入库接口收到无效字段时返回对应错误 | `tests/integration/` |
-| 通用打包器拒绝包含测试数据的构件 | `tests/packaging/`，使用独立构件样本 |
+| 入库接口收到无效字段时返回对应错误 | `tests/backend/contract/` |
+| 通用打包器拒绝包含测试数据的构件 | `tests/packaging/unit/`，使用独立构件样本 |
 | 发行包能导入指定 Software 并注册预期节点 | 该 Software 的 `tests/integration/` |
 
 上表给出归属规则。判断现有用例时还需沿调用链检查间接依赖，不能仅凭目录或导入语句断定已完成隔离。
 
 ## 测试分层
 
-| 层级 | 适用场景 | 验证重点 |
-| --- | --- | --- |
-| 单元 | 独立函数、类、算法 | 用小型内存数据验证公式、边界和失败条件 |
-| 集成 | 真实文件、SQLite、HTTP、执行器或多个组件协作 | 核对接口回执与最终状态，例如文件内容和数据库归属 |
-| 端到端 | 在真实宿主或客户端完成用户操作 | 从操作入口验证到最终产物，记录实际使用的环境 |
-| 性能 | 固定输入和环境，重复测量 | 比较耗时、吞吐或峰值内存，同时检查输出正确性 |
-| 压力 | 大批量、资源限制、取消或中断 | 检查资源释放、部分失败和已有结果是否仍可用 |
+每格给出测试入口和通过条件。选择能直接证明预期结果的层级，只有新增独立风险时才补充其他层级。
 
-回归验证可从以上各层选择。无需为同一行为额外建立一套回归用例。Software 内部的目录、文件命名和实例见 [Software 测试结构](modules/software.md#测试结构)。
+| 层级 | 前端 | 后端 | MCP |
+| --- | --- | --- | --- |
+| 单元 `unit` | 输入非法参数，表单校验返回对应字段错误 | 给定任务状态，拒绝非法转换 | 传入工具参数，转换后的服务调用参数正确 |
+| 集成 `integration` | 点击开关，模拟请求失败，界面保持原状态并提示原因 | 发起 HTTP 请求，核对 SQLite 记录和文件归属 | 用 MCP 客户端发现并调用工具，通过服务回读实际变更 |
+| 契约 `contract` | 用接口样本验证字段、事件及错误解析 | 请求真实路由，核对状态码、字段类型和错误码 | 从客户端核对工具名称、参数 Schema、结果结构和错误语义 |
+| 端到端 `e2e` | 从界面导入素材并查看结果 | 追踪同一任务直至终态，回读记录和产物 | 由真实客户端发起任务，查询进度并读取最终结果 |
+
+### 跨模块端到端测试
+
+按用户入口组织关键流程。前端和 MCP 入口分别验证操作可达，后端结果可作为同一用例的最终断言。收到任务 ID 仅表示已受理。记录实际使用的宿主、客户端和最终可读取的产物。依赖具体 Software 时，整条流程归对应 Software，见 [Software 测试结构](modules/software.md#测试结构)。
+
+### 专项测试
+
+专项风险可跨层验证。回归时复用已有用例，避免另建重复套件。
+
+- **权限与隔离**。尝试跨工作区访问受限文件，核对拒绝结果及原文件未被修改。
+- **并发与恢复**。在任务运行时取消、重试或中断，核对终态、锁释放和已有结果的完整性。
+- **性能与资源**。固定 FITS 输入与环境，重复记录耗时、吞吐及峰值内存。先核对输出正确性，再与基线比较。压力场景还要检查部分失败后的资源释放。
+- **运行环境兼容性**。在项目支持的解释器、操作系统和实际接入的外部工具环境中验证关键路径，记录实测组合。
 
 ## 编写与清理
 
@@ -82,12 +106,12 @@
 | MCP | `uv run pytest tests/mcp` |
 | 发行边界 | `uv run pytest tests/packaging` |
 | Basic Nodes 常规测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
-| 公共前端组件 | `pnpm -C src/frontend test` |
+| 公共及 Software 前端构建与测试 | `pnpm -C src/frontend test` |
 | 单个前端文件 | `pnpm -C src/frontend exec vitest run tests/components/NodeCatalog.test.ts` |
 
-[pytest 配置](../pyproject.toml) 的 `testpaths` 只选择根目录下的节点、打包、后端、集成和 MCP 测试。各 Software 目录单独指定。性能与压力脚本按需显式运行，避免进入常规收集范围。
+[pytest 配置](../pyproject.toml) 的 `testpaths` 只选择根目录下的节点、打包、后端、集成和 MCP 测试。各 Software 目录单独指定。`tests/host/` 和 `tests/e2e/` 不在默认收集范围。新增入口时核对实际运行命令和 CI，目录存在不代表自动执行。性能与压力脚本按需显式运行，避免进入常规收集范围。
 
-前端 `test` 先构建再运行 Vitest，浏览器提供者为 Playwright Chromium。单独运行 Vitest 时不会自动重建发行产物。依赖准备见[常用命令](development.md#常用命令)。
+前端 `test` 先构建再运行 Vitest，浏览器提供者为 Playwright Chromium。[Vitest 配置](../src/frontend/vitest.config.mts) 同时收集公共前端和各 Software 的 `tests/frontend/**/*.test.ts`。按 Software 单独验证可用 `pnpm -C src/frontend exec vitest run ../astrophoto_software/basic_nodes/tests/frontend`。单独运行 Vitest 时不会自动重建发行产物。依赖准备见[常用命令](development.md#常用命令)。
 
 ### 真实宿主验证
 
@@ -102,6 +126,6 @@ pnpm -C src/frontend test:host
 
 ### CI 与验证结果
 
-[CI 配置](../.github/workflows/ci.yml) 定义版本矩阵和执行命令。Linux 作业分组执行公共 Python 测试，单独收集 `src/astrophoto_software/*/tests`，并通过 [HTTP 观察器](../tests/library_http_report.py) 记录集成请求。主版本作业额外执行前端检查、核对 `js/` 并上传发行构件。Windows 作业验证运行依赖安装、依赖一致性和科学计算包导入。
+[CI 配置](../.github/workflows/ci.yml) 定义版本矩阵和执行命令。Linux 作业分组执行公共 Python 测试，单独收集 `src/astrophoto_software/*/tests`，并通过 [HTTP 观察器](../tests/library_http_report.py) 记录集成请求。主版本作业额外执行前端检查、核对 `js/` 并上传发行构件。Windows 作业验证运行依赖安装、依赖一致性和科学计算包导入。当前 CI 未执行真实宿主画布脚本。
 
 报告实际运行的范围、通过和失败情况、跳过原因及未验证项。仅收集用例不能证明用例通过。宿主替身、浏览器组件测试、真实宿主执行和用户界面验收分别记录。

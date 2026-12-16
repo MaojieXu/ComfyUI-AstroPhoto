@@ -4,7 +4,7 @@ import vue from 'eslint-plugin-vue';
 import globals from 'globals';
 export default ts.config(
   { ignores: ['**/node_modules/**'] },
-  { files: ['src/frontend/src/**/*.{ts,tsx,vue}', 'src/frontend/frontend-entry.ts'],
+  { files: ['src/frontend/src/**/*.{ts,tsx,vue}', 'src/frontend/frontend-entry.ts', 'src/astrophoto_software/*/frontend/**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...ts.configs.recommended],
     languageOptions: { globals: globals.browser },
     rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },

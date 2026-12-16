@@ -6,7 +6,7 @@ export type Field = { id: string; display_name: string; type: string; prefix?: s
 export type Viewer = { type: 'Preview'; id: string; default: Source; sources: Source[] };
 export type Control = { type: 'Slider' | 'Toggle' | 'Select' | 'NumberField'; bind: string };
 export type Selector = { type: 'RectSelector' | 'PointsSelector'; crop_output?: string; view: string; bind: string };
-export type Definition = { description?: string; bundle?: string; batch?: boolean; display_name: string; inputs: Field[]; extra_inputs: Field[]; outputs: Field[];
+export type Definition = { category?: string; description?: string; bundle?: string; batch?: boolean; display_name: string; inputs: Field[]; extra_inputs: Field[]; outputs: Field[];
   parameters: Field[]; components: (Viewer | Control | Selector)[] };
 export type Declared = { mode: 'declared'; node_type: string; definition: Definition; zh: Definition };
 export type NodeBinding = Declared;

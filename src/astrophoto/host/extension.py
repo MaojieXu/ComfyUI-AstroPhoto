@@ -11,6 +11,7 @@ from comfy_api.latest import ComfyAPI, ComfyExtension, io
 from ..api.routes import existing_runtime, register_routes
 from ..api.security import trusted_deployment
 from ..nodes.registry import CORE_BUNDLE
+from ..software.lifecycle import SoftwareLifecycle
 from ..system.log_events import SLOW_HOST_STARTUP_MS
 from ..system.startup_log import StartupLog
 from ..workflow.results import prompt_result_cache_provider
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 class AstroPhotoExtension(ComfyExtension):
     def __init__(self, *, node_bundles: tuple[SoftwareBundle, ...] = ()):
         super().__init__()
+        self.node_bundles = node_bundles
         self.registrations = register_nodes(CORE_BUNDLE, *node_bundles)
 
     def _bind_runtime(self, runtime: Runtime) -> None:
@@ -48,8 +50,14 @@ class AstroPhotoExtension(ComfyExtension):
             source = CORE_BUNDLE.registrations[0]
             return host_nodes.NODE_CLASS_MAPPINGS.get(source.node_id) is source.node_type
 
-        runtime = bootstrap(registered, host_temp=folder_paths.get_temp_directory(),
-                            on_ready=lambda storage: bind_library_events(storage.db, host))
+        def ready(storage):
+            storage.software = SoftwareLifecycle(
+                storage, self.node_bundles, lambda: host.prompt_queue.get_current_queue(),
+                lambda key: host.send_sync("astrophoto.software_changed", {"id": key}),
+            )
+            bind_library_events(storage.db, host)
+
+        runtime = bootstrap(registered, host_temp=folder_paths.get_temp_directory(), on_ready=ready)
         startup_log = StartupLog(Path(folder_paths.get_system_user_directory("astrophoto")) / "logs" / "pending",
                                  runtime.runtime_instance_id,
                                  existing_directory=runtime.config.data_home / "runtime" / "logs")

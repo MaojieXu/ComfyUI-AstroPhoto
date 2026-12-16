@@ -43,6 +43,9 @@ def execute_node(entry: Registration, inputs: dict[str, object], storage: AstroP
     stage = "resolve_inputs"
     try:
         with ExitStack() as resources:
+            software = getattr(storage, "software", None)
+            if software is not None:
+                resources.enter_context(software.use({entry.bundle_id}))
             run = None
             if any(p.generated for p in entry.node.outputs):
                 scope = result_scope(inputs.get("astrophoto_result_scope"), metadata, node_id)

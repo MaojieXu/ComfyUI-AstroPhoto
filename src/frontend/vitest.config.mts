@@ -18,11 +18,11 @@ export default defineConfig({
       { find: '../../scripts/api.js', replacement: fileURLToPath(new URL('./tests/host.ts', import.meta.url)) },
       { find: '../../../scripts/domWidget.js', replacement: fileURLToPath(new URL('./tests/host.ts', import.meta.url)) },
     ],
-    dedupe: ['vue', 'vue-i18n'],
+    dedupe: ['vue', 'vue-i18n', '@vue/test-utils', 'vitest'],
   },
   server: { fs: { allow: [fileURLToPath(new URL('../..', import.meta.url))] } },
   test: {
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', '../astrophoto_software/*/tests/frontend/**/*.test.ts'],
     setupFiles: ['./tests/setup.ts'],
     browser: {
       enabled: true,

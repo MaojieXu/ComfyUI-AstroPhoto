@@ -195,6 +195,17 @@ Agent 目录导入和子帧追加接受调用方提供的 `operation_id` UUID。
 
 页面在画布 WebSocket 上发送 `{"cache_snapshot":{"revision":整数,"tabs":{标签实例 UUID: [节点执行 ID]}}}`。节点列表为 `null` 时保留该标签已知的节点。服务端用 `cache_result` 返回当前请求的修订号和 `error`，成功时 `error` 为 `null`。超限或无法解析的快照返回仅含错误码的 `cache_result`。标签快照与缓存归属由连接确定，连接结束后服务端清理该连接拥有的缓存。
 
+## 软件启停
+
+以下接口使用本地存储授权，路径相对于 `/astrophoto/v1`。成功响应包含软件标识 `id`、布尔值 `enabled` 和已注册节点列表 `node_ids`。停用后仍返回完整列表，供前端过滤。
+
+| 接口 | 行为 |
+| --- | --- |
+| `GET /software/{id}` | 查询当前数据根下的启用状态。 |
+| `PUT /software/{id}/enabled` | 提交 `{"enabled":false}` 停用，或提交 `{"enabled":true}` 启用。重复设置同一状态不重写配置。 |
+
+未知软件或 Core 返回 `SOFTWARE_NOT_FOUND`。相关任务占用时返回 `SOFTWARE_BUSY`，保持启用。已停用节点的执行与预览受 `SOFTWARE_DISABLED` 限制。见[软件启停](../../modules/software.md#软件启停)。
+
 ## 节点与科学预览
 
 以下路径相对于 `/astrophoto/v1`。画布先通过 WebSocket 同步标签和节点，再请求对应作用域的预览。见[工作流](../../modules/workflow.md#声明式预览与参数)。

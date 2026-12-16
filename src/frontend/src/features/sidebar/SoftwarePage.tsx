@@ -18,7 +18,7 @@ export const SoftwarePage = defineComponent(
                     <div class="ap-software">
                         <div class="ap-page-heading">
                             <BackButton onBack={() => { selected.value = undefined; }} />
-                            <h2>{bundle?.name ?? 'PixInsight'}</h2>
+                            <h2>{bundle?.nameKey ? t(bundle.nameKey) : bundle?.name ?? 'PixInsight'}</h2>
                         </div>
                         {bundle ? (
                             h(bundle.settings)

@@ -1,0 +1,10 @@
+{
+  "name": "基础节点",
+  "purpose": "天文图像基础处理",
+  "loading": "正在读取状态",
+  "enabled": "已启用",
+  "disabled": "已停用",
+  "status": "状态",
+  "count": "节点数量",
+  "groups": "节点分组"
+}

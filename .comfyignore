@@ -14,6 +14,7 @@ node_modules/
 src/frontend/
 src/astrophoto_software/*
 !src/astrophoto_software/basic_nodes/
+src/astrophoto_software/*/frontend/
 reference/
 tests/
 benchmark/

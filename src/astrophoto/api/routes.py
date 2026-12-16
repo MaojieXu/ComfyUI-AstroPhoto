@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from ..software.routes import routes as software_routes
 from ..storage.routes import storage_routes
 from ..system.routes import routes as status_routes
 from ..workflow.canvas.routes import canvas_routes
@@ -30,6 +31,7 @@ def route_specs(runtime):
     specs = status_routes(runtime)
     specs.extend(mcp_routes(runtime))
     specs.extend(storage_routes())
+    specs.extend(software_routes())
     specs.extend(import_routes())
     specs.extend(fits_routes())
     specs.extend(preview_routes(runtime))

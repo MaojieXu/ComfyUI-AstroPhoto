@@ -57,6 +57,18 @@ def build_node_type(entry: Registration) -> type[io.ComfyNode]:
             )
 
         @classmethod
+        def validate_inputs(cls):
+            # Keep native parameter validation. Only the class is needed here.
+            if cls.runtime is not None:
+                try:
+                    software = getattr(cls.storage(), "software", None)
+                    if software is not None:
+                        software.admit(entry.bundle_id)
+                except StorageError as exc:
+                    return f"{exc.code}: {entry.bundle_id}"
+            return True
+
+        @classmethod
         def execute(cls, **inputs: object) -> io.NodeOutput:
             """Execute using the storage already opened by the host."""
             return execute_with_diagnostics(cls, entry.node_id, lambda: _execute(cls, entry, inputs),

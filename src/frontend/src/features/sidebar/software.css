@@ -18,7 +18,8 @@
 .ap-software-switch { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; color: var(--muted-foreground, var(--ap-muted)); }
 .ap-software-switch-label { font-size: 12px; }
 .ap-software-item-copy .ap-software-status { display: flex; align-items: center; gap: 4px; }
-.ap-software-section { display: grid; gap: 8px; padding-block: 16px; min-width: 0; border-top: 1px solid var(--border, var(--ap-border)); }
+.ap-software-section { display: grid; gap: 8px; padding-block: 16px; min-width: 0; }
+.ap-software-section + .ap-software-section { border-top: 1px solid var(--border, var(--ap-border)); }
 .ap-software-status { display: flex; align-items: center; gap: 8px; }
 .ap-software-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--muted-foreground, var(--ap-muted)); }
 .ap-software-dot[data-state="ready"] { background: var(--success); }

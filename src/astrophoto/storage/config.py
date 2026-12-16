@@ -78,6 +78,12 @@ class _PreviewSettings(BaseModel):
     default_factor: Literal[1, 2, 4, 8, 16] = 2
 
 
+class _SoftwareSettings(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    enabled: bool
+
+
 class _StorageSettings(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -85,6 +91,7 @@ class _StorageSettings(BaseModel):
     revision: Annotated[int, Field(ge=0)]
     workspace: _WorkspaceSettings
     cache: _CacheSettings
+    software: dict[str, _SoftwareSettings] = Field(default_factory=dict)
     preview: _PreviewSettings = Field(default_factory=_PreviewSettings)
     volume_quotas: dict[str, Annotated[int, Field(ge=0, le=MAXIMUM_BYTES)]] = {}
     location_quotas: dict[str, Annotated[int, Field(ge=0, le=MAXIMUM_BYTES)]] = {}

@@ -121,10 +121,12 @@ playwright-report/
 test-results/
 __screenshots__/
 .vitest/
-/.artifact/frontend-migration/
+# Feature notes contain Markdown only. Keep temporary output in .artifact/.
+/.agents/notes/**
+!/.agents/notes/**/
+!/.agents/notes/**/*.md
 /.artifact/
 /测试数据/
-/.artifact/react-sidebar/host-evidence.json
 /.codex/config.toml
 /.cursor/mcp.json
 /.pi/mcp.json

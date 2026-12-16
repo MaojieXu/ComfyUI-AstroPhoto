@@ -45,7 +45,7 @@ export const NodeCatalogView = defineComponent((props: Props) => {
     });
   }
   props.onRefreshReady(refreshNodes);
-  watch([() => props.active, resource], refreshAvailability, { immediate: true });
+  watch([() => props.active, resource, () => props.bundles.map(bundle => bundle.visibility?.enabled())], refreshAvailability, { immediate: true });
   onScopeDispose(() => pending?.abort());
 
   const visible = computed(() => {

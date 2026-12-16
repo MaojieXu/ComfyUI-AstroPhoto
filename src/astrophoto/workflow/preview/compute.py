@@ -96,6 +96,9 @@ class Planner:
             entry = self.registry.get(node.type) if node else None
             if not entry:
                 raise StorageError("PREVIEW_UNAVAILABLE", f"No preview registration for node {node_id}")
+            software = getattr(self.storage, "software", None)
+            if software is not None:
+                software.check(entry.bundle_id)
             scope = tab_node_scope(self.tab, node_id)
             fields = entry.node.inputs + entry.node.extra_inputs
             if direction == "input":

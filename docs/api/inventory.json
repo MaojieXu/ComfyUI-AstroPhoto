@@ -1495,6 +1495,46 @@
         "status": 200
       }
     ],
+    "software": [
+      {
+        "auth": "storage",
+        "handler": "status",
+        "method": "GET",
+        "path": "/software/{id}",
+        "request_body": "none",
+        "schemas": {
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.software.schemas.SoftwarePath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.software.schemas.SoftwareStatus"
+          }
+        },
+        "source": "src/astrophoto/software/routes.py",
+        "status": 200
+      },
+      {
+        "auth": "storage",
+        "handler": "change",
+        "json_limit": 65536,
+        "method": "PUT",
+        "path": "/software/{id}/enabled",
+        "request_body": "json",
+        "schemas": {
+          "body": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.software.schemas.SoftwareEnabled"
+          },
+          "path": {
+            "$ref": "#/http_schemas/models/validation.astrophoto.software.schemas.SoftwarePath"
+          },
+          "response": {
+            "$ref": "#/http_schemas/models/serialization.astrophoto.software.schemas.SoftwareStatus"
+          }
+        },
+        "source": "src/astrophoto/software/routes.py",
+        "status": 200
+      }
+    ],
     "status": [
       {
         "auth": "public",
@@ -14052,6 +14092,61 @@
         "title": "SnapshotNode",
         "type": "object"
       },
+      "SoftwareEnabled": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SoftwareEnabled",
+        "type": "object"
+      },
+      "SoftwarePath": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SoftwarePath",
+        "type": "object"
+      },
+      "SoftwareStatus": {
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Node Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "node_ids"
+        ],
+        "title": "SoftwareStatus",
+        "type": "object"
+      },
       "StartRequest": {
         "additionalProperties": false,
         "properties": {
@@ -17615,6 +17710,9 @@
       "serialization.astrophoto.equipment.trains.schemas.TrainPage": {
         "$ref": "#/http_schemas/$defs/TrainPage"
       },
+      "serialization.astrophoto.software.schemas.SoftwareStatus": {
+        "$ref": "#/http_schemas/$defs/SoftwareStatus"
+      },
       "serialization.astrophoto.storage.routes.native_picker.response POST /storage/native-picker": {
         "anyOf": [
           {
@@ -17882,6 +17980,12 @@
       },
       "validation.astrophoto.equipment.trains.schemas.TrainQuery": {
         "$ref": "#/http_schemas/$defs/TrainQuery"
+      },
+      "validation.astrophoto.software.schemas.SoftwareEnabled": {
+        "$ref": "#/http_schemas/$defs/SoftwareEnabled"
+      },
+      "validation.astrophoto.software.schemas.SoftwarePath": {
+        "$ref": "#/http_schemas/$defs/SoftwarePath"
       },
       "validation.astrophoto.storage.schemas.AddLocation": {
         "$ref": "#/http_schemas/$defs/AddLocation"

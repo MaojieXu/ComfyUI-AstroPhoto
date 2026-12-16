@@ -159,6 +159,7 @@ class SoftwareBundle:
     id: str
     nodes: tuple[NodeDefinition | NodeGroup, ...]
     get_env: EnvironmentProvider | None = None
+    enabled_by_default: bool = True
     registrations: tuple[Registration, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:

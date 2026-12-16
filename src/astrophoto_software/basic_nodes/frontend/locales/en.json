@@ -1,0 +1,10 @@
+{
+  "name": "Basic Nodes",
+  "purpose": "Basic astronomical image processing",
+  "loading": "Loading status",
+  "enabled": "Enabled",
+  "disabled": "Disabled",
+  "status": "Status",
+  "count": "Node count",
+  "groups": "Node groups"
+}
