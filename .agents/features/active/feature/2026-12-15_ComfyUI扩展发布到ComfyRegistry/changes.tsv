@@ -269,6 +269,7 @@ M	tests/integration/test_http_dispatch.py
 M	tests/integration/test_import_direct.py
 M	tests/integration/test_library_direct.py
 M	tests/integration/test_library_mcp.py
+M	tests/integration/test_node_components.py
 M	tests/integration/test_photography_library.py
 M	tests/integration/test_preview_result_routes.py
 M	tests/integration/test_storage_api.py

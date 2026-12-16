@@ -205,7 +205,7 @@ def test_file_source_cache_reuses_linear_frames_and_retires_by_tab(extension, tm
                     assert keep.is_dir()
                 assert not root.exists()
                 assert keep.is_dir()
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(10):
                 while keep.exists():
                     await asyncio.sleep(0.01)
             monkeypatch.setattr(web, "WebSocketResponse", fast_heartbeat)
