@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Event
 from time import time_ns
 from unittest.mock import patch
+from uuid import uuid4
 
 import anyio
 import pytest
@@ -675,12 +676,9 @@ def test_lifecycle_waits_for_inflight_import_before_closing_or_checking_idle(tmp
 @pytest.mark.parametrize("tool", ["library_import", "library_add_subframes"])
 @pytest.mark.parametrize("when", ["before_write", "after_registration"])
 def test_disconnect_without_any_credential_never_resubmits_or_selects_a_similar_task(tmp_path, tool, when):
-    from tests.integration.test_photography_library import capture_equipment, import_items, library_host
+    from tests.integration.test_photography_library import capture_equipment, import_items, library_host, wait_import
 
-    source = tmp_path / "new.fit"
-    source.write_bytes(b"new")
-    first = tmp_path / "old.fit"
-    first.write_bytes(b"old")
+    append = tool == "library_add_subframes"
 
     async def exercise():
         blocked = asyncio.Event()
@@ -696,23 +694,25 @@ def test_disconnect_without_any_credential_never_resubmits_or_selects_a_similar_
 
         async with library_host(tmp_path) as (client, host_runtime):
             storage = host_runtime.storage
-            camera_id, _ = await capture_equipment(client)
-            await import_items(client, sources=[str(first)], catalog={
-                "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id})
             runtime = host_runtime
             services = HostServices(runtime, URL)
             server = create_server(URL, services=services)
-            server.add_middleware(HoldResponse())
-            append = tool == "library_add_subframes"
-            params = ({"collection_name": "Lights"} if append else
-                      {"asset_type": "video", "name": "Clip", "source_paths": [str(tmp_path / "clip.mp4")]})
+            # Keep one similar completed task in each branch. Only append needs an existing collection.
             if append:
-                params["source_paths"] = [str(source)]
+                first, source = tmp_path / "old.fit", tmp_path / "new.fit"
+                first.write_bytes(b"old")
+                source.write_bytes(b"new")
+                camera_id, _ = await capture_equipment(client)
+                await import_items(client, sources=[str(first)], catalog={
+                    "kind": "subframe_collection", "name": "Lights", "frame_type": "dark", "camera_id": camera_id})
+                params = {"collection_name": "Lights", "source_paths": [str(source)]}
             else:
-                (tmp_path / "clip.mp4").write_bytes(b"video")
-                async with hosting(runtime) as agent:
-                    similar = await start_import(agent, tmp_path / "clip.mp4", "Clip 1")
-                    await finish(agent, similar["task"])
+                source = tmp_path / "clip.mp4"
+                source.write_bytes(b"video")
+                similar = await services.imports.submit(str(uuid4()), [str(source)], {"kind": "video", "name": "Clip 1"}, None)
+                await wait_import(client, similar["operation_id"])
+                params = {"asset_type": "video", "name": "Clip", "source_paths": [str(source)]}
+            server.add_middleware(HoldResponse())
             before = {row.id for row in stored_tasks(runtime)}
             async with Client(server, mode="legacy") as agent:
                 pending = asyncio.create_task(agent.call_tool(tool, params))

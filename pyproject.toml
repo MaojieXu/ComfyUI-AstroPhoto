@@ -1,13 +1,13 @@
 [project]
 name = "ComfyUI_AstroPhoto"
-version = "0.0.1"
+version = "0.0.2"
 description = "Organize astrophotography assets, equipment and projects in ComfyUI. Preview FITS images, select and collect files with workflow nodes, and use the built-in MCP server to manage workflows."
 authors = [
   {name = "MaojieXu", email = "maojiexu16@gmail.com"}
 ]
 readme = "README.md"
 license = {text = "GNU General Public License v3"}
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12,<3.15"
 classifiers = []
 dependencies = [
     "fastmcp==4.2.0",

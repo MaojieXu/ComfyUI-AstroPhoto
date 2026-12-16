@@ -25,6 +25,7 @@ from astrophoto.database.models import StorageLocation
 from astrophoto.storage.config import load_storage_settings
 from astrophoto.storage import initializer as initializer_module
 from astrophoto.storage import runtime as runtime_module
+from astrophoto.storage.lifecycle import _public_failure
 from astrophoto.storage.initializer import DATABASE_FILE, WORKSPACE_MARKER, load_manifest
 
 INIT = "/astrophoto/v1/storage/init"
@@ -503,30 +504,45 @@ def _wait_for_phase(lifecycle, phase, timeout=10):
     assert lifecycle.phase == phase
 
 
-# Production retries every 30 seconds; these tests shorten the interval and check that
-# the scheduled retry completes without another open request.
-@pytest.mark.parametrize("failure", ["denied", "insufficient_space", "insufficient_space_winerror"])
-@pytest.mark.parametrize("stage", ["settings", "final_manifest"])
+def _write_failure(failure, filename):
+    if failure == "insufficient_space":
+        return OSError(errno.ENOSPC, "No space left on device", filename)
+    if failure == "insufficient_space_winerror":
+        error = OSError(errno.EIO, "There is not enough space on the disk", filename)
+        error.winerror = 112
+        return error
+    return PermissionError(errno.EACCES, "Access is denied", filename)
+
+
+@pytest.mark.parametrize("failure,code,reason", [
+    ("denied", "STORAGE_PATH_UNWRITABLE", "storage_path_permission_denied"),
+    ("insufficient_space", "INSUFFICIENT_DISK_SPACE", "insufficient_disk_space"),
+    ("insufficient_space_winerror", "INSUFFICIENT_DISK_SPACE", "insufficient_disk_space"),
+])
+def test_initialization_write_error_mapping(failure, code, reason):
+    error = _public_failure(_write_failure(failure, "settings.json"))
+    assert (error.code, error.diagnostic.reason_code) == (code, reason)
+
+
+@pytest.mark.parametrize("stage,failure,expected", [
+    ("settings", "denied", "STORAGE_PATH_UNWRITABLE"),
+    ("final_manifest", "insufficient_space", "INSUFFICIENT_DISK_SPACE"),
+])
 def test_failed_initialization_write_keeps_state_and_recovers_without_another_open(
-        root, monkeypatch, stage, failure):
+        root, monkeypatch, stage, failure, expected):
+    check_write_recovery(root, monkeypatch, stage, failure, expected)
+
+
+def check_write_recovery(root, monkeypatch, stage, failure, expected):
+    """Verify recovery without a second open request at each write boundary."""
     module, denied = {"settings": (initializer_module, "settings.json"),
                       "final_manifest": (runtime_module, "manifest.json")}[stage]
     write = module.write_json_atomically
     retrying = {"active": True}
-    expected = "STORAGE_PATH_UNWRITABLE" if failure == "denied" else "INSUFFICIENT_DISK_SPACE"
-
-    def write_failure():
-        if failure == "insufficient_space":
-            return OSError(errno.ENOSPC, "No space left on device", str(denied))
-        if failure == "insufficient_space_winerror":
-            error = OSError(errno.EIO, "There is not enough space on the disk", str(denied))
-            error.winerror = 112
-            return error
-        return PermissionError(errno.EACCES, "Access is denied", str(denied))
 
     def fail_while_retrying(path, data, **kwargs):
         if retrying["active"] and path.name == denied:
-            raise write_failure()
+            raise _write_failure(failure, denied)
         return write(path, data, **kwargs)
 
     ready = Event()

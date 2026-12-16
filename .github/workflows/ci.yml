@@ -12,27 +12,36 @@ permissions:
 jobs:
   test-build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: matrix.python == '3.12'
         with:
           node-version: '26.13.1'
       - uses: pnpm/action-setup@v4
+        if: matrix.python == '3.12'
         with:
           version: '11.13.1'
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.13.8'
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - run: uv sync --frozen --group test-nodes
-      - run: pnpm --dir src/frontend install --frozen-lockfile
-      - run: pnpm -C src/frontend typecheck
-      - run: pnpm -C src/frontend lint
-      - run: pnpm --dir src/frontend exec playwright install --with-deps chromium
-      - name: Frontend (Vitest Chromium)
-        run: pnpm -C src/frontend test
-      - run: pnpm -C src/frontend check:build
-      - run: pnpm -C src/frontend check:proxy
+      - run: uv run --frozen --group test-nodes python --version
+      - name: Frontend checks and Chromium tests
+        if: matrix.python == '3.12'
+        run: |
+          pnpm --dir src/frontend install --frozen-lockfile
+          pnpm -C src/frontend typecheck
+          pnpm -C src/frontend lint
+          pnpm --dir src/frontend exec playwright install --with-deps chromium
+          pnpm -C src/frontend test
+          pnpm -C src/frontend check:build
+          pnpm -C src/frontend check:proxy
       - run: uv run --frozen --group test-nodes ruff check src tests scripts __init__.py
       - name: Extension unit tests (host API doubles)
         run: uv run --frozen --group test-nodes pytest tests/nodes tests/backend
@@ -48,7 +57,7 @@ jobs:
         if: ${{ !cancelled() && steps.library_http.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
-          name: library-http-coverage-py3.12
+          name: library-http-coverage-py${{ matrix.python }}
           path: ${{ runner.temp }}/library-http-coverage.json
           if-no-files-found: ignore
       - name: Distribution boundaries
@@ -63,6 +72,7 @@ jobs:
           uv run --frozen --group test-nodes python scripts/release.py registry
           uv run --frozen --group test-nodes python scripts/release.py artifacts --registry dist/registry.zip
       - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12'
         with:
           name: distributions
           path: dist/registry.zip

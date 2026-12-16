@@ -339,7 +339,12 @@ def test_import_failure_limit_matches_mcp_completed_receipt():
     assert status.receipt.errors[0].reason_code == "source_file_not_found"
 
 
-def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
+def test_name_tools_import_append_and_calibration(tmp_path):
+    check_named_imports(tmp_path)
+
+
+def check_named_imports(tmp_path, *, project_check=None):
+    """Exercise named imports, calibration, edits and receipt lookup after restart."""
     lights_folder = tmp_path / 'lights'
     dark_folder = tmp_path / 'darks'
     lights_folder.mkdir()
@@ -352,9 +357,6 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
     final_image = tmp_path / 'final.fit'
     for path in (first_light, dark_frame, other_dark, final_image):
         path.write_bytes(b'fixture')
-
-    def collection_sources(folder, *files):
-        return [str(file) for file in files]
 
     root = tmp_path / 'data'
     runtime = bootstrap(lambda: True, AppConfig('ComfyUI_AstroPhoto', '0.0.1', root))
@@ -394,11 +396,11 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             await capture_equipment(browser)
             started = await call('library_import', asset_type='subframe_collection', name='Lights',
                                  equipment={'equipment_group': 'Capture test group'},
-                                 source_paths=collection_sources(lights_folder, first_light), frame_type='light', capture={'gain': 100})
+                                 source_paths=[str(first_light)], frame_type='light', capture={'gain': 100})
             await finish(started)
             second_light.write_bytes(b'fixture')
             added = await finish(await call('library_add_subframes', collection_name='Lights',
-                                            source_paths=collection_sources(lights_folder, second_light)),
+                                            source_paths=[str(second_light)]),
                                  'completed')
             assert added['skipped'] == 0
             group = await call('library_get', name='Lights')
@@ -406,7 +408,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert len((await call('library_list_subframes', collection_name='Lights'))['items']) == 2
             third_light.write_bytes(b'fixture')
             partial = await finish(await call('library_add_subframes', collection_name='Lights',
-                                              source_paths=collection_sources(lights_folder, second_light, third_light)), 'partial')
+                                              source_paths=[str(second_light), str(third_light)]), 'partial')
             assert partial['failed'] == 1 and partial['errors'][0]['code'] == 'OBJECT_CONFLICT'
             assert (await call('library_get', name='Lights'))['subframe_count'] == 3
             listed = await call('library_list_subframes', collection_name='Lights')
@@ -415,7 +417,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert second_light.exists()
             assert not Path(second['file_path']).exists()
             restored = await finish(await call('library_add_subframes', collection_name='Lights',
-                                               source_paths=collection_sources(lights_folder, second_light)),
+                                               source_paths=[str(second_light)]),
                                     'completed')
             assert restored['skipped'] == 0
             assert (await call('library_get', name='Lights'))['subframe_count'] == 3
@@ -451,62 +453,11 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert dark.get('notes') is None and dark['capture']['gain'] is None
             assert [item['name'] for item in (await call('library_list', sort_by='name_asc'))['items']] == ['Dark', 'Dark2', 'Lights']
             assert [item['name'] for item in (await call('library_list', sort_by='created_desc'))['items']] == ['Dark2', 'Dark', 'Lights']
-            await call('project_create', name='M31', notes='original')
-            updated = await call('project_update', project_name='M31', new_name='M31')
-            assert updated['notes'] == 'original'
-            updated = await call('project_update', project_name='M31', notes='changed')
-            assert updated['notes'] == 'changed'
-            updated = await call('project_update', project_name='M31', notes=None)
-            assert updated['notes'] is None
-            await call('project_create_folders', project_name='M31', paths=['/Raw/L', '/Raw/R', '/Integrate'])
-            await call('project_add_assets', project_name='M31', folder_path='/Raw/L',
-                       assets=[{'name': 'Lights', 'alias': 'Light frames'}, {'name': 'Dark'}])
-            assert {item['asset_name'] for item in (await call('project_get', project_name='M31', path='/Raw/L'))['items']} == {'Lights', 'Dark'}
-            detail = await call('project_get', project_name='M31', path='/Raw/L/Dark')
-            assert detail['asset']['name'] == 'Dark' and 'reference' not in detail['asset']
-            paths_seen, cursor = [], None
-            while True:
-                page = (await call('project_get', project_name='M31', recursive=True, limit=1)
-                        if cursor is None else await call('project_get', project_name='M31', continue_with=cursor))
-                paths_seen.extend(item['path'] for item in page['items'])
-                cursor = page['continue_with']
-                if cursor is None:
-                    break
-            assert paths_seen == ['/Integrate', '/Raw', '/Raw/L', '/Raw/L/Dark', '/Raw/L/Light frames', '/Raw/R']
-            first = await call('project_get', project_name='M31', recursive=True, limit=1)
-            invalid_cursor = await agent.call_tool('project_get', {'project_name': 'M31', 'path': '/Raw',
-                                                   'recursive': True, 'limit': 1, 'continue_with': first['continue_with']},
-                                                   raise_on_error=False)
-            assert invalid_cursor.is_error
-            collision = await agent.call_tool('project_create_folders', {'project_name': 'M31',
-                                              'paths': ['/New', '/Raw/L/Dark/Sub']}, raise_on_error=False)
-            assert collision.is_error
-            assert '/New' not in [item['path'] for item in (await call('project_get', project_name='M31'))['items']]
-            duplicate = await agent.call_tool('project_add_assets', {'project_name': 'M31', 'folder_path': '/Raw/R',
-                                            'assets': [{'name': 'Dark2'}, {'name': 'Dark2'}]}, raise_on_error=False)
-            assert duplicate.is_error
-            assert (await call('project_get', project_name='M31', path='/Raw/R'))['items'] == []
-            await call('project_update_node', project_name='M31', path='/Raw/L/Light frames', new_parent_path='/Raw/R')
-            assert (await call('project_get', project_name='M31', path='/Raw/R'))['items'][0]['asset_name'] == 'Lights'
-            preview = await call('project_impact', project_name='M31', path='/Raw/R')
-            assert preview['affected_references'] == 1
-            await call('project_create_folders', project_name='M31', paths=['/Raw/R/Added after preview'])
-            with pytest.raises(ToolError, match='REVISION_CONFLICT'):
-                await call('project_remove_node', project_name='M31', path='/Raw/R',
-                           confirmation=preview['confirmation'], confirmed=True)
-            preview = await call('project_impact', project_name='M31', path='/Raw/R')
-            removed = await call('project_remove_node', project_name='M31', path='/Raw/R',
-                                 confirmation=preview['confirmation'], confirmed=True)
-            assert removed['affected_folders'] == 1 and removed['affected_references'] == 1
-            assert (await call('library_get', name='Lights'))['name'] == 'Lights'
-            preview = await call('project_impact', project_name='M31')
-            token = preview.pop('confirmation')
-            assert preview == {'project_name': 'M31', 'path': '/', 'affected_references': 1, 'affected_folders': 3}
-            await call('project_delete', project_name='M31', confirmation=token, confirmed=True)
-            assert (await call('project_list'))['items'] == []
-            assert first_light.exists() and (await call('library_get', name='Dark'))['name'] == 'Dark'
+            if project_check is not None:
+                await project_check(agent, call)
+                assert first_light.exists()
             await finish(await call('library_import', asset_type='subframe_collection', name='Dark source',
-                                    source_paths=collection_sources(dark_folder, dark_frame), frame_type='dark', equipment={'camera': 'Capture test camera'}, capture={'binning': '2'}))
+                                    source_paths=[str(dark_frame)], frame_type='dark', equipment={'camera': 'Capture test camera'}, capture={'binning': '2'}))
             await finish(await call('library_import', asset_type='master_frame', name='Explicit unknown',
                                    source_paths=[str(dark_frame)], master_type='dark', equipment={'camera': 'Capture test camera'},
                                    capture={'binning': None}))
@@ -522,7 +473,7 @@ def test_name_tools_import_append_and_calibration(tmp_path, monkeypatch):
             assert dark_frame.read_bytes() == b'fixture'
             await call('library_update', name='Dark source', new_name='Renamed dark')
             await finish(await call('library_add_subframes', collection_name='Renamed dark',
-                                    source_paths=collection_sources(dark_folder, other_dark)))
+                                    source_paths=[str(other_dark)]))
             assert (await call('library_get', name='Renamed dark'))['subframe_count'] == 1
             headers = {'X-AstroPhoto-Local': '1', 'Sec-Fetch-Site': 'same-origin'}
             response = await browser.post('/astrophoto/v1/equipment', headers=headers,

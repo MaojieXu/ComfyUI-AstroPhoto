@@ -5,9 +5,11 @@
 - 2026-12-15，活动中，发布分支已完成源码和发行物清理。用户首次要求「先创建 Feature，记录阻塞项和完整验收方案」。
 - 目标是把 AstroPhoto 作为一个 ComfyUI 扩展提交到 Comfy Registry，并验证用户能在 ComfyUI-Manager 找到、安装和加载同一版本。
 - 已核对本地 `main` 的 [5fb63867](https://github.com/MaojieXu/ComfyUI-AstroPhoto/commit/5fb638673d9fb557ae3b83c215590820d5d2b0ab)、对应 GitHub Actions 日志、发布脚本、锁定的 comfy-cli 1.26.0 和 Registry 公开查询结果。该提交仅为调查基线。发布分支基于该提交独立准备。
-- 发布分支 `codex/comfy-registry-release` 已推送 `320a2812`。用户确认通过 GitHub Actions 发布 `maojiexu` 的 `ComfyUI_AstroPhoto` 版本 `0.0.1`。本地验证详情见下文，正式版本状态以 Registry 回查为准。
+- 发布分支 `codex/comfy-registry-release` 和标签 `v0.0.1` 已推送至 `87528a6eea30d3d009b17cd24082cb6047ed220b`。用户确认发布者 `maojiexu`，包 ID 为 `ComfyUI_AstroPhoto`。更换密钥后远端发布作业通过，已上传。公开 API 仍显示 Pending，Desktop Manager 已能按版本号安装。
 
 ## 需求背景
+
+Windows 官方 Desktop 的 Manager 4.2.2 已解压 0.0.1 并读取全部 10 项依赖。安装批次结束后扩展处于启用状态，08:53:00 的禁用操作把目录移动到 `.disabled/ComfyUI_AstroPhoto@0_0_1`。08:53:13 重启时，原路径已失效，Desktop 的 `logs/app.log` 记录 10 条 `CANCELED`。宿主原有 6 项，缺少 fastmcp、mcp-types、uvicorn 和 astropy。禁用的发起原因尚未确认。
 
 维护者已经有打包脚本和 GitHub Actions 工作流，但原基线的 CI 在打包之前中断。即使本地能生成 ZIP，也还需要验证 Registry 接收、版本可用和 Manager 实际安装这三个环节。
 
@@ -21,7 +23,22 @@
 - R4（建议验收范围）用真实 Manager 安装发布版本，验证宿主注册、存储就绪、前端、基本节点和内置 MCP。分开记录自动化检查、外部服务结果和用户界面确认。
 - R5（用户决定）初次仅建档，随后授权在发布分支移除前后端 Siril Bundle。之后用户明确要求全量移除，并允许本轮提前清理、运行受影响测试。
 
+- R6（用户确认方案 A）用户从 Manager 安装，按提示重启，由 Manager 把全部运行依赖装入当前 ComfyUI 环境。用户无需修改配置、创建环境或手动执行安装命令。
+- R7（用户确认）在发布分支支持 Python 3.12、3.13、3.14。同步修改原先限 3.12 的项目规则、版本声明、锁文件和 CI，允许在本轮提前运行各版本的测试。已发布的 0.0.1 仍保留原始声明。
+
 ## 方案与决策
+
+### Python 支持范围
+
+Desktop 实测能够用 Python 3.13.12 加载，但原来的发行元数据将其排除。现将 `requires-python` 改为 `>=3.12,<3.15`。保留默认开发版本和 Ruff 语法下限 3.12。运行依赖的版本约束无需调整，`uv lock` 生成的 129 个包名与版本均未变化，增加对应解释器的发行文件并更新条件依赖。Python 3.11 需要另选 NumPy 和 SciPy 测试版本，本轮未纳入。
+
+CI 三个版本分别运行 Python 测试、HTTP 覆盖率统计、版本检查与 ZIP 校验。各自上传带版本号的覆盖率报告。3.12 负责前端检查和唯一的 distributions 上传，发布作业等待全部版本通过。未改变 Manager 的安装流程。
+
+### Manager 安装依赖
+
+维护者修改 `pyproject.toml` 的 `project.dependencies` → `scripts/release.py sync` 更新根 `requirements.txt` → `check` 和 `registry` 拒绝清单不一致 → ZIP 直接携带根清单 → Manager 读取并在宿主环境安装。之前只在暂存目录重建清单，可能掩盖仓库清单遗漏。维护见[发行与安装](../../../../../docs/development.md#发行与安装)。
+
+参考 KJNodes 和 VideoHelperSuite 的根清单方式。无需开启实例级统一解析。Windows Manager 4.2.2 的 `install.py` 也经过同一延期执行路径，不添加该脚本。扩展不在运行时安装依赖。此方案不能恢复已失效的宿主安装队列。
 
 ### 原基线的 CI 阻塞（历史证据）
 
@@ -72,7 +89,7 @@
 
 ## 验收场景
 
-S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2 仅做过公开查询和本地版本核对，S3 已完成本地构建和清单检查，真实宿主加载及 S4–S8 未执行。
+S1 在 Windows、WSL Ubuntu 和 GitHub Actions 通过。S2 更换凭据后已通过，S3 构件验证通过，S4 重试成功，S5 等待平台处理。S6、S7 的 Desktop 实测范围见下方，未验证安装按钮、原生文件选择和用户界面确认。S8 仅有实际发生的故障恢复证据。
 
 | 场景 | 前置与操作 | 预期结果和证据 |
 | --- | --- | --- |
@@ -87,6 +104,23 @@ S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2
 
 若本次是首个公开版本，缺少旧版时不宣称升级已验证。真实升级、卸载及共享依赖清理是否纳入本次验收待确定，不为测试额外发布版本。
 
+### v0.0.1 首次发布记录
+
+- [GitHub Actions 验证](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/49556107323/job/152582978567)通过。Python 各组分别为 718、142、534、66、410，共 1870 项通过。前端 492 项通过，HTTP 71/71，发行包 276 个文件。
+- [发布作业](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/49556107323/job/152587517651)成功下载、复核并解压构件。comfy-cli 1.26.0 请求创建版本时返回 HTTP 400 `Invalid personal access token`，未进入上传阶段。公开发布者列表未查到该包，节点查询返回 404。
+- 保留标签和版本。在 GitHub 的 `comfy-registry` 环境替换 `COMFY_REGISTRY_TOKEN` 后回查版本，若尚未创建，重试失败作业。
+
+### 发布重试
+
+- 用户确认已更换密钥。回查无版本后，重试[失败作业](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/49556107323/job/152590160020)，复用原标签及 CI 构件。276 个文件复核通过，上传成功。
+- [包记录](https://api.comfy.org/nodes/ComfyUI_AstroPhoto)为 `NodeStatusActive`，发布者为 `maojiexu`。[版本记录](https://api.comfy.org/nodes/ComfyUI_AstroPhoto/versions/0.0.1) ID 为 `2783d0ba-55b7-4fc5-a98c-b9bc6be53ce8`。首次回查为 `NodeVersionStatusPending`，尚无下载地址。
+
+### S9 默认配置下自动安装依赖（R6）
+
+- 在没有预装上述四个依赖的受支持宿主中，使用默认 Manager 安装正式版本，重启后检查安装日志、宿主依赖版本、FITS 预览与 MCP 启动。出现禁用、取消或 pip 失败时按实际阶段记录，不把解压成功当成安装完成。
+- 当前已完成本地清单同步、版本检查、打包、构件检查和 Ruff。构件 276 个文件，根清单、ZIP 清单、项目声明及 Desktop 解压清单的 10 项依赖一致。Desktop 的 Python 3.13.12 使用 pip 对清单进行二进制包安装预演，计划新增 40 项，包含缺失的 4 项。该预演未安装依赖，后续实机结果见下文。
+- 闭环时补充根清单缺项、同步后恢复与未升版同步的测试，核对既有发行用例。验证构件位于忽略目录 `.artifact/manager-install/registry.zip`，未替换已发布版本。
+
 ### 本地 CI 复测（删除四项测试前）
 
 - 最终结果（2026-12-15）：Windows Python 3.12.15 全量 pytest 1870 通过、4 跳过、0 失败。WSL Ubuntu 22.04.5 使用发布工作树快照、Python 3.12.13、uv 0.13.8、Node 26.13.1、pnpm 11.13.1。按 CI 分组分别通过节点与后端 718、天文算法 142、HTTP 集成 534、发行边界 66、MCP 410，共 1870 通过、3 跳过、1 排除、0 失败。
@@ -97,6 +131,25 @@ S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2
 - 2026-12-15 首轮 Windows 全量 pytest 1868 项通过、4 项跳过。WSL Ubuntu 的集成组 532 项通过，但覆盖率插件以 70/71 退出 1，唯一缺项为 `GET /fits/assets`。原有两处成功请求都在随处理扩展删除的测试文件中，路由仍由核心素材库注册。
 - 经用户确认，在 [通用 FITS 集成测试](../../../../../tests/integration/test_fits_assets.py) 中恢复访问限制、空列表和素材查询，使用真实导入流程验证名称、ID 和分页游标，另恢复预览设置的访问控制、修订号冲突与错误输入。未改动业务逻辑、HTTP 统计插件或通过标准。
 - Linux 集成组复测 534 项通过，按 `-m "not host"` 排除 1 项。覆盖报告 71/71，`GET /fits/assets` 的 200 回执归属 `test_fits_assets_lists_registered_frames_for_local_widgets`。
+
+### S10 多版本发行兼容性（R7）
+
+- 首次完整 Windows 回归每个解释器均通过 1870 项、HTTP 71/71。其中 Python 3.13 和 3.14 分别触发 3155437 和 3155043 条 `PureWindowsPath.is_reserved()` 弃用警告。3.13 起改用 `ntpath.isreserved`，保证 Linux 上也按 Windows 规则检查设备名。3.12 继续使用该版本的 pathlib 接口。
+- 新增 6 个回归用例，将弃用警告作为错误处理，覆盖导入文件名和存储路径两处校验。拒绝 `NUL.fit`、`com1.FITS`、`LPT9`、`aux.txt`、`CON`，允许 `COM10.fit`。
+
+- 三个解释器使用相同的冻结锁文件、独立的测试依赖目录。核对 ZIP 内版本范围、当前解释器和边界版本，解压验证 MCP 与 HTTP，再检查各版本 pytest 与 71 条素材库相关 HTTP 路由的覆盖情况。
+- Windows x64 Python 3.12.15、3.13.15、3.14.10 的依赖一致性、Ruff、版本与构件检查均通过，每份 ZIP 276 项、运行依赖 10 项。补充发行元数据断言后单独复测打包组，各 66 项通过。并行执行时一次 Ruff 缓存写入被拒，使用 --no-cache 复核通过。
+- WSL Ubuntu 22.04 从同一份 3.12 构建的 ZIP 加载，以运行依赖和宿主提供的 aiohttp 分别在 3.12.13、3.13.13、3.14.4 上注册 116 条路由、发现 4 个 MCP 入口、写入和读取 FITS。仅验证这三个场景，未在 Python 3.14 上启动真实 ComfyUI。构件、测试报告及日志保存在本地 `.artifact/compat/py312`、`py313`、`py314`。
+
+### Desktop 实机验收（S6、S7、S9）
+
+2026-12-15 用户授权操作官方 Desktop 实例、卸载重装、重启及切换端口，并明确临时画布可丢弃。Desktop v1.2.5 / ComfyUI (1) 使用 8189、ComfyUI 0.42.4、前端 1.61.16、Python 3.13.12、Manager 4.2.2。未手动安装依赖或修改 Manager 配置。当前组合超出扩展声明或已验证范围，仍有兼容性提示。
+
+1. 备份禁用包和宿主包清单后，调用与 Manager 前端相同的 `POST /api/v2/manager/queue/task` 和队列启动接口。卸载批次 `batch_20261215_213749_81cce5ad`、重启、按 Registry ID 和 0.0.1 安装（批次 `batch_20261215_213848_a4df9831`）。重装文件与备份相同。未通过搜索页点击安装，无法据此判断前端是否自动禁用。
+2. 重启前包保持启用，安装队列 10 项对应全部运行依赖。21:39:14 启动执行 4 条 pip 命令，补齐 fastmcp 4.2.0、mcp-types 2.3.0、uvicorn 0.57.0、astropy 7.2.4。宿主从 129 包增至 169 包，原有版本不变，10 项声明全部满足，pip check 通过。没有复现取消。
+3. 8189 的状态为 ok，存储 ready，7 个 Core 节点注册。默认 MCP 8765 已由 8188 开发宿主占用，首次返回 PORT_IN_USE。通过 Desktop 的实例启动参数单独保留 ASTROPHOTO_MCP_PORT=8766，确认重启后 8189 与 8766 属于同一进程，开发宿主的 8188 和 8765 保持原进程。二次启动仍启用、包版本不变，pip check 通过。
+4. Desktop 的「天文」侧栏可打开。通过 HTTP 两次预览合成的 192×96 灰阶 FITS，PNG 尺寸和端点像素 0、255 正确，原文件哈希未变。FastMCP 客户端通过 8766 发现 4 个入口、5 类共 69 个工具。通过 MCP 在独立临时浏览器画布写入样本路径，实际点击节点预览确认灰阶图。自动化未能选取系统对话框中的文件，21:50:08 宿主日志记录 Native file picker timed out，未确认人工操作是否可用。未保存工作流。
+5. 本地证据保存在 Git 忽略的 `.artifact/desktop-manager-1797392232496/`，含前后包清单、安装队列、日志、状态、工具统计、样本与预览。此次安装的是 Registry 已上传的 0.0.1，未重新发布打包脚本和说明变更。
 
 ### 发布分支实施记录
 
@@ -109,7 +162,49 @@ S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2
 - Windows 独立构建、类型检查、lint、构建内容及 Chromium 反向代理检查通过。Vitest 61 个文件共 492 项通过。未进行真实宿主 UI、深浅色、窄栏或键盘验收。现有侧栏、节点样式和标签未重新设计。
 - 文档导航首次比对发现已删除源码链接和独立工作树没有本地参考仓库。历史源码改为链接原提交，宿主参考改为上游固定提交。
 
+### 全量 Python 测试资源统计
+
+- 用户要求先构建工具，由用户自行执行。沿用 `tests/tools/performance_report.py`，不改变 pytest 收集配置、CI 或 1、17、100 帧用例。是否迁移重负载用例及调整日常帧数留到统计后处理。
+- 在发布分支根目录运行 `uv run --frozen --group test-nodes python tests/tools/performance_report.py --top 20`。每个测试文件启动单独进程，按文件比较 wall、用例耗时合计、CPU、进程树 RSS 峰值、临时目录峰值、累计写入量。另按 JUnit 时长排列参数化用例。报告位于 `.artifact/test-performance/`。
+- 资源采样间隔约 100 毫秒，可能遗漏短峰。RSS 包含解释器和共享页，临时目录统计文件逻辑大小，写入量受操作系统计数方式影响。独立进程总耗时不等同于单次 pytest。用户执行的基线为 `.artifact/test-performance/report-20261215-222132-003804.json`，137 个文件、1876 项通过。第一轮将大规模批处理、预览、目录及重试参数转入专项，日常收集 1862 项。8 文件复测见 `.artifact/test-performance/reduced-2258/`。
+
+### P0、P1 测试简化与定向复测
+
+- 用户决定只实施 P0、P1。日常 pytest 沿用原收集配置。大规模和全组合检查通过 `uv run --frozen --group test-nodes pytest -q scripts/stress` 独立执行，入口见[专项用例](../../../../../scripts/stress/test_large_inputs.py)。
+- P0 只在锁竞争用例内缩短 SQLite 等待并推进备份时钟，保留真实独占锁、未写入和自动重试断言。28 个节点全部验证原倍率，6 个代表节点额外验证二倍缩放。日常队列用 3 个任务，18 任务边界放入专项。背景模型直接验证全部 18 种数值组合，另选 3 种走 FITS 和完整节点。导入终点用 3 帧、3 次预览。
+- P1 保留 9 种裁剪几何验证，单图和批量各跑 3 种完整预览。日常 13 个批处理节点都做 3 帧对照，另选 3 个测单帧。初始化错误码独立验证，两个写入阶段都保留真实恢复。完整项目操作与导入串联移入专项，保留单独的项目回归。四种断连场景按分支准备必要数据。12 组非法请求共用一个 MCP 客户端并逐项断言未触达宿主。直连用例只创建实际需要的服务。
+- Windows Python 3.12.15。复测报告目录 `.artifact/test-performance/p0-p1-1797397912080/`。前值使用用户基线，并以第一轮 8 文件结果覆盖对应文件。下表为各文件 JUnit 用例累计秒数，包含准备和收尾，单轮对比。
+
+| 优先级 | 文件 | 日常项数 | 用例秒数 | 节省秒数 |
+| --- | --- | ---: | ---: | ---: |
+| P0 | `test_storage_lifecycle_recovery.py` | 33 → 33 | 12.110 → 5.230 | 6.880 |
+| P0 | `test_registration.py` | 57 → 57 | 9.687 → 7.485 | 2.202 |
+| P0 | `test_photography_library.py` | 64 → 64 | 27.610 → 24.979 | 2.631 |
+| P0 | `test_background.py` | 21 → 24 | 2.558 → 0.561 | 1.997 |
+| P0 | `test_core_node_imports.py` | 3 → 3 | 2.802 → 1.649 | 1.153 |
+| P1 | `test_declarative_preview.py` | 59 → 56 | 14.089 → 11.963 | 2.126 |
+| P1 | `test_library_mcp.py` | 19 → 19 | 8.779 → 8.355 | 0.424 |
+| P1 | `test_import_direct.py` | 30 → 30 | 11.101 → 9.976 | 1.125 |
+| P1 | `test_storage_init.py` | 25 → 24 | 8.506 → 6.779 | 1.727 |
+| P1 | `test_batch.py` | 27 → 17 | 6.221 → 4.755 | 1.466 |
+| P1 | `test_node_tuning.py` | 20 → 9 | 1.677 → 0.912 | 0.765 |
+| P1 | `test_library_direct.py` | 16 → 16 | 10.521 → 9.331 | 1.190 |
+
+12 文件合计 374 → 352 项，全部复测通过。用例累计 115.661 → 91.975 秒，逐文件进程总时间 144.262 → 119.575 秒，写入 273.253 → 239.526 MiB。最高 RSS 230.707 → 228.688 MiB，临时目录峰值 17.233 → 17.185 MiB。新迁移的 50 项专项检查通过，原 39 项仅收集。默认收集 1840 项，未跑全量，不能据此推断全量 CI 时间。P2 暂缓，等待用户决定。
+
 ## 影响文件
+
+- 2026-12-15｜新增｜`scripts/stress/conftest.py`、`scripts/stress/test_large_inputs.py`｜复用原测试夹具和断言，独立运行高负载组合。
+- 2026-12-15｜修改｜`tests/backend/test_storage_lifecycle_recovery.py`、`src/astrophoto_software/test/tests/test_registration.py`、`tests/integration/test_photography_library.py`、`src/astrophoto_software/test/tests/test_background.py`、`tests/integration/test_core_node_imports.py`、`tests/backend/test_declarative_preview.py`、`tests/integration/test_library_mcp.py`、`tests/integration/test_import_direct.py`、`tests/integration/test_storage_init.py`、`src/astrophoto_software/test/tests/test_batch.py`、`tests/mcp/domains/canvas/test_node_tuning.py`、`tests/integration/test_library_direct.py`、`tests/integration/test_catalog_pagination.py`、`tests/integration/test_direct_import.py`、`tests/integration/test_canvas_preview_sequences.py`、`tests/backend/test_operation_scheduler.py`｜缩减日常开销并保留专项覆盖，完整文件列表同步到 `changes.tsv`。
+
+- 2026-12-15｜修改｜`tests/tools/performance_report.py`、`docs/development.md`｜扩展逐文件资源统计并更新命令。同步本日志和清单。
+
+- 2026-12-15｜修改｜`src/astrophoto/core/paths.py`、`src/astrophoto/storage/import_planner.py`、`tests/backend/test_import_planner.py`｜消除 3.13 起的 Windows 保留名称检查弃用警告，验证跨平台规则。
+
+- 2026-12-15｜修改｜`pyproject.toml`、`uv.lock`、`AGENTS.md`、`README.md`、`docs/development.md`｜扩充 Python 版本范围并保留默认开发解释器。
+- 2026-12-15｜修改｜`.github/workflows/ci.yml`、`tests/packaging/test_contents.py`｜按 Python 版本运行 CI，核对发行包声明及实际解释器。同步本日志及 `changes.tsv`。
+
+- 2026-12-15｜修改｜`scripts/release.py`、`README.md`、`docs/development.md`｜统一 Manager 清单来源，补充用户安装步骤及维护说明。同步执行后根 `requirements.txt` 内容未变。
 
 - 2026-12-15｜修改｜`pyproject.toml`｜核准小写发布者 ID，更新公开简介以反映实际交付范围。
 
@@ -136,3 +231,12 @@ S1 在 Windows 和本机 WSL Ubuntu 分别执行，远程 Actions 未运行。S2
 - 2026-12-15 用户指定删除上述四项测试。保留其他存储用例、独立宿主脚本和 Manager 实装验收。删除前的跳过与排除统计保留为历史结果。
 - 删除后 Windows pytest 收集数由 1874 降为 1870。对比收集清单，除设备测试运行时生成的 UUID 外，仅少指定四项。两份存储测试和文档导航共 71 项通过，Ruff 和 git diff --check 通过。删除后未重跑完整 CI。
 - 2026-12-15 用户确认发布者和正式首发版本。采用 `v0.0.1` 标签触发既有发布流程，保留包 ID 和显示名。
+- 2026-12-15 首次发布受阻于 Registry 凭据校验，保留活动状态。
+- 2026-12-15 更换密钥后上传成功，后续只回查版本状态，不重复发布。
+- 2026-12-15 用户选择方案 A，保留宿主默认配置，由 Manager 安装运行依赖。新增 S9 核对自动安装结果。
+- 2026-12-15 在官方 Desktop 通过 Manager API 实测自动安装依赖成功。已授权切换 Desktop MCP 到 8766。首次重启前若禁用仍可能导致安装取消，触发原始禁用的原因未确认。
+- 2026-12-15 用户确认扩充到 Python 3.12–3.14。首轮把 pytest 临时目录放在仓库内，导致架构测试的示例路径从文件名变成仓库相对路径，三个版本均中止该轮。复现后改用各自的系统临时目录重跑，保留原路径断言。
+- 2026-12-15 按用户要求仅实施 P0、P1 测试简化。未修改生产逻辑和 CI 收集范围，暂停发布。
+- 2026-12-15｜修改｜`tests/backend/test_storage_reset.py` 先创建替换文件再覆盖数据库，避免 Linux 复用 inode。按用户要求从 `tests/integration/test_http_dispatch.py` 删除 25000 层 JSON 输入，改用语法不完整的 JSON 验证 400，保留非法编码和字段校验。未改生产代码。
+- WSL Ubuntu 22.04 定向复测上述两个文件，Python 3.12.13、3.13.13、3.14.4 各 33 项通过，Ruff 均通过。日志见 `.artifact/ci-1797398872891/fix-*.log`。修复后未重跑全量 CI。
+- 用户授权通过发布分支和 `v0.0.2` 标签提交 Comfy Registry。同步版本、锁文件、README 和开发指南，发布前确认 Registry 未登记该版本，远端无同名标签。由 Release Extension 工作流执行三版本 CI 并发布。

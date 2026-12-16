@@ -6,11 +6,12 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from unicodedata import normalize
 from threading import Condition
 
 from ..core.errors import StorageError
+from ..core.paths import is_windows_reserved
 from .paths import safe_join_workspace, volume_identity
 from .workspace_state import UNAVAILABLE_OR_MISSING, coded
 
@@ -20,7 +21,7 @@ _NAME_LIMIT = 510 if os.name == "nt" else 255
 
 def validate_import_filename(name):
     if (not isinstance(name, str) or not name or name.endswith((" ", "."))
-            or PureWindowsPath(name).is_reserved()
+            or is_windows_reserved(name)
             or any(c in '<>:"/\\|?*' or ord(c) < 32 for c in name)):
         raise StorageError("INVALID_REQUEST")
     try:

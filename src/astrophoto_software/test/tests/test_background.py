@@ -7,19 +7,37 @@ from astropy.io import fits
 from astrophoto_software.test.nodes.background_extraction import extract
 
 
-@pytest.mark.parametrize("degree", [1, 2, 3])
-@pytest.mark.parametrize("strength", [0., 0.5, 1.])
-@pytest.mark.parametrize("preserve", [False, True])
-def test_sky_model(write, execute, sky, degree, strength, preserve):
+def _sky_sample(sky, degree):
     smooth = sky + 0.002 * np.linspace(-1, 1, 64) ** degree
     model = np.stack([smooth, smooth + 0.2, smooth * 2])
     image = model.copy()
     image[:, 30, 30] += 0.5
+    return image, model
+
+
+def _assert_correction(result, background, image, model, strength, preserve):
+    np.testing.assert_allclose(background, model, atol=1e-4)
+    offset = np.median(model, axis=(1, 2), keepdims=True) if preserve else 0
+    np.testing.assert_allclose(result, image - strength * (model - offset), atol=1e-4)
+
+
+@pytest.mark.parametrize("degree", [1, 2, 3])
+@pytest.mark.parametrize("strength", [0., 0.5, 1.])
+@pytest.mark.parametrize("preserve", [False, True])
+def test_sky_model(sky, degree, strength, preserve):
+    image, model = _sky_sample(sky, degree)
+    result, background = extract(image, scale=1, sample_points=None, grid_size=12, sample_radius=1,
+                                 degree=degree, rejection_sigma=2.5, strength=strength, preserve_background=preserve)
+    _assert_correction(result, background, image, model, strength, preserve)
+
+
+@pytest.mark.parametrize("degree, strength, preserve", [(1, 0., False), (2, 0.5, True), (3, 1., False)])
+def test_sky_model_fits(write, execute, sky, degree, strength, preserve):
+    image, model = _sky_sample(sky, degree)
     result, background = execute("TestBackgroundExtraction", image=write("rgb.fit", image),
                                  degree=degree, strength=strength, preserve_background=preserve, sample_radius=1)
-    np.testing.assert_allclose(fits.getdata(background, memmap=False), model, atol=1e-4)
-    offset = np.median(model, axis=(1, 2), keepdims=True) if preserve else 0
-    np.testing.assert_allclose(fits.getdata(result, memmap=False), image - strength * (model - offset), atol=1e-4)
+    _assert_correction(fits.getdata(result, memmap=False), fits.getdata(background, memmap=False),
+                       image, model, strength, preserve)
 
 
 @pytest.mark.parametrize("degree,minimum", [(1, 3), (2, 6), (3, 10)])

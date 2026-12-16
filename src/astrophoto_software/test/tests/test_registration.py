@@ -23,8 +23,8 @@ def test_isolated_inventory(graph):
 
 
 @pytest.mark.parametrize("name", ALL)
-def test_schema(extension, graph, name):
-    entry = graph[0].registry[name]
+def test_schema(extension, name):
+    entry = next(item for item in PreviewBundle.registrations if item.node_id == name)
     base = name.removesuffix("Batch")
     batch = name != base
     schema = entry.node_type.define_schema()
@@ -46,8 +46,22 @@ def test_schema(extension, graph, name):
     assert info["components"]
 
 
+# Exercise scaling for a normal image, RGB, a second input, auxiliary outputs,
+# a folder and a stack. Every registration still gets pixel parity at 1x.
+SCALED_PREVIEWS = {
+    "TestLinearStretch", "TestColorBalance", "TestStarAlignment", "TestStarAlignmentBatch",
+    "TestBackgroundExtractionBatch", "TestSigmaClippingStack",
+}
+
+
 @pytest.mark.parametrize("name", ALL)
 def test_native_and_preview(graph, execute, write, sky, stars, name):
+    factors = (1, 2) if name in SCALED_PREVIEWS else (1,)
+    check_native_preview(graph, execute, write, sky, stars, name, factors)
+
+
+def check_native_preview(graph, execute, write, sky, stars, name, factors):
+    """Compare native outputs and all declared preview ports at the requested scales."""
     svc, tab = graph
     base = name.removesuffix("Batch")
     folder = name.endswith(("Batch", "Stack"))
@@ -66,7 +80,7 @@ def test_native_and_preview(graph, execute, write, sky, stars, name):
     nodes["4"] = Node(name, links)
     outputs = execute(name, **inputs)
     ports = ["result"] + ([AUX[base]] if base in AUX else [])
-    for factor in (1, 2):
+    for factor in factors:
         svc.update(tab, nodes, binning=factor)
         for port in links:
             before = asyncio.run(svc.request(tab, "4", port, direction="input"))

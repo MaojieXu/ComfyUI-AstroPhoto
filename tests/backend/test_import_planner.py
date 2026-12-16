@@ -8,7 +8,24 @@ import pytest
 
 from astrophoto.assets.library import managed_paths
 from astrophoto.core.errors import StorageError
+from astrophoto.core.paths import checked_path
 from astrophoto.storage import import_planner as planner
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+@pytest.mark.parametrize("name", ["NUL.fit", "com1.FITS", "LPT9", "aux.txt", "CON"])
+def test_windows_device_names_are_rejected_on_every_host(tmp_path, name):
+    with pytest.raises(StorageError, match="INVALID_REQUEST"):
+        planner.validate_import_filename(name)
+    with pytest.raises(StorageError, match="INVALID_STORAGE_PATH"):
+        checked_path(tmp_path / name / "frame.fit")
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_device_name_prefix_does_not_block_an_ordinary_file(tmp_path):
+    name = "COM10.fit"
+    assert planner.validate_import_filename(name) == name
+    assert checked_path(tmp_path / name) == tmp_path / name
 
 
 def test_managed_name_only_converts_expected_validation_error(monkeypatch):

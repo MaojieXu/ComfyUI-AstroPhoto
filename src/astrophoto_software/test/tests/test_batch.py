@@ -12,9 +12,16 @@ from astrophoto.core.errors import StorageError
 from .cases import BATCH
 
 
-@pytest.mark.parametrize("name", BATCH)
-@pytest.mark.parametrize("count", [1, 17, 100])
+SINGLE_FRAME = ("TestLinearStretch", "TestStarAlignment", "TestBackgroundExtraction")
+
+
+@pytest.mark.parametrize("count,name", [(1, name) for name in SINGLE_FRAME] + [(3, name) for name in BATCH])
 def test_batch_parity(name, count, stars, sky, write, execute, tmp_path):
+    check_batch_parity(name, count, stars, sky, write, execute, tmp_path)
+
+
+def check_batch_parity(name, count, stars, sky, write, execute, tmp_path):
+    """Compare each delivered frame against independent single-frame execution."""
     fixed = {}
     data = sky[:24, :24]
     if name == "TestStarAlignment":

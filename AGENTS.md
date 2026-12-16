@@ -4,7 +4,7 @@
 
 AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩展和内置 MCP 服务组成，提供素材与设备管理、科学处理节点及相关前端界面。修改实现前阅读 `docs/architecture.md`；编辑文档时遵循 `docs/README.md`。
 
-项目主要使用 Python 3.12、uv、pytest、Ruff，以及 Vue、TypeScript、Vite、pnpm。开发环境和真实 ComfyUI 宿主相互隔离；具体入口和版本以 `pyproject.toml`、`uv.lock`、`frontend/package.json` 及 `docs/development.md` 为准。
+项目主要使用 Python、uv、pytest、Ruff，以及 Vue、TypeScript、Vite、pnpm。开发环境和真实 ComfyUI 宿主相互隔离。Python 兼容范围见下文「Python 开发」，具体入口和工具版本见 `pyproject.toml`、`uv.lock`、`src/frontend/package.json` 及 `docs/development.md`。
 
 ## 沟通风格
 
@@ -33,7 +33,8 @@ AstroPhoto 是面向天文摄影的本地 ComfyUI 工作台，由 ComfyUI V3 扩
 
 ## Python 开发
 
-- Python 支持范围为 3.12，依赖及开发工具以 `pyproject.toml`、`uv.lock` 和现有代码为准；在项目独立 uv 环境中开发和测试，不向 ComfyUI 宿主同步整套开发依赖。
+- Python 代码和运行依赖须兼容 3.12、3.13 和 3.14。3.12 是最低兼容版本，也是 `.python-version` 指定的默认开发版本。使用较新版本专有的标准库接口时，保留 3.12 可用的实现。
+- 在项目独立 uv 环境中开发和测试，不向 ComfyUI 宿主同步整套开发依赖。按当前工作树的 `pyproject.toml`、`uv.lock` 和 CI 配置核对可运行的版本，验证结果按实际运行的 Python 版本记录。
 - 按 `src/astrophoto/` 的领域与服务职责组织业务逻辑；HTTP、节点及 MCP 入口负责各自的协议适配，不把领域规则散落到适配层。修改前核对 `docs/architecture.md` 和实际调用链。
 - 输入边界遵循现有 Pydantic 模型及接口契约；不要把 Python 类型标注当作运行时校验。异常由有上下文和恢复能力的层处理，其他层传播异常并释放自己持有的资源。
 - 遵循 `pyproject.toml` 的 Ruff 配置和项目现有测试方式。pytest 的覆盖范围按「Feature 测试阶段」执行，分别记录替身、集成和真实宿主验证范围。

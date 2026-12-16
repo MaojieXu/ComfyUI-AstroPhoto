@@ -459,8 +459,11 @@ def test_replaced_database_stops_the_rebuild(storage):
     reset_storage(root)
     journal = load_reset(root)
     assert set(journal["created_identities"]) == {"config/settings.json", "database/assets.db"}
-    (root / DATABASE_FILE).unlink()
-    (root / DATABASE_FILE).write_bytes(b"foreign database")
+    # Create both files before replacement so the filesystem cannot reuse the original inode.
+    database = root / DATABASE_FILE
+    replacement = database.with_name("replacement.db")
+    replacement.write_bytes(b"foreign database")
+    replacement.replace(database)
 
     with pytest.raises(StorageError) as rejected:
         reset_storage(root)

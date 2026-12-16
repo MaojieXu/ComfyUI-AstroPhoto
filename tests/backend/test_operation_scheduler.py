@@ -39,6 +39,11 @@ def test_a_running_operation_is_not_scheduled_twice():
 
 
 def test_a_retry_while_running_is_replayed_once_after_completion():
+    check_retry_coalescing(3)
+
+
+def check_retry_coalescing(retries):
+    """Keep the last retry's context and replay only once."""
     request = ContextVar("request", default=None)
     calls = []
     started = Event()
@@ -56,7 +61,7 @@ def test_a_retry_while_running_is_replayed_once_after_completion():
         try:
             scheduler.submit("op-1")
             assert started.wait(5)
-            for index in range(1, 101):
+            for index in range(1, retries + 1):
                 request.set(index)
                 scheduler.submit("op-1", retry=True)
             assert calls == [("op-1", 0)]
@@ -65,10 +70,15 @@ def test_a_retry_while_running_is_replayed_once_after_completion():
             release.set()
         assert wait_for(lambda: len(calls) == 2 and not scheduler._scheduled)
 
-    assert calls == [("op-1", 0), ("op-1", 100)]
+    assert calls == [("op-1", 0), ("op-1", retries)]
 
 
 def test_a_closing_scheduler_drops_the_pending_retry():
+    check_closing_scheduler(3)
+
+
+def check_closing_scheduler(retries):
+    """Closing the scheduler must suppress every queued retry."""
     calls = []
     started = Event()
     release = Event()
@@ -83,7 +93,7 @@ def test_a_closing_scheduler_drops_the_pending_retry():
         scheduler = OperationScheduler(pool, run, closing)
         scheduler.submit("op-1")
         assert started.wait(5)
-        for _ in range(100):
+        for _ in range(retries):
             scheduler.submit("op-1", retry=True)
         closing.set()
         release.set()

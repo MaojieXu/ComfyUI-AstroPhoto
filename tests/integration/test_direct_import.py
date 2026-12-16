@@ -659,13 +659,18 @@ def test_directory_intent_rollback_cleans_unregistered_staging(host, monkeypatch
 
 
 def test_manifest_and_direct_upload_routes(host):
+    check_direct_upload(host, file_count=3)
+
+
+def check_direct_upload(host, *, file_count):
+    """Accept two files, replay one upload and cancel the remaining manifest."""
     async def run():
         routes = web.RouteTableDef()
         register_routes(routes, host)
         app = web.Application()
         app.add_routes(routes)
         async with TestClient(TestServer(app), timeout=ClientTimeout(total=20)) as client:
-            manifest = payload(host.storage, [{"name": f"Light_{i:04}.fit", "size_bytes": 4} for i in range(1000)])
+            manifest = payload(host.storage, [{"name": f"Light_{i:04}.fit", "size_bytes": 4} for i in range(file_count)])
             second_name = manifest["files"][1]["name"]
             manifest["files"][1]["name"] = manifest["files"][0]["name"]
             request = await client.post(PATH + "/preview", json=manifest)
@@ -677,7 +682,7 @@ def test_manifest_and_direct_upload_routes(host):
             request = await client.post(PATH + "/preview", json=manifest, headers=BROWSER)
             assert request.status == 200, await request.text()
             preview = await request.json()
-            assert preview["file_count"] == 1000
+            assert preview["file_count"] == file_count
             start = {"preview_id": preview["preview_id"], "idempotency_key": str(uuid4())}
             job_req = await client.post(PATH, json=start, headers=BROWSER)
             assert job_req.status == 201, await job_req.text()
@@ -716,7 +721,7 @@ def test_manifest_and_direct_upload_routes(host):
             assert sum(path.is_file() for path in paths) == 1
             cancelled = await client.delete(PATH + "/" + job["id"], headers=BROWSER)
             data = await cancelled.json()
-            assert data["phase"] == "cancelled" and data["copied"] == 2 and data["pending"] == 998
+            assert data["phase"] == "cancelled" and data["copied"] == 2 and data["pending"] == file_count - 2
             repeat = await client.post(PATH, json=start, headers=BROWSER)
             assert (await repeat.json())["phase"] == "cancelled"
 

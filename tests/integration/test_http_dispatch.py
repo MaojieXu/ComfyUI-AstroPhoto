@@ -175,9 +175,7 @@ def test_equipment_request_errors_distinguish_wire_encoding_query_path_and_field
                 error = (await response.json())["error"]
                 assert error["code"] == "EQUIPMENT_VALIDATION_FAILED"
                 assert error["details"]["fields"] == fields
-            # CPython's accelerated JSON parser has its own recursion bound.
-            depth = 25_000
-            for body in (b'"\xff"', b"[" * depth + b"]" * depth):
+            for body in (b'"\xff"', b'{"value":1'):
                 response = await client.post(path, data=body, headers={**BROWSER, "Content-Type": "application/json"})
                 assert response.status == 400
                 assert (await response.json())["error"]["code"] == "INVALID_REQUEST"

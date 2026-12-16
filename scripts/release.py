@@ -37,25 +37,36 @@ def metadata(root: Path = ROOT) -> dict:
 
 
 def check_versions(root: Path = ROOT, tag: str | None = None) -> str:
+    """Verify the release version and the dependency list read by ComfyUI Manager."""
     project = metadata(root)["project"]
     version = project["version"]
     if not STABLE_SEMVER.fullmatch(version):
         raise ValueError("Use a stable SemVer X.Y.Z version")
     if tag is not None and tag != f"v{version}":
         raise ValueError(f"Tag {tag!r} does not match v{version}")
+    requirements = (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    if requirements != project["dependencies"]:
+        raise ValueError(
+            "ComfyUI Manager requirements.txt differs from pyproject.toml project.dependencies. "
+            "Run python scripts/release.py sync to regenerate requirements.txt."
+        )
     return version
 
 
 def sync_version(version: str | None = None, root: Path = ROOT) -> str:
-    version = version or metadata(root)["project"]["version"]
+    """Sync the release version and Manager's root requirements from project metadata."""
+    project = metadata(root)["project"]
+    version = version or project["version"]
     if not STABLE_SEMVER.fullmatch(version):
         raise ValueError("Use a stable SemVer X.Y.Z version")
-    path = root / "pyproject.toml"
-    text = path.read_text(encoding="utf-8")
-    text, count = re.subn(r'^version = "[^"]+"$', f'version = "{version}"', text, count=1, flags=re.M)
-    if count != 1:
-        raise ValueError(f"Missing literal version in {path}")
-    path.write_text(text, encoding="utf-8")
+    if version != project["version"]:
+        path = root / "pyproject.toml"
+        text = path.read_text(encoding="utf-8")
+        text, count = re.subn(r'^version = "[^"]+"$', f'version = "{version}"', text, count=1, flags=re.M)
+        if count != 1:
+            raise ValueError(f"Missing literal version in {path}")
+        path.write_text(text, encoding="utf-8")
+    (root / "requirements.txt").write_text("\n".join(project["dependencies"]) + "\n", encoding="utf-8")
     return check_versions(root)
 
 
@@ -157,7 +168,6 @@ def build_registry(output: Path, root: Path = ROOT) -> Path:
         config = metadata(root)
         runtime = {"project": config["project"], "tool": {"comfy": config["tool"]["comfy"]}}
         (stage / "pyproject.toml").write_text(tomli_w.dumps(runtime), encoding="utf-8")
-        (stage / "requirements.txt").write_text("\n".join(runtime["project"]["dependencies"]) + "\n", encoding="utf-8")
         # A temporary index ensures the official packer sees new migration files,
         # without staging or modifying anything in the user's repository.
         subprocess.run(["git", "init", "-q"], cwd=stage, check=True)

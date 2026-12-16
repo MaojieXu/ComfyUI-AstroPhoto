@@ -12,7 +12,7 @@ from astrophoto.mcp.server import create_server
 from tests.mcp.support import HOST_URL
 
 
-@pytest.mark.parametrize("name,fields", [
+INVALID_REQUESTS = (
     ("node_preview", {"index": True}), ("node_preview", {"index": -1}),
     ("node_preview", {"index": 0, "frame_id": "a"}), ("node_preview", {"linked": 1}),
     ("node_preview", {"direction": "source"}), ("node_preview", {"port": ""}),
@@ -21,20 +21,22 @@ from tests.mcp.support import HOST_URL
     ("node_decide", {"choice": "cancel", "finish": True}),
     ("node_decide", {"choice": "keep_best", "finish": True, "command_id": str(uuid4()),
                      "tuned_parameters": ["factor", "factor"]}),
-])
-def test_bad_request_does_not_reach_host(name, fields):
+)
+
+
+def test_bad_request_does_not_reach_host():
     canvas = SimpleNamespace(preview=AsyncMock(), decide_preview=AsyncMock())
-    args = dict(canvas_id=str(uuid4()), node_id=1, port="result")
-    if name == "node_decide":
-        args.update(best="result:b", current="result:c", frame_id="f")
-    args.update(fields)
 
     async def run():
         async with Client(create_server(HOST_URL, services=SimpleNamespace(canvas=canvas))) as agent:
-            result = await agent.call_tool("call_tool", dict(name=name, arguments=args), raise_on_error=False)
-            assert result.is_error
-            canvas.preview.assert_not_awaited()
-            canvas.decide_preview.assert_not_awaited()
+            for name, fields in INVALID_REQUESTS:
+                args = dict(canvas_id=str(uuid4()), node_id=1, port="result")
+                if name == "node_decide":
+                    args.update(best="result:b", current="result:c", frame_id="f")
+                args.update(fields)
+                result = await agent.call_tool("call_tool", dict(name=name, arguments=args), raise_on_error=False)
+                assert result.is_error, (name, fields, result)
+                assert not canvas.preview.await_count and not canvas.decide_preview.await_count, (name, fields)
 
     asyncio.run(run())
 

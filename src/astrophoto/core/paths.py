@@ -5,9 +5,19 @@ import os
 import stat
 import sys
 import time
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 from .errors import StorageError
+
+# Apply Windows device-name rules on every host, including Linux and macOS.
+if sys.version_info >= (3, 13):
+    from ntpath import isreserved as is_windows_reserved
+else:
+    from pathlib import PureWindowsPath
+
+    def is_windows_reserved(name: str) -> bool:
+        """Check a single path component on Python 3.12."""
+        return PureWindowsPath(name).is_reserved()
 
 
 def data_home() -> Path:
@@ -54,7 +64,7 @@ def checked_path(value: str | Path) -> Path:
             or ".." in path.parts or path == path.parent):
         raise StorageError("INVALID_STORAGE_PATH")
     for part in path.parts[1:]:
-        if (any(char in '<>:"|?*' for char in part) or PureWindowsPath(part).is_reserved() or part.endswith((" ", "."))
+        if (any(char in '<>:"|?*' for char in part) or is_windows_reserved(part) or part.endswith((" ", "."))
                 or any(ord(char) < 32 for char in part)):
             raise StorageError("INVALID_STORAGE_PATH")
     for component in [*reversed(path.parents), path]:

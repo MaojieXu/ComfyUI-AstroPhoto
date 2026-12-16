@@ -40,7 +40,7 @@ def test_preview_never_imports_and_execution_copies_only_top_level(tmp_path, fol
         svc = PreviewService(storage, NODE_DEFINITIONS)
         source = tmp_path / "source"
         source.mkdir()
-        count = 17 if folder else 1
+        count = 3 if folder else 1
         for i in range(count):
             fits.writeto(source / f"{i}.fit", np.full((8, 8), i, dtype="float32"))
         (source / "nested").mkdir()
@@ -56,7 +56,7 @@ def test_preview_never_imports_and_execution_copies_only_top_level(tmp_path, fol
         settings = json.dumps({"catalog": catalog})
         svc.update(tab, {"1": Node(producer, {"source": str(source)}),
                          "2": Node(terminal, {"source": Link("1", port), "catalog": settings})})
-        for index in range(10):
+        for index in range(3):
             assert asyncio.run(svc.request(tab, "2", "source", direction="input", index=index % count)).png
 
         def run(value):

@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 
 import pytest
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 
 from scripts.release import ROOT, build_registry, check_registry, check_versions, registry_files
 
@@ -69,6 +70,9 @@ def test_registry_loads_library_http_and_declares_its_validator(tmp_path, shared
     with zipfile.ZipFile(archive) as package:
         package.extractall(installed)
     project = tomllib.loads((installed / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    supported = SpecifierSet(project["requires-python"])
+    assert [minor for minor in range(11, 16) if f"3.{minor}" in supported] == [12, 13, 14]
+    assert ".".join(map(str, sys.version_info[:3])) in supported
     validator, = [dep for dep in project["dependencies"] if Requirement(dep).name == "pydantic"]
     assert validator in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     assert (installed / "requirements.txt").read_text(encoding="utf-8").splitlines() == project["dependencies"]

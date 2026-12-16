@@ -10,13 +10,18 @@ from tests.integration.test_canvas_tuning_workflows import live, images
 
 
 def test_sequence_identity_and_rggb(tmp_path):
+    check_sequence_identity(tmp_path, count=3, bad_index=1, selected_index=2, indices=(0, 2))
+
+
+def check_sequence_identity(tmp_path, *, count, bad_index, selected_index, indices):
+    """Check frame identity and channel alignment before and after the source list changes."""
     directory = tmp_path / "in"
     directory.mkdir()
     values = np.array([[0.1, 0.2], [0.3, 0.4]], dtype="f4")
-    for number in range(1, 101):
+    for number in range(1, count + 1):
         fits.writeto(directory / f"Light_{number:04}.fit", np.tile(values, (4, 6)), fits.Header({"ROWORDER": "TOP-DOWN"}))
     (directory / "notes.txt").touch()
-    (directory / "Light_0010.fit").write_bytes(b"bad")
+    (directory / f"Light_{bad_index + 1:04}.fit").write_bytes(b"bad")
     graph = {"1": dict(type="AstroPhotoFolderSource", inputs=dict(source=str(directory))),
              "12": dict(type="TestSplitPlanesBatch", inputs=dict(image=dict(node="1", port="folder_path")))}
     ports = ["red", "green_1", "green_2", "blue"]
@@ -25,15 +30,15 @@ def test_sequence_identity_and_rggb(tmp_path):
         async with live(tmp_path, graph, {}, ports, binning=1) as (call, tab, writes, runtime):
             node = dict(canvas_id=tab, node_id=12)
             target = dict(**node, stretch="none")
-            for index in (0, 10, 31, 99):
+            for index in indices:
                 reply = await call("node_preview", **target, port="red", index=index)
                 images(reply, 1)
                 meta = reply.structured_content
-                assert meta["count"] == 100 and meta["filename"] == f"Light_{index+1:04}.fit"
-                if index == 31:
+                assert meta["count"] == count and meta["filename"] == f"Light_{index+1:04}.fit"
+                if index == selected_index:
                     frame = meta["frame_id"]
                     version = meta["current"].split(":")[1]
-            for options in ({}, {"index": 9}, {"index": 100}, {"index": 31, "frame_id": frame}):
+            for options in ({}, {"index": bad_index}, {"index": count}, {"index": selected_index, "frame_id": frame}):
                 reply = await call("node_preview", **target, port="red", **options)
                 assert reply.is_error and not any(block.type == "image" for block in reply.content)
             for port, expected in zip(ports, values.flat, strict=True):
@@ -44,8 +49,8 @@ def test_sequence_identity_and_rggb(tmp_path):
                 assert reply.structured_content["current"] == f"{port}:{version}"
             fits.writeto(directory / "A.fit", np.ones((8, 12), dtype="f4"))
             moved = await call("node_preview", **target, port="blue", frame_id=frame)
-            assert moved.structured_content["index"] == 32
-            (directory / "Light_0032.fit").unlink()
+            assert moved.structured_content["index"] == selected_index + 1
+            (directory / f"Light_{selected_index + 1:04}.fit").unlink()
             assert (await call("node_preview", **target, port="blue", frame_id=frame)).is_error
             assert not writes and not runtime.storage.operations.recent()
 

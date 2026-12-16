@@ -25,11 +25,13 @@
 
 | 环境 | 当前基准 | 用途 |
 | --- | --- | --- |
-| uv workspace | Python 3.12、独立根 `.venv` | 开发、单元/HTTP 集成、MCP、打包测试 |
+| uv workspace | 默认 Python 3.12、独立根 `.venv` | 开发、单元/HTTP 集成、MCP、打包测试 |
 | ComfyUI 宿主 | 隔离 `.venv`：Python 3.12.16、Torch 2.15.0+cpu、Backend 0.46.0、Frontend 1.59.6 | 真实节点加载、执行、UI 与状态路由 |
-| CI | Python 3.12，Node 26.13.1，uv 0.13.8，pnpm 11.13.1 | 支持范围与独立自动验证 |
+| CI | Python 3.12、3.13、3.14，Node 26.13.1，uv 0.13.8，pnpm 11.13.1 | 三个 Python 版本分别执行后端、节点、集成、MCP 和打包检查 |
 
-`.python-version` 指定 3.12，Extension 的 `requires-python` 为 `>=3.12,<3.13`，根项目使用一个 `uv.lock`。在仓库独立 `.venv` 内运行 `uv sync`，禁止向 ComfyUI 的 Python 环境同步工作区依赖。节点单元测试使用 V3 替身，宿主依赖及其原生扩展接口由隔离的 ComfyUI 提供。
+`requires-python` 为 `>=3.12,<3.15`，三个版本共用根 `uv.lock`。`.python-version` 和 Ruff 以 3.12 为默认解释器和最低语法版本。可用 `uv run --python 3.14 --frozen --group test-nodes pytest` 指定版本，并行验证时为各进程设置不同的 `UV_PROJECT_ENVIRONMENT`。禁止向 ComfyUI 的 Python 环境同步工作区依赖。节点单元测试使用 V3 替身，真实宿主加载需单独验证。
+
+CI 按 Python 版本分别上传 HTTP 覆盖率报告。前端检查与 `distributions` 上传只在 3.12 作业执行，其他版本用仓库中的前端构件检查打包。标签发布须等整个矩阵通过，再由 3.12 发布作业复核并上传同一份 ZIP。
 
 ### 开发宿主初始化与启动
 
@@ -125,9 +127,9 @@ Node 宿主脚本缺少必填参数会报错退出。运行前按[前端测试�
 | `node_locales.py` | `uv run python scripts/node_locales.py --check` | 节点中文词条同步校验 |
 | `start_astrophoto_dev_host.ps1` | `powershell -File scripts/start_astrophoto_dev_host.ps1` | 后台启动开发宿主 |
 
-测试数据工具迁到 `tests/assets/`（生成、校验、导入合成素材与设备夹具），逐文件耗时与内存报告用 `uv run python tests/tools/performance_report.py --top 20`，一次性调查证据在 `.agents/evidence/`。
+测试数据工具位于 `tests/assets/`。从仓库根运行 `uv run --frozen --group test-nodes python tests/tools/performance_report.py --top 20`，按 pytest 的 `testpaths` 逐文件在独立进程中运行；可用 `--only test_batch.py` 按路径筛选。每文件默认超时 600 秒。`.artifact/test-performance/` 下的 CSV 和 JSON 逐文件更新，另有用例耗时表和日志。总耗时含启动和收集，进程树 RSS 与临时目录逻辑大小是采样峰值，写入量是进程 I/O 计数，单位为 MiB。
 
-根 pytest 按 `testpaths` 收集项目和[天文测试节点](../src/astrophoto_software/test/tests/README.md)两棵测试树。全量回归需启用 test-nodes 依赖组，该组不进入发行依赖，不扫描 `reference/`。契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
+根 pytest 按 `testpaths` 收集项目和[天文测试节点](../src/astrophoto_software/test/tests/README.md)两棵测试树。全量回归需启用 test-nodes 依赖组，该组不进入发行依赖，不扫描 `reference/`。大批量、完整倍率组合及跨模块长流程通过 `uv run --frozen --group test-nodes pytest -q scripts/stress` [单独运行](../scripts/stress/test_large_inputs.py)。契约变更应验证生产者和真实消费者，以及适用的无效输入、冲突、状态变化、副作用、清理和恢复；不要为过时测试保留废弃行为。Feature 的验收场景与一次性证据留在其 `log.md`，不放入长期规范。
 
 ### 案例索引
 
@@ -273,15 +275,17 @@ try {
 根 `pyproject.toml` 的 `project.version` 是唯一版本来源，MCP 从该文件读取版本；Tag 使用 `vX.Y.Z`，脚本接受无前导零的稳定 SemVer。更新依赖后更新 `uv.lock` 并随变更保存。
 
 ```sh
-uv run python scripts/release.py sync 0.0.1
+uv run python scripts/release.py sync 0.0.2
 uv lock
-uv run python scripts/release.py check --tag v0.0.1
+uv run python scripts/release.py check --tag v0.0.2
 pnpm -C src/frontend build
 uv run python scripts/release.py registry
 uv run python scripts/release.py artifacts --registry dist/registry.zip
 ```
 
-发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。源码 checkout 和 Registry 安装均通过 Extension 依赖声明安装运行依赖；Registry 构件包含根入口 `__init__.py`、`src/` 下 `astrophoto/`（业务核心、内置节点、MCP 运行源码和产品 Skill），以及 JS/CSS、翻译、README、LICENSE 及发行元数据。`requirements.txt` 从根项目依赖生成。
+发行前运行相关后端、MCP、前端和集成测试，检查目标宿主 Python 与依赖兼容性。Registry 构件包含根入口 `__init__.py`、`src/` 下 `astrophoto/`（业务核心、内置节点、MCP 运行源码和产品 Skill），以及 JS/CSS、翻译、README、LICENSE 及发行元数据。
+
+Manager 读取扩展根目录的 `requirements.txt`，把依赖安装到当前宿主。修改 `pyproject.toml` 的 `project.dependencies` 后执行 `uv run python scripts/release.py sync` 同步根清单，无需升版。将清单和锁文件随依赖声明一起提交。`check` 和 `registry` 都会核对根清单，Registry ZIP 直接包含该文件。开发与测试依赖不随扩展安装。扩展不提供额外的安装脚本，也不在加载或执行节点时安装包。
 
 `.comfyignore` 排除 MCP 测试及项目元数据、前端源码、开发工具、测试、用户数据、数据库、日志和临时文件。构建从 Git 跟踪文件及未忽略的新文件中筛选，复制到临时目录后调用 comfy-cli 的 `zip_files` 打包，不修改用户的 Git index；`release.py` 验证必要文件、版本、依赖和排除边界，见[清单测试](../tests/packaging/test_contents.py)。不要在源码 checkout 根直接执行 `comfy node publish`，应发布经检查的暂存构件。
 

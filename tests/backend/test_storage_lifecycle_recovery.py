@@ -391,6 +391,18 @@ def test_recovery_keeps_locked_sqlite_source_for_automatic_retry(library, monkey
     lifecycle = StorageLifecycle(root, lambda: AstroPhotoRuntime.initialize(root, {}), on_ready=lambda _: ready.set())
     lifecycle.RETRY_SECONDS = 0.5
 
+    from functools import partial
+    from itertools import count
+
+    from astrophoto.database import manager
+
+    class ShortWaitConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            # Apply the test timeout before the next PRAGMA can block on the exclusive lock.
+            if sql.startswith("PRAGMA busy_timeout="):
+                sql = "PRAGMA busy_timeout=25"
+            return super().execute(sql, *args, **kwargs)
+
     def lock_database(lock):
         lock.execute("PRAGMA locking_mode=EXCLUSIVE")
         lock.execute("BEGIN EXCLUSIVE")
@@ -398,9 +410,17 @@ def test_recovery_keeps_locked_sqlite_source_for_automatic_retry(library, monkey
 
     try:
         with closing(sqlite3.connect(source, check_same_thread=False)) as lock, monkeypatch.context() as patch:
+            # Keep the real connection and lock, but bound both driver and backup waiting.
+            def quick_connect(*args, **kwargs):
+                kwargs["timeout"] = 0.025
+                return connect(*args, **kwargs)
+
+            connect = partial(sqlite3.connect, factory=ShortWaitConnection)
+            patch.setattr(sqlite3, "connect", quick_connect)
             if stage == "health":
                 lock_database(lock)
             else:
+                patch.setattr(manager, "monotonic", count(step=3).__next__)
                 original = DatabaseManager.backup_snapshot
 
                 def lock_before_backup(database, target):

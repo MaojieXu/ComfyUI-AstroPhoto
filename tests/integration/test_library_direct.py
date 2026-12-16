@@ -35,11 +35,16 @@ def plain(payload):
     return result
 
 
-def bound(client, host_runtime):
-    """Return the shared services and the MCP server bound to the same runtime."""
+def bound_services(client, host_runtime):
+    """Bind direct calls to this test host without starting the MCP tool catalog."""
+    return HostServices(host_runtime, f"http://127.0.0.1:{client.server.port}")
+
+
+def bound(client, host_runtime, *, event_sink=None):
+    """Build the MCP catalog only for tests exercising the tool protocol."""
+    services = bound_services(client, host_runtime)
     url = f"http://127.0.0.1:{client.server.port}"
-    services = HostServices(host_runtime, url)
-    return services, create_server(url, services=services)
+    return services, create_server(url, services=services, event_sink=event_sink)
 
 
 async def sample(client, tmp_path):
@@ -61,11 +66,8 @@ async def sample(client, tmp_path):
 async def live_tools(root):
     async with library_host(root) as (client, host_runtime):
         await sample(client, root)
-        services, _ = bound(client, host_runtime)
         events = []
-
-        url = f"http://127.0.0.1:{client.server.port}"
-        server = create_server(url, services=services, event_sink=events.append)
+        services, server = bound(client, host_runtime, event_sink=events.append)
         async with Client(server) as agent:
             async def call(tool, expected=None, **args):
                 result = await agent.call_tool("call_tool", {"name": "library_" + tool, "arguments": args},
@@ -204,7 +206,7 @@ def test_reads_match_the_http_projection(tmp_path):
     async def exercise():
         async with library_host(tmp_path) as (client, host_runtime):
             lights, _camera = await sample(client, tmp_path)
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             direct = await services.library.list_assets({"limit": "50", "sort": "name_asc"})
             over_http = correlated(await request(client, "GET", "/catalog/assets?limit=50&sort=name_asc", 200))
             assert direct == over_http
@@ -228,7 +230,7 @@ def test_calibration_queries_match_the_http_projection(tmp_path):
     async def exercise():
         async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             direct = await services.library.calibration_candidates({"collection_name": "Lights", "limit": "50"})
             over_http = correlated(await request(client, "GET", "/catalog/calibration_master?collection_name=Lights&limit=50", 200))
             assert direct == over_http
@@ -246,7 +248,7 @@ def test_writes_match_the_http_receipts(tmp_path):
     async def exercise():
         async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             body = {"name": "Dark", "patch": {"notes": "direct"}}
             before = (await services.library.resolve({"name": "Dark"}))["resource"]
             direct = await services.library.update_asset(body)
@@ -282,7 +284,7 @@ def test_deletion_matches_the_http_receipt(tmp_path):
             _lights, camera_id = await sample(client, tmp_path)
             await import_items(client, sources=[str(second)], catalog={
                 "kind": "calibration_master", "name": "Dark 2", "master_type": "dark", "camera_id": camera_id})
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             direct = await services.library.deletion_impact({"name": "Dark"})
             over_http = correlated(await request(client, "POST", "/library/named/deletion-impact", 200, {"name": "Dark"}))
             assert direct == over_http
@@ -306,7 +308,7 @@ def test_direct_errors_keep_the_domain_code_and_stage(tmp_path):
     async def exercise():
         async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             with pytest.raises(StorageError) as missing:
                 await services.library.resolve({"name": "Missing"})
             assert missing.value.code == "LIBRARY_RECORD_NOT_FOUND"
@@ -356,7 +358,7 @@ def test_cancelled_waiter_keeps_the_lease_until_the_query_finishes(tmp_path, mon
     async def exercise():
         async with library_host(tmp_path) as (client, host_runtime):
             await sample(client, tmp_path)
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             host = host_runtime
             entered, release = Event(), Event()
 
@@ -518,7 +520,7 @@ def test_paged_subframes_match_the_http_projection(tmp_path):
             await import_items(client, sources=[str(lights)], catalog={
                 "kind": "subframe_collection", "name": "Lights", "frame_type": "light",
                 "equipment_train_id": train_id})
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             direct = await services.library.list_subframes({"name": "Lights", "limit": "1"})
             over_http = correlated(await request(client, "POST", "/library/named/subframes", 200,
                                                  {"name": "Lights", "limit": 1}))
@@ -583,7 +585,7 @@ def test_subframe_deletion_matches_the_http_receipt(tmp_path):
             camera_id, _ = await capture_equipment(client)
             receipt = await import_items(client, sources=list(map(str, sources)), catalog={
                 "kind": "subframe_collection", "frame_type": "dark", "camera_id": camera_id, "name": "Group"})
-            services, _ = bound(client, host_runtime)
+            services = bound_services(client, host_runtime)
             direct_impact = await services.library.deletion_impact(
                 {"name": "Group", "file_name": "first.fit"})
             http_impact = correlated(await request(client, "POST", "/library/named/deletion-impact", 200,

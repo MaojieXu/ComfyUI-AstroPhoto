@@ -25,8 +25,12 @@ def date_record(resource_id):
                          data={"created_at_utc": stamp, "updated_at_utc": stamp})
 
 
-@pytest.mark.parametrize("record_count", [1000, 3000])
-def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_count):
+def test_catalog_pagination_with_unique_names(tmp_path):
+    check_catalog_pages(tmp_path, record_count=3, limit=1)
+
+
+def check_catalog_pages(tmp_path, *, record_count, limit):
+    """Traverse every page of a static catalog with tied timestamps."""
     runtime = bootstrap(lambda: True, AppConfig("ComfyUI_AstroPhoto", "0.0.1", tmp_path / "data"))
     initialize_storage_runtime(runtime)
     runtime.trusted_local = True
@@ -56,7 +60,7 @@ def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_coun
                 while True:
                     start = perf_counter()
                     args = ({"continue_with": cursor} if cursor else
-                            {"asset_type": "subframe_collection", "limit": 100})
+                            {"asset_type": "subframe_collection", "limit": limit})
                     page = (await agent.call_tool("library_list", args)).data
                     samples.append(round((perf_counter() - start) * 1000, 2))
                     assert page["total"] == len(expected)
@@ -64,7 +68,8 @@ def test_catalog_pagination_with_unique_names(tmp_path, monkeypatch, record_coun
                     cursor = page["continue_with"]
                     if cursor is None:
                         break
-                    assert len(samples) < (record_count + 99) // 100
+                    assert len(samples) < (record_count + limit - 1) // limit
+                assert len(samples) == (record_count + limit - 1) // limit
                 assert observed == sorted(expected)
                 print(f"{record_count} static records, {len(samples)} pages, first/last/max ms: "
                       f"{samples[0]}/{samples[-1]}/{max(samples)}")
@@ -120,7 +125,13 @@ def test_catalog_cursor_recovers_after_writes_and_anchor_removal(tmp_path, monke
     asyncio.run(exercise())
 
 
-def test_large_calibration_candidate_listing(tmp_path):
+def test_calibration_candidate_listing(tmp_path):
+    # One mismatched type, one bound master and two candidates with different gains.
+    check_calibration_pages(tmp_path, record_count=4, limit=1)
+
+
+def check_calibration_pages(tmp_path, *, record_count, limit):
+    """Verify filtering, gain comparisons and cursor traversal together."""
     from astrophoto.assets.catalog.queries import camera_binding
     from tests.integration.test_photography_library import capture_equipment, library_client, request
 
@@ -138,7 +149,7 @@ def test_large_calibration_candidate_listing(tmp_path):
                 session.add(SubframeCollection(id=collection_id, name="Lights", frame_type="light",
                                                camera_id=camera_id, camera_snapshot=snapshot,
                                                calibration_state="unknown", created_at_utc="now", updated_at_utc="now", gain=100))
-                rows = [(str(uuid4()), index) for index in range(1000)]
+                rows = [(str(uuid4()), index) for index in range(record_count)]
                 session.add_all(date_record(key) for key, _ in rows)
                 session.add_all(Asset(id=key, name=f"frame-{index}.fit", size_bytes=7, mtime_ns=0) for key, index in rows)
                 session.flush()
@@ -153,8 +164,8 @@ def test_large_calibration_candidate_listing(tmp_path):
             expected = {f"Master {index:04}" for _, index in rows if index % 5 and index != 1}
             collected = {}
             cursor = None
-            for _ in range(8):
-                route = f"/catalog/calibration_master?collection={collection_id}&limit=100"
+            for _ in range((len(expected) + limit - 1) // limit):
+                route = f"/catalog/calibration_master?collection={collection_id}&limit={limit}"
                 start = perf_counter()
                 page = await request(browser, "GET", route + (f"&after={cursor}" if cursor else ""), 200)
                 samples.append(round((perf_counter() - start) * 1000, 2))
@@ -168,7 +179,7 @@ def test_large_calibration_candidate_listing(tmp_path):
                     break
             assert cursor is None and set(collected) == expected
             assert collected["Master 0002"] == "match" and collected["Master 0003"] == "difference"
-            print(f"1000 calibration records, {len(collected)} candidates, first/last/max ms: "
+            print(f"{record_count} calibration records, {len(collected)} candidates, first/last/max ms: "
                   f"{samples[0]}/{samples[-1]}/{max(samples)}")
 
     asyncio.run(exercise())

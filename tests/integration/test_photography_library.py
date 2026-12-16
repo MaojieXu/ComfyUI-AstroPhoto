@@ -777,7 +777,13 @@ def test_removed_optical_devices_preserve_master_history_and_compare(tmp_path):
     asyncio.run(exercise())
 
 
-def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
+def test_collection_unregistration_batches_and_rolls_back(tmp_path):
+    # The production delete splits at 500. Fail on the second statement.
+    check_collection_rollback(tmp_path, member_count=501)
+
+
+def check_collection_rollback(tmp_path, *, member_count):
+    """Verify the second delete rolls back every member and the retry cleans references."""
     from sqlalchemy import event, func, insert
 
     from astrophoto.assets.library.managed_writes import remove_collection
@@ -790,7 +796,7 @@ def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
     source = tmp_path / "frame.fit"
     source.write_bytes(b"original")
     collection_id, survivor = str(uuid4()), str(uuid4())
-    members = [str(uuid4()) for _ in range(10_000)]
+    members = [str(uuid4()) for _ in range(member_count)]
     path = "/catalog/subframe_collection/" + collection_id
 
     async def exercise():
@@ -834,7 +840,7 @@ def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
             event.listen(storage.db.engine, "before_cursor_execute", observe)
             try:
                 summary = await request(client, "GET", path + "?summary=1&bindings=1", 200)
-                assert summary["count"] == 10_000 and "subframes" not in summary
+                assert summary["count"] == member_count and "subframes" not in summary
                 queries = 0
                 full = await request(client, "GET", path, 200)
                 assert [item["id"] for item in full["subframes"]] == members
@@ -842,14 +848,14 @@ def test_large_collection_unregistration_batches_and_rolls_back(tmp_path):
                 first = await request(client, "GET", path + "/files?limit=50&view=assets", 200)
                 second = await request(client, "GET", path + "/files?limit=50&after=" + first["next"], 200)
                 assert [item["id"] for item in first["items"] + second["items"]] == members[:100]
-                assert first["total"] == second["total"] == 10_000
+                assert first["total"] == second["total"] == member_count
                 scans = 0
                 with pytest.raises(StorageError, match="REVISION_CONFLICT"):
                     with storage.db.session(transaction="write") as session:
                         remove_collection(session, session.get(SubframeCollection, collection_id), members)
                 assert batches == 2 and scans == 1
                 with storage.db.session() as session:
-                    assert session.scalar(select(func.count()).select_from(Subframe)) == 10_000
+                    assert session.scalar(select(func.count()).select_from(Subframe)) == member_count
                     assert session.get(AssetAttributes, survivor).attributes["source_asset_id"] == members[0]
                 interrupt, scans, batches = False, 0, 0
                 with storage.db.session(transaction="write") as session:
@@ -1110,7 +1116,12 @@ def test_same_disk_imports_queue_resume_and_cancel(tmp_path, monkeypatch):
     asyncio.run(exercise())
 
 
-def test_more_than_sixteen_imports_are_accepted_and_finish(tmp_path, monkeypatch):
+def test_pending_imports_are_accepted_and_finish(tmp_path, monkeypatch):
+    check_queued_imports(tmp_path, monkeypatch, count=3)
+
+
+def check_queued_imports(tmp_path, monkeypatch, *, count):
+    """Hold the first import until every following job has been accepted."""
     from threading import Event
     from astrophoto.assets.imports import service as imports
 
@@ -1124,7 +1135,7 @@ def test_more_than_sixteen_imports_are_accepted_and_finish(tmp_path, monkeypatch
         return original(source, *args, **kwargs)
 
     monkeypatch.setattr(imports, 'stage_copy', held_copy)
-    sources = [tmp_path / ('first.fit' if i == 0 else f'frame-{i}.fit') for i in range(18)]
+    sources = [tmp_path / ('first.fit' if i == 0 else f'frame-{i}.fit') for i in range(count)]
     for source in sources:
         source.write_bytes(source.name.encode())
 
@@ -1140,7 +1151,8 @@ def test_more_than_sixteen_imports_are_accepted_and_finish(tmp_path, monkeypatch
                     if len(jobs) == 1:
                         assert await asyncio.to_thread(entered.wait, 5)
                 storage = await request(client, 'GET', '/storage', 200)
-                assert len([item for item in storage['operations'] if item['phase'] == 'queued']) >= 17
+                queued = {item["operation_id"] for item in storage["operations"] if item["phase"] == "queued"}
+                assert {job["operation_id"] for job in jobs[1:]} <= queued
                 release.set()
                 for job in jobs:
                     receipt = await wait_import(client, job['operation_id'])

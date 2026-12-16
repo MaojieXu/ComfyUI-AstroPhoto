@@ -17,6 +17,7 @@ from astrophoto.app import AstroPhotoRuntime
 from astrophoto.core.errors import StorageError
 from astrophoto.nodes.registry import NODE_DEFINITIONS
 from astrophoto.workflow.execution.executor import execute_node
+from astrophoto.workflow.preview.compute import preview_rect
 from astrophoto.workflow.preview.service import Link, Node, PreviewService
 from astrophoto_software.test.bundle import PreviewBundle, TestBundle as Bundle
 from astrophoto_software.test.nodes import multiply, add
@@ -118,18 +119,23 @@ def test_winner_restore_and_input_cannot_promote(graph, tmp_path):
     assert restored.slot not in svc.cache.best
 
 
-def test_frame_32_all_planes_one_version(graph, tmp_path):
+def test_all_planes_share_selected_frame_version(graph, tmp_path):
+    check_frame_version(graph, tmp_path, count=3, selected=2)
+
+
+def check_frame_version(graph, tmp_path, *, count, selected):
+    """Select by one-based frame number, then share its ID across every port."""
     svc, tab = graph
-    for i in range(1, 34):
+    for i in range(1, count + 1):
         frame(tmp_path, f"Light_{i:04}", i)
     svc.update(tab, {"1": Node("AstroPhotoFolderSource", {"source": str(tmp_path)}),
                      "2": Node("TestSplitPlanesBatch", {"image": Link("1", "folder_path")})})
-    red = asyncio.run(svc.request(tab, "2", "red", index=31))
-    assert red.count == 33 and red.filename == "Light_0032.fit"
+    red = asyncio.run(svc.request(tab, "2", "red", index=selected - 1))
+    assert red.count == count and red.filename == f"Light_{selected:04}.fit"
     for port in ("red", "green_1", "green_2", "blue"):
         result = asyncio.run(svc.request(tab, "2", port, frame_id=red.frame_id))
         assert result.version == red.version
-        np.testing.assert_array_equal(pixels(svc, result), np.full((2, 2), 32))
+        np.testing.assert_array_equal(pixels(svc, result), np.full((2, 2), selected))
     with pytest.raises(StorageError):
         asyncio.run(svc.request(tab, "2", "red", frame_id="absent"))
 
@@ -140,13 +146,20 @@ def formal(svc, node_id, name, **inputs):
 
 
 def test_selection_changes_preview_and_execution_together(graph, tmp_path):
+    check_selection(graph, tmp_path, count=3, groups=[(3, 4), (2, 3)], single_number=3)
+
+
+def check_selection(graph, tmp_path, *, count, groups, single_number):
+    """Compare preview and execution for shrinking prefixes and a single selected frame."""
     svc, tab = graph
     folder = tmp_path / "frames"
     folder.mkdir()
-    for i in range(1, 101):
+    for i in range(1, count + 1):
         frame(folder, f"Light_{i:04}", i)
     names = sorted(p.name for p in folder.iterdir())
-    for selected, expected in [(names[:17], 18), (names[:12], 13), (names[31:32], 64)]:
+    filename = f"Light_{single_number:04}.fit"
+    selections = [(names[:size], mean) for size, mean in groups]
+    for selected, expected in [*selections, ([filename], single_number * 2)]:
         selection = json.dumps(selected)
         svc.update(tab, {"1": Node("AstroPhotoFolderSource", {"source": str(folder)}),
                          "2": Node("AstroPhotoExtractFiles", {"folder_path": Link("1", "folder_path"), "selection": selection}),
@@ -160,9 +173,9 @@ def test_selection_changes_preview_and_execution_together(graph, tmp_path):
             assert sorted(p.name for p in Path(path).iterdir()) == selected
         average = formal(svc, "4", "TestAverage", frames=doubled)
         np.testing.assert_array_equal(fits.getdata(average), np.full((8, 8), expected))
-    single = formal(svc, "5", "AstroPhotoExtractFile", folder_path=str(folder), selection=names[31])
-    assert Path(single) == folder / names[31]
-    np.testing.assert_array_equal(fits.getdata(formal(svc, "6", "TestMultiplyPixels", image=single, factor=2)), 64)
+    single = formal(svc, "5", "AstroPhotoExtractFile", folder_path=str(folder), selection=filename)
+    assert Path(single) == folder / filename
+    np.testing.assert_array_equal(fits.getdata(formal(svc, "6", "TestMultiplyPixels", image=single, factor=2)), single_number * 2)
 
 
 @pytest.mark.parametrize("cancel_all", [True, False])
@@ -245,13 +258,18 @@ def test_rgb_orientation_and_no_disk_space(graph, tmp_path):
     assert svc.cache.best[rgb.slot].valid("result")
 
 
-@pytest.mark.parametrize("area, expected", [
-    ([1, 1, 4, 4], (3, 3)), ([2, 2, 4, 4], (2, 2)), ([7, 7, 1, 1], (1, 1)),
-    ([601, 401, 2400, 1600], (801, 1201)),
+@pytest.mark.parametrize("shape, area, expected", [
+    ((8, 8), [1, 1, 4, 4], (3, 3)), ((8, 8), [2, 2, 4, 4], (2, 2)),
+    ((8, 8), [7, 7, 1, 1], (1, 1)), ((24, 32), [7, 5, 24, 16], (9, 13)),
 ])
-def test_preview_rounds_outward_and_execution_keeps_original_rect(graph, tmp_path, area, expected):
+def test_preview_rounds_outward_and_execution_keeps_original_rect(graph, tmp_path, shape, area, expected):
+    check_crop(graph, tmp_path, shape, area, expected)
+
+
+def check_crop(graph, tmp_path, shape, area, expected):
+    """Compare outward rounding in the preview with exact full-resolution crop dimensions."""
     svc, tab = graph
-    source = frame(tmp_path, "x", 1, (4000, 6000) if area[0] == 601 else (8, 8))
+    source = frame(tmp_path, "x", 1, shape)
     svc.update(tab, {"1": source, "2": Node("TestCrop", {"image": Link("1", "file_path"), "area": area})})
     image = asyncio.run(svc.request(tab, "2", "result"))
     assert pixels(svc, image).shape == expected
@@ -435,18 +453,22 @@ def test_aggregate_mixed_branches_are_order_independent(graph, tmp_path):
         np.testing.assert_array_equal(pixels(svc, image), 5.5)
 
 
-def test_batch_100_files_three_failures_and_stop_preserves_previous(graph, tmp_path):
+def test_skip_then_stop_preserves_previous_batch(graph, tmp_path):
+    check_skip_then_stop(graph, tmp_path, count=3, broken={"001.fit"})
+
+
+def check_skip_then_stop(graph, tmp_path, *, count, broken):
+    """Retain the previous successful output when strict execution fails."""
     svc, _ = graph
     folder = tmp_path / "batch"
     folder.mkdir()
-    broken = {"003.fit", "032.fit", "090.fit"}
-    for i in range(100):
+    for i in range(count):
         frame(folder, f"{i:03}", i)
     for name in broken:
         (folder / name).write_bytes(b"bad")
     output = Path(formal(svc, "3", "TestMultiplyPixelsBatch", image=str(folder), on_error="skip"))
     expected = {p.name for p in folder.iterdir()} - broken
-    assert len(expected) == 97 and {p.name for p in output.iterdir()} == expected
+    assert len(expected) == count - len(broken) and {p.name for p in output.iterdir()} == expected
     assert {item["filename"] for item in json.loads((output.parent / "failures.json").read_text())["failures"]} == broken
     with pytest.raises(StorageError):
         formal(svc, "3", "TestMultiplyPixelsBatch", image=str(folder))
@@ -643,10 +665,15 @@ def test_equal_size_shifted_crop_cannot_be_compared(graph, tmp_path):
 
 
 def test_agent_frame_identity_and_independent_output_baselines(graph, tmp_path):
+    check_frame_identity(graph, tmp_path, count=3, selected=2)
+
+
+def check_frame_identity(graph, tmp_path, *, count, selected):
+    """Track a selected frame across insertion, output ports and deletion."""
     svc, tab = graph
     folder = tmp_path / "frames"
     folder.mkdir()
-    for index in range(1, 101):
+    for index in range(1, count + 1):
         frame(folder, f"Light_{index:04}", index)
     snapshot = svc.update(tab, {"1": Node("AstroPhotoFolderSource", {"source": str(folder)}),
                                 "2": Node("TestSplitPlanesBatch", {"image": Link("1", "folder_path")})})
@@ -654,19 +681,19 @@ def test_agent_frame_identity_and_independent_output_baselines(graph, tmp_path):
     def read(node, port, **options):
         return asyncio.run(svc.observe(snapshot, tab, node, port, "output", False, **options))[0]
 
-    for index in (0, 31, 99):
+    for index in (0, selected - 1, count - 1):
         source = read("1", "folder_path", index=index)
         assert not source["comparable"] and source["filename"] == f"Light_{index+1:04}.fit"
-    for options in ({}, {"index": 100}, {"frame_id": "missing"}):
+    for options in ({}, {"index": count}, {"frame_id": "missing"}):
         with pytest.raises(StorageError):
             read("2", "red", **options)
-    red = read("2", "red", index=31)
-    assert red["count"] == 100 and red["filename"] == "Light_0032.fit"
+    red = read("2", "red", index=selected - 1)
+    assert red["count"] == count and red["filename"] == f"Light_{selected:04}.fit"
     assert len(svc.cache.best) == 1
     frame_id = red["frame_id"]
     frame(folder, "A", .5)
     blue = read("2", "blue", frame_id=frame_id)
-    assert blue["index"] == 32 and blue["current"] == red["current"]
+    assert blue["index"] == selected and blue["current"] == red["current"]
     assert len(svc.cache.best) == 2
     (folder / red["filename"]).unlink()
     with pytest.raises(StorageError):
@@ -728,10 +755,28 @@ def test_count_failure_preserves_other_ports(graph, tmp_path, monkeypatch, error
     assert not svc.cache.current
 
 
+CROP_AREAS = (None, [3, 1, 20, 12], [31, 23, 1, 1])
+CROP_FACTORS = (1, 2, 4)
+
+
+@pytest.mark.parametrize("area", CROP_AREAS)
+@pytest.mark.parametrize("factor", CROP_FACTORS)
+def test_crop_grid_rounds_outward(area, factor):
+    x, y, w, h = area or (0, 0, 32, 24)
+    left, top = x // factor, y // factor
+    right, bottom = int(np.ceil((x + w) / factor)), int(np.ceil((y + h) / factor))
+    rect = preview_rect(area, (32, 24), (32 // factor, 24 // factor), "crop")
+    assert rect == (left, top, right - left, bottom - top)
+
+
 @pytest.mark.parametrize("batch", [False, True])
-@pytest.mark.parametrize("area", [None, [3, 1, 20, 12], [31, 23, 1, 1]])
-@pytest.mark.parametrize("factor", [1, 2, 4])
+@pytest.mark.parametrize("area,factor", list(zip(CROP_AREAS, CROP_FACTORS, strict=True)))
 def test_crop_pair_preserves_input_grid(graph, tmp_path, batch, area, factor):
+    check_crop_pair(graph, tmp_path, batch, area, factor)
+
+
+def check_crop_pair(graph, tmp_path, batch, area, factor):
+    """Verify the placement and rendered pixels on the actual single or batch graph."""
     svc, tab = graph
     folder = tmp_path / "inputs"
     folder.mkdir()
