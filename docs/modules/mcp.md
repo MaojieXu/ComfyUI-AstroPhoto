@@ -18,7 +18,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 ## 工具面
 
-本机直连部署的工具数量见[接口参考](../api/README.md#数量口径)。初始工具列表只提供 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。设备与设备组合统一在 `equipment` 分类发现。分类页由 `docs/api/inventory.json` 生成；工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
+初始工具列表只提供 `usage_guide`、`list_tool_categories`、`list_category_tools` 和 `call_tool` 四个入口。设备与设备组合统一在 `equipment` 分类发现。分类和工具声明见[发现入口](../../src/astrophoto/mcp/discovery.py)和[工具源码](../../src/astrophoto/mcp/tools/)。工具名、输入 Schema 和可用性以运行时 `list_category_tools` 与[工具契约](../api/mcp/contracts.md)为准。渐进式发现只是调用方式，分类不是权限边界；产品 Skill 由 `SkillsDirectoryProvider` 从随包的 `astrophoto-management` 目录提供。
 
 诊断搜索与详情 MCP 工具已移除，错误详情提供当前宿主会话日志。
 
@@ -28,7 +28,7 @@ Extension 更新或卸载不要求运行时立即停止和清理 MCP：更新或
 
 宿主在 `host/extension.py` 装配 MCP，注入 `HostServices`。单用户、单 Agent、单宿主下，工具直接使用当前服务。设备和组合的读写由 `HostServices.equipment` 调用领域服务，工作线程在存储租约内完成操作，关库或重置等待租约释放。
 
-69 个业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。MCP 不再向扩展发起内部 HTTP 请求，也不进行运行实例或存储实例身份校验。浏览器使用公开 HTTP 路由，ComfyUI 原生诊断、队列和产物访问保留各自的网络通道。完整清单见[接口参考](../api/README.md#数量口径)。
+业务工具均经注入服务调用，保留就绪、租约、确认与错误语义。MCP 不再向扩展发起内部 HTTP 请求，也不进行运行实例或存储实例身份校验。浏览器使用公开 HTTP 路由，ComfyUI 原生诊断、队列和产物访问保留各自的网络通道。
 
 设备域 12 个。设备与组合各提供列表、详情、创建、更新、删除影响、删除。`equipment_update` 和 `equipment_group_update` 仅修改显式字段。组合详情说明是否已有拍摄引用，已用组合更换核心成员须另存。
 

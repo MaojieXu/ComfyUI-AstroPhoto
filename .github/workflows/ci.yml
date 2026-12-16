@@ -4,56 +4,62 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: pwsh
+
+# Apply before checkout, including Git subprocesses in the action.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  PYTHONUTF8: '1'
+
 jobs:
-  test-build:
-    runs-on: ubuntu-latest
+  quality:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.8'
+          python-version: '3.13'
+      - run: uv sync --locked
+      - run: uv run --frozen ruff check src tests scripts __init__.py
+      - run: uv run --frozen python scripts/release.py check
+
+  backend:
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
         python: ['3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        if: matrix.python == '3.13'
-        with:
-          node-version: '26.13.1'
-      - uses: pnpm/action-setup@v4
-        if: matrix.python == '3.13'
-        with:
-          version: '11.13.1'
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.13.8'
           python-version: ${{ matrix.python }}
+      - name: Install runtime dependencies without development tools
+        run: uv venv
+      - run: uv pip install -r requirements.txt
+      - run: uv pip check
+      - run: .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile"
       - run: uv sync --locked
       - run: uv run --frozen python --version
-      - name: Frontend checks and Chromium tests
-        if: matrix.python == '3.13'
-        run: |
-          pnpm --dir src/frontend install --frozen-lockfile
-          pnpm -C src/frontend typecheck
-          pnpm -C src/frontend lint
-          pnpm --dir src/frontend exec playwright install --with-deps chromium
-          pnpm -C src/frontend test
-          pnpm -C src/frontend check:build
-          git diff --exit-code -- js/
-          pnpm -C src/frontend check:proxy
-      - run: uv run --frozen ruff check src tests scripts __init__.py
-      - name: Extension unit tests (host API doubles)
-        run: uv run --frozen pytest tests/nodes tests/backend
-      - name: Software-specific tests
-        run: uv run --frozen pytest -q -rs src/astrophoto_software/*/tests
+      - run: uv run --frozen pytest tests/nodes tests/backend
       - name: Native aiohttp integration (no ComfyUI process)
         id: library_http
         run: >
           uv run --frozen python -m pytest tests/integration
           -p tests.library_http_report
-          --library-http-report "${{ runner.temp }}/library-http-coverage.json"
+          --library-http-report "$env:RUNNER_TEMP/library-http-coverage.json"
       - name: Library HTTP test coverage
         if: ${{ !cancelled() && steps.library_http.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -61,26 +67,14 @@ jobs:
           name: library-http-coverage-py${{ matrix.python }}
           path: ${{ runner.temp }}/library-http-coverage.json
           if-no-files-found: ignore
-      - name: Distribution boundaries
+      - run: uv run --frozen pytest tests/mcp
+      - name: Verify distribution boundaries with isolated samples
         run: uv run --frozen pytest tests/packaging
-      - name: MCP server and client
-        run: uv run --frozen pytest tests/mcp
-      - run: uv run --frozen python scripts/release.py check
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: uv run --frozen python scripts/release.py check --tag "$GITHUB_REF_NAME"
-      - name: Stage and verify Registry package
-        run: |
-          uv run --frozen python scripts/release.py registry
-          uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip
-      - uses: actions/upload-artifact@v4
-        if: matrix.python == '3.13'
-        with:
-          name: distributions
-          path: dist/registry.zip
 
-  windows-runtime:
+  software:
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.12', '3.13', '3.14']
     steps:
@@ -89,7 +83,51 @@ jobs:
         with:
           version: '0.13.8'
           python-version: ${{ matrix.python }}
-      - run: uv venv
-      - run: uv pip install -r requirements.txt
-      - run: uv pip check
-      - run: .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile"
+      - run: uv sync --locked
+      - name: Run each Software suite independently
+        run: |
+          $suites = @(Get-ChildItem -Path 'src/astrophoto_software/*/tests' -Directory)
+          if (!$suites.Count) { throw 'No Software test directories found' }
+          foreach ($suite in $suites) {
+            uv run --frozen pytest -q -rs $suite.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+  frontend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.1'
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: src/frontend/package.json
+      - run: pnpm -C src/frontend install --frozen-lockfile
+      - run: pnpm -C src/frontend typecheck
+      - run: pnpm -C src/frontend lint
+      - run: pnpm -C src/frontend exec playwright install chromium
+      - run: pnpm -C src/frontend test
+      - run: pnpm -C src/frontend check:build
+      - run: git diff --exit-code -- js/
+      - run: pnpm -C src/frontend check:proxy
+
+  packaging:
+    needs: [quality, backend, software, frontend]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.8'
+          python-version: '3.13'
+      - run: uv sync --locked
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: uv run --frozen python scripts/release.py check --tag "$env:GITHUB_REF_NAME"
+      - run: uv run --frozen python scripts/release.py registry
+      - run: uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: dist/registry.zip
+          if-no-files-found: error

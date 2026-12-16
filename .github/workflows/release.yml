@@ -7,6 +7,17 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: pwsh
+
+# Apply before checkout, including Git subprocesses in the action.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  PYTHONUTF8: '1'
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -17,7 +28,7 @@ jobs:
 
   registry:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     environment: comfy-registry
     steps:
       - uses: actions/checkout@v4
@@ -25,19 +36,18 @@ jobs:
         with:
           version: '0.13.8'
           python-version: '3.13'
-      - run: uv sync --frozen
+      - run: uv sync --locked
       - uses: actions/download-artifact@v4
         with:
           name: distributions
           path: dist
-      - name: Verify and extract the tested Registry artifact
-        run: |
-          uv run python scripts/release.py artifacts --registry dist/registry.zip
-          python -m zipfile -e dist/registry.zip dist/registry
-          git -C dist/registry init
-          git -C dist/registry add .
+      - run: uv run --frozen python scripts/release.py artifacts --registry dist/registry.zip
+      - run: uv run --frozen python -m zipfile -e dist/registry.zip dist/registry
+      - run: git -C dist/registry init
+      - run: git -C dist/registry add -- __init__.py pyproject.toml requirements.txt LICENSE README.md src js locales
       - name: Publish the staged extension
         working-directory: dist/registry
         env:
           COMFY_REGISTRY_TOKEN: ${{ secrets.COMFY_REGISTRY_TOKEN }}
-        run: ../../.venv/bin/comfy node publish --token "$COMFY_REGISTRY_TOKEN"
+        run: |
+          & "$env:GITHUB_WORKSPACE\.venv\Scripts\comfy.exe" node publish --token "$env:COMFY_REGISTRY_TOKEN"

@@ -7,18 +7,17 @@ import re
 import os
 import shutil
 import subprocess
-import sys
+import stat
 import tempfile
+import tomllib
 import zipfile
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
-
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "src"))
+REQUIRED_FILES = {
+    "__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
+    "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
+    "locales/zh/nodeDefs.json", "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md",
+}
 STABLE_SEMVER = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 
 
@@ -84,72 +83,54 @@ def registry_files(root: Path = ROOT) -> list[str]:
     return sorted(files)
 
 
-def check_registry(path: Path, version: str) -> list[str]:
-    from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
+def allowed_file(name: str) -> bool:
+    """Check delivery boundaries independently of the repository's ignore rules."""
+    parts = name.split("/")
+    if any(part in {"", ".", ".."} or "\\" in part or ":" in part for part in parts):
+        return False
+    if name in REQUIRED_FILES:
+        return True
+    private = {"tests", "__pycache__", ".astrophoto", ".artifact", "databases", ".staging", "objects", "outputs", "backups"}
+    prohibited = (".lock", ".db", ".sqlite", ".sqlite3", ".log", ".tmp", ".pyc", "-wal", "-shm", "-journal")
+    if private.intersection(parts) or name.endswith(prohibited):
+        return False
+    if parts[0] == "locales":
+        return name.endswith(".json")
+    if parts[0] == "js":
+        return name.startswith("js/assets/") and not name.endswith((".js", ".py"))
+    if name.startswith("src/astrophoto/mcp/skills/"):
+        return True
+    if "runtime" in parts and not name.startswith("src/astrophoto/mcp/"):
+        return False
+    if name.startswith("src/astrophoto_software/"):
+        return len(parts) >= 4 and "frontend" not in parts and name.endswith(".py")
+    return name.startswith("src/astrophoto/") and name.endswith(".py")
 
+
+def check_registry(path: Path, version: str, root: Path = ROOT) -> list[str]:
+    """Compare a built archive with its source checkout and the delivery contract."""
+    expected = set(registry_files(root))
     with zipfile.ZipFile(path) as archive:
-        names = archive.namelist()
-        required = {"__init__.py",
-                    "src/astrophoto/host/bootstrap.py", "src/astrophoto/api/routes.py", "src/astrophoto/system/status.py",
-                     "src/astrophoto/core/config.py", "src/astrophoto/core/paths.py", "src/astrophoto/core/errors.py",
-                    "src/astrophoto/database/manager.py", "src/astrophoto/database/models.py",
-                    "src/astrophoto/api/contract.py", "src/astrophoto/assets/library/locations.py",
-                    "src/astrophoto/assets/library/managed_delete.py", "src/astrophoto/assets/library/managed_rename.py",
-                    "src/astrophoto/assets/groups/queries.py", "src/astrophoto/assets/groups/writes.py",
-                    "src/astrophoto/storage/import_planner.py", "src/astrophoto/database/catalog_models.py",
-                    "src/astrophoto/database/library_models.py", "src/astrophoto/database/equipment_models.py",
-                    "src/astrophoto/equipment/snapshots.py",
-                    "src/astrophoto/storage/runtime.py",
-                    "src/astrophoto/assets/library/workspace_delete.py",
-                    "src/astrophoto/assets/fits.py", "src/astrophoto/assets/library/fits_routes.py",
-                    "src/astrophoto/workflow/preview/routes.py",
-                    "src/astrophoto/nodes/__init__.py", "src/astrophoto/nodes/bundle.py",
-                    "src/astrophoto/nodes/_dependencies.py", "src/astrophoto/nodes/registry.py",
-                    "src/astrophoto/host/scientific_node.py", "src/astrophoto/host/node_diagnostics.py",
-                    "js/main.js", "js/assets/main.css", "locales/en/main.json", "locales/zh/main.json",
-                    "locales/zh/nodeDefs.json",
-                    "pyproject.toml", "requirements.txt", "LICENSE", "README.md",
-                    "src/astrophoto/mcp/__init__.py", "src/astrophoto/mcp/server.py",
-                    "src/astrophoto/mcp/skills/astrophoto-management/SKILL.md"}
-        library_modules = ("assets/imports", "assets/direct_imports", "assets/library", "assets/catalog",
-                           "assets/projects", "equipment/devices", "equipment/trains")
-        required.update(f"src/astrophoto/host/services/{module}.py" for module in
-                        ("__init__", "canvas", "equipment", "imports", "library", "projects", "workflow"))
-        required.add("src/astrophoto/host/mcp_runtime.py")
-        required.update(f"src/astrophoto/{module}/routes.py" for module in library_modules)
-        required.update("src/" + definition.backend.__module__.replace(".", "/") + ".py" for definition in CORE_DEFINITIONS)
-        software_files = {name for name in registry_files() if name.startswith("src/astrophoto_software/")
-                          and name.endswith(".py") and "tests" not in Path(name).parts}
-        required.update(software_files)
-        required.update(f"src/astrophoto/workflow/{module}.py" for module in (
-            "__init__", "definition", "components", "registry", "comfy", "results",
-            "execution/context", "execution/executor", "execution/batch", "execution/inputs",
-        ))
-        if not required.issubset(names):
-            raise ValueError(f"Missing Registry files: {required - set(names)}")
-        if {name for name in names if name.startswith("js/") and name.endswith(".js")} != {"js/main.js"}:
-            raise ValueError("Registry must ship exactly one AstroPhoto JavaScript entry")
-        allowed_roots = {"src", "js", "locales"}
-        allowed_files = {"__init__.py", "pyproject.toml", "requirements.txt", "LICENSE", "README.md"}
-        for name in names:
-            parts = Path(name).parts
-            prohibited = {".pyc", ".db", ".sqlite", ".sqlite3", ".log", ".tmp"}
-            private = {".astrophoto", "databases", "runtime", ".staging", "objects", "outputs", "backups"}
-            suffix = Path(name).suffix
-            mcp_source = parts[:3] == ("src", "astrophoto", "mcp")
-            shipped = (parts[:2] == ("src", "astrophoto") and len(parts) > 2) or name in software_files
-            if (".." in parts or "__pycache__" in parts or (private.intersection(parts) - ({"runtime"} if mcp_source else set()))
-                    or suffix in prohibited or name.endswith(("-wal", "-shm", "-journal", ".lock"))
-                    or (parts[0] == "src" and not shipped)
-                    or (shipped and "tests" in parts)
-                    or (shipped and suffix != ".py" and not (mcp_source and name.startswith("src/astrophoto/mcp/skills/")))
-                    or (name not in allowed_files and parts[0] not in allowed_roots)):
+        names = set()
+        for entry in archive.infolist():
+            name = entry.filename
+            if name in names or stat.S_ISLNK(entry.external_attr >> 16) or not allowed_file(name):
                 raise ValueError(f"Unexpected Registry content: {name}")
+            names.add(name)
+
+        missing = (expected | REQUIRED_FILES) - names
+        extra = names - expected
+        if missing or extra:
+            raise ValueError(f"Missing Registry files: {sorted(missing)}; Unexpected Registry files: {sorted(extra)}")
+        if not any(name.startswith("src/astrophoto/") and name.endswith(".py") for name in names):
+            raise ValueError("Missing Registry runtime source: src/astrophoto/")
+
+        source = metadata(root)["project"]
         project = tomllib.loads(archive.read("pyproject.toml").decode())["project"]
-        if project["version"] != version or not any(dep.startswith("fastmcp==") for dep in project["dependencies"]):
-            raise ValueError("Registry metadata version/dependency mismatch")
-        if archive.read("requirements.txt").decode().splitlines() != project["dependencies"]:
-            raise ValueError("Registry requirements must match project dependencies")
+        if project["version"] != version or project != source:
+            raise ValueError("Registry pyproject.toml [project] differs from source metadata")
+        if archive.read("requirements.txt").decode().splitlines() != source["dependencies"]:
+            raise ValueError("Registry requirements.txt must match source dependencies")
         return sorted(names)
 
 
@@ -170,13 +151,13 @@ def build_registry(output: Path, root: Path = ROOT) -> Path:
         config = metadata(root)
         runtime = {"project": config["project"], "tool": {"comfy": config["tool"]["comfy"]}}
         (stage / "pyproject.toml").write_text(tomli_w.dumps(runtime), encoding="utf-8")
-        # A temporary index ensures the official packer sees new migration files,
+        # A temporary index ensures the official packer sees all selected files,
         # without staging or modifying anything in the user's repository.
         subprocess.run(["git", "init", "-q"], cwd=stage, check=True)
         subprocess.run(["git", "add", "."], cwd=stage, check=True, capture_output=True)
         with chdir(stage):
             zip_files(str(output), includes=runtime["tool"]["comfy"]["includes"])
-    check_registry(output, version)
+    check_registry(output, version, root)
     return output
 
 

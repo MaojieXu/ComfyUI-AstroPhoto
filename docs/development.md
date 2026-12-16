@@ -11,8 +11,13 @@
 | [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试 |
 | [src/frontend/](../src/frontend/) | Vue 与 TypeScript 源码、前端工具和测试 |
 | [js/](../js/)、[locales/](../locales/) | 宿主直接加载的前端产物与翻译资源 |
-| [tests/](../tests/)、[scripts/](../scripts/) | 公共框架与 Core 测试、工程脚本 |
+| [tests/](../tests/)、[benchmark/](../benchmark/README.md) | 公共框架与 Core 的正确性测试、按需性能评估 |
+| [scripts/](../scripts/) | [工程脚本](#工程脚本) |
 | [docs/](README.md)、[.github/workflows/](../.github/workflows/) | 开发文档、持续集成与发布流程 |
+
+## 文本文件格式
+
+仓库内的文本文件统一使用 UTF-8 编码和 LF 换行。[.editorconfig](../.editorconfig) 规定编辑器保存格式，[.gitattributes](../.gitattributes) 让 Git 自动识别文本与二进制文件，对文本使用 LF。Windows 开发者无需修改全局 `core.autocrlf`。已有工作树可用 `git ls-files --eol` 查看索引、工作区和属性规则。
 
 ## 环境初始化
 
@@ -22,6 +27,8 @@
 uv sync
 pnpm -C src/frontend install --frozen-lockfile
 ```
+
+前端依赖变更时同步 pnpm 锁文件。
 
 ComfyUI 使用自己的 Python 环境和计算设备配置。扩展放在宿主的 `custom_nodes/ComfyUI_AstroPhoto/` 下。若宿主使用根目录中的 `.venv`，可从扩展根目录安装运行依赖。
 
@@ -99,7 +106,20 @@ pnpm -C src/frontend watch
 
 默认数据根为 `~/.astrophoto/`。[路径解析](../src/astrophoto/core/paths.py) 优先采用 `ASTROPHOTO_DATA_HOME` 指向的具体目录。启动脚本仅为宿主子进程指定 `.artifact/dev-home/.astrophoto/`，保留用户原有的 `HOME` 和 `USERPROFILE`。
 
-开发素材、报告和临时文件放在 `.artifact/`，应当能从源码重新生成。常规重启保留数据，清理范围遵循[开发环境与操作授权](../AGENTS.md#开发环境与操作授权)。
+## 开发产物管理
+
+仓库根目录的 `.artifact/` 只存可丢弃数据，按需建目录，不提交 Git，不进入发行包。清空它会删除本地开发库、设备、项目和受管素材副本。普通重启保留这些数据。清理前核对实例和路径，不沿链接删除外部内容，详见[开发环境与操作授权](../AGENTS.md#开发环境与操作授权)。
+
+| 相对路径 | 内容 | 清理时机 |
+| --- | --- | --- |
+| `dev-home/` | 日常开发宿主的配置、数据库、受管素材与缓存 | 主动重置时先停用对应宿主 |
+| `tests/integration/<运行编号>/`、`tests/e2e/<运行编号>/` | 跨进程使用的隔离数据根、输入与输出 | 测试结束后释放资源，只清理本轮目录 |
+| `benchmark/datasets/`、`benchmark/reports/` | 合成数据集和[产品性能实验](../benchmark/README.md)结果 | 实验结束后按需清理 |
+| `reports/coverage/`、`reports/performance/` | 覆盖率及需要留存的测试套件耗时报告 | 按需覆盖或删除 |
+| `reports/host/`、`reports/screenshots/` | 宿主验证报告及配套截图、独立截图 | 核对结果后按需删除 |
+| `temp/` | 一次性脚本、补丁、临时响应和验证用 ZIP | 任务结束时清理本次文件 |
+
+正式发行 ZIP 放入 `dist/`。固定测试样本随所属测试维护，外部原始素材保留在原位置。无需预建目录或运行定时清理服务。
 
 ## 新增或修改功能
 
@@ -118,8 +138,15 @@ pnpm -C src/frontend watch
 
 ### 工程脚本
 
-- Python 依赖变更后更新 `uv.lock`，运行 `uv run python scripts/release.py sync` 从项目元数据同步 `requirements.txt`。前端依赖变更时同步 pnpm 锁文件。
-- 接口变化后运行 `uv run python -m scripts.api_inventory --output docs/api/inventory.json` 更新机器可读清单。需要浏览参考页时运行 `uv run python scripts/render_api_reference.py --output .artifact/api-reference`。
+`scripts/` 只存放长期复用的工程工具。默认平铺，同一职责下出现多个需要共同维护的工具时再按用途分目录。直接使用 uv、pnpm、pytest 和 Ruff 已有的命令，避免重复封装。
+
+| 脚本 | 职责与使用时机 |
+| --- | --- |
+| [node_locales.py](../scripts/node_locales.py) | 节点或分组变化后，按[接入流程](modules/software.md#接入流程)同步宿主翻译 |
+| [release.py](../scripts/release.py) | Python 依赖变化后更新 `uv.lock`，用 `uv run python scripts/release.py sync` 同步 `requirements.txt`。构建与复核见[发行与安装](#发行与安装) |
+| [start_astrophoto_dev_host.ps1](../scripts/start_astrophoto_dev_host.ps1) | 按[日常开发启动](#日常开发启动)启动 ComfyUI 并核对扩展和开发数据根 |
+
+业务实现放在 `src/`，测试与性能实验按[验证目标](testing.md#测试与性能评估)归类。一次性排查脚本放入 `.artifact/temp/`，用完清理。不保留历史开发数据迁移脚本。
 
 ## 发行与安装
 
@@ -131,6 +158,14 @@ uv run python scripts/release.py registry
 uv run python scripts/release.py artifacts --registry dist/registry.zip
 ```
 
-[发行脚本](../scripts/release.py) 在临时目录打包。构件包含扩展入口、运行源码、产品 MCP Skill、前端产物、翻译和安装元数据。开发环境、测试及本地数据不随包发布。
+[发行脚本](../scripts/release.py) 的三个检查入口各有用途。
 
-[发布工作流](../.github/workflows/release.yml) 在 `v*` 标签上复用 [CI](../.github/workflows/ci.yml)，校验标签与项目版本，下载、检查并解压 CI 产物后从暂存目录发布。发布失败时先核对 Registry 上的实际状态。
+| 命令 | 当前行为 |
+| --- | --- |
+| `check` | 核对项目版本格式和运行依赖，传入 `--tag` 时同时核对标签。此步不读取 ZIP。 |
+| `registry` | 从 Git 已跟踪文件和未忽略的新文件中按 `.comfyignore` 筛选，在临时目录保留项目与 Comfy 元数据，打包并校验 ZIP。 |
+| `artifacts --registry <路径>` | 对照工作树筛选出的文件清单报告 ZIP 中的缺件和多余文件，独立检查交付边界、必要资源、项目元数据与运行依赖。复核 CI 构件时使用对应提交的干净工作树。 |
+
+交付内容包括扩展入口、运行源码、产品 MCP Skill、前端产物、翻译、安装元数据、许可证和 README。Software 通过[发行过滤规则](../.comfyignore)显式纳入。开发工具、测试及本地数据不随包发布。发行测试的归属见[发行验证](testing.md#发行验证)。
+
+[发布工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时调用[完整 Windows CI](testing.md#ci-与验证结果)。标签与项目版本匹配且全部检查成功后，发布作业下载同次运行的 `distributions`，复核并解压 `registry.zip`，再从暂存目录调用 Windows 环境中的 `comfy.exe` 发布。手动运行 CI 只验证和打包，不发布。发布失败时先核对 Registry 上的实际状态。

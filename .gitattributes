@@ -1,14 +1,16 @@
+# Normalize all text files to LF.
+* text=auto eol=lf
+
 # Built bundles contain upstream dependency comments; check source whitespace,
 # not formatting preserved by Vite inside generated third-party code.
 js/** linguist-generated=true -whitespace
 
-# Preserve handoff evidence and skill manifests byte for byte.
-.agents/archive/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
-.agents/handoff/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
-.agents/notes/abandoned/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+# Keep whitespace checks independent of line endings.
+.agents/archive/** whitespace=trailing-space,space-before-tab
+.agents/handoff/** whitespace=trailing-space,space-before-tab
+.agents/notes/abandoned/** whitespace=trailing-space,space-before-tab
 .agents/notes/abandoned/**/evidence/*.txt -whitespace
-.agents/notes/completed/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+.agents/notes/completed/** whitespace=trailing-space,space-before-tab
 .agents/notes/completed/**/evidence/*.txt -whitespace
-.agents/notes/paused/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+.agents/notes/paused/** whitespace=trailing-space,space-before-tab
 .agents/notes/paused/**/evidence/*.txt -whitespace
-.agents/skills/astrophoto-sop/** -text

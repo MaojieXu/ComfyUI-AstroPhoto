@@ -12,7 +12,13 @@
 
 ## 隔离宿主验证
 
-仅在本项目的 8188 测试宿主和匹配的本机 MCP 上运行。仓库根先用 `uv run --frozen python src/astrophoto_software/basic_nodes/tests/host/canvas_samples.py generate .artifact/pt3-input-01` 生成一个新目录，再设 ASTROPHOTO_TEST_FIXTURES 为该目录绝对路径、COMFYUI_TEST_URL 为 http://127.0.0.1:8188。可设置 ASTROPHOTO_TEST_MCP_URL，默认 http://127.0.0.1:8765/mcp。要求 Bin2、关闭自动队列、已安装 Chromium。用 node 运行本目录 `host/` 下的脚本，输出重定向到本轮独立日志。自动操作限已授权的隔离页面。
+仅在本项目的 8188 隔离测试宿主和匹配的本机 MCP 上运行。按[测试数据隔离规则](../../../../docs/testing.md#夹具与数据)选择新的运行编号。以下示例使用 `basic-01`，从仓库根生成输入目录。
+
+```powershell
+uv run --frozen python src/astrophoto_software/basic_nodes/tests/host/canvas_samples.py generate .artifact/tests/e2e/basic-01/input
+```
+
+将 `ASTROPHOTO_TEST_FIXTURES` 设为该输入目录的绝对路径，隔离宿主的数据根使用同轮的 `.astrophoto/`。将 `COMFYUI_TEST_URL` 设为 http://127.0.0.1:8188。可设置 `ASTROPHOTO_TEST_MCP_URL`，默认 http://127.0.0.1:8765/mcp。要求 Bin2、关闭自动队列、已安装 Chromium。用 node 运行本目录 `host/` 下的脚本，日志写到 `.artifact/reports/host/basic-01/`。自动操作限已授权的隔离页面。
 
 - canvas-drafts.mjs 新建两张草稿，默认不保存、不排队。单独授权文件验收后才加 --save，另存唯一 PT3 文件并原位保存、关闭、重开、按原修订清理。失败时检查日志中的 path，只核对该文件。
 - canvas-e2e.mjs 新建草稿，验证调参、正式执行、断线查原号、重复执行、选集、RGB 和选区。最多六次正式提交，保留宿主任务历史。两个脚本可另传 --nodes-2，结束时恢复原 Vue Nodes 偏好。重启无需保存测试草稿。

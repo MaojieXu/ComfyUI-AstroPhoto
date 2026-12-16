@@ -2,6 +2,7 @@
 
 import pytest
 
+from astrophoto.software.bundles import get_software_bundles
 from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
 from astrophoto_software.basic_nodes.registry import GROUPS, NAME
 
@@ -9,6 +10,7 @@ from ..cases import ALL, AUX, DEFAULTS
 
 
 def test_single_bundle_inventory():
+    assert BasicNodesBundle in get_software_bundles()
     entries = BasicNodesBundle.registrations
     assert {entry.bundle_id for entry in entries} == {"basic_nodes"}
     assert len(BasicNodesBundle.nodes) == 25
@@ -17,6 +19,7 @@ def test_single_bundle_inventory():
 
 
 def test_registry_controls_order_and_batch_categories(extension):
+    assert BasicNodesBundle.category_labels == (NAME, *((en, zh) for en, zh, _ in GROUPS))
     expected = []
     for en, zh, nodes in GROUPS:
         assert en and zh and nodes

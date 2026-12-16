@@ -1,6 +1,6 @@
 # 接口参考
 
-本页负责跨边界接口的导航、查询方式、通用约定与生成维护；操作和错误由 [HTTP 契约](http/contracts.md)与 [MCP 契约](mcp/contracts.md)定义，业务规则见 `docs/modules/`。接口、注册或生成器变化时更新契约、清单、示例和测试。
+本页负责跨边界接口的导航、查询方式、通用约定；操作和错误由 [HTTP 契约](http/contracts.md)与 [MCP 契约](mcp/contracts.md)定义，业务规则见 `docs/modules/`。接口变化时同步更新契约、示例和测试。
 
 浏览器前端使用扩展在宿主上注册的 HTTP 接口，外部 Agent 使用内置 MCP 服务；MCP 经宿主注入的公开业务服务操作业务数据，不直接访问扩展业务数据库。
 
@@ -9,22 +9,10 @@
 - [素材](../modules/assets.md)、[设备](../modules/equipment.md)、[存储](../modules/storage.md)：业务对象与数据所有权。
 - [MCP 模块](../modules/mcp.md)：内置服务的启停、地址和连接边界。
 
-## 数量口径
+## 查询接口
 
-`inventory.json` 由 [api_inventory.py](../../scripts/api_inventory.py) 在进程内注册宿主路由并列举 MCP 工具生成；[render_api_reference.py](../../scripts/render_api_reference.py) 再据此渲染 HTTP 路由清单与 MCP 分类页。路由页、字段模型和分类 Schema 页不检入仓库。
-
-`http` 分组按功能列出方法、路径、成功状态和处理器；素材与设备条目的 `schemas` 用 JSON Pointer 指向同一文件的 `http_schemas`。模型按验证或序列化用途及模块限定名索引，嵌套定义共用 `$defs`。
-
-## 按需生成
-
-从仓库根的项目环境运行；生成结果写到指定目录，示例使用 `.artifact/api-reference/`（已在 `.gitignore` 中）：
-
-```sh
-uv run python -m scripts.api_inventory --output docs/api/inventory.json
-uv run python scripts/render_api_reference.py --output .artifact/api-reference
-```
-
-清单从项目环境中的路由和 MCP 工具定义生成。渲染页面用于本地查阅。
+- **HTTP** 在[路由入口](../../src/astrophoto/api/routes.py)的 `route_specs()` 找到业务模块，按方法和路径查对应的 [RouteSpec](../../src/astrophoto/api/contract.py)。查看 `status` 和 `action` 确认成功状态与处理器，沿 `path_model`、`query_model`、`body_model`、`response_model` 查看声明的字段与校验约束。
+- **MCP** 按下方[MCP 调用方式](#mcp-调用方式)查询当前可用的工具及参数。离线查阅时，从[服务注册入口](../../src/astrophoto/mcp/server.py)定位到[工具声明](../../src/astrophoto/mcp/tools/)。
 
 ## HTTP 通用约定
 

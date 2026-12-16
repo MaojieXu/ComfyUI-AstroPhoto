@@ -1,52 +1,43 @@
-# 链路检查与测评
+# AstroPhoto 公共性能评估
 
-本目录提供 Pi 环境与 AstroPhoto 导入链路检查，以及显示预览渲染策略的性能对比；不包含数据集或模型评分。运行 Pi 检查需要本机 Pi CLI 和已配置的模型；测试会调用外部模型。
+这里记录公共框架与 Core 的性能评估方法。当前没有可运行的基准脚本。遇到具体性能问题时，再按业务模块添加实验和复现命令。基准按需运行，不进入常规 CI。
 
-`pi_hello.py` 检查 Pi 是否返回 Hello。`pi_astrophoto.py` 生成合成 FITS，要求 Pi 使用 MCP 导入，然后通过 AstroPhoto 公开接口检查任务和素材并清理。结果、事件及诊断位于 `.artifact/pi-astrophoto-smoke/<运行编号>/`。
+## 实验归属
 
-运行导入检查前，启动一个专用 ComfyUI 测试宿主，并在启动前把其用户目录（`USERPROFILE`/`HOME`）重定向到本仓库 `.artifact/pi-test-data/` 下的新空目录；数据根固定为该用户目录下的 `.astrophoto`。设置工作目录及启动方式见[开发与验证](../docs/development.md)。在该宿主打开 AstroPhoto 面板并等待数据目录就绪；默认工作区及缓存也必须位于该隔离目录内。无需迁移现有数据。就绪后，在该测试数据根创建 `.pi-test-root` 标记文件，然后从仓库根目录运行：
-
-```powershell
-New-Item -ItemType File -Path '.artifact/pi-test-data/<测试根>/.pi-test-root'
-.\.venv\Scripts\python.exe benchmark\checks\pi_astrophoto.py --data-root (Resolve-Path '.artifact/pi-test-data/<测试根>')
-```
-
-脚本连接本机 8188 宿主及 `http://127.0.0.1:8765/mcp`，核对 MCP 绑定、数据根、存储身份和所有工作区及缓存位置。检查需专用宿主；不要指向日常数据根。测试会导入并删除独有命名的素材，原始合成文件在清理确认后删除。
-
-只有 Pi 调用导入、公开接口确认任务完成且素材匹配、并且清理后确认素材不存在时才判定通过。失败时同样尝试清理；如果没有获得任务编号、任务未终结、素材归属不明或清理失败，结果标记 `cleanup: unconfirmed`，保留合成源文件与报告供调查。进程被强制终止时无法保证清理。结果可能包含本地路径和数据名称。
-
-不连接宿主或模型的模拟测试：
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q benchmark/checks/test_pi_astrophoto.py
-```
-
-## 显示预览渲染策略对比
-
-`performance/preview_half.py` 比较「点击预览 → 前端展示」这条路径下半尺寸预览的几种做法：从源 FITS 生成节点控件实际收到的 PNG，统计耗时、CPU 时间、峰值内存、传输体积、逐像素处理量和与参考口径的画面差异。
-
-```powershell
-.\.venv\Scripts\python.exe benchmark\performance\preview_half.py
-.\.venv\Scripts\python.exe benchmark\performance\preview_half.py --quick
-.\.venv\Scripts\python.exe benchmark\performance\preview_half.py --sizes 2048 --channels 3 --repeats 5 --json .artifact/preview.json --png-dir .artifact/preview-pngs
-```
-
-策略均为现有生产函数，不复制业务逻辑：
-
-| 策略 | 含义 |
+| 目录 | 适合回答的问题 |
 | --- | --- |
-| `cache-miss` | 文件预览缓存首次请求：缩小线性 FITS 落盘后渲染 |
-| `cache-hit` | 同一节点再次请求：命中内存索引与磁盘缓存 |
-| `reduced-render` | 直接渲染已缓存的缩小文件，代表稳定状态下“再点一次”的下限 |
-| `resize-first` | 不落缓存，先把线性数据缩到目标尺寸再统计和映射 |
-| `full-render` | 先在全分辨率上统计和映射，再用 Pillow 缩到目标尺寸；旧参数候选预览（已删除）的口径，现作为精度参考 |
-| `block-mean` | 候选方案：对 2 的幂倍率用 2×2 块均值替代双线性缩小 |
-| `section-render` | 候选方案：输出与 `full-render` 相同，但用 `HDU.section` 按行带读取源数据；用 `--compress RICE_1` 可在压缩源上验证 |
+| `preview/` | 首次预览与缓存命中的延迟相差多少？解码、缩放、拉伸和编码各占多少时间？ |
+| `storage/` | 批量导入 FITS 时，增加工作线程能否提高磁盘吞吐？ |
+| `database/` | 数据量增长后，索引如何影响分页查询和批量写入？ |
+| `workflow/` | 批处理的排队时间、执行时间和内存峰值如何随并发量变化？ |
+| `mcp/` | 并发调用时，工具执行和结果序列化各耗时多少？ |
 
-指标：`wall_ms`/`cpu_ms` 为一次请求的墙钟与 CPU 时间；`peak_MiB` 为独立子进程峰值工作集减去导入底线，因此包含 memmap 的文件页；`png_KB`/`payload_KB` 是 PNG 与 base64 后的传输体积；`reduce_Mpx`/`map_Mpx`/`stats_kpx` 分别统计进入缩放、逐像素映射和统计采样的元素数；精度以 `full-render` 为参考，同时给出原始尺寸与缩到节点控件宽度（默认 320 px）后的差异。判定阈值由 `--max-display-p95`、`--max-display-p99`、`--max-median-delta` 控制。
+有多个实验复用同一套数据生成或指标采集逻辑时，再提取到 `support/`。实验调用实际业务入口，避免复制生产算法。
 
-解读时注意：
+凡依赖具体 Software 的实验、压力脚本、夹具和样本，全部由 `src/astrophoto_software/<软件名>/tests/performance/` 独立维护和运行。公共基准不得直接或间接依赖具体 Software。正确性与故障恢复用例按[测试规范](../docs/testing.md)归属。
 
-- 参考口径不是绝对正确值，而是今天参数候选预览的观感；差异集中在空白/NaN 缺陷边界与星点峰值，因此 `max` 列会明显大于 `p99`，判定使用 `p95`/`p99` 与背景中位偏移。
-- 合成帧包含天空噪声、星云结构、星点和 NaN 缺陷；`--noise` 调整噪声占背景的百分比，`--png-dir` 保留各策略输出供肉眼比对。`--compress RICE_1|GZIP_1` 写出压缩源，用于对比整幅解码与分块取数；`same` 列表示该策略是否与参考逐字节相同。
-- `stats_kpx` 统计的是统计阶段实际采样的元素数，由 `stretch._sample_step` 计算；它随缩小后的尺寸变化，不是测量误差。
+## 如何复现实验
+
+1. 写明要比较的方案、基线提交、执行命令和计时起止点。先核对结果一致性，图像允许误差时说明容差依据。
+2. 记录操作系统、CPU、内存、磁盘、Python 和关键依赖版本。固定输入数量、字节数、图像尺寸、通道、位深和压缩方式。合成数据记录随机种子。
+3. 每轮使用独立工作目录和相同初始状态。记录预热与正式重复次数，分开统计冷缓存和热缓存，说明重置了哪一层缓存。
+4. 保存每轮原始数据，报告样本数和中位数。样本充足时补充 P95。记录失败、取消、重试和资源释放情况，说明结论适用的工作负载。
+
+## 指标口径
+
+| 指标 | 计算与记录方式 |
+| --- | --- |
+| 耗时 | 用单调时钟测量实际经过时间。单次请求用 ms，整批用 s。异步任务计至结果可用，另列排队时间。 |
+| 吞吐量 | 成功完成的帧数或输入字节数除以整批耗时，报告帧/s 或 MiB/s，同时列出失败数。 |
+| CPU | 记录用户态与内核态 CPU 时间之和。用 CPU 秒除以实际经过的秒数得到平均占用核数。 |
+| 内存 | 记录基线和峰值工作集，单位 MiB。说明采样间隔、是否包含子进程，各方案采用相同测量范围。 |
+
+## 示例：选择批量导入的线程数
+
+固定同一批 FITS、源盘和目标盘，以串行导入为基线，依次比较线程池使用 2、4、8 个工作线程的结果。保持同时提交的批次数和底层数值库线程设置不变。每轮使用独立空库，避免重复导入被跳过。
+
+从提交整批任务计时到全部任务结束且成功记录可回读。核对入库数量、文件内容和失败原因，再比较吞吐量、CPU 与峰值内存。如果增加线程只提高内存占用，优先选择吞吐量相近且占用更低的配置。示例线程数仅用于对比，不设为产品默认值。
+
+## 数据与报告
+
+可重建的数据集放在 `.artifact/benchmark/datasets/`，原始测量、图表和报告放在 `.artifact/benchmark/reports/`。两者均可删除，不提交 Git，不随扩展发行。实验不得改写外部原始素材或日常开发宿主的数据根。

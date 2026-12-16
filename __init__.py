@@ -8,14 +8,13 @@ if _SRC_DIRECTORY not in sys.path:
     sys.path.insert(0, _SRC_DIRECTORY)
 
 from astrophoto.host.extension import AstroPhotoExtension
+from astrophoto.software.bundles import get_software_bundles
 
 WEB_DIRECTORY = "./js"
 
 
 async def comfy_entrypoint() -> AstroPhotoExtension:
-    from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-
-    return AstroPhotoExtension(node_bundles=(BasicNodesBundle,))
+    return AstroPhotoExtension(node_bundles=get_software_bundles())
 
 
 __all__ = ["comfy_entrypoint", "WEB_DIRECTORY"]

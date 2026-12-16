@@ -9,35 +9,29 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from astrophoto.nodes.registry import NODE_DEFINITIONS as CORE_DEFINITIONS
-from astrophoto.workflow import SoftwareBundle, register_nodes
-from astrophoto_software.basic_nodes.bundle import BasicNodesBundle
-from astrophoto_software.basic_nodes.registry import GROUPS, NAME
+from astrophoto.nodes.registry import CORE_BUNDLE
+from astrophoto.software.bundles import get_software_bundles
+from astrophoto.workflow import register_nodes
 
 LOCALES = ROOT / "locales"
 
 
-def localized_definitions(*node_bundles: SoftwareBundle):
-    """Include only explicitly supplied node-only contributions alongside production nodes."""
-    entries = {definition.node_id: definition.locale for definition in CORE_DEFINITIONS}
-    for registration in register_nodes(*node_bundles):
-        if registration.node_id in entries:
-            raise ValueError(f"Cannot generate translations: duplicate node ID {registration.node_id!r}")
-        entries[registration.node_id] = registration.locale
-    return entries
-
-
-def sync(check=False):
-    """Regenerate the basic categories while preserving Core labels and other messages."""
-    resources = {LOCALES / "zh/nodeDefs.json": localized_definitions(BasicNodesBundle)}
-    core_keys = {part for entry in CORE_DEFINITIONS for part in entry.node.category.split("/")[1:]}
-    labels = [NAME, *((en, zh) for en, zh, _ in GROUPS)]
+def sync(check: bool = False) -> bool:
+    """Generate all shipped translations independently of runtime enablement."""
+    bundles = get_software_bundles()
+    entries = register_nodes(CORE_BUNDLE, *bundles)
+    resources = {LOCALES / "zh/nodeDefs.json": {entry.node_id: entry.locale for entry in entries}}
+    core_keys = {part for entry in CORE_BUNDLE.registrations for part in entry.node.category.split("/")[1:]}
     for language in ("en", "zh"):
         path = LOCALES / language / "main.json"
         messages = json.loads(path.read_text(encoding="utf-8"))
         categories = {key: value for key, value in messages["nodeCategories"].items() if key in core_keys}
-        for en, zh in labels:
-            categories[en] = en if language == "en" else zh
+        for bundle in bundles:
+            for en, zh in bundle.category_labels:
+                label = en if language == "en" else zh
+                if en in categories and categories[en] != label:
+                    raise ValueError(f"Conflicting {language} category {en!r} in {bundle.id}: {categories[en]!r} vs {label!r}")
+                categories[en] = label
         resources[path] = {**messages, "nodeCategories": categories}
 
     for path, expected in resources.items():

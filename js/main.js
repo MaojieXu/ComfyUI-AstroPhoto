@@ -25101,7 +25101,7 @@ var cP = {
 	let n = e.__vccOpts || e;
 	for (let [e, r] of t) n[e] = r;
 	return n;
-}, fP = /*#__PURE__*/ dP(uP, [["__scopeId", "data-v-f2e1a2e4"]]);
+}, fP = /*#__PURE__*/ dP(uP, [["__scopeId", "data-v-1f483cc4"]]);
 // src/shared/ComfySingleSelect.tsx
 X();
 var pP = "unspecified", mP = (e) => e === "" ? pP : "value:" + e, hP = /* @__PURE__ */ R((e) => () => J(fP, K({
@@ -28271,7 +28271,7 @@ var DR = ["aria-label"], OR = { role: "status" }, kR = { key: 0 }, AR = {
 			])
 		], 8, DR));
 	}
-}), [["__scopeId", "data-v-5d999f16"]]);
+}), [["__scopeId", "data-v-b80c2b92"]]);
 X(), qf(), Cj(), yM(), wM(), Pj();
 var NR = { class: "ap-assets-dialog-content ap-asset-settings" }, PR = {
 	key: 1,
@@ -28698,7 +28698,7 @@ var NR = { class: "ap-assets-dialog-content ap-asset-settings" }, PR = {
 			], 64))
 		]));
 	}
-}), [["__scopeId", "data-v-1967343f"]]);
+}), [["__scopeId", "data-v-73176541"]]);
 X(), um();
 var az;
 function oz() {
@@ -31731,7 +31731,7 @@ var ZV = { class: "ap-project-subframes" }, QV = [
 			_: 1
 		})])) : G("", !0) : (B(), V("li", rH, M(F(i)("assetLibrary.projectEmptySubframes")), 1))]));
 	}
-}), [["__scopeId", "data-v-7d30117e"]]);
+}), [["__scopeId", "data-v-4896d4ce"]]);
 Dh(), X(), tj(), t_();
 var oH = /* @__PURE__ */ R({
 	__name: "Checkbox",
@@ -32170,7 +32170,7 @@ var vH = { class: "ap-project-picker" }, yH = { class: "ap-project-picker-head" 
 			}, 8, ["disabled"])])
 		]));
 	}
-}), [["__scopeId", "data-v-4e19028d"]]);
+}), [["__scopeId", "data-v-460406c3"]]);
 X(), qf(), Cj(), Pj(), yM();
 var AH = ["aria-label"], jH = { class: "ap-page-heading" }, MH = { class: "ap-search-field ap-project-tree-search" }, NH = {
 	key: 1,
@@ -33015,7 +33015,7 @@ var AH = ["aria-label"], jH = { class: "ap-page-heading" }, MH = { class: "ap-se
 			}, null, 8, ["error"])) : G("", !0)
 		], 64))], 40, AH));
 	}
-}), [["__scopeId", "data-v-8b360cbd"]]);
+}), [["__scopeId", "data-v-05894bf9"]]);
 // src/features/assets/advancedQuery.ts
 Pj();
 async function qH(e, t) {

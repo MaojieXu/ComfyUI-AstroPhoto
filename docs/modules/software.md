@@ -251,8 +251,9 @@ point_components = (view, PointsSelector(view, points))
 1. **确定归属**。已有 Software 增加节点通常只修改 `nodes/`、`registry.py` 和对应测试。新增共享资源操作时再改 `environment.py`。
 2. **完成节点声明**。为节点、端口和参数填写中英文名称、说明及必要的调参提示。独立验证算法的数值结果，再接入文件读写。
 3. **登记分组**。在 [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) 的 `GROUPS` 中放入定义。例如 `("Integration", "叠加", (average.NODE, median_stack.NODE, sigma_stack.NODE))`。分组及组内顺序按元组排列，批量版本自动跟随单张节点。软件根名称由 `NAME` 提供。
-4. **接入新软件**。新增 Software 时，在 [扩展入口](../../__init__.py) 显式传入其 Bundle，并同步[翻译生成脚本](../../scripts/node_locales.py)、[发行过滤](../../.comfyignore)和[构件校验](../../scripts/release.py)。当前这些入口显式接入 Basic Nodes，仅创建目录不会自动注册或发行。
-5. **同步和核对**。从仓库根目录运行 `uv run python -m scripts.node_locales`，同步中英文分类和中文节点词条。按下节选择测试。重启开发宿主后，通过 `/object_info` 核对 ID、端口和分类，通过 `/api/i18n` 核对双语名称，再按需预览真实工作流。
+4. **传递分类翻译**。在 [bundle.py](../../src/astrophoto_software/basic_nodes/bundle.py) 从注册表生成 `category_labels=(NAME, *((en, zh) for en, zh, _ in GROUPS))`。分类按英文名称共享，同名分类的中文译名必须一致，否则生成器在写入前报错。
+5. **接入新软件**。在 [get_software_bundles()](../../src/astrophoto/software/bundles.py) 内显式导入 Bundle，按注册顺序加入返回元组，并在[发行过滤规则](../../.comfyignore)中放行该软件的运行文件。宿主和[翻译生成脚本](../../scripts/node_locales.py)共用这份清单。停用软件仍保留翻译，移出清单并重新生成后才清除其独有词条。
+6. **同步和核对**。从仓库根目录运行 `uv run python -m scripts.node_locales`，同步中英文分类和中文节点词条。追加 `--check` 可只检查差异。按下节选择测试。重启开发宿主后，通过 `/object_info` 核对 ID、端口和分类，通过 `/api/i18n` 核对双语名称，再按需预览真实工作流。
 
 ## 测试结构
 

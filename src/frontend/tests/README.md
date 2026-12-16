@@ -30,6 +30,8 @@ pnpm -C src/frontend check:design
 
 ## 真实宿主脚本
 
+按[测试数据隔离规则](../../../docs/testing.md#夹具与数据)为本轮分配 `.artifact/tests/e2e/<运行编号>/`。宿主报告和配套截图默认保留在 `.artifact/reports/host/`，可将 `ASTROPHOTO_HOST_REPORT_DIR` 指向其下的独立运行目录，避免覆盖其他轮次。
+
 **只在一次性宿主和独立数据根运行。** 将 `COMFYUI_TEST_URL` 指向隔离的本机回环地址，核对宿主用户目录、工作区和 MCP 绑定实例。使用空白测试画布，退出浏览器不会撤销已提交的写入。下表中的必填变量缺失时脚本报错退出。没有 npm 入口时从仓库根运行 `node src/frontend/tests/host/<文件名>.mjs`。
 
 | 脚本 | npm 入口 | 必需环境变量 | 副作用 |

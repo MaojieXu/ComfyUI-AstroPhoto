@@ -13,7 +13,7 @@ AstroPhoto 由运行在 ComfyUI 内的扩展及其内置 MCP 服务组成。Comf
 | 业务后端 | `src/astrophoto/api/` 提供统一注册、授权和分发。业务声明随 `system/`、`storage/`、`assets/`、`equipment/`、`workflow/` 组织，采用 Pydantic v2 实现结构化 HTTP 契约；业务数据由 SQLAlchemy 写入 SQLite |
 | 基础节点 | `src/astrophoto_software/basic_nodes/` 通过 `SoftwareBundle` 注册 FITS 运算和天文处理节点 |
 | 浏览器 | `src/frontend/frontend-entry.ts`、`src/frontend/src/`：Vue、Vue I18n、宿主侧栏、Widget 和业务界面；请求基础层与功能客户端分开，Vite 生成 `js/` 构件 |
-| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按协议、运行时、工具和 Skill 分工。业务工具经宿主注入的 `HostServices` 调用业务服务，当前覆盖 `equipment`、`library`、`projects`、`canvas` 与 `workflow` 五域的工具，数量以[接口清单](api/README.md)为准 |
+| MCP | `src/astrophoto/mcp/`：内置 FastMCP HTTP 服务，按协议、运行时、工具和 Skill 分工。业务工具经宿主注入的 `HostServices` 调用业务服务，当前覆盖 `equipment`、`library`、`projects`、`canvas` 与 `workflow` 五域的工具，可用工具见[运行时发现](api/README.md#mcp-调用方式) |
 
 MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版本；打包边界见 [开发指南](development.md#发行与安装)。
 
@@ -48,11 +48,17 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 | `src/frontend/src/` | 宿主适配、界面局部状态、请求和交互；页面统一观察存储生命周期，开库结果与业务状态由服务端 API 提供 | 宿主浏览器与用户 |
 | `src/astrophoto/mcp/` | Agent 协议、服务就绪检查、工具定义。`protocol/` 持有分页、会话、就绪检查和确认；`api/` 适配公开 API 并校验回执；`operations/` 只组合协议和 API 调用；`tools/` 只声明工具 | 外部 MCP 客户端 |
 
+### 工程工具的依赖方向
+
+[CI/CD](../.github/workflows/) 调度工程脚本、测试和构建工具。[工程脚本](development.md#工程脚本)、测试和[性能实验](testing.md#测试与性能评估)通过产品公开入口调用所需能力。测试可以验证工程工具本身，例如使用独立构件样本检查打包行为。
+
+产品运行代码不得导入 `scripts/`、`tests/` 或 `benchmark/` 中的工具，也不得依赖仓库中预先存在的 `.artifact/` 数据。开发宿主通过环境变量指定数据根，产品代码无需了解开发目录布局。
+
 ### 素材与设备的调用边界
 
 在 `src/astrophoto/assets/` 下，`imports/` 处理宿主来源和类型化导入，`direct_imports/` 处理浏览器直传，`library/` 负责文件登记和定位，`catalog/` 负责分类与校准，`projects/` 持有项目树，`groups/` 登记导入组与成员链接并汇总跨工作区分布。`groups/` 没有独立路由：写入由导入事务调用，读取经 `library/` 的导入组路由暴露。设备和组合分别由 `src/astrophoto/equipment/devices/`、`trains/` 负责。
 
-业务包的 `routes.py` 将方法、路径与适用的 Pydantic 模型绑定到处理函数。声明解析路径、查询和 JSON 后，处理函数把数据交给业务操作；原始文件正文由直传入口分块读取。实际注册的声明用于生成[接口参考](api/README.md#按需生成)。
+业务包的 `routes.py` 将方法、路径与适用的 Pydantic 模型绑定到处理函数。声明解析路径、查询和 JSON 后，处理函数把数据交给业务操作；原始文件正文由直传入口分块读取。接口查询见[路由与模型](api/README.md#查询接口)。
 
 用例确定事务范围和失败后的处理。查询函数接收会话，执行检索、关联和结果投影；领域写入函数通过该会话改变持久状态，包括条件更新和会触发 ORM 写回的字段修改。设备删除或项目批量引用等跨记录操作共享同一笔事务。事务正常退出时提交，异常退出时回滚；文件发布和恢复由持有相应资源的操作协调。
 
@@ -75,7 +81,7 @@ MCP 源码与依赖随 Extension 交付，共用宿主 Python 和 Extension 版�
 
 宿主持有工作流、画布、节点注册、队列、执行、模型路径和用户设置。根入口 `comfy_entrypoint()` 返回 `AstroPhotoExtension`；`on_load()` 装配运行时并在 PromptServer 注册 aiohttp 路由，`get_node_list()` 返回 V3 `io.ComfyNode` 列表。
 
-公用节点和基础节点共用 `SoftwareBundle` 的[静态节点定义](modules/workflow.md#声明式节点的静态登记)。入口通过 `node_bundles` 传入基础节点，宿主合并 V3 类型时检查 ID 冲突。开库、路由注册和关闭由扩展运行时负责。
+公用节点和软件节点共用 `SoftwareBundle` 的[静态节点定义](modules/workflow.md#声明式节点的静态登记)。扩展入口与翻译生成器读取同一份 [Software 清单](../src/astrophoto/software/bundles.py)，分别通过 `register_nodes` 合并独立的 Core 和各软件节点并检查 ID 冲突。Core 不参与软件启停。开库、路由注册和关闭由扩展运行时负责。
 
 画布和 MCP 通过 `PreviewService` 预览节点。MCP 的 `node_compare` 对比最佳版本和当前版本，`node_decide` 记录选择。正式执行通过 `NodeResults` 管理输出文件。
 

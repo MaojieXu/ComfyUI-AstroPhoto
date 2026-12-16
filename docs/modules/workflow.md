@@ -39,9 +39,9 @@
 - `SoftwareBundle(id=..., nodes=...)` 提供静态登记。组级 `NodeGroup.get_env` 优先于 Bundle 的提供者。登记只保存方法引用，运行时才解析。普通节点生成一个类型。显式 `Batch(source=image)` 另派生一个类型，默认 ID 为原 ID 加 `Batch`，可显式指定。仅将选定图像输入及图像结果展开为目录，其他参考输入保持原类型。
 - `bundle.registrations` 中的每项表示一个具体类型。`entry.describe("zh-CN")` 可离线取得参数、说明、调参提示、反馈字段和组件配置。缺译按字段使用英文原文。同名输入和输出用方向区分，翻译可用 `inputs.image` 和 `outputs.image` 分别指定。生成文件的输出应显式标记 `generated=True`。
 - 省略 components 时按输入、输出顺序从可预览端口派生一个 Preview。显式组件列表替代默认展示，空元组关闭额外展示。所有可预览端口仍保留元数据。控件绑定参数 ID，不额外生成 V3 插槽。
-- `entry.node_type` 延迟构造 V3 类型。生产入口通过 `AstroPhotoExtension(node_bundles=(BasicNodesBundle,))` 注册基础节点。[注册表](../../src/astrophoto_software/basic_nodes/registry.py) 统一维护节点清单，单张与批量节点共用 `basic_nodes` 标识和执行环境。画布与 MCP 共用 `PreviewService`，依据相同的节点声明和端口计算预览。
+- `entry.node_type` 延迟构造 V3 类型。扩展入口通过 `get_software_bundles()` 取得参与交付的 Software，宿主将其与 Core 合并注册。单张与批量基础节点共用 `basic_nodes` 标识和执行环境。画布与 MCP 共用 `PreviewService`，依据相同的节点声明和端口计算预览。
 
-基础节点在 [registry.py](../../src/astrophoto_software/basic_nodes/registry.py) 的 `NAME` 声明根目录的英文和中文名称。每项 `GROUPS` 按顺序填写英文组名、中文组名和节点元组。默认目录沿用分组和节点声明顺序，批量版本紧跟对应单张节点。字母排序按当前语言显示名排列。修改后运行 `uv run python -m scripts.node_locales` 同步中英文分类与中文节点词条。算法行为与分组名称独立。
+默认目录沿用分组和节点声明顺序，批量版本紧跟对应单张节点。字母排序按当前语言显示名排列。分类声明和翻译生成见 [Software 接入流程](software.md#接入流程)。
 
 七个 Core 节点统一使用 SoftwareBundle 与声明式预览，文件选择和入库设置由 V3 自定义 Widget 提供。新声明的控件按字段 ID 复用宿主参数。Slider、NumberField、Select、Toggle、RectSelector、PointsSelector 与 Preview 共用固定交互，业务含义由节点处理。
 
