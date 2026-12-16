@@ -247,6 +247,7 @@ D	src/frontend/tests/host/sirilPreviewApi.test.ts
 D	src/frontend/tests/widgets/cropRegion.test.ts
 M	src/frontend/vite.config.mts
 M	tests/backend/test_compatibility.py
+M	tests/backend/test_core.py
 M	tests/backend/test_declarative_preview.py
 M	tests/backend/test_error_catalog.py
 M	tests/backend/test_fits_png.py

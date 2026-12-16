@@ -240,3 +240,4 @@ S1 在 Windows、WSL Ubuntu 和 GitHub Actions 通过。S2 更换凭据后已通
 - 2026-12-15｜修改｜`tests/backend/test_storage_reset.py` 先创建替换文件再覆盖数据库，避免 Linux 复用 inode。按用户要求从 `tests/integration/test_http_dispatch.py` 删除 25000 层 JSON 输入，改用语法不完整的 JSON 验证 400，保留非法编码和字段校验。未改生产代码。
 - WSL Ubuntu 22.04 定向复测上述两个文件，Python 3.12.13、3.13.13、3.14.4 各 33 项通过，Ruff 均通过。日志见 `.artifact/ci-1797398872891/fix-*.log`。修复后未重跑全量 CI。
 - 用户授权通过发布分支和 `v0.0.2` 标签提交 Comfy Registry。同步版本、锁文件、README 和开发指南，发布前确认 Registry 未登记该版本，远端无同名标签。由 Release Extension 工作流执行三版本 CI 并发布。
+- [首次 0.0.2 验证](https://github.com/MaojieXu/ComfyUI-AstroPhoto/actions/runs/49728211065) 三个 Python 版本均在 `tests/backend/test_core.py` 断言旧版本时失败，Registry 步骤跳过。改为与项目元数据核对，Windows 三版本各通过 10 项核心、状态及版本测试，Ruff 通过。

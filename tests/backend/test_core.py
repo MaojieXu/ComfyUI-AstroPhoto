@@ -1,4 +1,5 @@
 import importlib
+import tomllib
 
 import pytest
 
@@ -17,14 +18,15 @@ def user_home(monkeypatch, tmp_path):
     return home
 
 
-def test_import_and_config_do_not_create_directories(user_home):
+def test_import_and_config_do_not_create_directories(user_home, pytestconfig):
     importlib.reload(paths)
     root = user_home / ".astrophoto"
     assert paths.data_home() == root
     config = load_config()
     assert config.data_home == root
     assert config.extension_id == "ComfyUI_AstroPhoto"
-    assert config.version == "0.0.1"
+    with (pytestconfig.rootpath / "pyproject.toml").open("rb") as metadata:
+        assert config.version == tomllib.load(metadata)["project"]["version"]
     assert list(user_home.iterdir()) == []
 
 
