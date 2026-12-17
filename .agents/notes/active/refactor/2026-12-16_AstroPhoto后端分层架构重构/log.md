@@ -5,7 +5,7 @@
 **2026-12-17 · 活动中。** Phase 0 基线和 Phase 1 Core 公共实现、本地验收已完成。下一步是 [Phase 2 Database 只读评估](#phase-2-database-接续清单)，尚未授权数据库实现。旧宿主仍使用 `src/astrophoto/`。
 
 - [原后端功能基线](baseline.md)固定在 `main` 的 `c2d60bd8`。早期提交 `3bd816aa` 已含基础节点启停、测试规范及 notes 清理。两者都不包含本轮新 Core 工作树成果。
-- 新备份尚未提交或推送。备份后核对实际分支与远端提交，再补记备份位置。接手时先核实当前工作树、HEAD 和未提交差异，勿将阶段 0 提交当成恢复点。
+- 2026-12-17，前后端联合备份已推送至 `origin/backend-frontend-backup`，已核对远端快照 [e077274a](https://github.com/MaojieXu/ComfyUI-AstroPhoto/commit/e077274a76e806fa3772ce8f3b9e3f4d2aafc823)。接手时先核实当前工作树、HEAD 和未提交差异，勿将阶段 0 提交当成恢复点。
 
 ## 接续开发
 
