@@ -1,5 +1,6 @@
 """ComfyUI extension entry point. MCP is independently launched."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ if _SRC_DIRECTORY not in sys.path:
 from astrophoto.host.extension import AstroPhotoExtension
 from astrophoto.software.bundles import get_software_bundles
 
-WEB_DIRECTORY = "./js"
+WEB_DIRECTORY = "./js_new" if os.environ.get("ASTROPHOTO_FRONTEND") == "new" else "./js"
 
 
 async def comfy_entrypoint() -> AstroPhotoExtension:

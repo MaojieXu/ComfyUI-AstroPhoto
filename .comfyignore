@@ -12,6 +12,10 @@
 .python-version
 node_modules/
 src/frontend/
+src/frontend_new/
+js_new/
+src/astrophoto_new/
+tests_new/
 src/astrophoto_software/*
 !src/astrophoto_software/basic_nodes/
 src/astrophoto_software/*/frontend/

@@ -1,0 +1,60 @@
+.astrophoto-host-container,
+.astrophoto-ui {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.astrophoto-ui {
+  color: var(--foreground);
+  font: 400 var(--text-sm, 0.875rem)/1.25rem Inter, Arial, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.astrophoto-ui :where(h2, h3) {
+  margin: 0;
+  font-size: var(--text-base, 1rem);
+  line-height: 1.5rem;
+}
+
+/* The host ships the foreground utility, while the package expects primary. */
+.astrophoto-ui [role="switch"][data-state="checked"] > span {
+  background-color: var(--foreground);
+}
+
+/* Only supplement the host utilities used by horizontal controls. */
+.astrophoto-ui [data-slot="number-field"] {
+  display: flex;
+  align-items: center;
+}
+.astrophoto-ui [data-slot="number-field-input"] {
+  flex: 1;
+  min-width: 0;
+}
+.astrophoto-ui [data-slot="slider"][data-orientation="horizontal"] {
+  display: flex;
+  position: relative;
+  min-width: 0;
+  touch-action: none;
+  align-items: center;
+  min-height: 1.5rem;
+  cursor: pointer;
+}
+.astrophoto-ui [data-slot="slider-track"][data-orientation="horizontal"] {
+  position: relative;
+  flex: 1;
+  height: 2px;
+  background: color-mix(in srgb, var(--muted-foreground) 20%, transparent);
+}
+.astrophoto-ui [data-slot="slider-range"][data-orientation="horizontal"] {
+  position: absolute;
+  height: 100%;
+  background: var(--foreground);
+}
+.astrophoto-ui [data-slot="slider-thumb"] {
+  display: block;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  background: var(--foreground);
+}

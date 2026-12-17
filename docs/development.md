@@ -11,9 +11,19 @@
 | [src/astrophoto_software/](../src/astrophoto_software/) | 各 Software 的实现和独立测试 |
 | [src/frontend/](../src/frontend/) | Vue 与 TypeScript 源码、前端工具和测试 |
 | [js/](../js/)、[locales/](../locales/) | 宿主直接加载的前端产物与翻译资源 |
-| [tests/](../tests/)、[benchmark/](../benchmark/README.md) | 公共框架与 Core 的正确性测试、按需性能评估 |
+| [src/astrophoto_new/](../src/astrophoto_new/)、[tests_new/](../tests_new/) | Windows 新后端和唯一默认公共 Python 测试套件，独立于当前宿主 |
+| [benchmark/](../benchmark/README.md) | 按需性能评估 |
 | [scripts/](../scripts/) | [工程脚本](#工程脚本) |
 | [docs/](README.md)、[.github/workflows/](../.github/workflows/) | 开发文档、持续集成与发布流程 |
+
+## 代码语言规范
+
+前端、后端、MCP、Software 和工程脚本遵循同一约定。
+
+- 源码目录、文件、类、类型、函数和变量用英文命名。代码注释、Python Docstring 和 TypeScript JSDoc 使用英文，说明必要的设计原因、约束或副作用。
+- 日志和内部错误消息使用英文。保留错误码、请求编号、用户输入和外部系统返回的原始信息。
+- 用户可见文案通过国际化资源或节点翻译声明提供中英文。界面根据错误码选择本地化提示，诊断信息保留原文。
+- 开发文档和 Feature 记录使用中文，保留代码标识、命令和协议字段的原始拼写。测试命名和多语言样本见[测试语言规范](testing.md#测试语言规范)。
 
 ## 文本文件格式
 
@@ -78,7 +88,7 @@ pnpm -C src/frontend watch
 | 目的 | 命令 |
 | --- | --- |
 | 检查 Python 锁文件 | `uv lock --check` |
-| Python 静态检查 | `uv run ruff check src tests scripts __init__.py` |
+| Python 静态检查 | `uv run ruff check src tests_new scripts __init__.py` |
 | 公共 Python 测试 | `uv run pytest` |
 | 单个 Software 测试 | `uv run pytest src/astrophoto_software/basic_nodes/tests` |
 | 前端类型检查 | `pnpm -C src/frontend typecheck` |

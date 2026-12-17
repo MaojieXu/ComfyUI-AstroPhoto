@@ -2,9 +2,24 @@
 
 ## 当前状态
 
-- 2026-12-16，活动中。已完成工程步骤 01–03，清理旧基准、重构发行校验、统一宿主与翻译的 Software 清单。未发布或提交。
-- 重构基线为 `codex/remaining-docs` 的备份提交 `3bd816aa`。基础节点启停、测试规范和 notes 清理已包含在基线中。实施前重新核对差异。
-- 工程步骤 06 已提前完成目录规范与本地清理。按用户授权停止 8188、8765 并清空整个 .artifact/，保留空目录。核对 Git 与发行过滤规则，未重启或执行 S10 的隔离重建验证。其余重构待授权。
+**2026-12-17 · 活动中。** Phase 0 基线和 Phase 1 Core 公共实现、本地验收已完成。下一步是 [Phase 2 Database 只读评估](#phase-2-database-接续清单)，尚未授权数据库实现。旧宿主仍使用 `src/astrophoto/`。
+
+- [原后端功能基线](baseline.md)固定在 `main` 的 `c2d60bd8`。早期提交 `3bd816aa` 已含基础节点启停、测试规范及 notes 清理。两者都不包含本轮新 Core 工作树成果。
+- 新备份尚未提交或推送。备份后核对实际分支与远端提交，再补记备份位置。接手时先核实当前工作树、HEAD 和未提交差异，勿将阶段 0 提交当成恢复点。
+
+## 接续开发
+
+1. 先读 [AGENTS.md](../../../../../AGENTS.md) 与本页当前阶段。实现和脚本分开授权，先前测试授权不延续。纯文档、测试及宿主未加载的独立新包不触发自动重启。
+2. 读[新后端开发指南](../../../../../docs/backend_new.md)掌握已落地接口，再按本阶段编号查 [B01–B41](baseline.md#功能与调用关系)。旧模块文档和 API 示例用于核对业务与对外契约，不强制复用其内部实现。
+3. 按[测试规范](../../../../../docs/testing.md)选择验证层级。环境与命令查[开发指南](../../../../../docs/development.md)，工具、发行和 CI 按需查 [engineering.md](engineering.md)。跨端协作参考[新前端指南](../../../../../docs/frontend_new.md)。
+4. 阶段流程：核对源码及调用链 → 比较现有能力与成熟方案 → 提出文件职责、改动与测试清单 → 用户明确授权实现 → 按独立授权验证 → 评审及复核 → 用户明确授权优化后实施与复测 → 同步长期文档和本页。
+5. 评审使用 [backend_code_review](../../../../../.agents/skills/backend_code_review/SKILL.md) 的方案 E。用户指定模型，主 Agent 按风险选模式、组织独立取证和裁决。没有依据不制造问题，不为假设风险增加抽象。
+
+### Phase 1 完成摘要
+
+- B02–B05 的 Core 部分已实现。独立加载应用及 MCP 设置，错误使用枚举和结构化证据，Windows 文件发布支持禁止覆盖及读写统一预算，会话日志独立于开库。调用示例以新后端指南为准。
+- 最后一次本地验证（Windows、Python 3.13）：`uv run --no-sync pytest -q tests_new --tb=short -rs` **120/120 通过**，新包与测试共 21 个 Python 文件通过 Ruff 扩展检查与格式检查。此前依赖同步、锁文件及发行依赖一致性检查已通过。
+- 验证只覆盖已实现的新 Core。未验证新后端宿主集成、完整产品回归或最新远端矩阵。原宿主的运行状态不能作为这些项目的证明。
 
 ## 需求背景
 
@@ -22,12 +37,21 @@
 4. **R4 宿主及 Software。** 保持 ComfyUI V3 注册、画布、队列、预览与软件启停行为。具体 Software 的算法、环境、前端和测试归属不变。
 5. **R5 简化。** 删除被替代的旧路径、重复转发、过时测试和文档引用。不为开发期结构增加兼容层。保留现行业务校验及真实故障恢复。
 6. **R6 扩展性。** 用户计划后续增加 Memory。本轮仅说明接入方式，不建立空目录、表、接口、向量索引或新服务。
-7. **R7 测试归属。** 用户确认保留仓库根目录 `tests/`，按模块优先、层级次之组织新增测试。仅更新本计划，未授权迁移已有用例。
+7. **R7 测试归属。** 公共 Python 测试只运行 `tests_new/`，先按测试层级、再按业务模块组织。旧套件只读，不合并。正式替换后沿用最终目录名 `tests/`。前端和 Software 独立验证。
 8. **R8 工程工具。** 公共性能评估与正确性测试分开。工程工具调用产品入口，业务运行不依赖仓库工程目录。
 9. **R9 自动化。** 将常规 CI 和发布流程统一到 Windows，保留 Python 支持矩阵和独立 Software 验证。CD 复用已验证的唯一发行构件。
+   - **R9.1 调度优化（延期）。** 其他模块和测试结构重构完成后，缩短开发者等待反馈的时间，减少无关或重复执行，同时保证必要验证不漏跑、失败能阻止发布。具体分片数、工具与耗时目标待重新测量后决定。
 10. **R10 开发数据。** 隔离日常开发、自动化测试和性能实验。可丢弃数据不进入 Git 或发行包，清空后能从干净仓库重建所需环境。
 
 ## 方案与决策
+
+### 并行重构与切换边界
+
+1. 前后端共用工作树。根入口和日常宿主继续使用现有 `src/astrophoto/`，保留现行 `tests/`。HTTP、MCP、WebSocket 和节点契约保持稳定，涉及共享文件、接口或宿主安排时提前与前端负责人协调。
+2. 下方结构和示例使用最终路径。阶段 1–10 在 `src/astrophoto_new/` 中实现新后端，公共测试在 `tests_new/` 按 R7 分层独立收集。两个临时目录均不得进入正式发行包。具体 Software 的测试始终归软件自身目录。
+3. 新包内部采用相对导入，不直接或间接依赖旧包，新测试不借用加载旧包的夹具。禁止增加后端切换开关、接口转发、导入别名、双库同步及历史迁移脚本。
+4. 根据源码与调用链逐项选择保留、简化、重写或删除。优先复用正确的算法、事务、资源保护和故障恢复逻辑。每阶段记录现有行为、处理理由、新实现、对应测试及验证结果。
+5. 按当前阶段的实际职责建立文件，不预建空目录树。
 
 ### 选择依据
 
@@ -42,11 +66,11 @@ src/astrophoto/
 ├── __init__.py
 ├── app.py                         # 业务服务装配与资源所有权
 ├── core/
+│   ├── files.py                    # JSON 读写、原子写入与目录同步
 │   ├── config.py
 │   ├── errors.py
 │   ├── error_catalog.py
-│   ├── logging/                    # 启动、运行与事务事件日志
-│   ├── clock.py
+│   ├── logging/                    # 独立会话、结构化事件和关联上下文
 │   └── paths.py
 ├── api/
 │   ├── router.py
@@ -71,6 +95,7 @@ src/astrophoto/
 │   ├── workspace/
 │   ├── cache/
 │   └── recovery/
+├── imaging/                       # 跨模块复用的图像读取与显示计算
 ├── mcp/
 │   ├── server.py
 │   ├── tools/
@@ -91,111 +116,96 @@ src/astrophoto/
 
 根 `tests/` 复用仓库级 Python 配置，既覆盖 `src/astrophoto/`，也负责公共宿主适配、跨模块流程和发行边界。保留源码与测试分离的布局，避免将项目级测试放进运行包。当前无需把后端拆成带有第二份工程配置的独立子工程。
 
-以下为新增用例的目标落点，按需建目录。现有 `tests/integration/` 保留原位并继续按当前配置运行。
+按主要验证目标选层级，再选模块，按需建目录。这样可直接按层级执行 pytest，后续也能按测试成本调度。跨层查找同一业务时使用一致的模块名。目录调整本身不保证提速。
 
 ```text
 tests/
-├── backend/
-│   ├── unit/           # services/、database/、storage/、core/
-│   ├── integration/    # api/、database/、storage/
-│   └── contract/api/
-├── mcp/                # unit/、integration/、contract/
-├── nodes/              # unit/、integration/，仅公共框架与 Core
-├── host/               # 公共宿主适配
+├── unit/
+│   ├── core/
+│   ├── services/
+│   ├── storage/
+│   ├── workflow/
+│   ├── nodes/
+│   └── mcp/
+├── integration/
+│   ├── api/
+│   ├── database/
+│   ├── storage/
+│   ├── workflow/
+│   └── mcp/
+├── contract/
+│   ├── http/
+│   └── mcp/
+├── e2e/                # 公共跨模块端到端流程
 ├── packaging/          # 独立构件和通用打包流程
-├── e2e/                # 不涉及具体 Software 的公共跨模块流程
-├── assets/
-├── support/
+├── fixtures/           # 公共夹具与固定样本
+├── support/            # 测试辅助工具与替身
 └── conftest.py
 ```
+
+宿主适配按风险放入 `unit/host/` 或 `integration/host/`，真实宿主完整流程放入 `e2e/`。执行机制归对应层级下的 workflow 或 nodes。现有文件在对应业务重构时按行为归类，不要求每个模块都建齐四层。
 
 以设备管理为例，按验证目标选择测试位置，不要求每个源码文件对应一套测试。
 
 | 目标源码（相对 src/astrophoto/） | 测试路径示例 | 验证重点 |
 | --- | --- | --- |
-| `services/equipment/devices.py` | `tests/backend/unit/services/test_equipment.py` | 设备业务规则 |
-| `database/repositories/equipment/` | `tests/backend/integration/database/test_equipment.py` | 真实 SQLite 读写及回滚 |
-| `api/routes/equipment.py` | `tests/backend/contract/api/test_equipment.py` | 状态码、响应字段及错误语义 |
-| `mcp/tools/equipment.py` | `tests/mcp/integration/test_equipment.py` | 通过客户端调用工具并回读结果 |
+| `services/equipment/devices.py` | `tests/unit/services/test_equipment.py` | 设备业务规则 |
+| `database/repositories/equipment/` | `tests/integration/database/test_equipment.py` | 真实 SQLite 读写及回滚 |
+| `api/routes/equipment.py` | `tests/contract/http/test_equipment.py` | 状态码、响应字段及错误语义 |
+| `mcp/tools/equipment.py` | `tests/integration/mcp/test_equipment.py` | 通过客户端调用工具并回读结果 |
 
-公共前端测试留在 `src/frontend/tests/`。凡依赖具体 Software 的用例、夹具和样本，全部归 `src/astrophoto_software/<软件名>/tests/`，包括前端、MCP、宿主、发行及跨模块端到端验证。根目录测试不得直接或间接加载具体 Software。
+公共前端测试由前端工程独立管理。凡依赖具体 Software 的用例、夹具和样本，全部归 `src/astrophoto_software/<软件名>/tests/`，包括前端、MCP、宿主、发行及跨模块端到端验证。根目录测试不得直接或间接加载具体 Software。
 
-### 工程目录与依赖方向（已确认，待实施）
+### 时间管理（方案 B）
 
-工程目录保留在仓库根。工作流负责调度，工程工具调用正式注册入口及业务能力。产品运行代码不得导入工程脚本、基准或测试工具，也不得要求仓库已有开发数据。下列目录按实际用途创建，不预建空目录。
+- 持久化记录统一使用 UTC。阶段 2 在 `database/models/base.py` 定义 SQLAlchemy `TimestampMixin`，统一创建与更新时间。届时确定存储类型、精度和序列化格式，核对排序与分页。关联表变更需要更新父记录时，由业务层显式处理。
+- 日志使用事件发生时间，统一在输出时格式化为 UTC。异步写入时保留原始事件时间。执行耗时和进程内超时使用单调时钟；跨进程过期时间使用可比较的绝对时间。文件修改时间取 `st_mtime_ns`，拍摄时间取图像元数据。
+- 暂不建立 `core/clock.py`、`ClockService` 或 `test_clock.py`。只有多个模块确实共享同一套时间格式与解析规则时，再评估提取公共模块。
+- 阶段 2 在 `tests_new/integration/database/test_timestamps.py` 验证创建时两字段一致、更新保留创建时间、UTC 格式与精度，以及实际使用的批量更新路径。使用可控时间，避免假设连续读取系统时钟一定递增。
+- 阶段 6 核对 ORM 字段与 `catalog_dates` 记录的语义，确认重复后再清理。分别验证属性变更更新素材时间、添加项目引用不修改素材时间。
 
-#### 公共性能评估
+### Phase 2 Database 接续清单
 
-现有 `benchmark/README.md` 包含仓库中不存在的 Pi 检查命令。`performance/preview_half.py` 导入缺失的 `preview.file_cache.input_frame`，`preview_common.py` 引用当前 `frames.py` 未提供的 `write_linear_fits`。先移除失效入口和说明，不为旧实验恢复业务接口。需要优化时再通过当前生产路径建立基准。
+**先评估，后实施。** 从 B10、B11 和[数据表清单](baseline.md#数据与节点边界)开始，结合 B04、B05、B14、B16 核实异常、变更事件、关联事务和恢复职责。目标是先确定最小持久化层及测试边界，不批量复制原有 21 张表。
 
-| 目标目录 | 评估对象 |
+**只读入口**（相对 `src/astrophoto/`）
+
+| 入口 | 核对重点 |
 | --- | --- |
-| `benchmark/preview/` | FITS 解码、缩放、拉伸、PNG 编码，分开测量首次预览与缓存命中 |
-| `benchmark/storage/` | 批量导入、文件复制及磁盘吞吐 |
-| `benchmark/database/` | SQLite 批量写入、分页查询和索引效果 |
-| `benchmark/workflow/` | 调度、批处理和线程池并发 |
-| `benchmark/mcp/` | 有实际瓶颈时测量工具调用、序列化和并发延迟 |
-| `benchmark/support/` | 多个实验共用的数据生成和指标采集 |
+| `database/manager.py`、`database/models.py` | 引擎、Session、建库、版本与健康检查、WAL、约束、触发器、备份。公共 5 表及 models.py 和目标 models/ 的命名冲突 |
+| `database/{equipment,library,catalog}_models.py` | 设备 2 表、素材 4 表、分类及项目 10 表。逐表查读写方、外键、索引和生命周期，列出保留、简化、删除的依据 |
+| `core/clock.py`、`equipment/writes.py`、`assets/catalog/{rules,queries,writes}.py` | 对照上方时间管理方案和排序游标，阶段 6 再判定 catalog_dates 是否重复 |
+| `change_log.py`、`host/events.py`、`host/services/__init__.py` | 变更暂存、提交后通知、提交阶段和回执异常。核对服务调用与业务结果，区分事务状态和日志输出 |
+| `storage/runtime.py`、`storage/recovery.py`、`core/errors.py` | 区分开库、查询、备份及故障恢复。对照数据库异常映射和旧并发失败 |
 
-正确性断言留在所属测试中。性能比较先核对输出一致性，再记录提交、硬件、依赖、输入规模、缓存状态、重复次数和统计口径。例如固定一批 FITS，分别用单线程和 2、4、8 个工作线程导入，比较总耗时、吞吐、CPU 和峰值内存，记录失败与资源释放情况。并发数是实验变量，不预设最佳值。
+**已确认的职责与验收**
 
-公共基准不依赖具体 Software。涉及某个软件的算法、节点或环境时，实验、夹具和压力脚本全部归 `src/astrophoto_software/<软件名>/tests/performance/`，独立按需执行。
+1. SQLite + SQLAlchemy 2.x 声明式 ORM。新实现落在 `src/astrophoto_new/database/`。Base 和 TimestampMixin 归 models/base.py。Service 定义事务，Repository 共享同一 Session、不自行提交。MCP 不直连业务数据库。不建立历史开发库迁移或兼容层。
+2. 在数据库边界统一映射 SQLAlchemy 与 SQLite 故障。旧 classify_failure 和 _sqlite_failure 对 SQLITE_FULL 等处理不一致。区分忙碌、只读、空间不足、无法打开和数据库损坏，复用 AstroPhotoError、ErrorCode、ErrorCategory、FailureEvidence。Core 不依赖SQLAlchemy 或 SQLite 驱动。
+3. 区分未提交、提交结果未知、已提交但回执失败。复用 WriteUnconfirmedError，保留可查询凭据，禁止自动重复写入。提交成功后才发布变更与日志，回滚丢弃成功事件，日志失败不重放事务。不创建 core/logging/changes.py。
+4. [旧 Windows CI 故障](engineering.md#windows-ci-与发布)发生在 Python 3.14 并发初始化，assets.db-shm 在 exists 与 stat 间消失。核对 DatabaseManager._check_sidecars 和旧 test_concurrent_init_converges_and_retry_preserves_completed_steps。评估单次 stat，仅容忍允许消失的旁文件缺失，保留权限、硬链接和其他异常检查。切换测试套件没有修复该问题。
+5. 用 `tests_new/integration/database/` 下隔离 SQLite 验证建库与重复初始化、事务回滚、提交后事件、回执不确定、并发旁文件变化、时间戳和资源释放。跨业务删除与 HTTP/MCP 双入口分别留给阶段 4、6 联调，不提前宣称 S1、S2 完成。
 
-#### 工程脚本
+**待评估，未定案。** 同步或异步 SQLAlchemy、连接池策略、是否需要独立 Unit of Work、是否拆分 session.py / events.py / errors.py、Repository 粒度、时间类型与精度、备份与恢复的职责划分。逐项说明真实触发场景和最简替代方案。
 
-`scripts/` 保留扁平结构，只收长期复用的工程工具。直接使用 uv、pnpm、pytest 和 Ruff 的现有命令。一次性排查、业务实现、测试、性能实验及历史迁移不放入此目录。
+### 会话日志与接入边界
 
-| 脚本 | 当前依赖与调整目标 |
-| --- | --- |
-| `release.py` | 保留依赖同步与打包。减少对路由、MCP 和工作流内部文件名的逐项硬编码。按交付范围校验 ZIP 内容、入口、依赖和资源，验证解包后可独立加载，仍须发现漏包和开发文件混入。 |
-| `node_locales.py` | 与宿主共用 `software/bundles.py` 的 get_software_bundles()。各软件通过 category_labels 提供有序双语分类，Core 独立合并，翻译不依赖运行时启停。 |
-| `start_astrophoto_dev_host.ps1` | 保留宿主路径、解释器和设备选项，仅为宿主子进程设置开发数据根。 |
+- 公共日志契约见[结构化日志](../../../../../docs/backend_new.md#8-结构化日志)。阶段 3 绑定请求编号，业务入口处理高频轮询降噪。阶段 9 用统一运行实例 UUID 装配日志，验证 MCP 配置独立失败，取消四个 MCP 发现入口的原始参数采集。当前旧宿主仍有旧行为。
+- 阶段 10 在隔离宿主验证启动失败、重置、下载、MCP 脱敏和关闭。P2-05 的 Windows 独占打开接口 `_winapi` 按 CI 支持的 Python 版本复核。
 
-#### 发行校验重构（工程步骤 02，P0，已实施）
 
-目标是让设备、数据库、路由和工作流内部文件可以移动或改名。只要交付契约不变，发行脚本和通用打包测试就无需同步编辑文件名。
+### Phase 5 接续清单（Core 评审）
 
-1. **发行范围。** 复用 `registry_files(root)` 和 `.comfyignore` 选择源文件。保留 Software 显式纳入规则，当前仅纳入 Basic Nodes。核对配置即可，无需为本步骤调整软件选择方式。
-2. **清单核对。** 在 `scripts/release.py` 中移除业务模块清单、路径拼接和通过 Core 节点实现反推文件名的逻辑。构建时以同一源码根生成预期清单，复核下载的 ZIP 时使用同一提交的干净工作树。分别报告缺失和多余的文件，避免校验传入其他源码根时误读默认仓库。
-3. **独立交付检查。** 即使过滤后的清单与 ZIP 相同，也要拒绝缺少必要资源或混入开发数据的构件。保留根入口、项目元数据、依赖文件、许可证、README、`js/main.js`、`js/assets/main.css`、英中文案和中文节点词条。核对运行源码、产品 MCP Skill 与唯一 JS 入口。保留路径、符号链接、测试、缓存、数据库和日志等边界检查。清单相等无法发现过滤规则误排的代码，另用隔离加载验证关键入口。
-4. **依赖与版本。** 以源码 `pyproject.toml` 的项目版本和运行依赖为准，分别核对包内项目声明和 `requirements.txt`，删除 `fastmcp==` 字符串判断。暂存时仍裁剪开发配置，无需逐字节比较两份 TOML。保留标签检查以及 sync、check、registry、artifacts 的现有参数和调用方式。
-5. **通用测试。** 在 `tests/packaging/test_contents.py` 用独立样本替换对真实 Software 的间接依赖。将逐个删除工作流文件的参数化测试与重复的节点文件清单断言合并为通用缺件验证。保留本地数据排除、非法内容拒绝、公共 HTTP 加载与前端代理前缀验证。具体 Software 的发行验证留在各自测试目录。
+以下为待实施与待验证事项。新后端位于 `src/astrophoto_new/`，测试只用 `tests_new/`。不要因旧后端具备某项能力而判定新实现已经完成。
 
-验收补充到 S8。移动样本中的业务模块并更新调用方后应能打包。分别删除普通运行文件、误过滤必要资源、混入开发文件、同时篡改包内两份依赖声明，均应失败并指出差异。正常包解压后应能在不借用工作树源码的环境中加载公共入口。本步骤不调整 CI/CD 或产品源码。
+1. **P2-04 数据根边界，在接入 Storage 和启动日志前确定。** `core/config.py:AppSettings.validate_home` 只展开用户目录并检查绝对路径、空字节。当前 `core/logging/setup.py:configure_logging` 先追加 logs，`SessionLog` 随后检查子目录。若配置为盘符根，实际会检查并操作盘符下的 logs，无法识别原根目录不适合作为应用根的问题。先确定数据根准入规则；若禁止盘符根，复用 `core/paths.py:validate_path` 校验原路径，配置加载保持零目录创建、零卷探测。核对正常绝对目录、盘符根、UNC、设备路径及父目录跳转，拒绝时不得创建或清理日志。用临时目录或替身验证，禁止在真实盘符根试写。
+2. **卷与文件身份。** 在实际创建或打开前检查祖先链接、Junction、目录身份和卷类型，避免映射盘冒充本地盘。SQLite、锁及原子发布目标要求满足本地文件系统约束。输入素材单独判断，不统一封禁映射盘或预先实现云端适配。允许开库前存在 logs，工作区重置保留会话文件，核验重置期间仍可写入。
+3. **P2-03 日志快照性能，先测量再决定。** `core/logging/session.py:SessionLog.snapshot` 目前持写入锁调用 read_bytes，保证快照完整，但长会话可能影响写入延迟及峰值内存。诊断下载接入时，在隔离数据根对照正常与大文件、有无并发写入的情况，记录文件大小、下载耗时、写入等待、峰值内存和事件循环响应。逐行解析 JSONL，核对并发记录无截断或重复。若有实测瓶颈，再评估锁内确定完整行末端偏移、锁外按长度分块读取，处理关闭、取消和文件句柄释放。无证据不加队列或轮转框架。
+4. **集成验证。** 在 Storage 和诊断接口测试中核对日志可用状态、同源下载权限、故障会话不可下载及单次写入回执。真实调度器逐次复制上下文，验证线程复用不串号、取消后释放资源、恢复任务保留必要关联编号。将结果登记到 B05、B15、B16、B21 和 S3、S4、S10。
 
-#### Windows CI 与发布
+### Phase 7 接续事项
 
-工程步骤 07 已完成本地配置。`ci.yml` 和 `release.yml` 所有实际执行作业均使用 `windows-latest` 与 PowerShell。发布前调用同一份 CI。
-S9 本地验证通过。Windows、Python 3.13 下公共测试 1579 项、Basic Nodes 141 项通过。Node 26.8.2 下前端 465 项通过，重复构建哈希一致。actionlint、Ruff、类型检查、Lint、代理与构建检查通过，Registry ZIP 复核 303 个文件。未推送或发布，远端矩阵、构件交接和发布环境仍待验证。
-
-CI 由推送 main、拉取请求、手动触发或发布工作流调用。各检查通过后才执行打包。
-
-| 作业 | Python | 责任 |
-| --- | --- | --- |
-| quality | 3.13 | Ruff、锁文件和工程配置检查 |
-| backend | 3.12、3.13、3.14 | 公共框架、Core、数据库、HTTP、MCP 的单元、集成与契约验证。保留运行依赖安装、一致性与科学计算包导入检查，避免开发依赖掩盖漏包。 |
-| frontend | 无需 Python | 类型检查、Lint、Vitest、Chromium 组件测试、构建、代理和已提交的 js 产物一致性 |
-| software | 3.12、3.13、3.14 | 按目录逐个运行各 Software 的常规 Python 测试，与根测试隔离。前端用例沿用 Vitest 收集，避免重复运行。 |
-| packaging | 3.13 | 标签与版本检查，生成、校验并上传唯一的 `dist/registry.zip`。通用发行边界测试使用独立样本，随 backend 矩阵运行。 |
-
-检出前通过 Git 环境配置启用长路径。PowerShell 显式发现 Software 测试目录，逐个检查退出码。pnpm 版本取自前端 package.json。
-Vue 生产构建用组件源码计算 scoped 样式标识，换行差异会改变构建产物。用户确认沿用宿主的仓库级 LF 规范，覆盖全部文本文件，取消归档、Skill 和批处理文件的换行例外。保留原缩进规则，未批量改写或暂存已有文件。详见[文本文件格式](../../../../../docs/development.md#文本文件格式)。
-
-真实宿主 E2E、大型 FITS、性能实验、压力负载和外部模型调用按需独立执行。常规 CI 不增加文档管理测试。推送 `v*` 标签时 CD 调用完整 CI，成功后下载同次运行的构件，复核、解压并从暂存目录发布，不重新构建。
-
-#### 本地数据与产物
-
-当前开发宿主使用 `.artifact/dev-home/.astrophoto/`。整个 `.artifact/` 已由 Git 和 Registry 排除。按下表约定落点，不新增数据管理服务、注册表或清理守护进程。
-
-| 相对 `.artifact/` 的路径 | 用途与清理 |
-| --- | --- |
-| `dev-home/` | 日常开发宿主数据。普通重启保留，核实实例后可按需重建。 |
-| `tests/integration/`、`tests/e2e/` | 隔离宿主和多进程共享数据。每次使用独立目录，结束后释放资源并清理本次数据。普通测试优先使用 tmp_path 或 TemporaryDirectory。 |
-| `benchmark/datasets/`、`benchmark/reports/` | 可重建的大型样本和实验结果，按需清理。 |
-| `reports/` | coverage、performance、host 和 screenshots 按需存放覆盖率、测试耗时、宿主报告和截图。慢测试使用 pytest --durations，已移除独立统计脚本。 |
-| `temp/` | 临时脚本和排查文件用完清理。 |
-
-固定小样本留在所属测试目录。外部原始素材不随开发数据清理。发行 ZIP、正式前端产物、翻译和虚拟环境分别位于 `dist/`、`js/`、`locales/`、`.venv/`。Feature 仅保留 Markdown 需求、决策、复现方法和必要结论。
+在真实 ComfyUI 子图核实节点 ID 是否包含冒号。当前日志通用标识过滤会丢弃此类值。若确认使用，单独调整 node_id 并覆盖层级 ID 关联与非法输入，不放宽其他字段。核对节点与预览日志的任务关联。
 
 ### 请求与资源流转
 
@@ -236,45 +246,32 @@ Agent → MCP 工具 → 协议校验 → 宿主公开服务适配 ────�
 
 ## 影响文件与实施顺序
 
-### 工程工作与后端阶段的衔接
-
-| 顺序 | 优先级 | 实施内容 |
-| --- | --- | --- |
-| 01 | P0 | 阶段 0 记录基线后清除失效 Benchmark 和过期说明。 |
-| 02 | P0 | 首次移动业务模块前简化发行校验，先验证缺失运行文件仍会失败。 |
-| 03 | P1 | 解除翻译生成器对具体 Software 的直接依赖，核对分组与双语产物。 |
-| 04 | P0 | 按下表阶段 1–6 逐域调整实现与测试。 |
-| 05 | P1 | 各入口移动时同步更新工具、调用方和接口契约，阶段 6 后集中复核。 |
-| 06 | P1 | 统一开发、测试、实验和报告的输出及清理范围。 |
-| 07 | P0 | 阶段 7 前完成 Windows CI/CD 迁移，核对实际运行记录。 |
-| 08 | P2 | 出现具体优化需求时建立可复现基准，不阻塞常规发行。 |
+工程步骤与后端阶段的对应关系见[工程进度](engineering.md#工程进度)。
 
 ### 后端业务阶段
 
-以下映射以 `src/astrophoto/` 为共同根目录，均为拟议变更。每阶段同步更新调用方和测试，保持可导入、可启动。不保留旧包转发。
-
-| 阶段 | 原路径 → 目标位置 | 交付及验证 |
-| --- | --- | --- |
-| 0 基线 | `app.py`、`host/bootstrap.py`、`api/routes.py`、`database/manager.py` | 盘点包导入、路由、工具、事务和构件清单，记录当前行为与已有失败。 |
-| 1 设备 | `database/equipment_models.py` → `database/models/equipment.py`；`equipment/**/{queries,writes}.py` → `database/repositories/equipment/` | 将模型、触发器和读写操作一起核对。处理 `database/models.py` 与同名包冲突，将 Base 及公共表明确归位。验证 S1、S2。 |
-| 1 设备续 | `equipment/{devices,trains}/service.py`、规则、影响分析 → `services/equipment/`；路由 → `api/routes/`；请求响应 → `schemas/equipment/` | 同步 HTTP 和 MCP 调用方。核对 `core/equipment_fields.py`、快照和分页的使用者，再决定共享位置。 |
-| 2 公共 HTTP | `api/routes.py` → `api/router.py`；审查 `api/dispatch.py`、`api/security.py`、`api/errors.py`、`api/contract.py` | 提取共用依赖和真正跨路由的中间件，保留原生、流式和 WebSocket 入口差异。验证 S1、S3。 |
-| 3 素材 | `assets/{library,imports,direct_imports,catalog,projects,groups}/` → 对应 services、schemas、api/routes 和 repositories；`database/{library,catalog}_models.py` → `database/models/` | 分批处理素材库、导入、分类及项目。保留 FITS 处理、组成员关系及跨记录事务。验证 S2、S4。 |
-| 4 存储与诊断 | `storage/` 按工作区、缓存、恢复归组；`change_log.py`、`system/{startup_log,runlog,log_events}.py` → `core/logging/`；状态和诊断 → `services/diagnostics/` | 核对数据库提交后事件、日志脱敏、启动失败和清理顺序。验证 S3、S4。 |
-| 5 工作流 | `nodes/` → `workflow/nodes/`；`software/lifecycle.py` → `services/software/`；对应接口和模型分层 | 保持节点 ID、注册顺序、双语、控件及预览。明确 `storage/node_results.py` 与 `workflow/results.py` 的所有权。验证 S5。 |
-| 6 宿主与 MCP | 审查 `host/services/`、`host/mcp_runtime.py`、`mcp/{api,operations,runtime,protocol,tools}/` | 宿主保留注册和资源装配。合并已证实重复的转发，保留协议适配、权限与取消语义。验证 S1、S3、S5。 |
-| 7 整体验收 | 见下方仓库级文件 | 核对导入、文档、发布包、真实宿主及双入口执行结果。验证 S6。 |
+| 阶段 | 状态 | 实施范围 | 交付与验证 |
+| --- | --- | --- | --- |
+| 0 基线 | 已完成 | 核对工作树和提交，盘点入口、路由、工具、节点、事件、事务、测试与发行文件 | [功能清单](baseline.md)记录前端依赖、已有失败和切换风险 |
+| 1 Core | 已完成 | 启动配置、异常、路径、文件操作与日志。分离预览规则和 JSON 大小策略 | 独立导入，验证配置、原子写入及失败清理 |
+| 2 Database | 下一阶段，未开始 | 明确 Base、TimestampMixin、公共表、模型及 Session 归属，解决 models.py 与同名包冲突 | 隔离 SQLite 验证时间戳、事务、回滚、并发初始化及资源释放 |
+| 3 HTTP | 未开始 | 路由、依赖、鉴权、请求日志与异常映射 | 验证 S3 请求部分，保留流式与 WebSocket 差异 |
+| 4 Equipment | 未开始 | 设备、光学组合、规则、快照、删除影响、Repository 和 Schema，接通最小宿主与 MCP 入口 | 隔离环境实际验证 HTTP 创建、MCP 回读及反向写入（S1），跨模块引用在阶段 6 补齐 |
+| 5 Storage 与 Imaging | 未开始 | 工作区、缓存、恢复、诊断、FITS 读取和公共显示计算。按用途核对卷能力，SQLite、锁和原子发布目标限定本地；素材来源单独评估映射盘和云端 | 验证映射盘与本地盘区分、日志脱敏、文件边界、失败恢复与资源清理 |
+| 6 素材与项目 | 未开始 | 分批实现素材库、分组、导入、分类与项目，核对素材时间维护规则 | 验证跨记录删除、事务回滚、文件发布及取消（S2、S4） |
+| 7 Workflow | 未开始 | Core 节点、画布、执行与统一 Preview，明确节点结果及文件归属 | 核对节点 ID、顺序、双语、控件及预览 |
+| 8 Software | 未开始 | 公共注册、启停、状态持久化及忙碌保护 | 按测试归属验证 S5，具体软件独立验证 |
+| 9 Host、MCP 与 App | 未开始 | 完成宿主装配、公共服务、协议适配、取消与卸载 | 复核 S1、S3、S5，消除重复转发 |
+| 10 隔离验收 | 未开始 | 在独立暂存副本中按最终包名装配新后端，排除旧包，使用独立数据根 | 对照功能清单验证真实宿主、双入口、Software、翻译和构件。未通过前保留原目录 |
+| 11 正式替换 | 未开始 | 复核并行改动及公共工程与发行行为覆盖后，移除旧包和旧套件。将新包改名为 `astrophoto`、`tests_new/` 改名为 `tests/`，不合并新旧用例 | 同步入口、Software 导入、pytest 配置及下列文件，复验 S1–S11。S9.1 继续延期 |
 
 仓库级联动文件包括 `__init__.py`、`scripts/release.py`、`scripts/node_locales.py`、`.comfyignore`、`docs/architecture.md`、`docs/development.md`、`docs/testing.md`、`docs/modules/software.md`、`docs/api/http/contracts.md` 和 `docs/api/mcp/contracts.md`。按受影响范围核对，避免仅因路径重排修改前端协议或 CI。
 
-工程工作另涉及 `benchmark/`、`scripts/` 和 `.github/workflows/{ci,release}.yml`。实施后由架构总览说明依赖边界，开发指南维护工程命令、数据落点和 CI/CD，测试规范说明基准与测试分工，Software 指南说明独立验证，基准 README 仅记录实际可运行的实验方法。沿用 AGENTS.md 的授权和清理边界。
-
-待核实事项包括查询与投影的拆分粒度、两套分页是否语义相同、哪些宿主服务承担真实适配，以及是否值得单独提取 session 和 middleware 文件。以第一阶段调用链及测试结果决定。
+待核实事项包括查询与投影的拆分粒度、两套分页是否语义相同、哪些宿主服务承担真实适配，以及是否值得单独提取 session 和 middleware 文件。按各模块所在阶段的调用链及测试结果决定。
 
 ## 验收场景
 
-S8 发行部分已验证。Windows 本地运行 tests/packaging 共 44 项通过，两个改动的 Python 文件通过 Ruff。独立样本解压后验证公共 HTTP 注册与 MCP 发现。实际构件 `.artifact/release-check/registry.zip` 通过清单与元数据复核，共 302 个文件。未从该 ZIP 启动宿主。
-S8 翻译部分已验证。获准运行的公共注册、翻译及打包测试 47 项、Basic Nodes 注册测试 30 项均通过，Ruff 和翻译 --check 通过。三个资源文件 SHA-256 不变。8188 重启后存储就绪，object_info 返回 7 个 Core 和 43 个基础节点，i18n 返回基础节点中英文分类。
+S8、S9、S10 和延期的 S9.1 详见[工程验收](engineering.md#工程验收)。
 
 | 场景 | 操作与通过条件 |
 | --- | --- |
@@ -284,17 +281,15 @@ S8 翻译部分已验证。获准运行的公共注册、翻译及打包测试 4
 | S4 文件，R3、R5 | 小型 FITS 导入后核对落盘内容、数据库及归属。取消或模拟发布失败，确认无错误成功回执，当前设计支持的恢复路径有效。 |
 | S5 节点，R4 | 在隔离宿主核对 Core 注册、Software 启停、缓存预览、忙碌拒绝和混合工作流。前端与 MCP 可见性一致，独立输出仍可执行。 |
 | S6 发行，R1–R6 | 干净环境导入构件、启动宿主、核对 MCP 工具发现、HTTP 路由注册和节点翻译。无旧路径依赖、额外 HTTP 服务或 Memory 占位实现。 |
-| S7 测试归属，R7 | 按设备示例核对新增用例的路径和依赖。确认根测试不依赖具体 Software，前端和 Software 能独立验证。核对 pytest、Vitest 和 CI 实际收集范围，特别检查 host 与 e2e 的显式运行入口。 |
-| S8 工具与基准，R8 | 调整模块路径后，节点翻译仍对应真实注册结果，HTTP 与 MCP 入口符合现行契约。检查缺件和混入开发文件的构件均被拒绝。旧基准不再被引用，新实验按需记录复现输入、正确性和资源指标。 |
-| S9 自动化，R9 | 核对远端 Windows 各矩阵、Software 收集和前端构建。确认任一必要检查失败会阻断打包，成功只上传一份构件。核对发布使用同一份 ZIP，验证不触发实际发布。 |
-| S10 数据隔离，R10 | 在无预存产物的工作树初始化，确认隔离测试及清理不影响日常开发库和外部素材，临时数据不进入 Git 或发行包。 |
+| S7 测试归属，R7 | 核对设备示例和根测试隔离。迁移时同步 pytest 收集配置、CI 路径和测试文档。按层级执行并对照迁移前后的用例，确认无意外漏跑或重复，真实宿主 E2E 仍显式运行。前端和 Software 独立验证。 |
+| S11 整体替换 | 功能清单逐项核对，无遗漏或未处理的并行变更。切换后仅保留正式目录，源码、测试、工具、配置和构件均无临时包名或路径依赖。 |
 
-依据 `docs/testing.md` 按模块和层级补充必要验证。具体 Software 的全部测试仅放在 `src/astrophoto_software/<软件名>/tests/`，根 `tests/` 使用独立声明。拒绝为文档模板增加测试。脚本执行遵循 AGENTS.md，临时产物放入 `.artifact/`。
+公共 Python 用例按 R7 的目标层级组织。具体 Software 的全部测试仅放在 `src/astrophoto_software/<软件名>/tests/`，根 `tests/` 使用独立声明。拒绝为文档模板增加测试。脚本执行遵循 AGENTS.md，临时产物放入 `.artifact/`。
 
 ## 关键变化
 
+2026-12-17：Core 评审 P1-01 至 P1-03、P2-01 至 P2-02 已处理。日志选择会话后直接调用该 Handler，旧流已关闭时仅回退一次，替换成功并关闭前一会话后再清理历史。新增并发交错和历史计数测试，补充故障当条日志、文件发布胜者及退避断言。P2-03 和 P2-04 见 Phase 5 接续清单，P2-05 的 Windows 私有接口跨版本实测留到 CI 或阶段 10。
+
+2026-12-17：后端采用技术分层方案 A，独立重建替代原地迁移。公共测试改为层级优先，只收集 tests_new。已建立 backend_new.md 并同步 AGENTS.md 与文档导航。阶段 4 提前联调，阶段 10 隔离验收，阶段 11 再正式切换。Memory 和 CI 调度优化继续延期。
+
 2026-12-16：用户确认移除离线参考页和静态接口快照。HTTP 以路由声明和 Pydantic 模型为准，MCP 通过运行时发现查询工具，保留手写契约与调用示例。
-
-2026-12-16：用户确认工程目录管理方案及发行校验重构。随后授权实施发行检查，沿用现有 .comfyignore 和 CLI，更新开发指南与测试规范。
-
-2026-12-16：用户选择方案 A，提出后续 Memory 需求，确认保留根目录 `tests/`，新增用例按模块和层级组织。纳入 R7 与 S7。

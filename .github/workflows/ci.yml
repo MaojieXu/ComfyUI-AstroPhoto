@@ -31,7 +31,9 @@ jobs:
           version: '0.13.8'
           python-version: '3.13'
       - run: uv sync --locked
-      - run: uv run --frozen ruff check src tests scripts __init__.py
+      - run: uv run --frozen ruff check src tests_new scripts __init__.py
+      - run: uv run --frozen ruff check --extend-select E4,E7,E9,I,UP,B src/astrophoto_new tests_new
+      - run: uv run --frozen ruff format --check src/astrophoto_new tests_new
       - run: uv run --frozen python scripts/release.py check
 
   backend:
@@ -53,23 +55,8 @@ jobs:
       - run: .\.venv\Scripts\python.exe -c "import numpy, scipy, astropy, astroalign, photutils, skimage, PIL, tifffile"
       - run: uv sync --locked
       - run: uv run --frozen python --version
-      - run: uv run --frozen pytest tests/nodes tests/backend
-      - name: Native aiohttp integration (no ComfyUI process)
-        id: library_http
-        run: >
-          uv run --frozen python -m pytest tests/integration
-          -p tests.library_http_report
-          --library-http-report "$env:RUNNER_TEMP/library-http-coverage.json"
-      - name: Library HTTP test coverage
-        if: ${{ !cancelled() && steps.library_http.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: library-http-coverage-py${{ matrix.python }}
-          path: ${{ runner.temp }}/library-http-coverage.json
-          if-no-files-found: ignore
-      - run: uv run --frozen pytest tests/mcp
-      - name: Verify distribution boundaries with isolated samples
-        run: uv run --frozen pytest tests/packaging
+      - name: Run the new backend suite
+        run: uv run --frozen pytest tests_new
 
   software:
     runs-on: windows-latest

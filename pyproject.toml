@@ -16,6 +16,7 @@ dependencies = [
     "psutil>=7,<8",
     "uvicorn>=0.54,<1",
     "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
     "SQLAlchemy>=2,<3",
     "filelock>=3.16,<5",
     # Scientific image processing and astronomy
@@ -27,6 +28,7 @@ dependencies = [
     "scikit-image>=0.25",
     "tifffile",
     "pillow>=10,<14",
+    "structlog>=26.1,<27",
 ]
 
 [dependency-groups]
@@ -58,14 +60,8 @@ includes = ["js", "locales"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = [
-    "tests/nodes",
-    "tests/packaging",
-    "tests/backend",
-    "tests/integration",
-    "tests/mcp",
-]
-addopts = "--import-mode=importlib --confcutdir=tests -p mcp"
+testpaths = ["tests_new"]
+addopts = "--import-mode=importlib --confcutdir=tests_new -p mcp"
 pythonpath = ["src", "."]
 norecursedirs = ["reference", "frontend", ".venv", "dist"]
 
@@ -79,14 +75,14 @@ warn_no_return = true
 
 [[tool.mypy.overrides]]
 # Don't require test functions to include types
-module = ["tests.*", "astrophoto_software.*.tests.*"]
+module = ["tests_new.*", "astrophoto_software.*.tests.*"]
 allow_untyped_defs = true
 disable_error_code = "attr-defined"
 
 [tool.ruff]
 # extend-exclude = ["static", "ci/templates"]
 line-length = 140
-src = ["src", "tests"]
+src = ["src", "tests_new"]
 target-version = "py312"
 extend-exclude = ["reference", ".agents", ".codegraph"]
 
